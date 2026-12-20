@@ -5,13 +5,13 @@ import { createGeminiSignIns } from "../adapters/gemini-login.js";
 import { cleanDeepSeekKey } from "../adapters/deepseek-provider.js";
 import { cleanOpenRouterKey } from "../adapters/openrouter-provider.js";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { Writable } from "node:stream";
-import { createClaudeProvider, signInCommand } from "../adapters/claude-provider.js";
+import { createClaudeProvider, locateBin, signInCommand } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
 import { readSettings, imagesFor, browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, SETUP_HELP, uninstall, up, validPort, type Deps } from "./ops.js";
@@ -203,11 +203,14 @@ const deps: Deps = {
   },
   signInClaude: (paste) => {
     // A machine without the Claude CLI (a server install: Orcie's Node is private, no npm): run it in the agent image instead.
-    const claudeOnPath = spawnSync("claude", ["--version"], { stdio: "ignore" }).error === undefined;
+    // Absolute paths (#213): under `sudo` the PATH is root's, with neither Orcie's Node nor the user's ~/.local/bin.
+    const found = { env: process.env, nodeDir: dirname(process.execPath), exists: (f: string) => { try { accessSync(f, fsConstants.X_OK); return true; } catch { return false; } } };
+    const claudeBin = locateBin("claude", { ...found, ...(process.env["ORCIE_CLAUDE_BIN"] ? { override: process.env["ORCIE_CLAUDE_BIN"] } : {}) });
+    const dockerBin = locateBin("docker", found);
     const st = readSettings(deps);
     const image = st && st.mode === "docker" ? (st.image.startsWith("orcie-agent:") ? imagesFor(deps.buildId).agent : st.image) : undefined;
-    const plan = paste ? undefined : signInCommand({ claudeOnPath, ...(image ? { image } : {}) });
-    if (!paste && !claudeOnPath && plan) console.log("The Claude CLI is not on this computer: signing in with the one inside the agent image.");
+    const plan = paste ? undefined : signInCommand({ ...(claudeBin ? { claudeBin } : {}), ...(dockerBin ? { dockerBin } : {}), ...(image ? { image } : {}) });
+    if (!paste && !claudeBin && plan) console.log("The Claude CLI is not on this computer: signing in with the one inside the agent image.");
     return createClaudeProvider({
     runtime, credentials, agentToken: () => undefined,
     askToken: () => askHidden(),

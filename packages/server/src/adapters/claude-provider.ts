@@ -1,6 +1,7 @@
 import { RESTRICTED_UNSUPPORTED } from "../domain/turns.js";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
+import { findOnPath } from "./platform.js";
 import { safeHost } from "../domain/activity.js";
 import { anthropicRules, createModelLimiter, proxyModelCall, type ModelLimiter, type ModelRules } from "./model-proxy.js";
 import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
@@ -60,11 +61,26 @@ export interface ClaudeProviderOptions {
  * Where `claude setup-token` runs: the host's `claude` when there is one, else (a server install has no npm and no Claude Code on
  * its PATH) the agent image, which has it: `docker run --rm -it --entrypoint claude <image> setup-token`. Nothing is mounted and no
  * credential is passed in. Undefined: neither, so the owner is asked to paste a token.
+ * Both programs are given as absolute paths (`claudeBin`, `dockerBin`): under `sudo` the PATH is root's secure_path, which has
+ * neither Orcie's private Node nor the user's ~/.local/bin (#213). Without one, the bare name is used.
  */
-export function signInCommand(o: { claudeOnPath: boolean; image?: string }): { cmd: string; args: string[] } | undefined {
-  if (o.claudeOnPath) return { cmd: "claude", args: ["setup-token"] };
-  if (o.image) return { cmd: "docker", args: ["run", "--rm", "-it", "--entrypoint", "claude", o.image, "setup-token"] };
+export function signInCommand(o: { claudeBin?: string; dockerBin?: string; image?: string }): { cmd: string; args: string[] } | undefined {
+  if (o.claudeBin) return { cmd: o.claudeBin, args: ["setup-token"] };
+  if (o.image) return { cmd: o.dockerBin ?? "docker", args: ["run", "--rm", "-it", "--entrypoint", "claude", o.image, "setup-token"] };
   return undefined;
+}
+
+/** Folders a program may live in that root's PATH under sudo lacks: the usual installs, the sudo-ing user's own, and Orcie's Node. */
+export function extraBinDirs(env: NodeJS.ProcessEnv, nodeDir: string): string[] {
+  const home = env["SUDO_USER"] && env["SUDO_USER"] !== "root" ? `/home/${env["SUDO_USER"]}` : env["HOME"];
+  return [...(home ? [`${home}/.local/bin`, `${home}/.claude/local`, `${home}/.npm-global/bin`] : []),
+    "/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin", "/snap/bin", nodeDir];
+}
+
+/** The absolute path of a program (`claude`, `docker`): the one named in `override`, else the PATH, else extraBinDirs. */
+export function locateBin(name: string, o: { env: NodeJS.ProcessEnv; nodeDir: string; exists: (p: string) => boolean; override?: string }): string | undefined {
+  if (o.override && o.exists(o.override)) return o.override;
+  return findOnPath(name, { os: process.platform, path: o.env["PATH"] ?? "", exists: o.exists }, extraBinDirs(o.env, o.nodeDir));
 }
 
 const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args: ["setup-token"] }) => new Promise<string>((resolve, reject) => {
