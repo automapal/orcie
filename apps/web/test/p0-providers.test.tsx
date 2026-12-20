@@ -117,13 +117,15 @@ describe("Settings → AI providers (P1, D49: ChatGPT by device code)", () => {
   }) as unknown as Api & Record<"startProviderSignIn" | "providerSignInStatus" | "cancelProviderSignIn" | "signOutProvider" | "providers", ReturnType<typeof vi.fn>>;
   afterEach(() => { vi.useRealTimers(); });
 
-  it("a provider this install has no image for shows Not set up with how to add it, and no sign-in", async () => {
+  it("a provider this install has no image for shows Not set up with an Add button, and no sign-in until it is added", async () => {
     const api = mk({ providers: vi.fn(async () => [{ id: "claude", label: "claude", signedIn: true }, { id: "gemini", label: "gemini", signedIn: false, notSetUp: true }, { id: "openai", label: "openai", signedIn: false, notSetUp: true }]) });
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("provider-state-gemini")).toHaveTextContent("Not set up");
-    expect(screen.getByTestId("provider-setup-gemini")).toHaveTextContent("run orcie setup (on a server install: sudo orcie setup) to add them");
+    expect(screen.getByTestId("provider-setup-gemini")).toHaveTextContent("Add Gemini to build its agent image on this Orcie");
+    expect(screen.getByTestId("provider-add-gemini")).toHaveTextContent("Add Gemini");
     expect(screen.queryByTestId("gemini-signin-start")).toBeNull();
     expect(screen.getByTestId("provider-state-openai")).toHaveTextContent("Not set up");
+    expect(screen.getByTestId("provider-add-openai")).toHaveTextContent("Add OpenAI");
     expect(screen.queryByTestId("provider-signin-openai")).toBeNull();
     expect(screen.getByTestId("provider-state-claude")).toHaveTextContent("Signed in");
   });

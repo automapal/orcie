@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { focusLost, useFocusOnOpen } from "./focusOnOpen";
 import { reducedMotion } from "./motion";
 import { UpdateNotice } from "./UpdateNotice";
-import { ApiError, SignedOutError, versionText, type Api, type AppVersion } from "./api";
+import { ApiError, SignedOutError, versionText, type Api, type AppVersion, type ProviderSetupProgress } from "./api";
 import { PairingSection } from "./Pairing";
 import { connectErrorLine } from "./connectError";
 import { breakAtDots, CloudSection } from "./CloudSection";
@@ -32,6 +32,11 @@ export const SECTION_TEXT: Readonly<Record<SettingsSection, { label: string; hin
 /** Commands, the same in every language. */
 const SIGNIN_CMD = "orcie signin", SIGNIN_CMD_LOCAL = "./orcie signin";
 
+/** #463: the Settings breakpoint (styles.css max-width: 640px) where the section list is one screen and each section another. */
+function phoneSettings(): boolean {
+  try { return window.matchMedia?.("(max-width: 640px)").matches === true; } catch { return false; }
+}
+
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 403) return forbiddenText(e);
@@ -44,7 +49,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms }: { account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
+export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms, providerSetup }: { account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
   /** D122: the section in the address (/settings/<id>); none: the list on a phone, Account on a wider screen. */
   section?: SettingsSection | undefined; onSection?: ((s: SettingsSection | undefined) => void) | undefined;
   /** D131: whether this session has two-step (export and import need it); undefined when not known. */
@@ -57,6 +62,8 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   sharedAgents?: boolean;
   /** C3: the stream's per-DM counters (`remotedm.updated`); an open remote DM refetches when its counter bumps. */
   remoteDms?: Readonly<Record<string, number>> | undefined;
+  /** #385: live provider setup progress from the `provider-setup` stream event, by provider id. */
+  providerSetup?: Readonly<Record<string, ProviderSetupProgress>> | undefined;
   /** D107: the server serves GET /api/tailscale (`features.tailscale`); off, the Tailscale line isn't shown. */
   tailscale?: boolean }) {
   const tr = useT();
@@ -144,7 +151,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
           : <p className="admin-sub" data-testid="google-status">{rich(tr("settings.google.notSetUp"), { cmd: <code>{SIGNIN_CMD}</code>, cmd2: <code>{SIGNIN_CMD_LOCAL}</code>, cmd3: <code>{serverForm(SIGNIN_CMD)}</code> })}<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>{tr("settings.google.toCloud")}</button></p>}
       </>}
     </>,
-    providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
+    providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} providerSetup={providerSetup} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
     agents: () => <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />,
     safety: () => <SafetySection api={api} onSignedOut={onSignedOut} />,
     connections: () => <>
@@ -165,9 +172,14 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     </>,
   };
   // #463: opening Settings moves focus to its title, so the next Tab is inside the page. Picking a section leaves focus in
-  // the list, except on a phone, where the list screen goes away: then the title takes it, not the page body.
+  // the list on a wider screen; on a phone the list screen goes away, so the section's title takes focus, never the page body.
   const titleRef = useFocusOnOpen();
-  useEffect(() => { if (focusLost()) titleRef.current?.focus(); }, [section, titleRef]);
+  const prevSection = useRef(section);
+  useEffect(() => {
+    const picked = prevSection.current !== section && section !== undefined;
+    prevSection.current = section;
+    if (focusLost() || (picked && phoneSettings())) titleRef.current?.focus();
+  }, [section, titleRef]);
   // On a phone the list is one screen and each section another, so Back from a section goes to the list.
   const back = section !== undefined && onSection ? () => onSection(undefined) : onBack;
 

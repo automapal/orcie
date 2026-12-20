@@ -156,6 +156,14 @@ describe("providers", () => {
     const { f } = fake([{ body: { providers: [{ id: "gemini", signedIn: true, kind: "google", setup: "missing" }] } }]);
     expect(await new Api({ fetch: f }).providers()).toEqual([{ id: "gemini", label: "gemini", signedIn: false, notSetUp: true }]);
   });
+  it("#385: a provider with setup building or failed is not signed in and carries its setup state", async () => {
+    const { f } = fake([{ body: { providers: [{ id: "openai", signedIn: true, setup: "building" }, { id: "gemini", signedIn: false, setup: "failed" }, { id: "claude", signedIn: true }] } }]);
+    expect(await new Api({ fetch: f }).providers()).toEqual([
+      { id: "openai", label: "openai", signedIn: false, setup: "building" },
+      { id: "gemini", label: "gemini", signedIn: false, setup: "failed" },
+      { id: "claude", label: "claude", signedIn: true },
+    ]);
+  });
   it("drops entries whose id is not a valid id", async () => {
     const { f } = fake([{ body: { providers: [{ id: "ok", signedIn: true }, { id: "bad/id" }, { id: 5 }] } }]);
     expect((await new Api({ fetch: f }).providers()).map((p) => p.id)).toEqual(["ok"]);

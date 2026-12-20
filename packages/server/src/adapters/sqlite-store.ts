@@ -351,6 +351,15 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const r = q("SELECT MAX(created_at) AS t FROM messages WHERE workspace_id=? AND sender_id=? AND sender_role='agent'").get(workspaceId, agentId) as { t: string | null };
       return r.t ?? undefined;
     },
+    agentPostCounts(sinceIso) {
+      const rows = q("SELECT sender_id, COUNT(*) AS n FROM messages WHERE workspace_id=? AND sender_role='agent' AND created_at >= ? GROUP BY sender_id").all(workspaceId, sinceIso) as Array<{ sender_id: string; n: number }>;
+      return new Map(rows.map((r) => [r.sender_id, Number(r.n)]));
+    },
+    agentPostsContaining(sinceIso, needle) {
+      const like = `%${needle.replace(/[\\%_]/g, "\\$&")}%`;
+      return (q("SELECT sender_id, text FROM messages WHERE workspace_id=? AND sender_role='agent' AND created_at >= ? AND text LIKE ? ESCAPE '\\'").all(workspaceId, sinceIso, like) as Array<{ sender_id: string; text: string }>)
+        .map((r) => ({ agentId: r.sender_id, text: r.text }));
+    },
     agentsCreatedBetween(since, until) {
       return (q("SELECT COUNT(*) AS n FROM agents WHERE workspace_id=? AND created_at >= ? AND created_at <= ?").get(workspaceId, since.toISOString(), until.toISOString()) as { n: number }).n;
     },

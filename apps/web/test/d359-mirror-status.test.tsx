@@ -105,7 +105,9 @@ describe("#359 mirror host activity: the guest's mirror view", () => {
     expect(within(mina).getByTestId("member-profile")).toBeInTheDocument();
     // The mirror bar lists the host agents with the same dot and words, always visible even when the bar folds.
     const bar = screen.getByTestId("mirror-host-activity");
-    expect(bar).toHaveAttribute("aria-label", "Agents from Acme");
+    // The label is visible text, and it is the list's accessible name (same words for sighted and screen-reader users).
+    expect(screen.getByTestId("mirror-host-title")).toHaveTextContent("Agents from Acme");
+    expect(bar).toHaveAccessibleName("Agents from Acme");
     const barRows = within(bar).getAllByTestId("mirror-host-agent");
     expect(barRows.map((r) => r.getAttribute("data-agent"))).toEqual(["h1", "h2", "h3"]);
     expect(within(barRows[0]!).getByTestId("status-dot")).toHaveAttribute("data-status", "working");
@@ -158,7 +160,7 @@ describe("#359 mirror host activity: the guest's mirror view", () => {
     ]))} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner canSend />);
     await waitFor(() => expect(FakeES.last).toBeDefined(), { timeout: 10_000 });
     const bar = await screen.findByTestId("mirror-host-activity", {}, { timeout: 10_000 });
-    expect(bar).toHaveAttribute("aria-label", "来自 Acme 的智能体");
+    expect(bar).toHaveAccessibleName("来自 Acme 的智能体"); expect(screen.getByTestId("mirror-host-title")).toHaveTextContent("来自 Acme 的智能体");
     const rows = within(bar).getAllByTestId("mirror-host-agent");
     expect(within(rows[0]!).getByTestId("mirror-host-tool")).toHaveTextContent("正在工作…");
     expect(within(rows[1]!).getByTestId("mirror-host-tool")).toHaveTextContent("Bash");

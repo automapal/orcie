@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { openSqliteVault, plusTagBase, serviceKey, type VaultStore } from "../src/adapters/sqlite-vault.js";
 import { openServerKey } from "../src/adapters/server-key.js";
+import { vaultToolOkOutsideRelaxed } from "../src/domain/relaxed.js";
 import { createVaultTools, VAULT_NOT_GRANTED, VAULT_OFF } from "../src/domain/vault-tools.js";
 import { createToolHandlers, GATED } from "../src/domain/agent-tools.js";
 
@@ -131,11 +132,64 @@ describe("QA, D65: an agent whose provider the server doesn't decide for (Codex)
     const src = readFileSync(join(__dirname, "../src/adapters/http/server.ts"), "utf8");
     // D122: the condition is one function, used by the vault tools and by vault_request alike.
     expect(src.split("\n").filter((l) => l.includes("serverDecides:")).map((l) => l.trim())).toEqual(["serverDecides: vaultProviderOk,"]);
-    expect(src.match(/vaultProviderOk\(ctx\.agentId\)/g)).toHaveLength(1); // vault_request's check
+    expect(src.match(/vaultProviderOk\(ctx\.agentId, "vault_request"\)/g)).toHaveLength(1); // vault_request's check
     const line = src.split("\n").find((l) => l.includes("const vaultProviderOk ="));
     expect(line).toBeDefined();
     // D102 #102: the third clause only in relaxed mode; d102-relaxed.test checks the behaviour over HTTP.
-    expect(line!.replace(/\s+/g, " ")).toContain(`return p === "claude" || p === "fake" || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER);`);
+    expect(line!.replace(/\s+/g, " ")).toContain(`return vaultToolOkOutsideRelaxed(p, tool) || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER);`);
+  });
+});
+
+// D151 Part A: the per-tool provider rule. Each assertion fails if the rule is reverted to "Claude only" (f1a64055) or widened to vault_get.
+describe("D151 Part A: Codex outside relaxed mode gets vault_fill, vault_list and vault_request, never vault_get", () => {
+  const ok = vaultToolOkOutsideRelaxed;
+  it("openai: the three tools yes, vault_get no; claude and fake: all four", () => {
+    for (const t of ["vault_fill", "vault_list", "vault_request"]) expect(ok("openai", t)).toBe(true);
+    expect(ok("openai", "vault_get")).toBe(false);
+    for (const t of ["vault_fill", "vault_list", "vault_request", "vault_get"]) { expect(ok("claude", t)).toBe(true); expect(ok("fake", t)).toBe(true); }
+  });
+  it("gemini, openrouter, deepseek, external and unknown providers get none of the four outside relaxed mode", () => {
+    for (const p of ["gemini", "openrouter", "deepseek", "external", "other", undefined])
+      for (const t of ["vault_fill", "vault_list", "vault_request", "vault_get"]) expect(ok(p, t)).toBe(false);
+  });
+  it("a Codex agent's vault_get is refused vault.off 'vault_get: provider' and reads nothing; its vault_list works and a tainted one is refused", () => {
+    add("github", SECRET, ["cody"]);
+    let reads = 0;
+    const t = createVaultTools({ enabled: true, vault: () => { reads++; return vault; }, audit, clock, serverDecides: (_id, tool) => ok("openai", tool) });
+    expect(() => t.call(ctx("cody"), "vault_get", { service: "github" })).toThrow("the vault is not available to agents on this AI provider yet");
+    expect(reads).toBe(0);
+    expect(rows().map((r) => [r.kind, r.detail])).toContainEqual(["vault.off", "vault_get: provider"]);
+    expect(t.call(ctx("cody"), "vault_list", {})).toContain("github");
+    expect(() => t.call(ctx("cody", true), "vault_list", {})).toThrow(); // server taint (and the sidecar's counter feeds it): refused
+    expect(audit.recent(100).map((r) => [r.kind, r.detail])).toContainEqual(["tool.refused", "vault_list: tainted"]);
+  });
+  it("vault_fill for a Codex agent reaches the sidecar only with the hold set first, and the secret goes only to the sidecar call", async () => {
+    add("github", SECRET, ["cody"]);
+    const order: string[] = []; let sent: unknown;
+    const t = createVaultTools({ enabled: true, fillEnabled: true, vault: () => vault, audit, clock, serverDecides: (_id, tool) => ok("openai", tool),
+      onFill: async (_c, f) => { order.push(`hold:${f.host}:${f.secret === ""}`); },
+      fill: async (_id, cmd) => { order.push("fill"); sent = cmd; return { filled: true, password: true, account: true }; } });
+    const out = await t.call(ctx("cody", true), "vault_fill", { service: "github" }); // allowed in a tainted turn: the guards are the sidecar's
+    expect(order).toEqual(["hold:site.example:true", "fill"]);
+    expect(JSON.stringify(sent)).toContain(SECRET);
+    expect(out).not.toContain(SECRET);
+    expect(JSON.stringify(rows())).not.toContain(SECRET);
+  });
+  it("a fill whose hold fails sends nothing to the sidecar (rule 3)", async () => {
+    add("github", SECRET, ["cody"]);
+    let sidecar = 0;
+    const t = createVaultTools({ enabled: true, fillEnabled: true, vault: () => vault, audit, clock, serverDecides: (_id, tool) => ok("openai", tool),
+      onFill: async () => { throw new Error("no hold"); }, fill: async () => { sidecar++; return { filled: true }; } });
+    await expect(t.call(ctx("cody"), "vault_fill", { service: "github" })).rejects.toThrow(/hold_failed/);
+    expect(sidecar).toBe(0);
+  });
+  it("vault_fill stays off for Codex while VAULT_FILL_ENABLED is off", async () => {
+    add("github", SECRET, ["cody"]);
+    let sidecar = 0;
+    const t = createVaultTools({ enabled: true, fillEnabled: false, vault: () => vault, audit, clock, serverDecides: (_id, tool) => ok("openai", tool), fill: async () => { sidecar++; return {}; } });
+    await expect(t.call(ctx("cody"), "vault_fill", { service: "github" })).rejects.toThrow("disabled");
+    expect(sidecar).toBe(0);
+    expect(readFileSync(join(__dirname, "../src/vault-flag.ts"), "utf8")).toMatch(/VAULT_FILL_ENABLED\s*=\s*false/);
   });
 });
 

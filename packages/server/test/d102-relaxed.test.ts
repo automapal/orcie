@@ -87,10 +87,10 @@ describe("D102 relaxed mode", () => {
     for (const f of readdirSync(dir)) if (/\.db(-wal)?$/.test(f)) expect(readFileSync(join(dir, f)).includes(SECRET), f).toBe(false);
   });
 
-  it("(c) a Codex agent's vault is refused when off and allowed when on (owner's #102 answer)", async () => {
+  it("(c) a Codex agent's vault_get is refused when off and allowed when on (owner's #102 answer); vault_list is allowed in both (D151 Part A)", async () => {
     const { openai, cody, turn, relax } = await boot();
     const v = [{ name: "vault_list", args: {} }, { name: "vault_get", args: { service: "svc-login" } }];
-    expect(await turn(openai, cody, v)).toEqual([["vault_list", false], ["vault_get", false]]);
+    expect(await turn(openai, cody, v)).toEqual([["vault_list", true], ["vault_get", false]]);
     expect((await relax(true)).status).toBe(200);
     expect(await turn(openai, cody, v)).toEqual([["vault_list", true], ["vault_get", true]]);
   });

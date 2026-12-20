@@ -47,7 +47,9 @@ export function MirrorBar({ mirror, hostAgents, myAgents, onAdd, onRemove, onLea
   return (
     <div className="mirror-bar" data-testid="mirror-bar">
       {hostAgents && hostAgents.length > 0 ? (
-        <ul className="mirror-host" data-testid="mirror-host-activity" aria-label={tr("mirror.hostAgentsLabel", { org: mirror.hostOrg })}>
+        <div className="mirror-host-group">
+        <p className="mirror-host-title" id="mirror-host-title" data-testid="mirror-host-title">{tr("mirror.hostAgentsLabel", { org: mirror.hostOrg })}</p>
+        <ul className="mirror-host" data-testid="mirror-host-activity" aria-labelledby="mirror-host-title">
           {hostAgents.map((h) => {
             const text = remoteActivityText(h.activity.state, h.activity.tool);
             return (
@@ -59,6 +61,7 @@ export function MirrorBar({ mirror, hostAgents, myAgents, onAdd, onRemove, onLea
             );
           })}
         </ul>
+        </div>
       ) : null}
       {folded ? (
         <div className="mirror-fold">
