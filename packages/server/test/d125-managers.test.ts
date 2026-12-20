@@ -410,7 +410,7 @@ describe("D125 slice 2: a manager adds a managed agent to a room", () => {
     expect(view.trusted).toBeUndefined();
   });
 
-  it("409 room_shared for a room of ours shared with another Orcie", async () => {
+  it("409 room_shared for a room of ours shared with another Orcie; archiving ends the share, then delete is 204", async () => {
     const { owner, call, person, agent, setManager } = await boot(true);
     const p = await person("mia@example.test");
     const a = await agent("Atlas");
@@ -436,6 +436,10 @@ describe("D125 slice 2: a manager adds a managed agent to a room", () => {
       const x = await call(p, "POST", `/api/rooms/${r}/agents`, { agentId: a });
       expect(x.status).toBe(409);
       expect(((await x.json()) as { code: string }).code).toBe("room_shared");
+      // Archiving ends the share (endRoom), so the delete that was refused as room_shared now goes through.
+      expect((await call(owner, "DELETE", `/api/rooms/${r}`)).status).toBe(409);
+      expect((await call(owner, "PATCH", `/api/rooms/${r}`, { archived: true })).status).toBe(200);
+      expect((await call(owner, "DELETE", `/api/rooms/${r}`)).status).toBe(204);
     } finally { await beta.stop(); rmSync(bDir, { recursive: true, force: true }); }
   });
 });
