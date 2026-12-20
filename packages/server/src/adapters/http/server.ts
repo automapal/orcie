@@ -2261,7 +2261,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const roster = roomRosterOf(roomId);
     for (const peerId of netRooms.sharedWith(roomId, clock.now())) roomLink?.sendRoster(peerId, { roomId, roster });
   };
-  /** #358: the owner's name was set or changed (first sign-in, unlink): every room of ours shared out gets the new roster, so a
+  /** #358: the owner's name was set or changed (first Google sign-in, or the shared-room name changed): every room of ours shared out gets the new roster, so a
    *  guest stops showing the host owner as "Owner". Rooms shared with nobody send nothing. */
   const pushRosterAll = () => { for (const c of store.conversations()) if (c.kind === "room") pushRoster(c.id); };
   const viewerFor = (p: Person | undefined): Viewer => {
