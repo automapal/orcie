@@ -28,10 +28,11 @@ describe("activity in the stream state", () => {
     s = applyEvent(s, { id: 4, type: "message", message: { conversationId: "r", seq: 1, senderId: "ada", senderName: "ada", senderRole: "agent", text: "x", createdAt: "2026-12-04T10:01:00Z", attachments: [] } } as StreamEvent);
     expect(s.activity["r"]?.["ada"] ?? []).toEqual([]);
   });
-  it("keeps at most 50 calls per agent", () => {
+  it("keeps every call of a turn, with no cap at 50", () => {
     let s = initialState();
-    for (let i = 1; i <= 60; i++) s = applyEvent(s, item(i, `c${i}`));
-    expect(s.activity["r"]!["ada"]!).toHaveLength(50);
+    for (let i = 1; i <= 120; i++) s = applyEvent(s, item(i, `c${i}`));
+    expect(s.activity["r"]!["ada"]!).toHaveLength(120);
+    expect(s.activity["r"]!["ada"]![0]!.id).toBe("c1");
   });
   it("drops all live state when told to (after a reconnect)", async () => {
     const { clearLive } = await import("../src/stream-state");
