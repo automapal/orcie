@@ -31,7 +31,7 @@ export { PEER_LIMITS, decodePairingCode, parseRelayAddress } from "@orcie/contra
 // C3 (D82): the owner's share screen for a peer and an agent's total peer budget.
 export type { OwnSharedAgent, OwnSharedAgentsView, PeerBudgetView, SharedAgentRef, SharedAgentsView, RemoteDmMessage, RemoteDmView, SharedAgentRefusal, PeerConversation, PeerConversationsView } from "@orcie/contract";
 export { SHARED_AGENT_LIMITS, isDmId } from "@orcie/contract";
-export { PROVIDERS } from "@orcie/contract";
+export { PROVIDERS, PROVIDER_ORDER, firstSignedIn } from "@orcie/contract";
 export type { ProviderRefusal, ProviderCredentialRefusal, ProviderModelsView } from "@orcie/contract";
 export type { BrowserState, BrowserView, BrowserHolder, BrowserRefusal } from "@orcie/contract";
 export { BROWSER_LIMITS, BROWSER_LIVE_REPLACED } from "@orcie/contract";
