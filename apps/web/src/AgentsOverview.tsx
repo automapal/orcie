@@ -89,7 +89,7 @@ function workText(work: ReadonlyMap<string, AgentActivity> | null | undefined, k
   if (work === undefined) return <span className="muted">{tr("overview.work.soon")}</span>;
   const a = work.get(key);
   const n = (x: number) => String(x);
-  return <span data-testid={`overview-work-text-${key}`}>{tr("overview.work.counts", { messages: n(a?.messages ?? 0), turns: n(a?.turns ?? 0), actions: n(a?.actions ?? 0), tasks: n(a?.tasksDone ?? 0), prs: a?.prsOpened == null ? "—" : n(a.prsOpened) })}</span>;
+  return <span data-testid={`overview-work-text-${key}`}>{tr("overview.work.counts", { messages: n(a?.messages ?? 0), turns: n(a?.turns ?? 0), actions: n(a?.actions ?? 0), tasks: n(a?.tasksDone ?? 0), prs: a?.prsLinked == null ? "—" : n(a.prsLinked) })}</span>;
 }
 
 export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {

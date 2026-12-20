@@ -40,9 +40,9 @@ test("Agents overview: Work done shows the counts and a dash for a null PR count
   await signInAsOwner(page.request);
   const agent = await seedAgent(page, "OvWork");
   let asked = "";
-  await page.route("**/api/agents/activity*", (route) => { asked = route.request().url(); return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ agents: [{ agentId: agent.id, name: "x", retired: false, messages: 12, turns: 1, actions: 9, tasksDone: 3, prsOpened: null }] }) }); });
+  await page.route("**/api/agents/activity*", (route) => { asked = route.request().url(); return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ agents: [{ agentId: agent.id, name: "x", retired: false, messages: 12, turns: 1, actions: 9, tasksDone: 3, prsLinked: null }] }) }); });
   await page.goto("/agents");
-  await expect(page.getByTestId(`overview-work-text-${agent.id}`)).toHaveText("Last 7 days: Messages 12 · Turns 1 · Actions 9 · Tasks done 3 · PRs opened —");
+  await expect(page.getByTestId(`overview-work-text-${agent.id}`)).toHaveText("Last 7 days: Messages 12 · Turns 1 · Actions 9 · Tasks done 3 · PRs linked —");
   expect(asked).toContain("range=7d");
 });
 
@@ -50,6 +50,14 @@ test("Agents overview: Work done says Not available yet when the endpoint return
   await signInAsOwner(page.request);
   const agent = await seedAgent(page, "OvNoWork");
   await page.route("**/api/agents/activity*", (route) => route.fulfill({ status: 404, contentType: "application/json", body: "{}" }));
+  await page.goto("/agents");
+  await expect(page.getByTestId(`overview-work-${agent.id}`)).toContainText("Not available yet");
+});
+
+test("Agents overview: Work done says Not available yet, not zeros, when the reply has no agents list", async ({ page }) => {
+  await signInAsOwner(page.request);
+  const agent = await seedAgent(page, "OvBadWork");
+  await page.route("**/api/agents/activity*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
   await page.goto("/agents");
   await expect(page.getByTestId(`overview-work-${agent.id}`)).toContainText("Not available yet");
 });

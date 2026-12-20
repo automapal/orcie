@@ -248,16 +248,16 @@ const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", 
 /** D120/#375: the usage view as the page may trust it. inputTokens is uncached input; legacyTokens = input + output + cacheWrite,
  * pricedTokens = input + output + 1.25*cacheWrite + 0.1*cacheRead. */
 export interface UsageTokens { readonly inputTokens: number; readonly cacheWriteTokens: number; readonly cacheReadTokens: number; readonly outputTokens: number; readonly legacyTokens: number; readonly pricedTokens: number }
-/** #393: one agent's counts of work done in a range; prsOpened is null when the agent has no code-host link. */
-export interface AgentActivity { readonly agentId: string; readonly name: string; readonly retired: boolean; readonly messages: number; readonly turns: number; readonly actions: number; readonly tasksDone: number; readonly prsOpened: number | null }
+/** #393: one agent's counts of work done in a range; prsLinked is null when the agent has no code-host link. */
+export interface AgentActivity { readonly agentId: string; readonly name: string; readonly retired: boolean; readonly messages: number; readonly turns: number; readonly actions: number; readonly tasksDone: number; readonly prsLinked: number | null }
 export function agentActivityOf(v: unknown): AgentActivity[] {
   const list = (v as { agents?: unknown } | null)?.agents;
-  if (!Array.isArray(list)) return [];
+  if (!Array.isArray(list)) throw new Error("invalid agent activity"); // the page then says "Not available yet", not zeros
   return list.flatMap((x): AgentActivity[] => {
     const o = x as Record<string, unknown> | null;
     if (!o || typeof o.agentId !== "string" || o.agentId === "") return [];
     return [{ agentId: o.agentId, name: typeof o.name === "string" ? o.name : o.agentId, retired: o.retired === true, messages: count(o.messages), turns: count(o.turns), actions: count(o.actions), tasksDone: count(o.tasksDone),
-      prsOpened: typeof o.prsOpened === "number" && Number.isFinite(o.prsOpened) && o.prsOpened >= 0 ? Math.floor(o.prsOpened) : null }];
+      prsLinked: typeof o.prsLinked === "number" && Number.isFinite(o.prsLinked) && o.prsLinked >= 0 ? Math.floor(o.prsLinked) : null }];
   });
 }
 /** #393: one UTC day of an agent's usage (pricedTokens), oldest first; absent from an older server. */

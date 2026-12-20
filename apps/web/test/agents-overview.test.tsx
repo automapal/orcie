@@ -21,7 +21,7 @@ const AGENTS: OverviewAgent[] = [
   { id: "a2", name: "Bo", providerId: "openai", model: "gpt-5.5", paused: true },
 ];
 const days = ["2026-12-14", "2026-12-15", "2026-12-16"].map((day, i) => ({ day, pricedTokens: i * 1000 }));
-const ACTIVITY = [{ agentId: "a1", name: "Ada", retired: false, messages: 12, turns: 4, actions: 9, tasksDone: 3, prsOpened: null }, { agentId: "a2", name: "Bo", retired: false, messages: 1, turns: 1, actions: 0, tasksDone: 0, prsOpened: 2 }];
+const ACTIVITY = [{ agentId: "a1", name: "Ada", retired: false, messages: 12, turns: 4, actions: 9, tasksDone: 3, prsLinked: null }, { agentId: "a2", name: "Bo", retired: false, messages: 1, turns: 1, actions: 0, tasksDone: 0, prsLinked: 2 }];
 function setup(onSet = vi.fn(async () => undefined), agents = AGENTS) {
   const api = {
     usage: vi.fn(async (r: UsageReport["range"]) => report(r, r === "30d" ? [line("a1", "Ada", 9000), line("a2", "Bo", 100), line("gone", "Old", 50)] : r === "7d" ? [line("a1", "Ada", 3000, days)] : [])),
@@ -59,8 +59,8 @@ describe("the page", () => {
     const { api } = setup();
     await screen.findByTestId("overview-row-a1");
     expect(api.agentActivity).toHaveBeenCalledWith("7d");
-    expect(await screen.findByTestId("overview-work-text-a1")).toHaveTextContent("Last 7 days: Messages 12 · Turns 4 · Actions 9 · Tasks done 3 · PRs opened —");
-    expect(screen.getByTestId("overview-work-text-a2")).toHaveTextContent("Messages 1 · Turns 1 · Actions 0 · Tasks done 0 · PRs opened 2");
+    expect(await screen.findByTestId("overview-work-text-a1")).toHaveTextContent("Last 7 days: Messages 12 · Turns 4 · Actions 9 · Tasks done 3 · PRs linked —");
+    expect(screen.getByTestId("overview-work-text-a2")).toHaveTextContent("Messages 1 · Turns 1 · Actions 0 · Tasks done 0 · PRs linked 2");
     expect(screen.getByTestId("overview-work-gone")).toHaveTextContent("Messages 0");
   });
   it("Work done says not available yet when the activity request fails", async () => {
@@ -69,8 +69,10 @@ describe("the page", () => {
     expect(await screen.findByTestId("overview-work-a1")).toHaveTextContent("Not available yet");
   });
   it("agentActivityOf keeps well-formed rows and whole numbers, null for a missing PR count", () => {
-    expect(agentActivityOf({ agents: [{ agentId: "a", name: "A", messages: 2.7, turns: -1, prsOpened: 0 }, { name: "x" }, null] })).toEqual([{ agentId: "a", name: "A", retired: false, messages: 2, turns: 0, actions: 0, tasksDone: 0, prsOpened: 0 }]);
-    expect(agentActivityOf("nope")).toEqual([]);
+    expect(agentActivityOf({ agents: [{ agentId: "a", name: "A", messages: 2.7, turns: -1, prsLinked: 0 }, { name: "x" }, null] })).toEqual([{ agentId: "a", name: "A", retired: false, messages: 2, turns: 0, actions: 0, tasksDone: 0, prsLinked: 0 }]);
+    expect(() => agentActivityOf("nope")).toThrow();
+    expect(() => agentActivityOf({})).toThrow();
+    expect(() => agentActivityOf({ agents: "x" })).toThrow();
   });
   it("a model in the same provider saves {model} after Save", async () => {
     const { onSet } = setup();
