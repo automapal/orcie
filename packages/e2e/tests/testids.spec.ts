@@ -16,7 +16,8 @@ test("every test id the e2e suite uses is listed in spec 08 §1.2", () => {
   const used = new Map<string, string>();
   for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".spec.ts") && !n.startsWith("twofa") && n !== "testids.spec.ts")) {
     const src = fs.readFileSync(path.join(dir, f), "utf8");
-    for (const m of src.matchAll(/getByTestId\(\s*"([^"]+)"|data-testid="([^"\]]+)"/g)) used.set((m[1] ?? m[2])!, f);
+    // Only real ids: a template expression inside a spec's own page.evaluate (`data-testid="${id}"`) is not an id.
+    for (const m of src.matchAll(/getByTestId\(\s*"([a-z0-9][a-z0-9-]*)"|data-testid="([a-z0-9][a-z0-9-]*)"/g)) used.set((m[1] ?? m[2])!, f);
   }
   expect(used.size).toBeGreaterThan(20);
   const missing = [...used].filter(([id]) => !isListed(id)).map(([id, f]) => `${id} (${f})`);
