@@ -11,6 +11,8 @@ export interface Scheduler {
   idle(): Promise<void>;
   /** Drops the agent's queued follow-up turns in every conversation (Stop, spec 01.9). Running turns are not touched here. */
   cancel(agentId: string): void;
+  /** Drops the agent's queued follow-up turn in one conversation only. */
+  cancelIn(agentId: string, conversationId: string): void;
 }
 
 export function createScheduler(run: (agentId: string, conversationId: string, asked: boolean) => Promise<void>, onError: (e: unknown, agentId: string, conversationId: string) => void): Scheduler {
@@ -47,6 +49,7 @@ export function createScheduler(run: (agentId: string, conversationId: string, a
       active.add(chain);
     },
     cancel(agentId) { for (const s of state.values()) if (s.agentId === agentId) { s.again = false; s.asked = false; } },
+    cancelIn(agentId, conversationId) { const s = state.get(key(agentId, conversationId)); if (s) { s.again = false; s.asked = false; } },
     async idle() { while (active.size > 0) await Promise.all([...active]); },
   };
 }
