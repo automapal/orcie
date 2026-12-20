@@ -241,7 +241,7 @@ export interface ActivityUpdate {
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
-export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "remotedm.updated", "room_activity", "room_changed"];
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "room_pending", "remotedm.updated", "room_activity", "room_changed"];
 
 /**
  * `provider_signed_out` (P0, lead's ruling): the agent's AI provider isn't signed in on this server, so it can't answer. Set when

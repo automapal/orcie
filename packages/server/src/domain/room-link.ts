@@ -43,6 +43,8 @@ export interface RoomLinkDeps {
   isMirror(roomId: string, peerId: string): boolean;
   host: NonNullable<RoomReceiverDeps["hooks"]>;
   guest: GuestHooks;
+  /** Release 2 (2a): an application or an answer from an active pairing. Absent while the feature is not wired. */
+  pending?: { apply(peerId: string, roomId: string): void; answer(peerId: string, roomId: string, accept: boolean): void };
 }
 
 export interface RoomLink {
@@ -53,6 +55,8 @@ export interface RoomLink {
   sendInvite(peerId: string, r: { roomId: string; roomName: string; orgs: readonly string[] }): boolean;
   sendAgents(peerId: string, roomId: string, r: { add?: readonly { agentId: string; displayName: string }[]; remove?: readonly string[] }): boolean;
   sendLeave(peerId: string, roomId: string, agentId?: string): boolean;
+  sendApply(peerId: string, roomId: string): boolean;
+  sendAnswer(peerId: string, roomId: string, accept: boolean): boolean;
   sendReply(peerId: string, r: { roomId: string; agentId: string; text: string; inReplyTo: number; parentSeq?: number }): boolean;
   sendMsg(peerId: string, r: { roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[] }): boolean;
   sendActivity(peerId: string, r: { roomId: string; agentId: string; state: "working" | "browsing" | "idle"; tool?: string; displayName?: string }): boolean;
@@ -108,6 +112,16 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     if (d.isMirror(f.roomId, ctx.peerId)) return refuse(ctx, "room.invite", "already_known");
     await d.guest.invited({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomName: f.roomName, orgs: f.orgs });
   });
+  d.peers.register("room.apply", (ctx) => {
+    const got = take(ctx, "room.apply"); if (!got) return;
+    if (!d.pending) return refuse(ctx, "room.apply", "not_offered");
+    d.pending.apply(ctx.peerId, got.frame.roomId);
+  });
+  d.peers.register("room.answer", (ctx) => {
+    const got = take(ctx, "room.answer"); if (!got) return;
+    if (!d.pending) return refuse(ctx, "room.answer", "not_expected");
+    d.pending.answer(ctx.peerId, got.frame.roomId, got.frame.accept);
+  });
   d.peers.register("room.orgs", async (ctx) => {
     const got = take(ctx, "room.orgs"); if (!got) return;
     if (!d.isMirror(got.frame.roomId, ctx.peerId)) return refuse(ctx, "room.orgs", "not_a_mirror");
@@ -145,6 +159,8 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     sendInvite: (peerId, r) => send(peerId, "room.invite", { roomId: r.roomId, roomName: r.roomName, orgs: [...r.orgs] }),
     sendAgents: (peerId, roomId, r) => send(peerId, "room.agents", { roomId, ...(r.add ? { add: [...r.add] } : {}), ...(r.remove ? { remove: [...r.remove] } : {}) }),
     sendLeave: (peerId, roomId, agentId) => send(peerId, "room.leave", { roomId, ...(agentId !== undefined ? { agentId } : {}) }),
+    sendApply: (peerId, roomId) => send(peerId, "room.apply", { roomId }),
+    sendAnswer: (peerId, roomId, accept) => send(peerId, "room.answer", { roomId, accept }),
     sendReply: (peerId, r) => send(peerId, "room.reply", { ...r }),
     sendMsg: (peerId, r) => send(peerId, "room.msg", { roomId: r.roomId, roomSeq: r.roomSeq, sender: { org: roomLabel(r.sender.org, "Orcie"), displayName: roomLabel(r.sender.displayName), kind: r.sender.kind }, text: roomText(r.text) || "(empty)", wake: [...r.wake], ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) }),
     sendActivity: (peerId, r) => send(peerId, "room.activity", { roomId: r.roomId, agentId: r.agentId, state: r.state, ...(r.tool !== undefined ? { tool: r.tool } : {}), ...(r.displayName !== undefined ? { displayName: roomLabel(r.displayName) } : {}) }),

@@ -110,7 +110,7 @@ import { createIdpChecker, IDP_PROJECT, isIdpToken, type IdpChecker } from "../i
 import { localCloudCerts, type LocalCloud } from "../local-cloud.js";
 import type { CloudProfile } from "../cloud-profile.js";
 import { GOOGLE_CLIENT_ID } from "../../domain/google-idtoken.js";
-import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, PROVIDER_ORDER, defaultModel, modelSupported, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH } from "@orcie/contract";
+import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, PROVIDER_ORDER, defaultModel, modelSupported, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH, parseOrcieIdentifier, parseApplyBody, parseRoomAnswerBody } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
 const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
@@ -153,6 +153,7 @@ import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { VmEngine, VmReading } from "../colima-vm.js";
 import { reasonFields, type AgentRow, type AiProvider, type Clock, type CredentialStore, type NoticeReasonOf, type PairingStore, type ProviderRegistry, type Store } from "../../ports.js";
+import { createRoomPending } from "../../domain/room-pending.js";
 import { inviteRefusal, invitesWaiting, ownerInviteView } from "../../domain/invite-routes.js";
 import { openSqliteMirrors } from "../sqlite-mirrors.js";
 import { cleanPeerName } from "../peer-link.js";
@@ -4785,6 +4786,26 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { nameDomain, peers: list, codes: peerStore.codes(clock.now()).map((c) => ({ id: c.id, label: c.label, expiresAt: c.expiresAt })) });
         }
         case "GET /api/peers/listener": return send(res, 200, { listener: peers!.listener() });
+        // C4 release 2 (2a, contract #1263): applications to join a room by Orcie identifier. Owner only; no probing (design §3).
+        case "GET /api/peers/rooms/pending": return send(res, 200, { pending: roomPending.list() });
+        case "POST /api/peers/rooms/apply":
+        case "POST /api/peers/rooms/pending/:id/answer": {
+          const body = await readJson(req);
+          const bad = () => send(res, 400, { error: "bad_body", code: "bad_body" });
+          if (!body.ok) return bad();
+          if (key === "POST /api/peers/rooms/apply") {
+            const ident = body.value && typeof body.value === "object" ? (body.value as Record<string, unknown>)["identifier"] : undefined;
+            if (typeof ident === "string" && parseOrcieIdentifier(ident) === undefined) return send(res, 400, { error: "bad_identifier", code: "bad_identifier" });
+            const b = parseApplyBody(body.value); if (!b) return bad();
+            const r = roomPending.apply(b.identifier, b.name, b.roomId);
+            if (!r.ok) return send(res, r.status, { error: r.code, code: r.code });
+            return send(res, 200, { ok: true });
+          }
+          const b = parseRoomAnswerBody(body.value); if (!b) return bad();
+          const r = roomPending.answer(Number(id), b.accept);
+          if (!r.ok) return send(res, r.status, { error: r.code, code: r.code });
+          return send(res, 200, { ok: true });
+        }
         case "POST /api/peers/codes": {
           const body = await readJson(req);
           const b = body.ok ? body.value as Record<string, unknown> | null : null;
@@ -6410,6 +6431,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   if (sharedAgentsOn) peers!.register("agent.reply", remoteAnswer("agent.reply"));
   if (sharedAgentsOn) peers!.register("agent.refused", remoteAnswer("agent.refused"));
   roomLink = createRoomLink({
+    pending: { apply: (p, r) => roomPending.inboundApply(p, r), answer: (p, r, a) => roomPending.inboundAnswer(p, r, a) },
     ...(opts.roomPostAnswerDelayMs ? { answerDelayMs: opts.roomPostAnswerDelayMs } : {}),
     peers: peers, store: netRooms, activity: roomActivity, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now(), selfOrg: () => selfOrgLabel(),
@@ -6504,6 +6526,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (typeof ev.item?.id === "string" && typeof ev.item.tool === "string") ownActivity.toolStarted(ev.conversationId, ev.agentId, ev.item.id, ev.item.tool, isWebTool(ev.item.tool));
       else if (typeof ev.update?.id === "string") ownActivity.toolEnded(ev.conversationId, ev.agentId, ev.update.id);
     }
+  });
+  // C4 release 2 (2a): applications by identifier; the page refetches GET /api/peers/rooms/pending on `room_pending`.
+  const roomPending = createRoomPending({
+    store: netRooms, now: () => clock.now(),
+    peerByName: (name) => peerStore.peers().find((p) => p.state === "active" && p.name.toLowerCase() === name)?.id,
+    nameOf: (peerId) => { const p = peerStore.peer(peerId); return p && p.state === "active" ? p.name : undefined; },
+    hosted: (roomId) => { const c = store.conversation(roomId); return c !== undefined && c.kind === "room" && !c.archived && !mirrors.byConversation(roomId); },
+    sendApply: (peerId, roomId) => roomLink!.sendApply(peerId, roomId),
+    sendAnswer: (peerId, roomId, accept) => roomLink!.sendAnswer(peerId, roomId, accept),
+    share: (roomId, peerId) => { const r = roomHost.share(roomId, peerId); if (r.ok) pushRoster(roomId); return r.ok; },
+    audit: (kind, detail) => audit.record({ kind, detail }, clock.now()),
+    changed: (waiting) => store.publishEvent({ type: "room_pending", waiting }),
+    notify: (item) => {
+      const r = requests.ask("platform", item.roomId, { kind: "fyi", title: `${item.identifier} asks to join this room`, urgency: "normal", conversationId: item.roomId, detail: { kind: "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } } as never, true, clock.now());
+      if ("request" in r && r.request) { publishRequest(r.request); return String(r.request.id); }
+      return undefined;
+    },
+    settle: (h) => { const done = requests.dismiss(Number(h)); if (typeof done === "object" && done.changed) publishRequest(done.request); },
   });
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
   const offInvites = pairingStore?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(pairingStore.list()) })) ?? (() => undefined);
