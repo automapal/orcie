@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { tryAgainText } from "./notEncrypted";
 import { OrgTreeList, withPeople } from "./OrgTreeList";
 import type { AgentView } from "@orcie/contract";
-import { ApiError, SignedOutError, type Api } from "./api";
+import { SignedOutError, type Api } from "./api";
 import type { VaultEntryView } from "./contract";
 import { t, useT } from "./i18n";
 
@@ -20,15 +20,13 @@ export function codeHostTokensFor(a: Pick<AgentView, "id" | "name" | "role">, en
 }
 
 /**
- * D71, Settings → Agents: the owner's per-agent sudo switch, off for a new agent. With sudo an agent can install what it needs
- * in its own container, and run anything there as root; it can then no longer use passwords, so turning it on for an agent
- * holding grants first lists the grants that stop working. A code-host token still reaches it (owner, #59), and root there can read it.
+ * D71, Settings → Agents: the owner's per-agent sudo switch. With sudo an agent can install what it needs in its own container,
+ * and run anything there as root. It keeps its passwords (#455). A code-host token reaches it too, and root there can read it.
  */
 export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSignedOut: () => void; vault: boolean }) {
   const tr = useT();
   const [agents, setAgents] = useState<readonly AgentView[] | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
-  const [confirming, setConfirming] = useState<{ agent: AgentView; grants: readonly string[] } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [entries, setEntries] = useState<readonly VaultEntryView[]>([]);
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: tryAgainText(e) }); }, [onSignedOut]);
@@ -39,20 +37,13 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
   }, [api, fail, vault, onSignedOut]);
   useEffect(() => { void load(); }, [load]);
 
-  async function set(a: AgentView, on: boolean, confirm = false) {
+  async function set(a: AgentView, on: boolean) {
     setBusy(true); setNote(undefined);
     try {
-      const v = await api.setAgentSudo(a.id, on, confirm);
+      const v = await api.setAgentSudo(a.id, on);
       setAgents((list) => list?.map((x) => (x.id === v.id ? v : x)));
-      setConfirming(undefined);
       setNote({ ok: true, text: t(on ? "settings.agents.on" : "settings.agents.off", { name: a.name }) });
-    } catch (e) {
-      if (e instanceof ApiError && e.code === "sudo_has_grants") {
-        let grants: readonly string[] = [];
-        try { grants = vault ? (await api.vaultList()).filter((x) => x.kind !== "code_host" && x.grantedTo.includes(a.id)).map((x) => x.service) : []; } catch { /* listed by name below if known */ }
-        setConfirming({ agent: a, grants });
-      } else fail(e);
-    } finally { setBusy(false); }
+    } catch (e) { fail(e); } finally { setBusy(false); }
   }
 
   return (
@@ -60,15 +51,6 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
       <h2>{tr("settings.agents.heading")}</h2>
       <p className="admin-sub">{tr("settings.agents.lead")}</p>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="sudo-note">{note.text}</p> : null}
-      {confirming ? (
-        <div className="confirm-card" role="alert" data-testid="sudo-confirm">
-          <p>{tr("settings.agents.confirm", { name: confirming.agent.name, grants: confirming.grants.length > 0 ? tr("settings.agents.confirm.grants", { list: confirming.grants.join(", ") }) : tr("settings.agents.confirm.noGrants") })}</p>
-          <div className="row">
-            <button type="button" className="danger" data-testid="sudo-confirm-yes" disabled={busy} onClick={() => void set(confirming.agent, true, true)}>{tr("settings.agents.confirm.yes")}</button>
-            <button type="button" data-testid="sudo-confirm-no" disabled={busy} onClick={() => setConfirming(undefined)}>{tr("common.cancel")}</button>
-          </div>
-        </div>
-      ) : null}
       {agents === undefined ? <p>{tr("common.loading")}</p> : agents.length === 0 ? <p className="admin-sub">{tr("settings.agents.none")}</p> : (
         // Owner request (2026-12-16): the org chart's order, reports indented under their manager, a fold per manager; an agent
         // with sudo on always shows (QA), as a granted agent does in Passwords.

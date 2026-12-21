@@ -31,7 +31,6 @@ export function vaultErrorText(e: unknown, service?: string): string {
     if (e.code === "token_scope") return t("passwords.err.tokenScope");
     if (e.code === "grant_not_eligible") return t("passwords.err.notEligible");
     if (e.code === "site_required") return t("passwords.err.siteRequired");
-    if (e.code === "grant_sudo") return t("passwords.err.sudo");
     if (e.code === "bad_request") return t("passwords.err.badRequest");
     if (e.status === 403) return forbiddenText(e);
   }
@@ -89,8 +88,8 @@ export function lastUsedText(e: VaultRow, nameOf: (id: string) => string | undef
 /** D122 vault_request: what a Needs-you card hands to this page. The site is a bare https origin the agent asked for. */
 export interface PasswordAsk { readonly requestId: number; readonly site: string; readonly agentId: string }
 
-/** Whether this agent may be given a password at all (D37: not on another computer; D71: not with sudo). */
-const grantable = (a: VaultAgent | undefined) => a !== undefined && !a.external && a.sudo !== true;
+/** Whether this agent may be given a password at all (D37: not on another computer; sudo no longer matters, #455). */
+const grantable = (a: VaultAgent | undefined) => a !== undefined && !a.external;
 
 export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask, onAskDone }: {
   api: Api; agents: readonly VaultAgent[]; agentsUse: boolean; onSignedOut: () => void; onBack?: (() => void) | undefined;
@@ -126,7 +125,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
     <div className="admin-note vault-ask" role="status" data-testid="vault-ask">
       <p>{rich(tr("passwords.ask.line", { id: ask.requestId }), { name: <b>{askName}</b> })}</p>
       <code className="vault-ask-site" data-testid="vault-ask-site">{ask.site}</code>
-      <p className="admin-sub">{tr("passwords.ask.check")}{askAgent && !grantable(askAgent) ? ` ${tr(askAgent.sudo ? "passwords.ask.cantSudo" : "passwords.ask.cant", { name: askName })}` : ""}</p>
+      <p className="admin-sub">{tr("passwords.ask.check")}{askAgent && !grantable(askAgent) ? ` ${tr("passwords.ask.cant", { name: askName })}` : ""}</p>
     </div>
   ) : null;
 
@@ -402,7 +401,7 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
 
 /**
  * D122: which agents may use one login, as switches. Each switch saves at once (the full list goes to the server). Agents on
- * other computers are never offered (D37); an agent with sudo can't be given a password (D71), only have one taken away.
+ * other computers are never offered (D37).
  */
 function GrantToggles({ entry, agents, busy, onSet }: {
   entry: VaultEntryView; agents: readonly VaultAgent[]; busy: boolean; onSet: (ids: readonly string[]) => Promise<boolean>;
@@ -431,11 +430,9 @@ function GrantToggles({ entry, agents, busy, onSet }: {
             if (it.kind !== "agent") return <span>{it.name}</span>;
             const a = it.agent;
             const on = current.includes(a.id);
-            const blocked = a.sudo === true && !on;
             return (
               <label className="vault-agent">
-                <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} disabled={blocked} onChange={() => flip(a.id)} /> <FitName name={a.name} />
-                {a.sudo ? <span className="admin-sub" data-testid={`vault-grant-sudo-${entry.service}-${a.name}`}> {tr(blocked ? "passwords.sudo.blocked" : "passwords.sudo.on")}</span> : null}
+                <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} onChange={() => flip(a.id)} /> <FitName name={a.name} />
               </label>
             );
           }} />

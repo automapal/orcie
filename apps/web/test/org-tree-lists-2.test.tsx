@@ -55,7 +55,7 @@ describe("Settings → Agents (sudo)", () => {
     const api = { agents: vi.fn(async () => [ag("b", "Bea", "l", true), ag("c", "Cy", "l"), ag("l", "Lead")]), setAgentSudo: vi.fn(), vaultList: vi.fn(async () => []) } as unknown as Api;
     render(<AgentsSudoSection api={api} onSignedOut={() => undefined} vault />);
     const list = await screen.findByTestId("sudo-agents");
-    expect(lines(list)).toEqual(["LeadNo sudo", "  BeaSudo on: can't use passwords"]); // Cy stays folded
+    expect(lines(list)).toEqual(["LeadNo sudo", "  BeaSudo on"]); // Cy stays folded
   });
 });
 

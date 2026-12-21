@@ -109,10 +109,10 @@ describe("D122 password requests: Passwords opened from one", () => {
     await waitFor(() => expect(a.vaultCreate).toHaveBeenCalled());
     expect(a.vaultSetGrants).not.toHaveBeenCalled();
   });
-  it("an agent with sudo is offered nothing, and the page says why", async () => {
+  it("an agent with sudo is offered the grant like any other (#455)", async () => {
     const a = vault([]);
     render(<PasswordsPage api={a} agents={AGENTS} agentsUse onSignedOut={() => undefined} ask={{ ...ASK, agentId: "root" }} />);
-    expect(await screen.findByTestId("vault-ask")).toHaveTextContent("Root can't be given passwords while it has sudo");
-    expect(screen.queryByTestId("vault-ask-grant-new")).toBeNull();
+    expect(await screen.findByTestId("vault-ask")).not.toHaveTextContent("while it has sudo");
+    expect(screen.getByTestId("vault-ask-grant-new")).toBeInTheDocument();
   });
 });
