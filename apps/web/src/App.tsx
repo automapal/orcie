@@ -365,7 +365,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [agentAccounts, setAgentAccounts] = useState<Readonly<Record<string, string>>>({});
   useEffect(() => {
     if (!isOwner) { setAgentAccounts((cur) => (Object.keys(cur).length === 0 ? cur : {})); return; }
-    const list = allAgents.filter((a) => a.providerId && typeof (a as { providerAccountId?: unknown }).providerAccountId === "string");
+    // Only fetch accounts for agents that actually have a signed-out-account notice: every agent now carries a default
+    // providerAccountId, so fetching for all of them would call the accounts route for providers (e.g. fake) needlessly.
+    const noticeIds = new Set<string>();
+    for (const list of Object.values(state.messages)) for (const m of list) {
+      const mm = m as { noticeCode?: unknown; noticeReason?: unknown; noticeAgentId?: unknown };
+      if ((mm.noticeCode === "provider_signed_out" || mm.noticeReason === "turn.provider_signed_out") && typeof mm.noticeAgentId === "string") noticeIds.add(mm.noticeAgentId);
+    }
+    const list = allAgents.filter((a) => noticeIds.has(a.id) && a.providerId && typeof (a as { providerAccountId?: unknown }).providerAccountId === "string");
     const loadAccounts = (api as { providerAccounts?: (providerId: string) => Promise<readonly ProviderAccount[]> }).providerAccounts;
     if (list.length === 0 || typeof loadAccounts !== "function") { setAgentAccounts((cur) => (Object.keys(cur).length === 0 ? cur : {})); return; }
     const pids = [...new Set(list.map((a) => a.providerId))];
@@ -385,7 +392,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       setAgentAccounts(next);
     });
     return () => { live = false; };
-  }, [allAgents, api, goSignedOut, isOwner]);
+  }, [allAgents, api, goSignedOut, isOwner, state.messages]);
 
   const selectedId = location.kind === "conversation" ? location.id : undefined;
   const selected = conversations.find((c) => c.id === selectedId);
