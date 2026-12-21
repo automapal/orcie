@@ -39,6 +39,8 @@ export function createHiring(d: {
   host: HostResources;
   audit: AuditLog;
   clock: Clock;
+  /** #474: provider accounts. check = the refusal for a pick (account_not_for_provider / provider_not_signed_in); first = the account used with no pick. */
+  accounts?: { check: (providerId: string, accountId: string) => Promise<{ code: string; error: string } | undefined>; first: (providerId: string) => Promise<string | undefined> };
   /** Starts a hired agent's container (fire and forget). */
   started?: (agentId: string) => void;
   caps?: HireCaps;
@@ -112,7 +114,8 @@ export function createHiring(d: {
         if (typeof args === "object" && args !== null && "web" in args) return refuse(ctx, name, "only the owner can switch web access");
         if (typeof args === "object" && args !== null && "browser" in args) return refuse(ctx, name, "only the owner can switch the browser");
         // #206: the org (team, manager, responsibilities) is checked first and set right after the hire, with the owner's rules.
-        const { org: orgRaw, ...rest } = typeof args === "object" && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : { org: undefined };
+        const { org: orgRaw, providerAccountId: acctRaw, ...rest } = typeof args === "object" && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : { org: undefined, providerAccountId: undefined };
+        if (acctRaw !== undefined && (typeof acctRaw !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(acctRaw))) return refuse(ctx, name, "account_not_for_provider: providerAccountId is not a valid id");
         const org = orgRaw === undefined ? undefined : orgArg(orgRaw);
         if (org && !org.ok) return refuse(ctx, name, org.error);
         if (org && !d.setOrg) return refuse(ctx, name, "org can't be set on this Orcie");
@@ -130,12 +133,17 @@ export function createHiring(d: {
         const model = parsed.value.model ?? (pid === caller.providerId ? caller.model : offered?.find((m) => modelSupported(pid, m)) ?? offered?.[0] ?? defaultModel(pid) ?? caller.model);
         const wrong = checkModelFor(pid, model, offered ? listsWith(pid, offered) : undefined);
         if (wrong) return refuse(ctx, name, `${wrong.code}: ${wrong.error}`);
-        return d.signedIn(pid).then((ok) => {
+        return d.signedIn(pid).then(async (ok) => {
         if (!ok) { const r = providerNotSignedIn(pid); return refuse(ctx, name, `${r.code}: ${r.error}`); }
+        let account: string | undefined;
+        if (d.accounts) {
+          if (typeof acctRaw === "string") { const bad = await d.accounts.check(pid, acctRaw); if (bad) return refuse(ctx, name, `${bad.code}: ${bad.error}`); account = acctRaw; }
+          else account = await d.accounts.first(pid);
+        }
         if (d.store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return refuse(ctx, name, "an agent with that name exists");
         const capped = checkHireCaps(d.store, d.clock.now(), d.caps);
         if (capped) return refuse(ctx, name, capped);
-        const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model, ...(parsed.value.resources ?? {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}) });
+        const a = d.store.createAgent({ ...(account ? { providerAccountId: account } : {}), name: parsed.value.name, providerId: parsed.value.providerId, model, ...(parsed.value.resources ?? {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}) });
         d.audit.record({ kind: "hr.hired", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `hired ${a.name}` }, d.clock.now());
         // The sidebar learns of the new agent and its DM at once (the client refetches on an id it doesn't know).
         d.store.publishEvent({ type: "agent", agentId: a.id, status: "idle", workingIn: [] });
