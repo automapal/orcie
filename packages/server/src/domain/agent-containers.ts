@@ -1,5 +1,6 @@
 /** The image label naming the build an image came from (setup and `up` set it; see cli/ops.ts). */
 export const IMAGE_BUILD_LABEL = "com.automapal.orcie.version";
+import { accountCredentials } from "./provider-accounts.js";
 import { BROWSER_PROVIDERS, RELAXED_BROWSER_PROVIDERS } from "./relaxed.js";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -20,6 +21,9 @@ export interface AgentContainers {
   canRun?(providerId: string): boolean;
   /** The agent's provider (fixed at the hire), asked at every start: it picks the image (P1). */
   useProvider(providerFor: (agentId: string) => string | undefined): void;
+  /** #474: the account an agent uses (asked at every start and model call); undefined: the provider's Default. */
+  useAccount?(accountFor: (agentId: string) => string | undefined): void;
+  accountOf?(agentId: string): string | undefined;
   /** Whether the agent has its browser on (agent-browser B2), asked at every start. */
   useBrowser(browserFor: (agentId: string) => boolean): void;
   /** D71: whether the agent's container gets sudo (the owner's switch). */
@@ -133,6 +137,7 @@ export function createAgentContainers(opts: {
   const providerBrowser = (providerId: string) => BROWSER_PROVIDERS.includes(providerId) || (relaxedOn() && RELAXED_BROWSER_PROVIDERS.includes(providerId));
   let browserOffFor: ((agentId: string, off: BrowserOff | undefined) => void) | undefined;
   let providerFor: (agentId: string) => string | undefined = () => undefined;
+  let accountFor: (agentId: string) => string | undefined = () => undefined;
   const imageFor = (providerId: string): string => {
     if (providerId === "claude" || providerId === "openrouter" || providerId === "deepseek") return opts.image; // D112: OpenRouter agents run Claude Code
     const img = opts.images?.[providerId];
@@ -187,6 +192,8 @@ export function createAgentContainers(opts: {
     useBrowser(fn) { browserFor = fn; },
     useBrowserOff(fn) { browserOffFor = fn; },
     useProvider(fn) { providerFor = fn; },
+    useAccount(fn) { accountFor = fn; },
+    accountOf: (agentId) => accountFor(agentId),
     canRun: (providerId) => providerId === "claude" || providerId === "openrouter" || providerId === "deepseek" || !!opts.images?.[providerId],
     async startBrowser(agentId) {
       const providerId = providerFor(agentId) ?? "claude";
@@ -246,7 +253,7 @@ export function createAgentContainers(opts: {
       await shrinking.get(agentId);
       const providerId = providerFor(agentId) ?? "claude";
       // Refused before anything is made: the provider must be signed in, and have an image (fails closed, never another one's).
-      if (!opts.credentials.get("provider", providerId)) throw new Error(`${providerId.slice(0, 40)} is not signed in`);
+      if (!accountCredentials(opts.credentials, accountFor(agentId)).get("provider", providerId)) throw new Error(`${providerId.slice(0, 40)} is not signed in`);
       const image = imageFor(providerId);
       await requireBuild(image);
       let t = token(agentId);

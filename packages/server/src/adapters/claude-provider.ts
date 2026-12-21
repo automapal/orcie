@@ -5,6 +5,7 @@ import { findOnPath } from "./platform.js";
 import { safeHost } from "../domain/activity.js";
 import { anthropicRules, createModelLimiter, proxyModelCall, type ModelLimiter, type ModelRules } from "./model-proxy.js";
 import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
+import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
 import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type FileIO, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
 
 /** A tool_use id as the CLI makes them; anything else from the container is dropped. */
@@ -40,6 +41,8 @@ type Line = { type: string; [k: string]: unknown };
 export interface ClaudeProviderOptions {
   runtime: ContainerRuntime;
   credentials: CredentialStore;
+  /** #474: the account an agent uses; its model calls use that account's credential. */
+  accountOf?: AccountOf;
   /** The agent's own platform token, which the service in its container checks on every turn. */
   agentToken(agentId: string): string | undefined;
   fetch?: typeof fetch;
@@ -114,7 +117,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
       return opts.credentials.get("provider", CLAUDE_PROVIDER_ID) ? "ok" : "missing";
     },
     runTurn: (input) => runContainerTurn({ providerId: CLAUDE_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
-      credential: () => opts.credentials.get("provider", CLAUDE_PROVIDER_ID), rules: anthropicRules(opts.modelUpstream), ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
+      credential: () => accountCredentials(opts.credentials, opts.accountOf?.(input.agentId)).get("provider", CLAUDE_PROVIDER_ID), rules: anthropicRules(opts.modelUpstream), ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }
 

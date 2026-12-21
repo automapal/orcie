@@ -156,7 +156,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       d.control.addUsage(agentId, day, estimatedTokens, 1);
       // D120: an external agent's reply is one turn, counted to whoever the batch it answered counts to; its tokens are estimates.
       // #374: the estimated fallback goes to inputTokens, matching the priced tokens charged to the budget.
-      if (d.usage) { const payer = d.usage.payer(c, handled); d.usage.started(agentId, c, payer); const ag = d.store.agent(agentId); d.usage.count({ agentId, providerId: ag?.providerId ?? "", model: ag?.model ?? "", payer, inputTokens: estimatedTokens, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, estimated: true, turn: true }); d.usage.ended(agentId, c); }
+      if (d.usage) { const payer = d.usage.payer(c, handled); d.usage.started(agentId, c, payer); const ag = d.store.agent(agentId); d.usage.count({ agentId, providerId: ag?.providerId ?? "", model: ag?.model ?? "", providerAccountId: ag?.providerAccountId, payer, inputTokens: estimatedTokens, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, estimated: true, turn: true }); d.usage.ended(agentId, c); }
       if (!ok) { refuse(agentId, "reply refused by the router"); return out(423, { error: "the reply could not be posted (paused, laid off or removed)", code: "blocked" }); }
       d.audit.record({ kind: "external.reply", agentId, conversationId: c, detail: `${tx!.length} characters` }, now());
       return out(200, { posted: lastOwn(agentId, c, before) });

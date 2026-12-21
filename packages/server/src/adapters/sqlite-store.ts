@@ -378,7 +378,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       return Number(res.changes) > 0 ? this.agent(agentId) : undefined;
     },
     providerAccounts(providerId) {
-      return (q("SELECT * FROM provider_accounts WHERE workspace_id=? AND provider_id=? ORDER BY added_at, id").all(workspaceId, providerId) as any[]).map(accountOf);
+      return (q("SELECT * FROM provider_accounts WHERE workspace_id=? AND provider_id=? ORDER BY (id = 'default') DESC, added_at, id").all(workspaceId, providerId) as any[]).map(accountOf);
     },
     providerAccount(providerId, accountId) {
       const r = q("SELECT * FROM provider_accounts WHERE workspace_id=? AND provider_id=? AND id=?").get(workspaceId, providerId, accountId);
