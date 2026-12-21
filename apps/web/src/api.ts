@@ -1398,6 +1398,7 @@ export class Api {
   async createAgent(body: CreateAgentBody): Promise<AgentView> {
     if (!AGENT_NAME_PATTERN.test(body.name)) throw new Error("invalid agent name");
     const closed: Record<string, unknown> = { name: body.name, providerId: body.providerId };
+    if (body.providerAccountId !== undefined) closed["providerAccountId"] = Api.id(body.providerAccountId);
     if (body.model !== undefined) closed["model"] = body.model;
     if (body.resources !== undefined) {
       const { cpus, memoryMb } = body.resources;

@@ -1875,7 +1875,7 @@
  "hire.err.host_claude_only": "An agent on this Mac runs on Claude only.",
  "hire.err.host_no_container_options": "An agent on this Mac has no size, web access or browser to set.",
  "hire.err.name_taken": "An agent already has that name.",
- "hire.err.provider_not_signed_in": "Claude isn't signed in on this Orcie. Sign in under Settings → AI providers first.",
+ "hire.err.provider_not_signed_in": "Claude or that Claude account isn't signed in on this Orcie. Sign in under Settings → AI providers first.",
  "hire.err.default": "The hire didn't work. Try again.",
  "hire.backToChat": "Back to the chat",
  "signin.lan.title": "Sign in with a link from the server",
@@ -1886,7 +1886,7 @@
  "res.err.model_not_for_provider": "That model isn't one of this agent's provider's models. Nothing was changed.",
  "res.err.provider_via_resources": "The provider changes from Resources and model only. Nothing was changed.",
  "res.err.provider_switch_running": "This agent is already moving to another provider or being laid off. Wait for that to finish, then try again.",
- "res.err.provider_not_signed_in": "That provider isn't signed in on this Orcie. Sign in to it in Settings, then try again. Nothing was changed.",
+ "res.err.provider_not_signed_in": "That provider or account isn't signed in on this Orcie. Sign in to it in Settings, then try again. Nothing was changed.",
  "res.err.disk_too_small": "The files already on the disk don't fit in that size. Pick a bigger one. Nothing was changed.",
  "res.err.disk_shrink_needs_stop": "The agent is working right now. Try a smaller disk again when it's idle. Nothing was changed.",
  "res.err.disk_resize_running": "A disk change is already running for this agent. Wait for it to finish, then try again.",
@@ -2574,5 +2574,8 @@
  "roomPending.invite": "{who} invites you to the room “{room}”.",
  "roomPending.accept": "Accept",
  "roomPending.decline": "Decline",
- "roomPending.gone": "That request has already been answered or has expired."
+ "roomPending.gone": "That request has already been answered or has expired.",
+ "hire.account": "Account",
+ "hire.err.account_not_for_provider": "That account isn't one of Claude's accounts on this Orcie. Pick another account or sign in under Settings → AI providers.",
+ "agent.res.accountChanged": "{name} will switch accounts once its current reply is done, then restart. Memory and work carry over."
 }

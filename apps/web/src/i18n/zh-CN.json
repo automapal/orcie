@@ -1839,7 +1839,7 @@
  "hire.err.host_claude_only": "这台 Mac 上的智能体只能使用 Claude。",
  "hire.err.host_no_container_options": "这台 Mac 上的智能体没有规格、联网访问或浏览器可设置。",
  "hire.err.name_taken": "已有智能体使用这个名称。",
- "hire.err.provider_not_signed_in": "这个 Orcie 上还没有登录 Claude。请先在“设置 → AI 服务商”中登录。",
+ "hire.err.provider_not_signed_in": "这个 Orcie 上还没有登录 Claude 或该 Claude 账号。请先在“设置 → AI 服务商”中登录。",
  "hire.err.default": "聘用没有成功。请再试一次。",
  "hire.backToChat": "返回聊天",
  "signin.lan.title": "用服务器上的链接登录",
@@ -1850,7 +1850,7 @@
  "res.err.model_not_for_provider": "这个模型不属于该智能体的服务商。没有做任何更改。",
  "res.err.provider_via_resources": "服务商只能在“资源和模型”里更改。没有做任何更改。",
  "res.err.provider_switch_running": "这个智能体已经在切换服务商，或正在被解聘。请等它完成后再试。",
- "res.err.provider_not_signed_in": "这个 Orcie 上还没有登录该服务商。请先在设置中登录，再试一次。没有做任何更改。",
+ "res.err.provider_not_signed_in": "这个 Orcie 上还没有登录该服务商或账号。请先在设置中登录，再试一次。没有做任何更改。",
  "res.err.disk_too_small": "磁盘里已有的文件放不进这个大小。请选一个更大的。没有做任何更改。",
  "res.err.disk_shrink_needs_stop": "智能体正在工作。请等它空闲后再试缩小磁盘。没有做任何更改。",
  "res.err.disk_resize_running": "这个智能体已有一次磁盘调整正在进行。请等它完成后再试。",
@@ -2532,5 +2532,8 @@
  "roomPending.invite": "{who} 邀请你加入房间“{room}”。",
  "roomPending.accept": "接受",
  "roomPending.decline": "拒绝",
- "roomPending.gone": "该请求已被回复或已过期。"
+ "roomPending.gone": "该请求已被回复或已过期。",
+ "hire.account": "账号",
+ "hire.err.account_not_for_provider": "这个账号不是这个 Orcie 上 Claude 的账号。请选另一个账号，或在“设置 → AI 服务商”中登录。",
+ "agent.res.accountChanged": "{name} 会在当前回复结束后切换账号并重启。记忆和工作会保留。"
 }
