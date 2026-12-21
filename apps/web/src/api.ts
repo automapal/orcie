@@ -916,9 +916,9 @@ export function normalizeLocalEndpoint(raw: unknown): LocalEndpoint | undefined 
   if (!a || typeof a["id"] !== "string" || !isValidId(a["id"]) || typeof a["label"] !== "string") return undefined;
   const toolsOk: Record<string, boolean> = {};
   const t = a["toolsOk"];
-  if (t && typeof t === "object") for (const [k, v] of Object.entries(t)) if (typeof v === "boolean" && MODEL_NAME.test(k)) toolsOk[k] = v;
+  if (t && typeof t === "object") for (const [k, v] of Object.entries(t)) if (typeof v === "boolean" && LOCAL_MODEL_NAME.test(k)) toolsOk[k] = v;
   return { id: a["id"], label: a["label"], baseUrl: typeof a["baseUrl"] === "string" ? a["baseUrl"].slice(0, 300) : "", hasKey: a["hasKey"] === true,
-    models: modelList(a["models"]), toolsOk, lastCheck: typeof a["lastCheck"] === "string" ? a["lastCheck"] : "" };
+    models: modelList(a["models"], LOCAL_MODEL_NAME), toolsOk, lastCheck: typeof a["lastCheck"] === "string" ? a["lastCheck"] : "" };
 }
 /** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
 export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string;
@@ -931,7 +931,9 @@ export interface LocalEndpointModels { readonly label: string; readonly models: 
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 /** An account can list every model it offers (dozens); a bad entry or a repeat is dropped, and 500 is plenty. */
 const MAX_MODELS = 500;
-const modelList = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((m): m is string => typeof m === "string" && MODEL_NAME.test(m)))].slice(0, MAX_MODELS) : []);
+/** #558: a local server names models as it likes (Ollama `qwen2.5-coder:7b`, LM Studio `org/model`); these never reach a CLI flag. */
+const LOCAL_MODEL_NAME = /^[a-z0-9][a-z0-9._:/-]{0,127}$/i;
+const modelList = (v: unknown, re: RegExp = MODEL_NAME): string[] => (Array.isArray(v) ? [...new Set(v.filter((m): m is string => typeof m === "string" && re.test(m)))].slice(0, MAX_MODELS) : []);
 export interface ThreadView { readonly parent: MessageView; readonly replies: readonly MessageView[] }
 export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
 

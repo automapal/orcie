@@ -1,7 +1,7 @@
 // #558 slice 2: the Local model card (endpoints, check again, tools chip) and local models in the hire picker. [automapal-orcie-fe-2]
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type Api, type LocalEndpoint, type ProviderModels } from "../src/api";
+import { ApiError, normalizeLocalEndpoint, type Api, type LocalEndpoint, type ProviderModels } from "../src/api";
 import { HireForm } from "../src/HireForm";
 import { LocalModelCard, localErrorKey } from "../src/LocalModelCard";
 import { setLocale } from "../src/i18n";
@@ -18,6 +18,15 @@ function fakeApi(list: LocalEndpoint[]) {
     signOutProviderAccount: vi.fn(async () => undefined) };
 }
 const mount = (a: ReturnType<typeof fakeApi>) => render(<LocalModelCard api={a as unknown as Api} rev={0} onSignedOut={vi.fn()} onChanged={vi.fn()} note={vi.fn()} />);
+
+describe("#558 local endpoint model names", () => {
+  it("keeps Ollama tags and LM Studio paths, drops junk", () => {
+    const e = normalizeLocalEndpoint({ id: "acct_a", label: "Lab", baseUrl: "http://10.0.0.5:11434", hasKey: false,
+      models: ["qwen2.5-coder:7b", "org/model", "ok", "-bad", "a b", "x".repeat(129)], toolsOk: { "qwen2.5-coder:7b": true, "org/model": false }, lastCheck: "" });
+    expect(e?.models).toEqual(["qwen2.5-coder:7b", "org/model", "ok"]);
+    expect(e?.toolsOk).toEqual({ "qwen2.5-coder:7b": true, "org/model": false });
+  });
+});
 
 describe("#558 Local model card", () => {
   it("lists endpoints with the tools chip per model", async () => {
