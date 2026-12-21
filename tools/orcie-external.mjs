@@ -14,6 +14,8 @@
 // agent, and gives the child ORCIE_EXTERNAL_SOCKET instead (QA on 13edcd8). Use Tailscale, or loopback: on a plain LAN address
 // the listener speaks unencrypted HTTP and anyone on that network can read the token.
 //
+// Other agents: `run --cli codex` (Codex, resumed per conversation) or `run --adapter <file.json>` (any CLI; see
+// docs/design/byo-agents.md). Env: ORCIE_AGENT_CLI, ORCIE_AGENT_ADAPTER.
 // Optional: ORCIE_AGENT_CMD (default "claude"), ORCIE_AGENT_ARGS (a JSON array of extra arguments, for example
 // '["--allowedTools","Bash(orcie-external read *)"]'), ORCIE_EXTERNAL_STATE (folder for session ids; default
 // ~/.orcie-external, mode 700).
@@ -126,35 +128,123 @@ function saveState(agentId, s) {
   writeFileSync(f, JSON.stringify(s), { mode: 0o600 }); chmodSync(f, 0o600);
 }
 
-/** One turn: the prompt on standard input; Claude Code's JSON result gives the reply text and the session to resume next time. */
+// ---- Agent adapters (BYO slice 1, docs/design/byo-agents.md) -------------------------------------------------------------
+// An adapter is data: a command name, argument lists, and how to read the output. It is never a shell string, the child is
+// spawned without a shell, the prompt always goes on standard input (so messages stay out of `ps`), and the turn never holds
+// the token. Placeholders (whole-argument or inside one): {system} {session} (resumeArgs only) {extra} (ORCIE_AGENT_ARGS, whole argument).
+const SESSION = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+const OUTPUTS = ["claude-json", "codex-jsonl", "text"];
+const SESSION_GONE = /no conversation found|session.*not found|could not find session|no rollout found|thread.*not found/i;
+
+const PRESETS = {
+  claude: { cmd: "claude", output: "claude-json", system: "arg",
+    args: ["-p", "--output-format", "json", "--append-system-prompt", "{system}", "{extra}"],
+    resumeArgs: ["-p", "--output-format", "json", "--append-system-prompt", "{system}", "--resume", "{session}", "{extra}"] },
+  codex: { cmd: "codex", output: "codex-jsonl", system: "prompt",
+    args: ["exec", "--json", "--skip-git-repo-check", "{extra}", "-"],
+    resumeArgs: ["exec", "--json", "--skip-git-repo-check", "{extra}", "resume", "{session}", "-"] },
+};
+export function presetAdapter(name) {
+  if (!Object.hasOwn(PRESETS, name)) throw new Error(`--cli must be claude or codex (or use --adapter <file>)`);
+  return structuredClone(PRESETS[name]);
+}
+
+export function validateAdapter(a) {
+  if (!a || typeof a !== "object" || Array.isArray(a)) throw new Error("adapter must be a JSON object");
+  for (const k of Object.keys(a)) if (!["version", "cmd", "args", "resumeArgs", "output", "system"].includes(k)) throw new Error(`unknown adapter key: ${k}`);
+  if (a.version !== undefined && a.version !== 1) throw new Error("adapter version must be 1");
+  if (typeof a.cmd !== "string" || a.cmd.length > 200 || !/^[A-Za-z0-9_./+-]+$/.test(a.cmd)) throw new Error("adapter cmd must be one program name or path (letters, digits and _ . / + -), not a shell string");
+  if (!OUTPUTS.includes(a.output)) throw new Error(`adapter output must be one of ${OUTPUTS.join(", ")}`);
+  const system = a.system ?? "prompt";
+  if (system !== "arg" && system !== "prompt") throw new Error("adapter system must be arg or prompt");
+  const list = (v, name) => {
+    if (!Array.isArray(v) || v.length > 64 || !v.every((x) => typeof x === "string" && x.length <= 2000)) throw new Error(`adapter ${name} must be an array of at most 64 strings of at most 2000 characters`);
+    if (v.some((x) => x.includes("{prompt}"))) throw new Error(`adapter ${name}: the prompt goes on standard input; there is no {prompt} placeholder`);
+    return v;
+  };
+  const args = list(a.args ?? [], "args");
+  if (args.some((x) => x.includes("{session}"))) throw new Error("adapter args: {session} belongs in resumeArgs");
+  const out = { cmd: a.cmd, args, output: a.output, system };
+  if (a.resumeArgs !== undefined) {
+    out.resumeArgs = list(a.resumeArgs, "resumeArgs");
+    if (!out.resumeArgs.some((x) => x.includes("{session}"))) throw new Error("adapter resumeArgs must contain {session}");
+  }
+  return out;
+}
+
+/** The command, arguments and standard input for one turn. */
+export function buildCommand(a, { system, prompt, session, extra = [] }) {
+  const resuming = session !== undefined && session !== null;
+  if (resuming && (typeof session !== "string" || !SESSION.test(session))) throw new Error("refusing a session id that is not a plain identifier");
+  const tpl = resuming && a.resumeArgs ? a.resumeArgs : a.args;
+  const args = []; let spliced = false;
+  for (const t of tpl) {
+    if (t === "{extra}") { args.push(...extra); spliced = true; continue; }
+    args.push(t.replaceAll("{system}", () => system).replaceAll("{session}", () => session ?? ""));
+  }
+  if (!spliced) args.push(...extra);
+  return { cmd: a.cmd, args, stdin: a.system === "prompt" ? `${system}\n\n${prompt}` : prompt };
+}
+
+/** Reads a finished turn. Throws with `sessionMissing` set (true only when a resumed session no longer exists). */
+export function parseAgentOutput(kind, out, code, err) {
+  const fail = (msg, extraText = "") => Object.assign(new Error(msg), { sessionMissing: SESSION_GONE.test(`${err}\n${extraText}`) });
+  const keep = (s) => (typeof s === "string" && SESSION.test(s) ? s : undefined);
+  const lines = out.trim().split("\n").filter(Boolean);
+  if (kind === "text") {
+    if (code !== 0) throw fail(`the agent failed (exit ${code})`);
+    return { text: out.trim(), session: undefined };
+  }
+  if (kind === "claude-json") {
+    let j; try { j = JSON.parse(lines.at(-1) ?? ""); } catch { throw fail(`the agent's output was not JSON (exit ${code})`); }
+    if (code !== 0 || j.is_error) throw fail(`the agent failed (exit ${code}${j.subtype ? `, ${j.subtype}` : ""})`, typeof j.result === "string" ? j.result : "");
+    return { text: typeof j.result === "string" ? j.result : "", session: keep(j.session_id) };
+  }
+  // codex-jsonl: `codex exec --json` events, one per line.
+  const events = []; for (const l of lines) { try { const e = JSON.parse(l); if (e && typeof e === "object") events.push(e); } catch { /* progress noise */ } }
+  if (code !== 0) throw fail(`the agent failed (exit ${code})`);
+  if (!events.length) throw fail(`the agent's output was not Codex JSONL events (exit ${code})`);
+  const bad = events.find((e) => e.type === "turn.failed" || e.type === "error");
+  if (bad) { const m = String(bad.error?.message ?? bad.message ?? "").slice(0, 200); throw fail(`the agent failed (${bad.type}${m ? `: ${m}` : ""})`, m); }
+  const started = events.find((e) => e.type === "thread.started");
+  const msgs = events.filter((e) => e.type === "item.completed" && e.item?.type === "agent_message" && typeof e.item.text === "string");
+  return { text: msgs.at(-1)?.item.text ?? "", session: keep(started?.thread_id) };
+}
+
+let ADAPTER = presetAdapter("claude");
+
+/** One turn: the prompt on standard input; the adapter says how to start the CLI and read the reply and session. */
 function runAgent(prompt, system, session, socketPath) {
   let extra = [];
   if (env.ORCIE_AGENT_ARGS) { extra = JSON.parse(env.ORCIE_AGENT_ARGS); if (!Array.isArray(extra) || !extra.every((x) => typeof x === "string")) throw new Error("ORCIE_AGENT_ARGS must be a JSON array of strings"); }
-  const args = ["-p", "--output-format", "json", "--append-system-prompt", system, ...(session ? ["--resume", session] : []), ...extra];
   return new Promise((resolve, reject) => {
+    let t; try { t = buildCommand(ADAPTER, { system, prompt, session, extra }); } catch (e) { return reject(e); }
     const childEnv = { ...env, ...(socketPath ? { ORCIE_EXTERNAL_SOCKET: socketPath } : {}) };
     delete childEnv.ORCIE_TOKEN; // the turn never holds the token (QA on 13edcd8)
-    const child = spawn(env.ORCIE_AGENT_CMD ?? "claude", args, { stdio: ["pipe", "pipe", "pipe"], env: childEnv });
+    const child = spawn(t.cmd, t.args, { stdio: ["pipe", "pipe", "pipe"], env: childEnv });
     let out = "", err = "";
     child.stderr.on("data", (d) => { err += d; if (err.length > 8000) err = err.slice(-8000); });
     child.stdout.on("data", (d) => { out += d; });
     child.on("error", reject);
-    child.on("close", (code) => {
-      let j; try { j = JSON.parse(out.trim().split("\n").filter(Boolean).at(-1) ?? ""); } catch {
-        const e = new Error(`the agent's output was not JSON (exit ${code})`);
-        e.sessionMissing = /no conversation found|session.*not found|could not find session/i.test(err);
-        return reject(e);
-      }
-      if (code !== 0 || j.is_error) {
-        const e = new Error(`the agent failed (exit ${code}${j.subtype ? `, ${j.subtype}` : ""})`);
-        // Only a resumed session that no longer exists justifies starting over (QA on 13edcd8).
-        e.sessionMissing = /no conversation found|session.*not found|could not find session/i.test(`${err}\n${typeof j.result === "string" ? j.result : ""}`);
-        return reject(e);
-      }
-      resolve({ text: typeof j.result === "string" ? j.result : "", session: typeof j.session_id === "string" ? j.session_id : undefined });
-    });
-    child.stdin.end(prompt);
+    child.on("close", (code) => { try { resolve(parseAgentOutput(ADAPTER.output, out, code, err)); } catch (e) { reject(e); } });
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(t.stdin);
   });
+}
+
+/** --cli / --adapter (or ORCIE_AGENT_CLI / ORCIE_AGENT_ADAPTER); ORCIE_AGENT_CMD renames the program of a preset. */
+export function chooseAdapter(rest, environ = env) {
+  const opt = (k) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : undefined; };
+  const cli = opt("--cli") ?? environ.ORCIE_AGENT_CLI, file = opt("--adapter") ?? environ.ORCIE_AGENT_ADAPTER;
+  if (cli && file) throw new Error("adapter: use --cli or --adapter, not both");
+  if (file) {
+    const raw = readFileSync(file, "utf8"); if (raw.length > 16_384) throw new Error("adapter: file is too large");
+    let j; try { j = JSON.parse(raw); } catch { throw new Error("adapter: file is not JSON"); }
+    return validateAdapter(j);
+  }
+  const a = validateAdapter(presetAdapter(cli ?? "claude"));
+  if (environ.ORCIE_AGENT_CMD) a.cmd = environ.ORCIE_AGENT_CMD;
+  return a;
 }
 
 async function answer(me, state, item, socketPath) {
@@ -210,7 +300,8 @@ async function readStdin() { let s = ""; for await (const c of process.stdin) s 
 
 async function main(argv) {
   const [cmd = "run", ...rest] = argv;
-  if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 16).map((l) => l.slice(3)).join("\n")); return 0; }
+  if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 19).map((l) => l.slice(3)).join("\n")); return 0; }
+  if (cmd === "run") { try { ADAPTER = chooseAdapter(rest); } catch (e) { console.error(e.message.startsWith("adapter") || e.message.startsWith("--cli") ? e.message : `adapter: ${e.message}`); return 2; } }
   const inTurn = !TOKEN && !!SOCKET && ["read", "send", "conversations"].includes(cmd);
   if (!inTurn) {
     if (!/^https?:\/\/[^/]+.*\/x\/v1$/.test(BASE)) { console.error("Set ORCIE_URL to the listener address shown with the token, ending in /x/v1."); return 2; }
