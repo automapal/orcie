@@ -121,7 +121,7 @@ export interface WorkLogEntry {
  *   members get `agent-unavailable` instead.
  * - `provider_signed_out` (P0): the agent's AI provider isn't signed in, so its turn was refused.
  *   Owner views only, like the provider state itself; members get `agent-unavailable`.
- * - `agent-container-down`: the agent's container isn't running or doesn't answer. `provider-limit`: the AI provider answered
+ * - `agent-container-down`: the agent's container isn't running or doesn't answer. `local_unreachable` (#558): the hired local model's endpoint did not answer, and nothing else was tried. `provider-limit`: the AI provider answered
  *   429 (a usage or rate limit) and the turn failed. `guest-tools-refused`: in another Orcie's shared room (a mirror), the
  *   agent was asked for tool work it may only do at home. All owner views only; members get `agent-unavailable`.
  */
@@ -134,6 +134,7 @@ export type NoticeCode =
   | "provider_signed_out"
   | "agent-container-down"
   | "provider-limit"
+  | "local_unreachable"
   | "guest-tools-refused";
 
 /** Codes a member may ever see. Owner-only codes must be replaced or withheld for members. */
@@ -148,6 +149,7 @@ export function noticeVisibleToMembers(code: NoticeCode): boolean {
     case "provider_signed_out":
     case "agent-container-down":
     case "provider-limit":
+    case "local_unreachable":
     case "guest-tools-refused":
       return false;
     default:

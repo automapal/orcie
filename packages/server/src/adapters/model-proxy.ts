@@ -286,6 +286,10 @@ export function localRules(base: string): ModelRules {
 export interface ModelCallLine { id: string; provider: string; method: string; path: string; headers?: unknown; length?: unknown }
 export interface ModelProxyDeps {
   fetch: typeof fetch;
+  /** #558: the fetch for the provider call only (a local endpoint's pinned one); the container's own calls use `fetch`. */
+  upstreamFetch?: typeof fetch;
+  /** #558: told when the provider call could not connect at all. */
+  onUnreachable?: () => void;
   /** The container's agent service and its token. */
   base: string; agentToken: string;
   /** Commander item 3b: told the provider's status for each answer that came back (the turn uses a 429 to name a usage limit). */
@@ -390,10 +394,11 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
     }
     let up: Response;
     try {
-      up = await d.fetch(target.url, { method: l.method, headers: target.headers, ...(body ? { body } : {}), redirect: "manual", signal });
+      up = await (d.upstreamFetch ?? d.fetch)(target.url, { method: l.method, headers: target.headers, ...(body ? { body } : {}), redirect: "manual", signal });
     } catch (e) {
       remember(0); note("failed", { status: 0 });
       if (signal.aborted) return;
+      d.onUnreachable?.();
       return refuse(502, "the provider could not be reached");
     }
     // A redirect would carry the real credential elsewhere: never followed, and its target is not passed on either.

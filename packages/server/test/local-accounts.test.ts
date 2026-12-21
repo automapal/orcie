@@ -84,3 +84,24 @@ describe("local endpoints over HTTP (#558)", () => {
     for (const f of readdirSync(dir).filter((n) => n.endsWith(".db"))) expect(readFileSync(join(dir, f)).includes("sekret-key-123")).toBe(false);
   });
 });
+
+describe("hiring onto a local endpoint (#558)", () => {
+  it("hires with the endpoint's model, not a model it doesn't serve; usage is priced at 0", async () => {
+    const up = await upstream();
+    dir = mkdtempSync(join(tmpdir(), "orcie-local-"));
+    const providers = createProviderRegistry(); providers.register(new FakeProvider("claude"));
+    const { createLocalProvider } = await import("../src/adapters/local-provider.js");
+    const { FakeRuntime } = await import("../src/adapters/fake-runtime.js");
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude",
+      localProvider: (d) => createLocalProvider({ runtime: new FakeRuntime(), credentials: { get: () => undefined, put() {}, delete() {}, list: () => [] } as never, agentToken: () => undefined, ...d }) });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+    const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const { account } = await (await call("POST", A, { label: "Mac", baseUrl: up.url })).json() as { account: { id: string } };
+    const bad = await call("POST", "/api/agents", { name: "Zed", providerId: "local", model: "gpt-9", providerAccountId: account.id });
+    expect(bad.status).toBe(400);
+    const ok = await call("POST", "/api/agents", { name: "Lin", providerId: "local", model: "qwen", providerAccountId: account.id });
+    expect([ok.status, await ok.text()].slice(0, 1)).toEqual([201]);
+    const { usageCost } = await import("@orcie/contract");
+    expect(usageCost("local", "qwen", 1000, 1000)).toBe(0);
+  });
+});

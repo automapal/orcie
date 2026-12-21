@@ -139,7 +139,7 @@ export function createAgentContainers(opts: {
   let providerFor: (agentId: string) => string | undefined = () => undefined;
   let accountFor: (agentId: string) => string | undefined = () => undefined;
   const imageFor = (providerId: string): string => {
-    if (providerId === "claude" || providerId === "openrouter" || providerId === "deepseek") return opts.image; // D112: OpenRouter agents run Claude Code
+    if (providerId === "claude" || providerId === "openrouter" || providerId === "deepseek" || providerId === "local") return opts.image; // D112: OpenRouter agents run Claude Code
     const img = opts.images?.[providerId];
     if (!img) throw new Error(`no agent image for provider ${providerId.slice(0, 40)}`);
     return img;
@@ -194,7 +194,7 @@ export function createAgentContainers(opts: {
     useProvider(fn) { providerFor = fn; },
     useAccount(fn) { accountFor = fn; },
     accountOf: (agentId) => accountFor(agentId),
-    canRun: (providerId) => providerId === "claude" || providerId === "openrouter" || providerId === "deepseek" || !!opts.images?.[providerId],
+    canRun: (providerId) => providerId === "claude" || providerId === "openrouter" || providerId === "deepseek" || providerId === "local" || !!opts.images?.[providerId],
     async startBrowser(agentId) {
       const providerId = providerFor(agentId) ?? "claude";
       if (!opts.browser || !providerBrowser(providerId) || !browserFor(agentId)) throw new Error("this agent has no browser");

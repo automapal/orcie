@@ -5,6 +5,7 @@ import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSy
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-provider.js";
+import { createLocalProvider } from "./adapters/local-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "./adapters/openai-provider.js";
 import { createGeminiProvider, geminiProviderKeys } from "./adapters/gemini-provider.js";
 import { hrProviderFor } from "./domain/hr-provider.js";
@@ -74,7 +75,7 @@ const openaiIssuer = testOpenAIIssuer(env);
 const issuerOpt = openaiIssuer ? { issuer: openaiIssuer } : {};
 /** A disk size in whole GB from the environment (1 to 2000); anything else keeps the default. */
 const diskGb = (v: string | undefined, dflt: number) => (v !== undefined && /^[0-9]{1,4}$/.test(v) && Number(v) >= 1 && Number(v) <= 2000 ? Number(v) : dflt);
-let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder } | undefined;
+let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder; localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]> } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -168,7 +169,9 @@ if (image) {
     root: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), dataDir, ...(env["ORCIE_BUILD"] ? { buildId: env["ORCIE_BUILD"] } : {}),
     onBuilt: (pid, img) => { if (providers.ids().includes(pid)) return; images[pid] = img; if (pid === "openai") addOpenAI(); else if (pid === "gemini") addGemini(); },
   });
-  real = { providers, containers, providerKeys, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
+  // #558: the local provider needs the store (accounts and endpoints), so the server builds it once that is open.
+  const localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]> = (d) => createLocalProvider({ runtime, credentials, accountOf: d.accountOf, endpointOf: d.endpointOf, resolve: d.resolve, allModels: d.allModels, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) });
+  real = { providers, containers, providerKeys, localProvider, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
 }
 // Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
 // end to end. Its turns never run there (no containers); only sign-in, refresh and sign-out are exercised.
@@ -249,6 +252,7 @@ const stopUpdateChecks = startUpdateChecks({
 // D138c: HR is first created on the first signed-in provider (Claude, then DeepSeek); an HR that already exists keeps its own.
 const hrStart = real ? hrProviderFor((id) => openFileCredentials(dataDir, workspaceId).get("provider", id) !== undefined, env["ORCIE_MODEL"] ?? "sonnet") : { providerId: "fake", model: "fake" };
 const server = await startServer({
+  ...(real ? { localProvider: real.localProvider } : {}),
   onStopRequest: () => stop(),
   // D121 head 4: the same condition that turns the runtime's host block on, so doctor reports it.
   ...(hostBlockOn && image ? { hostBlock: true } : {}),

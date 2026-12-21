@@ -305,6 +305,8 @@ export interface ServerOptions {
   readonly notSetUp?: readonly string[];
   /** #558: how a local endpoint's host name resolves (tests inject; default is the system resolver). */
   readonly localResolve?: (host: string) => Promise<string[]>;
+  /** #558: builds the "local" provider once the store exists (main.ts supplies the runtime, credentials and agent token). */
+  readonly localProvider?: (d: { accountOf: (agentId: string) => string | undefined; endpointOf: (accountId: string) => { row: import("../../ports.js").LocalEndpointRow; label: string } | undefined; resolve: (host: string) => Promise<string[]>; allModels: () => string[] }) => import("../../ports.js").AiProvider;
   /** #385: builds a provider's agent image for POST /api/providers/:id/setup. Absent: the build fails at once with a plain note. */
   readonly buildProviderImage?: import("../../domain/provider-setup.js").ProviderImageBuilder;
   /** D114: the host agents' tmux sessions (main.ts, on a Mac with tmux). Turning the switch off stops each of them. */
@@ -1337,6 +1339,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** #474: an account is signed in when its credential is there; 'default' is the provider's own login. */
   const accountSignedIn = async (providerId: string, accountId: string) => accountId === DEFAULT_ACCOUNT_ID
     ? providerSignedIn(providerId)
+    : providerId === "local" ? store.localEndpoint(accountId) !== undefined // #558: the key is optional; an endpoint is the sign-in
     : (() => { try { return credentials.get("provider", accountCredentialName(providerId, accountId)) !== undefined; } catch { return false; } })();
   const accountsOf = async (pid: string): Promise<ProviderAccount[]> => {
     if (!hireableProviderIds().includes(pid)) return [];
@@ -1347,6 +1350,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** #558: local endpoints. The address is fixed at registration; every call to it is re-checked and pinned (local-fetch). */
   const localResolve = opts.localResolve ?? (async (h: string) => (await dnsLookup(h, { all: true })).map((a) => a.address));
   const localFetch = createLocalFetch(localResolve);
+  if (opts.localProvider) providers.register(opts.localProvider({
+    accountOf: (id) => store.agent(id)?.providerAccountId,
+    endpointOf: (aid) => { const row = store.localEndpoint(aid), acct = store.providerAccount("local", aid); return row && acct ? { row, label: acct.label } : undefined; },
+    resolve: localResolve,
+    allModels: () => store.providerAccounts("local").flatMap((a) => store.localEndpoint(a.id)?.models ?? []),
+  }));
   const localKeyOf = (aid: string) => { try { return credentials.get("provider", accountCredentialName("local", aid)) ?? undefined; } catch { return undefined; } };
   const localView = (a: ProviderAccount): LocalEndpoint | undefined => {
     const e = store.localEndpoint(a.id);

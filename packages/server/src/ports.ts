@@ -343,7 +343,7 @@ export type ContainerDownReason = { cause: "not_running" | "no_port" } | { cause
 
 /** A turn the provider ended with its own structured error code (P0b); any other failure is a plain Error. */
 export class ProviderTurnError extends Error {
-  constructor(message: string, readonly code: "model_not_found" | "stopped_vault" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude", /** For container_down: why the server couldn't reach the container (the doctor row's causes), as a code with its numbers. */ readonly reason?: ContainerDownReason) { super(message); }
+  constructor(message: string, readonly code: "model_not_found" | "stopped_vault" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude" | "local_unreachable", /** For container_down: why the server couldn't reach the container (the doctor row's causes), as a code with its numbers. */ readonly reason?: ContainerDownReason) { super(message); }
 }
 
 export type TurnEvent =

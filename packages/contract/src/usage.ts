@@ -31,6 +31,7 @@ export const USAGE_API_KEY_PROVIDERS: readonly string[] = ["openrouter", "deepse
  * `inputTokens` is the uncached input plus cache tokens weighted by the model's cache rates (see usagePricedInputTokens).
  */
 export function usageCost(providerId: string, model: string, inputTokens: number, outputTokens: number): number | null | "included" {
+  if (providerId === "local") return 0; // #558: a model on the owner's own machine: tokens counted, priced at 0
   if (!USAGE_API_KEY_PROVIDERS.includes(providerId)) return "included";
   const p = USAGE_PRICES[providerId]?.[model];
   return p ? (inputTokens * p.input + outputTokens * p.output) / 1_000_000 : null;
