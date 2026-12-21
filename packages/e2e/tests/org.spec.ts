@@ -9,7 +9,13 @@ type Agent = { id: string; name: string; dmId: string };
 test("org chart lists every agent under You and opens the DM on click", async ({ page }) => {
   const session = await signInAsOwner(page.request);
   await page.goto("/");
-  const agents = ((await (await page.request.get("/api/agents")).json()) as { agents: Agent[] }).agents;
+  const list = async () => ((await (await page.request.get("/api/agents")).json()) as { agents: Agent[] }).agents;
+  // The nesting below needs two workers; a fresh data dir has one, so this test makes what it needs instead of relying on an earlier spec.
+  for (let n = (await list()).filter((a) => (a as { role?: string }).role !== "hr").length; n < 2; n++) {
+    const r = await page.request.post("/api/agents", { data: { name: `OrgSpec${Date.now()}${n}`, providerId: "fake" }, headers: { [CSRF]: session.csrfToken } });
+    expect(r.status()).toBe(201);
+  }
+  const agents = await list();
   expect(agents.length).toBeGreaterThan(0);
   await page.getByTestId("open-org").click();
   await expect(page).toHaveURL(/\/org$/);
