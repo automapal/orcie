@@ -16,7 +16,7 @@ import { FILL_FN } from "./fill.mjs";
 import { holdAllows, holdHosts, navigateAllowed } from "./hold.mjs";
 import { COVERED, createCacheHold } from "./nocache.mjs";
 import { createFillGuard } from "./fillguard.mjs";
-import { createDownloads } from "./downloads.mjs";
+import { createDownloads, dropSaved, listSaved, readSaved } from "./downloads.mjs";
 
 const DISPLAY = ":99", PROXY = 9223;
 /** The egress proxy container, the only thing this sidecar's network reaches (set by the server; host:port). */
@@ -196,8 +196,10 @@ const downloads = createDownloads({
   dir: SAVED, partDir: SAVED_TMP, maxBytes: DOWNLOAD_MAX_BYTES,
   cancel: (guid) => cdpCall("Browser.cancelDownload", { guid }),
   onSaved: (f) => console.log(JSON.stringify({ download: "saved", ...f })),
-  onRefused: (f) => console.log(JSON.stringify({ download: "refused", ...f })),
+  onRefused: (f) => { refusedDownloads.push(f); if (refusedDownloads.length > 50) refusedDownloads.shift(); console.log(JSON.stringify({ download: "refused", ...f })); },
 });
+/** Refusals the server has not read yet (the `downloads` command hands them over once). */
+const refusedDownloads = [];
 /** A command from this process (status, typing for the owner); never refused. */
 function cdpCall(method, params = {}, sessionId) {
   return new Promise((resolve, reject) => {
@@ -424,6 +426,10 @@ async function command(c) {
     case "take": startIfIdle(); Object.assign(control, { holder: "human", since: Date.now(), pending: false }); return view();
     case "release": Object.assign(control, { holder: "agent", since: Date.now(), pending: false, note: String(c.note ?? "").slice(0, 1000) || null }); settle(); return view();
     case "hold": { const h = holdHosts(c.hosts); if (!h) return { error: "bad hosts" }; hold.hosts = h; await cacheHold.on(); return { held: true }; }
+    // #568 hand-off: the server lists, reads in chunks and drops finished downloads (it has no mount of /browser).
+    case "downloads": { const refused = refusedDownloads.splice(0); return { files: listSaved(SAVED), refused, maxBytes: DOWNLOAD_MAX_BYTES }; }
+    case "download_read": return readSaved(SAVED, c.name, c.offset, c.len);
+    case "download_drop": { const r = dropSaved(SAVED, c.name); if (r.ok) downloads.released(c.name); return r; }
     case "calls": return { calls: browserCalls.n }; // D129: read by the server before gated tools and at turn end
     case "unhold": hold.hosts = null; await cacheHold.off(); return { held: false };
     case "cancel": Object.assign(control, { pending: false, reason: null }); settle(); return view();

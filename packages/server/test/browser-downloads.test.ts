@@ -1,5 +1,5 @@
 // #568: the sidecar's download handling (packages/browser/src/downloads.mjs): per-file cap, safe names, collisions.
-import { rmSync, mkdtempSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { rmSync, mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -105,5 +105,42 @@ describe("restart safety", () => {
     d.progress({ guid: "g1", state: "completed", totalBytes: 3, receivedBytes: 3 });
     expect(saved).toEqual([{ name: "r-2.pdf", size: 3 }]);
     expect(readFileSync(join(dir, "r.pdf"), "utf8")).toBe("old");
+  });
+});
+
+describe("hand-off commands", () => {
+  const files = async () => await import("../../browser/src/downloads.mjs");
+  const dirWith = () => {
+    const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "ho-"));
+    writeFileSync(join(dir, "a.txt"), "hello world"); writeFileSync(join(dir, ".hidden"), "x"); mkdirSync(join(dir, ".part")); mkdirSync(join(dir, "sub"));
+    return dir;
+  };
+  it("lists only plain finished files, no dot entries or folders", async () => {
+    const { listSaved } = await files();
+    expect(listSaved(dirWith())).toEqual([{ name: "a.txt", size: 11 }]);
+  });
+  it("reads in chunks and says when the file ends", async () => {
+    const { readSaved } = await files();
+    const dir = dirWith();
+    expect(readSaved(dir, "a.txt", 0, 5)).toEqual({ data: Buffer.from("hello").toString("base64"), offset: 0, size: 11, done: false });
+    expect(readSaved(dir, "a.txt", 5, 100)).toEqual({ data: Buffer.from(" world").toString("base64"), offset: 5, size: 11, done: true });
+  });
+  it("refuses a name list did not return", async () => {
+    const { readSaved, dropSaved } = await files();
+    const dir = dirWith();
+    for (const n of ["../a.txt", "a/b", ".hidden", ".part", "sub", "nope", "", "a.txt/"]) {
+      expect(readSaved(dir, n, 0, 5)).toEqual({ error: "no such download" });
+      expect(dropSaved(dir, n)).toEqual({ error: "no such download" });
+    }
+    expect(existsSync(join(dir, ".hidden"))).toBe(true);
+  });
+  it("drops a file and caps one chunk at 4 MB", async () => {
+    const { readSaved, dropSaved, CHUNK_MAX } = await files();
+    const dir = dirWith();
+    expect(CHUNK_MAX).toBe(4 * 1024 * 1024);
+    expect(dropSaved(dir, "a.txt")).toEqual({ ok: true });
+    expect(existsSync(join(dir, "a.txt"))).toBe(false);
+    writeFileSync(join(dir, "big"), Buffer.alloc(CHUNK_MAX + 10));
+    expect((readSaved(dir, "big", 0, 1e9) as { data: string }).data.length).toBe(Math.ceil(CHUNK_MAX / 3) * 4);
   });
 });

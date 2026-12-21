@@ -2,7 +2,7 @@
 // events and a `cancel(guid)` function. Chromium is told "allowAndName", so a file is written as `<dir>/<guid>`; this module
 // refuses it over the per-file cap, or renames a finished one to a safe basename. It never touches the agent's storage: the
 // server copies finished files out of `dir` (hand-off) and removes them.
-import { existsSync, renameSync, rmSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
 
 export const NAME_MAX = 120;
 
@@ -64,4 +64,36 @@ export function createDownloads(o) {
     /** The server removed a file it copied: its name is free again. */
     released(name) { taken.delete(name); },
   };
+}
+
+/** One read answers at most this many bytes (base64 on the control line). */
+export const CHUNK_MAX = 4 * 1024 * 1024;
+
+/** Finished files the server may take: plain files, no dot entries (`.part`), no folders. */
+export function listSaved(dir) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    if (name.startsWith(".")) continue;
+    try { const st = lstatSync(`${dir}/${name}`); if (st.isFile()) out.push({ name, size: st.size }); } catch { /* gone */ }
+  }
+  return out;
+}
+/** A name is only good if `listSaved` returns it: that rules out slashes, a leading dot, folders and links. */
+const listed = (dir, name) => typeof name === "string" && name !== "" && !name.includes("/") && !name.startsWith(".") && listSaved(dir).some((f) => f.name === name);
+
+export function readSaved(dir, name, offset, len) {
+  if (!listed(dir, name)) return { error: "no such download" };
+  const off = Math.max(0, Math.floor(Number(offset) || 0)), n = Math.min(CHUNK_MAX, Math.max(1, Math.floor(Number(len) || CHUNK_MAX)));
+  const fd = openSync(`${dir}/${name}`, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const size = fstatSync(fd).size, buf = Buffer.alloc(Math.min(n, Math.max(0, size - off)));
+    const got = buf.length ? readSync(fd, buf, 0, buf.length, off) : 0;
+    return { data: buf.subarray(0, got).toString("base64"), offset: off, size, done: off + got >= size };
+  } finally { closeSync(fd); }
+}
+
+export function dropSaved(dir, name) {
+  if (!listed(dir, name)) return { error: "no such download" };
+  unlinkSync(`${dir}/${name}`);
+  return { ok: true };
 }
