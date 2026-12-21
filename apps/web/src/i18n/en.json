@@ -2657,5 +2657,7 @@
  "ext.link.new": "New code",
  "ext.link.done": "Done",
  "ext.link.cliClaude": "Claude Code",
- "ext.link.cliCodex": "Codex"
+ "ext.link.cliCodex": "Codex",
+ "ext.link.mcpTitle": "Or let an open session read when it chooses",
+ "ext.link.mcpHow": "Link once with the command above, then add `orcie-external mcp` as an MCP server in the session's config. Don't put a token there. {name} can then read its inbox and rooms and post; nothing is pushed, so Orcie never starts a turn."
 }
