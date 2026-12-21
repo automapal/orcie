@@ -25,12 +25,16 @@ describe("image builder", () => {
   it("a failing docker build rejects in plain words and registers nothing", async () => {
     setup('[ "$1" = build ] && exit 1; exit 0');
     const built: string[] = [];
-    await expect(createImageBuilder({ root: dir, dataDir: dir, onBuilt: (id) => built.push(id) })("openai", () => {})).rejects.toThrow(/build failed/);
+    await expect(createImageBuilder({ root: dir, dataDir: dir, onBuilt: (id) => built.push(id) })("openai", () => {})).rejects.toMatchObject({ code: "build_failed", message: expect.stringMatching(/build failed/) });
     expect(built).toEqual([]);
     expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).toEqual({ keep: 1 });
   });
   it("no Docker answering is a plain note", async () => {
     setup("exit 1");
-    await expect(createImageBuilder({ root: dir, dataDir: dir, onBuilt: () => {} })("openai", () => {})).rejects.toThrow(/Docker isn't answering/);
+    await expect(createImageBuilder({ root: dir, dataDir: dir, onBuilt: () => {} })("openai", () => {})).rejects.toMatchObject({ code: "build_failed", message: expect.stringMatching(/Docker isn't answering/) });
+  });
+  it("a missing image after the build is verify_failed", async () => {
+    setup('[ "$1" = image ] && exit 1; exit 0');
+    await expect(createImageBuilder({ root: dir, dataDir: dir, onBuilt: () => {} })("gemini", () => {})).rejects.toMatchObject({ code: "verify_failed" });
   });
 });

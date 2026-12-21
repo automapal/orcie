@@ -1,4 +1,4 @@
-import { PROVIDER_SETUP_STEPS, type ProviderSetupStatus } from "@orcie/contract";
+import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, type ProviderSetupErrorCode, type ProviderSetupStatus } from "@orcie/contract";
 
 /** What a builder reports while it works: the 0-based step it is in, and how far through that step (0..1). */
 export type SetupReport = (step: number, fraction?: number) => void;
@@ -27,6 +27,13 @@ const STEPS = PROVIDER_SETUP_STEPS;
 const idle = (): ProviderSetupStatus => ({ state: "idle", steps: STEPS, step: 0, percent: 0 });
 const READY: ProviderSetupStatus = { state: "ready", steps: STEPS, step: STEPS.length - 1, percent: 100 };
 const FALLBACK = "The build did not finish. Try again; if it keeps failing, check the computer's internet connection and free disk space.";
+
+/** A builder failure with a code the page can word itself. Any other error counts as "unknown". */
+export class SetupError extends Error {
+  constructor(message: string, readonly code: ProviderSetupErrorCode) { super(message); this.name = "SetupError"; }
+}
+export const errorCodeOf = (e: unknown): ProviderSetupErrorCode =>
+  e instanceof SetupError && PROVIDER_SETUP_ERROR_CODES.includes(e.code) ? e.code : "unknown";
 
 /** A failure the owner can read: one short line, no stack, no paths from a trace. */
 export function plainError(e: unknown): string {
@@ -68,7 +75,7 @@ export function createProviderSetup(d: ProviderSetupDeps): ProviderSetup {
         } catch (e) {
           const prev = state.get(id);
           const error = plainError(e);
-          set(id, { state: "failed", steps: STEPS, step: prev?.step ?? 0, percent: prev?.percent ?? 0, error });
+          set(id, { state: "failed", steps: STEPS, step: prev?.step ?? 0, percent: prev?.percent ?? 0, error, errorCode: errorCodeOf(e) });
           d.audit("provider.setup_failed", id, error);
         } finally { running.delete(id); }
       })();

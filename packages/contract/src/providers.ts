@@ -180,6 +180,9 @@ export const CLAUDE_TOKEN_HINT = "Paste the token that `claude setup-token` prin
 export type ProviderSetupState = "idle" | "building" | "ready" | "failed";
 export const PROVIDER_SETUP_STEPS = ["pull", "build", "bootstrap", "verify"] as const;
 export type ProviderSetupStepId = (typeof PROVIDER_SETUP_STEPS)[number];
+/** Why a setup failed, for the page to word in the owner's language. `error` keeps the plain English text. */
+export const PROVIDER_SETUP_ERROR_CODES = ["build_failed", "verify_failed", "interrupted", "unknown"] as const;
+export type ProviderSetupErrorCode = (typeof PROVIDER_SETUP_ERROR_CODES)[number];
 export interface ProviderSetupStatus {
   readonly state: ProviderSetupState;
   readonly steps: readonly ProviderSetupStepId[];
@@ -188,4 +191,7 @@ export interface ProviderSetupStatus {
   /** 0..100 over the whole setup. */
   readonly percent: number;
   readonly error?: string;
+  /** Present with `error` when state is failed. build_failed: Docker or the image build failed; verify_failed: built but not usable;
+   *  interrupted: the build was stopped (timed out or killed); unknown: anything else. */
+  readonly errorCode?: ProviderSetupErrorCode;
 }
