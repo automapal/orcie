@@ -36,6 +36,8 @@ export type { ProviderRefusal, ProviderCredentialRefusal, ProviderModelsView } f
 export type { BrowserState, BrowserView, BrowserHolder, BrowserRefusal } from "@orcie/contract";
 export { BROWSER_LIMITS, BROWSER_LIVE_REPLACED } from "@orcie/contract";
 
+export type { ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "@orcie/contract";
+export { PROVIDER_SETUP_STEPS } from "@orcie/contract";
 export { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
 export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, CODE_HOST_DEFAULT_ACCOUNT, codeHostSecretOk, isAgentPrefix, isCodeHost } from "@orcie/contract";
 export type { CodeHostAccess, VaultEntryView, VaultRefusal } from "@orcie/contract";

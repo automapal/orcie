@@ -7,7 +7,7 @@
 // send, Cancel, Escape and leaving; it is never put in the address, browser storage or the page's text.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyText } from "./copyText";
-import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo, type ProviderSetupProgress } from "./api";
+import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo, type ProviderSetupStatus } from "./api";
 import { PROVIDERS, isClaudeToken, normalizeClaudeToken } from "./contract";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
@@ -304,7 +304,7 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut }: { api: Api; onSig
   );
 }
 
-export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, claudeOpen = false, onClaudeOpened }: { api: Api; onSignedOut: () => void; onChanged?: (() => void) | undefined; providerSetup?: Readonly<Record<string, ProviderSetupProgress>> | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined }) {
+export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, claudeOpen = false, onClaudeOpened }: { api: Api; onSignedOut: () => void; onChanged?: (() => void) | undefined; providerSetup?: Readonly<Record<string, ProviderSetupStatus>> | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined }) {
   const tr = useT();
   const [providers, setProviders] = useState<readonly ProviderInfo[] | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
