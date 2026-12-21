@@ -281,6 +281,7 @@
  "notice.reason.room.pairing_cut": "已结束：配对已断开",
  "notice.reason.room.guest_joined": "{name}（{org}）加入了房间。",
  "notice.reason.room.guest_left": "{name}（{org}）离开了房间。",
+ "notice.reason.room.guest_slow": "{org}请求放慢速度。",
  "notice.reason.guest.cannot_answer": "{agent} 现在无法在这里回复。没有运行任何操作。",
  "notice.reason.guest.owner_cannot_answer": "{agent} 无法在 {room} 中回复。它在这个 Orcie 上还不能只用聊天回复，所以没有运行任何操作。",
  "notice.theAgent": "该智能体",
