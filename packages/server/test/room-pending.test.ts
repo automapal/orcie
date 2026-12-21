@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-const make = (over: { hosted?: boolean; paired?: boolean } = {}) => {
+const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean } = {}) => {
   const store = openSqliteNetRooms(mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "rp-")), "w");
   const t = { now: new Date("2026-12-20T10:00:00Z") };
   const log = { sent: [] as string[], shared: [] as string[], audit: [] as string[], events: [] as number[], settled: [] as string[] };
@@ -21,6 +21,7 @@ const make = (over: { hosted?: boolean; paired?: boolean } = {}) => {
     audit: (k, d) => log.audit.push(`${k}: ${d}`),
     changed: (n) => log.events.push(n),
     notify: (i) => `h${i.id}`, settle: (h) => log.settled.push(h),
+    ...(over.describe ? { describe: (_k, n, r) => (n === "bob" ? { title: `Room ${r}`, org: "Bob Co", fingerprint: "aaaa-bbbb" } : { title: null, org: null, fingerprint: null }) } : {}),
   });
   return { rp, log, t };
 };
@@ -49,6 +50,14 @@ describe("inbound apply", () => {
     rp.inboundApply("p1", "room1");
     t.now = new Date(t.now.getTime() + 7 * 86_400_000 + 1);
     expect(rp.list()).toEqual([]);
+  });
+});
+
+describe("name fields", () => {
+  it("fills title, org and fingerprint from the pairing's record", () => {
+    const { rp } = make({ describe: true });
+    rp.inboundApply("p1", "room1");
+    expect(rp.list()[0]).toMatchObject({ title: "Room room1", org: "Bob Co", fingerprint: "aaaa-bbbb" });
   });
 });
 

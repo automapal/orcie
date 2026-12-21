@@ -27,6 +27,7 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { BUNDLE_MAX_BYTES, USAGE_RANGES, type UsageRange } from "@orcie/contract";
+import { pairingFingerprint } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
@@ -4783,7 +4784,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "GET /api/peers/listener": return send(res, 200, { listener: peers!.listener() });
         // C4 release 2 (2a, contract #1263): applications to join a room by Orcie identifier. Owner only; no probing (design §3).
-        case "GET /api/peers/rooms/pending": return send(res, 200, { pending: roomPending.list() });
+        case "GET /api/peers/rooms/pending": { await warmPeerFingerprints(); return send(res, 200, { pending: roomPending.list() }); }
         case "POST /api/peers/rooms/apply":
         case "POST /api/peers/rooms/pending/:id/answer": {
           const body = await readJson(req);
@@ -6519,6 +6520,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
   });
   // C4 release 2 (2a): applications by identifier; the page refetches GET /api/peers/rooms/pending on `room_pending`.
+  const peerFingerprints = new Map<string, string>(); // filled by warmPeerFingerprints (the fingerprint is async)
+  const warmPeerFingerprints = async () => { for (const p of peerStore.peers()) if (!peerFingerprints.has(p.id)) { try { peerFingerprints.set(p.id, await pairingFingerprint(loadPeerIdentity(opts.dataDir).publicKey, p.key)); } catch { /* shown as null */ } } };
   const roomPending = createRoomPending({
     store: netRooms, now: () => clock.now(),
     peerByName: (name) => peerStore.peers().find((p) => p.state === "active" && p.name.toLowerCase() === name)?.id,
@@ -6535,6 +6538,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return undefined;
     },
     settle: (h) => { const done = requests.dismiss(Number(h)); if (typeof done === "object" && done.changed) publishRequest(done.request); },
+    // 2b: the fields come from the pairing's pinned record (matched by name among active pairings, whose key and instance were pinned at
+    // pairing), never from a frame. A guest sees the sender org only if it is the host's own or listed in the room's orgs.
+    describe: (kind, name, roomId) => {
+      const p = peerStore.peers().find((x) => x.state === "active" && x.name.toLowerCase() === name);
+      if (!p) return { title: null, org: null, fingerprint: null };
+      const org = cleanPeerName(p.name).slice(0, 60) || null;
+      const m = kind === "invite" ? mirrors.byConversation(roomId) : undefined;
+      const shown = kind === "apply" || (m !== undefined && m.peerId === p.id) || (org !== null && mirrors.orgs(roomId).some((o) => o.toLowerCase() === org.toLowerCase()));
+      return { title: store.conversation(roomId)?.title ?? null, org: shown ? org : null, fingerprint: peerFingerprints.get(p.id) ?? null };
+    },
   });
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
   const offInvites = pairingStore?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(pairingStore.list()) })) ?? (() => undefined);

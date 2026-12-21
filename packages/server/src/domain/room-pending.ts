@@ -27,6 +27,8 @@ export interface RoomPendingDeps {
   /** A Needs-you item for an application (the host owner answers there or on the list). Returns an opaque handle for `settle`. */
   notify?(item: RoomPendingItem): string | undefined;
   settle?(handle: string): void;
+  /** What we know of the other side from the pairing's pinned record and the room (the name statement is checked at pairing). Null where unknown. */
+  describe?(kind: "invite" | "apply", name: string, roomId: string): { title: string | null; org: string | null; fingerprint: string | null };
 }
 
 export type ApplyResult = { ok: true } | { ok: false; status: 429; code: "rate_limited" | "pending_full" };
@@ -38,7 +40,11 @@ export function createRoomPending(d: RoomPendingDeps) {
   const iso = (t: number) => new Date(t).toISOString();
 
   const view = (p: { id: number; kind: "invite" | "apply"; identifier: string; roomId: string; createdAt: string; expiresAt: string }): RoomPendingItem =>
-    ({ id: p.id, kind: p.kind, identifier: p.identifier, roomId: p.roomId, title: null, org: null, fingerprint: null, createdAt: p.createdAt, expiresAt: p.expiresAt });
+  {
+    const name = p.identifier.endsWith(IDENTIFIER_SUFFIX) ? p.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : undefined;
+    const x = (name ? d.describe?.(p.kind, name, p.roomId) : undefined) ?? { title: null, org: null, fingerprint: null };
+    return { id: p.id, kind: p.kind, identifier: p.identifier, roomId: p.roomId, title: x.title, org: x.org, fingerprint: x.fingerprint, createdAt: p.createdAt, expiresAt: p.expiresAt };
+  };
   const list = (): RoomPendingItem[] => d.store.pendingList(d.now()).map(view);
   const changed = () => d.changed(d.store.pendingList(d.now()).length);
 
