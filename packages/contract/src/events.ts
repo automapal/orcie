@@ -87,7 +87,7 @@ export interface MessageView {
 /**
  * #484: where a file of a mirrored post stands on the guest Orcie. `ready`: stored here, `url` is its /api/files path.
  * `fetching`: asked of the host, not here yet. `unavailable`: the host would not serve it (gone, no longer in the room, over the
- * limit). `failed`: the pairing or the transfer failed; the owner can retry. Only a mirror's post has a state other than ready.
+ * limit). `failed`: the pairing or the transfer failed; it is final: nothing retries it, and the host must post the file again. Only a mirror's post has a state other than ready.
  */
 export type AttachmentState = "ready" | "fetching" | "unavailable" | "failed";
 /**
