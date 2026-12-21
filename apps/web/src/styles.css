@@ -1944,7 +1944,9 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .provider-setup-steps li[data-state="error"] { color: var(--bad); font-weight: 600; }
 .provider-setup-mark { flex: 0 0 1.1em; text-align: center; }
 .provider-setup-hint { font-size: 13px; }
-.provider-setup-failed .error { margin: 0 0 6px; font-size: 13px; }
+.provider-setup-failed { display: grid; gap: 8px; justify-items: start; }
+.provider-setup-detail { font-size: 13px; }
+.provider-setup-failed .error { margin: 0; font-size: 13px; }
 .provider-setup button { font: inherit; justify-self: start; min-height: 36px; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .provider-setup button.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .provider-setup button:disabled { opacity: .5; cursor: default; }

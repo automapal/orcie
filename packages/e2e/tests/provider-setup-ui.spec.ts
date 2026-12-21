@@ -2,9 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { CSRF, signInAsOwner } from "./helpers";
 
 // #385 (owner #419 item 5): adding a provider in Settings → AI providers builds its image on this Orcie and shows a clear
-// progress bar (steps, current step, percent, a long-step hint), then a failure in the server's plain words with Retry,
-// and sign-in once ready. The contract shape is ProviderSetupStatus {state: idle|building|ready|failed, steps, step, percent,
-// error?} on POST/GET /api/providers/:id/setup and the owner-only `provider-setup` event {id, providerId, ...status}. The UI
+// progress bar (steps, current step, percent, a long-step hint), then a failure with Retry (a translated errorCode line, or
+// the generic "Setup did not finish. Try again." with the server's plain words under it), and sign-in once ready. The
+// contract shape is ProviderSetupStatus {state: idle|building|ready|failed, steps, step, percent, error?, errorCode?} on
+// POST/GET /api/providers/:id/setup and the owner-only `provider-setup` event {id, providerId, ...status}. The UI
 // flow stubs those routes and the SSE stream in that exact shape; one test hits the server's real setup routes. en + zh-CN
 // at 390px and 1280px. [automapal-orcie-fe-4]
 const STEPS = ["pull", "build", "bootstrap", "verify"] as const;
@@ -197,6 +198,7 @@ for (const { error, step, percent } of ERRORS) {
       const failure = page.getByTestId("provider-setup-error-openai");
       await expect(page.getByTestId("provider-state-openai")).toHaveText("Setup failed");
       await expect(failure).toHaveAttribute("role", "alert");
+      await expect(failure).toContainText("Setup did not finish. Try again.");
       await expect(failure).toContainText(error);
       await expect(page.getByTestId("provider-setup-retry-openai")).toHaveText("Retry");
       await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", String(percent));
@@ -221,10 +223,10 @@ test("provider setup failure in Chinese at 390 with Retry, then ready", async ({
     await page.getByTestId("provider-add-openai").click();
     await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
 
-    // A failure without a server reason falls back to the translated line.
+    // A failure without a code or a server reason shows the translated generic line only.
     mock.push(progress({ state: "failed", step: 2, percent: 70 }));
     await expect(page.getByTestId("provider-state-openai")).toHaveText("设置失败");
-    await expect(page.getByTestId("provider-setup-error-openai")).toContainText("设置 OpenAI 失败，请重试。");
+    await expect(page.getByTestId("provider-setup-error-openai")).toContainText("设置未完成，请重试。");
     await expect(page.getByTestId("provider-setup-retry-openai")).toHaveText("重试");
     expect(await noSideways()).toBe(true);
     await page.getByTestId("provider-setup-openai").screenshot({ path: info.outputPath("provider-setup-failed-zh-CN-390.png") });
@@ -243,10 +245,10 @@ test("provider setup failure in Chinese at 390 with Retry, then ready", async ({
   } finally { await mock.close(); }
 });
 
-// #385 errorCode: known codes use en/zh keys; unknown or missing codes keep the server's plain words.
+// #385 errorCode: known codes use en/zh keys; `unknown` or a missing code shows the translated generic line over the server words.
 for (const [lang, words] of [
-  ["en", { build: "The OpenAI image could not be built. Check Docker and try again.", verify: "The OpenAI setup check failed. Try again.", interrupted: "Setting up OpenAI was interrupted. Try again.", retry: "Retry" }],
-  ["zh-CN", { build: "无法构建 OpenAI 镜像。请检查 Docker 后重试。", verify: "OpenAI 设置检查失败，请重试。", interrupted: "设置 OpenAI 被中断，请重试。", retry: "重试" }],
+  ["en", { build: "The OpenAI image could not be built. Check Docker and try again.", verify: "The OpenAI setup check failed. Try again.", interrupted: "Setting up OpenAI was interrupted. Try again.", unfinished: "Setup did not finish. Try again.", retry: "Retry" }],
+  ["zh-CN", { build: "无法构建 OpenAI 镜像。请检查 Docker 后重试。", verify: "OpenAI 设置检查失败，请重试。", interrupted: "设置 OpenAI 被中断，请重试。", unfinished: "设置未完成，请重试。", retry: "重试" }],
 ] as const) {
   test(`provider setup translates errorCode and falls back to server words (${lang})`, async ({ page }) => {
     await signInAsOwner(page.request);
@@ -266,12 +268,20 @@ for (const [lang, words] of [
         await expect(error).toHaveCount(0);
         await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
       }
+      mock.push(progress({ state: "failed", step: 1, percent: 40, error: "Other server words", errorCode: "unknown" }));
+      await expect(error).toContainText(words.unfinished);
+      await expect(error).toContainText("Other server words");
+      await page.getByTestId("provider-setup-retry-openai").click();
+      await expect(error).toHaveCount(0);
+      await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
       mock.push(progress({ state: "failed", step: 1, percent: 40, error: "Unmapped server words", errorCode: "future_code" }));
+      await expect(error).toContainText(words.unfinished);
       await expect(error).toContainText("Unmapped server words");
       await page.getByTestId("provider-setup-retry-openai").click();
       await expect(error).toHaveCount(0);
       await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
       mock.push(progress({ state: "failed", step: 1, percent: 40, error: "Plain server words" }));
+      await expect(error).toContainText(words.unfinished);
       await expect(error).toContainText("Plain server words");
     } finally { await mock.close(); }
   });

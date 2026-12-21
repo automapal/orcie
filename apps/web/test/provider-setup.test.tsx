@@ -35,6 +35,7 @@ describe("#385 provider setup progress", () => {
     expect(normalizeProviderSetup({ state: "failed", steps: ["pull"], error: "server words", errorCode: "build_failed" })).toEqual({
       state: "failed", steps: ["pull"], step: 0, percent: 0, error: "server words", errorCode: "build_failed",
     });
+    expect(normalizeProviderSetup({ state: "failed", steps: ["pull"], error: "server words", errorCode: "unknown" })).toMatchObject({ errorCode: "unknown", error: "server words" });
     expect(normalizeProviderSetup({ state: "failed", steps: ["pull"], error: "server words", errorCode: "future_code" }).errorCode).toBeUndefined();
     // The old stub fields (status, pct, currentStep) are gone: only the contract shape counts.
     expect(normalizeProviderSetup({ status: "running", pct: 40, currentStep: "build" })).toEqual({ state: "idle", steps: [], step: 0, percent: 0 });
@@ -85,7 +86,7 @@ describe("#385 provider setup progress", () => {
     expect(screen.queryByTestId("provider-setup-openai")).toBeNull();
   });
 
-  it("a failure shows the server's plain-worded reason with Retry, and Retry starts the setup again", async () => {
+  it("a failure with a missing code shows the generic line over the server's plain words, with Retry; Retry starts again", async () => {
     const start = vi.fn()
       .mockResolvedValueOnce(progress({ state: "failed", step: 1, percent: 40, error: "the image build failed: no network" }))
       .mockResolvedValue(progress());
@@ -93,6 +94,7 @@ describe("#385 provider setup progress", () => {
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
     fireEvent.click(await screen.findByTestId("provider-add-openai"));
     const failed = await screen.findByTestId("provider-setup-error-openai");
+    expect(failed).toHaveTextContent("Setup did not finish. Try again.");
     expect(failed).toHaveTextContent("the image build failed: no network");
     expect(await screen.findByTestId("provider-state-openai")).toHaveTextContent("Setup failed");
     expect(screen.getByTestId("provider-setup-retry-openai")).toHaveTextContent("Retry");
@@ -114,7 +116,7 @@ describe("#385 provider setup progress", () => {
     });
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
     fireEvent.click(await screen.findByTestId("provider-add-openai"));
-    expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("Setting up OpenAI failed. Try again.");
+    expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("Setup did not finish. Try again.");
     expect(screen.queryByTestId("provider-setup-hint-openai")).toBeNull();
   });
 
@@ -136,7 +138,9 @@ describe("#385 provider setup progress", () => {
     });
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("provider-state-openai")).toHaveTextContent("Setup failed");
-    expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("no space left on device");
+    const err = await screen.findByTestId("provider-setup-error-openai");
+    expect(err).toHaveTextContent("Setup did not finish. Try again.");
+    expect(err).toHaveTextContent("no space left on device");
     expect(screen.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "60");
     expect(screen.queryByTestId("provider-signin-openai")).toBeNull();
   });
@@ -171,7 +175,9 @@ describe("#385 provider setup progress", () => {
     expect(await screen.findByTestId("provider-state-openai")).toHaveTextContent("Setting up…");
     expect(screen.getByTestId("provider-setup-openai")).toHaveAttribute("aria-busy", "true");
     await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
-    expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("The build did not finish. Try again.");
+    const err = await screen.findByTestId("provider-setup-error-openai");
+    expect(err).toHaveTextContent("Setup did not finish. Try again.");
+    expect(err).toHaveTextContent("The build did not finish. Try again.");
     expect(await screen.findByTestId("provider-state-openai")).toHaveTextContent("Setup failed");
     expect(status).toHaveBeenCalledWith("openai");
   });
@@ -199,18 +205,43 @@ describe("#385 provider setup progress", () => {
     }
   });
 
-  it("falls back to the server words for an unknown errorCode, and to the generic line when the code and error are missing", async () => {
+  it("for the 'unknown' code or an unknown errorCode shows the generic line over the server words (and the line alone when they are missing)", async () => {
     const api = mk({
       startProviderSetup: vi.fn()
+        .mockResolvedValueOnce(progress({ state: "failed", step: 1, percent: 40, error: "server words for unknown", errorCode: "unknown" }))
         .mockResolvedValueOnce(progress({ state: "failed", step: 1, percent: 40, error: "future server words", errorCode: "future_code" as never }))
-        .mockResolvedValueOnce(progress({ state: "failed", step: 1, percent: 40, errorCode: "future_code" as never })),
+        .mockResolvedValueOnce(progress({ state: "failed", step: 1, percent: 40, errorCode: "unknown" })),
     });
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
     fireEvent.click(await screen.findByTestId("provider-add-openai"));
-    expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("future server words");
+    const err = await screen.findByTestId("provider-setup-error-openai");
+    expect(err).toHaveTextContent("Setup did not finish. Try again.");
+    expect(err).toHaveTextContent("server words for unknown");
     fireEvent.click(screen.getByTestId("provider-setup-retry-openai"));
     await waitFor(() => expect(api.startProviderSetup).toHaveBeenCalledTimes(2));
-    expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("Setting up OpenAI failed. Try again.");
+    expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("Setup did not finish. Try again.");
+    expect(screen.getByTestId("provider-setup-error-openai")).toHaveTextContent("future server words");
+    fireEvent.click(screen.getByTestId("provider-setup-retry-openai"));
+    await waitFor(() => expect(api.startProviderSetup).toHaveBeenCalledTimes(3));
+    expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("Setup did not finish. Try again.");
+  });
+
+  it("in zh-CN, an unknown or missing errorCode shows the translated generic line and the server text as detail", async () => {
+    act(() => setLocale("zh-CN"));
+    const api = mk({
+      startProviderSetup: vi.fn()
+        .mockResolvedValueOnce(progress({ state: "failed", step: 1, percent: 40, error: "no space left on device", errorCode: "unknown" }))
+        .mockResolvedValueOnce(progress({ state: "failed", step: 1, percent: 40, error: "server plain words" })),
+    });
+    render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-add-openai"));
+    const err = await screen.findByTestId("provider-setup-error-openai");
+    expect(err).toHaveTextContent("设置未完成，请重试。");
+    expect(err).toHaveTextContent("no space left on device");
+    fireEvent.click(screen.getByTestId("provider-setup-retry-openai"));
+    await waitFor(() => expect(api.startProviderSetup).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("设置未完成，请重试。");
+    expect(screen.getByTestId("provider-setup-error-openai")).toHaveTextContent("server plain words");
   });
 
   it("is in 简体中文 for the Add state, steps, current step, percent, generic failure and Retry", async () => {
@@ -224,7 +255,7 @@ describe("#385 provider setup progress", () => {
     fireEvent.click(screen.getByTestId("provider-add-openai"));
     expect(await screen.findByTestId("provider-setup-current-openai")).toHaveTextContent("第 3/4 步：准备 OpenAI · 已完成 80%");
     expect(screen.getAllByTestId("provider-setup-step-openai")[0]).toHaveTextContent("拉取基础镜像");
-    expect(screen.getByTestId("provider-setup-error-openai")).toHaveTextContent("设置 OpenAI 失败，请重试。");
+    expect(screen.getByTestId("provider-setup-error-openai")).toHaveTextContent("设置未完成，请重试。");
     expect(screen.getByTestId("provider-setup-retry-openai")).toHaveTextContent("重试");
     expect(screen.getByTestId("provider-setup-bar-openai")).toHaveAttribute("aria-label", "设置 OpenAI 进度");
   });
