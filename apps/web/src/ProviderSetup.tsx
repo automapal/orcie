@@ -1,7 +1,8 @@
 // #385 (owner #419 item 5): adding a provider in Settings builds that provider's image on this Orcie. The server's
 // POST/GET /api/providers/:id/setup and the owner-only `provider-setup` event carry the contract's ProviderSetupStatus:
-// { state: idle|building|ready|failed, steps (pull, build, bootstrap, verify), step (0-based index), percent, error? }.
-// This shows the steps, the current one and the percent, the server's plain-worded failure with Retry, and the ready state.
+// { state: idle|building|ready|failed, steps (pull, build, bootstrap, verify), step (0-based index), percent, error?, errorCode? }.
+// This shows the steps, the current one and the percent, a translated known failure code (else the server's plain words) with
+// Retry, and the ready state.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api, type ProviderInfo, type ProviderSetupStatus } from "./api";
 import { PROVIDER_SETUP_STEPS } from "./contract";
@@ -24,6 +25,12 @@ const STATE_KEYS: Readonly<Record<StepState, TKey>> = {
   done: "settings.providers.setup.stepState.done",
   error: "settings.providers.setup.stepState.error",
 };
+// #385: known server error codes; an unknown or missing code keeps the server's plain-worded `error`.
+const ERROR_KEYS = new Map<string, TKey>([
+  ["build_failed", "settings.providers.setup.err.build"],
+  ["verify_failed", "settings.providers.setup.err.verify"],
+  ["interrupted", "settings.providers.setup.err.interrupted"],
+]);
 
 type Tr = (k: TKey, v?: Record<string, string | number>) => string;
 const stepWords = (id: string, name: string, tr: Tr): string => {
@@ -162,8 +169,9 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   const pct = Math.max(0, Math.min(100, Math.round(progress.percent)));
   const longStep = progress.state === "building" && LONG_STEPS.has(steps[currentIndex] ?? "");
   const failed = progress.state === "failed" || requestError !== undefined;
-  // The server's failure is plain words; the generic line is only for a failure that came with none (or a request that failed).
-  const errorText = requestError ?? progress.error ?? tr("settings.providers.setup.failed", { name });
+  // A known errorCode is translated; otherwise the server's plain words, then the generic line for a failure with neither.
+  const codeKey = progress.errorCode ? ERROR_KEYS.get(progress.errorCode) : undefined;
+  const errorText = requestError ?? (codeKey ? tr(codeKey, { name }) : progress.error) ?? tr("settings.providers.setup.failed", { name });
 
   return (
     <div className="provider-setup" data-testid={`provider-setup-${provider.id}`} aria-busy={progress.state === "building"}>

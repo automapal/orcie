@@ -6,10 +6,10 @@ import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange } from "./contract";
-import { PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
+import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
-export type { ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
+export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
 import { callOutcome, endReason, errorSummaryText } from "./activity-reason";
@@ -837,7 +837,9 @@ export function normalizeProviderSetup(raw: unknown): ProviderSetupStatus {
   const rawPct = typeof o.percent === "number" && Number.isFinite(o.percent) ? o.percent : state === "ready" ? 100 : 0;
   const percent = Math.round(Math.max(0, Math.min(100, rawPct)));
   const error = typeof o.error === "string" && o.error.trim().length > 0 ? o.error.trim().slice(0, 200) : undefined;
-  return { state, steps, step, percent, ...(error ? { error } : {}) };
+  const errorCode = typeof o.errorCode === "string" && (PROVIDER_SETUP_ERROR_CODES as readonly string[]).includes(o.errorCode)
+    ? o.errorCode as ProviderSetupErrorCode : undefined;
+  return { state, steps, step, percent, ...(error ? { error } : {}), ...(errorCode ? { errorCode } : {}) };
 }
 /** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
 export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string;

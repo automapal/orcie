@@ -1,5 +1,5 @@
 // #385: Settings → AI providers builds a provider's image on Add, showing the contract's ProviderSetupStatus (state,
-// steps, 0-based step, percent, plain-worded error) from POST/GET /api/providers/:id/setup and the provider-setup event,
+// steps, 0-based step, percent, plain-worded error, errorCode) from POST/GET /api/providers/:id/setup and the provider-setup event,
 // with a hint on long steps and Retry after a failure. [automapal-orcie-fe-4]
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -32,8 +32,12 @@ describe("#385 provider setup progress", () => {
       state: "failed", steps: ["pull", "build", "bootstrap", "verify"], step: 2, percent: 60, error: "no space left on device",
     });
     expect(normalizeProviderSetup(null)).toEqual({ state: "idle", steps: [], step: 0, percent: 0 });
-    // The old stub fields (status, pct, errorCode, currentStep) are gone: only the contract shape counts.
-    expect(normalizeProviderSetup({ status: "running", pct: 40, errorCode: "build_failed", currentStep: "build" })).toEqual({ state: "idle", steps: [], step: 0, percent: 0 });
+    expect(normalizeProviderSetup({ state: "failed", steps: ["pull"], error: "server words", errorCode: "build_failed" })).toEqual({
+      state: "failed", steps: ["pull"], step: 0, percent: 0, error: "server words", errorCode: "build_failed",
+    });
+    expect(normalizeProviderSetup({ state: "failed", steps: ["pull"], error: "server words", errorCode: "future_code" }).errorCode).toBeUndefined();
+    // The old stub fields (status, pct, currentStep) are gone: only the contract shape counts.
+    expect(normalizeProviderSetup({ status: "running", pct: 40, currentStep: "build" })).toEqual({ state: "idle", steps: [], step: 0, percent: 0 });
     expect(normalizeProviderSetup({ state: "weird", steps: ["pull", "nope", "build"], step: 99, percent: 140 })).toMatchObject({ state: "idle", steps: ["pull", "build"], step: 1, percent: 100 });
     expect(normalizeProviderSetup({ state: "building", steps: ["pull"], step: 0, percent: -5, error: "   " })).toEqual({ state: "building", steps: ["pull"], step: 0, percent: 0 });
     expect(normalizeProviderSetup({ state: "failed", steps: ["pull"], error: 42 }).error).toBeUndefined();
@@ -165,6 +169,43 @@ describe("#385 provider setup progress", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
     expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("The build did not finish. Try again.");
     expect(status).toHaveBeenCalledWith("openai");
+  });
+
+  it("translates known setup errorCode values in en and zh-CN instead of showing the server words", async () => {
+    const cases = [
+      ["en", "build_failed", "The OpenAI image could not be built. Check Docker and try again."],
+      ["en", "verify_failed", "The OpenAI setup check failed. Try again."],
+      ["en", "interrupted", "Setting up OpenAI was interrupted. Try again."],
+      ["zh-CN", "build_failed", "无法构建 OpenAI 镜像。请检查 Docker 后重试。"],
+      ["zh-CN", "verify_failed", "OpenAI 设置检查失败，请重试。"],
+      ["zh-CN", "interrupted", "设置 OpenAI 被中断，请重试。"],
+    ] as const;
+    for (const [locale, code, expected] of cases) {
+      act(() => setLocale(locale));
+      const api = mk({
+        startProviderSetup: vi.fn(async () => progress({ state: "failed", step: 1, percent: 40, error: "server plain words", errorCode: code })),
+      });
+      const view = render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
+      fireEvent.click(await screen.findByTestId("provider-add-openai"));
+      const error = await screen.findByTestId("provider-setup-error-openai");
+      expect(error).toHaveTextContent(expected);
+      expect(error).not.toHaveTextContent("server plain words");
+      view.unmount();
+    }
+  });
+
+  it("falls back to the server words for an unknown errorCode, and to the generic line when the code and error are missing", async () => {
+    const api = mk({
+      startProviderSetup: vi.fn()
+        .mockResolvedValueOnce(progress({ state: "failed", step: 1, percent: 40, error: "future server words", errorCode: "future_code" as never }))
+        .mockResolvedValueOnce(progress({ state: "failed", step: 1, percent: 40, errorCode: "future_code" as never })),
+    });
+    render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-add-openai"));
+    expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("future server words");
+    fireEvent.click(screen.getByTestId("provider-setup-retry-openai"));
+    await waitFor(() => expect(api.startProviderSetup).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId("provider-setup-error-openai")).toHaveTextContent("Setting up OpenAI failed. Try again.");
   });
 
   it("is in 简体中文 for the Add state, steps, current step, percent, generic failure and Retry", async () => {
