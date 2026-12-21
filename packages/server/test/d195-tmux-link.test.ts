@@ -16,7 +16,7 @@ const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 const no = { code: 1, stdout: "", stderr: "" };
 
 function fakeTmux(live: string[]) {
-  const pane = { v: "claude", n: 0, quitAfter: Infinity };
+  const pane = { v: "claude", n: 0, quitAfter: Infinity, folders: {} as Record<string, string> };
   const raw: string[] = []; const calls: string[][] = []; const sessions = new Set(live);
   const runner: HostRunner = {
     async run(cmd, args0) { const args = args0[0] === "-u" ? args0.slice(1) : args0; raw.push(args0[0] ?? "");
@@ -26,7 +26,7 @@ function fakeTmux(live: string[]) {
       if (a[0] === "capture-pane") return ok("\u276f \n");
       if (a[0] === "display-message") return ok((++pane.n > pane.quitAfter ? "zsh" : pane.v) + "\n");
       // tmux without a UTF-8 locale (launchd gives the server no LANG) prints a tab in -F as "_": mimic it, so a tab separator fails here too.
-      if (a[0] === "list-sessions") return ok([...sessions].map((s) => a[a.indexOf("-F") + 1]!.replace("#{session_name}", s).replace("#{session_windows}", "2").replace("#{session_attached}", "1").replace("#{pane_current_command}", "claude").replace("#{pane_current_path}", `/Users/o/${s}`).replace(/\t/g, "_")).join("\n"));
+      if (a[0] === "list-sessions") return ok([...sessions].map((s) => a[a.indexOf("-F") + 1]!.replace("#{session_name}", s).replace("#{session_windows}", "2").replace("#{session_attached}", "1").replace("#{pane_current_command}", "claude").replace("#{pane_current_path}", pane.folders[s] ?? `/Users/o/${s}`).replace(/\t/g, "_")).join("\n"));
       return no;
     },
   };
@@ -157,6 +157,39 @@ describe("#195 link a tmux session: HTTP", () => {
   });
 });
 
+describe("#195 follow-up: a second Claude Code in the same folder after the link is refused at turn start", () => {
+  const deps = (bridge: ReturnType<typeof createTmuxBridge>) => ({ bridge, transcript: () => ({ path: "", text: "" }), now: () => 0, sleep: async () => undefined });
+  it("folderShared is true only when another Claude session has the linked session's folder", async () => {
+    const f = fakeTmux(["work", "other"]);
+    const bridge = createTmuxBridge({ runner: f.runner, tempFile, sleep: async () => undefined, sessionOf: () => "work" });
+    expect(await bridge.folderShared!("ag")).toBe(false);
+    f.cmd.folders = { work: "/Users/o/site", other: "/Users/o/site" };
+    expect(await bridge.folderShared!("ag")).toBe(true);
+    const own = createTmuxBridge({ runner: f.runner, tempFile, sleep: async () => undefined });
+    expect(await own.folderShared!("ag")).toBe(false); // Orcie's own session is never checked
+  });
+  it("the turn is refused with nothing sent, flagged and audited as host.folder_shared, and cleared by a relink or a stop", async () => {
+    const f = fakeTmux(["work", "other"]); f.cmd.folders = { work: "/Users/o/site", other: "/Users/o/site" };
+    const bridge = createTmuxBridge({ runner: f.runner, tempFile, sleep: async () => undefined, sessionOf: () => "work" });
+    expect(await runHostTurn(deps(bridge), "ag", "hi", 1000)).toEqual({ ok: false, reason: "folder_shared" });
+    expect(f.calls.flat().some((x) => x === "load-buffer" || x === "paste-buffer" || x === "send-keys")).toBe(false);
+    const audits: string[] = [];
+    const sessions = createHostSessions({ bridge, launch: () => undefined, audit: (k) => { audits.push(k); }, linked: () => true });
+    sessions.flagAttention!("ag", "folder_shared");
+    expect([sessions.attention!("ag"), audits]).toEqual(["folder_shared", ["host.folder_shared"]]);
+    await sessions.start("ag"); // relink / Restart
+    expect(sessions.attention!("ag")).toBeUndefined();
+    sessions.flagAttention!("ag", "folder_shared");
+    await sessions.stop("ag");
+    expect(sessions.attention!("ag")).toBeUndefined();
+  });
+  it("without a second Claude in the folder the turn is not refused for it", async () => {
+    const f = fakeTmux(["work", "other"]);
+    const bridge = createTmuxBridge({ runner: f.runner, tempFile, sleep: async () => undefined, sessionOf: () => "work" });
+    expect((await runHostTurn({ ...deps(bridge), waitIdleMs: 0 }, "ag", "hi", 10) as { reason?: string }).reason).not.toBe("folder_shared");
+  });
+});
+
 describe("#195 the real wiring passes the attention calls through (commander's walk: no host.not_claude row)", () => {
   it("createHostWiring's sessions flag, report and clear attention, and every flag is audited", () => {
     const dir = mkdtempSync(join(tmpdir(), "orcie-wiring-"));
@@ -169,6 +202,25 @@ describe("#195 the real wiring passes the attention calls through (commander's w
       expect([w.sessions.attention!("ag"), audits]).toEqual(["not_claude", ["host.not_claude", "host.not_claude"]]);
       w.sessions.clearAttention!("ag");
       expect(w.sessions.attention!("ag")).toBeUndefined();
+      w.sessions.flagAttention!("ag", "folder_shared"); // the kind goes through the wrapper too
+      expect([w.sessions.attention!("ag"), audits.at(-1)]).toEqual(["folder_shared", "host.folder_shared"]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("#195 the real wiring refuses a turn when two Claude sessions share the folder", () => {
+  it("createHostWiring: nothing is typed, the agent is flagged folder_shared and audited", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-wiring-"));
+    try {
+      const f = fakeTmux(["work", "other"]); f.cmd.folders = { work: "/Users/o/site", other: "/Users/o/site" };
+      const audits: string[] = [];
+      const w = createHostWiring({ dataDir: dir, cfg: { claude: "/c", node: "/n", runner: f.runner }, enabled: () => true,
+        agent: () => ({ folder: "/Users/o/site", model: "m", webAllowed: false }), credential: () => undefined, baseUrl: () => "", hookUrl: () => "",
+        linked: (id) => (id === "ag" ? "work" : undefined), audit: (kind) => { audits.push(kind); } });
+      const run = async () => { for await (const _ of w.provider.runTurn({ agentId: "ag", prompt: "hi" } as never)) void _; };
+      await expect(run()).rejects.toThrow(/tmux session runs Claude Code in the same folder/);
+      expect(f.calls.flat().some((x) => x === "load-buffer" || x === "paste-buffer" || x === "send-keys")).toBe(false);
+      expect([w.sessions.attention!("ag"), audits.includes("host.folder_shared")]).toEqual(["folder_shared", true]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

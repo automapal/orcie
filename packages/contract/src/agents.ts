@@ -278,8 +278,8 @@ export interface HostAgentView {
   readonly tmuxSession?: string;
   /** #195: set on a linked agent. Its session runs without Orcie's PreToolUse hook, so autonomy levels and approvals don't apply to it. */
   readonly noHook?: true;
-  /** #195: "not_claude": the linked pane is not running Claude Code any more; the last turn was refused and nothing was sent. */
-  readonly attention?: "not_claude";
+  /** #195: "not_claude": the linked pane is not running Claude Code any more; the last turn was refused and nothing was sent. "folder_shared": another tmux session runs Claude Code in the same folder (checked at each turn); the turn was refused. */
+  readonly attention?: "not_claude" | "folder_shared";
   readonly state: HostSessionState;
   /** True while the Settings switch is off: the agent is listed, greyed out, and takes no turns. */
   readonly off?: true;
