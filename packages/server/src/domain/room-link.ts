@@ -46,7 +46,7 @@ export interface RoomLinkDeps {
   /** #484: the file frames (host serving, guest fetching); absent while the feature is not wired. */
   files?: { get(peerId: string, f: { roomId: string; fileId: string }): Promise<void>; onFile(peerId: string, f: { roomId: string; fileId: string; result: "ok" | "not_found" | "too_large" | "rate"; size?: number; chunks?: number }): void; onChunk(peerId: string, f: { roomId: string; fileId: string; n: number; data: string }): void };
   /** Release 2 (2a): an application or an answer from an active pairing. Absent while the feature is not wired. */
-  pending?: { apply(peerId: string, roomId: string): void; answer(peerId: string, roomId: string, accept: boolean): void; invited?(peerId: string, roomId: string): void };
+  pending?: { apply(peerId: string, roomId: string): void; answer(peerId: string, roomId: string, accept: boolean): void; invited?(peerId: string, inv: { org: string; roomId: string; roomName: string; orgs: readonly string[] }): "adopt" | "held" | "refused" };
 }
 
 export interface RoomLink {
@@ -112,8 +112,10 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     const f = got.frame;
     // A room already known here (hosted or mirrored) is never created again from a frame.
     if (d.isMirror(f.roomId, ctx.peerId)) return refuse(ctx, "room.invite", "already_known");
-    await d.guest.invited({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomName: f.roomName, orgs: f.orgs });
-    d.pending?.invited?.(ctx.peerId, f.roomId);
+    const inv = { peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomName: f.roomName, orgs: f.orgs };
+    // Design §3.1: an invite nobody asked for creates nothing until the owner accepts; one we applied for is the answer to that.
+    const verdict = d.pending?.invited ? d.pending.invited(ctx.peerId, inv) : "adopt";
+    if (verdict === "adopt") await d.guest.invited(inv);
   });
   d.peers.register("room.apply", (ctx) => {
     const got = take(ctx, "room.apply"); if (!got) return;

@@ -7,6 +7,9 @@ import type { NetRoomStore } from "../adapters/sqlite-netrooms.js";
 
 const DAY_MS = 86_400_000;
 
+/** What an unsolicited `room.invite` carried; every field is the host's claim. */
+export interface InviteData { org: string; roomId: string; roomName: string; orgs: readonly string[] }
+
 export interface RoomPendingDeps {
   store: NetRoomStore;
   now: () => Date;
@@ -19,6 +22,10 @@ export interface RoomPendingDeps {
   /** Sends a room frame to the pairing. */
   sendApply(peerId: string, roomId: string): boolean;
   sendAnswer(peerId: string, roomId: string, accept: boolean): boolean;
+  /** The guest owner declined an invite: tells the host we are not in (a `room.leave`). */
+  sendLeave?(peerId: string, roomId: string): boolean;
+  /** The guest owner accepted an invite: makes the mirror from the invite as it was received. */
+  adopt?(peerId: string, inv: InviteData): void;
   /** The owner accepted a guest's application: share the room with the pairing (sends the invite). */
   share(roomId: string, peerId: string): boolean; // true when the room is now shared
   audit(kind: string, detail: string): void;
@@ -43,11 +50,13 @@ export const IDENTIFIER_SUFFIX = ".user.orcie.automapal.com";
 export function createRoomPending(d: RoomPendingDeps) {
   const iso = (t: number) => new Date(t).toISOString();
 
-  const view = (p: { id: number; kind: "invite" | "apply"; identifier: string; roomId: string; createdAt: string; expiresAt: string }): RoomPendingItem =>
+  const inviteOf = (payload: string | undefined): InviteData | undefined => { try { return payload ? JSON.parse(payload) as InviteData : undefined; } catch { return undefined; } };
+  const view = (p: { id: number; kind: "invite" | "apply"; identifier: string; roomId: string; createdAt: string; expiresAt: string; payload?: string }): RoomPendingItem =>
   {
     const name = p.identifier.endsWith(IDENTIFIER_SUFFIX) ? p.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : undefined;
     const x = (name ? d.describe?.(p.kind, name, p.roomId) : undefined) ?? { title: null, org: null, fingerprint: null };
-    return { id: p.id, kind: p.kind, identifier: p.identifier, roomId: p.roomId, title: x.title, org: x.org, fingerprint: x.fingerprint, createdAt: p.createdAt, expiresAt: p.expiresAt };
+    const inv = p.kind === "invite" ? inviteOf(p.payload) : undefined;
+    return { id: p.id, kind: p.kind, identifier: p.identifier, roomId: p.roomId, title: inv?.roomName ?? x.title, org: x.org, fingerprint: x.fingerprint, createdAt: p.createdAt, expiresAt: p.expiresAt };
   };
   const list = (): RoomPendingItem[] => d.store.pendingList(d.now()).map(view);
   const changed = () => d.changed(d.store.pendingList(d.now()).length);
@@ -101,10 +110,19 @@ export function createRoomPending(d: RoomPendingDeps) {
       for (const roomId of d.store.unsentApplied(identifier, d.now())) void sendAfterCheck(identifier, name.toLowerCase(), id, roomId);
     },
 
-    /** The host's `room.invite` for a room: if we applied to it, the record is done (the mirror itself is made by the invite handler). */
-    inboundInvite(peerId: string, roomId: string): void {
+    /** The host's `room.invite` for a room. One we applied for is answered (the caller makes the mirror: "adopt"). An unsolicited one waits
+     *  for the owner (design §3.1): "held", with a Needs-you item and nothing created; over the limits it is refused and audited. */
+    inboundInvite(peerId: string, inv: InviteData): "adopt" | "held" | "refused" {
       const name = d.nameOf(peerId);
-      if (name && d.store.takeApplied(`${name.toLowerCase()}${IDENTIFIER_SUFFIX}`, roomId, d.now())) d.audit("room.applied_invited", `pairing ${peerId}: invited to ${roomId} after our application`);
+      if (!name) return "refused";
+      const identifier = `${name.toLowerCase()}${IDENTIFIER_SUFFIX}`;
+      if (d.store.takeApplied(identifier, inv.roomId, d.now())) { d.audit("room.applied_invited", `pairing ${peerId}: invited to ${inv.roomId} after our application`); return "adopt"; }
+      const r = d.store.addPending({ kind: "invite", identifier, roomId: inv.roomId, payload: JSON.stringify(inv) }, d.now(), { perIdentifierPerDay: ROOM_LIMITS.pendingPerIdentifierPerDay, total: ROOM_LIMITS.pendingTotal, ttlMs: 7 * DAY_MS });
+      if (!r.ok) { d.audit("room.refused", `pairing ${peerId}: room.invite refused: ${r.reason}`); return "refused"; }
+      d.audit("room.invite_pending", `pairing ${peerId}: room.invite waits for the owner (${inv.roomId})`);
+      const h = d.notify?.(view(r.pending)); if (h) d.store.setPendingHandle(r.pending.id, h);
+      changed();
+      return "held";
     },
 
     /** A `room.apply` frame from an active pairing. Refusals are silent: the guest gets no answer either way. */
@@ -155,6 +173,11 @@ export function createRoomPending(d: RoomPendingDeps) {
       if (p.kind === "apply" && peerId) {
         if (accept && d.hosted(p.roomId)) { if (!d.share(p.roomId, peerId)) d.audit("room.refused", `pairing ${peerId}: share after accept refused`); }
         else d.sendAnswer(peerId, p.roomId, false);
+      }
+      if (p.kind === "invite") {
+        const inv = inviteOf(p.payload);
+        if (accept && inv && peerId) d.adopt?.(peerId, inv);
+        else if (peerId) d.sendLeave?.(peerId, p.roomId);
       }
       d.audit("room.pending_answered", `${p.kind} from ${p.identifier} ${accept ? "accepted" : "declined"} at ${iso(d.now().getTime())}`);
       changed();

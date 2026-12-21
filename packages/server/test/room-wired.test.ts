@@ -155,12 +155,31 @@ describe("C4 rooms over a real link", () => {
     expect(a.srv.roomsForTest!.members(shared)).toEqual([]);
   });
 
+  it("#198: an unsolicited invite waits; decline leaves no mirror and the host's share ends", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB } = await pair(a, b);
+    const rid = await room(a);
+    expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
+    await until(async () => ((await b.get("/api/peers/rooms/pending")).pending as any[]).length === 1);
+    const pend = ((await b.get("/api/peers/rooms/pending")).pending as any[])[0];
+    expect((await b.call("POST", `/api/peers/rooms/pending/${pend.id}/answer`, { accept: false })).status).toBe(200);
+    expect((((await b.get("/api/conversations")).conversations as any[]).some((c) => c.mirror))).toBe(false);
+    expect(((await b.get("/api/peers/rooms/pending")).pending as any[])).toEqual([]);
+    expect((await b.audit("room.pending_answered")).some((d: string) => d.includes("declined"))).toBe(true);
+  });
+
   it("#484: a file on a post in a shared room reaches the guest: fetching (404, not served), then ready and served", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const { aToB } = await pair(a, b);
     const rid = await room(a);
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
     const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    // #198: the invite waits for Beta's owner; accepting it makes the mirror.
+    await until(async () => ((await b.get("/api/peers/rooms/pending")).pending as any[]).length === 1);
+    expect(await mirrorOf()).toBeUndefined();
+    const pend = ((await b.get("/api/peers/rooms/pending")).pending as any[])[0];
+    expect(pend).toMatchObject({ kind: "invite", roomId: rid });
+    expect((await b.call("POST", `/api/peers/rooms/pending/${pend.id}/answer`, { accept: true })).status).toBe(200);
     await until(async () => !!(await mirrorOf()));
     const mid = (await mirrorOf()).id as string;
     // Hold the guest's "ready" for a moment so the fetching window can be looked at.
