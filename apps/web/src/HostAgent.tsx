@@ -1,5 +1,7 @@
 // D114 in the chat list and the chat: a host agent (Claude Code on the owner's Mac) is tagged "Mac", greyed out while host
 // agents are off, and says when its session crashed (it died twice), with Restart through POST /api/agents/:id/restart.
+// #195 slice: a host agent linked to an existing tmux session shows that session, can be unlinked (the session keeps
+// running), and says plainly when the session is gone (host.link_lost -> state "stopped"). [automapal-orcie-fe-4]
 import { useState } from "react";
 import { ApiError, SignedOutError } from "./api";
 import type { HostAgentView } from "./contract";
@@ -12,12 +14,19 @@ export const HOST_AGENT_TEXT = {
   get off() { return t("host.off"); },
   get crashed() { return t("host.crashed"); },
   get stopped() { return t("host.stopped"); },
+  linked: (session: string) => t("host.linked", { session }),
+  get noHook() { return t("host.noHook"); },
+  get linkLost() { return t("host.linkLost"); },
+  get unlink() { return t("host.unlink"); },
+  get unlinking() { return t("host.unlinking"); },
+  get unlinkHint() { return t("host.unlinkHint"); },
 };
 
-/** The row tag's words and hover text. */
+/** The row tag's words and hover text. A linked session that vanished reads as stopped too (host.link_lost). */
 export function hostTag(h: HostAgentView): { text: string; title: string; warn: boolean } {
-  const text = h.off ? t("host.tagOff", { tag: HOST_AGENT_TEXT.tag }) : h.state === "crashed" ? t("host.tagStopped", { tag: HOST_AGENT_TEXT.tag }) : HOST_AGENT_TEXT.tag;
-  return { text, title: HOST_AGENT_TEXT.runsIn(h.folder), warn: !h.off && h.state === "crashed" };
+  const stopped = h.state === "crashed" || (h.tmuxSession !== undefined && h.state === "stopped");
+  const text = h.off ? t("host.tagOff", { tag: HOST_AGENT_TEXT.tag }) : stopped ? t("host.tagStopped", { tag: HOST_AGENT_TEXT.tag }) : HOST_AGENT_TEXT.tag;
+  return { text, title: HOST_AGENT_TEXT.runsIn(h.folder), warn: !h.off && stopped };
 }
 
 export function hostRestartErrorText(e: unknown): string {
@@ -25,24 +34,52 @@ export function hostRestartErrorText(e: unknown): string {
   return t("host.err.restart");
 }
 
-/** Under an owner's chat with a host agent: where it runs, and off or crashed with Restart. */
-export function HostAgentBar({ host, onRestart, onSignedOut }: { host: HostAgentView; onRestart?: (() => Promise<void>) | undefined; onSignedOut: () => void }) {
+export function hostUnlinkErrorText(e: unknown): string {
+  if (e instanceof ApiError && e.code === "host_agents_off") return HOST_AGENT_TEXT.off;
+  if (e instanceof ApiError && e.code === "not_linked") return t("host.err.not_linked");
+  return t("host.err.unlink");
+}
+
+/** Under an owner's chat with a host agent: where it runs, its linked tmux session with Unlink, and off, crashed or
+ *  link-lost with Restart/Unlink as they apply. */
+export function HostAgentBar({ host, onRestart, onUnlink, onSignedOut }: {
+  host: HostAgentView;
+  onRestart?: (() => Promise<void>) | undefined;
+  /** #195: POST /api/agents/:id/host-unlink; the session itself keeps running. */
+  onUnlink?: (() => Promise<void>) | undefined;
+  onSignedOut: () => void;
+}) {
   const tr = useT();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"restart" | "unlink" | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   async function restart() {
     if (!onRestart) return;
-    setBusy(true); setError(undefined);
-    try { await onRestart(); } catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(hostRestartErrorText(e)); } finally { setBusy(false); }
+    setBusy("restart"); setError(undefined);
+    try { await onRestart(); } catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(hostRestartErrorText(e)); } finally { setBusy(undefined); }
+  }
+  async function unlink() {
+    if (!onUnlink) return;
+    setBusy("unlink"); setError(undefined);
+    try { await onUnlink(); } catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(hostUnlinkErrorText(e)); } finally { setBusy(undefined); }
   }
   const crashed = !host.off && host.state === "crashed";
+  const linked = host.tmuxSession !== undefined;
+  const gone = linked && !host.off && host.state === "stopped";
   return (
-    <div className={`host-agent-bar${crashed ? " warn" : ""}${host.off ? " off" : ""}`} data-testid="host-agent-bar">
+    <div className={`host-agent-bar${crashed || gone ? " warn" : ""}${host.off ? " off" : ""}`} data-testid="host-agent-bar">
       <p><span data-testid="host-agent-folder">{tr("host.runsIn", { folder: host.folder })}</span>{" "}
         {host.off ? <span data-testid="host-agent-off">{tr("host.off")}</span>
-          : crashed ? <><span data-testid="host-agent-crashed">{tr("host.crashed")}</span>{onRestart ? <> <button type="button" className="link" data-testid="host-agent-restart" disabled={busy} onClick={() => void restart()}>{tr(busy ? "host.restarting" : "host.restart")}</button></> : null}</>
+          : crashed ? <><span data-testid="host-agent-crashed">{tr("host.crashed")}</span>{onRestart ? <> <button type="button" className="link" data-testid="host-agent-restart" disabled={busy !== undefined} onClick={() => void restart()}>{tr(busy === "restart" ? "host.restarting" : "host.restart")}</button></> : null}</>
           : null}
       </p>
+      {linked ? (
+        <p className="host-agent-link">
+          <span data-testid="host-agent-session">{tr("host.linked", { session: host.tmuxSession! })}</span>
+          {host.noHook ? <> <span data-testid="host-agent-nohook">{tr("host.noHook")}</span></> : null}
+          {onUnlink ? <> <button type="button" className="link" data-testid="host-agent-unlink" title={tr("host.unlinkHint")} disabled={busy !== undefined} onClick={() => void unlink()}>{tr(busy === "unlink" ? "host.unlinking" : "host.unlink")}</button></> : null}
+        </p>
+      ) : null}
+      {gone ? <p className="notice warn" role="status" data-testid="host-agent-gone">{tr("host.linkLost")}</p> : null}
       {error ? <p className="error" role="alert" data-testid="host-agent-error">{error}</p> : null}
     </div>
   );

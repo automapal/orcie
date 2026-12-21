@@ -34,7 +34,7 @@ import { grantableAgents } from "./GrantsPicker";
 import { RelaxedChatBar } from "./RelaxedChat";
 import { HostAgentBar } from "./HostAgent";
 import { memberDmOwnersLine } from "./Sidebar";
-import { HireForm, type HostHire } from "./HireForm";
+import { HireForm, type HostHire, type HostLinkHire } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
 import { AgentsOverview } from "./AgentsOverview";
@@ -996,6 +996,22 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     setPanel("none");
     openById(made.dmId);
   }
+  // #195: link a new host agent to a tmux session already running on the Mac. The session is untouched (Orcie never
+  // starts, restarts or stops it); optional profile/org fields are applied after the link, then its DM opens. [automapal-orcie-fe-4]
+  async function linkHost(h: HostLinkHire) {
+    const made = await api.linkHostAgent({ name: h.name, session: h.session, ...(h.model ? { model: h.model } : {}) });
+    const profile = { ...(h.role ? { role: h.role } : {}), ...(h.skills ? { skills: h.skills } : {}), ...(h.startingMemory ? { startingMemory: h.startingMemory } : {}) };
+    const manager = h.managerName ? allAgents.find((a) => a.name === h.managerName)?.id : undefined;
+    const org = h.team || h.purpose || manager ? { ...(h.team ? { team: h.team } : {}), ...(manager ? { manager } : {}), ...(h.purpose ? { responsibilities: h.purpose } : {}) } : undefined;
+    if (Object.keys(profile).length > 0 || org) {
+      // The agent exists by now: a refused profile/org change mustn't read as a failed link, so it is left for Profile.
+      try { await api.updateAgent(made.id, { ...(Object.keys(profile).length > 0 ? { profile } : {}), ...(org ? { org } : {}) }); }
+      catch (e) { if (e instanceof SignedOutError) { goSignedOut(); return; } }
+    }
+    await Promise.all([loadAgentsRef.current(), refreshConversations()]);
+    setPanel("none");
+    openById(made.dmId);
+  }
   async function sendPlan(text: string) {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
     if (!hr) return;
@@ -1257,6 +1273,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   };
   // #474: the chosen provider's accounts for the Hire form's account picker; a failure leaves it unset (the default account). [automapal-orcie-fe-4]
   const listAccounts = async (providerId: string) => api.providerAccounts(providerId);
+  // #195: the tmux sessions already running on the Mac, for Hire's "Link an existing tmux session".
+  const loadTmuxSessions = async () => api.hostTmuxSessions();
   const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => {
     const r = resourcesOf(a as AgentView);
     return r && a.model ? { cpus: r.cpus, memoryMb: r.memoryMb, model: a.model, diskGb: r.diskGb, diskUsedGb: r.diskUsedGb, browserDiskGb: r.browserDiskGb } : undefined;
@@ -1474,7 +1492,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
               onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
             {isOwner && openAgent?.host ? <HostAgentBar key={`host-${openAgent.id}`} host={openAgent.host} onSignedOut={goSignedOut}
-              onRestart={async () => { await api.restartAgent(openAgent.id); await loadAgentsRef.current(); }} /> : null}
+              onRestart={async () => { await api.restartAgent(openAgent.id); await loadAgentsRef.current(); }}
+              onUnlink={async () => { await api.unlinkHostAgent(openAgent.id); await loadAgentsRef.current(); }} /> : null}
             {isOwner && selected.kind !== "member-dm" && relaxedChatOf(selected) ? <RelaxedChatBar key={`relaxed-${selected.id}`} relaxed={relaxedChatOf(selected)!} canChange={isOwner}
               onSet={async (mode) => { await api.setConversationRelaxed(selected.id, mode); await refreshConversations(); }} onSignedOut={goSignedOut} /> : null}
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
@@ -1516,8 +1535,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       </RelaxedHere.Provider>
       {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label={t("hire.titleSide")} hidden={planHidden}>
         <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ {t("hire.backToChat")}</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
-          loadProviders={() => api.modelsByProvider()} loadAccounts={listAccounts} onOpenSettings={openProviders}
-          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} focusKey={hireFocus} /></aside> : null}
+          loadProviders={() => api.modelsByProvider()} loadAccounts={listAccounts} loadTmuxSessions={hostOn ? loadTmuxSessions : undefined} onOpenSettings={openProviders}
+          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onLinkHost={hostOn ? linkHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} focusKey={hireFocus} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
         <RelaxedHere.Provider value={relaxedHere}><ThreadPanel
           parent={messages.find((x) => x.seq === thread.seq)!}

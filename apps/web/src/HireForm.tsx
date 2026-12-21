@@ -4,7 +4,7 @@
 import { ModelSelect } from "./ModelSelect";
 import { orgOptions } from "./OrgTreeList";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { ProviderModels } from "./api";
+import type { HostTmuxSession, ProviderModels } from "./api";
 import type { ProviderAccount } from "./contract";
 import { inProviderOrder, signedInFirst } from "./providerOrder";
 import { modelLabel } from "./ResourcesDialog";
@@ -22,6 +22,14 @@ export interface HostHire {
   team: string; managerName: string; purpose: string;
 }
 
+/** #195: link a new host agent to a tmux session already running on the owner's Mac. The server post is {name, session, model?}. [automapal-orcie-fe-4] */
+export interface HostLinkHire {
+  name: string; session: string; model?: string | undefined;
+  /** Optional profile/org fields, applied after the link with PATCH /api/agents/:id. */
+  role: string; skills: string; startingMemory: string;
+  team: string; managerName: string; purpose: string;
+}
+
 /** D114: the plain sentence for a refused host hire. */
 export function hostHireErrorText(e: unknown): string {
   const code = e instanceof ApiError ? e.code : undefined;
@@ -29,7 +37,8 @@ export function hostHireErrorText(e: unknown): string {
   return t(code !== undefined && HOST_ERRORS.includes(code) ? key : "hire.err.default");
 }
 const HOST_ERRORS: readonly string[] = ["folder_not_absolute", "folder_missing", "folder_outside_home", "folder_is_home", "folder_in_data", "folder_unsafe",
-  "host_agents_unavailable", "host_agents_off", "first_owner_only", "host_claude_only", "host_no_container_options", "name_taken", "provider_not_signed_in", "account_not_for_provider"];
+  "host_agents_unavailable", "host_agents_off", "first_owner_only", "host_claude_only", "host_no_container_options", "name_taken", "provider_not_signed_in", "account_not_for_provider",
+  "tmux_session_linked", "tmux_session_gone", "tmux_not_claude", "tmux_folder_shared", "bad_session", "bad_name"];
 const FOLDER_MAX = 1024;
 /** A folder the server may accept: absolute, or ~/ and more. The server does the real checks. */
 export const hostFolderOk = (f: string): boolean => { const t = f.trim(); return t.length <= FOLDER_MAX && !/[\0\n\r]/.test(t) && (/^\/./.test(t) || /^~\/./.test(t)); };
@@ -77,9 +86,13 @@ export { signedInFirst };
 /** The time of a plan, for "HR filled this in at 10:42". */
 const clock = (at: string) => formatDate(at, { hour: "2-digit", minute: "2-digit" });
 
-export function HireForm({ agents, takenNames, loadProviders, loadAccounts, onOpenSettings, onDone, onSkip, onCancel, side = false, proposal, onHireHost, onSignedOut, focusKey = 0 }: {
+export function HireForm({ agents, takenNames, loadProviders, loadAccounts, loadTmuxSessions, onOpenSettings, onDone, onSkip, onCancel, side = false, proposal, onHireHost, onLinkHost, onSignedOut, focusKey = 0 }: {
   /** D114: set for an owner while host agents are on. Hires straight away; resolves once the agent exists. */
   onHireHost?: ((h: HostHire) => Promise<void>) | undefined;
+  /** #195: set for an owner while host agents are on; links a new host agent to an existing tmux session. */
+  onLinkHost?: ((h: HostLinkHire) => Promise<void>) | undefined;
+  /** #195: GET /api/host/tmux-sessions; read when "Link an existing tmux session" is chosen. */
+  loadTmuxSessions?: (() => Promise<readonly HostTmuxSession[]>) | undefined;
   onSignedOut?: (() => void) | undefined;
   /** #463: bumped each time the owner opens the form (Hire), which then puts focus in the name field. Left alone when the
    *  form opens by itself for HR's plan, so it never takes focus from someone typing to HR. */
@@ -148,10 +161,13 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, onOp
     setWantAi(undefined);
   }, [wantAi, providers, d.provider?.id]);
   // D114: where it runs. "host" only while onHireHost is given; the folder is sent as typed (the server expands ~/).
-  const [where, setWhere] = useState<"container" | "host">("container");
-  const host = where === "host" && onHireHost !== undefined;
-  // #474: the account picker is only for agents that run on this Mac; an HR hire has no providerAccountId yet. [automapal-orcie-fe-4]
-  const accountProvider = host ? "claude" : undefined;
+  // #195: "link" links to a tmux session already running on the Mac (onLinkHost given) instead of starting a new one.
+  const [where, setWhere] = useState<"container" | "host" | "link">("container");
+  const link = where === "link" && onLinkHost !== undefined;
+  const newHost = where === "host" && onHireHost !== undefined;
+  const host = newHost || link;
+  // #474: the account picker is only for agents that run on this Mac (new session); a linked session uses the owner's own Claude. [automapal-orcie-fe-4]
+  const accountProvider = newHost ? "claude" : undefined;
   useEffect(() => {
     setAccounts([]); setAccountsFor(undefined);
     const pid = accountProvider;
@@ -175,6 +191,31 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, onOp
     });
     return () => { live = false; };
   }, [accountProvider, host]);
+  // #195: the tmux sessions already running on the Mac, listed when the owner chooses to link one.
+  const [sessions, setSessions] = useState<readonly HostTmuxSession[] | undefined>(undefined);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsFail, setSessionsFail] = useState<"host_agents_off" | "generic" | undefined>(undefined);
+  const [session, setSession] = useState("");
+  const [sessionsTry, setSessionsTry] = useState(0);
+  const loadTmuxSessionsRef = useRef(loadTmuxSessions); loadTmuxSessionsRef.current = loadTmuxSessions;
+  useEffect(() => {
+    if (!link) return;
+    const load = loadTmuxSessionsRef.current;
+    if (!load) { setSessions([]); setSessionsLoading(false); setSessionsFail("generic"); return; }
+    let live = true;
+    setSessionsLoading(true); setSessionsFail(undefined);
+    Promise.resolve().then(() => load()).then((list) => {
+      if (!live) return;
+      setSessions(list); setSessionsLoading(false);
+      setSession((cur) => cur !== "" && list.some((s) => s.name === cur && s.linkedTo === undefined) ? cur : (list.find((s) => s.linkedTo === undefined)?.name ?? ""));
+    }, (err) => {
+      if (!live) return;
+      setSessions(undefined); setSessionsLoading(false);
+      if (err instanceof SignedOutError) { onSignedOutRef.current?.(); return; }
+      setSessionsFail(err instanceof ApiError && err.code === "host_agents_off" ? "host_agents_off" : "generic");
+    });
+    return () => { live = false; };
+  }, [link, sessionsTry]);
   const signedInAccounts = accounts.filter((a) => a.signedIn);
   const showAccount = accountProvider !== undefined && accountsFor === accountProvider && signedInAccounts.length >= 2;
   const accountPicker = showAccount ? (
@@ -195,10 +236,11 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, onOp
   const name = d.name.trim();
   const nameBad = name !== "" && !AGENT_NAME_PATTERN.test(name);
   const taken = name !== "" && takenNames.some((n) => n.toLowerCase() === name.toLowerCase());
-  const valid = name !== "" && !nameBad && !taken && d.role.trim() !== "" && d.role.length <= LIMITS.role && d.purpose.length <= LIMITS.purpose
+  const linkReady = session !== "" && sessions !== undefined && !sessionsLoading && sessionsFail === undefined;
+  const valid = name !== "" && !nameBad && !taken && (link ? d.role.length <= LIMITS.role : d.role.trim() !== "" && d.role.length <= LIMITS.role) && d.purpose.length <= LIMITS.purpose
     && d.team.length <= LIMITS.team && d.notes.length <= LIMITS.notes
     && (d.skills ?? "").length <= LIMITS.skills && (d.startingMemory ?? "").length <= LIMITS.startingMemory
-    && (!host || hostFolderOk(folder));
+    && (!newHost || hostFolderOk(folder)) && (!link || linkReady);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -206,11 +248,14 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, onOp
     if (!host) { onDone(hirePrompt(d)); return; }
     setHiring(true); setHostError(undefined);
     try {
-      await onHireHost!({ name, folder: folder.trim(), model: claude ? (hostModel ?? claude.defaultModel) : undefined, ...(d.providerAccount ? { providerAccountId: d.providerAccount.id } : {}), role: d.role.trim(),
-        skills: (d.skills ?? "").trim(), startingMemory: (d.startingMemory ?? "").trim(), team: d.team.trim(), managerName: d.managerName, purpose: d.purpose.trim() });
+      const common = { name, model: claude ? (hostModel ?? claude.defaultModel) : undefined, role: d.role.trim(),
+        skills: (d.skills ?? "").trim(), startingMemory: (d.startingMemory ?? "").trim(), team: d.team.trim(), managerName: d.managerName, purpose: d.purpose.trim() };
+      if (link) await onLinkHost!({ ...common, session });
+      else await onHireHost!({ ...common, folder: folder.trim(), ...(d.providerAccount ? { providerAccountId: d.providerAccount.id } : {}) });
     } catch (err) {
       if (err instanceof SignedOutError) { onSignedOut?.(); return; }
       setHostError(hostHireErrorText(err));
+      if (link && err instanceof ApiError && (err.code === "tmux_session_gone" || err.code === "tmux_session_linked")) setSessionsTry((n) => n + 1);
     } finally { setHiring(false); }
   }
   return (
@@ -225,7 +270,7 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, onOp
         {nameBad ? <span className="field-error" data-testid="hire-name-error">{tr("hire.nameBad")}</span> : null}
         {taken ? <span className="field-error" data-testid="hire-name-error">{tr("hire.nameTaken")}</span> : null}
       </label>
-      <label><span className="label-text">{tr("hire.role")} <span className="req">{tr("hire.required")}</span></span>
+      <label><span className="label-text">{tr("hire.role")}{link ? null : <> <span className="req">{tr("hire.required")}</span></>}</span>
         <input data-testid="hire-role" value={d.role} maxLength={LIMITS.role} placeholder={tr("hire.rolePh")} onChange={(e) => set("role", e.target.value)} />
       </label>
       <label>{tr("hire.purpose")}
@@ -255,15 +300,42 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, onOp
               <span className="ai-card-name">{tr("hire.where.host")}</span>
               <span className="ai-card-sub">{tr("hire.where.hostSub")}</span>
             </label>
+            {onLinkHost ? <label className={`ai-card${where === "link" ? " on" : ""}`} data-testid="hire-where-link">
+              <input type="radio" name="hire-where" value="link" checked={where === "link"} onChange={() => { setWhere("link"); setHostError(undefined); }} />
+              <span className="ai-card-name">{tr("hire.where.link")}</span>
+              <span className="ai-card-sub">{tr("hire.where.linkSub")}</span>
+            </label> : null}
           </div>
           {host ? <>
-            <p className="notice warn" role="status" data-testid="hire-host-warn">{tr("hire.hostWarn")}</p>
-            <label><span className="label-text">{tr("hire.folder")} <span className="req">{tr("hire.required")}</span></span>
-              <input data-testid="hire-host-folder" value={folder} maxLength={FOLDER_MAX} autoComplete="off" spellCheck={false} placeholder={tr("hire.folderPh")}
-                aria-invalid={folder.trim() !== "" && !hostFolderOk(folder)} onChange={(e) => { setFolder(e.target.value); setHostError(undefined); }} />
-              {folder.trim() !== "" && !hostFolderOk(folder) ? <span className="field-error" data-testid="hire-host-folder-error">{tr("hire.folderBad")}</span> : null}
-            </label>
-            {accountPicker}
+            <p className="notice warn" role="status" data-testid="hire-host-warn">{tr(link ? "hire.linkWarn" : "hire.hostWarn")}</p>
+            {link ? (
+              sessionsLoading ? <p className="hint" data-testid="hire-host-sessions-loading">{tr("hire.sessionsLoading")}</p>
+              : sessionsFail ? (
+                <div role="alert" data-testid="hire-host-sessions-error">
+                  <p className="error">{sessionsFail === "host_agents_off" ? hostHireErrorText(new ApiError(409, "host_agents_off")) : tr("hire.sessionsLoadError")}</p>
+                  <button type="button" className="link" data-testid="hire-host-sessions-retry" onClick={() => setSessionsTry((n) => n + 1)}>{tr("hire.sessionsRetry")}</button>
+                </div>
+              ) : sessions && sessions.length === 0 ? <p className="hint" data-testid="hire-host-sessions-empty">{tr("hire.sessionsEmpty")}</p>
+              : sessions ? <>
+                <label><span className="label-text">{tr("hire.session")} <span className="req">{tr("hire.required")}</span></span>
+                  <select data-testid="hire-host-session" value={session} onChange={(e) => { setSession(e.target.value); setHostError(undefined); }}>
+                    <option value="">{tr("hire.sessionPick")}</option>
+                    {sessions.map((x) => {
+                      const agent = x.linkedTo !== undefined ? agents.find((a) => a.id === x.linkedTo)?.name ?? x.linkedTo : undefined;
+                      return <option key={x.name} value={x.name} disabled={x.linkedTo !== undefined}>{x.linkedTo !== undefined ? (agent ? tr("hire.sessionLinked", { session: x.name, agent }) : tr("hire.sessionLinkedUnknown", { session: x.name })) : `${x.name} — ${x.folder || x.command}`}</option>;
+                    })}
+                  </select>
+                </label>
+                {sessions.every((x) => x.linkedTo !== undefined) ? <p className="hint" data-testid="hire-host-sessions-linked">{tr("hire.sessionsAllLinked")}</p> : null}
+              </> : null
+            ) : <>
+              <label><span className="label-text">{tr("hire.folder")} <span className="req">{tr("hire.required")}</span></span>
+                <input data-testid="hire-host-folder" value={folder} maxLength={FOLDER_MAX} autoComplete="off" spellCheck={false} placeholder={tr("hire.folderPh")}
+                  aria-invalid={folder.trim() !== "" && !hostFolderOk(folder)} onChange={(e) => { setFolder(e.target.value); setHostError(undefined); }} />
+                {folder.trim() !== "" && !hostFolderOk(folder) ? <span className="field-error" data-testid="hire-host-folder-error">{tr("hire.folderBad")}</span> : null}
+              </label>
+              {accountPicker}
+            </>}
             {claude ? <label>{tr("hire.model")}
               <select data-testid="hire-host-model" value={hostModel ?? claude.defaultModel} onChange={(e) => setHostModel(claude.models.includes(e.target.value) ? e.target.value : claude.defaultModel)}>
                 {claude.models.map((m) => <option key={m} value={m}>{m === claude.defaultModel ? tr("hire.recommended", { model: modelLabel(m) }) : modelLabel(m)}</option>)}
@@ -323,7 +395,7 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, onOp
         <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes} placeholder={tr("hire.notesPh")} onChange={(e) => set("notes", e.target.value)} />
       </label>}
       <div className="form-actions">
-        <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid || hiring}>{host ? (hiring ? tr("hire.submitHiring") : tr("hire.submitHost")) : side ? tr("hire.submitSide") : tr("hire.submit")}</button>
+        <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid || hiring}>{host ? (hiring ? tr("hire.submitHiring") : link ? tr("hire.submitLink") : tr("hire.submitHost")) : side ? tr("hire.submitSide") : tr("hire.submit")}</button>
         {side || host ? null : <button type="button" data-testid="hire-skip" onClick={onSkip}>{tr("hire.skip")}</button>}
         <button type="button" data-testid="hire-cancel" onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
@@ -331,9 +403,11 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, onOp
       {side && valid && !host ? (
         <details className="hire-preview" data-testid="hire-preview"><summary>{tr("hire.preview")}</summary><pre>{hirePrompt(d)}</pre></details>
       ) : null}
-      {!valid ? <p className="hint" data-testid="hire-why">{host && name !== "" && d.role.trim() !== "" && !hostFolderOk(folder) ? tr("hire.why.folder") : name === "" || d.role.trim() === ""
-        ? tr("hire.why.missing", { what: tr(name === "" && d.role.trim() === "" ? "hire.why.nameRole" : name === "" ? "hire.why.name" : "hire.why.role"), or: tr(side ? "hire.why.orSide" : "hire.why.orPlain") })
-        : tr("hire.why.fix")}</p> : null}
+      {!valid ? <p className="hint" data-testid="hire-why">{newHost && name !== "" && d.role.trim() !== "" && !hostFolderOk(folder) ? tr("hire.why.folder")
+        : link && name !== "" && session === "" ? tr("hire.why.session")
+        : name === "" || (!link && d.role.trim() === "")
+          ? tr("hire.why.missing", { what: tr(name === "" && !link && d.role.trim() === "" ? "hire.why.nameRole" : name === "" ? "hire.why.name" : "hire.why.role"), or: tr(side ? "hire.why.orSide" : "hire.why.orPlain") })
+          : tr("hire.why.fix")}</p> : null}
     </form>
   );
 }
