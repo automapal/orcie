@@ -78,6 +78,37 @@ describe("#474 slice 2 signed-out-account notice", () => {
     expect(providerAccounts).toHaveBeenCalledWith("claude");
   });
 
+  it("in the app, a new message arriving does not reload provider accounts", async () => {
+    const { App } = await import("../src/App");
+    class FakeES {
+      static last: FakeES | undefined;
+      onmessage: ((e: { data: string }) => void) | null = null; onerror = null; onopen = null;
+      constructor(public url: string) { FakeES.last = this; }
+      close() { /* */ }
+      emit(o: unknown) { this.onmessage?.({ data: JSON.stringify(o) }); }
+    }
+    const providerAccounts = vi.fn(async () => [account("acct_work", "Work")]);
+    const agents = vi.fn(async () => [{ id: "a_ada", name: "Ada", providerId: "claude", providerAccountId: "acct_work", status: "provider_signed_out",
+      dmId: "dm-ada", model: "sonnet", kind: "container", workingIn: [], profile: { role: "Writer", description: "", instructions: "", skills: "", startingMemory: "" } }]);
+    const api = {
+      session: vi.fn(async () => ({ personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "t" })),
+      conversations: vi.fn(async () => [{ id: "room-1", kind: "room", title: "r", unread: 0, lastSeq: 3, lastMessageAt: null }]),
+      messages: vi.fn(async () => [notice()]),
+      agents, providerAccounts, people: vi.fn(async () => []), pauseState: vi.fn(async () => ({ paused: false })),
+      providers: vi.fn(async () => []), authMethods: vi.fn(async () => ({ google: false })), csrfToken: () => "t", version: vi.fn(async () => undefined),
+      roomMembers: vi.fn(async () => ({ agents: [], people: [] })), markRead: vi.fn(async () => undefined),
+    } as never;
+    window.history.pushState({}, "", "/c/room-1");
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    expect(await screen.findByText("Ada cannot answer: its Claude account Work is signed out.", {}, { timeout: 15_000 })).toBeTruthy();
+    expect(providerAccounts).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(FakeES.last).toBeDefined());
+    await act(async () => { FakeES.last!.emit({ id: 4, type: "message", message: {
+      conversationId: "room-1", seq: 4, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "hello", createdAt: "2026-12-21T10:01:00Z", attachments: [] } }); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(providerAccounts).toHaveBeenCalledTimes(1);
+  });
+
   it("in the app, does not fetch provider accounts when no signed-out-account notice is shown", async () => {
     const { App } = await import("../src/App");
     class FakeES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) { /* */ } close() { /* */ } }
