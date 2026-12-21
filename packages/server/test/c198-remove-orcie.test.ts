@@ -43,7 +43,7 @@ async function room(x: I, title = "Design") {
 describe("DELETE /api/conversations/:id/orcies/:peerId", () => {
   it("removes the Orcie for good: the guest's mirror ends, the view drops it, the audit says so, and it can't be re-shared", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
-    const { aToB } = await pair(a, b);
+    const { aToB, bToA } = await pair(a, b);
     const rid = await room(a);
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
     await until(async () => ((await b.get("/api/peers/rooms/pending")).pending as any[]).length === 1);
@@ -51,16 +51,20 @@ describe("DELETE /api/conversations/:id/orcies/:peerId", () => {
     expect((await b.call("POST", `/api/peers/rooms/pending/${pid}/answer`, { accept: true })).status).toBe(200);
     const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
     await until(async () => !!(await mirrorOf()));
+    const mirrorId = (await mirrorOf()).id as string;
+    const onMirror = await b.call("DELETE", `/api/conversations/${mirrorId}/orcies/${bToA}`); // the guest is not the host
+    expect(onMirror.status).toBe(404); expect(await j(onMirror)).toEqual({ error: "not_found" });
+    expect((await mirrorOf())?.mirror?.state).toBe("active");
     expect((await a.call("DELETE", `/api/conversations/${rid}/orcies/${aToB}`)).status).toBe(200);
     expect((await a.get(`/api/conversations/${rid}`)).sharedWith).toBeUndefined();
     await until(async () => (await mirrorOf())?.mirror?.state !== "active");
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(409);
     expect((await a.call("DELETE", `/api/conversations/${rid}/orcies/${aToB}`)).status).toBe(404); // already gone
-    const audit = JSON.stringify(await a.get("/api/audit").catch(() => ({})));
-    if (audit.length > 2) expect(audit).toContain("room.peer_removed");
+    const removed = ((await a.get("/api/audit?kind=room.peer_removed")).entries as any[]).map((e) => e.detail as string);
+    expect(removed).toEqual([`room ${rid}: pairing ${aToB} removed`]);
   });
 
-  it("refuses with the same 404: unknown room, Orcie not in the room, a DM, a bad id, a mirror (not the host)", async () => {
+  it("refuses with the same 404: unknown room, Orcie not in the room, a DM, a bad id", async () => {
     const a = await instance("Alpha");
     const rid = await room(a);
     const dm = ((await a.get("/api/conversations")).conversations as any[]).find((c) => c.kind === "owner-dm")?.id ?? "nope";
