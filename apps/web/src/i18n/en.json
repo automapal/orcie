@@ -78,6 +78,7 @@
  "signin.busy.limit.lead": "This address has had a lot of requests in the last minute. Wait a minute and reload.",
  "signin.busy.load.title": "Orcie didn't finish loading",
  "signin.busy.load.lead": "Part of the page didn't arrive. This can happen when the address has had too many requests in the last minute. Wait a minute and reload.",
+ "signin.broke.title": "Something broke on this page",
  "signin.busy.reload": "Reload",
  "join.loading": "Checking your invite…",
  "join.unknown.title": "This invite link doesn't work",
