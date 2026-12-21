@@ -113,7 +113,7 @@ import { createIdpChecker, IDP_PROJECT, isIdpToken, type IdpChecker } from "../i
 import { localCloudCerts, type LocalCloud } from "../local-cloud.js";
 import type { CloudProfile } from "../cloud-profile.js";
 import { GOOGLE_CLIENT_ID } from "../../domain/google-idtoken.js";
-import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, PROVIDER_ORDER, defaultModel, modelSupported, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH, parseOrcieIdentifier, parseApplyBody, parseRoomAnswerBody } from "@orcie/contract";
+import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, PROVIDER_ORDER, defaultModel, modelSupported, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH, parseOrcieIdentifier, parseApplyBody, parseRoomAnswerBody, parseInviteByIdentifierBody } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
 const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
@@ -322,6 +322,8 @@ export interface ServerOptions {
   readonly peer?: { readonly host: string; readonly port: number };
   /** D98: the Orcie-to-Orcie invite record (orcie-backend-dev). Absent: GET answers 501 and the other invite routes 503, both `invites_unavailable`. */
   readonly pairing?: PairingStore;
+  /** Tests: stands in for the cloud name-statement recheck used by the host invite by identifier. */
+  readonly nameHeld?: (name: string, peerKey: Uint8Array) => Promise<boolean>;
   /** Tests only (ORCIE_TEST_PAIRING_POLL_MS, test login): how often the mailbox is polled, in ms. Default 5000. */
   readonly pairingPollMs?: number;
   /** Tests only (ORCIE_TEST_ROOM_POST_DELAY_MS, test login): the host holds each room.post_result this long. */
@@ -5883,6 +5885,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // C4 release 1 (room-views.ts): share a room with a paired Orcie, take it or one of its agents out (host); add one of your
         // agents to a room shared with you, take it out, or leave (guest). Owner only, 2FA, CSRF; anything not yours is the same 404.
         case "POST /api/conversations/:id/peers":
+        case "POST /api/conversations/:id/orcies":
         case "DELETE /api/conversations/:id/peers/:peerId":
         case "DELETE /api/conversations/:id/remote-members/:peerId/:agentId":
         case "POST /api/conversations/:id/mirror/agents":
@@ -5900,13 +5903,33 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           } else {
             const body = await readJson(req);
             if (!body.ok) return send(res, body.status, { error: "bad_body" });
-            if (key.endsWith("/peers")) {
-              const b = parseSharePeerBody(body.value); if (!b) return send(res, 400, { error: "send {peerId}", code: "bad_body" });
+            if (key.endsWith("/peers") || key.endsWith("/orcies")) {
+              let sharePeerId: string;
+              if (key.endsWith("/orcies")) {
+                // C4 r2: invite by identifier. Only an already paired Orcie; the name statement is rechecked first (design §3).
+                const ident = body.value && typeof body.value === "object" ? (body.value as Record<string, unknown>)["identifier"] : undefined;
+                if (typeof ident === "string" && parseOrcieIdentifier(ident) === undefined) return send(res, 400, { error: "bad_identifier", code: "bad_identifier" });
+                const ib = parseInviteByIdentifierBody(body.value); if (!ib) return send(res, 400, { error: "send {identifier}", code: "bad_body" });
+                const target = peerStore.peers().find((p) => p.state === "active" && p.name.toLowerCase() === ib.name);
+                const own0 = store.conversation(id!);
+                if (!own0 || own0.kind !== "room" || mirrors.byConversation(id!)) return notFound(res);
+                if (!target) return send(res, 409, { error: "not_paired", code: "not_paired" });
+                const nameCheck = opts.nameHeld ?? (nameStatementOf ? (n: string, k: Uint8Array) => nameHeldBy(nameStatementOf!, n, k) : undefined);
+                if (nameCheck) {
+                  let held: boolean;
+                  try { held = await nameCheck(ib.name, target.key); } catch { held = false; c4Audit("room.refused", `invite to ${ib.identifier} refused: name not checked`); return send(res, 409, { error: "name_unchecked", code: "name_unchecked" }); }
+                  if (!held) { c4Audit("room.refused", `invite to ${ib.identifier} refused: this name now belongs to a different Orcie`); return send(res, 409, { error: "name_changed", code: "name_changed" }); }
+                }
+                sharePeerId = target.id;
+              } else {
+                const b = parseSharePeerBody(body.value); if (!b) return send(res, 400, { error: "send {peerId}", code: "bad_body" });
+                sharePeerId = b.peerId;
+              }
               // D119: a room with an agent set to "Don't add to shared rooms" isn't shared until it's out or switched back.
               const own = store.conversation(id!);
               const sc = own?.kind === "room" && !mirrors.byConversation(id!) ? shareable(own.memberIds) : undefined;
               if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
-              r = roomHost.share(id!, b.peerId);
+              r = roomHost.share(id!, sharePeerId);
               if (r.ok) { recordSensitive(session!, "peer_added", { roomId: id! }); pushRoster(id!); }
             } else if (key.endsWith("/mirror/agents")) {
               const b = parseMirrorAddAgentBody(body.value); if (!b) return send(res, 400, { error: "send {agentId}", code: "bad_body" });

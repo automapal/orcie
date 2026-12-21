@@ -24,7 +24,7 @@ describe("C4 room route bodies (strict)", () => {
   });
 });
 
-import { parseApplyBody, parseRoomAnswerBody } from "../src/room-views.js";
+import { parseApplyBody, parseInviteByIdentifierBody, parseRoomAnswerBody } from "../src/room-views.js";
 describe("C4 r2 bodies", () => {
   it("apply: exactly {identifier, roomId}", () => {
     expect(parseApplyBody({ identifier: "alice.user.orcie.automapal.com", roomId: "r_1" })).toEqual({ identifier: "alice.user.orcie.automapal.com", name: "alice", roomId: "r_1" });
@@ -37,5 +37,15 @@ describe("C4 r2 bodies", () => {
     expect(parseRoomAnswerBody({ accept: "yes" })).toBeUndefined();
     expect(parseRoomAnswerBody({ accept: false, x: 1 })).toBeUndefined();
     expect(parseRoomAnswerBody({})).toBeUndefined();
+  });
+});
+describe("C4 r2 invite by identifier body", () => {
+  it("exactly {identifier}, a valid identifier", () => {
+    expect(parseInviteByIdentifierBody({ identifier: "alice.user.orcie.automapal.com" })).toEqual({ identifier: "alice.user.orcie.automapal.com", name: "alice" });
+    expect(parseInviteByIdentifierBody({ identifier: "alice.user.orcie.automapal.com", peerId: "p" })).toBeUndefined();
+    expect(parseInviteByIdentifierBody({ identifier: "Alice.user.orcie.automapal.com" })).toBeUndefined();
+    expect(parseInviteByIdentifierBody({ identifier: "x.example.com" })).toBeUndefined();
+    expect(parseInviteByIdentifierBody({})).toBeUndefined();
+    expect(parseInviteByIdentifierBody(null)).toBeUndefined();
   });
 });

@@ -90,6 +90,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "POST /api/cloud/register",
   "POST /api/conversations/:id/mirror/agents",
   "POST /api/conversations/:id/mirror/leave",
+  "POST /api/conversations/:id/orcies",
   "POST /api/conversations/:id/peers",
   "POST /api/invites",
   "POST /api/local/drain",
