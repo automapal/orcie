@@ -52,6 +52,8 @@ export interface RoomGuestDeps {
 export type GuestResult = { ok: true } | { ok: false; status: 404 | 409; code: "not_found" | RoomRouteRefusal };
 
 export interface RoomGuest {
+  /** Whether a share of `roomId` from the pairing would be refused now (a mirror exists, or the pairing is at its room limit). */
+  blocked(peerId: string, roomId: string): "room_exists" | "room_limit" | undefined;
   /** room-link.ts's guest hooks: they only get frames that passed the strict parse on an active pairing, with the org from it. */
   readonly hooks: GuestHooks;
   /** For room-link.ts: this (room, pairing) is a mirror here, active or ended, so its frames are the guest's to judge. */
