@@ -67,8 +67,8 @@ export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
   deepseek: { name: "DeepSeek", models: ["deepseek-flash", "deepseek-v4-pro"], retired: ["deepseek-chat", "deepseek-reasoner"] },
   // #558: Claude Code against a model server the owner runs (vLLM, Ollama: POST /v1/messages). No fixed list: the models are whatever
   // the registered endpoint lists. An endpoint is a provider account (#474) with a baseUrl; see LocalEndpoint.
-  local: { name: "Local model", models: [], accountList: true },
   gemini: { name: "Gemini", models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview", "gemini-3-flash-preview"] },
+  local: { name: "Local model", models: [], accountList: true },
 };
 
 export const defaultModel = (providerId: string): string | undefined => PROVIDERS[providerId]?.models[0];
