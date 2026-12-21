@@ -77,9 +77,13 @@ describe("Root with a pending person", () => {
 
 describe("PeoplePage", () => {
   it("lists people and sign-ins, approves, and turns someone off only after confirming", async () => {
+    // The reread after a change is held open until the test lets it finish, so the busy window is deterministic, not a race.
+    let sessionCalls = 0;
+    let finishReload!: () => void;
+    const reload = new Promise<void>((r) => { finishReload = r; });
     const api = {
       people: vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("ann", { state: "pending" }), person("<b>bo</b>")]),
-      sessions: vi.fn(async () => [session(1, "owner", { current: true }), session(2, "ann")]),
+      sessions: vi.fn(async () => { if (++sessionCalls > 1) await reload; return [session(1, "owner", { current: true }), session(2, "ann")]; }),
       setPersonState: vi.fn(async () => person("ann")),
       revokeSession: vi.fn(async () => undefined),
     } as unknown as Api;
@@ -98,6 +102,9 @@ describe("PeoplePage", () => {
     expect(api.setPersonState).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("person-disable-confirm"));
     await waitFor(() => expect(api.setPersonState).toHaveBeenCalledTimes(1));
+    expect(screen.getAllByTestId("session-revoke")[1], "sign-in buttons stay off while the change is being reread").toBeDisabled();
+    finishReload();
+    await waitFor(() => expect(screen.getAllByTestId("session-revoke")[1]).toBeEnabled());
     const sess = screen.getAllByTestId("session-row");
     expect(sess[0]).toHaveTextContent("This browser");
     fireEvent.click(sess[1]!.querySelector("[data-testid=session-revoke]")!);
