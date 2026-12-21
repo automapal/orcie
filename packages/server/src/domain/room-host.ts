@@ -31,8 +31,7 @@ const refusal = (code: RoomRouteRefusal): HostResult => ({ ok: false, status: 40
 
 export interface RoomHost {
   share(conversationId: string, peerId: string): HostResult;
-  /** `ended`: the room is over for that Orcie (a `room.leave` with `ended`), as for an archived room; the host-removal route sets it. */
-  removePeer(conversationId: string, peerId: string, opts?: { ended?: boolean }): HostResult;
+  removePeer(conversationId: string, peerId: string): HostResult;
   removeAgent(conversationId: string, peerId: string, agentId: string): HostResult;
   /** The host archived the room: every Orcie it is shared with is told the room ended (final there), with an audit entry. */
   endRoom(conversationId: string): void;
@@ -71,7 +70,7 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
       d.shared?.(conversationId, peerId);
       return { ok: true };
     },
-    removePeer(conversationId, peerId, opts) {
+    removePeer(conversationId, peerId) {
       if (!d.room(conversationId)) return NOT_FOUND;
       const now = d.now();
       const shared = d.store.sharedWith(conversationId, now).includes(peerId) || d.store.members(conversationId).some((m) => m.peerId === peerId);
@@ -79,7 +78,7 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
       // Final here at once, whether or not the other Orcie hears it now: every later frame of it for this room is refused.
       d.store.leaveOrg(conversationId, peerId, now);
       d.activity?.forget("host", peerId, conversationId);
-      d.send(peerId, "room.leave", opts?.ended ? { roomId: conversationId, ended: true } : { roomId: conversationId });
+      d.send(peerId, "room.leave", { roomId: conversationId });
       d.audit("room.peer_removed", `room ${conversationId}: pairing ${peerId} removed`);
       d.changed?.(conversationId);
       return { ok: true };

@@ -4,7 +4,7 @@
 // Host (the Orcie whose room it is), owner only, 2FA + CSRF like every owner write:
 //   POST   /api/conversations/:id/peers                        {peerId}  share the room with a paired Orcie: sends room.invite
 //   DELETE /api/conversations/:id/peers/:peerId                          take that Orcie out of this room: room.leave (no agentId)
-//   DELETE /api/conversations/:id/orcies/:peerId                         the same, final, and the room.leave says the room ended (c4-rooms §8)
+//   DELETE /api/conversations/:id/orcies/:peerId                         the same, final: the guest sees "Removed by" (c4-rooms §1, §8)
 //   DELETE /api/conversations/:id/remote-members/:peerId/:agentId        take one of its agents out: room.leave {agentId}; final
 // Guest (the Orcie it was shared with), owner only, 2FA + CSRF:
 //   POST   /api/peers/rooms/apply                              {identifier, roomId}  C4 r2: ask the host of a room to let this Orcie in: room.apply
