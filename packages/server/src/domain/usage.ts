@@ -19,7 +19,7 @@ export const USAGE_HOST_PROVIDER = "host";
 export interface UsageLine { readonly senderId: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly senderOrg?: string }
 /** `providerId` and `model` are the agent's when the turn ran, so each row is priced by its own model (lead on d43bb5eb); "" on a
  * row counted before the model was kept, priced by the agent's model now. */
-export interface UsageRow extends UsageBuckets { readonly day: string; readonly personKey: string; readonly agentId: string; readonly providerId: string; readonly model: string; readonly turns: number; readonly estTurns: number }
+export interface UsageRow extends UsageBuckets { readonly day: string; readonly personKey: string; readonly agentId: string; readonly providerId: string; readonly model: string; readonly providerAccountId?: string; readonly turns: number; readonly estTurns: number }
 export interface UsageStore {
   add(r: UsageRow): void;
   /** Rows from `fromDay` (inclusive, YYYY-MM-DD) on. */
@@ -42,7 +42,7 @@ export interface UsageCounter {
   /** The agent posted in `conversationId` outside its own reply (a tool's message): the line counts to the turn behind it. */
   posted(agentId: string, conversationId: string): void;
   /** End of a turn: `turn` false for a retry of a turn already counted. Tokens are what this attempt used. */
-  count(c: { agentId: string; providerId: string; model: string; payer: string; inputTokens: number; cacheWriteTokens?: number; cacheReadTokens?: number; outputTokens: number; estimated: boolean; turn: boolean }): void;
+  count(c: { agentId: string; providerId: string; model: string; providerAccountId?: string; payer: string; inputTokens: number; cacheWriteTokens?: number; cacheReadTokens?: number; outputTokens: number; estimated: boolean; turn: boolean }): void;
 }
 
 /** `personKey` maps a line's sender id to a person key (the first owner's lines carry "owner"). */
@@ -81,13 +81,13 @@ export function createUsageCounter(d: { store: UsageStore; now: () => Date; pers
       const payer = r.get(conversationId) ?? [...r.values()].pop()!;
       remember(lineKey(agentId, conversationId), payer);
     },
-    count({ agentId, providerId, model, payer, inputTokens, cacheWriteTokens, cacheReadTokens, outputTokens, estimated, turn }) {
+    count({ agentId, providerId, model, providerAccountId, payer, inputTokens, cacheWriteTokens, cacheReadTokens, outputTokens, estimated, turn }) {
       const now = d.now();
       const day = utcDay(now);
       const n = (v: number) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
       const name = payer === USAGE_SYSTEM || payer.startsWith("guest:") ? undefined : d.personName?.(payer);
       if (name) d.store.setName(payer, name);
-      d.store.add({ day, personKey: payer, agentId, providerId: providerId.slice(0, 40), model: model.slice(0, 120), turns: turn ? 1 : 0,
+      d.store.add({ day, personKey: payer, agentId, providerId: providerId.slice(0, 40), model: model.slice(0, 120), providerAccountId: (providerAccountId ?? "default").slice(0, 40), turns: turn ? 1 : 0,
         inputTokens: n(inputTokens), cacheWriteTokens: n(cacheWriteTokens ?? 0), cacheReadTokens: n(cacheReadTokens ?? 0), outputTokens: n(outputTokens), estTurns: turn && estimated ? 1 : 0 });
       if (prunedOn !== day) { prunedOn = day; d.store.prune(utcDay(new Date(now.getTime() - (USAGE_KEEP_DAYS - 1) * 86_400_000))); }
     },
@@ -174,7 +174,7 @@ export function usageView(range: UsageRange, rows: readonly UsageRow[], since: s
     if (!c || r.day > c.day || (r.day === c.day && r.turns > c.turns)) ran.set(r.agentId, r);
   }
   const agentLine = (k: string, a: Acc): UsageAgentView => ({ ...line(k, agent(k)?.name ?? "A laid-off agent", a),
-    ...(() => { const r = ran.get(k), set = agent(k); return r ? { ...(r.model ? { ranModel: r.model } : {}), ranProviderId: r.providerId, ...(set && !usageSameModel(r, set) ? { ranDiffers: true } : {}) } : {}; })(),
+    ...(() => { const r = ran.get(k), set = agent(k); return r ? { ...(r.model ? { ranModel: r.model } : {}), ranProviderId: r.providerId, ...(r.providerAccountId ? { providerAccountId: r.providerAccountId } : {}), ...(set && !usageSameModel(r, set) ? { ranDiffers: true } : {}) } : {}; })(),
     ...(days.length ? { daily: days.map((day) => ({ day, pricedTokens: perDay.get(k)?.get(day) ?? 0 })) } : {}) });
   const order = (x: { turns: number; name?: string }, y: { turns: number; name?: string }) => y.turns - x.turns || (x.name ?? "").localeCompare(y.name ?? "");
   return {

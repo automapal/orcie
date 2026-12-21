@@ -6,6 +6,7 @@
 import { createModelLimiter, OPENROUTER_KEY, openrouterRules } from "./model-proxy.js";
 import { runContainerTurn } from "./claude-provider.js";
 import { openrouterModelsReader } from "./openrouter-models.js";
+import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
 import type { AiProvider, ContainerRuntime, CredentialStore, LoginState } from "../ports.js";
 
 export const OPENROUTER_PROVIDER_ID = "openrouter";
@@ -17,6 +18,8 @@ export const cleanOpenRouterKey = (raw: string): string | undefined => { const k
 export interface OpenRouterProviderOptions {
   runtime: ContainerRuntime;
   credentials: CredentialStore;
+  /** #474: the account an agent uses. */
+  accountOf?: AccountOf;
   agentToken(agentId: string): string | undefined;
   fetch?: typeof fetch;
   modelAudit?(agentId: string, detail: string): void;
@@ -36,7 +39,7 @@ export function createOpenRouterProvider(opts: OpenRouterProviderOptions): AiPro
     accountModels,
     async checkLogin(): Promise<LoginState> { return opts.credentials.get("provider", OPENROUTER_PROVIDER_ID) ? "ok" : "missing"; },
     runTurn: (input) => runContainerTurn({ providerId: OPENROUTER_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
-      credential: () => opts.credentials.get("provider", OPENROUTER_PROVIDER_ID), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
+      credential: () => accountCredentials(opts.credentials, opts.accountOf?.(input.agentId)).get("provider", OPENROUTER_PROVIDER_ID), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }
 

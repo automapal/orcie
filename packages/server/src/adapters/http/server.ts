@@ -44,7 +44,7 @@ import { hashInviteToken, openSqliteInvites, type InviteGrants } from "../sqlite
 import { dummyHash, hashPassword, passwordRefusal, verifyPassword } from "../password-hash.js";
 import { normalizeLogin, openSqlitePasswords, RESET_TOKEN_SHAPE } from "../sqlite-passwords.js";
 import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteInviteLinks, TOKEN_SHAPE } from "../sqlite-invite-links.js";
-import { DEFAULT_ACCOUNT_ID, accountCredentialName } from "../../domain/provider-accounts.js";
+import { DEFAULT_ACCOUNT_ID, accountCredentialName, accountCredentials } from "../../domain/provider-accounts.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
@@ -168,12 +168,12 @@ import { connectErrorText, isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeav
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
 export interface ProviderKeys {
   /** D49: the device-code sign-ins (OpenAI, ChatGPT account), made once by the server with its audit. */
-  deviceSignIns?(onEvent: (kind: "provider.signin_started" | "provider.signed_in" | "provider.signin_expired" | "provider.signin_denied") => void): DeviceSignIns;
+  deviceSignIns?(onEvent: (kind: "provider.signin_started" | "provider.signed_in" | "provider.signin_expired" | "provider.signin_denied") => void, credentials?: CredentialStore): DeviceSignIns;
   /** Deletes the stored credential; whether there was one. */
   remove(): boolean;
   kind(): "chatgpt" | "google" | undefined;
   /** D103: the paste-a-code sign-in (Gemini). */
-  codeSignIns?(): { start(sessionKey: string): { url: string }; complete(sessionKey: string, code: string): Promise<{ ok: true } | { ok: false; code: string }>; cancel(sessionKey: string): boolean };
+  codeSignIns?(credentials?: CredentialStore): { start(sessionKey: string): { url: string }; complete(sessionKey: string, code: string): Promise<{ ok: true } | { ok: false; code: string }>; cancel(sessionKey: string): boolean };
   /** D59: stores a pasted token that already passed the provider's check (Claude). Absent: PUT is refused. */
   paste?(token: string): void;
   /** D59: the provider's own check of a pasted token; the cleaned token, or undefined. Required with `paste`. */
@@ -706,6 +706,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const browserAvailable = opts.browserAvailable ?? BROWSER_AVAILABLE;
   // While the browser is held (browser-flag.ts) no sidecar starts, whatever an agent's stored switch says.
   opts.containers?.useProvider((id) => store.agent(id)?.providerId);
+  opts.containers?.useAccount?.((id) => store.agent(id)?.providerAccountId);
   opts.containers?.useBrowser((id) => browserAvailable && store.agent(id)?.browser === true);
   opts.containers?.useSudo?.((id) => store.agent(id)?.sudo === true);
   // D58(d), lead's decision on #96: an agent whose browser can't start safely still runs, with the browser off. The owner is told
@@ -1322,6 +1323,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!(await accountSignedIn(pid, accountId))) return providerNotSignedIn(pid);
     return undefined;
   };
+  /** #474: a new account for a sign-in or key flow that carries {label}. Never replaces one: a taken label is 409, a bad one 400. */
+  const newAccount = async (pid: string, raw: unknown, kind: "oauth" | "key") => {
+    const label = typeof raw === "string" ? normalizeAccountLabel(raw) : undefined;
+    if (!label) return { ok: false as const, status: 400, body: { error: `the label is 1 to ${PROVIDER_ACCOUNT_LABEL_MAX} characters`, code: "bad_label" } };
+    await accountsOf(pid); // the Default row exists first, so its label is taken too
+    const r = store.addProviderAccount(pid, label, kind);
+    if (!r.ok) return { ok: false as const, status: 409, body: { error: "you already have an account with that label", code: "label_taken" } };
+    return { ok: true as const, account: r.account };
+  };
+  const accountAdded = (pid: string, a: ProviderAccount) => audit.record({ kind: "provider.account_added", detail: `${pid} ${a.id} ${a.label}` }, clock.now());
+  /** Add-account sign-ins in flight: one scoped manager per pending account, so its tokens land in that account's own credential. */
+  const accountFlows = new Map<string, { pid: string; sk: string; device?: DeviceSignIns; code?: NonNullable<ReturnType<NonNullable<ProviderKeys["codeSignIns"]>>>; account: ProviderAccount; done: boolean }>();
+  const dropPending = (id: string) => { const fl = accountFlows.get(id); if (!fl) return; accountFlows.delete(id); fl.device?.close(); if (!fl.done) store.removeProviderAccount(fl.pid, id); };
   /**
    * D100: the owner switches an agent's provider, with its model, from PUT /api/agents/:id/resources. Checked at once, then 202
    * {agent} with `providerSwitch` while it runs in the background (a request through the tunnel can't wait minutes): running turns
@@ -1847,7 +1861,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // P0 (lead's ruling): providers that aren't signed in on this server, kept current by checkProviders. Each change publishes
   // the status of every agent on that provider, so the owner sees provider_signed_out appear and clear without a reload.
   const signedOut = new Set<string>();
-  const providerSignedOut = (agentId: string) => { const a = store.agent(agentId); return !!a && a.providerId !== EXTERNAL_PROVIDER && signedOut.has(a.providerId); };
+  // #474: a non-default account an agent uses that is signed out; the agent stays on it (never reassigned), its turns are refused.
+  const accountsOut = new Set<string>();
+  const accountKey = (a: { providerId: string; providerAccountId?: string }) => `${a.providerId}\u0000${a.providerAccountId ?? DEFAULT_ACCOUNT_ID}`;
+  const providerSignedOut = (agentId: string) => { const a = store.agent(agentId); return !!a && a.providerId !== EXTERNAL_PROVIDER && (signedOut.has(a.providerId) || accountsOut.has(accountKey(a))); };
   let checking: Promise<void> | undefined;
   const checkProviders = (): Promise<void> => (checking ??= (async () => {
     const ids = [...new Set(store.agents().map((a) => a.providerId).filter((p) => p !== EXTERNAL_PROVIDER))];
@@ -1856,6 +1873,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (out === signedOut.has(pid)) continue;
       if (out) signedOut.add(pid); else signedOut.delete(pid);
       for (const a of store.agents()) if (a.providerId === pid) router.publishStatus(a.id);
+    }
+    for (const a of store.agents()) {
+      if (a.providerId === EXTERNAL_PROVIDER || !a.providerAccountId || a.providerAccountId === DEFAULT_ACCOUNT_ID) continue;
+      const k = accountKey(a), out = !(await accountSignedIn(a.providerId, a.providerAccountId));
+      if (out === accountsOut.has(k)) continue;
+      if (out) accountsOut.add(k); else accountsOut.delete(k);
+      for (const b of store.agents()) if (accountKey(b) === k) router.publishStatus(b.id);
     }
     await hrFollow();
   })().catch((e: unknown) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
@@ -4501,15 +4525,32 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (byCode || req.method === "PUT") {
             if (!byCode) return send(res, 400, { error: "this provider signs in another way", code: "sign_in_not_here" });
             const sk = hash(cookieToken(req) ?? "");
-            if (req.method === "POST") { audit.record({ kind: "provider.signin_started", detail: `${pid} google` }, clock.now()); return send(res, 200, byCode.start(sk)); }
-            if (req.method === "DELETE") { if (!byCode.cancel(sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return; }
+            const mine = [...accountFlows.values()].find((x) => x.pid === pid && x.sk === sk && x.code);
+            if (req.method === "POST") {
+              const body = await readCapped(req, 4096);
+              let lb: unknown; try { lb = body.ok && body.text.trim() ? JSON.parse(body.text) : undefined; } catch { return send(res, 400, { error: "bad json", code: "bad_request" }); }
+              const label = lb && typeof lb === "object" && !Array.isArray(lb) ? (lb as { label?: unknown }).label : undefined;
+              if (label === undefined) { audit.record({ kind: "provider.signin_started", detail: `${pid} google` }, clock.now()); return send(res, 200, byCode.start(sk)); }
+              if (mine) dropPending(mine.account.id);
+              const a = await newAccount(pid, label, "oauth");
+              if (!a.ok) return send(res, a.status, a.body);
+              const code = opts.providerKeys![pid]!.codeSignIns!(accountCredentials(credentials, a.account.id));
+              accountFlows.set(a.account.id, { pid, sk, code, account: a.account, done: false });
+              audit.record({ kind: "provider.signin_started", detail: `${pid} google` }, clock.now());
+              return send(res, 200, { ...code.start(sk), accountId: a.account.id });
+            }
+            if (req.method === "DELETE") {
+              if (mine) { mine.code!.cancel(sk); dropPending(mine.account.id); res.writeHead(204).end(); return; }
+              if (!byCode.cancel(sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return;
+            }
             if (req.method === "PUT") {
               const body = await readCapped(req, 4096);
               let v: unknown; try { v = body.ok ? JSON.parse(body.text) : undefined; } catch { v = undefined; }
               if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "code" || typeof (v as { code: unknown }).code !== "string") return send(res, 400, { error: "send exactly {\"code\": \"...\"}", code: "bad_request" });
-              const r = await byCode.complete(sk, (v as { code: string }).code);
-              if (!r.ok) { audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now()); return send(res, 400, { error: "the code was not accepted; start the sign-in again", code: r.code }); }
+              const r = await (mine?.code ?? byCode).complete(sk, (v as { code: string }).code);
+              if (!r.ok) { audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now()); if (mine) dropPending(mine.account.id); return send(res, 400, { error: "the code was not accepted; start the sign-in again", code: r.code }); }
               audit.record({ kind: "provider.signed_in", detail: `${pid} google` }, clock.now());
+              if (mine) { mine.done = true; accountFlows.delete(mine.account.id); accountAdded(pid, mine.account); }
               noteSignIn();
               try { await checkProviders(); } catch { console.error(`provider check after sign-in failed: ${pid}`); }
               res.writeHead(204).end(); return;
@@ -4520,17 +4561,49 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!signIns) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
           const sk = hash(cookieToken(req) ?? "");
           if (req.method === "POST") {
-            const r = await signIns.start(sk);
+            const body = await readCapped(req, 4096);
+            let lb: unknown; try { lb = body.ok && body.text.trim() ? JSON.parse(body.text) : undefined; } catch { return send(res, 400, { error: "bad json", code: "bad_request" }); }
+            const label = lb && typeof lb === "object" && !Array.isArray(lb) ? (lb as { label?: unknown }).label : undefined;
+            let scoped: typeof signIns = signIns, acct: ProviderAccount | undefined;
+            if (label !== undefined) {
+              const stale = [...accountFlows.values()].find((x) => x.pid === pid && x.sk === sk && x.device);
+              if (stale) dropPending(stale.account.id);
+              const a = await newAccount(pid, label, "oauth");
+              if (!a.ok) return send(res, a.status, a.body);
+              acct = a.account;
+              const fl = { pid, sk, account: a.account, done: false } as { pid: string; sk: string; device?: DeviceSignIns; account: ProviderAccount; done: boolean };
+              fl.device = opts.providerKeys![pid]!.deviceSignIns!((kind) => {
+                audit.record({ kind, detail: `${pid} chatgpt` }, clock.now());
+                if (kind === "provider.signed_in") { fl.done = true; accountAdded(pid, a.account); noteSignIn(); void checkProviders().catch(() => undefined); }
+                else if (kind !== "provider.signin_started") setTimeout(() => dropPending(a.account.id), 0);
+              }, accountCredentials(credentials, a.account.id));
+              accountFlows.set(a.account.id, fl as never);
+              scoped = fl.device;
+            }
+            const r = await scoped.start(sk);
+            if (!r.ok && acct) dropPending(acct.id);
+            if (r.ok && acct) return send(res, 200, { ...r.value, accountId: acct.id });
             if (!r.ok) return send(res, r.code === "signin_in_progress" ? 409 : r.code === "device_code_unavailable" ? 503 : 502, {
               error: r.code === "signin_in_progress" ? "a sign-in is already running; cancel it first" : r.code === "device_code_unavailable" ? "OpenAI has turned off sign-in by code; run `orcie provider signin openai --browser` on the computer running Orcie" : "OpenAI could not be reached; try again",
               code: r.code });
             return send(res, 200, r.value);
           }
           // A reloaded page lost its flow id: it may cancel its own session's waiting flow without it (frontend), never another's.
-          if (req.method === "DELETE" && hit.params["flow"] === undefined) { if (!signIns.cancelMine(sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return; }
+          const pending = [...accountFlows.values()].filter((x) => x.pid === pid && x.device);
+          if (req.method === "DELETE" && hit.params["flow"] === undefined) {
+            const hitP = pending.find((x) => x.device!.cancelMine(sk));
+            if (hitP) { dropPending(hitP.account.id); res.writeHead(204).end(); return; }
+            if (!signIns.cancelMine(sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return;
+          }
           const fid = hit.params["flow"] ?? "";
-          if (req.method === "DELETE") { if (!signIns.cancel(fid, sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return; }
-          const st = signIns.status(fid, sk);
+          if (req.method === "DELETE") {
+            const hitP = pending.find((x) => x.device!.cancel(fid, sk));
+            if (hitP) { dropPending(hitP.account.id); res.writeHead(204).end(); return; }
+            if (!signIns.cancel(fid, sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return;
+          }
+          const owner = pending.find((x) => x.device!.status(fid, sk));
+          const st = owner ? owner.device!.status(fid, sk) : signIns.status(fid, sk);
+          if (owner && st === "done") accountFlows.delete(owner.account.id);
           return st ? send(res, 200, { status: st }) : send(res, 404, { error: "not_found" });
         }
         case "PUT /api/providers/:id":
@@ -4547,11 +4620,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const bad = () => send(res, 400, { error: "send exactly {\"token\": \"...\"}", code: "bad_request" });
             if (!body.ok) { if (body.tooLarge) res.setHeader("Connection", "close"); return bad(); }
             let v: unknown; try { v = JSON.parse(body.text); } catch { return bad(); }
-            if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "token" || typeof (v as { token: unknown }).token !== "string") return bad();
+            const ks = v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).sort().join() : "";
+            if (ks !== "token" && ks !== "label,token") return bad();
+            if (typeof (v as { token: unknown }).token !== "string") return bad();
             const token = keys.check?.((v as { token: string }).token);
             if (!token) {
               audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now());
               return send(res, 400, { error: keys.hint ?? CLAUDE_TOKEN_HINT, code: "token_invalid" });
+            }
+            if (ks === "label,token") {
+              // #474: with a label it is a NEW account: its own credential, the Default one untouched.
+              const a = await newAccount(pid, (v as { label: unknown }).label, "key");
+              if (!a.ok) return send(res, a.status, a.body);
+              credentials.put("provider", accountCredentialName(pid, a.account.id), token);
+              accountAdded(pid, a.account);
+              audit.record({ kind: "provider.signed_in", detail: `${pid} ${a.account.id}` }, clock.now());
+              noteSignIn();
+              try { await checkProviders(); } catch { console.error(`provider check after sign-in failed: ${pid}`); }
+              return send(res, 200, { accountId: a.account.id });
             }
             keys.paste!(token);
             audit.record({ kind: "provider.signed_in", detail: pid }, clock.now());
@@ -6754,6 +6840,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // D114: `orcie down` ends every host agent's tmux session (`up` starts them fresh on their next turn).
       if (hostWiring) for (const id of hostWiring.sessions.known()) await hostWiring.sessions.stop(id).catch(() => undefined);
       for (const d of deviceSignIns.values()) d.close();
+      for (const fl of accountFlows.values()) fl.device?.close();
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
