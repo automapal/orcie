@@ -254,6 +254,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .chat-relaxed-pick input[type="radio"] { width: 20px; height: 20px; flex: none; }
 .chat-relaxed .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .member-landing { padding: 24px 16px; color: var(--muted); }
+.member-landing h1 { margin: 1em 0; font: inherit; }
 
 .mbox { display: flex; align-items: flex-end; gap: 8px; margin: 0 16px 16px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 .mbox:focus-within { border-color: var(--accent); }
@@ -1496,7 +1497,7 @@ select:disabled { opacity: .55; cursor: default; }
 .unknown-page { padding: 24px; }
 .unknown-card { max-width: 520px; display: grid; gap: 8px; justify-items: start; padding: 20px; }
 .unknown-card p { margin: 0; }
-.unknown-card p:first-child { color: var(--fg); font-weight: 600; font-style: normal; }
+.unknown-card h1 { margin: 0; color: var(--fg); font: inherit; font-weight: 600; font-style: normal; }
 /* A text-link button inside small muted text (Settings → Passwords, "Open passwords") is still a full tap target on a phone. */
 @media (max-width: 700px) { .admin-sub button.link { display: inline-flex; align-items: center; min-height: 44px; } }
 .cloud-key { font-size: 1.05em; letter-spacing: .04em; white-space: nowrap; }

@@ -1429,7 +1429,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && location.kind === "home" && isOwner && vmOk ? <VmHomeBanner api={api} onOpenSettings={ownerPages ? () => openPage("settings") : undefined} /> : null}
         {panel === "none" && location.kind === "home" && !isOwner && ready ? (
           <section className="member-landing" data-testid="member-landing">
-            <p>{tr(conversations.length > 0 ? "app.member.pick" : "app.member.none")}</p>
+            <h1>{tr(conversations.length > 0 ? "app.member.pick" : "app.member.none")}</h1>
           </section>
         ) : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? () => openDm(firstChat.dm!.id) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
@@ -1461,11 +1461,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           <section className="admin unknown-page" aria-label={tr("app.unknown.label")}>
             <div className="admin-note unknown-card">
               {isOwner ? (<>
-                <p data-testid="unknown-conversation">{tr("app.unknown.title")}</p>
+                <h1 data-testid="unknown-conversation">{tr("app.unknown.title")}</h1>
                 <p className="admin-sub">{tr("app.unknown.why")}</p>
                 <button type="button" className="primary" data-testid="unknown-home" onClick={goHome}>{tr("app.unknown.home")}</button>
               </>) : (<>
-                <p data-testid="unknown-conversation">{tr("app.memberGone")}</p>
+                <h1 data-testid="unknown-conversation">{tr("app.memberGone")}</h1>
                 {firstMemberRoom ? <button type="button" className="primary" data-testid="unknown-first-room" onClick={() => open(firstMemberRoom)}>{tr("app.openRoom", { title: firstMemberRoom.title })}</button> : null}
               </>)}
             </div>

@@ -161,6 +161,7 @@ describe("member polish (landing, header, buttons)", () => {
     window.history.replaceState({}, "", "/");
     const { unmount } = render(<App api={memberApi(async () => ({}))} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} />);
     expect(await screen.findByTestId("member-landing")).toHaveTextContent("Pick a room on the left.");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Pick a room on the left.");
     unmount();
     const none = memberApi(async () => ({}));
     (none as unknown as { conversations: unknown }).conversations = vi.fn(async () => []);
@@ -197,6 +198,7 @@ describe("member wording after a room is taken away", () => {
   it("says the owner no longer shares it, offers the first room they still have, and never mentions Home", async () => {
     goneMount(memberApi(async () => ({})));
     expect(await screen.findByTestId("unknown-conversation")).toHaveTextContent("The owner no longer shares this room with you.");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("The owner no longer shares this room with you.");
     expect(screen.queryByTestId("unknown-home")).toBeNull();
     fireEvent.click(screen.getByTestId("unknown-first-room"));
     await waitFor(() => expect(window.location.pathname).toBe("/c/room1"));
@@ -212,6 +214,7 @@ describe("member wording after a room is taken away", () => {
   it("the owner still sees the plain not-found words and Go to Home", async () => {
     goneMount(memberApi(async () => ({})), true);
     expect(await screen.findByTestId("unknown-conversation")).toHaveTextContent("That conversation could not be found.");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("That conversation could not be found.");
     expect(screen.getByTestId("unknown-home")).toBeInTheDocument();
   });
   it("the notice is also in the sidebar, where a phone lands, and Dismiss clears it", async () => {
@@ -253,4 +256,3 @@ describe("no room limit (owner, Dec 8)", () => {
     expect(screen.queryByText(/limit for now/)).toBeNull();
   });
 });
-
