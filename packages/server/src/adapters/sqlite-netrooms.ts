@@ -43,6 +43,10 @@ export interface NetRoomStore {
   /** The rooms of live applications to `identifier` that were not sent yet and whose retry delay has passed. */
   unsentApplied(identifier: string, now: Date, kind?: AppliedKind): string[];
   markAppliedSent(identifier: string, roomId: string, kind?: AppliedKind): void;
+  /** The live records of that kind kept for `roomId` (our invites still waiting for a pairing), oldest first, with their expiry. */
+  appliedOfRoom(roomId: string, now: Date, kind: AppliedKind): { identifier: string; expiresAt: string }[];
+  /** Deletes the records of that kind whose time ran out and returns them, so the caller can audit the end. */
+  expireApplied(now: Date, kind: AppliedKind): { identifier: string; roomId: string }[];
   /** An unsent application failed to go out: counts the failure and delays the next try (doubling from 30 s, at most 6 h). Returns the number of failures so far. */
   failApplied(identifier: string, roomId: string, now: Date, kind?: AppliedKind): number;
   addInvite(i: NetInvite): void;
@@ -135,7 +139,7 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
       return "ok";
     },
     addApplied(identifier, roomId, now, ttlMs, sent, kind = "apply") {
-      q("DELETE FROM net_applied WHERE workspace_id=? AND expires_at<=?").run(workspaceId, now.toISOString());
+      q("DELETE FROM net_applied WHERE workspace_id=? AND kind<>'invite' AND expires_at<=?").run(workspaceId, now.toISOString());
       q("INSERT OR REPLACE INTO net_applied (workspace_id, identifier, room_id, expires_at, sent, kind) VALUES (?,?,?,?,?,?)")
         .run(workspaceId, identifier, roomId, new Date(now.getTime() + ttlMs).toISOString(), sent ? 1 : 0, kind);
     },
@@ -144,6 +148,14 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
     },
     unsentApplied(identifier, now, kind = "apply") {
       return (q("SELECT room_id FROM net_applied WHERE workspace_id=? AND identifier=? AND kind=? AND sent=0 AND expires_at>? AND (next_try_at IS NULL OR next_try_at<=?) ORDER BY rowid").all(workspaceId, identifier, kind, now.toISOString(), now.toISOString()) as { room_id: string }[]).map((r) => r.room_id);
+    },
+    appliedOfRoom(roomId, now, kind) {
+      return (q("SELECT identifier, expires_at FROM net_applied WHERE workspace_id=? AND room_id=? AND kind=? AND expires_at>? ORDER BY rowid").all(workspaceId, roomId, kind, now.toISOString()) as { identifier: string; expires_at: string }[]).map((r) => ({ identifier: r.identifier, expiresAt: r.expires_at }));
+    },
+    expireApplied(now, kind) {
+      const rows = (q("SELECT identifier, room_id FROM net_applied WHERE workspace_id=? AND kind=? AND expires_at<=?").all(workspaceId, kind, now.toISOString()) as { identifier: string; room_id: string }[]).map((r) => ({ identifier: r.identifier, roomId: r.room_id }));
+      if (rows.length) q("DELETE FROM net_applied WHERE workspace_id=? AND kind=? AND expires_at<=?").run(workspaceId, kind, now.toISOString());
+      return rows;
     },
     markAppliedSent(identifier, roomId, kind = "apply") { q("UPDATE net_applied SET sent=1 WHERE workspace_id=? AND identifier=? AND room_id=? AND kind=?").run(workspaceId, identifier, roomId, kind); },
     failApplied(identifier, roomId, now, kind = "apply") {

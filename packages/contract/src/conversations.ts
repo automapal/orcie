@@ -1,5 +1,5 @@
 // Conversation views. Spec 01 sections 1, 6 and 8.
-import type { MirrorInfo, RemoteMemberView, SharedWithView } from "./room-views.js";
+import type { InvitePendingView, MirrorInfo, RemoteMemberView, SharedWithView } from "./room-views.js";
 import type { MessageView } from "./events.js";
 
 /** C3 `peerdm`: a paired Orcie's owner talking to one of our shared agents (owner read-only, never in the sidebar list). */
@@ -46,6 +46,8 @@ export interface ConversationView {
   readonly mirror?: MirrorInfo;
   /** C4, host owner's view of a room only: the paired Orcies it is shared with. Never sent to members or viewers. */
   readonly sharedWith?: readonly SharedWithView[];
+  /** C4, host owner's view of a room only: invites to unpaired Orcies still waiting for the pairing. Absent when there are none. */
+  readonly invitesPending?: readonly InvitePendingView[];
   /** C4, host owner's view of a room only: the other Orcies' agents in it. Never sent to members or viewers. */
   readonly remoteMembers?: readonly RemoteMemberView[];
   /**

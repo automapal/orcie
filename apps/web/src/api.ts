@@ -902,6 +902,9 @@ export const DM_CAP_MAX = 1000;
 /** D116: the cap on a people row, if the server sends one. */
 export const dmCapOf = (p: unknown): number | undefined => { const v = (p as { dmCap?: unknown } | null)?.dmCap; return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= DM_CAP_MAX ? v : undefined; };
 
+/** C4 r2: whether the invite went out now (`sent`) or waits for the D98 pairing to be accepted (`pairing`). */
+export type InviteOrcieState = "sent" | "pairing";
+
 export class Api {
   private readonly doFetch: typeof fetch;
   private readonly onSignedOut: () => void;
@@ -1510,9 +1513,14 @@ export class Api {
   async shareRoom(roomId: string, peerId: string): Promise<void> {
     await this.call("POST", `/api/conversations/${Api.id(roomId)}/peers`, { peerId });
   }
-  /** C4 r2, owner only: invite an already paired Orcie by its identifier. 409 `not_paired` | `name_changed` | `name_unchecked`, 400 `bad_identifier`. */
-  async inviteOrcie(roomId: string, identifier: string): Promise<void> {
-    await this.call("POST", `/api/conversations/${Api.id(roomId)}/orcies`, { identifier });
+  /**
+   * C4 r2, owner only: invite another Orcie by its identifier. A paired Orcie is invited now (200, `sent`); an unpaired one
+   * starts the D98 pairing (202 `{status:"pairing", identifier}`) and gets the invite once its owner accepts (`pairing`).
+   * Refusals: 400 `bad_identifier`, 409 `archived` | `name_changed` | `name_unchecked`, 429 `rate_limited` | `pending_full`.
+   */
+  async inviteOrcie(roomId: string, identifier: string): Promise<InviteOrcieState> {
+    const r = await this.call<{ status?: unknown }>("POST", `/api/conversations/${Api.id(roomId)}/orcies`, { identifier });
+    return r?.status === "pairing" ? "pairing" : "sent";
   }
   /** C4, owner only: remove that Orcie (and its agents) from a room (DELETE …/orcies/:peerId, #198). */
   async unshareRoom(roomId: string, peerId: string): Promise<void> {
