@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildingMark, checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../src/cli/ops.js";
+import { orcieCmd, buildingMark, checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { mirrorsFromEnv, NODE_IMAGE_DIGEST } from "../src/cli/mirrors.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
@@ -83,6 +83,17 @@ describe("setup never signs in to an AI provider (#234, owner 2026-12-18)", () =
     const main = world({});
     expect(await setup(main.deps, { yes: true })).toBe(0);
     expect(main.logs.find((l) => l.startsWith("Later:"))).toBe("Later: `./orcie status`, `./orcie down`, `./orcie up`, `./orcie signin`.");
+  });
+  it("#192: every hint that names an orcie command carries --stack=<name> on a stack, and none does on the main install", async () => {
+    const st = world({ stack: { name: "trial", port: 18226, peerPort: 18227 } });
+    expect(await up(st.deps)).toBe(1); // not set up yet
+    expect(st.logs.join("\n")).toContain("`./orcie setup --stack=trial`");
+    const main = world({});
+    expect(await up(main.deps)).toBe(1);
+    expect(main.logs.join("\n")).toContain("`./orcie setup`");
+    expect(main.logs.join("\n")).not.toContain("--stack");
+    expect(orcieCmd({ stack: { name: "t" } }, "doctor")).toBe("orcie doctor --stack=t");
+    expect(orcieCmd({}, "doctor")).toBe("orcie doctor");
   });
   it("a clone missing the Claude CLI is not offered npm for it", async () => {
     const asked: string[] = [];
