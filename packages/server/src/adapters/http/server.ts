@@ -5887,6 +5887,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/conversations/:id/peers":
         case "POST /api/conversations/:id/orcies":
         case "DELETE /api/conversations/:id/peers/:peerId":
+        case "DELETE /api/conversations/:id/orcies/:peerId":
         case "DELETE /api/conversations/:id/remote-members/:peerId/:agentId":
         case "POST /api/conversations/:id/mirror/agents":
         case "DELETE /api/conversations/:id/mirror/agents/:agentId":
@@ -5898,6 +5899,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (req.method === "DELETE") {
             req.resume();
             r = key.startsWith("DELETE /api/conversations/:id/peers/") ? roomHost.removePeer(id!, peerId!)
+              : key.startsWith("DELETE /api/conversations/:id/orcies/") ? roomHost.removePeer(id!, peerId!, { ended: true })
               : key.includes("/remote-members/") ? roomHost.removeAgent(id!, peerId!, agentId!)
               : roomGuest.removeAgent(id!, agentId!);
           } else {
@@ -5942,7 +5944,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
           }
           if (!r.ok) return r.status === 404 ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
-          if (key.startsWith("DELETE /api/conversations/:id/peers/")) pushRoster(id!);
+          if (key.startsWith("DELETE /api/conversations/:id/peers/") || key.startsWith("DELETE /api/conversations/:id/orcies/")) pushRoster(id!);
           const c = store.conversation(id!);
           return c ? send(res, 200, withC4(c)) : send(res, 204);
         }

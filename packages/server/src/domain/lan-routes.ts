@@ -57,6 +57,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "POST /api/cloud/device/disconnect",
   "DELETE /api/conversations/:id/messages/:seq",
   "DELETE /api/conversations/:id/mirror/agents/:agentId",
+  "DELETE /api/conversations/:id/orcies/:peerId",
   "DELETE /api/conversations/:id/peers/:peerId",
   "DELETE /api/conversations/:id/remote-members/:peerId/:agentId",
   "DELETE /api/invite-links/:id",

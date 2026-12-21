@@ -296,6 +296,15 @@ describe("C4 host: share and remove", () => {
     ]);
   });
 
+  it("#198: removing an Orcie with ended sends room.leave ended, is final, and a second removal is 404", () => {
+    const h = host();
+    h.share("r1", "pH");
+    expect(h.removePeer("r1", "pH", { ended: true })).toEqual({ ok: true });
+    expect(sent.slice(1)).toEqual([{ peerId: "pH", type: "room.leave", body: { roomId: "r1", ended: true } }]);
+    expect(h.removePeer("r1", "pH", { ended: true })).toMatchObject({ ok: false, status: 404 });
+    expect(h.share("r1", "pH")).toEqual({ ok: false, status: 409, code: "already_shared" });
+  });
+
   it("an answered share no longer lapses after the 7-day invite TTL", () => {
     const h = host();
     h.share("r1", "pH"); h.accepted("r1", "pH");

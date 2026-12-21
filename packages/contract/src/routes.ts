@@ -223,6 +223,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** C4 release 1 (room-views.ts): owner only; the handler also needs 2FA turned on. */
   { method: "POST", pattern: "/api/conversations/:id/peers", access: "owner" },
   { method: "DELETE", pattern: "/api/conversations/:id/peers/:peerId", access: "owner" },
+  { method: "DELETE", pattern: "/api/conversations/:id/orcies/:peerId", access: "owner" },
   { method: "POST", pattern: "/api/conversations/:id/orcies", access: "owner" },
   { method: "DELETE", pattern: "/api/conversations/:id/remote-members/:peerId/:agentId", access: "owner" },
   { method: "POST", pattern: "/api/conversations/:id/mirror/agents", access: "owner" },
