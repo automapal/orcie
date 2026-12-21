@@ -1576,11 +1576,12 @@ select:disabled { opacity: .55; cursor: default; }
 .link.danger { color: var(--bad); }
 @media (max-width: 640px) { .chat-header .hdr-btn[data-testid="room-share"] { height: 44px; } .share-row, .share-with { min-height: 44px; } .share-row .link { min-height: 44px; padding: 0 8px; } .share-invite-row input, .share-invite-row button { min-height: 44px; } }
 /* C4 guest mirror: the only controls on a shared room mirrored from another Orcie. */
-.mirror-bar { padding: 10px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
+.mirror-bar { padding: 8px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
 .mirror-bar p { margin: 0; overflow-wrap: anywhere; }
-.mirror-fold { display: flex; align-items: center; gap: 8px; }
-.mirror-fold .mirror-line { flex: 1; min-width: 0; color: var(--muted, inherit); }
-.mirror-more { min-height: 44px; min-width: 44px; font-size: 1.2em; line-height: 1; }
+.mirror-bar .mirror-line { color: var(--muted, inherit); font-size: 12px; }
+.mirror-pop { min-width: 280px; }
+.mirror-controls { display: flex; flex-direction: column; gap: 8px; }
+.mirror-controls-title { margin: 0; }
 .mirror-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .mirror-actions button { min-height: 44px; min-width: 44px; }
 .mirror-added { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -1593,12 +1594,13 @@ select:disabled { opacity: .55; cursor: default; }
 .mirror-host .dot { flex: none; }
 .mirror-host-name { font-weight: 600; overflow-wrap: anywhere; }
 .mirror-host-tool { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9em; }
+@media (max-width: 640px) { .mirror-pop button { min-height: 44px; } }
 
 /* D88a: the room's cap, told to the sender only, under the message box. */
 /* Phones: the room's Add and Share become icons (44 px, named by aria-label, tooltip on desktop) so the room's name keeps its room. */
 .chat-header .hdr-icon { display: none; vertical-align: -3px; }
 @media (max-width: 640px) {
-  .chat-header [data-testid="room-agents"], .chat-header [data-testid="room-share"], .chat-header [data-testid="room-menu"] { height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
+  .chat-header [data-testid="room-agents"], .chat-header [data-testid="room-share"], .chat-header [data-testid="room-menu"], .chat-header [data-testid="mirror-menu"] { height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
   .chat-header [data-testid="room-agents"] .hdr-word, .chat-header [data-testid="room-share"] .hdr-word { display: none; }
   .chat-header [data-testid="room-agents"] .hdr-plus { font-size: 20px; line-height: 1; }
   .chat-header [data-testid="room-share"] .hdr-icon { display: inline-block; }

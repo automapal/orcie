@@ -2264,6 +2264,7 @@
  "mirror.listSep": ", ",
  "mirror.yoursLabel": "Your agents here",
  "mirror.controls": "Shared room controls",
+ "mirror.menu.agents": "Agents in this room…",
  "mirror.removeLabel": "Remove {name}",
  "mirror.remove": "Remove",
  "mirror.add": "Add my agent",

@@ -4,7 +4,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AgentMenu } from "../src/AgentMenu";
-import { MirrorBar } from "../src/MirrorBar";
+import { MirrorControls } from "../src/MirrorBar";
 import { RoomSharing } from "../src/RoomSharing";
 import { Api, ApiError } from "../src/api";
 import { NO_SHARED_TEXT, notShareableText } from "../src/NoSharedRooms";
@@ -77,17 +77,20 @@ describe("D119 agent menu", () => {
 
 describe("D119 pickers and refusals", () => {
   const mirror = { hostOrg: "Beta", hostActivity: [], state: "active" as const, agents: [] };
+  const open = () => { fireEvent.click(screen.getByTestId("mirror-menu")); fireEvent.click(screen.getByTestId("mirror-menu-agents")); };
   it("the mirror picker lists only the agents it may take, with a line for the hidden ones; a refusal names the agent", async () => {
     const onAdd = vi.fn(async () => { throw new ApiError(409, "agent_not_shareable"); });
-    render(<MirrorBar mirror={mirror} myAgents={[{ id: "a1", name: "Ada", status: "idle" }]} hiddenNote={NO_SHARED_TEXT.pickerHidden(1)}
+    render(<MirrorControls mirror={mirror} myAgents={[{ id: "a1", name: "Ada", status: "idle" }]} hiddenNote={NO_SHARED_TEXT.pickerHidden(1)}
       onAdd={onAdd} onRemove={vi.fn()} onLeave={vi.fn()} />);
+    open();
     fireEvent.click(screen.getByTestId("mirror-add"));
     expect(screen.getByTestId("mirror-picker-hidden")).toHaveTextContent(`1 agent is set to "Don't add to shared rooms" and not listed.`);
     fireEvent.click(screen.getByLabelText(/Ada/));
     expect(await screen.findByTestId("mirror-error")).toHaveTextContent(`Ada is set to "Don't add to shared rooms". Switch that off in its menu first.`);
   });
   it("every agent hidden: no 'all your agents are already here'", () => {
-    render(<MirrorBar mirror={mirror} myAgents={[]} hiddenNote={NO_SHARED_TEXT.pickerHidden(2)} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
+    render(<MirrorControls mirror={mirror} myAgents={[]} hiddenNote={NO_SHARED_TEXT.pickerHidden(2)} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
+    open();
     fireEvent.click(screen.getByTestId("mirror-add"));
     expect(screen.queryByText("All your agents are already here.")).toBeNull();
     expect(screen.getByTestId("mirror-picker-hidden")).toHaveTextContent("2 agents are set to");

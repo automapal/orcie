@@ -13,7 +13,7 @@ import { ActivityRow } from "./ActivityRow";
 import { DetailLoader, RelaxedHere } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
-import { MirrorBar, type MirrorView } from "./MirrorBar";
+import { MirrorBar, MirrorControls, type MirrorView } from "./MirrorBar";
 import { mirrorHostAgents } from "./roomActivity";
 import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
@@ -658,12 +658,6 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     for (const id of missing) retiredAsked.current.add(id);
     void (api.retiredAgents?.() ?? Promise.resolve([])).then((l) => setRetiredNames((m) => ({ ...m, ...Object.fromEntries(l.map((x) => [x.id, x.name])) }))).catch(() => undefined);
   }, [isOwner, agentsLoaded, selected, allAgents, api]);
-  const mentionHere = useMemo(() => {
-    if (!selected || selected.kind !== "room" || selected.mirror) return mentionAll;
-    const ids = (selected as { memberIds?: readonly string[] }).memberIds ?? [];
-    const named = (selected as { agents?: readonly { name: string }[] }).agents ?? [];
-    return ["user", ...new Set([...ids.map((id) => agentNames[id]).filter((n): n is string => !!n), ...named.map((a) => a.name)])];
-  }, [selected, mentionAll, agentNames]);
   // Agents with their live status from the stream, and the conversations where an agent is working.
   // Set during render, not in an effect: an event that arrives after the lists are on screen but before effects have run
   // must already see them, or a just-hired agent's event is taken as known-empty and never refetched (QA, flaky "HR just hired").
@@ -893,6 +887,27 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     return [...selected.mirror.agents.map((a) => ({ id: a.agentId, name: a.name, role: tr("mention.yours") })),
       ...dup.remote.map((r) => remoteMentionable(r.id, r.name, r.org, dup.clash))];
   }, [selected, dup, locale]);
+  // Names shown as @mention chips in the open room's message text. In a shared room both sides chip the other Orcie's
+  // agents too, using the same names and hueOf(name): the host from remoteMembers, the guest from the mirror roster
+  // (and a live host agent the roster doesn't name yet). A removed agent's name is still plain text.
+  const mentionHere = useMemo(() => {
+    if (!selected || selected.kind !== "room") return mentionAll;
+    if (selected.mirror) {
+      return ["user", ...new Set([
+        ...selected.mirror.agents.map((a) => a.name),
+        ...(selected.mirror.roster ?? []).filter((r) => r.kind === "agent").map((r) => r.name),
+        ...mirrorHost.map((h) => h.name).filter((n): n is string => !!n),
+        ...dup.remote.map((r) => r.name),
+      ])];
+    }
+    const ids = (selected as { memberIds?: readonly string[] }).memberIds ?? [];
+    const named = (selected as { agents?: readonly { name: string }[] }).agents ?? [];
+    return ["user", ...new Set([
+      ...ids.map((id) => agentNames[id]).filter((n): n is string => !!n),
+      ...named.map((a) => a.name),
+      ...sharingOf(selected).remoteMembers.map((m) => m.name),
+    ])];
+  }, [selected, mentionAll, agentNames, mirrorHost, dup]);
   const ownOrg = useMemo(() => (dup.clash.size > 0 && dup.selfOrg ? (m: MessageView) => ownOrgOf(m, dup.selfOrg, dup.clash) : undefined), [dup]);
   // The "New" divider: counting back from the last message at open, skip the owner's own messages
   // (they never count as unread) and anything that arrived after opening, so it stays put.
@@ -1370,6 +1385,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // D134: relaxed mode in effect for the open chat hides the outside-content warnings (the server says so; unknown is not relaxed).
   const relaxedHere = selected ? relaxedChatOf(selected)?.effective === true : false;
   const reloadClaude = () => { void api.providers().then(takeProviders).catch(() => undefined); };
+  const mirrorMine = allAgents.filter((a) => a.sharedRooms !== false).map((a) => ({ id: a.id, name: a.name, status: a.status }));
+  const mirrorHidden = selected?.mirror
+    ? (() => { const m = selected.mirror as MirrorView; const n = allAgents.filter((a) => a.sharedRooms === false && !m.agents.some((x) => x.agentId === a.id)).length; return n ? NO_SHARED_TEXT.pickerHidden(n) : undefined; })()
+    : undefined;
   return (
     <DetailLoader.Provider value={detailLoader}>
     <MentionNames.Provider value={mentionHere}>
@@ -1486,7 +1505,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onEditProfile={openAgent ? () => editProfile(openAgent.id) : undefined}
               onEditMemberProfile={editProfile}
               browserButton={browserButton}
-              roomControls={selected.kind === "room" && isOwner && !selected.mirror ? (
+              roomControls={selected.kind === "room" && isOwner ? (
+                selected.mirror ? (
+                  <MirrorControls mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={mirrorMine} hiddenNote={mirrorHidden}
+                    onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }}
+                    onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }}
+                    onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }} />
+                ) : (
                 <RoomControls title={selected.title} purpose={roomPurpose(selected)} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
                   agents={sharedPick(selected).agents}
                   hiddenNote={sharedPick(selected).hiddenNote}
@@ -1502,6 +1527,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                     onInvite={async (identifier) => { const state = await api.inviteOrcie(selected.id, identifier); await refreshConversations(); return state; }}
                     onUnshare={async (peerId) => { await api.unshareRoom(selected.id, peerId); await refreshConversations(); }}
                     onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
+                )
               ) : undefined}
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerAccountId: openAgent.providerAccountId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: openAgent.browser, noSharedRooms: openAgent.sharedRooms === false }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
@@ -1536,9 +1562,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>{tr("app.plan.show")}</button></div>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
-            {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={allAgents.filter((a) => a.sharedRooms !== false).map((a) => ({ id: a.id, name: a.name, status: a.status }))}
-              hiddenNote={(() => { const n = allAgents.filter((a) => a.sharedRooms === false && !(selected.mirror as MirrorView).agents.some((m) => m.agentId === a.id)).length; return n ? NO_SHARED_TEXT.pickerHidden(n) : undefined; })()}
-              onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }}
+            {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView}
               composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" composerId="message-box" mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))

@@ -43,11 +43,14 @@ test("a mirror has a message box, a tappable Add my agent and Leave, and no side
   await expect(bar).toBeVisible();
   await expect(page.getByTestId("mirror-line")).toContainText("Shared room from Acme");
   await expect(page.getByTestId("mirror-line")).toContainText("marked as from your Orcie");
-  // The host's room controls (+ Add, Share, rename, archive) are not the guest owner's to use.
+  // The bar is a compact notice: no standing button row above the composer.
+  for (const id of ["mirror-add", "mirror-leave", "mirror-controls", "mirror-added"]) await expect(page.getByTestId(id)).toHaveCount(0);
+  expect((await page.getByTestId("mirror-line").boundingBox())!.height).toBeLessThanOrEqual(64);
+  // The host's room controls (+ Add, Share, rename, archive) are not the guest owner's to use; the guest gets the mirror menu.
   await expect(page.getByTestId("room-agents")).toHaveCount(0);
   await expect(page.locator(".chat-header")).toContainText("Shared from Acme");
+  expect((await page.getByTestId("mirror-menu").boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await expect(page.getByTestId("empty-conversation")).not.toContainText("Use + Add");
-  for (const id of ["mirror-add", "mirror-leave"]) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   // D105: the guest owner posts text only (no file button); a refusal stays as "Not sent" with the reason.
   const box = page.getByTestId("mirror-composer-input");
@@ -58,17 +61,25 @@ test("a mirror has a message box, a tappable Add my agent and Leave, and no side
   await expect.poll(() => posted?.["text"]).toBe("Hello from the guest");
   expect(Object.keys(posted!).sort()).toEqual(["clientMessageId", "text"]);
   await expect(page.getByTestId("pending-reason")).toHaveText("Not sent. Too many messages to this shared room. Wait a minute, then retry.");
+  // The room-header menu item "Agents in this room…" opens the add/remove/leave controls.
+  await page.getByTestId("mirror-menu").click();
+  const agentsItem = page.getByTestId("mirror-menu-agents");
+  await expect(agentsItem).toHaveText("Agents in this room…");
+  expect((await agentsItem.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await agentsItem.click();
+  await expect(page.getByTestId("mirror-controls")).toBeVisible();
+  for (const id of ["mirror-add", "mirror-leave"]) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await page.getByTestId("mirror-add").click();
   await page.getByLabel(mine.name, { exact: true }).first().click();
   await expect.poll(() => added).toEqual({ agentId: mine.id });
   const rm = page.getByTestId("mirror-remove");
   await expect(rm).toHaveCount(1);
-  // With an agent here, Done folds the bar to one line with a tappable ⋯ (commander's 390 finding); ⋯ brings the controls back.
   await page.getByTestId("mirror-less").click();
-  await expect(page.getByTestId("mirror-line")).toHaveText(`Your agents here: ${mine.name}`);
-  expect((await page.locator(".mirror-fold").boundingBox())!.height).toBeLessThanOrEqual(64);
-  expect((await page.getByTestId("mirror-more").boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await page.getByTestId("mirror-more").click();
+  await expect(page.getByTestId("mirror-controls")).toHaveCount(0);
+  await expect(page.getByTestId("mirror-line")).toContainText("Shared room from Acme");
+  expect((await page.getByTestId("mirror-line").boundingBox())!.height).toBeLessThanOrEqual(64);
+  await page.getByTestId("mirror-menu").click();
+  await page.getByTestId("mirror-menu-agents").click();
   expect((await rm.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await rm.click();
   await expect.poll(() => removed).toBe(true);
@@ -78,5 +89,6 @@ test("a mirror has a message box, a tappable Add my agent and Leave, and no side
   await expect(page.getByTestId("mirror-line")).toContainText("You left this shared room");
   await expect(page.getByTestId("mirror-add")).toHaveCount(0);
   await expect(page.getByTestId("mirror-leave")).toHaveCount(0);
+  await expect(page.getByTestId("mirror-menu")).toHaveCount(0);
   await expect(page.getByTestId("mirror-composer-input")).toHaveCount(0);
 });

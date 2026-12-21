@@ -2226,6 +2226,7 @@
  "mirror.listSep": "、",
  "mirror.yoursLabel": "你在这里的智能体",
  "mirror.controls": "共享房间控制",
+ "mirror.menu.agents": "这个房间中的智能体…",
  "mirror.removeLabel": "移除 {name}",
  "mirror.remove": "移除",
  "mirror.add": "添加我的智能体",
