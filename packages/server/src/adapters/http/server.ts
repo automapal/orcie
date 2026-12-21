@@ -5915,7 +5915,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 const target = peerStore.peers().find((p) => p.state === "active" && p.name.toLowerCase() === ib.name);
                 const own0 = store.conversation(id!);
                 if (!own0 || own0.kind !== "room" || mirrors.byConversation(id!)) return notFound(res);
-                if (!target) return send(res, 409, { error: "not_paired", code: "not_paired" });
+                if (!target) {
+                  // #198: not paired yet. The invite starts the pairing (D98, like an unpaired apply); room.invite goes out once it is active.
+                  if (own0.archived) return send(res, 409, { error: "archived", code: "archived" });
+                  const scu = shareable(own0.memberIds);
+                  if (!scu.ok) return send(res, 409, NOT_SHAREABLE(scu.agent));
+                  const u = roomPending.inviteUnpaired(ib.identifier, ib.name, id!);
+                  if (!u.ok) return send(res, u.status, { error: u.code, code: u.code });
+                  return send(res, 202, { status: "pairing", identifier: ib.identifier });
+                }
                 const nameCheck = opts.nameHeld ?? (nameStatementOf ? (n: string, k: Uint8Array) => nameHeldBy(nameStatementOf!, n, k) : undefined);
                 {
                   let held: boolean;
@@ -6819,6 +6827,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const p = peerStore.peer(peerId); if (!p) return false;
       if (!nameStatementOf) return true;
       return nameHeldBy(nameStatementOf, name, p.key); // the key alone binds name to peer (see nameHeldBy)
+    },
+    inviteOut: (roomId, peerId) => {
+      const own = store.conversation(roomId);
+      if (!own || own.kind !== "room" || own.archived || mirrors.byConversation(roomId)) return "refused";
+      const sc = shareable(own.memberIds); if (!sc.ok) return "refused";
+      const r = roomHost.share(roomId, peerId);
+      if (r.ok) { pushRoster(roomId); return "sent"; }
+      return r.code === "peer_unreachable" ? "retry" : "refused";
     },
     sendApply: (peerId, roomId) => roomLink!.sendApply(peerId, roomId),
     sendAnswer: (peerId, roomId, accept) => roomLink!.sendAnswer(peerId, roomId, accept),

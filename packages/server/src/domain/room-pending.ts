@@ -30,6 +30,9 @@ export interface RoomPendingDeps {
   adoptBlock?(peerId: string, roomId: string): "room_exists" | "room_limit" | undefined;
   /** The owner accepted a guest's application: share the room with the pairing (sends the invite). */
   share(roomId: string, peerId: string): boolean; // true when the room is now shared
+  /** Our own invite of an Orcie that was not paired when the owner entered it, now that the pairing is active: sends `room.invite`
+   *  (the same checks as a share). "retry": it could not go out yet; "refused": it never will (room gone, already shared, over the limit). */
+  inviteOut?(roomId: string, peerId: string): "sent" | "retry" | "refused";
   audit(kind: string, detail: string): void;
   /** The count of pending items changed. */
   changed(waiting: number): void;
@@ -69,6 +72,28 @@ export function createRoomPending(d: RoomPendingDeps) {
   const unsent = (identifier: string, roomId: string, why: string): void => {
     if (d.store.failApplied(identifier, roomId, d.now()) === 1) d.audit("room.apply_unsent", why);
   };
+  const inviteFlight = new Set<string>();
+  /** An invite kept for an unpaired Orcie goes out once the pairing is active, and only if the name still belongs to that Orcie. */
+  const inviteAfterCheck = async (identifier: string, name: string, peerId: string, roomId: string): Promise<void> => {
+    const key = `${identifier}\n${roomId}`;
+    if (inviteFlight.has(key)) return;
+    inviteFlight.add(key);
+    const fail = (why: string) => { if (d.store.failApplied(identifier, roomId, d.now(), "invite") === 1) d.audit("room.invite_unsent", why); };
+    try {
+      if (d.nameHolds && !(await d.nameHolds(name, peerId))) {
+        d.store.takeApplied(identifier, roomId, d.now(), "invite");
+        d.audit("room.refused", `invite to ${identifier} refused: this name now belongs to a different Orcie`);
+        return;
+      }
+      const r = d.inviteOut?.(roomId, peerId) ?? "refused";
+      if (r === "retry") fail(`pairing ${peerId}: invite not sent`);
+      else {
+        d.store.takeApplied(identifier, roomId, d.now(), "invite");
+        if (r === "refused") d.audit("room.refused", `invite to ${identifier} refused when the pairing became active`);
+      }
+    } catch { fail(`pairing ${peerId}: name not checked`); }
+    finally { inviteFlight.delete(key); }
+  };
   const sendAfterCheck = async (identifier: string, name: string, peerId: string, roomId: string): Promise<void> => {
     const key = `${identifier}\n${roomId}`;
     if (inFlight.has(key)) return; // the sweep and the pairing becoming active can both ask: one send per record
@@ -105,11 +130,23 @@ export function createRoomPending(d: RoomPendingDeps) {
       return { ok: true };
     },
 
+    /** The owner invites an Orcie that is not paired yet: the invite starts the pairing (D98) and `room.invite` goes out once it is active. */
+    inviteUnpaired(identifier: string, name: string, roomId: string): ApplyResult {
+      const r = d.store.recordOutgoing(identifier, d.now(), { perIdentifierPerDay: ROOM_LIMITS.pendingPerIdentifierPerDay, total: ROOM_LIMITS.pendingTotal });
+      if (r === "identifier_limit") return { ok: false, status: 429, code: "rate_limited" };
+      if (r === "total_limit") return { ok: false, status: 429, code: "pending_full" };
+      d.store.addApplied(identifier, roomId, d.now(), 7 * DAY_MS, false, "invite");
+      d.audit("room.invite_unpaired", `invite of ${identifier} kept for pairing`);
+      void Promise.resolve(d.startPairing?.(name)).then((ok) => { if (!ok) d.audit("room.invite_unsent", `no pairing started with ${identifier}`); }, () => d.audit("room.invite_unsent", `pairing with ${identifier} not started`));
+      return { ok: true };
+    },
+
     /** A pairing with `name` became active: the applications waiting for it go out. */
     paired(name: string, peerId?: string): void {
       const identifier = `${name.toLowerCase()}${IDENTIFIER_SUFFIX}`;
       const id = peerId ?? d.peerByName(name.toLowerCase()); if (!id) return;
       for (const roomId of d.store.unsentApplied(identifier, d.now())) void sendAfterCheck(identifier, name.toLowerCase(), id, roomId);
+      for (const roomId of d.store.unsentApplied(identifier, d.now(), "invite")) void inviteAfterCheck(identifier, name.toLowerCase(), id, roomId);
     },
 
     /** The host's `room.invite` for a room. One we applied for is answered (the caller makes the mirror: "adopt"). An unsolicited one waits
