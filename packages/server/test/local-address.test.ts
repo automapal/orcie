@@ -1,6 +1,6 @@
 // #558: the local model address rules. Author: automapal-orcie-be.
 import { describe, expect, it } from "vitest";
-import { checkLocalAddress } from "../src/adapters/local-address.js";
+import { checkLocalAddress, isForbiddenIp } from "../src/adapters/local-address.js";
 
 const dns = (m: Record<string, string[]>) => async (h: string) => { const r = m[h]; if (!r) throw new Error("ENOTFOUND"); return r; };
 const ok = async (u: string, m: Record<string, string[]> = {}) => (await checkLocalAddress(u, dns(m))).ok;
@@ -32,5 +32,15 @@ describe("local model address rules", () => {
   });
   it("refuses other schemes, credentials in the url, query strings and junk", async () => {
     for (const u of ["ftp://10.0.0.1", "http://user:pw@10.0.0.1", "http://10.0.0.1/?k=1", "http://10.0.0.1/#x", "not a url", ""]) expect(await ok(u), u).toBe(false);
+  });
+});
+
+describe("embedded and spelled-out IPv6 (#558 security read)", () => {
+  const bad = ["::169.254.169.254", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::", "::ffff:0:a9fe:a9fe", "0:0:0:0:0:ffff:a9fe:a9fe", "fd00:0ec2::254", "fd00:ec2:0:0:0:0:0:254", "::ffff:169.254.169.254", "100.100.100.200", "fe80::1", "::"];
+  for (const ip of bad) it(`${ip} is forbidden`, () => expect(isForbiddenIp(ip)).toBe(true));
+  it("ordinary addresses still pass", () => { for (const ip of ["::1", "fd12::5", "10.0.0.5", "2001:db8::1", "::ffff:10.0.0.5"]) expect(isForbiddenIp(ip)).toBe(false); });
+  it("a .local name that resolves to a public address is refused over http", async () => {
+    expect((await checkLocalAddress("http://x.local:1", async () => ["8.8.8.8"])).ok).toBe(false);
+    expect((await checkLocalAddress("http://x.local:1", async () => ["192.168.1.5"])).ok).toBe(true);
   });
 });
