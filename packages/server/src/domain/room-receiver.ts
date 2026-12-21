@@ -68,6 +68,16 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
     list.push(t); posts.set(peerId, list);
     return true;
   };
+  // #122: resends of an already stored post id skip `posts`, but not without limit: a looser bucket of their own, and over it no answer is sent.
+  const RESENDS_PER_MINUTE = 120;
+  const resends = new Map<string, number[]>();
+  const resendOk = (peerId: string): boolean => {
+    const t = d.now().getTime(), from = t - 60_000;
+    const list = (resends.get(peerId) ?? []).filter((x) => x > from);
+    if (list.length >= RESENDS_PER_MINUTE) { resends.set(peerId, list); return false; }
+    list.push(t); resends.set(peerId, list);
+    return true;
+  };
   // Agent changes per peer per hour: a flood of adds and removes cannot fill the room's notices.
   const changes = new Map<string, number[]>();
   const changeOk = (peerId: string, n: number): boolean => {
@@ -97,7 +107,8 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         // Only from an Orcie the room is shared with (the host's own act) that has not left it.
         if (d.store.hasLeft(f.roomId, ctx.peerId, ORG_REF)) { refuse(ctx, "room.post", "left"); return answer("not_shared"); }
         if (!d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) { refuse(ctx, "room.post", "not_shared"); return answer("not_shared"); }
-        if (!d.hooks?.seen?.({ peerId: ctx.peerId, roomId: f.roomId, postId: f.postId }) && !postOk(ctx.peerId)) { refuse(ctx, "room.post", "rate"); return answer("room_post_rate"); }
+        if (d.hooks?.seen?.({ peerId: ctx.peerId, roomId: f.roomId, postId: f.postId })) { if (!resendOk(ctx.peerId)) return void refuse(ctx, "room.post", "resend_rate"); } // over the resend bucket: no answer, the guest times out
+        else if (!postOk(ctx.peerId)) { refuse(ctx, "room.post", "rate"); return answer("room_post_rate"); }
         const stored = await d.hooks?.post?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, postId: f.postId, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}), ...(f.name !== undefined ? { name: f.name } : {}) });
         answer(stored === true ? "accepted" : "not_shared");
       },
@@ -164,6 +175,6 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         for (const m of mine) d.store.ack(f.roomId, ctx.peerId, m.agentRef, f.upTo);
       },
     },
-    peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); posts.delete(peerId); changes.delete(peerId); d.activity?.peerCut(peerId); },
+    peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); posts.delete(peerId); resends.delete(peerId); changes.delete(peerId); d.activity?.peerCut(peerId); },
   };
 }
