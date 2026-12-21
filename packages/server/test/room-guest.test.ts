@@ -87,6 +87,17 @@ describe("C4 guest: a shared room", () => {
     expect(refusals()).toContain("pairing pH: room.msg refused: not_added");
   });
 
+  it("D81 r2: a sender org that is neither the host's nor in the room's orgs is shown without an org; listed ones keep it", async () => {
+    const g = guest();
+    await g.hooks.invited({ ...invite(), orgs: ["Acme"] });
+    const as = (org: string) => ({ ...msg([]), sender: { org, displayName: "Ann", kind: "person" as const } });
+    await g.hooks.msg(as("Host Org")); await g.hooks.msg(as("acme")); await g.hooks.msg(as("Mallory"));
+    expect(shown.map((x) => x.sender.org)).toEqual(["Host Org", "acme", ""]);
+    expect(audits.filter((a) => a.kind === "room.sender_org")).toHaveLength(1);
+    await g.hooks.msg(as("Mallory")); await g.hooks.msg(as(""));
+    expect(audits.filter((a) => a.kind === "room.sender_org")).toHaveLength(1);
+  });
+
   it("today's wiring has no turn: an added agent's wake shows the message and runs nothing", async () => {
     const g = createRoomGuest({ ...deps(), store: mirrors!, ownAgent: (id) => own[id], createMirrorConversation: () => `conv_${++convN}`,
       notify: (r) => { notified.push(r); }, show: (r) => { shown.push(r); }, notice: () => undefined, selfOrg: () => "Home Org", notifyOrgAdded: () => undefined });

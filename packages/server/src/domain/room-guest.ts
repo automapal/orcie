@@ -94,6 +94,7 @@ const NOT_FOUND: GuestResult = { ok: false, status: 404, code: "not_found" };
 const refusal = (code: RoomRouteRefusal): GuestResult => ({ ok: false, status: 409, code });
 
 export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
+  const orgAudited = new Set<string>(); // one sender_org audit per peer and room
   const refuse = (peerId: string, type: string, reason: string) => d.audit("room.refused", `pairing ${peerId}: ${type} refused: ${reason}`);
   // Turns a host may start here, per pairing per minute: past it the message is still shown, but nobody is woken.
   const turns = new Map<string, number[]>();
@@ -195,7 +196,11 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         const added = new Set(d.store.agents(m.conversationId));
         if (f.wake.some((a) => !added.has(a))) return refuse(f.peerId, "room.msg", "not_added");
         lastSeq.set(m.conversationId, Math.max(lastSeq.get(m.conversationId) ?? 0, f.roomSeq));
-        d.show({ conversationId: m.conversationId, peerId: f.peerId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, roomId: f.roomId, ...(f.files ? { files: f.files } : {}), ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+        // D81 release 2: a sender org is shown only if it is the host's own or one the host listed for this room; any other is blanked.
+        const so = cleanPeerName(f.sender.org).toLowerCase();
+        const listed = so === "" || so === m.hostOrg.toLowerCase() || d.store.orgs(m.conversationId).some((o) => cleanPeerName(o).toLowerCase() === so);
+        if (!listed && so !== "" && !orgAudited.has(`${f.peerId}|${f.roomId}`)) { orgAudited.add(`${f.peerId}|${f.roomId}`); d.audit("room.sender_org", `pairing ${f.peerId}: room.msg sender org not listed for room ${f.roomId}; shown without an org`); }
+        d.show({ conversationId: m.conversationId, peerId: f.peerId, roomSeq: f.roomSeq, sender: listed ? f.sender : { ...f.sender, org: "" }, text: f.text, roomId: f.roomId, ...(f.files ? { files: f.files } : {}), ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
         if (f.wake.length === 0 || !d.turn) return;
         if (!turnOk(f.peerId, f.wake.length)) return refuse(f.peerId, "room.msg", "rate");
         for (const a of new Set(f.wake)) wokenBy.set(wkey(m.conversationId, a), { roomSeq: f.roomSeq, gen: ++gen, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
