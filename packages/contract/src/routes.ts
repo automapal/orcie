@@ -145,6 +145,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "DELETE", pattern: "/api/providers/:id/signin", access: "owner" },
   { method: "PUT", pattern: "/api/providers/:id/signin", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id", access: "owner" },
+  /** #385: build a provider's agent image (providers.ts ProviderSetupView) and read its progress. */
+  { method: "POST", pattern: "/api/providers/:id/setup", access: "owner" },
+  { method: "GET", pattern: "/api/providers/:id/setup", access: "owner" },
   { method: "GET", pattern: "/api/agents", access: "owner" },
   { method: "POST", pattern: "/api/agents", access: "owner" },
   /** Stop: cancels the running turn of the agent and clears its queue; nothing from the cancelled turn is posted (spec 01.9). */

@@ -167,3 +167,24 @@ export const isClaudeToken = (cleaned: string): boolean => cleaned.length <= CLA
 
 /** The fixed text for `token_invalid`: says what's expected, never what was sent. */
 export const CLAUDE_TOKEN_HINT = "Paste the token that `claude setup-token` printed (it starts with sk-ant-oat).";
+
+/**
+ * #385: building a provider's agent image from the page.
+ * POST /api/providers/:id/setup (owner, CSRF, two-step) -> 202 ProviderSetupView; starts the build for a provider that has no image
+ *   on this install (GET /api/providers shows it with `setup: "missing"`). Idempotent while it builds (202 with the running state).
+ *   404 provider_unknown (not a provider that can be set up); 409 already_set_up; 503 setup_unavailable (no Docker here).
+ * GET /api/providers/:id/setup -> 200 ProviderSetupView. Live changes also arrive as the owner-only `provider-setup` event.
+ * `step` is a 0-based index into `steps`; `percent` is 0..100 over the whole build. `error` is a stable code, never build output.
+ */
+export const PROVIDER_SETUP_EVENT = "provider-setup";
+export const PROVIDER_SETUP_STEPS = ["pull", "build", "bootstrap", "verify"] as const;
+export type ProviderSetupStateName = "idle" | "building" | "ready" | "failed";
+export type ProviderSetupErrorCode = "build_failed" | "verify_failed" | "interrupted";
+export interface ProviderSetupView {
+  readonly id: string;
+  readonly state: ProviderSetupStateName;
+  readonly steps: readonly string[];
+  readonly step: number;
+  readonly percent: number;
+  readonly error?: ProviderSetupErrorCode;
+}

@@ -6,6 +6,7 @@ import type { BrowserState } from "./browser.js";
 import type { AgentBrowserStatus, HirePlanView } from "./agents.js";
 import type { UploadResponse } from "./index.js";
 import type { REMOTE_DM_EVENT, RemoteDmUpdated } from "./shared-agents.js";
+import type { PROVIDER_SETUP_EVENT, ProviderSetupView } from "./providers.js";
 import type { RoomActivityState } from "./room-frames.js";
 
 // Push stream (SSE). Spec 08 section 1 and 04 section 1. Every event carries an integer id that
@@ -198,6 +199,8 @@ export type StreamEvent =
    * room on the host, the mirror on the guest. The open room page and the guest's mirror refetch; nothing else travels. Owner only, live only.
    */
   | (Base & { readonly type: "room_changed"; readonly conversationId: string })
+  /** #385: a provider's image build moved (PROVIDER_SETUP_EVENT; same body as GET /api/providers/:id/setup). Owner only, live only. */
+  | (Base & { readonly type: typeof PROVIDER_SETUP_EVENT } & ProviderSetupView)
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
@@ -241,7 +244,7 @@ export interface ActivityUpdate {
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
-export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "room_pending", "remotedm.updated", "room_activity", "room_changed"];
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "room_pending", "remotedm.updated", "room_activity", "room_changed", "provider-setup"];
 
 /**
  * `provider_signed_out` (P0, lead's ruling): the agent's AI provider isn't signed in on this server, so it can't answer. Set when

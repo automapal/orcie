@@ -27,7 +27,8 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { BUNDLE_MAX_BYTES, USAGE_RANGES, type UsageRange } from "@orcie/contract";
-import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
+import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, PROVIDER_SETUP_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
+import { createProviderSetup } from "../../domain/provider-setup.js";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -295,6 +296,8 @@ export interface ServerOptions {
    * lists them as `setup: "missing"`, so Settings says how to add them instead of leaving them out.
    */
   readonly notSetUp?: readonly string[];
+  /** #385: builds a missing provider's image (POST /api/providers/:id/setup). Absent (no Docker): the route answers 503 setup_unavailable. */
+  readonly providerSetup?: import("../../domain/provider-setup.js").SetupRunner;
   /** D114: the host agents' tmux sessions (main.ts, on a Mac with tmux). Turning the switch off stops each of them. */
   readonly hostSessions?: import("../../domain/host-agents.js").HostSessions;
   /** #195: lists the owner's tmux sessions (tests inject a fake; main.ts uses the host wiring's). */
@@ -1916,6 +1919,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   reminderTimer.unref();
   fireDue(); // reminders that fell due while the server was down
   router.recover(); // G4: turns a restart interrupted are retried (at most twice) or given up with a notice
+  const providerSetup = createProviderSetup({ run: (id, step) => opts.providerSetup ? opts.providerSetup(id, step) : Promise.resolve({ ok: false, error: "build_failed" as const }), publish: (v) => store.publishEvent({ type: PROVIDER_SETUP_EVENT, ...v }) });
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
   registry.register(LOCAL_SIGNIN);
@@ -4398,6 +4402,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }));
           const missing = (opts.notSetUp ?? []).filter((pid) => !providers.ids().includes(pid)).map((pid) => ({ id: pid, signedIn: false, setup: "missing" as const }));
           return send(res, 200, { providers: [...list, ...missing] });
+        }
+        case "POST /api/providers/:id/setup":
+        case "GET /api/providers/:id/setup": {
+          const pid = hit.params["id"] ?? "";
+          const known = [...(opts.notSetUp ?? [])];
+          if (!known.includes(pid) && !providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          if (req.method === "GET") return send(res, 200, providerSetup.view(pid));
+          if (providers.ids().includes(pid) || providerSetup.view(pid).state === "ready") return send(res, 409, { error: "this provider is already set up", code: "already_set_up" });
+          if (!opts.providerSetup) return send(res, 503, { error: "this Orcie cannot build provider images", code: "setup_unavailable" });
+          const was = providerSetup.view(pid).state;
+          const v = providerSetup.start(pid);
+          if (was !== "building") audit.record({ kind: "provider.setup_started", detail: pid }, clock.now());
+          return send(res, 202, v);
         }
         // D49 (request #7): OpenAI signs in only with a ChatGPT account, by device code, from any browser. Start, poll and cancel
         // is open to any owner session (D94: no gate after sign-in); a flow belongs to the session that started it (404 for any other). The user code is in the

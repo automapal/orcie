@@ -13,6 +13,7 @@ import { createOpenRouterProvider, openrouterProviderKeys } from "./adapters/ope
 import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
 import { FakeRuntime } from "./adapters/fake-runtime.js";
 import { openFileCredentials } from "./adapters/file-credentials.js";
+import { createSetupRunner } from "./provider-setup-runner.js";
 import { createDockerRuntime, enginePlan, loadEnvLabelKey } from "./adapters/docker-runtime.js";
 import { createVmHostBlock } from "./adapters/host-block-vm.js";
 import { homedir, cpus, totalmem } from "node:os";
@@ -157,7 +158,7 @@ if (image) {
   }
   // An install set up before Gemini (or with a failed Codex build) has no image for it: Settings says how to add it.
   const notSetUp = [...(codexImage ? [] : ["openai"]), ...(geminiImage ? [] : ["gemini"])];
-  real = { providers, containers, providerKeys, ...(notSetUp.length ? { notSetUp } : {}) };
+  real = { providers, containers, providerKeys, ...(notSetUp.length ? { notSetUp, providerSetup: createSetupRunner({ root: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), dataDir, ...(env["ORCIE_BUILD"] ? { buildId: env["ORCIE_BUILD"] } : {}) }) } : {}) };
 }
 // Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
 // end to end. Its turns never run there (no containers); only sign-in, refresh and sign-out are exercised.
