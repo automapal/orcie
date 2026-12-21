@@ -174,7 +174,7 @@ export function usageView(range: UsageRange, rows: readonly UsageRow[], since: s
     if (!c || r.day > c.day || (r.day === c.day && r.turns > c.turns)) ran.set(r.agentId, r);
   }
   const agentLine = (k: string, a: Acc): UsageAgentView => ({ ...line(k, agent(k)?.name ?? "A laid-off agent", a),
-    ...(() => { const r = ran.get(k), set = agent(k); return r ? { ranModel: r.model, ranProviderId: r.providerId, ...(set && !usageSameModel(r, set) ? { ranDiffers: true } : {}) } : {}; })(),
+    ...(() => { const r = ran.get(k), set = agent(k); return r ? { ...(r.model ? { ranModel: r.model } : {}), ranProviderId: r.providerId, ...(set && !usageSameModel(r, set) ? { ranDiffers: true } : {}) } : {}; })(),
     ...(days.length ? { daily: days.map((day) => ({ day, pricedTokens: perDay.get(k)?.get(day) ?? 0 })) } : {}) });
   const order = (x: { turns: number; name?: string }, y: { turns: number; name?: string }) => y.turns - x.turns || (x.name ?? "").localeCompare(y.name ?? "");
   return {

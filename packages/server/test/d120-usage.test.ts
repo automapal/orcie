@@ -274,6 +274,16 @@ describe("#454: agents[].ranModel, ranProviderId and ranDiffers", () => {
     expect(view([row({ providerId: "claude", model: "sonnet" })], { providerId: "openrouter", model: "anthropic/claude-sonnet-4.5" })).toHaveProperty("ranDiffers", true);
     expect(view([row({ providerId: "deepseek", model: "deepseek-flash" })], { providerId: "deepseek", model: "deepseek-v4-pro" })).toHaveProperty("ranDiffers", true);
   });
+  it("flags two full ids that differ only by version, but a bare alias matches every version", () => {
+    expect(view([row({ model: "claude-sonnet-4-5" })], { providerId: "claude", model: "claude-sonnet-5-5" })).toHaveProperty("ranDiffers", true);
+    expect(view([row({ model: "claude-sonnet-4-5" })], { providerId: "claude", model: "sonnet" })).not.toHaveProperty("ranDiffers");
+    expect(view([row({ model: "sonnet" })], { providerId: "claude", model: "claude-sonnet-5-5" })).not.toHaveProperty("ranDiffers");
+    expect(view([row({ model: "claude-sonnet-5-5" })], { providerId: "claude", model: "claude-sonnet-5-5" })).not.toHaveProperty("ranDiffers");
+  });
+  it("leaves out ranModel when the provider is set but the model is empty", () => {
+    const v = view([row({ model: "" })], { providerId: "claude", model: "opus" });
+    expect(v).toMatchObject({ ranProviderId: "claude" }); expect(v).not.toHaveProperty("ranModel"); expect(v).not.toHaveProperty("ranDiffers");
+  });
   it("says nothing for rows from before the model was kept, or an agent with no turns", () => {
     const v = view([row({ providerId: "", model: "" })], { providerId: "claude", model: "opus" });
     expect(v).not.toHaveProperty("ranModel"); expect(v).not.toHaveProperty("ranDiffers");
