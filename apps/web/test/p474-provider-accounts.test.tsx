@@ -86,8 +86,8 @@ describe("#474 accounts on a provider card", () => {
     act(() => setLocale("zh-CN"));
     setup();
     const panel = await screen.findByTestId("provider-accounts-claude");
-    expect(panel).toHaveTextContent("账户");
-    expect(screen.getByTestId("account-add-claude")).toHaveTextContent("添加账户");
+    expect(panel).toHaveTextContent("账号");
+    expect(screen.getByTestId("account-add-claude")).toHaveTextContent("添加账号");
     for (const en of ["Rename", "Sign out", "Add account", "Accounts"]) expect(panel).not.toHaveTextContent(en);
   });
 });
