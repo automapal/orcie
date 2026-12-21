@@ -2,7 +2,7 @@
 // pairings that already exist. A guest's `room.apply` waits here for the host owner's answer; the owner's own apply goes out as a
 // frame. Nothing here tells a guest whether a room exists (design §3): every refusal looks like no answer.
 // Author: automapal-orcie-be-4.
-import { ROOM_LIMITS, type RoomPendingItem } from "@orcie/contract";
+import { ROOM_LIMITS, type InvitePendingView, type RoomPendingItem } from "@orcie/contract";
 import type { NetRoomStore } from "../adapters/sqlite-netrooms.js";
 
 const DAY_MS = 86_400_000;
@@ -38,6 +38,8 @@ export interface RoomPendingDeps {
   changed(waiting: number): void;
   /** A Needs-you item for an application (the host owner answers there or on the list). Returns an opaque handle for `settle`. */
   notify?(item: RoomPendingItem): string | undefined;
+  /** The invites waiting in a room changed (added, sent, dropped): the owner's view of it refreshes. */
+  roomChanged?(roomId: string): void;
   settle?(handle: string): void;
   /** Not paired with `name`: starts a pairing by name (D98; the name statement and fingerprint check happen there). False when it cannot start. */
   startPairing?(name: string): Promise<boolean>;
@@ -83,14 +85,14 @@ export function createRoomPending(d: RoomPendingDeps) {
     const fail = (why: string) => { if (d.store.failApplied(identifier, roomId, d.now(), "invite") === 1) d.audit("room.invite_unsent", why); };
     try {
       if (d.nameHolds && !(await d.nameHolds(name, peerId))) {
-        d.store.takeApplied(identifier, roomId, d.now(), "invite");
+        d.store.takeApplied(identifier, roomId, d.now(), "invite"); d.roomChanged?.(roomId);
         d.audit("room.refused", `invite to ${identifier} refused: this name now belongs to a different Orcie`);
         return;
       }
       const r = d.inviteOut?.(roomId, peerId) ?? "refused";
       if (r === "retry") fail(`pairing ${peerId}: invite not sent`);
       else {
-        d.store.takeApplied(identifier, roomId, d.now(), "invite");
+        d.store.takeApplied(identifier, roomId, d.now(), "invite"); d.roomChanged?.(roomId);
         if (r === "refused") d.audit("room.refused", `invite to ${identifier} refused when the pairing became active`);
       }
     } catch { fail(`pairing ${peerId}: name not checked`); }
@@ -148,6 +150,7 @@ export function createRoomPending(d: RoomPendingDeps) {
       if (r === "total_limit") return { ok: false, status: 429, code: "pending_full" };
       d.store.addApplied(identifier, roomId, d.now(), 7 * DAY_MS, false, "invite");
       d.audit("room.invite_unpaired", `invite of ${identifier} kept for pairing`);
+      d.roomChanged?.(roomId);
       void Promise.resolve(d.startPairing?.(name)).then((ok) => { if (!ok) d.audit("room.invite_unsent", `no pairing started with ${identifier}`); }, () => d.audit("room.invite_unsent", `pairing with ${identifier} not started`));
       return { ok: true };
     },
@@ -155,6 +158,20 @@ export function createRoomPending(d: RoomPendingDeps) {
     /** The pairing `peerId` was cut: what it left waiting goes, so an answer cannot reach whoever takes its name next. */
     peerCut(peerId: string): void {
       for (const p of d.store.pendingList(d.now())) if (boundPeer(p.payload) === peerId) drop(p, "its pairing was cut");
+    },
+
+    /** The invites of `roomId` still waiting for a pairing (the host owner's room view). `since` is the expiry minus the 7 days they are kept. */
+    invitesPending(roomId: string): InvitePendingView[] {
+      return d.store.appliedOfRoom(roomId, d.now(), "invite").map((i) => ({
+        identifier: i.identifier,
+        name: i.identifier.endsWith(IDENTIFIER_SUFFIX) ? i.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : i.identifier,
+        since: new Date(Date.parse(i.expiresAt) - 7 * DAY_MS).toISOString(),
+      }));
+    },
+
+    /** Drops the invites whose 7 days ran out, with an audit line each, and refreshes their rooms. */
+    sweepInvites(): void {
+      for (const e of d.store.expireApplied(d.now(), "invite")) { d.audit("room.invite_expired", `invite of ${e.identifier} dropped: no pairing within 7 days`); d.roomChanged?.(e.roomId); }
     },
 
     /** A pairing with `name` became active: the applications waiting for it go out. */

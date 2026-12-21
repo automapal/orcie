@@ -65,6 +65,15 @@ export interface MirrorInfo {
   readonly hostActivity?: readonly RoomAgentActivity[];
 }
 
+/** An invite of ours to an Orcie we are not paired with yet: waiting for the pairing, then it goes out (host owner's view only). */
+export interface InvitePendingView {
+  /** `<name>.user.orcie.automapal.com`. */
+  readonly identifier: string;
+  readonly name: string;
+  /** ISO time the invite was made. It is dropped 7 days later, or when the name no longer belongs to that Orcie. */
+  readonly since: string;
+}
+
 /** On the host owner's view of a room it has shared. Members and viewers never get it (they see remote agents only as message senders). */
 export interface SharedWithView {
   readonly peerId: string;
