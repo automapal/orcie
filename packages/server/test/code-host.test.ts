@@ -109,7 +109,7 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
     return t.toolResults as Array<{ name: string; ok: boolean; out: string }>;
   }
   const gitCredential = async (s: S, a: { id: string; dmId: string }, host = "github.com") => (await run(s, a, [{ name: "git_credential", args: { host } }]))[0]!;
-  const hire = async (s: S, name: string, extra: Record<string, unknown> = {}) => { const r = await call(s, "POST", "/api/agents", { name, providerId: "fake", ...extra }); expect(r.status).toBe(201); return j(r); };
+  const hire = async (s: S, name: string, extra: Record<string, unknown> = {}) => { const r = await call(s, "POST", "/api/agents", { name, providerId: "fake", ...extra }); expect(r.status).toBe(201); const a = await j(r); await call(s, "PUT", `/api/agents/${a.id}/sudo`, { on: false }); return a; }; // D152: sudo is on by default; these tests start from off and turn it on where they mean it
   const createToken = async (s: S, body: Record<string, unknown> = {}) => call(s, "POST", "/api/vault", { kind: "code_host", service: "gh-read", host: "github.com", secret: TOKEN, ...body });
 
   it("the owner adds a code-host token: host required, no sign-in site, account defaults, access label; it never lists as a login", async () => {
@@ -185,13 +185,13 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
     expect(JSON.stringify(rows)).not.toContain(TOKEN);
   });
 
-  it("owner #59: an agent with sudo can be granted a code-host token and gets it at use, audited (sudo); its passwords stay refused", async () => {
+  it("owner #59: an agent with sudo can be granted a code-host token and gets it at use, audited (sudo); its passwords too (D152)", async () => {
     const s = await ownerSession(srv.url, dir, true);
     const e = await j(await createToken(s));
     const dev = await hire(s, "dev-root"), old = await hire(s, "dev-old");
     expect((await call(s, "PUT", `/api/vault/${e.id}/grants`, { agentIds: [old.id] })).status).toBe(200);
     expect((await call(s, "PUT", `/api/agents/${dev.id}/sudo`, { on: true })).status).toBe(200);
-    // A new code-host grant to an agent with sudo goes through (a login grant is still refused grant_sudo: d71-sudo.test.ts).
+    // A new code-host grant to an agent with sudo goes through.
     expect((await call(s, "PUT", `/api/vault/${e.id}/grants`, { agentIds: [old.id, dev.id] })).status).toBe(200);
     expect(await gitCredential(s, dev)).toMatchObject({ ok: true });
     // Turning sudo on for an agent holding only a code-host grant needs no confirm: nothing stops working.
@@ -218,9 +218,7 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
     expect((await call(s, "PUT", `/api/vault/${fine.id}/grants`, { agentIds: [] })).status).toBe(200);
     expect((await call(s, "PUT", `/api/vault/${classic.id}/grants`, { agentIds: [held.id] })).status).toBe(200);
     expect(await gitCredential(s, held)).toMatchObject({ ok: true });
-    const warn = await call(s, "PUT", `/api/agents/${held.id}/sudo`, { on: true });
-    expect([warn.status, (await j(warn)).grants]).toEqual([409, ["gh-classic"]]);
-    expect((await call(s, "PUT", `/api/agents/${held.id}/sudo`, { on: true, confirm: true })).status).toBe(200);
+    expect((await call(s, "PUT", `/api/agents/${held.id}/sudo`, { on: true })).status).toBe(200); // D152: no 409 any more; the grant is refused at use
     expect(await gitCredential(s, held)).toEqual({ name: "git_credential", ok: false, out: "no credential" });
     expect((await call(s, "PUT", `/api/vault/${classic.id}/grants`, { agentIds: [], grantPrefixes: ["dev-"] })).status).toBe(200);
     expect(await gitCredential(s, dev)).toMatchObject({ ok: false });

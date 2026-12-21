@@ -147,9 +147,9 @@ export interface AgentView {
    */
   readonly browser: boolean;
   /**
-   * D71: passwordless sudo inside its own container (the owner's switch in Settings → Agents; off for a new agent). With it on
+   * D71: passwordless sudo inside its own container (on by default for a container agent, D152; the owner's switch in Settings → Agents turns it off). With it on
    * the container gets CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID and KILL, no no-new-privileges and a writable root; never
-   * NET_ADMIN, NET_RAW, --privileged or the Docker socket. An agent with sudo gets no vault entries (`vault_sudo`).
+   * NET_ADMIN, NET_RAW, --privileged or the Docker socket.  An agent with sudo keeps its vault entries (D152); vault.get/vault.fill are audited "(sudo)".
    */
   readonly sudo?: boolean;
   /**
@@ -408,13 +408,7 @@ export const HIRE_PLAN_SIZES = ["small", "standard", "large"] as const;
  */
 export interface HirePlanView { readonly conversationId: string; readonly agentId: string; readonly plan: HirePlan; readonly at: string; readonly tainted: boolean }
 
-/** D71: PUT /api/agents/:id/sudo, owner only, CSRF. Closed body. */
+/** D71/D152: PUT /api/agents/:id/sudo, owner only, CSRF. Closed body. Never conflicts with vault grants (no 409). */
 export interface SetAgentSudoBody {
   readonly on: boolean;
-  /**
-   * Turning sudo on for an agent that holds vault grants is refused with 409 `sudo_has_grants` and the services whose grants
-   * would stop working (`grants`), until the owner sends it again with `confirm: true`.
-   */
-  readonly confirm?: boolean;
 }
-export interface SudoHasGrants { readonly error: string; readonly code: "sudo_has_grants"; readonly grants: readonly string[] }

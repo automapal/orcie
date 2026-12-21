@@ -1509,7 +1509,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const vaultProviderOk = (agentId: string, tool = "vault_get") => { const p = store.agent(agentId)?.providerId; return vaultToolOkOutsideRelaxed(p, tool) || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER); };
   const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: opts.vaultFill ?? VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
     serverDecides: vaultProviderOk,
-    sudo: (agentId) => store.agent(agentId)?.sudo === true,
+    sudo: (agentId) => store.agent(agentId)?.sudo === true, tampered: (agentId) => opts.containers?.tampered?.(agentId) === true,
     onGet: async (ctx, held) => {
       if (ctx.relaxed === true) return; // D102: no post-get lockdown (no egress hold, no browser hold) in relaxed mode
       if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held);
@@ -4730,27 +4730,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           return send(res, 200, limitsView(a));
         }
-        // D71: the owner's sudo switch. Turning it on for an agent holding vault grants is refused with the list of grants that
-        // would stop working, until sent again with confirm. Either way the container is recreated with or without sudo.
+        // D71/D152: the owner's sudo switch. It no longer conflicts with the vault; the container is recreated with or without sudo.
         case "PUT /api/agents/:id/sudo": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
           const b = body.value as Record<string, unknown> | null;
-          if (!b || typeof b !== "object" || Array.isArray(b) || typeof b["on"] !== "boolean" || Object.keys(b).some((k) => k !== "on" && k !== "confirm") || (b["confirm"] !== undefined && typeof b["confirm"] !== "boolean")) {
-            return send(res, 400, { error: "send {on: true|false} (and confirm: true to go ahead despite grants)", code: "bad_body" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || typeof b["on"] !== "boolean" || Object.keys(b).some((k) => k !== "on")) {
+            return send(res, 400, { error: "send {on: true|false}", code: "bad_body" });
           }
           const a = store.agent(id ?? "");
           if (!a) return notFound(res);
           if (!hasContainer(a)) return send(res, 409, NO_CONTAINER(a));
           const on = b["on"] === true;
-          if (on && !a.sudo && b["confirm"] !== true) {
-            // Its passwords stop working (grantedTo lists logins only). Code-host tokens keep working with sudo (owner, #59), except
-            // one not limited to chosen repositories, granted by id or prefix (D73, token_scope); an unreadable one counts as such.
-            const unscoped = (e: { id: string; host?: string }) => { try { return !codeHostSudoScopeOk(e.host ?? "", vault!.secretFor(e.id)); } catch { return true; } };
-            const grants = [...(vault?.grantedTo(a.id).map((e) => e.service) ?? []),
-              ...(vault?.list().filter((e) => e.kind === "code_host" && codeHostGrant(e, a) !== undefined && unscoped(e)).map((e) => e.service) ?? [])];
-            if (grants.length > 0) return send(res, 409, { error: `With sudo, ${a.name} can no longer use its passwords. These grants will stop working: ${grants.join(", ")}.`, code: "sudo_has_grants", grants });
-          }
           if (on !== a.sudo) {
             const updated = store.setSudo(a.id, on);
             if (!updated) return notFound(res);
@@ -5739,12 +5730,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 if (ids.some((a) => !active.has(a))) return bad();
                 // An external agent runs off this machine, outside every egress rule (D37): it never gets a vault entry.
                 if (ids.some((a) => active.get(a)!.providerId === EXTERNAL_PROVIDER)) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
-                // D71: an agent with sudo could read a password out of any process in its container. A grant it already has may stay
-                // (it stops working: vault_get is refused); a new one is refused. Code-host tokens are the exception (owner, #59): an
-                // agent with sudo gets them, as legacy Orcie agents do, so a code-host grant to it goes through.
-                const had = new Set(v.get(vid)?.grantedTo ?? []);
-                const sudoNew = v.get(vid)?.kind === "code_host" ? [] : ids.filter((a) => active.get(a)!.sudo && !had.has(a));
-                if (sudoNew.length > 0) return send(res, 400, { error: `Not available to agents with sudo: ${sudoNew.map((a) => active.get(a)!.name).join(", ")} can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.`, code: "grant_sudo" });
+                const had = new Set(v.get(vid)?.grantedTo ?? []); // D152: sudo no longer blocks a grant (was grant_sudo)
                 // D66: a code-host token never goes to the HR agent or an agent outside an agent container (checked again at every use).
                 if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && !codeHost.eligible(active.get(a)!).ok)) return send(res, 400, { error: "bad_request", code: "grant_not_eligible" });
                 // D73: a new code-host grant to an agent with sudo needs a token limited to chosen repositories (github_pat_); checked

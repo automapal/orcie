@@ -18,7 +18,7 @@ export type CodeHostRefusal = "hr" | "not_container";
  * Whether this agent may ever be given a code-host credential; the reason when not. Sudo is not a refusal (owner, request #59):
  * an agent with sudo gets both, as legacy Orcie agents do. The owner accepted that root in the container can read the token
  * from the helper, so the Passwords page asks for a token limited to the repositories wanted, and each use is audited "(sudo)".
- * Passwords (vault_get) stay refused to an agent with sudo (vault_sudo, D71). D73: an agent with sudo gets only a GitHub
+ * Passwords (vault_get) are also available to an agent with sudo (D152, audited "(sudo)"). D73: an agent with sudo gets only a GitHub
  * fine-grained token (github_pat_); a classic or OAuth token, or any other host's, is refused `token_scope` at every use.
  */
 export function codeHostEligibility(agent: AgentRow, o: { containerProviders: ReadonlySet<string> }): { ok: true } | { ok: false; reason: CodeHostRefusal } {

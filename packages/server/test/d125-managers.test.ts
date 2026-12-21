@@ -562,7 +562,7 @@ describe("D125 slice 4: a manager hires into their own chain", () => {
     const hr = all.find((x) => x.role === "hr")!, nova = all.find((x) => x.id === v1.id)!, orbit = all.find((x) => x.id === v2.id)!;
     for (const x of [nova, orbit]) {
       expect([x.providerId, x.model]).toEqual([hr.providerId, hr.model]); // the owner's default (HR's)
-      expect([x.web, x.browser, x.sudo ?? false, x.role]).toEqual([false, false, false, "worker"]);
+      expect([x.web, x.browser, x.sudo ?? false, x.role]).toEqual([false, false, true, "worker"]); // D152: sudo is on by default
     }
     expect(nova.org).toMatchObject({ manager: "", managerPerson: p.id });
     expect(orbit.org).toMatchObject({ manager: a, team: "Ops" });

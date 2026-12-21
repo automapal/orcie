@@ -70,7 +70,7 @@ describe("D67 rule 3: a fill holds the browser and its proxy to the entry's host
     expect(t.log.indexOf("proxy login.example")).toBeLessThan(t.log.indexOf("bridge hold login.example")); // D69: the proxy first
     // Lifted at the turn's end, the same way a get's hold is: the proxy, then the bridge.
     expect(t.log.slice(fillAt + 1)).toEqual(expect.arrayContaining(["proxy -", "bridge unhold"]));
-    expect(await b.audit()).toEqual([expect.stringMatching(/ svc-login https:\/\/login\.example filled$/)]);
+    expect(await b.audit()).toEqual([expect.stringMatching(/ svc-login https:\/\/login\.example filled( \(sudo\))?$/)]);
   });
   it("while held, a browser step to another host is refused in the same turn; the model's own tools aren't", async () => {
     const b = await boot();
@@ -83,7 +83,7 @@ describe("D67 rule 3: a fill holds the browser and its proxy to the entry's host
     expect(t.results[0]!.slice(0, 2)).toEqual(["vault_fill", false]);
     expect(String(t.results[0]![2])).toMatch(/hold_failed/);
     expect(t.log.some((l) => l.startsWith("fill "))).toBe(false);
-    expect(await b.audit()).toEqual([expect.stringMatching(/ hold_failed$/)]);
+    expect(await b.audit()).toEqual([expect.stringMatching(/ hold_failed( \(sudo\))?$/)]);
   });
   it("no running sidecar to hold: refused hold_failed, nothing sent", async () => {
     const b = await boot({ startSidecar: false });

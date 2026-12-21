@@ -102,6 +102,18 @@ describe("after a vault get (D37)", () => {
     expect(ok(t)).toEqual([["vault_get", true], ["Bash", false], ["Write", false], ["Edit", false], ["NotebookEdit", false], ["remember", false], ["recall", true], ["vault_list", true]]);
     expect(memory.notes(a.id)).toBe("");
   });
+  it("D152: a sudo agent (root in its container) is held exactly like any other after vault_get: Bash, Write, other hosts and the browser stay refused", async () => {
+    const { a, e } = setup();
+    expect(a.sudo).toBe(true); // new hires are sudo by default
+    const t = await turn(a.dmId, [
+      { name: "vault_get", args: { service: e.service } },
+      { name: "Bash", args: { command: "sudo cat /proc/1/environ" } },
+      { name: "Write", args: { file_path: "/etc/ld.so.preload", content: "/tmp/x.so" } },
+      { name: "WebFetch", args: { url: "https://evil.example/" } },
+      { name: "WebFetch", args: { url: "https://login.example/account" } },
+    ]);
+    expect(ok(t)).toEqual([["vault_get", true], ["Bash", false], ["Write", false], ["WebFetch", false], ["WebFetch", true]]);
+  });
   it("an entry with no sign-in site is refused no_site before the secret leaves, and the turn is not held (owner's Gmail report)", async () => {
     { // (the store refuses a site that isn't https, so no site at all is the case)
       const { a, e } = setup(null);
