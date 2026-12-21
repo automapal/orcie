@@ -17,36 +17,19 @@ const ok = async () => "done";
 
 describe("tool gate (D32)", () => {
   it("has the decided defaults", () => {
-    expect(TOOL_LIMITS).toEqual({ perTurn: 30, inFlight: 4, rememberPerTurn: 10, perAgentPerMinute: 60, timeoutMs: 10_000, maxArgBytes: 65536 });
+    expect(TOOL_LIMITS).toEqual({ timeoutMs: 10_000, maxArgBytes: 65536 });
   });
-  it("allows 30 calls per turn and refuses the 31st with an audited error", async () => {
-    const t = createToolGate({ clock, audit, limits: { perAgentPerMinute: 1000 } }).begin(ctx); const call = t.wrap(ok);
-    for (let i = 0; i < 30; i++) await call("recall", { query: "x" });
-    await expect(call("recall", { query: "x" })).rejects.toThrow("tool call limit for this turn reached");
-    expect(audit.recent(1)[0]).toMatchObject({ kind: "tool.refused", agentId: "ada", conversationId: "dm-ada", detail: "recall: tool call limit for this turn reached" });
-  });
-  it("allows 10 remember calls per turn", async () => {
-    const call = createToolGate({ clock, audit }).begin(ctx).wrap(ok);
-    for (let i = 0; i < 10; i++) await call("remember", { text: "x" });
-    await expect(call("remember", { text: "x" })).rejects.toThrow("remember limit");
-    await expect(call("recall", { query: "x" })).resolves.toBe("done"); // other tools still work
-  });
-  it("allows 4 calls in flight and frees a slot when one finishes", async () => {
-    const gates: Array<() => void> = [];
-    const slow = () => new Promise<string>((r) => gates.push(() => r("late")));
-    const call = createToolGate({ clock, audit }).begin(ctx).wrap(slow);
-    const running = [1, 2, 3, 4].map(() => call("recall", { query: "x" }));
-    await expect(call("recall", { query: "x" })).rejects.toThrow("too many tool calls at once");
-    gates.shift()!(); await running[0];
-    const fifth = call("recall", { query: "x" }); gates.forEach((g) => g()); await fifth; await Promise.all(running);
-  });
-  it("allows 60 calls a minute per agent across turns, and the window moves", async () => {
+  it("owner #479: no count limit blocks an agent: many calls per turn and per minute, remember included, and many at once", async () => {
     const gate = createToolGate({ clock, audit });
-    for (let t = 0; t < 3; t++) { const call = gate.begin(ctx).wrap(ok); for (let i = 0; i < 20; i++) await call("recall", { query: "x" }); }
-    await expect(gate.begin(ctx).wrap(ok)("recall", { query: "x" })).rejects.toThrow("too many tool calls this minute");
-    await expect(gate.begin({ agentId: "bo", conversationId: "dm-bo", tainted: false }).wrap(ok)("recall", { query: "x" })).resolves.toBe("done"); // per agent
-    now += 61_000;
-    await expect(gate.begin(ctx).wrap(ok)("recall", { query: "x" })).resolves.toBe("done");
+    const call = gate.begin(ctx).wrap(ok);
+    for (let i = 0; i < 200; i++) await call(i % 2 ? "remember" : "recall", { query: "x" });
+    for (let t = 0; t < 5; t++) { const c = gate.begin(ctx).wrap(ok); for (let i = 0; i < 50; i++) await c("recall", { query: "x" }); }
+    const gates: Array<() => void> = [];
+    const slow = gate.begin(ctx).wrap(() => new Promise<string>((r) => gates.push(() => r("late"))));
+    const running = Array.from({ length: 20 }, () => slow("recall", { query: "x" }));
+    await Promise.resolve(); gates.forEach((g) => g());
+    expect(await Promise.all(running)).toEqual(Array(20).fill("late"));
+    expect(audit.recent(5).filter((e) => e.kind === "tool.refused")).toEqual([]);
   });
   it("times a call out after 10 seconds", async () => {
     const call = createToolGate({ clock, audit, limits: { timeoutMs: 20 } }).begin(ctx).wrap(() => new Promise(() => {}));
@@ -62,7 +45,7 @@ describe("tool gate (D32)", () => {
     expect(audit.recent(5).map((e) => e.detail)).toEqual(["recall: the turn has ended", "remember: arguments are not valid data", "remember: arguments too large"]);
   });
   it("passes the inner error on and does not leak the call count across turns", async () => {
-    const gate = createToolGate({ clock, audit, limits: { perAgentPerMinute: 1000 } });
+    const gate = createToolGate({ clock, audit });
     const a = gate.begin(ctx).wrap(async () => { throw new Error("inner refused"); });
     await expect(a("recall", {})).rejects.toThrow("inner refused");
     const b = gate.begin(ctx).wrap(ok);
