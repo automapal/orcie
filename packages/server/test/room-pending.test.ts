@@ -139,6 +139,20 @@ describe("our own applications (2b)", () => {
     rp.inboundAnswer("p1", "r9", false); // record already gone: nothing was asked
     expect(log.audit.at(-1)).toContain("not_expected");
   });
+  it("the host's room.leave drops the held invite: item settled, audited, count published, accept is 404", () => {
+    const { rp, log } = make();
+    expect(rp.inboundInvite("p1", inv("rY"))).toBe("held");
+    const id = rp.list()[0]!.id;
+    expect(rp.dropInvite("p1", "other")).toBe(false);
+    expect(rp.dropInvite("p1", "rY")).toBe(true);
+    expect(rp.list()).toEqual([]);
+    expect(log.settled).toHaveLength(1);
+    expect(log.audit.at(-1)).toContain("withdrawn by the host");
+    expect(log.events.at(-1)).toBe(0);
+    expect(rp.answer(id, true)).toMatchObject({ ok: false, status: 404 });
+    expect(log.sent.some((x) => x.startsWith("adopt"))).toBe(false);
+    expect(rp.dropInvite("p1", "rY")).toBe(false);
+  });
   it("an invite for a room we did not apply to leaves no applied audit", () => {
     const { rp, log } = make();
     expect(rp.inboundInvite("p1", inv("rX"))).toBe("held");

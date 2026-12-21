@@ -140,6 +140,21 @@ export function createRoomPending(d: RoomPendingDeps) {
       return true;
     },
 
+    /** The host's `room.leave` for a room whose invite still waits (un-shared or ended): the held invite goes. True when one was dropped. */
+    dropInvite(peerId: string, roomId: string): boolean {
+      const name = d.nameOf(peerId);
+      if (!name) return false;
+      const identifier = `${name.toLowerCase()}${IDENTIFIER_SUFFIX}`;
+      const p = d.store.pendingList(d.now()).find((x) => x.kind === "invite" && x.identifier === identifier && x.roomId === roomId);
+      if (!p) return false;
+      const h = d.store.pendingHandle(p.id);
+      if (!d.store.answerPending(p.id, d.now())) return false;
+      if (h !== undefined) d.settle?.(h);
+      d.audit("room.pending_answered", `invite from ${p.identifier} withdrawn by the host (room ${roomId} left) at ${iso(d.now().getTime())}`);
+      changed();
+      return true;
+    },
+
     /** A `room.apply` frame from an active pairing. Refusals are silent: the guest gets no answer either way. */
     inboundApply(peerId: string, roomId: string): void {
       const name = d.nameOf(peerId);
