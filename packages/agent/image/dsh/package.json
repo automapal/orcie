@@ -5,5 +5,9 @@
     "@deepseek-ai/dsh": "0.3.0-rc.4",
     "@deepseek-ai/dsh-hooks-claude-code": "0.3.0-rc.4",
     "@deepseek-ai/dsh-tool-fs-search": "0.3.0-rc.4"
+  },
+  "overrides": {
+    "tar": "^8.0.2",
+    "@modelcontextprotocol/server": "^2.3.0"
   }
 }
