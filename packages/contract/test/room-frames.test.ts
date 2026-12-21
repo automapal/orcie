@@ -12,6 +12,7 @@ const good: Record<string, Record<string, unknown>> = {
   "room.post": { t: "room.post", ...base, roomId: "room_ab12", postId: "p_1", text: "from the guest owner" },
   "room.post_result": { t: "room.post_result", ...base, roomId: "room_ab12", postId: "p_1", result: "accepted" },
   "room.ack": { t: "room.ack", ...base, roomId: "room_ab12", upTo: 7 },
+  "room.slow": { t: "room.slow", ...base, roomId: "room_ab12" },
   "room.orgs": { t: "room.orgs", ...base, roomId: "room_ab12", orgs: ["Acme"] },
   "room.roster": { t: "room.roster", ...base, roomId: "room_ab12", roster: [{ org: "Acme", kind: "person", name: "Dana" }, { org: "Acme", kind: "agent", name: "Scout" }] },
   "room.leave": { t: "room.leave", ...base, roomId: "room_ab12", agentId: "agent_x" },

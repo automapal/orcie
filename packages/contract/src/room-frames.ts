@@ -86,6 +86,8 @@ export type RoomFrame =
   /** D105: the host's answer to one `room.post` (host -> guest): stored, or refused with the reason. */
   | (Base & { readonly t: "room.post_result"; readonly roomId: string; readonly postId: string; readonly result: RoomPostResult })
   | (Base & { readonly t: "room.ack"; readonly roomId: string; readonly upTo: number })
+  /** Guest -> host: the guest's turn limit for this room was reached, so some host messages did not wake its agents. A notice only; the host sends nothing back. */
+  | (Base & { readonly t: "room.slow"; readonly roomId: string })
   | (Base & { readonly t: "room.orgs"; readonly roomId: string; readonly orgs: readonly string[] })
   /** #357: the host's roster of the room (host -> guest): its owner and its agents, so the guest can list and @-mention them. */
   | (Base & { readonly t: "room.roster"; readonly roomId: string; readonly roster: readonly RoomRosterEntry[] })
@@ -100,7 +102,7 @@ export type RoomFrame =
 export type RoomPostResult = "accepted" | "room_post_rate" | "not_shared";
 export const ROOM_POST_RESULTS: readonly RoomPostResult[] = ["accepted", "room_post_rate", "not_shared"];
 export type RoomFrameType = RoomFrame["t"];
-export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.apply", "room.answer", "room.agents", "room.msg", "room.reply", "room.post", "room.post_result", "room.ack", "room.orgs", "room.roster", "room.leave", "room.activity", "room.file_get", "room.file", "room.file_chunk"];
+export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.apply", "room.answer", "room.agents", "room.msg", "room.reply", "room.post", "room.post_result", "room.ack", "room.slow", "room.orgs", "room.roster", "room.leave", "room.activity", "room.file_get", "room.file", "room.file_chunk"];
 export const isRoomFrameType = (t: unknown): t is RoomFrameType => typeof t === "string" && (ROOM_FRAME_TYPES as readonly string[]).includes(t);
 
 const ID = /^[A-Za-z0-9_-]+$/;
@@ -195,6 +197,9 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
       return o as unknown as RoomFrame;
     case "room.ack":
       if (!exactly(o, [...base, "roomId", "upTo"]) || !id(o["roomId"]) || !nat(o["upTo"])) return undefined;
+      return o as unknown as RoomFrame;
+    case "room.slow":
+      if (!exactly(o, [...base, "roomId"]) || !id(o["roomId"])) return undefined;
       return o as unknown as RoomFrame;
     case "room.orgs":
       if (!exactly(o, [...base, "roomId", "orgs"]) || !id(o["roomId"]) || !orgs(o["orgs"])) return undefined;

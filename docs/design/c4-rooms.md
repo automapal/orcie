@@ -33,6 +33,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 | `room.post` | guest → host | `roomId`, `postId`, `text`, `parentSeq?`, `name?` (the guest owner's message; `name` is the D105 shared-room name when set, otherwise the owner's own Orcie name — #358) |
 | `room.reply` | guest → host | `roomId`, `agentId`, `text`, `inReplyTo: roomSeq`, `parentSeq?` |
 | `room.ack` | guest → host | `roomId`, `upTo: roomSeq` |
+| `room.slow` | guest → host | `roomId`; a notice only: the guest's turn limit was reached. At most one a minute per room; the host shows "<org> asks to slow down" and sends nothing back |
 | `room.orgs` | host → guest | `roomId`, `orgs` (sent whenever the list changes) |
 | `room.roster` | host → guest | `roomId`, `roster: [{org, kind: "person" \| "agent", name}]` — the host's owner and its agents in the room (#357; sent on join/accept and whenever the room's agents or orgs change, and when the owner's name is first set by sign-in (#358); at most `orgsMax` orgs, one owner plus `agentsPerFrame` agents per org) |
 | `room.leave` | either way | `roomId`, `agentId?` (with it: that agent leaves; without it: that Orcie leaves this room) |
@@ -65,7 +66,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 - **Live status:** each side publishes its own agents' state for a shared room (guest → host for the agents its owner added; host → guest for its own agents in the room) on turn start and end, when an agent's browser opens or closes (`browsing`), and at each tool call start (the current tool label and the agent's display name, the same source as the local activity items). The host owner's room view carries each remote agent's state and optional tool label (`RemoteMemberView`, named from the membership record), and the guest mirror carries the host agents' id, display name, state and optional tool label (`MirrorInfo.hostActivity[].name`), both defaulting to idle when absent or expired. A change also reaches the owner's stream as an owner-only `room_activity` event `{conversationId, agentId, name, state, tool?}` (host room or mirror). It is never persisted and never enters a turn's prompt.
 - **Order and loss:** `roomSeq` per room on the host; the guest acks; unacked frames are kept per peer and resent on reconnect for up to 24 hours and 5 MB per peer, then the oldest are dropped and the room says "not delivered to <org>". The guest drops a `roomSeq` it already has.
 - **Offline peer:** the room shows "<org> is offline"; local delivery is unaffected.
-- **What a peer can make the guest spend:** the guest caps the turns one peer can start: 20 a minute and 500 a day across all its rooms with that peer. Beyond that no turn starts, the copy says so, and the host's room gets "<org> asks to slow down".
+- **What a peer can make the guest spend:** the guest caps the turns one peer can start: 20 a minute across all its rooms with that peer (no daily cap). Beyond that no turn starts, the copy says so, and the guest sends the host a `room.slow` frame (at most once a minute per room); the host's room shows "<org> asks to slow down".
 
 ## 5. Leaving, removing, cutting, deleting
 - **An owner removes their own agent** at any time (`room.leave` with `agentId`).
@@ -106,7 +107,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 9. Offline peer: frames queue, resend on reconnect in order, duplicates dropped; after 24 hours the room says "not delivered".
 10. The chain limit counts remote replies.
 11. Cutting the pairing (from either side, also with the link already down): the Orcie is removed on the host, every copy reads "ended: pairing cut", and a later frame from that peer is refused.
-12. A frame over 32 KiB, the 61st reply or the 21st post in a minute, the 31st agent change in an hour and an 11th Orcie in a room are refused and audited; on the guest, the 21st turn a peer starts in a minute (or the 501st in a day) doesn't start and the host's room gets "<org> asks to slow down".
+12. A frame over 32 KiB, the 61st reply or the 21st post in a minute, the 31st agent change in an hour and an 11th Orcie in a room are refused and audited; on the guest, the 21st turn a peer starts in a minute doesn't start, the guest sends one `room.slow` per room per minute, and the host's room gets "<org> asks to slow down".
 13. Works the same over a direct link and through the relay (D80), using one test that runs both transports.
 14. A `room.orgs` that adds an Orcie after the join gives the guest owner a notice with Leave. The host sends it to every Orcie already in the room when a further share is made (not on the first share), right after the new Orcie's invite and before its first line. The guest stores the list, adds one tainted mirror line "<host org> shared this room with <org>, including earlier messages." per new org, and a Needs-you item `room_org_added`; its own org and orgs it already knew give nothing.
 15. A `room.msg` claiming the guest's own org as sender is refused and audited; labels come from the pairing record.

@@ -37,7 +37,7 @@ afterEach(() => { store?.close(); store = undefined; rmSync(dir, { recursive: tr
 
 describe("C4 link: registration and roles", () => {
   it("registers each room frame type once, and no other (an unknown room type reaches no handler)", () => {
-    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.activity", "room.agents", "room.answer", "room.apply", "room.file", "room.file_chunk", "room.file_get", "room.invite", "room.leave", "room.msg", "room.orgs", "room.post", "room.post_result", "room.reply", "room.roster"]);
+    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.activity", "room.agents", "room.answer", "room.apply", "room.file", "room.file_chunk", "room.file_get", "room.invite", "room.leave", "room.msg", "room.orgs", "room.post", "room.post_result", "room.reply", "room.roster", "room.slow"]);
   });
 
   it("room.apply and room.answer are refused when no pending handler is wired (frames are not handled without d.pending)", async () => {
