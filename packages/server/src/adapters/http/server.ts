@@ -846,6 +846,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const roomChanged = (conversationId: string) => store.publishEvent({ type: "room_changed", conversationId });
   const roomHost = createRoomHost({
     changed: roomChanged, store: netRooms, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), activity: roomActivity,
+    shared: (cid, pid) => roomPending.closeApply(cid, pid), // an open application for this room is answered by the invite
     room: (cid) => { const c = store.conversation(cid); return c && c.kind === "room" && !mirrors.byConversation(cid) ? { name: c.title, archived: c.archived === true } : undefined; },
   });
   const lastRetry = new Map<string, number>(); // D128: when each failed post was last retried (conversation + seq), at most one Retry every few seconds
