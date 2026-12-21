@@ -7,7 +7,7 @@
 // send, Cancel, Escape and leaving; it is never put in the address, browser storage or the page's text.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyText } from "./copyText";
-import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo, type ProviderSetupStatus } from "./api";
+import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo, type ProviderSetupState, type ProviderSetupStatus } from "./api";
 import { PROVIDERS, isClaudeToken, normalizeClaudeToken } from "./contract";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
@@ -307,6 +307,10 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut }: { api: Api; onSig
 export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, claudeOpen = false, onClaudeOpened }: { api: Api; onSignedOut: () => void; onChanged?: (() => void) | undefined; providerSetup?: Readonly<Record<string, ProviderSetupStatus>> | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined }) {
   const tr = useT();
   const [providers, setProviders] = useState<readonly ProviderInfo[] | undefined>(undefined);
+  const [setupStates, setSetupStates] = useState<Readonly<Record<string, ProviderSetupState>>>({});
+  const reportSetup = useCallback((id: string, state: ProviderSetupState) => {
+    setSetupStates((prev) => prev[id] === state ? prev : { ...prev, [id]: state });
+  }, []);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: t("settings.providers.readFailed") }); }, [onSignedOut]);
@@ -337,12 +341,15 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="providers-note">{note.text}</p> : null}
       {providers === undefined ? <p>{tr("settings.providers.loading")}</p> : (
         <ul className="provider-list">
-          {providers.map((p) => (
+          {providers.map((p) => {
+            const active = setupStates[p.id];
+            const setup = active === "building" || active === "failed" ? active : p.setup;
+            return (
             <li key={p.id} className="provider-row" data-testid={`provider-${p.id}`}>
               <p className="provider-head">
                 <strong>{nameOf(p)}</strong>{" "}
-                <span className={p.signedIn ? "provider-state on" : p.setup === "failed" ? "provider-state warn" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
-                  {p.setup === "building" ? tr("settings.providers.state.settingUp") : p.setup === "failed" ? tr("settings.providers.state.setupFailed") : p.notSetUp ? tr("settings.providers.state.notSetUp") : p.signedIn ? (p.kind === "chatgpt" ? tr("settings.providers.state.chatgpt") : p.kind === "google" ? tr("settings.providers.state.google") : tr("settings.providers.state.signedIn")) : tr("settings.providers.state.notSignedIn")}
+                <span className={p.signedIn ? "provider-state on" : setup === "failed" ? "provider-state warn" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
+                  {setup === "building" ? tr("settings.providers.state.settingUp") : setup === "failed" ? tr("settings.providers.state.setupFailed") : p.notSetUp ? tr("settings.providers.state.notSetUp") : p.signedIn ? (p.kind === "chatgpt" ? tr("settings.providers.state.chatgpt") : p.kind === "google" ? tr("settings.providers.state.google") : tr("settings.providers.state.signedIn")) : tr("settings.providers.state.notSignedIn")}
                 </span>
                 {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini" || p.id === "deepseek") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>{tr("settings.providers.signOut")}</button></> : null}
               </p>
@@ -355,13 +362,14 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
                   </div>
                 </div>
               ) : null}
-              {p.notSetUp || p.setup !== undefined ? <ProviderSetup api={api} provider={p} name={nameOf(p)} live={providerSetup?.[p.id]} onDone={() => setupDone(p)} onSignedOut={onSignedOut} /> : null}
+              {p.notSetUp || p.setup !== undefined ? <ProviderSetup api={api} provider={p} name={nameOf(p)} live={providerSetup?.[p.id]} onDone={() => setupDone(p)} onSignedOut={onSignedOut} onState={reportSetup} /> : null}
               {p.id === "claude" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
               {p.id === "gemini" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <GeminiSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
               {p.id === "deepseek" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <DeepSeekKey api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
               {CHATGPT_PROVIDERS.has(p.id) && !p.signedIn && !p.notSetUp && p.setup === undefined ? <ChatGPTSignIn api={api} provider={p} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </div>

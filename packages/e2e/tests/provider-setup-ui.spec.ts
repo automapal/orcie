@@ -100,14 +100,14 @@ async function expectStepStates(page: Page, states: readonly string[], currentIn
 
 for (const [lang, words] of [
   ["en", {
-    notSetUp: "Not set up", add: "Add OpenAI", hint: "Add OpenAI to build its agent image on this Orcie. This can take a few minutes.",
+    notSetUp: "Not set up", settingUp: "Setting up…", setupFailed: "Setup failed", add: "Add OpenAI", hint: "Add OpenAI to build its agent image on this Orcie. This can take a few minutes.",
     step0: "Step 1 of 4: Pulling the base image · 5% done", long: "Pulling and building the image can take a few minutes.",
     step1: "Step 2 of 4: Building the OpenAI image · 45% done",
     step2: "Step 3 of 4: Preparing OpenAI · 70% done", step3: "Step 4 of 4: Checking OpenAI · 90% done",
     readyNote: "OpenAI is ready. Sign in to use it.", signIn: "Sign in with ChatGPT",
   }],
   ["zh-CN", {
-    notSetUp: "尚未设置", add: "添加 OpenAI", hint: "添加 OpenAI 后，Orcie 会在这台电脑上构建它的智能体镜像。这可能需要几分钟。",
+    notSetUp: "尚未设置", settingUp: "正在设置…", setupFailed: "设置失败", add: "添加 OpenAI", hint: "添加 OpenAI 后，Orcie 会在这台电脑上构建它的智能体镜像。这可能需要几分钟。",
     step0: "第 1/4 步：拉取基础镜像 · 已完成 5%", long: "拉取并构建镜像可能需要几分钟。",
     step1: "第 2/4 步：构建 OpenAI 镜像 · 已完成 45%",
     step2: "第 3/4 步：准备 OpenAI · 已完成 70%", step3: "第 4/4 步：检查 OpenAI · 已完成 90%",
@@ -135,6 +135,7 @@ for (const [lang, words] of [
         // Add: POST 202 building at pull (step 1/4, 5%) with the long-step hint.
         await page.getByTestId("provider-add-openai").click();
         await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+        await expect(page.getByTestId("provider-state-openai")).toHaveText(words.settingUp);
         await expect(page.getByTestId("provider-setup-current-openai")).toHaveText(words.step0);
         await expect(page.getByTestId("provider-setup-step-openai")).toHaveCount(4);
         await expectStepStates(page, ["active", "pending", "pending", "pending"], 0);
@@ -194,6 +195,7 @@ for (const { error, step, percent } of ERRORS) {
 
       mock.push(progress({ state: "failed", step, percent, error }));
       const failure = page.getByTestId("provider-setup-error-openai");
+      await expect(page.getByTestId("provider-state-openai")).toHaveText("Setup failed");
       await expect(failure).toHaveAttribute("role", "alert");
       await expect(failure).toContainText(error);
       await expect(page.getByTestId("provider-setup-retry-openai")).toHaveText("Retry");
@@ -221,6 +223,7 @@ test("provider setup failure in Chinese at 390 with Retry, then ready", async ({
 
     // A failure without a server reason falls back to the translated line.
     mock.push(progress({ state: "failed", step: 2, percent: 70 }));
+    await expect(page.getByTestId("provider-state-openai")).toHaveText("设置失败");
     await expect(page.getByTestId("provider-setup-error-openai")).toContainText("设置 OpenAI 失败，请重试。");
     await expect(page.getByTestId("provider-setup-retry-openai")).toHaveText("重试");
     expect(await noSideways()).toBe(true);
@@ -230,6 +233,7 @@ test("provider setup failure in Chinese at 390 with Retry, then ready", async ({
     await page.getByTestId("provider-setup-retry-openai").click();
     await expect(page.getByTestId("provider-setup-error-openai")).toHaveCount(0);
     await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+    await expect(page.getByTestId("provider-state-openai")).toHaveText("正在设置…");
     expect(mock.seen.starts).toBe(2);
     mock.push(READY);
     await expect(page.getByTestId("provider-signin-openai")).toHaveText("用 ChatGPT 登录");
