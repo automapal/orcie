@@ -208,6 +208,23 @@ describe("#195 the real wiring passes the attention calls through (commander's w
   });
 });
 
+describe("#195 the real wiring refuses a turn when two Claude sessions share the folder", () => {
+  it("createHostWiring: nothing is typed, the agent is flagged folder_shared and audited", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-wiring-"));
+    try {
+      const f = fakeTmux(["work", "other"]); f.cmd.folders = { work: "/Users/o/site", other: "/Users/o/site" };
+      const audits: string[] = [];
+      const w = createHostWiring({ dataDir: dir, cfg: { claude: "/c", node: "/n", runner: f.runner }, enabled: () => true,
+        agent: () => ({ folder: "/Users/o/site", model: "m", webAllowed: false }), credential: () => undefined, baseUrl: () => "", hookUrl: () => "",
+        linked: (id) => (id === "ag" ? "work" : undefined), audit: (kind) => { audits.push(kind); } });
+      const run = async () => { for await (const _ of w.provider.runTurn({ agentId: "ag", prompt: "hi" } as never)) void _; };
+      await expect(run()).rejects.toThrow(/tmux session runs Claude Code in the same folder/);
+      expect(f.calls.flat().some((x) => x === "load-buffer" || x === "paste-buffer" || x === "send-keys")).toBe(false);
+      expect([w.sessions.attention!("ag"), audits.includes("host.folder_shared")]).toEqual(["folder_shared", true]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
 describe("#195 through the real server: a refused turn shows on the agent and in the audit log", () => {
   it("a linked session that stops running Claude flags not_claude on the agent view and audits it", async () => {
     dir = mkdtempSync(join(tmpdir(), "d195s-")); home = mkdtempSync(join(tmpdir(), "d195sh-"));
