@@ -88,7 +88,7 @@ export function UsageSection({ api, onSignedOut }: { api: Api; onSignedOut: () =
   const accountLabel = (r: UsageLine): string | undefined => {
     if (!r.providerAccountId) return undefined;
     const label = r.ranProviderId ? accountLabels[`${r.ranProviderId}\u0000${r.providerAccountId}`] : undefined;
-    return label ?? (r.providerAccountId === "default" ? "Default" : r.providerAccountId);
+    return label ?? (r.providerAccountId === "default" ? tr("settings.usage.defaultAccount") : r.providerAccountId);
   };
   const names = (rows: readonly UsageLine[]) => new Map(rows.map((r) => [r.key, r.name]));
   return (

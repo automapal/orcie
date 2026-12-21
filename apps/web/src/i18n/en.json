@@ -852,6 +852,7 @@
  "settings.usage.cost": "Cost",
  "settings.usage.account": "Account: {account}",
  "settings.usage.byPerson": "By person",
+ "settings.usage.defaultAccount": "Default",
  "settings.usage.byAgent": "By agent",
  "settings.usage.loading": "Loading…",
  "settings.usage.est": " (est.)",
