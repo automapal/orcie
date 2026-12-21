@@ -400,6 +400,8 @@ describe("Passwords: code-host tokens (D66)", () => {
     await waitFor(() => expect(setGrants).toHaveBeenCalledWith(e.id, ["a_root"], { grantPrefixes: [], excludePrefixes: [] }));
     fireEvent.click(await screen.findByTestId("vault-open-mail"));
     expect(screen.getByTestId("vault-grant-mail-Root")).not.toBeDisabled();
+    expect(screen.getByTestId("vault-sudo-mail-Root")).toHaveTextContent("admin (sudo)");
+    expect(screen.queryByTestId("vault-sudo-mail-Ada")).toBeNull();
   });
   it("tells the owner the HR agent and outside agents can't have one, and that GitHub needs a token", () => {
     expect(vaultErrorText(new ApiError(400, "grant_not_eligible"))).toContain("HR agent");

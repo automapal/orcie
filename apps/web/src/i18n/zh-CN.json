@@ -1058,6 +1058,7 @@
  "passwords.grants.none": "现在没有智能体可以使用 {service}。",
  "passwords.grants.saved": "已保存 {service} 的使用者。",
  "passwords.agents": "智能体",
+ "passwords.sudoTag": "管理员（sudo）",
  "passwords.edit": "编辑",
  "passwords.nothing": "没有需要更改的内容。",
  "passwords.savedChanges": "已保存对 {service} 的更改。",

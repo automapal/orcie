@@ -432,7 +432,7 @@ function GrantToggles({ entry, agents, busy, onSet }: {
             const on = current.includes(a.id);
             return (
               <label className="vault-agent">
-                <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} onChange={() => flip(a.id)} /> <FitName name={a.name} />
+                <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} onChange={() => flip(a.id)} /> <FitName name={a.name} />{a.sudo ? <span className="admin-sub" data-testid={`vault-sudo-${entry.service}-${a.name}`}> {tr("passwords.sudoTag")}</span> : null}
               </label>
             );
           }} />

@@ -1075,6 +1075,7 @@
  "passwords.grants.none": "No agent can use {service} now.",
  "passwords.grants.saved": "Saved who can use {service}.",
  "passwords.agents": "Agents",
+ "passwords.sudoTag": "admin (sudo)",
  "passwords.edit": "Edit",
  "passwords.nothing": "Nothing to change.",
  "passwords.savedChanges": "Saved the changes to {service}.",
