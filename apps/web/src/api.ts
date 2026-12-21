@@ -2096,7 +2096,7 @@ export class Api {
     if (!i) throw new Error("bad response");
     return i;
   }
-  /** C4 r2: ask another Orcie (by its identifier) to join one of its rooms. 202 `{ok:true}`; refusals carry a `code`. */
+  /** C4 r2: ask another Orcie (by its identifier) to join one of its rooms. 200 `{ok:true}`; refusals carry a `code`. */
   async applyToRoom(identifier: string, roomId: string): Promise<void> { await this.call("POST", "/api/peers/rooms/apply", { identifier, roomId }); }
   /** C4 r2: invites and applications waiting for this owner's answer, oldest first. `undefined` = no such route on this server. */
   async pendingRoomRequests(): Promise<readonly PendingRoomRequest[] | undefined> {

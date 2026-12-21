@@ -1593,6 +1593,8 @@ select:disabled { opacity: .55; cursor: default; }
 .invite-section { display: grid; gap: 10px; margin: 8px 0 16px; }
 .invite-form { display: grid; gap: 4px; max-width: 420px; }
 .invite-form label { font-weight: 600; }
+.invite-form[data-testid="room-apply-form"] { margin-top: 16px; }
+.room-apply-heading { font-size: 1em; margin: 0 0 4px; }
 .invite-form .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .invite-form input { flex: 1 1 160px; min-width: 0; }
 .invite-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }

@@ -33,7 +33,7 @@ export function RoomApplyForm({ api, onSignedOut }: { api: Api; onSignedOut: () 
   }
   return (
     <form className="invite-form" data-testid="room-apply-form" onSubmit={(e) => void submit(e)}>
-      <h3>{tr("roomApply.heading")}</h3>
+      <h3 className="room-apply-heading">{tr("roomApply.heading")}</h3>
       <label htmlFor="room-apply-identifier">{tr("roomApply.identifier")}</label>
       <input id="room-apply-identifier" data-testid="room-apply-identifier" value={identifier} autoComplete="off" autoCapitalize="none" spellCheck={false}
         onChange={(e) => { setIdentifier(e.target.value); setError(undefined); setSent(false); }} />

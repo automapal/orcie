@@ -339,7 +339,6 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
       {/* D98/D101: invite by cloud name first; the code and fingerprint pairing below stays as the option without the cloud. */}
       {panel.kind === "none" && invites ? <InviteSection api={api} publicAddress={api.publicAddress} changes={invitesChanges} onPaired={reload}
         liveRelayNames={peers.map((p) => parseRelayAddress(p.address)).filter((n): n is string => n !== undefined)} onSignedOut={onSignedOut} pollMs={pollMs > 0 ? Math.max(pollMs, 5000) : 0} /> : null}
-      {panel.kind === "none" && invites ? <RoomApplyForm api={api} onSignedOut={onSignedOut} /> : null}
       {panel.kind === "none" ? (
         <div className="pair-start">
           <label className="pair-label">{tr("settings.pairing.label")}
@@ -376,6 +375,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
             })}
           </ul>
         )}
+      {panel.kind === "none" && invites ? <RoomApplyForm api={api} onSignedOut={onSignedOut} /> : null}
     </section>
   );
 }
