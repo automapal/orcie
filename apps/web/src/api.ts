@@ -267,7 +267,12 @@ export function agentActivityOf(v: unknown): AgentActivityRow[] {
 }
 /** #393: one UTC day of an agent's usage (pricedTokens), oldest first; absent from an older server. */
 export interface UsageDay { readonly day: string; readonly pricedTokens: number }
-export interface UsageLine extends UsageTokens { readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean; readonly daily?: readonly UsageDay[] }
+export interface UsageLine extends UsageTokens {
+  readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number;
+  /** #474 slice 2: on an agent row, the provider and account the usage ran on. */
+  readonly ranProviderId?: string; readonly providerAccountId?: string;
+  readonly costUsd?: number | null; readonly included?: boolean; readonly daily?: readonly UsageDay[];
+}
 export interface UsagePair extends UsageTokens { readonly person: string; readonly agent: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
 export interface UsageReport { readonly range: UsageRange; readonly since?: string; readonly people: readonly UsageLine[]; readonly agents: readonly UsageLine[]; readonly pairs: readonly UsagePair[]; readonly pricesDate: string }
 const KEY = /^[^\u0000-\u001f<>]{1,120}$/; // person ids, `system`, `guest:<org>` (an org's name may be any text), agent ids
@@ -292,11 +297,18 @@ export function usageReportOf(v: unknown, range: UsageRange): UsageReport {
   const daily = (x: unknown): UsageDay[] | undefined => Array.isArray(x)
     ? x.slice(0, 31).flatMap((d): UsageDay[] => { const r = (d && typeof d === "object" ? d : {}) as Record<string, unknown>; const day = dayOf(r["day"]); return day ? [{ day, pricedTokens: count(r["pricedTokens"]) }] : []; })
     : undefined;
-  const line = (r: Record<string, unknown>): UsageLine[] => { const d = daily(r["daily"]); return typeof r["key"] === "string" && KEY.test(r["key"]) && typeof r["name"] === "string" ? [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r), ...(d ? { daily: d } : {}) }] : []; };
+  // #474 slice 2: an agent row says which provider and account it ran on; a people row never does.
+  const line = (r: Record<string, unknown>, agent: boolean): UsageLine[] => {
+    const d = daily(r["daily"]);
+    if (!(typeof r["key"] === "string" && KEY.test(r["key"]) && typeof r["name"] === "string")) return [];
+    const ranProviderId = agent && typeof r["ranProviderId"] === "string" && KEY.test(r["ranProviderId"]) ? r["ranProviderId"] : undefined;
+    const providerAccountId = agent && typeof r["providerAccountId"] === "string" && KEY.test(r["providerAccountId"]) ? r["providerAccountId"] : undefined;
+    return [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r), ...(ranProviderId ? { ranProviderId } : {}), ...(providerAccountId ? { providerAccountId } : {}), ...(d ? { daily: d } : {}) }];
+  };
   const pair = (r: Record<string, unknown>): UsagePair[] => typeof r["person"] === "string" && KEY.test(r["person"]) && typeof r["agent"] === "string" && KEY.test(r["agent"]) ? [{ person: r["person"], agent: r["agent"], ...nums(r), ...money(r) }] : [];
   const day = (x: unknown) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);
   const since = day(o["since"]);
-  return { range, ...(since ? { since } : {}), people: list(o["people"]).flatMap(line), agents: list(o["agents"]).flatMap(line), pairs: list(o["pairs"]).flatMap(pair), pricesDate: day(o["pricesDate"]) ?? "" };
+  return { range, ...(since ? { since } : {}), people: list(o["people"]).flatMap((r) => line(r, false)), agents: list(o["agents"]).flatMap((r) => line(r, true)), pairs: list(o["pairs"]).flatMap(pair), pricesDate: day(o["pricesDate"]) ?? "" };
 }
 
 /** D119: a shared room the agent is in, from 409 `agent_in_shared_rooms`. */
