@@ -1,7 +1,7 @@
 // D63: the agent's side of fetch_file and share_file. The server pushes a fetched file here and pulls a shared one from here
 // (host to container only). This side checks only paths: that a written file lands in the real files folder and that a shared
 // file is a regular file inside the agent's storage. Limits, membership, taint and secrets are the server's.
-import { closeSync, constants, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, unlinkSync, writeSync, type ReadStream } from "node:fs";
+import { closeSync, constants, statfsSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, unlinkSync, writeSync, type ReadStream } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 export const FILE_ID = /^f_[A-Za-z0-9_-]{22}$/;
@@ -58,4 +58,43 @@ export function openShared(root: string, path: string, max: number): { name: str
   if (!st.isFile()) { closeSync(fd); throw Object.assign(new Error("not a regular file"), { status: 403 }); }
   if (st.size > max) { closeSync(fd); throw Object.assign(new Error("the file is over 25 MB"), { status: 413 }); }
   return { name: basename(real), size: st.size, stream: createReadStream("", { fd, autoClose: true }) };
+}
+
+/** A download name the sidecar's list returned: plain characters, no slash, no leading dot, at most 100. */
+export const DOWNLOAD_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._ -]{0,99}$/;
+
+export class DownloadRefused extends Error {
+  constructor(readonly status: number, readonly code: "bad_name" | "too_large" | "quota" | "conflict", message: string) { super(message); }
+}
+
+/** Free bytes on the volume holding `dir` (its nearest existing parent). */
+export function freeBytes(dir: string): number {
+  let d = resolve(dir);
+  for (;;) {
+    try { const s = statfsSync(d); return Number(s.bavail) * Number(s.bsize); }
+    catch (e) { const up = dirname(d); if (up === d) throw e; d = up; }
+  }
+}
+
+/**
+ * Writes a browser download as <dir>/<name>, mode 600, never through a link and never over an existing file. The cap and the
+ * free space are checked here on every write, whatever the server checked. The bytes are never read or parsed.
+ */
+export function writeDownload(dir: string, name: string, bytes: Buffer, maxBytes: number, free: (dir: string) => number = freeBytes): string {
+  if (!DOWNLOAD_NAME.test(name)) throw new DownloadRefused(400, "bad_name", "not a name the sidecar listed");
+  if (bytes.length > maxBytes) throw new DownloadRefused(413, "too_large", `over the ${Math.floor(maxBytes / (1024 * 1024))} MB per-file cap`);
+  const folder = realFolder(dir);
+  if (bytes.length > free(folder)) throw new DownloadRefused(507, "quota", "would pass your storage quota");
+  const p = join(folder, name);
+  const fd = (() => {
+    try { return openSync(p, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST" || (e as NodeJS.ErrnoException).code === "ELOOP") throw new DownloadRefused(409, "conflict", "a file with that name is already in downloads"); throw e; }
+  })();
+  try {
+    let off = 0;
+    while (off < bytes.length) off += writeSync(fd, bytes, off, bytes.length - off);
+  } catch (e) { closeSync(fd); try { unlinkSync(p); } catch { /* gone */ } throw e; }
+  closeSync(fd);
+  if (realpathSync(dirname(p)) !== folder) { try { unlinkSync(p); } catch { /* gone */ } throw new Error("the downloads folder changed while writing"); }
+  return p;
 }

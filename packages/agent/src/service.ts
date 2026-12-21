@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
-import { FETCH_MAX_BYTES, openShared, writeFetched } from "./files.js";
+import { DownloadRefused, FETCH_MAX_BYTES, openShared, writeDownload, writeFetched } from "./files.js";
 import { validModel, validSession, validSystem, type Runner } from "./claude.js";
 import { createModelTunnel } from "./model-tunnel.js";
 import type { ProcId } from "./sweep.js";
@@ -96,7 +96,7 @@ export const STOPPED_BY_VAULT = { type: "error", code: "stopped_vault", message:
 
 export interface VaultKill { snapshot(cliPid: number): ProcId[]; kill(keep: ProcId[]): Promise<boolean> }
 
-export function createAgentService(opts: { token: string; runner: Runner; /** D150: other runtimes by their /turn `runtime` name (e.g. `dsh`); the default runner answers when none is named. */ runners?: Record<string, Runner>; filesDir?: string; storageRoot?: string; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; pingMs?: number; port?: number; sweep?: (keep: number[]) => void; vaultKill?: VaultKill }): Server {
+export function createAgentService(opts: { token: string; runner: Runner; /** D150: other runtimes by their /turn `runtime` name (e.g. `dsh`); the default runner answers when none is named. */ runners?: Record<string, Runner>; filesDir?: string; downloadsDir?: string; storageRoot?: string; toolUrl?: string; toolTimeoutMs?: number; maxTurns?: number; maxQueued?: number; pingMs?: number; port?: number; sweep?: (keep: number[]) => void; vaultKill?: VaultKill }): Server {
   if (opts.token.length < 16) throw new Error("agent token too short");
   if (typeof opts.runner.decide !== "function") throw new Error("the runner has no tool rule");
   for (const r of Object.values(opts.runners ?? {})) if (typeof r.decide !== "function") throw new Error("a runner has no tool rule");
@@ -223,6 +223,21 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       const name = new URL(req.url ?? "/", "http://x").searchParams.get("name") ?? "file";
       try { return json(200, { path: writeFetched(opts.filesDir ?? "/data/files", fin[1]!, name, Buffer.concat(parts)) }); }
       catch (e) { return json(409, { error: e instanceof Error ? e.message.slice(0, 200) : "the file could not be saved" }); }
+    }
+    // #568: a browser download the server pulled from the sidecar. The cap comes with the request; the quota is the volume's.
+    const dl = /^\/downloads\/([^/]{1,100})$/.exec(path ?? "");
+    if (dl && req.method === "PUT") {
+      const q = new URL(req.url ?? "/", "http://x").searchParams;
+      const cap = Math.min(Number(q.get("max")) || 0, 4 * 1024 * 1024 * 1024);
+      if (cap <= 0) return json(400, { error: "no cap given" });
+      const parts: Buffer[] = []; let size = 0; let over = false;
+      for await (const c of req as AsyncIterable<Buffer>) { size += c.length; if (size > cap) { over = true; break; } parts.push(c); }
+      if (over) { req.destroy(); return json(413, { code: "too_large", error: `over the ${Math.floor(cap / (1024 * 1024))} MB per-file cap` }); }
+      try { return json(200, { path: writeDownload(opts.downloadsDir ?? "/data/downloads", decodeURIComponent(dl[1]!), Buffer.concat(parts), cap) }); }
+      catch (e) {
+        if (e instanceof DownloadRefused) return json(e.status, { code: e.code, error: e.message });
+        return json(500, { error: e instanceof Error ? e.message.slice(0, 200) : "the download could not be saved" });
+      }
     }
     if (path === "/files/out" && req.method === "GET") {
       const q = new URL(req.url ?? "/", "http://x").searchParams;
