@@ -7,7 +7,7 @@ import type { StreamEvent } from "./contract";
 // the page accepts it as soon as the server sends it and the compiler still checks every other event type.
 const KNOWN_TYPES: Readonly<Record<StreamEvent["type"] | "room_activity" | "provider-setup", true>> = {
   message: true, conversation: true, agent: true, typing: true, activity: true, "session-revoked": true, resync: true,
-  pause: true, request: true, browser: true, hire_plan: true, access: true, notices: true, invites: true, room_pending: true, "remotedm.updated": true, room_changed: true,
+  pause: true, request: true, browser: true, hire_plan: true, access: true, notices: true, invites: true, room_pending: true, "remotedm.updated": true, room_changed: true, "server-drain": true,
   room_activity: true,
   // #385: a provider's setup progress changed (state, steps, step, percent, error). Listed ahead of the contract type, like room_activity.
   "provider-setup": true,

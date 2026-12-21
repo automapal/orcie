@@ -515,13 +515,13 @@ export async function drainServer(d: Deps, timeoutMs = DRAIN_TIMEOUT_MS): Promis
   if (!token) return 0;
   const h = { authorization: `Bearer ${token}` };
   const api = `${url(s.port)}/api/local/drain`;
-  type Drain = { draining?: boolean; running?: Array<{ name?: string }> };
+  type Drain = { draining?: boolean; running?: Array<{ name?: string }>; skip?: boolean };
   const left = (r: { status: number; body: unknown } | undefined): Drain | undefined => (r?.status === 200 ? (r.body as Drain) : undefined);
   const ttlMs = timeoutMs + 60_000; // the server ends the drain by itself if this command dies (Ctrl-C) before it can
   let st = left(await d.post(api, h, { json: { on: true, ttlMs } }).catch(() => undefined));
   if (!st) return 0;
   let waited = 0, said = -1;
-  while ((st.running?.length ?? 0) > 0 && waited < timeoutMs) {
+  while ((st.running?.length ?? 0) > 0 && waited < timeoutMs && !st.skip) {
     const n = st.running!.length;
     if (n !== said) { d.log(`Updating Orcie: waiting for ${n} running turn${n === 1 ? "" : "s"} to finish (${st.running!.map((r) => r.name ?? "an agent").join(", ")}).`); said = n; }
     await d.sleep(1000); waited += 1000;
@@ -530,7 +530,8 @@ export async function drainServer(d: Deps, timeoutMs = DRAIN_TIMEOUT_MS): Promis
   }
   const cut = st.running?.length ?? 0;
   if (cut > 0) {
-    d.log(`${cut} turn${cut === 1 ? " was" : "s were"} still running after ${Math.round(timeoutMs / 1000)} s; restarting anyway. Each is retried once after the restart.`);
+    if (st.skip) d.log(`Update now: restarting with ${cut} turn${cut === 1 ? "" : "s"} still running. Each is retried once after the restart.`);
+    else d.log(`${cut} turn${cut === 1 ? " was" : "s were"} still running after ${Math.round(timeoutMs / 1000)} s; restarting anyway. Each is retried once after the restart.`);
     await d.post(api, h, { json: { on: true, cut, ttlMs } }).catch(() => undefined);
   }
   return cut;

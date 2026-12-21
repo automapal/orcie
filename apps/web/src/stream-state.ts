@@ -237,6 +237,9 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       const entry: RemoteActivity = { state: st, ...(tool ? { tool } : {}), ...(name ? { name } : {}) };
       return { ...base, roomActivity: { ...state.roomActivity, [cid]: { ...(state.roomActivity?.[cid] ?? {}), [aid]: entry } } };
     }
+    case "server-drain":
+      // #453: the banner reads the drain from the event; the state keeps nothing here yet.
+      return base;
     case "room_changed":
       // C4: a shared room changed; App refetches the room list, so the state itself has nothing to keep.
       return base;
