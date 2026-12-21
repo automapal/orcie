@@ -63,7 +63,29 @@ export const withUsageTotals = (t: UsageBuckets): UsageTokens => ({ ...t, legacy
 /** #393: one UTC day of an agent's priced tokens (sparkline). */
 export interface UsageDay { readonly day: string; readonly pricedTokens: number }
 /** An agent row; for the 7d and 30d ranges `daily` has one entry per UTC day, oldest first, gaps 0. */
-export interface UsageAgentView extends UsageLineView { readonly daily?: readonly UsageDay[] }
+export interface UsageAgentView extends UsageLineView {
+  readonly daily?: readonly UsageDay[];
+  /** #454: the model and provider of the agent's latest turn in the range, as it ran; absent when nothing ran or the rows predate the model being kept. */
+  readonly ranModel?: string;
+  readonly ranProviderId?: string;
+  /** #454: true when that is not the model the agent is set to now (the server compares, see `usageSameModel`); absent when it matches or is unknown. */
+  readonly ranDiffers?: boolean;
+}
+
+/** A model's family for comparing: "sonnet", "claude-sonnet-5-5" and "anthropic/claude-sonnet-4.5" are all "sonnet"; any other name is itself, lower case, without a "vendor/" prefix. */
+export function usageModelFamily(model: string): string {
+  const m = model.trim().toLowerCase();
+  const claude = /(?:^|[/-])(sonnet|opus|haiku)(?![a-z])/.exec(m);
+  return claude && (m.startsWith("claude") || m.startsWith("anthropic/") || m === claude[1]) ? claude[1]! : m.slice(m.lastIndexOf("/") + 1);
+}
+/** The host agents' (D114) provider reaches Claude, so it is the same provider as "claude". */
+const usageProviderFamily = (id: string): string => (id === "host" ? "claude" : id);
+/** #454: are these the same provider and model, aliases aside? An empty model (the provider's default) is not comparable, so counts as the same. */
+export function usageSameModel(a: { providerId: string; model: string }, b: { providerId: string; model: string }): boolean {
+  if (usageProviderFamily(a.providerId) !== usageProviderFamily(b.providerId)) return false;
+  if (a.model === "" || b.model === "") return true;
+  return usageModelFamily(a.model) === usageModelFamily(b.model);
+}
 
 /** One row of the person or agent table, or one (person, agent) pair. */
 export interface UsageLineView extends UsageTokens {

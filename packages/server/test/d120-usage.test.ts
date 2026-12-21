@@ -252,3 +252,31 @@ describe("#393: agents[].daily", () => {
     expect(d.at(-1)).toEqual({ day: "2026-12-14", pricedTokens: 20 });
   });
 });
+
+describe("#454: agents[].ranModel, ranProviderId and ranDiffers", () => {
+  const row = (o: Partial<UsageRow>): UsageRow => ({ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "claude", model: "sonnet", turns: 1, inputTokens: 10, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 10, estTurns: 0, ...o });
+  const view = (rows: UsageRow[], set: { providerId: string; model: string }) => usageView("7d", rows, undefined, () => ({ name: "Ada", ...set }), () => "Mia").agents[0]!;
+  it("takes the latest day's provider and model, and flags it only when it differs from what the agent is set to", () => {
+    const v = view([row({ day: "2026-12-10", model: "opus" }), row({ day: "2026-12-13", model: "sonnet" })], { providerId: "claude", model: "opus" });
+    expect(v).toMatchObject({ ranModel: "sonnet", ranProviderId: "claude", ranDiffers: true });
+    expect(view([row({})], { providerId: "claude", model: "sonnet" })).not.toHaveProperty("ranDiffers");
+  });
+  it("on the same day takes the row with most turns", () => {
+    expect(view([row({ model: "haiku", turns: 1 }), row({ model: "opus", turns: 4 })], { providerId: "claude", model: "opus" })).toMatchObject({ ranModel: "opus" });
+  });
+  it("does not flag aliases of one model: sonnet vs claude-sonnet-5-5, vendor prefixes, host vs claude", () => {
+    expect(view([row({ model: "claude-sonnet-5-5" })], { providerId: "claude", model: "sonnet" })).not.toHaveProperty("ranDiffers");
+    expect(view([row({ providerId: "openrouter", model: "anthropic/claude-sonnet-4.5" })], { providerId: "openrouter", model: "anthropic/claude-sonnet-4.5" })).not.toHaveProperty("ranDiffers");
+    expect(view([row({ providerId: "host" })], { providerId: "claude", model: "sonnet" })).not.toHaveProperty("ranDiffers");
+  });
+  it("flags another family and another provider", () => {
+    expect(view([row({ model: "claude-sonnet-5-5" })], { providerId: "claude", model: "opus" })).toHaveProperty("ranDiffers", true);
+    expect(view([row({ providerId: "claude", model: "sonnet" })], { providerId: "openrouter", model: "anthropic/claude-sonnet-4.5" })).toHaveProperty("ranDiffers", true);
+    expect(view([row({ providerId: "deepseek", model: "deepseek-flash" })], { providerId: "deepseek", model: "deepseek-v4-pro" })).toHaveProperty("ranDiffers", true);
+  });
+  it("says nothing for rows from before the model was kept, or an agent with no turns", () => {
+    const v = view([row({ providerId: "", model: "" })], { providerId: "claude", model: "opus" });
+    expect(v).not.toHaveProperty("ranModel"); expect(v).not.toHaveProperty("ranDiffers");
+    expect(view([row({ turns: 0 })], { providerId: "claude", model: "opus" })).not.toHaveProperty("ranModel");
+  });
+});
