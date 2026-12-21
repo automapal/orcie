@@ -236,6 +236,28 @@ describe("C4 receiver: room.agents, the whole Orcie leaving, and acks", () => {
   });
 });
 
+describe("C4 receiver: room.slow", () => {
+  it("test 12: reaches the host hook for a peer in the room, with the pairing's org; a stranger's is refused", async () => {
+    const slow: any[] = []; const r = boot({ hooks: { slow: (s) => slow.push(s) } }); join_("r1", "pA", "ag1");
+    await r.handlers["room.slow"]({ peerId: "pA", frame: frame("room.slow", { roomId: "r1" }) });
+    await r.handlers["room.slow"]({ peerId: "pB", frame: frame("room.slow", { roomId: "r1" }) });
+    await r.handlers["room.slow"]({ peerId: "pA", frame: frame("room.slow", { roomId: "r1", extra: 1 }) });
+    expect(slow).toEqual([{ peerId: "pA", org: peers["pA"]!.name, roomId: "r1" }]);
+    expect(refusals()).toEqual(["pairing pB: room.slow refused: not_in_room", "pairing pA: room.slow refused: bad_frame"]);
+  });
+});
+
+describe("C4 receiver: room.slow rate", () => {
+  it("two frames in a row give one line; a minute later it counts again", async () => {
+    const slow: any[] = []; let now = t0; const r = boot({ now: () => new Date(now), hooks: { slow: (s) => slow.push(s) } }); join_("r1", "pA", "ag1");
+    for (let i = 0; i < 2; i++) await r.handlers["room.slow"]({ peerId: "pA", frame: frame("room.slow", { roomId: "r1" }) });
+    expect(slow).toHaveLength(1); expect(refusals()).toEqual(["pairing pA: room.slow refused: rate"]);
+    now = t0 + 61_000;
+    await r.handlers["room.slow"]({ peerId: "pA", frame: frame("room.slow", { roomId: "r1" }) });
+    expect(slow).toHaveLength(2);
+  });
+});
+
 describe("C4 receiver: a cut pairing", () => {
   it("removes the peer's memberships and invites, keeps what has left, and later frames are refused", async () => {
     const r = boot(); join_("r1", "pA", "ag1"); join_("r2", "pA", "ag1"); join_("r1", "pB", "bg1");

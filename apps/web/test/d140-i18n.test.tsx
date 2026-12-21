@@ -254,6 +254,7 @@ describe("D140 pause controls in Chinese", () => {
     act(() => setLocale("zh-CN"));
     const { unmount } = render(<PauseButton paused={false} onPause={async () => undefined} />);
     expect(screen.getByTestId("pause-all").textContent).toBe("全部暂停");
+    expect(screen.getByTestId("pause-all").getAttribute("aria-label")).toContain("全部暂停"); // visible text in accessible name (axe label-content-name-mismatch)
     unmount();
     render(<><PauseButton paused onPause={async () => undefined} /><PauseBanner state={{ paused: true } as PauseState} onResume={async () => undefined} /></>);
     expect(screen.getByTestId("paused-tag").textContent).toBe("已暂停");

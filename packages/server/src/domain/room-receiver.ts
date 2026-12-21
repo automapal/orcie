@@ -23,6 +23,8 @@ export interface RoomReceiverDeps {
     reply?(r: { peerId: string; org: string; roomId: string; agentRef: string; text: string; inReplyTo: number; parentSeq?: number }): void | Promise<void>;
     joined?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
     left?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
+    /** The guest asks the host to slow down (its turn limit was reached). `org` is the pairing's name. */
+    slow?(r: { peerId: string; org: string; roomId: string }): void;
     /** D128: this post id is already stored for this pairing; a resend of it is answered again but never counts against the rate. */
     seen?(r: { peerId: string; roomId: string; postId: string }): boolean;
     /** D105: the guest owner's own post. `org` is the pairing's name; the person is that org's, never a name from the frame. True: stored. */
@@ -32,7 +34,7 @@ export interface RoomReceiverDeps {
 
 export interface RoomReceiver {
   /** One handler per frame type a guest may send. */
-  readonly handlers: Readonly<Record<"room.reply" | "room.post" | "room.leave" | "room.agents" | "room.ack" | "room.activity", PeerFrameHandler>>;
+  readonly handlers: Readonly<Record<"room.reply" | "room.post" | "room.leave" | "room.agents" | "room.ack" | "room.slow" | "room.activity", PeerFrameHandler>>;
   /** A pairing was cut: its memberships and pending invites go, and its reply count is forgotten. */
   peerCut(peerId: string): void;
 }
@@ -84,6 +86,14 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
     const list = (resends.get(peerId) ?? []).filter((x) => x > from);
     if (list.length >= RESENDS_PER_MINUTE) { resends.set(peerId, list); return false; }
     list.push(t); resends.set(peerId, list);
+    return true;
+  };
+  // room.slow: one line per peer and room a minute, so a repeating guest can't fill the room or the audit.
+  const slowAt = new Map<string, number>();
+  const slowOk = (peerId: string, roomId: string): boolean => {
+    const t = d.now().getTime(), k = `${peerId}\n${roomId}`, last = slowAt.get(k);
+    if (last !== undefined && t - last < 60_000) return false;
+    slowAt.set(k, t);
     return true;
   };
   // Agent changes per peer per hour: a flood of adds and removes cannot fill the room's notices.
@@ -174,6 +184,13 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         // The name is this Orcie's own membership record, never the frame's `displayName`.
         d.activity?.set({ side: "host", peerId: ctx.peerId, roomId: f.roomId, agentId: f.agentId, name: member.name, state: f.state, ...(f.tool !== undefined ? { tool: f.tool } : {}) });
       },
+      "room.slow": (ctx) => {
+        const got = take(ctx, "room.slow"); if (!got) return;
+        const f = got.frame;
+        if (!d.store.members(f.roomId).some((m) => m.peerId === ctx.peerId)) return refuse(ctx, "room.slow", "not_in_room");
+        if (!slowOk(ctx.peerId, f.roomId)) return refuse(ctx, "room.slow", "rate");
+        d.hooks?.slow?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId });
+      },
       "room.ack": (ctx) => {
         const got = take(ctx, "room.ack"); if (!got) return;
         const f = got.frame;
@@ -183,6 +200,6 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         for (const m of mine) d.store.ack(f.roomId, ctx.peerId, m.agentRef, f.upTo);
       },
     },
-    peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); posts.delete(peerId); resends.delete(peerId); changes.delete(peerId); d.activity?.peerCut(peerId); },
+    peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); posts.delete(peerId); resends.delete(peerId); changes.delete(peerId); for (const k of slowAt.keys()) if (k.startsWith(`${peerId}\n`)) slowAt.delete(k); d.activity?.peerCut(peerId); },
   };
 }

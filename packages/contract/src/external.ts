@@ -68,3 +68,18 @@ export interface ExternalInbox { readonly conversations: readonly ExternalInboxI
 // Audit kinds: external.created, external.token_issued, external.token_revoked, external.deny, external.reply, external.send,
 // external.refused (never message text).
 export type ExternalRefusal = "bad_body" | "not_found" | "too_long" | "blocked" | "tainted" | "rate_limited" | "no_container";
+
+/** An adapter file for `orcie-external run --adapter` (docs/design/byo-agents.md §1): data that says how to start a CLI for one
+ *  turn. The runner (tools/orcie-external.mjs) validates it; this is the shape. The prompt always goes on standard input. */
+export type ExternalAdapter = {
+  version?: 1;
+  /** One program name or path, never a shell string. */
+  cmd: string;
+  /** Arguments; {system} and {extra} (ORCIE_AGENT_ARGS, a whole argument) are replaced. */
+  args: string[];
+  /** Arguments for a conversation that already has a session; must contain {session}. */
+  resumeArgs?: string[];
+  output: "claude-json" | "codex-jsonl" | "text";
+  /** Whether the platform rules go in an argument ({system}) or lead the prompt (default). */
+  system?: "arg" | "prompt";
+};
