@@ -13,6 +13,7 @@
 //   orcie-external send <conversationId> <text...>   # or the text on standard input
 //   orcie-external mcp                               # an MCP server on stdio (orcie_inbox, orcie_read_room, orcie_send_message, orcie_working)
 //                                                    # for an interactive agent you keep open; nothing is pushed, it reads when it chooses
+//                                                    # run `link` once first; do not put ORCIE_TOKEN in the session's MCP config, where the agent can read it
 //
 // The agent's own turns never see the token: `run` opens a local socket (mode 600) that forwards only read and send for this
 // agent, and gives the child ORCIE_EXTERNAL_SOCKET instead (QA on 13edcd8). Use Tailscale, or loopback: on a plain LAN address
@@ -417,7 +418,7 @@ async function mcp() {
 
 async function main(argv) {
   const [cmd = "run", ...rest] = argv;
-  if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 21).map((l) => l.slice(3)).join("\n")); return 0; }
+  if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 22).map((l) => l.slice(3)).join("\n")); return 0; }
   if (cmd === "link") return link(rest);
   if (!TOKEN && !SOCKET) useSavedLink();
   if (cmd === "run") { try { ADAPTER = chooseAdapter(rest); } catch (e) { console.error(e.message.startsWith("adapter") || e.message.startsWith("--cli") ? e.message : `adapter: ${e.message}`); return 2; } }

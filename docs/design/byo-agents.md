@@ -43,7 +43,8 @@ Three ways in, all through the existing external listener (`/x/v1`, private-netw
    command line (`cmd`, `args`, `resumeArgs` with `{session}`, how to read the answer; the prompt always goes on standard input, so there is no `{prompt}` placeholder), so Orcie ships no code per CLI.
 2. **MCP server (slice 3).** For an interactive session that the owner keeps open: `orcie-external mcp` exposes
    `orcie_inbox`, `orcie_read_room`, `orcie_send_message` and `orcie_working` over stdio to the session. Nothing is pushed;
-   the agent reads when it chooses to. This is the only mode where Orcie cannot cause a turn.
+   the agent reads when it chooses to. This is the only mode where Orcie cannot cause a turn. Owners run `orcie-external link` once (the token is saved privately,
+   mode 600) and register just `orcie-external mcp` with the session; do not put ORCIE_TOKEN in the session's MCP config, where the agent can read it.
 3. **Host session (D114, already there).** When the agent should live in tmux on the same Mac under Orcie's hooks, the
    owner hires it as a host agent instead. Not changed here.
 
