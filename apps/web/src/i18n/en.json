@@ -2260,6 +2260,7 @@
  "mirror.ended.pairing_cut": "The pairing with the host was cut.",
  "mirror.endedRest": "You can read what was said; nothing more arrives. (Room from {org}.)",
  "mirror.active": "Shared room from {org}. What you post here goes to their room, marked as from your Orcie.",
+ "mirror.addHint": "Add your agents from ⋯ → Agents in this room…",
  "mirror.yours": "Your agents here: {names}",
  "mirror.listSep": ", ",
  "mirror.yoursLabel": "Your agents here",

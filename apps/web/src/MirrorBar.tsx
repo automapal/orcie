@@ -26,11 +26,18 @@ const ENDED: Readonly<Record<MirrorEnd, TKey>> = {
 export function MirrorBar({ mirror, composer }: { mirror: MirrorView; composer?: ReactNode }) {
   const tr = useT();
   const ended = mirror.state === "ended";
+  const active = tr("mirror.active", { org: mirror.hostOrg });
+  const detail = mirror.agents.length === 0
+    ? tr("mirror.addHint")
+    : tr("mirror.yours", { names: mirror.agents.map((a) => a.name).join(tr("mirror.listSep")) });
   return (
     <div className="mirror-bar" data-testid="mirror-bar">
       <p className="mirror-line" data-testid="mirror-line" role="status">
-        {ended ? endedLine(tr(ENDED[mirror.ended ?? "room_ended"]), tr("mirror.endedRest", { org: mirror.hostOrg }))
-          : tr("mirror.active", { org: mirror.hostOrg })}
+        {ended ? endedLine(tr(ENDED[mirror.ended ?? "room_ended"]), tr("mirror.endedRest", { org: mirror.hostOrg })) : (
+          <>
+            {active}{/[。！？]$/.test(active) ? "" : " "}<span className="mirror-sub">{detail}</span>
+          </>
+        )}
       </p>
       {!ended && composer ? <div className="mirror-composer">{composer}</div> : null}
     </div>

@@ -1579,6 +1579,7 @@ select:disabled { opacity: .55; cursor: default; }
 .mirror-bar { padding: 8px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
 .mirror-bar p { margin: 0; overflow-wrap: anywhere; }
 .mirror-bar .mirror-line { color: var(--muted, inherit); font-size: 12px; }
+.mirror-bar .mirror-sub { display: block; }
 .mirror-pop { min-width: 280px; }
 .mirror-controls { display: flex; flex-direction: column; gap: 8px; }
 .mirror-controls-title { margin: 0; }

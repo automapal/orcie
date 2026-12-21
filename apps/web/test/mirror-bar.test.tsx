@@ -19,9 +19,20 @@ function openControls(mirror: Parameters<typeof MirrorControls>[0]["mirror"], ha
 describe("MirrorBar (compact notice)", () => {
   it("an active mirror shows only the notice and the message box: no standing button row", () => {
     render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "active", agents: [] }} composer={<textarea aria-label="Message" />} />);
-    expect(screen.getByTestId("mirror-line").textContent).toBe("Shared room from Acme. What you post here goes to their room, marked as from your Orcie.");
+    expect(screen.getByTestId("mirror-line").textContent).toBe("Shared room from Acme. What you post here goes to their room, marked as from your Orcie. Add your agents from ⋯ → Agents in this room…");
     expect(screen.getByRole("textbox")).toBeTruthy();
     for (const id of ["mirror-add", "mirror-leave", "mirror-added", "mirror-remove", "mirror-picker", "mirror-more", "mirror-less", "mirror-menu"]) expect(screen.queryByTestId(id)).toBeNull();
+  });
+  it("with none of my agents here the notice says how to add (and accept) from the header menu; with agents it names them", () => {
+    const { unmount } = render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "active", agents: [] }} />);
+    const empty = screen.getByTestId("mirror-line");
+    expect(empty).toHaveTextContent("Add your agents from ⋯ → Agents in this room…");
+    expect(empty).not.toHaveTextContent("Your agents here:");
+    unmount();
+    render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "active", agents: [{ agentId: "a2", name: "Mina" }, { agentId: "a1", name: "Scout" }] }} />);
+    const here = screen.getByTestId("mirror-line");
+    expect(here).toHaveTextContent("Your agents here: Mina, Scout");
+    expect(here).not.toHaveTextContent("Add your agents from");
   });
   it("without a message box given, shows none", () => {
     render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "active", agents: [] }} />);
@@ -99,9 +110,13 @@ describe("zh-CN", () => {
     setLocale("zh-CN");
     try {
       const mirror = { hostOrg: "Acme", hostActivity: [], state: "active" as const, agents: [{ agentId: "a1", name: "Scout" }] };
-      const { unmount } = render(<MirrorBar mirror={mirror} />);
+      const { unmount } = render(<MirrorBar mirror={{ ...mirror, agents: [] }} />);
       expect(screen.getByTestId("mirror-line")).toHaveTextContent("来自 Acme 的共享房间。");
+      expect(screen.getByTestId("mirror-line")).toHaveTextContent("从 ⋯ →“这个房间中的智能体…”添加你的智能体。");
       unmount();
+      const second = render(<MirrorBar mirror={mirror} />);
+      expect(second.getByTestId("mirror-line")).toHaveTextContent("你在这里的智能体：Scout");
+      second.unmount();
       render(<MirrorControls mirror={mirror} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
       fireEvent.click(screen.getByTestId("mirror-menu"));
       const item = screen.getByTestId("mirror-menu-agents");

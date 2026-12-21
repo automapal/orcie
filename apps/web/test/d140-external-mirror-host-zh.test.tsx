@@ -64,6 +64,7 @@ describe("D140 mirror bar and host agent in zh-CN", () => {
     act(() => setLocale("zh-CN"));
     const { unmount } = render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "active", agents: [] }} />);
     expect(screen.getByTestId("mirror-line")).toHaveTextContent("来自 Acme 的共享房间。");
+    expect(screen.getByTestId("mirror-line")).toHaveTextContent("来自 Acme 的共享房间。你在这里发布的内容会发到他们的房间，并标明来自你的 Orcie。从 ⋯ →“这个房间中的智能体…”添加你的智能体。");
     unmount();
     render(<MirrorControls mirror={{ hostOrg: "Acme", hostActivity: [], state: "active", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
     fireEvent.click(screen.getByTestId("mirror-menu"));

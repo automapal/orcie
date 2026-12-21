@@ -4,8 +4,8 @@ import { signInAsOwner } from "./helpers";
 // #518: the mirror's bar is a compact one-line notice and its add/remove/leave controls open from the room-header menu
 // item "Agents in this room…". en + zh-CN, 1280 and 390, no standing button row above the composer. [automapal-orcie-fe-4]
 const WORDS = {
-  en: { line: "Shared room from Acme", menu: "Shared room controls", item: "Agents in this room…", title: "Agents in this room", host: "Agents from Acme", add: "Add my agent", leave: "Leave" },
-  "zh-CN": { line: "来自 Acme 的共享房间", menu: "共享房间控制", item: "这个房间中的智能体…", title: "这个房间中的智能体", host: "来自 Acme 的智能体", add: "添加我的智能体", leave: "离开" },
+  en: { line: "Shared room from Acme", hint: "Add your agents from ⋯ → Agents in this room…", menu: "Shared room controls", item: "Agents in this room…", title: "Agents in this room", host: "Agents from Acme", add: "Add my agent", leave: "Leave" },
+  "zh-CN": { line: "来自 Acme 的共享房间", hint: "从 ⋯ →“这个房间中的智能体…”添加你的智能体。", menu: "共享房间控制", item: "这个房间中的智能体…", title: "这个房间中的智能体", host: "来自 Acme 的智能体", add: "添加我的智能体", leave: "离开" },
 } as const;
 
 for (const locale of ["en", "zh-CN"] as const) for (const width of [1280, 390]) {
@@ -31,6 +31,7 @@ for (const locale of ["en", "zh-CN"] as const) for (const width of [1280, 390]) 
     await page.goto(`/c/${room!.id}`);
     const w = WORDS[locale];
     await expect(page.getByTestId("mirror-line")).toContainText(w.line);
+    await expect(page.getByTestId("mirror-line")).toContainText(w.hint);
     // The bar is only the notice and the composer: no standing button row.
     for (const id of ["mirror-add", "mirror-leave", "mirror-controls", "mirror-added"]) await expect(page.getByTestId(id)).toHaveCount(0);
     const menu = page.getByTestId("mirror-menu");

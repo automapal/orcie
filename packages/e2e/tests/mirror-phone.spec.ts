@@ -43,6 +43,7 @@ test("a mirror has a message box, a tappable Add my agent and Leave, and no side
   await expect(bar).toBeVisible();
   await expect(page.getByTestId("mirror-line")).toContainText("Shared room from Acme");
   await expect(page.getByTestId("mirror-line")).toContainText("marked as from your Orcie");
+  await expect(page.getByTestId("mirror-line")).toContainText("Add your agents from ⋯ → Agents in this room…");
   // The bar is a compact notice: no standing button row above the composer.
   for (const id of ["mirror-add", "mirror-leave", "mirror-controls", "mirror-added"]) await expect(page.getByTestId(id)).toHaveCount(0);
   expect((await page.getByTestId("mirror-line").boundingBox())!.height).toBeLessThanOrEqual(64);
@@ -77,6 +78,8 @@ test("a mirror has a message box, a tappable Add my agent and Leave, and no side
   await page.getByTestId("mirror-less").click();
   await expect(page.getByTestId("mirror-controls")).toHaveCount(0);
   await expect(page.getByTestId("mirror-line")).toContainText("Shared room from Acme");
+  await expect(page.getByTestId("mirror-line")).toContainText(`Your agents here: ${mine.name}`);
+  await expect(page.getByTestId("mirror-line")).not.toContainText("Add your agents from");
   expect((await page.getByTestId("mirror-line").boundingBox())!.height).toBeLessThanOrEqual(64);
   await page.getByTestId("mirror-menu").click();
   await page.getByTestId("mirror-menu-agents").click();

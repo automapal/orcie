@@ -2222,6 +2222,7 @@
  "mirror.ended.pairing_cut": "与主办方的配对已断开。",
  "mirror.endedRest": "你可以阅读之前的内容；不会再有新消息。（房间来自 {org}。）",
  "mirror.active": "来自 {org} 的共享房间。你在这里发布的内容会发到他们的房间，并标明来自你的 Orcie。",
+ "mirror.addHint": "从 ⋯ →“这个房间中的智能体…”添加你的智能体。",
  "mirror.yours": "你在这里的智能体：{names}",
  "mirror.listSep": "、",
  "mirror.yoursLabel": "你在这里的智能体",
