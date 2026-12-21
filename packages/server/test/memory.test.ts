@@ -141,7 +141,7 @@ describe("#505 a guest agent added to a mirror", () => {
       await expect(tools(bo)("read_room", { conversationId: m.id })).rejects.toThrow("not a conversation you are part of");
       expect(mem.conversationIds(ada.id)).not.toContain(m.id);
       expect(mem.recall(ada.id, "hello alpha", 5).messages).toEqual([]);
-      mirrors.end(m.id, "host_removed" as never);
+      mirrors.end(m.id, "removed");
       expect(await tools(ada)("list_rooms", {})).not.toContain(m.id);
     } finally { mirrors.close(); }
   });
