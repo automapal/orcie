@@ -61,7 +61,7 @@ import { revealsEmail, sanitizeDisplayName } from "../../domain/display-name.js"
 import type { RosterEntry } from "../../domain/turns.js";
 import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js";
 import { createHirePlans } from "../../domain/hire-plan.js";
-import { cleanFileName, contentDisposition, detectType, isInlineImage, ORPHAN_BYTES_MIN_AGE_MS, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
+import { isFileId, cleanFileName, contentDisposition, detectType, isInlineImage, ORPHAN_BYTES_MIN_AGE_MS, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
 import { DiskTooSmall } from "../agent-disks.js";
@@ -101,6 +101,7 @@ import { openSqliteSharedAgents } from "../sqlite-shared-agents.js";
 import { createSharedAgentLink, type SharedAgentLink } from "../../domain/shared-agent-link.js";
 import { createPeerDmDesk, type PeerDmDesk } from "../../domain/shared-agent-dm.js";
 import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link.js";
+import { createRoomFiles } from "../../domain/room-files.js";
 import { createOwnActivity, createRoomActivity } from "../../domain/room-activity.js";
 import { isWebTool } from "../../domain/activity.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
@@ -856,6 +857,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const lastRetry = new Map<string, number>(); // D128: when each failed post was last retried (conversation + seq), at most one Retry every few seconds
   /** D128: the id of one room.post, derived from the owner's client message id (so a Retry and every resend are the same post). */
   const mirrorPostId = (conversationId: string, clientMessageId: string) => `p${createHash("sha256").update(`${conversationId}\u0000${clientMessageId}`).digest("base64url").slice(0, 32)}`;
+  // #484: files on a post in a shared room: the host serves them to the pairing the room is shared with, the guest stores what it fetched as files of the mirror.
+  const roomFiles = createRoomFiles({
+    peer: c4Peer, audit: c4Audit, now: () => clock.now(), send: c4Send,
+    sharedWith: (roomId) => (mirrors.byConversation(roomId) ? [] : netRooms.sharedWith(roomId, clock.now())),
+    file: (id) => store.file(id), disk: fileDisk, store: { addFile: (f) => store.addFile(f), setFileState: (id, st, ready) => store.setFileState?.(id, st, ready?.size, ready?.contentType) },
+    newId: () => `f_${randomBytes(16).toString("base64url")}`, budget: () => uploads.start(), changed: roomChanged,
+  });
   const roomGuest = createRoomGuest({
     changed: roomChanged, store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), activity: roomActivity, ...(opts.roomPostTimeoutMs ? { postTimeoutMs: opts.roomPostTimeoutMs } : {}), ...(opts.roomPostResendMs ? { resendAfterMs: opts.roomPostResendMs } : {}),
     // D128: the stored delivery state of the owner's posts; a missing line is a deleted one.
@@ -868,9 +876,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const r = requests.ask("platform", conversationId, { kind: "fyi", title: `Shared room from ${hostOrg}`, urgency: "normal", conversationId }, true, clock.now());
       if ("request" in r && r.request) publishRequest(r.request);
     },
-    show: ({ conversationId, peerId, sender, text }) => {
-      store.append({ conversationId, senderId: "remote", senderName: cleanPeerName(sender.displayName).slice(0, 60), senderRole: sender.kind === "agent" ? "agent" : "member",
-        senderOrg: cleanPeerName(sender.org).slice(0, 60), senderPeer: peerId, text, tainted: true });
+    show: ({ conversationId, peerId, sender, text, roomId, files }) => {
+      // #484: each file named on the post is a placeholder row ("fetching") attached to the mirrored post; the bytes follow. The post is
+      // tainted, so its files are too (file-tools reads the origin from the post).
+      const prep = files && files.length > 0 && roomId ? roomFiles.prepare({ peerId, roomId, conversationId, files }) : undefined;
+      try {
+        store.append({ conversationId, senderId: "remote", senderName: cleanPeerName(sender.displayName).slice(0, 60), senderRole: sender.kind === "agent" ? "agent" : "member",
+          senderOrg: cleanPeerName(sender.org).slice(0, 60), senderPeer: peerId, text, tainted: true, ...(prep ? { attachmentIds: prep.ids } : {}) });
+      } catch (e) { if (prep) for (const id of prep.ids) store.deleteFile(id); throw e; }
+      prep?.go();
     },
     // The notice names the host's org (and, for step 33, an org of the host's choosing): stored tainted, like any peer text.
     notice: (conversationId, text, reason) => roomLine(conversationId, text, reason, true),
@@ -6136,7 +6150,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/files/:id": {
           const f = store.file(id!);
           const v = reqViewer();
-          if (!f || (v.role !== "owner" ? !v.canSeeConversation(f.conversationId) : !!v.hides?.(f.conversationId))) return notFound(res);
+          if (!f || f.state !== undefined || (v.role !== "owner" ? !v.canSeeConversation(f.conversationId) : !!v.hides?.(f.conversationId))) return notFound(res);
           const body = fileDisk.open(f.id);
           if (!body) return notFound(res);
           res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
@@ -6610,7 +6624,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
     ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth, nameDomain) } } : {}),
-    onCut: (id) => { const cutRooms = netRooms.roomIdsOfPeer(id); roomLink?.peerCut(id); for (const rid of cutRooms) roomChanged(rid); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); for (const cid of peerDms?.drop(id) ?? []) { const aid = store.peerDmOf(cid)?.agentId; if (aid) cancelPeerTurn(aid, cid, `pairing ${id} cut`); } for (const m of remoteDms.endPending(id, clock.now().toISOString())) store.publishEvent({ type: REMOTE_DM_EVENT, peerId: id, ref: m.ref, dmId: m.dmId }); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
+    onCut: (id) => { const cutRooms = netRooms.roomIdsOfPeer(id); roomLink?.peerCut(id); roomFiles.peerCut(id); for (const rid of cutRooms) roomChanged(rid); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); for (const cid of peerDms?.drop(id) ?? []) { const aid = store.peerDmOf(cid)?.agentId; if (aid) cancelPeerTurn(aid, cid, `pairing ${id} cut`); } for (const m of remoteDms.endPending(id, clock.now().toISOString())) store.publishEvent({ type: REMOTE_DM_EVENT, peerId: id, ref: m.ref, dmId: m.dmId }); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
   // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
@@ -6671,6 +6685,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     peers: peers, store: netRooms, activity: roomActivity, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now(), selfOrg: () => selfOrgLabel(),
     isMirror: (roomId, peerId) => guestTap.isMirror(roomId, peerId),
+    files: roomFiles,
     host: { joined: (j) => {
       audit.record({ kind: "room.agent_joined", detail: `pairing ${j.peerId}: an agent joined a shared room` }, clock.now());
       // A system line on the host (labels are already cleaned by the strict parse); it is a system message, so it is never forwarded back.
@@ -6809,7 +6824,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const offRoomEvents = store.onEvent((_id, json) => {
     // A message in a room shared with other Orcies goes to each of them. System notices stay here; a message sent from a tainted turn goes as it is
     // (the other side treats every host text as untrusted).
-    let ev: { type?: string; message?: { conversationId: string; seq: number; senderId: string; senderName: string; senderRole: string; text: string; senderOrg?: string; parentSeq?: number } };
+    let ev: { type?: string; message?: { conversationId: string; seq: number; senderId: string; senderName: string; senderRole: string; text: string; senderOrg?: string; parentSeq?: number; attachments?: { url: string; name: string; size: number; contentType: string; state?: string }[] } };
     try { ev = JSON.parse(json); } catch { return; }
     const m = ev.type === "message" ? ev.message : undefined;
     if (!m || m.senderRole === "system") return;
@@ -6821,13 +6836,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const c = store.conversation(m.conversationId);
     if (!c || c.kind !== "room") return;
     const fromPeer = appendingFromPeer;
+    // #484: the files of the post go as metadata only (the host's own files; one fetched from another Orcie is never passed on).
+    const files = (m.attachments ?? []).flatMap((a) => { const id = a.url.split("/").pop() ?? ""; return a.state === undefined && isFileId(id) ? [{ fileId: id, name: a.name, size: a.size, contentType: a.contentType }] : []; }).slice(0, ROOM_LIMITS.filesPerMsg);
     for (const peerId of netRooms.sharedWith(m.conversationId, clock.now())) {
       if (peerId === fromPeer) continue; // never echoed back to the Orcie that sent it
       // D111: a plain @name here means our agent, so a guest agent of the same name wakes only for @name@<its orcie>. Our agent's
       // post wakes only the guest agents it names (lead's call after the two-Orcie check: no unasked agent-to-agent hop).
       const org = peerStore.peer(peerId)?.name ?? "";
       const wake = fromPeer !== undefined ? [] : guestWake(m.text, netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => ({ id: x.agentRef, name: x.name })), localAgentsOf(m.conversationId).map((x) => x.name), cleanPeerName(org).slice(0, 60), m.senderRole === "agent" ? "agent" : "person");
-      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: ownerRoomDisplay(m), kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
+      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: ownerRoomDisplay(m), kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}), ...(files.length > 0 ? { files } : {}) });
     }
   });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
@@ -6860,7 +6877,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
       await peers?.stop();
-      offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
+      roomFiles.close(); offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
       peerStore.close();
       await externalSync.catch(() => undefined);
       await externalApi?.stop();

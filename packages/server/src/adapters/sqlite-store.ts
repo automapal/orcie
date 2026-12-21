@@ -4,7 +4,7 @@ import type { DatabaseSync as Db } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ensureVisibleMessages } from "./sqlite-visible.js";
-import { SEARCH_LIMITS, cleanNoticeParams, isNoticeReason, fileUrl, previewOf, type MessageDelivery, type DeliveryFailure, type DeliveryState, type SearchHit, type ConversationView, type ProviderAccount, type MessageView, type NoticeCode, type NoticeParams, type ThreadSummary } from "@orcie/contract";
+import { SEARCH_LIMITS, cleanNoticeParams, isNoticeReason, fileUrl, previewOf, type MessageDelivery, type DeliveryFailure, type DeliveryState, type SearchHit, type ConversationView, type ProviderAccount, type MessageView, type AttachmentState, type NoticeCode, type NoticeParams, type ThreadSummary } from "@orcie/contract";
 import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.js";
 
 /** #183: a notice's params as stored (a JSON object of plain words and numbers), and back; anything else is dropped. */
@@ -79,6 +79,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   `);
   // Databases made before the taint flag existed get the column; rows already stored count as untainted (no member input existed).
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "tainted")) db.exec("ALTER TABLE messages ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0");
+  // #484: a file fetched from another Orcie's room post is a row before its bytes arrive: `state` is fetching, unavailable or failed until
+  // they are stored (null = ready, every file before this), `remote_id` the host's handle for it. Anything still fetching at start-up is failed.
+  for (const col of ["state", "remote_id"]) if (!(db.prepare("PRAGMA table_info(files)").all() as Array<{ name: string }>).some((c) => c.name === col)) db.exec(`ALTER TABLE files ADD COLUMN ${col} TEXT`);
+  db.exec("UPDATE files SET state='failed' WHERE state='fetching'");
   // P0: platform notices carry a code (MessageView.noticeCode); older rows have none.
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "notice_code")) db.exec("ALTER TABLE messages ADD COLUMN notice_code TEXT");
   // Commander item 3b: the agent a notice is about (owner views only). Older rows have none.
@@ -206,9 +210,9 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   const view = (r: MsgRow, extra?: { replyCount: number; lastReplyAt: string | null }): MessageView => ({
     conversationId: r.conversation_id, seq: r.seq, senderId: r.sender_id, senderName: r.sender_name,
     senderRole: r.sender_role as MessageView["senderRole"], text: r.text, createdAt: r.created_at,
-    attachments: (q("SELECT id, name, content_type, size FROM files WHERE workspace_id=? AND conversation_id=? AND message_seq=? ORDER BY rowid")
-      .all(workspaceId, r.conversation_id, r.seq) as Array<{ id: string; name: string; content_type: string; size: number }>)
-      .map((f) => ({ url: fileUrl(f.id), contentType: f.content_type, name: f.name, size: Number(f.size) })),
+    attachments: (q("SELECT id, name, content_type, size, state FROM files WHERE workspace_id=? AND conversation_id=? AND message_seq=? ORDER BY rowid")
+      .all(workspaceId, r.conversation_id, r.seq) as Array<{ id: string; name: string; content_type: string; size: number; state: string | null }>)
+      .map((f) => ({ url: f.state ? "" : fileUrl(f.id), contentType: f.content_type, name: f.name, size: Number(f.size), ...(f.state ? { id: f.id, state: f.state as AttachmentState } : {}) })),
     ...(r.parent_seq !== null ? { parentSeq: r.parent_seq } : {}),
     ...(r.client_message_id !== null ? { clientMessageId: r.client_message_id } : {}),
     ...(r.tainted ? { tainted: true } : {}), // owner views only: the HTTP layer and the stream filter drop it for anyone else
@@ -715,13 +719,18 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       return (q("SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id=? AND delivery='pending'").get(workspaceId, cid) as { n: number }).n;
     },
     addFile(f) {
-      q("INSERT INTO files (workspace_id, id, conversation_id, name, content_type, size, created_at) VALUES (?,?,?,?,?,?,?)")
-        .run(workspaceId, f.id, f.conversationId, f.name, f.contentType, f.size, f.createdAt);
+      q("INSERT INTO files (workspace_id, id, conversation_id, name, content_type, size, created_at, state, remote_id) VALUES (?,?,?,?,?,?,?,?,?)")
+        .run(workspaceId, f.id, f.conversationId, f.name, f.contentType, f.size, f.createdAt, f.state ?? null, f.remoteId ?? null);
+    },
+    setFileState(id, state, size, contentType) {
+      if (state === "ready") q("UPDATE files SET state=NULL, size=COALESCE(?,size), content_type=COALESCE(?,content_type) WHERE workspace_id=? AND id=?").run(size ?? null, contentType ?? null, workspaceId, id);
+      else q("UPDATE files SET state=? WHERE workspace_id=? AND id=?").run(state, workspaceId, id);
     },
     file(id) {
-      const r = q("SELECT id, conversation_id, name, content_type, size, created_at, message_seq FROM files WHERE workspace_id=? AND id=?").get(workspaceId, id) as
-        { id: string; conversation_id: string; name: string; content_type: string; size: number; created_at: string; message_seq: number | null } | undefined;
-      return r && { id: r.id, conversationId: r.conversation_id, name: r.name, contentType: r.content_type, size: Number(r.size), createdAt: r.created_at, messageSeq: r.message_seq };
+      const r = q("SELECT id, conversation_id, name, content_type, size, created_at, message_seq, state, remote_id FROM files WHERE workspace_id=? AND id=?").get(workspaceId, id) as
+        { id: string; conversation_id: string; name: string; content_type: string; size: number; created_at: string; message_seq: number | null; state: string | null; remote_id: string | null } | undefined;
+      return r && { id: r.id, conversationId: r.conversation_id, name: r.name, contentType: r.content_type, size: Number(r.size), createdAt: r.created_at, messageSeq: r.message_seq,
+        ...(r.state ? { state: r.state as "fetching" | "unavailable" | "failed" } : {}), ...(r.remote_id ? { remoteId: r.remote_id } : {}) };
     },
     unattachedFiles(before) {
       return (q("SELECT id FROM files WHERE workspace_id=? AND message_seq IS NULL AND created_at<?").all(workspaceId, before.toISOString()) as Array<{ id: string }>).map((r) => r.id);
