@@ -2262,6 +2262,8 @@
  "host.stopped": "Its session starts with its next turn.",
  "host.linked": "Linked to tmux session \"{session}\". Orcie won't start, restart or stop it.",
  "host.noHook": "Its turns run without Orcie's approval checks.",
+ "host.attention.not_claude": "Its tmux session is not running Claude Code.",
+ "host.attention.folder_shared": "Another tmux session runs Claude Code in the same folder, so their replies can't be told apart.",
  "host.linkLost": "Its tmux session has ended, and Orcie won't start it again. Unlink it to start a new session, or lay it off.",
  "host.unlink": "Unlink",
  "host.unlinking": "Unlinking…",

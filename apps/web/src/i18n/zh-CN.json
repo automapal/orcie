@@ -2224,6 +2224,8 @@
  "host.stopped": "它的会话会在下一轮开始时启动。",
  "host.linked": "已关联 tmux 会话“{session}”。Orcie 不会启动、重启或停止它。",
  "host.noHook": "它的轮次不受 Orcie 的审批检查约束。",
+ "host.attention.not_claude": "它的 tmux 会话没有运行 Claude Code。",
+ "host.attention.folder_shared": "另一个 tmux 会话在同一文件夹中运行 Claude Code，无法区分各自的回复。",
  "host.linkLost": "它的 tmux 会话已结束，Orcie 不会自动重新启动。取消关联后可以开始新会话，或让它离职。",
  "host.unlink": "取消关联",
  "host.unlinking": "正在取消关联…",

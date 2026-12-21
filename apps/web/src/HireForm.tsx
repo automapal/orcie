@@ -394,12 +394,12 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
       {host ? null : <label>{tr("hire.notes")}
         <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes} placeholder={tr("hire.notesPh")} onChange={(e) => set("notes", e.target.value)} />
       </label>}
+      {hostError ? <p className="error" role="alert" data-testid="hire-host-error">{hostError}</p> : null}
       <div className="form-actions">
         <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid || hiring}>{host ? (hiring ? tr("hire.submitHiring") : link ? tr("hire.submitLink") : tr("hire.submitHost")) : side ? tr("hire.submitSide") : tr("hire.submit")}</button>
         {side || host ? null : <button type="button" data-testid="hire-skip" onClick={onSkip}>{tr("hire.skip")}</button>}
         <button type="button" data-testid="hire-cancel" onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
-      {hostError ? <p className="error" role="alert" data-testid="hire-host-error">{hostError}</p> : null}
       {side && valid && !host ? (
         <details className="hire-preview" data-testid="hire-preview"><summary>{tr("hire.preview")}</summary><pre>{hirePrompt(d)}</pre></details>
       ) : null}
