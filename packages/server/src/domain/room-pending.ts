@@ -182,7 +182,7 @@ export function createRoomPending(d: RoomPendingDeps) {
       if (!p) return { ok: false, status: 404, code: "pending_not_found" };
       if (accept && p.kind === "invite") {
         const name = p.identifier.endsWith(IDENTIFIER_SUFFIX) ? p.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : undefined;
-        const pid = name ? d.peerByName(name) : undefined;
+        const pid = name ? d.peerByName(name.toLowerCase()) : undefined;
         const why = pid ? d.adoptBlock?.(pid, p.roomId) : undefined;
         // The item stays, so the owner sees why and can decline it (or accept after leaving a room).
         if (why) { d.audit("room.refused", `accept of invite ${p.roomId} from ${p.identifier} refused: ${why}`); return { ok: false, status: 409, code: why }; }
@@ -191,7 +191,7 @@ export function createRoomPending(d: RoomPendingDeps) {
       if (!d.store.answerPending(id, d.now())) return { ok: false, status: 404, code: "pending_not_found" };
       if (h !== undefined) d.settle?.(h);
       const name = p.identifier.endsWith(IDENTIFIER_SUFFIX) ? p.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : undefined;
-      const peerId = name ? d.peerByName(name) : undefined;
+      const peerId = name ? d.peerByName(name.toLowerCase()) : undefined;
       if (p.kind === "apply" && peerId) {
         if (accept && d.hosted(p.roomId)) { if (!d.share(p.roomId, peerId)) d.audit("room.refused", `pairing ${peerId}: share after accept refused`); }
         else d.sendAnswer(peerId, p.roomId, false);
