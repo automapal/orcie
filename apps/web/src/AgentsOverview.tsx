@@ -101,13 +101,13 @@ function workText(work: ReadonlyMap<string, AgentActivityRow> | null | undefined
   })}</span>;
 }
 
-/** #407: how the agent used its sense, counted since the server started (so not tied to the 7 days): NO_REPLY share of its reply turns, agent-only runs, chats paused at the backstop. */
+/** #407: how the agent used its sense, counted since the server started (so not tied to the 7 days): NO_REPLY share of its reply turns, agent-only runs. */
 function senseText(work: ReadonlyMap<string, AgentActivityRow> | null | undefined, key: string, tr: Tr) {
   if (!work) return null;
   const a = work.get(key);
   const rate = a?.noReplyRate == null ? "—" : `${Math.round(a.noReplyRate * 100)}%`;
   const turns = a?.replyTurns ?? 0;
-  const vars = { rate, noReply: String(a?.noReplyTurns ?? 0), turns: String(turns), runs: String(a?.agentOnlyRuns ?? 0), paused: String(a?.chatsPaused ?? 0) };
+  const vars = { rate, noReply: String(a?.noReplyTurns ?? 0), turns: String(turns), runs: String(a?.agentOnlyRuns ?? 0) };
   // #393: before any reply turn there is no share to show in parentheses: just NO_REPLY — and the other counts.
   const counts = turns === 0 ? tr("overview.sense.counts.zero", vars) : tr("overview.sense.counts", vars);
   return <div className="ov-work ov-sense" data-testid={`overview-sense-${key}`}><span className="ov-work-h">{tr("overview.sense")}</span> {counts}</div>;

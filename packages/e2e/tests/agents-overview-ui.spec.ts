@@ -56,7 +56,7 @@ test("Agents overview: Work done shows the counts and a dash for a null PR count
   const counts = page.getByTestId(`overview-work-text-${agent.id}`).locator(".ov-count");
   await expect(counts).toHaveText(["Messages 12", "Turns 1", "Actions 9", "Tasks done 3", "PRs linked —"]);
   expect(await counts.first().evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
-  await expect(page.getByTestId(`overview-sense-${agent.id}`)).toHaveText("Quiet when it should be NO_REPLY — · Agent-only runs 0 · Chats paused 0 · since the server started");
+  await expect(page.getByTestId(`overview-sense-${agent.id}`)).toHaveText("Quiet when it should be NO_REPLY — · Agent-only runs 0 · since the server started");
   expect(asked).toContain("range=7d");
 });
 

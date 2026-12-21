@@ -1593,6 +1593,8 @@ select:disabled { opacity: .55; cursor: default; }
 .invite-section { display: grid; gap: 10px; margin: 8px 0 16px; }
 .invite-form { display: grid; gap: 4px; max-width: 420px; }
 .invite-form label { font-weight: 600; }
+.invite-form[data-testid="room-apply-form"] { margin-top: 16px; }
+.room-apply-heading { font-size: 1em; margin: 0 0 4px; }
 .invite-form .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .invite-form input { flex: 1 1 160px; min-width: 0; }
 .invite-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
@@ -1933,3 +1935,72 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .provider-setup button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 700px) { .provider-setup button { min-height: 44px; } }
 @media (prefers-color-scheme: dark) { .provider-setup-steps li[data-state="done"] { color: #4ac26b; } }
+
+/* Phone density (owner, 2026-12-20): the chat screen kept its desktop padding on a phone. The header and the composer took
+   two tool rows' worth of height, every provider-run call spent a line of its own on the "Input and output" link, and the
+   working bar wrapped its name, state and count over three lines while a Stop button took a quarter of the row. Spacing is
+   tighter here and the link sits at the end of its call's row (it opens below it); the 44 px tap targets stay. */
+/* A call's "Input and output" toggle at the end of its row; the detail opens full width under the row. */
+.post-call { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 2px 8px 2px 10px; }
+.post-call-line { grid-column: 1; grid-row: 1; flex-wrap: wrap; column-gap: 6px; row-gap: 0; }
+.post-call-tool, .post-call-line .ic { flex: none; }
+.post-call-state { padding-left: 8px; }
+.post-call .call-detail-wrap, .activity-calls .call-detail-wrap { display: contents; }
+.post-call .call-toggle, .activity-calls .call-toggle { grid-column: 2; grid-row: 1; justify-self: end; white-space: nowrap; }
+.post-call .call-detail-body, .activity-calls .call-detail-body { grid-column: 1 / -1; grid-row: 2; }
+.activity-calls > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 1px 0; }
+.activity-call-line { grid-column: 1; grid-row: 1; flex-wrap: wrap; row-gap: 0; }
+.activity-tool, .activity-call-line .ic { flex: none; }
+.activity-call-state { padding-left: 8px; }
+@media (max-width: 640px) {
+  .chat-header { padding: 4px 10px; gap: 6px; }
+  .chat-header .avatar-md { width: 32px; height: 32px; font-size: 14px; }
+  .chat-header .back { margin-left: -8px; }
+  .chat-header .stop { padding: 0 10px; }
+  .chat-status { margin-top: 0; }
+  .chat-relaxed { padding: 4px 10px; font-size: 12.5px; gap: 4px; line-height: 1.35; }
+  .pane-scroll { padding: 2px 0 6px; }
+  .pane-day, .pane-new { margin: 6px 10px 2px; }
+  .post { padding: 2px 10px; grid-template-columns: 30px minmax(0, 1fr); gap: 0 8px; }
+  .post .avatar-md { width: 30px; height: 30px; font-size: 13px; border-radius: 7px; }
+  .post-lead { margin-top: 5px; padding-top: 2px; }
+  .post-body { line-height: 1.4; }
+  .post-calls { margin: 2px 0; font-size: 12.5px; }
+  .post-calls > summary { padding: 1px 4px; margin-left: -4px; }
+  .post-calls ol { margin-top: 3px; }
+  /* One fixed two-line call row on a phone, whatever the summary or state length: icon, tool and summary on the first
+     line (the summary cut with an ellipsis, with a gap before "Input and output"), then the state and its time on the
+     second (the reason cut first, the time kept). The link spans both lines, so the row stays its 44 px tap height. */
+  .post-call { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+  .post-call-line { display: contents; }
+  .post-call-line > .ic { grid-column: 1; grid-row: 1; }
+  .post-call-tool { grid-column: 2; grid-row: 1; }
+  .post-call-summary { grid-column: 3; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .post-call-state { grid-column: 1 / 4; grid-row: 2; display: flex; min-width: 0; margin-left: 0; padding-left: 20px; padding-right: 8px; white-space: nowrap; font-size: 11.5px; }
+  .post-call-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .post-call-took { flex: none; white-space: nowrap; }
+  .post-call .call-toggle { grid-column: 4; grid-row: 1 / span 2; align-self: center; }
+  .post-call .call-detail-body { grid-column: 1 / -1; grid-row: 3; }
+  .activity { margin: 4px 8px 8px; padding: 2px 8px; font-size: 12.5px; }
+  .activity-agent { padding: 3px 0; }
+  /* Two lines at most on a phone: the name, what it is doing and Stop on the first, the turn's count under them. */
+  .activity-agent summary { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "dot who what stop" "count count count count"; align-items: center; column-gap: 6px; row-gap: 0; }
+  .activity-agent summary > .dot { grid-area: dot; }
+  .activity .who { grid-area: who; }
+  .activity .what { grid-area: what; flex: none; min-width: 0; }
+  .activity .count { grid-area: count; justify-self: start; margin-left: 0; padding-left: 14px; font-size: 11.5px; }
+  .activity-stop { grid-area: stop; }
+  .activity-calls { margin: 2px 0 0; padding: 0; font-size: 12px; max-height: min(30vh, 220px); }
+  /* The running call's own row already shows its clock while the call list is open: the foot only repeats it. */
+  .activity-agent:has(.activity-calls) .activity-foot { display: none; }
+  .activity-foot { margin-top: 1px; font-size: 11.5px; }
+  .call-toggle { font-size: 11.5px; }
+  .call-detail-body { margin: 4px 0 2px; padding: 6px 8px; }
+  .call-trust { margin-bottom: 4px; }
+  .call-copy { font-size: 11.5px; }
+  .call-pre { padding: 4px 6px; max-height: 240px; }
+  .call-divider { margin: 6px 0; }
+  .mbox { margin: 0 8px 6px; border-radius: 10px; }
+  .mbox-input { min-height: 40px; padding: 8px 12px 2px; }
+  .mbox-bar { padding: 0 4px 2px; }
+}

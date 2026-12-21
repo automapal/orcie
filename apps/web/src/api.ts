@@ -222,6 +222,9 @@ function hostAgentsOf(v: unknown): HostAgentsState {
   const since = typeof o?.since === "string" && !Number.isNaN(Date.parse(o.since)) ? o.since : undefined;
   return o?.on === true ? { on: true, ...(since ? { since } : {}) } : { on: false };
 }
+/** C4 r2: one waiting invite (they offer a room) or application (they ask to join ours). */
+export interface PendingRoomRequest { readonly id: number; readonly kind: "invite" | "apply"; readonly identifier: string; readonly org: string | null; readonly fingerprint: string | null; readonly roomId: string; readonly title: string | null; readonly createdAt: string | number; readonly expiresAt: string | number }
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
@@ -255,7 +258,7 @@ export function agentActivityOf(v: unknown): AgentActivityRow[] {
     const o = x as Record<string, unknown> | null;
     if (!o || typeof o.agentId !== "string" || o.agentId === "") return [];
     return [{ agentId: o.agentId, name: typeof o.name === "string" ? o.name : o.agentId, retired: o.retired === true, messages: count(o.messages), turns: count(o.turns), actions: count(o.actions), tasksDone: count(o.tasksDone),
-      noReplyTurns: count(o.noReplyTurns), replyTurns: count(o.replyTurns), agentOnlyRuns: count(o.agentOnlyRuns), chatsPaused: count(o.chatsPaused),
+      noReplyTurns: count(o.noReplyTurns), replyTurns: count(o.replyTurns), agentOnlyRuns: count(o.agentOnlyRuns),
       noReplyRate: typeof o.noReplyRate === "number" && Number.isFinite(o.noReplyRate) && o.noReplyRate >= 0 && o.noReplyRate <= 1 ? o.noReplyRate : null,
       prsLinked: typeof o.prsLinked === "number" && Number.isFinite(o.prsLinked) && o.prsLinked >= 0 ? Math.floor(o.prsLinked) : null }];
   });
@@ -2093,6 +2096,20 @@ export class Api {
     if (!i) throw new Error("bad response");
     return i;
   }
+  /** C4 r2: ask another Orcie (by its identifier) to join one of its rooms. 200 `{ok:true}`; refusals carry a `code`. */
+  async applyToRoom(identifier: string, roomId: string): Promise<void> { await this.call("POST", "/api/peers/rooms/apply", { identifier, roomId }); }
+  /** C4 r2: invites and applications waiting for this owner's answer, oldest first. `undefined` = no such route on this server. */
+  async pendingRoomRequests(): Promise<readonly PendingRoomRequest[] | undefined> {
+    try {
+      const r = await this.call<{ pending?: unknown }>("GET", "/api/peers/rooms/pending");
+      return (Array.isArray(r?.pending) ? r.pending : []).filter((x): x is PendingRoomRequest => !!x && typeof x === "object" && typeof (x as PendingRoomRequest).id === "number"
+        && ((x as PendingRoomRequest).kind === "invite" || (x as PendingRoomRequest).kind === "apply"));
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined;
+      throw e;
+    }
+  }
+  async answerRoomRequest(id: number, accept: boolean): Promise<void> { await this.call("POST", `/api/peers/rooms/pending/${Math.trunc(id)}/answer`, { accept }); }
   async acceptInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/accept`, {}); }
   async declineInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/decline`, {}); }
   /** Sender only: cancel an open invite (the route answers 404 `invite_ended` for an incoming id). */
