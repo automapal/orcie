@@ -933,7 +933,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const h = roomHost.view(c.id);
     const of = delivery.ownerFacing?.(c.id);
     const t = { ...(delivery.trusted(c.id) ? { trusted: true as const } : {}), ...(of !== undefined ? { ownerFacing: of } : {}) };
-    return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers, ...selfOrgView() } : { ...c, ...t };
+    const ip = roomPending.invitesPending(c.id);
+    const inv = ip.length ? { invitesPending: ip } : {};
+    return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, ...inv, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers, ...selfOrgView() } : { ...c, ...t, ...inv, ...(ip.length ? selfOrgView() : {}) };
   };
   let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
   let externalApi: ExternalApi | undefined;
@@ -6851,6 +6853,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     share: (roomId, peerId) => { const r = roomHost.share(roomId, peerId); if (r.ok) pushRoster(roomId); return r.ok; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()),
     changed: (waiting) => store.publishEvent({ type: "room_pending", waiting }),
+    roomChanged: (roomId) => roomChanged(roomId),
     notify: (item) => {
       const inv = item.kind === "invite";
       const r = requests.ask("platform", item.roomId, { kind: "fyi", title: inv ? `${item.identifier} wants to share the room "${item.title ?? "a room"}" with you` : `${item.identifier} asks to join this room`, urgency: "normal", ...(inv ? {} : { conversationId: item.roomId }), detail: { kind: inv ? "room_invite" : "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } } as never, true, clock.now());
@@ -6870,7 +6873,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     },
   });
   // 2b: an application kept for a pairing that came up before the link was live goes out on the next sweep.
-  const appliedSweep = setInterval(() => { try { for (const p of peerStore.peers()) if (p.state === "active") roomPending.paired(p.name, p.id); } catch { /* closing */ } }, 30_000); appliedSweep.unref();
+  const appliedSweep = setInterval(() => { try { roomPending.sweepInvites(); for (const p of peerStore.peers()) if (p.state === "active") roomPending.paired(p.name, p.id); } catch { /* closing */ } }, 30_000); appliedSweep.unref();
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
   const offInvites = pairingStore?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(pairingStore.list()) })) ?? (() => undefined);
   const offRoomEvents = store.onEvent((_id, json) => {

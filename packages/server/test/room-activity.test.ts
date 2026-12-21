@@ -210,7 +210,7 @@ describe("#359 host receiver and view", () => {
       "room.refused: pairing pB: room.activity refused: not_shared",
       "room.refused: pairing pA: room.activity refused: not_in_room",
       "room.refused: pairing pA: room.activity refused: not_shared",
-      ...Array(4).fill("room.refused: pairing pA: room.activity refused: bad_frame"),
+      "room.refused: pairing pA: room.activity refused: bad_frame", // the four bad frames are one row a minute (throttled)
     ]);
     expect(activity.get("host", "pA", "r1", "ag1")).toBeUndefined();
     // 60 a minute from one peer pass; the 61st is refused and audited.

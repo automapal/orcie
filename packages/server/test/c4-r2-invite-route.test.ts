@@ -68,7 +68,8 @@ describe("C4 r2 host invite by identifier", () => {
     const r = await a.call("POST", `/api/conversations/${rid}/orcies`, { identifier: BETA });
     expect(r.status).toBe(202); expect(await j(r)).toEqual({ status: "pairing", identifier: BETA });
     const st = await j(await a.call("GET", `/api/conversations/${rid}`));
-    expect(JSON.stringify(st)).not.toContain("beta");
+    expect(st.invitesPending).toEqual([{ identifier: BETA, name: "beta", since: expect.any(String) }]);
+    expect(st.sharedWith).toBeUndefined();
   });
   it("an unknown room is 404, and a second invite of the same Orcie is 409 already_shared", async () => {
     const a = await instance("Alpha", async () => true), b = await instance("Beta");

@@ -32,11 +32,35 @@ export function TooBusy({ kind, retryMs = 60_000, onRetry }: { kind: "limit" | "
   );
 }
 
-/** A failed load of the app's own code (a 429 or a dropped connection on the chunk) shows TooBusy, not a blank page. */
-class LoadGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
-  override state = { failed: false };
-  static getDerivedStateFromError(): { failed: boolean } { return { failed: true }; }
-  override render() { return this.state.failed ? <TooBusy kind="load" /> : this.props.children; }
+/** True for a failed load of the app's own code (a dropped connection or a 429 on a chunk), the only error that means "too busy". */
+export function isChunkLoadError(e: unknown): boolean {
+  const name = (e as { name?: unknown } | null)?.name;
+  const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
+  return name === "ChunkLoadError" || /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Loading chunk .* failed|\b429\b/i.test(msg);
+}
+
+/** Any other crash: say so, with the message and a reload, rather than blaming load. */
+export function Broke({ error }: { error: unknown }) {
+  const tr = useT();
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    <main className="signed-out" data-testid="page-broke" role="alert">
+      <h1>{tr("signin.broke.title")}</h1>
+      <p data-testid="page-broke-message">{message}</p>
+      <p><button type="button" className="so-reload" data-testid="reload-page" onClick={() => window.location.reload()}>{tr("signin.busy.reload")}</button></p>
+    </main>
+  );
+}
+
+/** A failed load of the app's own code shows TooBusy; any other render crash shows Broke (with the message), not a blank page. */
+export class LoadGuard extends Component<{ children: ReactNode }, { error?: unknown; failed: boolean }> {
+  override state: { error?: unknown; failed: boolean } = { failed: false };
+  static getDerivedStateFromError(error: unknown): { error: unknown; failed: boolean } { return { error, failed: true }; }
+  override componentDidCatch(error: unknown) { console.error("Orcie render crash:", error); }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return isChunkLoadError(this.state.error) ? <TooBusy kind="load" /> : <Broke error={this.state.error} />;
+  }
 }
 
 type Screen =
