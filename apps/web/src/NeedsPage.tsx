@@ -43,7 +43,7 @@ export function answerWords(r: RequestView): string {
   return o ? t("needs.answer.chose", { option: o }) : t("needs.answer.answered");
 }
 
-export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, roomPendingChanges = 0, onInvitesCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount }: {
+export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, roomPendingChanges = 0, onInvitesCount, onRoomRequestsCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount }: {
   api: Api;
   agents: readonly { id: string; name: string }[];
   /** For the grants picker on an access request (D78). */
@@ -55,6 +55,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   /** C4 r2: bumps on every `room_pending` event; the room request list refetches. */
   roomPendingChanges?: number;
   onInvitesCount?: ((waiting: number) => void) | undefined;
+  onRoomRequestsCount?: ((waiting: number) => void) | undefined;
   onAccessCount?: ((waiting: number) => void) | undefined;
   /** D94: bumps on every `notices` stream event; the security notices show (and report their count) when this is given. */
   noticesChanges?: number;
@@ -74,8 +75,8 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   const [noticesOpen, setNoticesOpen] = useState(0);
   const [invitesOpen, setInvitesOpen] = useState(0);
   const [roomReqOpen, setRoomReqOpen] = useState(0);
-  const reportInvites = useCallback((n: number) => setInvitesOpen(n), []);
-  useEffect(() => { onInvitesCount?.(invitesOpen + roomReqOpen); }, [invitesOpen, roomReqOpen, onInvitesCount]);
+  const reportInvites = useCallback((n: number) => { setInvitesOpen(n); onInvitesCount?.(n); }, [onInvitesCount]);
+  useEffect(() => { onRoomRequestsCount?.(roomReqOpen); }, [roomReqOpen, onRoomRequestsCount]);
   const reportNotices = useCallback((n: number) => { setNoticesOpen(n); onNoticesCount?.(n); }, [onNoticesCount]);
   const [tab, setTab] = useState<NeedsTab>("open");
   const [list, setList] = useState<RequestView[]>([]);
