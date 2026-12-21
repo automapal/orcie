@@ -5908,7 +5908,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (key.endsWith("/peers") || key.endsWith("/orcies")) {
               let sharePeerId: string;
               if (key.endsWith("/orcies")) {
-                // C4 r2: invite by identifier. Only an already paired Orcie; the name statement is rechecked first (design §3).
+                // C4 r2: invite by identifier. A paired Orcie is invited now, after the name statement is rechecked (design §3); an unpaired one starts the pairing and is invited once it is active. net_applied is keyed by identifier and room (not kind), so an invite and an apply for the same room id would replace each other; room ids are random.
                 const ident = body.value && typeof body.value === "object" ? (body.value as Record<string, unknown>)["identifier"] : undefined;
                 if (typeof ident === "string" && parseOrcieIdentifier(ident) === undefined) return send(res, 400, { error: "bad_identifier", code: "bad_identifier" });
                 const ib = parseInviteByIdentifierBody(body.value); if (!ib) return send(res, 400, { error: "send {identifier}", code: "bad_body" });
