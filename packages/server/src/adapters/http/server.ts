@@ -83,7 +83,7 @@ import { openSqlitePairing } from "../sqlite-pairing.js";
 import { cloudClockMs } from "../cloud-time.js";
 import { createPairingStore } from "../pairing-store.js";
 import { createInviteClient } from "../invite-client.js";
-import { createNameStatement } from "../name-statement.js";
+import { createNameStatement, nameHeldBy } from "../name-statement.js";
 import { loadPeerIdentity, instanceIdOf } from "../peer-identity.js";
 import { CLOUD_URL, createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
 import { InstanceLimits, openTunnel } from "@orcie/relay";
@@ -6594,8 +6594,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     nameHolds: async (name, peerId) => {
       const p = peerStore.peer(peerId); if (!p) return false;
       if (!nameStatementOf) return true;
-      const st = await nameStatementOf(name);
-      return st !== undefined && Buffer.from(st.publicKey).equals(p.key) && st.instanceId === p.instanceId;
+      return nameHeldBy(nameStatementOf, name, p.key); // the key alone binds name to peer (see nameHeldBy)
     },
     sendApply: (peerId, roomId) => roomLink!.sendApply(peerId, roomId),
     sendAnswer: (peerId, roomId, accept) => roomLink!.sendAnswer(peerId, roomId, accept),
