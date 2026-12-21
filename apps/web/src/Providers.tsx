@@ -14,6 +14,7 @@ import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
 import { ProviderSetup } from "./ProviderSetup";
 import { ProviderIcon } from "./Icons";
+import { ProviderAccounts } from "./ProviderAccounts";
 import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { bothNodes, bothText } from "./commands";
@@ -359,6 +360,7 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
                   </div>
                 </div>
               ) : null}
+              <ProviderAccounts api={api} providerId={p.id} refreshKey={providers} onChanged={() => { void load(); onChanged?.(); }} onSignedOut={onSignedOut} />
               {p.notSetUp || p.setup !== undefined ? <ProviderSetup api={api} provider={p} name={nameOf(p)} live={providerSetup?.[p.id]} onDone={() => setupDone(p)} onSignedOut={onSignedOut} /> : null}
               {p.id === "claude" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
               {p.id === "gemini" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <GeminiSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}

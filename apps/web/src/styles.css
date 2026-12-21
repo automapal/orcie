@@ -2025,3 +2025,8 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   .mbox-input { min-height: 40px; padding: 8px 12px 2px; }
   .mbox-bar { padding: 0 4px 2px; }
 }
+.provider-accounts ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.provider-accounts li .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.provider-accounts li .row button { font: inherit; font-size: 13px; min-height: 32px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.provider-accounts input { font: inherit; min-height: 32px; max-width: 100%; }
+.provider-account-label { overflow-wrap: anywhere; }

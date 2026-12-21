@@ -58,3 +58,6 @@ export { USAGE_RANGES, type UsageRange } from "@orcie/contract"; // D120
 // D131 export and import (backend-dev's shapes).
 export type { ExportScope, ExportRequest, ExportView, ExportState, ImportPreview, ImportFailure, ImportResult } from "@orcie/contract";
 export { BUNDLE_MAX_BYTES, PASSPHRASE_MIN, PASSPHRASE_MAX } from "@orcie/contract";
+
+export type { ProviderAccount, ProviderAccountsView, ProviderAccountKind } from "@orcie/contract";
+export { PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel } from "@orcie/contract";

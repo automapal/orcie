@@ -18,7 +18,7 @@ import { BUNDLE_MAX_BYTES, type ExportRequest, type ExportView } from "./contrac
 import { normalizeExportList, normalizeExportView, normalizePreview, normalizeResult, type ImportDone, type Preview } from "./exportImport";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
-  type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
+  type AgentView, type ProviderAccount, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
@@ -1352,6 +1352,25 @@ export class Api {
   async geminiSignInFinish(code: string): Promise<void> { await this.call("PUT", "/api/providers/gemini/signin", { code: String(code).trim() }); }
   /** D103: cancel this session's waiting sign-in (404 when there is none, which is fine). */
   async geminiSignInCancel(): Promise<void> { try { await this.call("DELETE", "/api/providers/gemini/signin"); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; } }
+  /** #474: the provider's accounts, oldest first. A malformed row is dropped; an unknown kind reads as "oauth". */
+  async providerAccounts(providerId: string): Promise<readonly ProviderAccount[]> {
+    const b = await this.call<{ accounts?: unknown }>("GET", `/api/providers/${Api.id(providerId)}/accounts`);
+    const out: ProviderAccount[] = [];
+    for (const raw of Array.isArray(b.accounts) ? b.accounts : []) {
+      const a = (raw ?? {}) as Record<string, unknown>;
+      if (typeof a["id"] !== "string" || !isValidId(a["id"]) || typeof a["label"] !== "string") continue;
+      out.push({ id: a["id"], providerId, label: a["label"], signedIn: a["signedIn"] === true, kind: a["kind"] === "key" ? "key" : "oauth", addedAt: typeof a["addedAt"] === "string" ? a["addedAt"] : "" });
+    }
+    return out;
+  }
+  /** #474: rename an account (400 bad_label, 409/400 label_taken, 404 account_unknown). */
+  async renameProviderAccount(providerId: string, accountId: string, label: string): Promise<void> {
+    await this.call("PATCH", `/api/providers/${Api.id(providerId)}/accounts/${Api.id(accountId)}`, { label });
+  }
+  /** #474: sign one account out; the agents on it keep their records and are refused until the owner signs it in again. */
+  async signOutProviderAccount(providerId: string, accountId: string): Promise<void> {
+    await this.call("DELETE", `/api/providers/${Api.id(providerId)}/accounts/${Api.id(accountId)}`);
+  }
   async signOutProvider(providerId: string): Promise<void> {
     await this.call("DELETE", `/api/providers/${Api.id(providerId)}`);
   }
