@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api, type PendingRoomRequest } from "./api";
 import { useT, t } from "./i18n";
+import { until } from "./relativeTime";
 
 /** 403 `2fa_required` means "verify your two-step code": the app's two-step screen takes over, so no refusal line is left behind. */
 const twoStep = (e: unknown) => e instanceof ApiError && e.code === "2fa_required";
@@ -61,7 +62,7 @@ export function RoomApplyForm({ api, onSignedOut }: { api: Api; onSignedOut: () 
 export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onSignedOut }: { api: Api; changes?: number; pollMs?: number; onCount?: (n: number) => void; onSignedOut: () => void }) {
   const tr = useT();
   const [rows, setRows] = useState<readonly PendingRoomRequest[]>([]);
-  const [busy, setBusy] = useState<number | undefined>(undefined);
+  const [busy, setBusy] = useState<{ id: number; accept: boolean } | undefined>(undefined);
   const [error, setError] = useState<{ id: number; text: string } | undefined>(undefined);
   const load = useCallback(async () => {
     try { setRows((await api.pendingRoomRequests()) ?? []); }
@@ -75,7 +76,7 @@ export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onS
   }, [load, pollMs]);
   useEffect(() => { onCount?.(rows.length); }, [rows.length, onCount]);
   async function answer(r: PendingRoomRequest, accept: boolean) {
-    setBusy(r.id); setError(undefined);
+    setBusy({ id: r.id, accept }); setError(undefined);
     try { await api.answerRoomRequest(r.id, accept); await load(); }
     catch (e) {
       if (e instanceof SignedOutError) onSignedOut();
@@ -83,28 +84,42 @@ export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onS
       else if (!twoStep(e)) setError({ id: r.id, text: roomApplyErrorText(e) });
     } finally { setBusy(undefined); }
   }
+  /** #198: a valid future expiry shows in words ("in 7 days"); a missing or past one is left out. Numbers are epoch ms. */
+  const expiresIn = (v: string | number): string | undefined => {
+    const ms = typeof v === "number" ? v : Date.parse(v);
+    if (!Number.isFinite(ms) || ms <= Date.now()) return undefined;
+    const words = until(new Date(ms).toISOString());
+    return words === "" ? undefined : words;
+  };
   if (rows.length === 0) return null;
   return (
     <section className="invite-section" data-testid="room-pending" aria-label={tr("roomPending.label")}>
       <ul className="invite-list">
-        {rows.map((r) => (
-          <li key={r.id} className="invite-card" data-testid="room-pending-row" data-id={r.id} data-kind={r.kind}>
-            <p>{tr(r.kind === "apply" ? "roomPending.apply" : "roomPending.invite", { who: r.org ? `${r.org} (${r.identifier})` : r.identifier, room: r.title ?? r.roomId })}</p>
-            <p className="admin-sub" data-testid="room-pending-consent">{consentText(r)}</p>
-            {r.paired === false ? <p className="admin-sub" data-testid="room-pending-pairs">{tr("roomPending.pairs", { org: r.org ?? r.identifier })}</p> : null}
-            {r.fingerprint ? (
-              <div data-testid="room-pending-fingerprint">
-                <p className="admin-sub">{tr("roomPending.fingerprint", { name: r.org ?? r.identifier })}</p>
-                <p className="room-pending-fp">{r.fingerprint}</p>
+        {rows.map((r) => {
+          const untilText = expiresIn(r.expiresAt);
+          const mine = busy?.id === r.id;
+          return (
+            <li key={r.id} className="invite-card" data-testid="room-pending-row" data-id={r.id} data-kind={r.kind}>
+              <p>{tr(r.kind === "apply" ? "roomPending.apply" : "roomPending.invite", { who: r.org ? `${r.org} (${r.identifier})` : r.identifier, room: r.title ?? r.roomId })}</p>
+              <p className="admin-sub" data-testid="room-pending-consent">{consentText(r)}</p>
+              {r.paired === false ? <p className="admin-sub" data-testid="room-pending-pairs">{tr("roomPending.pairs", { org: r.org ?? r.identifier })}</p> : null}
+              {untilText ? <p className="admin-sub" data-testid="room-pending-expires">{tr("roomPending.expires", { when: untilText })}</p> : null}
+              {r.fingerprint ? (
+                <div data-testid="room-pending-fingerprint">
+                  <p className="admin-sub">{tr("roomPending.fingerprint", { name: r.org ?? r.identifier })}</p>
+                  <p className="room-pending-fp">{r.fingerprint}</p>
+                </div>
+              ) : null}
+              <div className="row">
+                <button type="button" className="primary" data-testid="room-pending-accept" disabled={mine} aria-busy={busy?.id === r.id && busy.accept}
+                  onClick={() => void answer(r, true)}>{mine && busy.accept ? tr("roomPending.accepting") : tr("roomPending.accept")}</button>
+                <button type="button" data-testid="room-pending-decline" disabled={mine} aria-busy={busy?.id === r.id && !busy.accept}
+                  onClick={() => void answer(r, false)}>{mine && !busy.accept ? tr("roomPending.declining") : tr("roomPending.decline")}</button>
               </div>
-            ) : null}
-            <div className="row">
-              <button type="button" className="primary" data-testid="room-pending-accept" disabled={busy === r.id} onClick={() => void answer(r, true)}>{tr("roomPending.accept")}</button>
-              <button type="button" data-testid="room-pending-decline" disabled={busy === r.id} onClick={() => void answer(r, false)}>{tr("roomPending.decline")}</button>
-            </div>
-            {error?.id === r.id ? <p className="error" role="alert" data-testid="room-pending-error">{error.text}</p> : null}
-          </li>
-        ))}
+              {error?.id === r.id ? <p className="error" role="alert" data-testid="room-pending-error">{error.text}</p> : null}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
