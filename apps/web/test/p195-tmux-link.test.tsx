@@ -79,6 +79,21 @@ describe("#195 host tmux link: API and views", () => {
     expect(hostUnlinkErrorText(new ApiError(409, "not_linked"))).toContain("已不再关联");
   });
 
+  it("shows one plain attention line for not_claude and folder_shared, in en and zh-CN", () => {
+    const baseHost = { folder: "/srv/o/site", state: "running" as const, tmuxSession: "work", noHook: true as const };
+    const { rerender } = render(<HostAgentBar host={{ ...baseHost, attention: "not_claude" }} onUnlink={vi.fn(async () => undefined)} onSignedOut={noop} />);
+    expect(screen.getByTestId("host-agent-not-claude")).toHaveTextContent("Its tmux session is not running Claude Code.");
+    expect(screen.queryByTestId("host-agent-folder-shared")).toBeNull();
+    rerender(<HostAgentBar host={{ ...baseHost, attention: "folder_shared" }} onUnlink={vi.fn(async () => undefined)} onSignedOut={noop} />);
+    expect(screen.getByTestId("host-agent-folder-shared")).toHaveTextContent("Another tmux session runs Claude Code in the same folder");
+    expect(screen.queryByTestId("host-agent-not-claude")).toBeNull();
+    act(() => setLocale("zh-CN"));
+    rerender(<HostAgentBar host={{ ...baseHost, attention: "not_claude" }} onUnlink={vi.fn(async () => undefined)} onSignedOut={noop} />);
+    expect(screen.getByTestId("host-agent-not-claude")).toHaveTextContent("它的 tmux 会话没有运行 Claude Code。");
+    rerender(<HostAgentBar host={{ ...baseHost, attention: "folder_shared" }} onUnlink={vi.fn(async () => undefined)} onSignedOut={noop} />);
+    expect(screen.getByTestId("host-agent-folder-shared")).toHaveTextContent("另一个 tmux 会话在同一文件夹中运行 Claude Code");
+  });
+
   it("link lost: a stopped linked session reads as stopped with warning, in en and zh-CN", () => {
     const host = { folder: "/srv/o/site", state: "stopped" as const, tmuxSession: "work", noHook: true as const };
     expect(hostTag(host)).toEqual({ text: "Mac · stopped", title: "Runs on this Mac, as you, in /srv/o/site.", warn: true });

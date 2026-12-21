@@ -16,6 +16,8 @@ export const HOST_AGENT_TEXT = {
   get stopped() { return t("host.stopped"); },
   linked: (session: string) => t("host.linked", { session }),
   get noHook() { return t("host.noHook"); },
+  get notClaude() { return t("host.attention.not_claude"); },
+  get folderShared() { return t("host.attention.folder_shared"); },
   get linkLost() { return t("host.linkLost"); },
   get unlink() { return t("host.unlink"); },
   get unlinking() { return t("host.unlinking"); },
@@ -79,6 +81,8 @@ export function HostAgentBar({ host, onRestart, onUnlink, onSignedOut }: {
           {onUnlink ? <> <button type="button" className="link" data-testid="host-agent-unlink" title={tr("host.unlinkHint")} disabled={busy !== undefined} onClick={() => void unlink()}>{tr(busy === "unlink" ? "host.unlinking" : "host.unlink")}</button></> : null}
         </p>
       ) : null}
+      {host.attention === "not_claude" ? <p className="notice warn" role="status" data-testid="host-agent-not-claude">{tr("host.attention.not_claude")}</p> : null}
+      {host.attention === "folder_shared" ? <p className="notice warn" role="status" data-testid="host-agent-folder-shared">{tr("host.attention.folder_shared")}</p> : null}
       {gone ? <p className="notice warn" role="status" data-testid="host-agent-gone">{tr("host.linkLost")}</p> : null}
       {error ? <p className="error" role="alert" data-testid="host-agent-error">{error}</p> : null}
     </div>
