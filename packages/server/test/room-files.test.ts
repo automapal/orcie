@@ -58,6 +58,15 @@ describe("#484 room files", () => {
     expect(r.guestRows.get(p.ids[0]!)!.state).toBe("unavailable");
     expect(r.audits.some((a) => a.startsWith("room.file_refused"))).toBe(true); expect(r.disk.size).toBe(0);
   });
+  it("the same file twice in one post: the second is not asked, ends failed, is audited and the page is told", async () => {
+    const r = rig();
+    const p = r.guest.prepare({ peerId: "p1", roomId: "r1", conversationId: "m1", files: [ref(), ref()] });
+    r.changed.length = 0;
+    p.go(); await settle(r, p.ids[0]!);
+    expect(r.guestRows.get(p.ids[1]!)!.state).toBe("failed");
+    expect(r.audits.some((a) => a.startsWith("room.file_unavailable") && a.includes("duplicate_in_flight"))).toBe(true);
+    expect(r.changed).toContain("m1");
+  });
   it("too_large on the host and on the guest's own check", async () => {
     const r = rig({ hostFile: { size: 26 * 1024 * 1024 } });
     const p = r.guest.prepare({ peerId: "p1", roomId: "r1", conversationId: "m1", files: [ref()] }); p.go(); await settle(r, p.ids[0]!);

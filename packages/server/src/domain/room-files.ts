@@ -4,6 +4,8 @@
 //         refused `not_found` (the same answer whether the file does not exist or is not theirs) and audited. 25 MB and 10 asks a minute per pairing.
 //   Guest: the post is stored with each file as a row in state `fetching`; the bytes are checked against the size the host announced and
 //         stored like an upload (type read from the bytes, never the declared one). Any refusal or mismatch leaves the row `unavailable` or `failed`.
+// GAPS: `get()` sends a file of up to 25 MB as a loop of `d.send` calls with no backpressure from the link, so the whole file can sit in the
+//       send queue at once. Bounded by the 25 MB cap and 10 asks a minute per pairing; a flow-controlled send is a later change.
 import { PassThrough } from "node:stream";
 import { ROOM_LIMITS, type RoomFileRef, type RoomFileRefusal } from "@orcie/contract";
 import type { FileDisk } from "../adapters/file-disk.js";
@@ -157,7 +159,9 @@ export function createRoomFiles(d: RoomFilesDeps): RoomFiles {
       }
       return { ids, go: () => {
         for (const fx of todo) {
-          if (fetches.has(key(fx.peerId, fx.remoteId))) { d.store.setFileState(fx.guestId, "failed"); continue; } // the same file twice in flight: the second is not asked
+          if (fetches.has(key(fx.peerId, fx.remoteId))) {
+            d.store.setFileState(fx.guestId, "failed"); d.audit("room.file_unavailable", `pairing ${fx.peerId}: file ${fx.remoteId} in room ${fx.roomId}: duplicate_in_flight`); d.changed(fx.conversationId); continue;
+          } // the same file twice in flight: the second is not asked
           fetches.set(key(fx.peerId, fx.remoteId), fx);
           const q = queue.get(fx.peerId) ?? []; q.push(fx); queue.set(fx.peerId, q);
         }
