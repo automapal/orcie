@@ -2615,5 +2615,7 @@
  "ext.link.new": "新配对码",
  "ext.link.done": "完成",
  "ext.link.cliClaude": "Claude Code",
- "ext.link.cliCodex": "Codex"
+ "ext.link.cliCodex": "Codex",
+ "ext.link.mcpTitle": "或者让已打开的会话按需读取",
+ "ext.link.mcpHow": "先用上面的命令连接一次，再把 `orcie-external mcp` 作为 MCP 服务器加入该会话的配置，不要在其中放令牌。之后 {name} 即可读取收件箱和房间并发言；不会向它推送任何内容，Orcie 不会触发它的回合。"
 }
