@@ -959,9 +959,15 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .remote-dm-form textarea { width: 100%; box-sizing: border-box; }
 .pair-section .muted { color: var(--muted); }
 /* Settings → AI providers (P1): same look as the pairing section. */
-.provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+@media (max-width: 700px) { .provider-list { grid-template-columns: minmax(0, 1fr); } }
 .provider-row { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-.provider-head { margin: 0 0 8px; }
+.provider-row { min-width: 0; }
+.provider-head { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; min-height: 44px; }
+.provider-title { display: grid; gap: 2px; min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.provider-icon { flex: none; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); background: color-mix(in srgb, var(--fg) 6%, var(--bg)); color: var(--fg); }
+.provider-icon .ic { width: 22px; height: 22px; }
+.provider-letter { font-weight: 700; font-size: 17px; line-height: 1; }
 .provider-state { font-size: 13px; }
 .provider-state.on { color: #1a7f37; }
 /* D102: relaxed mode on is a warning, not a good state (commander's nit on 1f86a8a2). */
@@ -1256,7 +1262,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
 @media (max-width: 640px) { .phone-notice { display: block; } }
 
 /* Provider sign-out: a small secondary button, then an inline confirm (it stops that provider's agents). */
-.provider-head .provider-signout { font: inherit; font-size: 13px; margin-left: 8px; padding: 4px 10px; min-height: 32px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.provider-head .provider-signout { font: inherit; font-size: 13px; flex: none; padding: 4px 10px; min-height: 32px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .provider-confirm { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--bad); border-radius: 8px; background: color-mix(in srgb, var(--bad) 6%, transparent); }
 .provider-confirm p { margin: 0 0 8px; }
 .provider-confirm .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -2023,3 +2029,22 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   .mbox-input { min-height: 40px; padding: 8px 12px 2px; }
   .mbox-bar { padding: 0 4px 2px; }
 }
+
+/* #474: accounts on a provider card. */
+.provider-accounts { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); min-width: 0; }
+.provider-accounts h3 { font-size: 14px; margin: 0 0 8px; }
+.account-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.account-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.account-main { display: grid; min-width: 0; flex: 1 1 160px; }
+.account-label { overflow-wrap: anywhere; }
+.account-meta { font-size: 13px; color: var(--muted); }
+.account-actions, .account-rename, .account-add .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.account-rename { flex: 1 1 100%; }
+.account-rename label, .account-add label { display: grid; gap: 4px; font-size: 13px; flex: 1 1 200px; min-width: 0; }
+.account-rename input, .account-add input { font: inherit; min-height: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); min-width: 0; }
+.account-rename input[aria-invalid="true"], .account-add input[aria-invalid="true"] { border-color: var(--bad); }
+.provider-accounts button { font: inherit; min-height: 36px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.provider-accounts button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+.account-row .provider-confirm { flex: 1 1 100%; }
+.account-add { margin-top: 8px; }
+@media (max-width: 700px) { .provider-accounts button, .account-rename input, .account-add input { min-height: 44px; } }

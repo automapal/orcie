@@ -42,3 +42,24 @@ export function Icon({ name }: { name: IconName }) {
 export function Logo() {
   return <svg className="logo" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fillRule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zm0 4a5.5 5.5 0 110 11 5.5 5.5 0 010-11z" /><circle cx="12" cy="12" r="2.5" /></svg>;
 }
+
+/** Simple local marks for the AI providers (no remote fetch, #473). They are plain shapes of our own, drawn in the text colour. */
+const MARKS: Readonly<Record<string, ReactElement>> = {
+  claude: <path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" />,
+  openai: <><path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z" /><path d="M12 8l3.5 2v4L12 16l-3.5-2v-4z" /></>,
+  gemini: <path d="M12 3c.6 5.2 3.8 8.4 9 9-5.2.6-8.4 3.8-9 9-.6-5.2-3.8-8.4-9-9 5.2-.6 8.4-3.8 9-9z" />,
+  deepseek: <><path d="M3.5 13c2-4.5 6-6.5 10-5.5 2.8.7 4.8 2.7 5.5 5.5-2 0-3 1-4 2.5-1.5 2-4 2.5-6.5 1.5-2.5-1-4-2-5-4z" /><circle cx="15.5" cy="11.2" r=".7" fill="currentColor" stroke="none" /></>,
+  openrouter: <path d="M3 12h5c3 0 3-6 7-6h3M3 12h5c3 0 3 6 7 6h3M16 3.5L19 6l-3 2.5M16 15.5l3 2.5-3 2.5" />,
+};
+
+/** A provider's mark in a round badge. A provider with no mark of its own gets its first letter (a neutral mark). */
+export function ProviderIcon({ id, name }: { id: string; name: string }) {
+  const mark = MARKS[id];
+  return (
+    <span className="provider-icon" data-testid={`provider-icon-${id}`} data-mark={mark ? id : "letter"} aria-hidden="true">
+      {mark
+        ? <svg className="ic" viewBox="0 0 24 24" focusable="false">{mark}</svg>
+        : <span className="provider-letter">{(Array.from(name.trim())[0] ?? "?").toUpperCase()}</span>}
+    </span>
+  );
+}
