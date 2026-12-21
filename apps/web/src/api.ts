@@ -5,7 +5,7 @@ import { purposeProblem } from "./roomPurpose";
 import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
-import { USAGE_RANGES, type UsageRange } from "./contract";
+import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
@@ -1268,8 +1268,8 @@ export class Api {
    * Fails closed: a link that isn't https on auth.openai.com, or a malformed answer, is refused as provider_unreachable and
    * never shown. `userCode` is in this answer only; the caller keeps it in memory and drops it when the flow ends.
    */
-  async startProviderSignIn(providerId: string): Promise<DeviceSignIn> {
-    const b = await this.call<{ id?: unknown; verificationUrl?: unknown; userCode?: unknown; expiresAt?: unknown }>("POST", `/api/providers/${Api.id(providerId)}/signin`, {});
+  async startProviderSignIn(providerId: string, label?: string): Promise<DeviceSignIn> {
+    const b = await this.call<{ id?: unknown; verificationUrl?: unknown; userCode?: unknown; expiresAt?: unknown }>("POST", `/api/providers/${Api.id(providerId)}/signin`, label === undefined ? {} : { label });
     const expires = typeof b.expiresAt === "string" ? Date.parse(b.expiresAt) : NaN;
     if (typeof b.id !== "string" || !isValidId(b.id) || !isOpenAISignInUrl(b.verificationUrl) || typeof b.userCode !== "string"
       || !/^[A-Za-z0-9-]{4,32}$/.test(b.userCode) || !Number.isFinite(expires)) {
@@ -1289,18 +1289,18 @@ export class Api {
     await this.call("DELETE", `/api/providers/${Api.id(providerId)}/signin${flow === undefined ? "" : `/${Api.id(flow)}`}`);
   }
   /** D138b: the owner's own key for a provider that signs in with one (DeepSeek). Sent once, whitespace trimmed; the server checks its shape (400 token_invalid) and refuses plain http (403 needs_encrypted_connection). */
-  async saveProviderKey(providerId: string, pasted: string): Promise<void> {
-    await this.call("PUT", `/api/providers/${encodeURIComponent(providerId)}`, { token: pasted.trim() });
+  async saveProviderKey(providerId: string, pasted: string, label?: string): Promise<void> {
+    await this.call("PUT", `/api/providers/${encodeURIComponent(providerId)}`, label === undefined ? { token: pasted.trim() } : { token: pasted.trim(), label });
   }
   /**
    * Owner only, D59 step 1: store a token made with `claude setup-token`. The page cleans and checks it the same way the server
    * does (normalizeClaudeToken, then the contract pattern) and sends only the cleaned value; the server answers 204 and never
    * returns any of it. A token that fails the check is refused here as `token_invalid` without a request.
    */
-  async saveClaudeToken(pasted: string): Promise<void> {
+  async saveClaudeToken(pasted: string, label?: string): Promise<void> {
     const token = normalizeClaudeToken(pasted);
     if (!isClaudeToken(token)) throw new ApiError(400, "token_invalid");
-    await this.call("PUT", "/api/providers/claude", { token });
+    await this.call("PUT", "/api/providers/claude", label === undefined ? { token } : { token, label });
   }
   // The owner's password vault (spec 07.2, D37, contract vault.ts). No route ever returns a secret; the page sends one
   // only when adding an entry or replacing its secret.
@@ -1345,17 +1345,36 @@ export class Api {
   }
   /** Owner only: sign out of a provider. Its agents then show provider_signed_out. */
   /** D103: start the owner's Google sign-in for Gemini. The answer's URL is only ever Google's own sign-in page. */
-  async geminiSignInStart(): Promise<string> {
-    const r = await this.call<{ url?: unknown }>("POST", "/api/providers/gemini/signin", {});
+  async geminiSignInStart(label?: string): Promise<string> {
+    const r = await this.call<{ url?: unknown }>("POST", "/api/providers/gemini/signin", label === undefined ? {} : { label });
     if (!isGoogleSignInUrl(r?.url)) throw new Error("not a Google sign-in address");
     return r.url;
   }
   /** D103: finish with the code Google showed. 204 once signed in; 400 no_flow | bad_code | exchange_failed | no_project. */
-  async geminiSignInFinish(code: string): Promise<void> { await this.call("PUT", "/api/providers/gemini/signin", { code: String(code).trim() }); }
+  async geminiSignInFinish(code: string, label?: string): Promise<void> { await this.call("PUT", "/api/providers/gemini/signin", label === undefined ? { code: String(code).trim() } : { code: String(code).trim(), label }); }
   /** D103: cancel this session's waiting sign-in (404 when there is none, which is fine). */
   async geminiSignInCancel(): Promise<void> { try { await this.call("DELETE", "/api/providers/gemini/signin"); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; } }
   async signOutProvider(providerId: string): Promise<void> {
     await this.call("DELETE", `/api/providers/${Api.id(providerId)}`);
+  }
+  /** #474, owner only: the provider's accounts, oldest first. Rows the server mis-shapes are dropped. */
+  async providerAccounts(providerId: string): Promise<readonly ProviderAccount[]> {
+    const b = await this.call<{ accounts?: unknown }>("GET", `/api/providers/${Api.id(providerId)}/accounts`);
+    const out: ProviderAccount[] = [];
+    for (const a of Array.isArray(b?.accounts) ? b.accounts as Array<Record<string, unknown>> : []) {
+      if (typeof a?.["id"] === "string" && isValidId(a["id"]) && typeof a["label"] === "string" && typeof a["signedIn"] === "boolean") {
+        out.push({ id: a["id"], providerId, label: a["label"], signedIn: a["signedIn"], kind: a["kind"] === "key" ? "key" : "oauth", addedAt: typeof a["addedAt"] === "string" ? a["addedAt"] : "" });
+      }
+    }
+    return out;
+  }
+  /** #474: rename one account. 409 label_taken, 400 bad_label, 404 account_unknown. */
+  async renameProviderAccount(providerId: string, accountId: string, label: string): Promise<void> {
+    await this.call("PATCH", `/api/providers/${Api.id(providerId)}/accounts/${Api.id(accountId)}`, { label });
+  }
+  /** #474: sign one account out; the provider's other accounts stay signed in. */
+  async signOutProviderAccount(providerId: string, accountId: string): Promise<void> {
+    await this.call("DELETE", `/api/providers/${Api.id(providerId)}/accounts/${Api.id(accountId)}`);
   }
   /** A top-level message and its replies. No grant on the conversation means 404, like the conversation. */
   async thread(conversationId: string, seq: number): Promise<ThreadView> {

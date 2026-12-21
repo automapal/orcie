@@ -8,9 +8,9 @@ import { ApiError, SignedOutError, type Api } from "./api";
 import { useT } from "./i18n";
 import { SecretInput, clearSecret } from "./SecretInput";
 
-export function DeepSeekKey({ api, onSignedIn, onSignedOut }: { api: Api; onSignedIn: () => void; onSignedOut: () => void }) {
+export function DeepSeekKey({ api, onSignedIn, onSignedOut, label, startOpen = false }: { api: Api; onSignedIn: () => void; onSignedOut: () => void; /** #474: makes a new account with this label; the form opens at once. */ label?: string; startOpen?: boolean }) {
   const tr = useT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const field = useRef<HTMLInputElement>(null);
   const [filled, setFilled] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -23,11 +23,13 @@ export function DeepSeekKey({ api, onSignedIn, onSignedOut }: { api: Api; onSign
     wipe(); // cleared on send, whatever the answer
     setError(undefined);
     setBusy(true);
-    try { await api.saveProviderKey("deepseek", pasted); setOpen(false); onSignedIn(); }
+    try { await (label === undefined ? api.saveProviderKey("deepseek", pasted) : api.saveProviderKey("deepseek", pasted, label)); setOpen(false); onSignedIn(); }
     catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
       const code = e instanceof ApiError ? e.code : undefined;
-      setError(code === "token_invalid" ? tr("settings.providers.deepseek.invalid")
+      setError(code === "label_taken" ? tr("settings.providers.accounts.labelTaken")
+        : code === "bad_label" ? tr("settings.providers.accounts.badLabel", { max: 60 })
+        : code === "token_invalid" ? tr("settings.providers.deepseek.invalid")
         : code === "needs_encrypted_connection" ? tr("settings.providers.deepseek.needsHttps")
         : tr("settings.providers.deepseek.failed"));
     } finally { setBusy(false); }

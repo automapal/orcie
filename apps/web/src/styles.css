@@ -2025,3 +2025,22 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   .mbox-input { min-height: 40px; padding: 8px 12px 2px; }
   .mbox-bar { padding: 0 4px 2px; }
 }
+
+/* #474: accounts on a provider card. */
+.provider-accounts { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); min-width: 0; }
+.provider-accounts h3 { font-size: 14px; margin: 0 0 8px; }
+.account-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.account-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.account-main { display: grid; min-width: 0; flex: 1 1 160px; }
+.account-label { overflow-wrap: anywhere; }
+.account-meta { font-size: 13px; color: var(--muted); }
+.account-actions, .account-rename, .account-add .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.account-rename { flex: 1 1 100%; }
+.account-rename label, .account-add label { display: grid; gap: 4px; font-size: 13px; flex: 1 1 200px; min-width: 0; }
+.account-rename input, .account-add input { font: inherit; min-height: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); min-width: 0; }
+.account-rename input[aria-invalid="true"], .account-add input[aria-invalid="true"] { border-color: var(--bad); }
+.provider-accounts button { font: inherit; min-height: 36px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.provider-accounts button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+.account-row .provider-confirm { flex: 1 1 100%; }
+.account-add { margin-top: 8px; }
+@media (max-width: 700px) { .provider-accounts button, .account-rename input, .account-add input { min-height: 44px; } }
