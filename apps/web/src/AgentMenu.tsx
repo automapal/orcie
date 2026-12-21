@@ -268,6 +268,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
           onSave={async (c) => {
             const r = await actions.onResources!(agent.id, c);
             if ("diskGb" in c) { setNote({ text: t("agent.res.disk", { name: agent.name, gb: c.diskGb }), error: false }); return; }
+            if (c.providerAccountId !== undefined && c.providerId === undefined) { setNote({ text: t("agent.res.accountChanged", { name: agent.name }), error: false }); return; }
             const s = { ...agent.size!, ...c };
             const moved = c.providerId !== undefined ? t("agent.res.moves", { model: s.model }) : "";
             const size = `${s.cpus} CPU, ${s.memoryMb / 1024} GB`;

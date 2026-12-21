@@ -5,6 +5,7 @@ import { ModelSelect } from "./ModelSelect";
 import { orgOptions } from "./OrgTreeList";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ProviderModels } from "./api";
+import type { ProviderAccount } from "./contract";
 import { inProviderOrder, signedInFirst } from "./providerOrder";
 import { modelLabel } from "./ResourcesDialog";
 import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, type HirePlanView } from "./contract";
@@ -15,7 +16,7 @@ import { formatDate } from "./i18n/dates";
 
 /** D114: a hire that runs Claude Code on the owner's Mac. The owner makes it directly (HR's hire tool never makes one). */
 export interface HostHire {
-  name: string; folder: string; model?: string | undefined;
+  name: string; folder: string; model?: string | undefined; providerAccountId?: string | undefined;
   role: string; skills: string; startingMemory: string;
   /** For the org chart, set right after the hire: team, who it reports to (an agent name, "" for you), what it is for. */
   team: string; managerName: string; purpose: string;
@@ -28,7 +29,7 @@ export function hostHireErrorText(e: unknown): string {
   return t(code !== undefined && HOST_ERRORS.includes(code) ? key : "hire.err.default");
 }
 const HOST_ERRORS: readonly string[] = ["folder_not_absolute", "folder_missing", "folder_outside_home", "folder_is_home", "folder_in_data", "folder_unsafe",
-  "host_agents_unavailable", "host_agents_off", "first_owner_only", "host_claude_only", "host_no_container_options", "name_taken", "provider_not_signed_in"];
+  "host_agents_unavailable", "host_agents_off", "first_owner_only", "host_claude_only", "host_no_container_options", "name_taken", "provider_not_signed_in", "account_not_for_provider"];
 const FOLDER_MAX = 1024;
 /** A folder the server may accept: absolute, or ~/ and more. The server does the real checks. */
 export const hostFolderOk = (f: string): boolean => { const t = f.trim(); return t.length <= FOLDER_MAX && !/[\0\n\r]/.test(t) && (/^\/./.test(t) || /^~\/./.test(t)); };
@@ -40,6 +41,8 @@ export interface HireDraft {
   skills?: string; startingMemory?: string;
   /** P0: the AI provider and one of its models. Left out when the providers couldn't be read; HR then uses its defaults. */
   provider?: { id: string; name: string } | undefined; model?: string | undefined;
+  /** #474: the provider account it runs on. Absent: the provider's first signed-in account. [automapal-orcie-fe-4] */
+  providerAccount?: { id: string; label: string } | undefined;
 }
 export const SIZES = { small: "Small · 1 CPU, 2 GB", standard: "Standard · 2 CPUs, 4 GB", large: "Large · 4 CPUs, 8 GB" } as const;
 // The contract limits exactly (QA on b10b5cd), so anything HR would refuse is caught here: role as the profile role, team as
@@ -74,7 +77,7 @@ export { signedInFirst };
 /** The time of a plan, for "HR filled this in at 10:42". */
 const clock = (at: string) => formatDate(at, { hour: "2-digit", minute: "2-digit" });
 
-export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel, side = false, proposal, onHireHost, onSignedOut, focusKey = 0 }: {
+export function HireForm({ agents, takenNames, loadProviders, loadAccounts, onOpenSettings, onDone, onSkip, onCancel, side = false, proposal, onHireHost, onSignedOut, focusKey = 0 }: {
   /** D114: set for an owner while host agents are on. Hires straight away; resolves once the agent exists. */
   onHireHost?: ((h: HostHire) => Promise<void>) | undefined;
   onSignedOut?: (() => void) | undefined;
@@ -90,6 +93,8 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
   takenNames: readonly string[];
   /** P0: GET /api/models. The provider step shows only when more than one provider is signed in. */
   loadProviders?: (() => Promise<readonly ProviderModels[]>) | undefined;
+  /** #474: GET /api/providers/:id/accounts; absent (or failing) leaves the account unset (the provider's first signed-in account). [automapal-orcie-fe-4] */
+  loadAccounts?: ((providerId: string) => Promise<readonly ProviderAccount[]>) | undefined;
   onOpenSettings?: (() => void) | undefined;
   /** Gets the request text; the app opens HR's DM with it in the message box. */
   onDone: (prompt: string) => void;
@@ -103,9 +108,13 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
   useEffect(() => { if (focusKey > 0) nameRef.current?.focus(); }, [focusKey]);
   // undefined while loading or when the list couldn't be read (the request then names no provider, as before P0).
   const [providers, setProviders] = useState<ProviderModels[] | undefined>(undefined);
+  const [accounts, setAccounts] = useState<readonly ProviderAccount[]>([]);
+  const [accountsFor, setAccountsFor] = useState<string | undefined>(undefined);
+  const loadAccountsRef = useRef(loadAccounts); loadAccountsRef.current = loadAccounts;
+  const onSignedOutRef = useRef(onSignedOut); onSignedOutRef.current = onSignedOut;
   // Every provider this Orcie knows, signed in or not, so the owner sees the choice (and how to unlock one) up front.
   const [known, setKnown] = useState<readonly ProviderModels[]>([]);
-  const pick = (p: ProviderModels | undefined) => setD((o) => ({ ...o, provider: p ? { id: p.id, name: p.name } : undefined, model: p?.defaultModel }));
+  const pick = (p: ProviderModels | undefined) => setD((o) => ({ ...o, provider: p ? { id: p.id, name: p.name } : undefined, model: p?.defaultModel, providerAccount: undefined }));
   useEffect(() => {
     if (!loadProviders) return;
     let live = true;
@@ -141,6 +150,41 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
   // D114: where it runs. "host" only while onHireHost is given; the folder is sent as typed (the server expands ~/).
   const [where, setWhere] = useState<"container" | "host">("container");
   const host = where === "host" && onHireHost !== undefined;
+  // #474: the account picker is only for agents that run on this Mac; an HR hire has no providerAccountId yet. [automapal-orcie-fe-4]
+  const accountProvider = host ? "claude" : undefined;
+  useEffect(() => {
+    setAccounts([]); setAccountsFor(undefined);
+    const pid = accountProvider;
+    const load = loadAccountsRef.current;
+    if (!pid) { setD((o) => o.providerAccount ? { ...o, providerAccount: undefined } : o); return; }
+    if (!load) return;
+    let live = true;
+    load(pid).then((list) => {
+      if (!live) return;
+      setAccounts(list); setAccountsFor(pid);
+      // Same picker as Resources (#474): shown only with 2+ signed-in accounts; the first signed-in one is preselected.
+      const signedIn = list.filter((a) => a.signedIn);
+      const first = signedIn.length >= 2 ? signedIn[0] : undefined;
+      setD((o) => {
+        if (!host && o.provider?.id !== pid) return o;
+        return { ...o, providerAccount: first ? { id: first.id, label: first.label } : undefined };
+      });
+    }, (err) => {
+      if (!live) return;
+      if (err instanceof SignedOutError) onSignedOutRef.current?.();
+    });
+    return () => { live = false; };
+  }, [accountProvider, host]);
+  const signedInAccounts = accounts.filter((a) => a.signedIn);
+  const showAccount = accountProvider !== undefined && accountsFor === accountProvider && signedInAccounts.length >= 2;
+  const accountPicker = showAccount ? (
+    <label>{tr("hire.account")}
+      <select data-testid="hire-account" value={d.providerAccount?.id ?? signedInAccounts[0]?.id ?? ""}
+        onChange={(e) => { const a = signedInAccounts.find((x) => x.id === e.target.value); setD((o) => ({ ...o, providerAccount: a ? { id: a.id, label: a.label } : undefined })); }}>
+        {signedInAccounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+      </select>
+    </label>
+  ) : null;
   const [folder, setFolder] = useState("");
   const [hostModel, setHostModel] = useState<string | undefined>(undefined);
   const [hiring, setHiring] = useState(false);
@@ -162,7 +206,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
     if (!host) { onDone(hirePrompt(d)); return; }
     setHiring(true); setHostError(undefined);
     try {
-      await onHireHost!({ name, folder: folder.trim(), model: claude ? (hostModel ?? claude.defaultModel) : undefined, role: d.role.trim(),
+      await onHireHost!({ name, folder: folder.trim(), model: claude ? (hostModel ?? claude.defaultModel) : undefined, ...(d.providerAccount ? { providerAccountId: d.providerAccount.id } : {}), role: d.role.trim(),
         skills: (d.skills ?? "").trim(), startingMemory: (d.startingMemory ?? "").trim(), team: d.team.trim(), managerName: d.managerName, purpose: d.purpose.trim() });
     } catch (err) {
       if (err instanceof SignedOutError) { onSignedOut?.(); return; }
@@ -219,6 +263,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
                 aria-invalid={folder.trim() !== "" && !hostFolderOk(folder)} onChange={(e) => { setFolder(e.target.value); setHostError(undefined); }} />
               {folder.trim() !== "" && !hostFolderOk(folder) ? <span className="field-error" data-testid="hire-host-folder-error">{tr("hire.folderBad")}</span> : null}
             </label>
+            {accountPicker}
             {claude ? <label>{tr("hire.model")}
               <select data-testid="hire-host-model" value={hostModel ?? claude.defaultModel} onChange={(e) => setHostModel(claude.models.includes(e.target.value) ? e.target.value : claude.defaultModel)}>
                 {claude.models.map((m) => <option key={m} value={m}>{m === claude.defaultModel ? tr("hire.recommended", { model: modelLabel(m) }) : modelLabel(m)}</option>)}

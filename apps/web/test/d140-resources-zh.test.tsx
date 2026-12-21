@@ -31,7 +31,7 @@ describe("D140 Resources and model in zh-CN", () => {
   });
   it("every refusal and model name is Chinese", () => {
     act(() => setLocale("zh-CN"));
-    const codes = ["limits_failed", "model_not_supported", "model_not_for_provider", "provider_via_resources", "provider_switch_running", "provider_not_signed_in", "disk_too_small",
+    const codes = ["limits_failed", "model_not_supported", "model_not_for_provider", "provider_via_resources", "provider_switch_running", "provider_not_signed_in", "account_not_for_provider", "disk_too_small",
       "disk_shrink_needs_stop", "disk_resize_running", "disk_resize_failed", "no_disk", "bad_resources"];
     const texts = codes.map((c) => resourcesErrorText(new ApiError(400, c)));
     expect(new Set(texts).size).toBe(codes.length);
