@@ -143,7 +143,13 @@ test("tmux_session_linked and tmux_session_gone read plainly in zh-CN, posting o
   await expect(form.getByTestId("hire-host-sessions-loading")).toHaveCount(0);
   postError = "tmux_session_gone";
   await form.getByTestId("hire-submit").click();
-  await expect(form.getByTestId("hire-host-error")).toContainText("已不在这台 Mac 上运行");
+  const error = form.getByTestId("hire-host-error");
+  await expect(error).toContainText("已不在这台 Mac 上运行");
   expect(await noOverflow(page)).toBe(0);
-  await form.screenshot({ path: test.info().outputPath("host-link-error-zh-390.png") });
+  // The form is taller than a phone screen inside the scrolling plan panel: scroll the error fully into view and take a
+  // viewport shot (an element shot of the tall form produced a blank band with the hidden skip link and cut the error off).
+  await form.getByTestId("hire-cancel").scrollIntoViewIfNeeded();
+  await expect(error).toBeInViewport({ ratio: 1 });
+  await expect(form.getByTestId("hire-submit")).toBeInViewport();
+  await page.screenshot({ path: test.info().outputPath("host-link-error-zh-390.png") });
 });
