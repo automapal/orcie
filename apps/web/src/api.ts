@@ -23,6 +23,7 @@ import {
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
+import { normalizeServerDrain, type ServerDrain } from "./drain";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
 import { normalizeBrowserView } from "./browser/state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
@@ -984,8 +985,8 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; lan: boolean; tailscale: boolean; sharedAgents: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown; lan?: unknown; tailscale?: unknown; sharedAgents?: unknown } } | undefined)?.features;
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; lan: boolean; tailscale: boolean; sharedAgents: boolean; drain: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown; lan?: unknown; tailscale?: unknown; sharedAgents?: unknown; drain?: unknown } } | undefined)?.features;
     // D98: `invites` is on only when the pairing record is wired; off, the page never calls /api/peers/invites (it would answer 501).
     return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true, invites: f?.invites === true,
       // D131: Settings → Export and import shows only once the server serves /api/exports and /api/imports.
@@ -995,7 +996,9 @@ export class Api {
       // D107: Settings → Connections reads GET /api/tailscale only once the server serves it.
       tailscale: f?.tailscale === true,
       // C3 (D82): the share screen and the peer budget call their routes only once the server serves them.
-      sharedAgents: f?.sharedAgents === true };
+      sharedAgents: f?.sharedAgents === true,
+      // #453: GET /api/drain (and Update now) are called only once the server serves them; an older server logs no 404.
+      drain: f?.drain === true };
   }
   /**
    * Which Orcie this is (owner's request: the UI shows the version). GET /api/version: owner-only, and unlike /api/status it
@@ -1684,6 +1687,13 @@ export class Api {
     catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
   }
   async pauseState(): Promise<PauseState> { return normalizePause(await this.call("GET", "/api/pause")); }
+  /** #453: the upgrade drain state (owner only); an older server without the route means no drain. */
+  async drainStatus(): Promise<ServerDrain | undefined> {
+    try { return normalizeServerDrain(await this.call<unknown>("GET", "/api/drain")); }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** #453: skip waiting for running turns so the update can proceed (owner only). */
+  async skipDrain(): Promise<void> { await this.call<unknown>("POST", "/api/drain/skip", {}); }
   /** Owner only (U8): the emergency stop. One click, no code. */
   async pauseAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/pause", {})); }
   /** Owner only (U8): resume; agents with unseen messages are woken once. */
