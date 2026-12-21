@@ -1,0 +1,81 @@
+// #558 slice 2: the Local model card (endpoints, check again, tools chip) and local models in the hire picker. [automapal-orcie-fe-2]
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, type Api, type LocalEndpoint, type ProviderModels } from "../src/api";
+import { HireForm } from "../src/HireForm";
+import { LocalModelCard, localErrorKey } from "../src/LocalModelCard";
+import { setLocale } from "../src/i18n";
+import en from "../src/i18n/en.json";
+import zh from "../src/i18n/zh-CN.json";
+
+afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
+
+const ep = (id: string, label: string, models: string[], bad: string[] = []): LocalEndpoint =>
+  ({ id, label, baseUrl: `http://10.0.0.${id.length}:8000`, hasKey: id === "acct_a", models, toolsOk: Object.fromEntries(models.map((m) => [m, !bad.includes(m)])), lastCheck: "2026-12-20T10:00:00Z" });
+
+function fakeApi(list: LocalEndpoint[]) {
+  return { localEndpoints: vi.fn(async () => list), addLocalEndpoint: vi.fn(async () => undefined), checkLocalEndpoint: vi.fn(async () => undefined),
+    signOutProviderAccount: vi.fn(async () => undefined) };
+}
+const mount = (a: ReturnType<typeof fakeApi>) => render(<LocalModelCard api={a as unknown as Api} rev={0} onSignedOut={vi.fn()} onChanged={vi.fn()} note={vi.fn()} />);
+
+describe("#558 Local model card", () => {
+  it("lists endpoints with the tools chip per model", async () => {
+    mount(fakeApi([ep("acct_a", "Office", ["qwen", "tiny"], ["tiny"])]));
+    expect(await screen.findByTestId("local-endpoint-acct_a")).toBeTruthy();
+    expect(screen.getByTestId("local-chip-acct_a-qwen").textContent).toBe("tools OK");
+    expect(screen.getByTestId("local-chip-acct_a-tiny").textContent).toBe("no tool calls");
+    expect(screen.getByTestId("local-badnote-acct_a")).toBeTruthy();
+  });
+  it("check again calls the check route and reloads", async () => {
+    const a = fakeApi([ep("acct_a", "Office", ["qwen"])]);
+    mount(a);
+    fireEvent.click(await screen.findByTestId("local-check-acct_a"));
+    await waitFor(() => expect(a.checkLocalEndpoint).toHaveBeenCalledWith("acct_a"));
+    await waitFor(() => expect(a.localEndpoints).toHaveBeenCalledTimes(2));
+  });
+  it("add sends label, address and key; a refusal is shown in words", async () => {
+    const a = fakeApi([]);
+    a.addLocalEndpoint.mockRejectedValueOnce(new ApiError(502, "local_unreachable"));
+    mount(a);
+    fireEvent.click(await screen.findByTestId("local-add"));
+    fireEvent.change(screen.getByTestId("local-add-label"), { target: { value: "Lab" } });
+    fireEvent.change(screen.getByTestId("local-add-url"), { target: { value: "http://10.0.0.9:11434" } });
+    fireEvent.change(screen.getByTestId("local-add-key"), { target: { value: "sk-x" } });
+    fireEvent.click(screen.getByTestId("local-add-save"));
+    expect((await screen.findByTestId("local-add-error")).textContent).toContain("couldn't reach");
+    expect(a.addLocalEndpoint).toHaveBeenCalledWith({ label: "Lab", baseUrl: "http://10.0.0.9:11434", key: "sk-x" });
+  });
+  it("remove asks first", async () => {
+    const a = fakeApi([ep("acct_a", "Office", ["qwen"])]);
+    mount(a);
+    fireEvent.click(await screen.findByTestId("local-remove-acct_a"));
+    expect(a.signOutProviderAccount).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("local-remove-confirm-acct_a"));
+    await waitFor(() => expect(a.signOutProviderAccount).toHaveBeenCalledWith("local", "acct_a"));
+  });
+  it("maps the three server refusals", () => {
+    expect(localErrorKey(new ApiError(400, "local_bad_url", undefined))).toBe("local.err.badUrl");
+    expect(localErrorKey(new ApiError(502, "local_not_anthropic_api", undefined))).toBe("local.err.notAnthropic");
+    expect(localErrorKey(new Error("x"))).toBe("local.err.generic");
+  });
+  it("zh-CN has every local key", () => {
+    for (const k of Object.keys(en).filter((x) => x.startsWith("local."))) expect((zh as unknown as Record<string, string>)[k], k).toBeTruthy();
+  });
+});
+
+describe("#558 hire picker", () => {
+  it("shows the chosen endpoint's models, marks tool failures, and follows the endpoint", async () => {
+    const providers: ProviderModels[] = [{ id: "local", name: "Local model", signedIn: true, models: ["qwen", "tiny", "llama"], defaultModel: "qwen",
+      byAccount: { acct_a: { label: "Office", models: ["qwen", "tiny"], toolsOk: { qwen: true, tiny: false } }, acct_b: { label: "Lab", models: ["llama"], toolsOk: { llama: true } } } }];
+    const accounts = async () => [{ id: "acct_a", providerId: "local", label: "Office", signedIn: true, kind: "key" as const, addedAt: "" }, { id: "acct_b", providerId: "local", label: "Lab", signedIn: true, kind: "key" as const, addedAt: "" }];
+    render(<HireForm agents={[]} takenNames={[]} onDone={vi.fn()} onSkip={vi.fn()} onCancel={vi.fn()} loadProviders={async () => providers} loadAccounts={accounts} />);
+    const sel = await screen.findByTestId("hire-model") as HTMLSelectElement;
+    await waitFor(() => expect(Array.from(sel.options).map((o) => o.value)).toEqual(["qwen", "tiny"]));
+    expect(Array.from(sel.options)[1]!.textContent).toBe("tiny (no tool calls)");
+    expect(screen.getByTestId("hire-local-usage")).toBeTruthy();
+    fireEvent.change(await screen.findByTestId("hire-local-endpoint"), { target: { value: "acct_b" } });
+    await waitFor(() => expect(Array.from((screen.getByTestId("hire-model") as HTMLSelectElement).options).map((o) => o.value)).toEqual(["llama"]));
+    expect((screen.getByTestId("hire-model") as HTMLSelectElement).value).toBe("llama");
+  });
+});

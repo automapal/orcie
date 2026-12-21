@@ -1,0 +1,141 @@
+// #558 slice 2: the Local model card on Settings → AI providers. It lists the owner's model-server endpoints (vLLM, Ollama...), each with
+// its models and a "tools OK / no tool calls" chip from the server's probe, and has Add, Check again and Remove. The address and the
+// key are typed here once and never shown back as a secret: the key is write-only. [automapal-orcie-fe-2]
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, SignedOutError, type Api, type LocalEndpoint } from "./api";
+import { PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel } from "./contract";
+import { useT } from "./i18n";
+import { formatDate } from "./i18n/dates";
+
+type Note = (n: { ok: boolean; text: string } | undefined) => void;
+
+/** The server's refusals for add and check, in words the owner can act on. */
+export function localErrorKey(e: unknown): "local.err.badUrl" | "local.err.unreachable" | "local.err.notAnthropic" | "settings.providers.accounts.labelTaken" | "local.err.generic" {
+  if (e instanceof ApiError) {
+    if (e.code === "local_bad_url") return "local.err.badUrl";
+    if (e.code === "local_unreachable") return "local.err.unreachable";
+    if (e.code === "local_not_anthropic_api") return "local.err.notAnthropic";
+    if (e.code === "label_taken") return "settings.providers.accounts.labelTaken";
+  }
+  return "local.err.generic";
+}
+
+export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api: Api; rev: number; onSignedOut: () => void; onChanged: () => void; note: Note }) {
+  const tr = useT();
+  const [list, setList] = useState<readonly LocalEndpoint[] | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState<string | undefined>(undefined); // an endpoint id, or "add"
+  const [confirming, setConfirming] = useState<string | undefined>(undefined);
+  const [rowError, setRowError] = useState<{ id: string; text: string } | undefined>(undefined);
+  const [adding, setAdding] = useState(false);
+  const [label, setLabel] = useState("");
+  const [url, setUrl] = useState("");
+  const [key, setKey] = useState("");
+  const [addError, setAddError] = useState<string | undefined>(undefined);
+  const seq = useRef(0);
+
+  const load = useCallback(async () => {
+    const mine = ++seq.current;
+    try { const l = await api.localEndpoints(); if (mine === seq.current) { setList(l); setFailed(false); } }
+    catch (e) { if (mine !== seq.current) return; if (e instanceof SignedOutError) onSignedOut(); else setFailed(true); }
+  }, [api, onSignedOut]);
+  useEffect(() => { void load(); }, [load, rev]);
+
+  async function add() {
+    const name = normalizeAccountLabel(label);
+    if (name === undefined) { setAddError(tr("settings.providers.accounts.badLabel", { max: PROVIDER_ACCOUNT_LABEL_MAX })); return; }
+    if (list?.some((e) => e.label === name)) { setAddError(tr("settings.providers.accounts.labelTaken")); return; }
+    if (url.trim() === "") { setAddError(tr("local.err.badUrl")); return; }
+    setBusy("add"); setAddError(undefined); note(undefined);
+    try {
+      await api.addLocalEndpoint({ label: name, baseUrl: url.trim(), ...(key !== "" ? { key } : {}) });
+      setAdding(false); setLabel(""); setUrl(""); setKey("");
+      note({ ok: true, text: tr("local.noteAdded", { label: name }) }); await load(); onChanged();
+    } catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setAddError(tr(localErrorKey(e))); }
+    finally { setBusy(undefined); }
+  }
+  async function check(e: LocalEndpoint) {
+    setBusy(e.id); setRowError(undefined); note(undefined);
+    try { await api.checkLocalEndpoint(e.id); note({ ok: true, text: tr("local.noteChecked", { label: e.label }) }); await load(); onChanged(); }
+    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else setRowError({ id: e.id, text: tr(localErrorKey(err)) }); }
+    finally { setBusy(undefined); }
+  }
+  async function remove(e: LocalEndpoint) {
+    setConfirming(undefined); setBusy(e.id); note(undefined);
+    try { await api.signOutProviderAccount("local", e.id); note({ ok: true, text: tr("local.noteRemoved", { label: e.label }) }); await load(); onChanged(); }
+    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else setRowError({ id: e.id, text: tr("settings.providers.accounts.failed") }); }
+    finally { setBusy(undefined); }
+  }
+  const stop = () => { setAdding(false); setAddError(undefined); setLabel(""); setUrl(""); setKey(""); };
+  const checked = (e: LocalEndpoint) => { const ms = Date.parse(e.lastCheck); return Number.isFinite(ms) ? tr("local.checkedAt", { when: formatDate(ms, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) }) : tr("local.neverChecked"); };
+
+  return (
+    <section className="provider-accounts local-card" aria-label={tr("local.title")} data-testid="local-card">
+      <h3>{tr("local.title")}</h3>
+      <p className="admin-sub">{tr("local.intro")}</p>
+      {failed ? <p className="error" role="alert">{tr("settings.providers.accounts.readFailed")}</p> : null}
+      {list !== undefined && list.length === 0 && !adding ? <p className="admin-sub" data-testid="local-empty">{tr("local.empty")}</p> : null}
+      {list === undefined ? null : (
+        <ul className="account-list">
+          {list.map((e) => {
+            const bad = e.models.filter((m) => e.toolsOk[m] === false).length;
+            return (
+              <li key={e.id} className="account-row local-endpoint" data-testid={`local-endpoint-${e.id}`}>
+                <div className="account-main">
+                  <strong className="account-label">{e.label}</strong>
+                  <span className="account-meta local-url" data-testid={`local-url-${e.id}`}>{e.baseUrl}{e.hasKey ? ` · ${tr("local.hasKey")}` : ""}</span>
+                  <span className="account-meta">{checked(e)} · {tr("local.modelCount", { n: e.models.length })}</span>
+                </div>
+                <div className="account-actions">
+                  <button type="button" disabled={busy !== undefined} data-testid={`local-check-${e.id}`} aria-label={tr("local.checkAria", { label: e.label })} onClick={() => void check(e)}>
+                    {busy === e.id ? tr("local.checking") : tr("local.check")}</button>
+                  {confirming !== e.id ? <button type="button" disabled={busy !== undefined} data-testid={`local-remove-${e.id}`} aria-label={tr("local.removeAria", { label: e.label })} onClick={() => { note(undefined); setConfirming(e.id); }}>{tr("local.remove")}</button> : null}
+                </div>
+                {rowError?.id === e.id ? <p className="error" role="alert" data-testid={`local-error-${e.id}`}>{rowError.text}</p> : null}
+                {confirming === e.id ? (
+                  <div className="provider-confirm" role="alertdialog" aria-label={tr("local.removeAsk", { label: e.label })} data-testid={`local-remove-ask-${e.id}`}>
+                    <p><strong>{tr("local.removeAsk", { label: e.label })}</strong> {tr("local.removeWarn")}</p>
+                    <div className="row">
+                      <button type="button" className="danger" autoFocus disabled={busy !== undefined} data-testid={`local-remove-confirm-${e.id}`} onClick={() => void remove(e)}>{tr("local.remove")}</button>
+                      <button type="button" onClick={() => setConfirming(undefined)}>{tr("settings.providers.cancel")}</button>
+                    </div>
+                  </div>
+                ) : null}
+                {e.models.length > 0 ? (
+                  <ul className="local-models" data-testid={`local-models-${e.id}`}>
+                    {e.models.map((m) => (
+                      <li key={m}><code>{m}</code>{" "}
+                        {e.toolsOk[m] === false
+                          ? <span className="local-chip warn" data-testid={`local-chip-${e.id}-${m}`}>{tr("local.toolsNo")}</span>
+                          : <span className="local-chip ok" data-testid={`local-chip-${e.id}-${m}`}>{tr("local.toolsOk")}</span>}</li>
+                    ))}
+                  </ul>
+                ) : <p className="admin-sub">{tr("local.noModels")}</p>}
+                {bad > 0 ? <p className="admin-sub" data-testid={`local-badnote-${e.id}`}>{tr("local.toolsNote")}</p> : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {!adding ? <div className="row"><button type="button" data-testid="local-add" onClick={() => setAdding(true)}>{tr("local.add")}</button></div> : (
+        <form className="account-add" onSubmit={(ev) => { ev.preventDefault(); void add(); }} data-testid="local-add-form">
+          <label>{tr("settings.providers.accounts.nameLabel")}
+            <input value={label} autoFocus maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} data-testid="local-add-label" placeholder={tr("local.labelPlaceholder")}
+              onChange={(ev) => { setLabel(ev.target.value); setAddError(undefined); }} /></label>
+          <label>{tr("local.urlLabel")}
+            <input value={url} type="url" inputMode="url" autoComplete="off" spellCheck={false} data-testid="local-add-url" placeholder={tr("local.urlPlaceholder")}
+              onChange={(ev) => { setUrl(ev.target.value); setAddError(undefined); }} /></label>
+          <p className="admin-sub">{tr("local.urlHint")}</p>
+          <label>{tr("local.keyLabel")}
+            <input value={key} type="password" autoComplete="off" data-testid="local-add-key" onChange={(ev) => setKey(ev.target.value)} /></label>
+          {addError ? <p className="error" role="alert" data-testid="local-add-error">{addError}</p> : null}
+          {busy === "add" ? <p className="admin-sub" role="status" data-testid="local-add-probing">{tr("local.probing")}</p> : null}
+          <div className="row">
+            <button type="submit" className="primary" disabled={busy !== undefined} data-testid="local-add-save">{tr("local.addSave")}</button>
+            <button type="button" disabled={busy === "add"} onClick={stop}>{tr("settings.providers.cancel")}</button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}

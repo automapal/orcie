@@ -909,10 +909,25 @@ export function normalizeProviderSetup(raw: unknown): ProviderSetupStatus {
     ? o.errorCode as ProviderSetupErrorCode : undefined;
   return { state, steps, step, percent, ...(error ? { error } : {}), ...(errorCode ? { errorCode } : {}) };
 }
+/** #558: a local endpoint as the card shows it; anything the server mis-shapes is dropped (the address is shown to the owner, so it is kept as text only). */
+export interface LocalEndpoint { readonly id: string; readonly label: string; readonly baseUrl: string; readonly hasKey: boolean; readonly models: readonly string[]; readonly toolsOk: Readonly<Record<string, boolean>>; readonly lastCheck: string }
+export function normalizeLocalEndpoint(raw: unknown): LocalEndpoint | undefined {
+  const a = raw as Record<string, unknown> | null;
+  if (!a || typeof a["id"] !== "string" || !isValidId(a["id"]) || typeof a["label"] !== "string") return undefined;
+  const toolsOk: Record<string, boolean> = {};
+  const t = a["toolsOk"];
+  if (t && typeof t === "object") for (const [k, v] of Object.entries(t)) if (typeof v === "boolean" && MODEL_NAME.test(k)) toolsOk[k] = v;
+  return { id: a["id"], label: a["label"], baseUrl: typeof a["baseUrl"] === "string" ? a["baseUrl"].slice(0, 300) : "", hasKey: a["hasKey"] === true,
+    models: modelList(a["models"]), toolsOk, lastCheck: typeof a["lastCheck"] === "string" ? a["lastCheck"] : "" };
+}
 /** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
 export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string;
   /** D123: models the account lists that Orcie can't drive yet; shown greyed, never picked, and never in `models`. */
-  readonly unsupported?: readonly string[] }
+  readonly unsupported?: readonly string[];
+  /** #558: a local provider's models per endpoint (account id): the picker shows an endpoint's own models; `models` is their union. */
+  readonly byAccount?: Readonly<Record<string, LocalEndpointModels>> }
+/** #558: one endpoint's models and, per model, whether the probe's tool-call round trip worked (a missing entry counts as OK). */
+export interface LocalEndpointModels { readonly label: string; readonly models: readonly string[]; readonly toolsOk: Readonly<Record<string, boolean>> }
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 /** An account can list every model it offers (dozens); a bad entry or a repeat is dropped, and 500 is plenty. */
 const MAX_MODELS = 500;
@@ -1439,6 +1454,25 @@ export class Api {
     }
     return out;
   }
+  /** #558, owner only: the local model endpoints with the models each lists. Rows the server mis-shapes are dropped. */
+  async localEndpoints(): Promise<readonly LocalEndpoint[]> {
+    const b = await this.call<{ accounts?: unknown }>("GET", "/api/providers/local/accounts");
+    return (Array.isArray(b?.accounts) ? b.accounts : []).flatMap((a) => { const e = normalizeLocalEndpoint(a); return e ? [e] : []; });
+  }
+  /** #558: register an endpoint; the server probes it first and keeps it only if the probe passes. 400 local_bad_url | bad_label, 409 label_taken, 502 local_unreachable | local_not_anthropic_api. */
+  async addLocalEndpoint(body: { label: string; baseUrl: string; key?: string }): Promise<LocalEndpoint> {
+    const r = await this.call<{ account?: unknown }>("POST", "/api/providers/local/accounts", { label: body.label, baseUrl: body.baseUrl, ...(body.key ? { key: body.key } : {}) });
+    const e = normalizeLocalEndpoint(r?.account);
+    if (!e) throw new Error("unexpected endpoint answer");
+    return e;
+  }
+  /** #558: probe an endpoint again; its models and tool marks are refreshed. Same refusals as adding. */
+  async checkLocalEndpoint(accountId: string): Promise<LocalEndpoint> {
+    const r = await this.call<{ account?: unknown }>("POST", `/api/providers/local/accounts/${Api.id(accountId)}/check`, {});
+    const e = normalizeLocalEndpoint(r?.account);
+    if (!e) throw new Error("unexpected endpoint answer");
+    return e;
+  }
   /** #474: rename one account. 409 label_taken, 400 bad_label, 404 account_unknown. */
   async renameProviderAccount(providerId: string, accountId: string, label: string): Promise<void> {
     await this.call("PATCH", `/api/providers/${Api.id(providerId)}/accounts/${Api.id(accountId)}`, { label });
@@ -1846,7 +1880,16 @@ export class Api {
       if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
       const listed = modelList(p.models);
       const no = new Set(modelList(p.unsupported).filter((m) => listed.includes(m)));
-      const models = listed.filter((m) => !no.has(m));
+      let models = listed.filter((m) => !no.has(m));
+      if (p.id === "local") {
+        // #558: no fixed list; the models are the endpoints'. Read them here so the picker can group by endpoint.
+        const byAccount: Record<string, LocalEndpointModels> = {};
+        for (const e of await this.localEndpoints().catch(() => [] as readonly LocalEndpoint[])) if (e.models.length > 0) byAccount[e.id] = { label: e.label, models: e.models, toolsOk: e.toolsOk };
+        const all = [...new Set(Object.values(byAccount).flatMap((e) => e.models))];
+        if (all.length === 0) continue;
+        out.push({ id: "local", name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : "local", signedIn: p.signedIn === true, models: all, defaultModel: all[0]!, byAccount });
+        continue;
+      }
       if (models.length === 0) continue;
       const def = typeof p.defaultModel === "string" && models.includes(p.defaultModel) ? p.defaultModel : models[0]!;
       out.push({ id: p.id, name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : p.id, signedIn: p.signedIn === true, models, defaultModel: def, ...(no.size > 0 ? { unsupported: [...no] } : {}) });

@@ -13,6 +13,7 @@ import { ProviderAccounts } from "./ProviderAccounts";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
+import { LocalModelCard } from "./LocalModelCard";
 import { ProviderSetup } from "./ProviderSetup";
 import { ProviderIcon } from "./Icons";
 import { t, useT, type TKey } from "./i18n";
@@ -373,6 +374,7 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
                 </div>
               ) : null}
               {p.signedIn && !p.notSetUp && p.setup === undefined && ACCOUNT_PROVIDERS.has(p.id) ? <ProviderAccounts api={api} provider={p} name={nameOf(p)} rev={rev} onSignedOut={onSignedOut} onChanged={() => { void load(); onChanged?.(); }} note={setNote} /> : null}
+              {p.id === "local" && !p.notSetUp && p.setup === undefined ? <LocalModelCard api={api} rev={rev} onSignedOut={onSignedOut} onChanged={() => { void load(); onChanged?.(); }} note={setNote} /> : null}
               {p.notSetUp || p.setup !== undefined ? <ProviderSetup api={api} provider={p} name={nameOf(p)} live={providerSetup?.[p.id]} onDone={() => setupDone(p)} onSignedOut={onSignedOut} onState={reportSetup} /> : null}
               {p.id === "claude" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
               {p.id === "gemini" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <GeminiSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}

@@ -3,7 +3,8 @@
 // whole GB, bounds from the container engine): plain JSX and CSS classes only.
 import { ModelSelect } from "./ModelSelect";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ApiError } from "./api";
+import { ApiError, type LocalEndpointModels } from "./api";
+import { endpointOptions, pickEndpoint } from "./localModels";
 import { DISK_HEADROOM_GB, DISK_SIZES_GB, type ProviderAccount, type ResourceHostView } from "./contract";
 import { forbiddenText } from "./notEncrypted";
 import { rich } from "./i18n/rich";
@@ -21,7 +22,7 @@ export interface AgentSize {
 /** CPU, memory and model go together; the disk size always goes on its own. */
 export type SizeChange = { cpus?: number; memoryMb?: number; model?: string; providerId?: string; providerAccountId?: string } | { diskGb: number };
 /** A provider the agent can move to (D100); only signed-in ones can be picked. */
-export interface ProviderChoice { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string; readonly unsupported?: readonly string[] }
+export interface ProviderChoice { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string; readonly unsupported?: readonly string[]; readonly byAccount?: Readonly<Record<string, LocalEndpointModels>> }
 /** What the dialog reads when it opens. `models` are the agent's own provider's; `providers` (D100) every provider this Orcie knows. */
 export interface ResourcesLoad {
   readonly host: ResourceHostView | undefined; readonly models: string[]; readonly providerName?: string | undefined;
@@ -127,21 +128,25 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   const target = providers.find((p) => p.id === provider);
   // Only Claude agents get a browser (D62); its disk stays off Claude, so the line says what it's kept for (commander on 8b6fa028).
   const offClaude = ownProvider !== undefined && (moving ? provider : ownProvider) !== "claude";
-  const shownModels: readonly string[] = moving ? (target?.models ?? []) : models;
   // The server takes a switch as exactly {providerId, model}, on its own; CPU and memory wait for another Save.
   // #474: the picker shows when the provider the agent will be on has two or more signed-in accounts. A new account on the
   // same provider is a switch too (the server restarts the agent), so it goes on its own like a provider move.
   const accountChoices = (accounts[(moving ? provider : ownProvider) ?? ""] ?? []).filter((a) => a.signedIn);
   const showAccount = accountChoices.length >= 2;
   const chosenAccount = accountChoices.some((a) => a.id === account) ? account : accountChoices[0]?.id;
+  // #558: a local provider has no fixed list; the endpoint the agent will be on decides which models can be picked.
+  const shownProvider = moving ? target : providers.find((p) => p.id === ownProvider);
+  const localId = pickEndpoint(shownProvider?.byAccount, chosenAccount ?? (moving ? undefined : currentAccountId));
+  const localEp = localId !== undefined ? shownProvider?.byAccount?.[localId] : undefined;
+  const shownModels: readonly string[] = localEp?.models ?? (moving ? (target?.models ?? []) : models);
   const accountMoving = !moving && showAccount && chosenAccount !== undefined && currentAccountId !== undefined && chosenAccount !== currentAccountId;
   const change: SizeChange = moving
-    ? (target?.signedIn && target.models.includes(model) ? { providerId: target.id, model, ...(showAccount && chosenAccount ? { providerAccountId: chosenAccount } : {}) } : {})
+    ? (target?.signedIn && shownModels.includes(model) ? { providerId: target.id, model, ...(showAccount && chosenAccount ? { providerAccountId: chosenAccount } : {}) } : {})
     : accountMoving ? { providerAccountId: chosenAccount }
     : {
       ...(host && cpus !== current.cpus ? { cpus } : {}),
       ...(host && gb * 1024 !== current.memoryMb ? { memoryMb: gb * 1024 } : {}),
-      ...(model !== current.model && models.includes(model) ? { model } : {}),
+      ...(model !== current.model && shownModels.includes(model) ? { model } : {}),
     };
   function pickProvider(id: string) {
     setProvider(id); setError(undefined); setAccount(id === ownProvider ? currentAccountId : undefined);
@@ -193,7 +198,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
             {showAccount ? (
               <label className="res-row">
                 <span className="res-label">{tr("res.accountLabel")}</span>
-                <select data-testid="resources-account-pick" value={chosenAccount} onChange={(e) => { setAccount(e.target.value); setError(undefined); }} disabled={busy}>
+                <select data-testid="resources-account-pick" value={chosenAccount} onChange={(e) => { setAccount(e.target.value); setError(undefined); const f = shownProvider?.byAccount?.[e.target.value]?.models; if (f !== undefined && !f.includes(model)) setModel(f[0] ?? model); }} disabled={busy}>
                   {accountChoices.map((a) => <option key={a.id} value={a.id}>{a.label}{a.id === currentAccountId ? tr("res.now") : ""}</option>)}
                 </select>
               </label>
@@ -207,9 +212,11 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
             {moving && browser && provider !== "claude" ? <p className="res-note" data-testid="resources-provider-browser">{tr("res.moveBrowser", { name, to: target?.name ?? provider ?? "" })}</p> : null}
             <ModelSelect className="res-row" caption={<span className="res-label">{tr("res.model")}</span>} testId="resources-model" value={model} onChange={setModel}
               selectRef={canMove ? undefined : first} disabled={busy}
-              options={[...modelChoices.map((m) => ({ value: m, disabled: !shownModels.includes(m),
+              options={localEp !== undefined ? [...(shownModels.includes(current.model) || moving ? [] : [{ value: current.model, label: `${modelLabel(current.model)}${tr("res.now")}`, disabled: true }]), ...endpointOptions(localEp, tr, modelLabel).map((o) => ({ ...o, label: `${o.label}${o.value === current.model && !moving ? tr("res.now") : ""}` }))]
+                : [...modelChoices.map((m) => ({ value: m, disabled: !shownModels.includes(m),
                 label: `${modelLabel(m)}${m === current.model && !moving ? tr("res.now") : ""}${!shownModels.includes(m) && shownUnsupported.includes(m) ? tr("res.notSupported") : ""}` })),
                 ...shownUnsupported.filter((m) => !modelChoices.includes(m)).map((m) => ({ value: m, label: `${modelLabel(m)}${tr("res.notSupported")}`, disabled: true }))]} />
+            {localEp !== undefined ? <p className="res-note" data-testid="resources-local-usage">{tr("local.usage")}</p> : null}
             {!moving && host ? (
               <>
             {host.presets.length > 0 ? (
