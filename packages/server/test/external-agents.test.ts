@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { allowedExternalHost } from "../src/adapters/http/external-api.js";
 
 let dir: string; let srv: RunningServer;
@@ -245,5 +246,33 @@ describe("external agents (07.5)", () => {
     await hire(s, "other"); // keeps the listener open
     expect((await send(s, "POST", `/api/agents/${c.agent.id}/layoff`, { confirm: "remote" })).status).toBe(200);
     expect((await x(c.token, "GET", "/me")).status).toBe(401);
+  });
+});
+
+// GAPS 41, "connected agent gets none": an external agent is never given a provider credential, and no external route returns one.
+describe("a connected agent gets no provider credential (GAPS 41)", () => {
+  it("with Claude signed in, nothing the agent is handed or can read contains the credential", async () => {
+    const secret = "sk-ant-oat01-gaps41abcdefghijklmnopqrstuvwxyz";
+    await srv.stop(); rmSync(dir, { recursive: true, force: true });
+    dir = mkdtempSync(join(tmpdir(), "orcie-ext-"));
+    const credentials = openFileCredentials(dir, "default"); credentials.put("provider", "claude", secret);
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, credentials, external: { host: "127.0.0.1", port: 0 } });
+    const s = await login();
+    expect(credentials.get("provider", "claude")).toBe(secret); // the credential is really held, so the checks below are not vacuous
+    const created = await send(s, "POST", "/api/agents/external", { name: "remote" });
+    expect(created.status).toBe(201);
+    const c = await j(created) as { agent: any; token: string; endpoint: string };
+    const seen: string[] = [JSON.stringify(c)];
+    const dm = c.agent.dmId;
+    await say(s, dm, "hello remote");
+    for (const [m, p, b] of [["GET", "/me"], ["GET", "/conversations"], ["GET", "/inbox"], ["POST", "/working", { conversationId: dm, on: true }], ["GET", `/conversations/${dm}/messages`]] as const) {
+      const r = await x(c.token, m, p, b);
+      expect(r.status).toBeLessThan(500);
+      seen.push(await r.text());
+    }
+    seen.push(JSON.stringify(await get(s, "/api/agents")), JSON.stringify(await get(s, `/api/conversations/${dm}/messages`)));
+    for (const body of seen) { expect(body).not.toContain(secret); expect(body).not.toContain("sk-ant"); }
+    expect(c.token).not.toBe(secret);
+    expect(Object.keys(c).sort()).toEqual(["agent", "endpoint", "token"]);
   });
 });
