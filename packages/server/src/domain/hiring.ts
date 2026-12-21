@@ -49,6 +49,8 @@ export function createHiring(d: {
   setOrg?: (agentId: string, org: { team?: string; manager?: string; responsibilities?: string }) => string | undefined;
   /** HR's proposed plans (propose_plan); without it the tool is unknown. */
   plans?: HirePlans;
+  /** The owners' ids and names (display name, room label), so "reports to <owner's name>" means the owner, not an unknown agent. */
+  ownerNames?: () => readonly string[];
 }): HiringTools {
   const refuse = (ctx: ToolContext, name: string, reason: string): never => {
     d.audit.record({ kind: "hr.refused", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${name}: ${reason}` }, d.clock.now());
@@ -74,10 +76,12 @@ export function createHiring(d: {
     if (typeof o["responsibilities"] === "string") out.responsibilities = o["responsibilities"];
     if (typeof o["manager"] === "string") {
       const m = o["manager"].trim();
-      if (m === "" || m.toLowerCase() === "owner" || m.toLowerCase() === "the owner") out.manager = "";
+      const asAgent = d.store.agents().find((x) => x.id === m) ?? d.store.agents().find((x) => agentNameKey(x.name) === agentNameKey(m));
+      const owner = (d.ownerNames?.() ?? []).some((n) => n.trim().toLowerCase() === m.toLowerCase() || n.trim().toLowerCase() === m.replace(/ \(owner\)$/i, "").toLowerCase());
+      if (m === "" || (!asAgent && (["owner", "the owner", "none"].includes(m.toLowerCase()) || owner))) out.manager = "";
       else {
-        const a = d.store.agents().find((x) => x.id === m) ?? d.store.agents().find((x) => agentNameKey(x.name) === agentNameKey(m));
-        if (!a) return { ok: false, error: `no agent named ${m.slice(0, 40)}` };
+        const a = asAgent;
+        if (!a) return { ok: false, error: `no agent named ${m.slice(0, 40)}; for the owner, give "owner" or an empty manager` };
         if (a.id === self) return { ok: false, error: "an agent can't report to itself" };
         out.manager = a.id;
       }

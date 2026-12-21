@@ -87,6 +87,27 @@ describe("#206 HR sets the org chart", () => {
     expect((await orgOf(b)).team).toBe("Core"); // only what was given changes
   });
 
+  it("the owner can be named as the manager: by id, by their name, as \"the owner\" or \"none\"; an unknown name is still refused", async () => {
+    const { owner, call, agent, orgOf, hr } = await boot();
+    const a = await agent("Atlas"), b = await agent("Bo");
+    const me = (await (await call(owner, "GET", "/api/people")).json()) as { people: Array<{ id: string; role: string; displayName: string }> };
+    const o = me.people.find((p) => p.role === "owner")!;
+    for (const who of [o.id, o.displayName, "The Owner", "none"]) {
+      await hr([{ name: "set_agent_org", args: { agent: b, manager: "Atlas" } }]);
+      expect((await orgOf(b)).manager).toBe(a);
+      const [r] = await hr([{ name: "set_agent_org", args: { agent: b, manager: who } }]);
+      expect({ who, ok: r!.ok, text: r!.text }).toMatchObject({ ok: true });
+      expect((await orgOf(b)).manager).toBe("");
+    }
+    const [bad] = await hr([{ name: "set_agent_org", args: { agent: b, manager: "Nobody Atall" } }]);
+    expect(bad!.ok).toBe(false);
+    expect(bad!.text).toContain('for the owner, give "owner" or an empty manager');
+    // An agent actually named "none" is a real manager, not the owner.
+    const n = await agent("none");
+    await hr([{ name: "set_agent_org", args: { agent: b, manager: "none" } }]);
+    expect((await orgOf(b)).manager).toBe(n);
+  });
+
   it("never lets a person manage more agents without the owner's confirm: the move and the hire's org are refused", async () => {
     const { agent, orgOf, hr, person, setPerson } = await boot();
     const mia = await person("mia@example.test");
