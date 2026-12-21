@@ -51,7 +51,7 @@ import { SettingsPage } from "./SettingsPage";
 import { PasswordsPage, type PasswordAsk } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
 import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode, SetupTwoStepFirstScreen } from "./SignedOut";
-import { RoomSharing, sharingOf, withRemoteActivity, type RemoteMember, type SharedOrg } from "./RoomSharing";
+import { RoomSharing, sharingOf, withRemoteActivity, type PendingInvite, type RemoteMember, type SharedOrg } from "./RoomSharing";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls, roomPurpose } from "./RoomControls";
 import { agentReport } from "./reportStatus";
@@ -744,8 +744,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // state fetched with the room view. Only the state and tool label travel; never a call's arguments or output.
   // The live map is kept by stream-state once the #359 contract is on main; read through a local shape so this branch also
   // builds against the contract copy on main today.
-  const roomSharing = useMemo((): { sharedWith: readonly SharedOrg[]; remoteMembers: readonly RemoteMember[] } => {
-    if (!selected || selected.kind !== "room" || !isOwner || selected.mirror) return { sharedWith: [], remoteMembers: [] };
+  const roomSharing = useMemo((): { sharedWith: readonly SharedOrg[]; remoteMembers: readonly RemoteMember[]; invitesPending: readonly PendingInvite[] } => {
+    if (!selected || selected.kind !== "room" || !isOwner || selected.mirror) return { sharedWith: [], remoteMembers: [], invitesPending: [] };
     const s = sharingOf(selected);
     const live = (state as { roomActivity?: Readonly<Record<string, Readonly<Record<string, { readonly state: "idle" | "working" | "browsing"; readonly tool?: string }>>>> }).roomActivity?.[selected.id];
     return { ...s, remoteMembers: withRemoteActivity(s.remoteMembers, live) };
@@ -1489,7 +1489,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   sharing={<RoomSharing {...roomSharing} loadPaired={loadPaired}
                     notShareable={allAgents.find((a) => a.sharedRooms === false && ((selected as { memberIds?: readonly string[] }).memberIds ?? []).includes(a.id))?.name}
                     onShare={async (peerId) => { await api.shareRoom(selected.id, peerId); await refreshConversations(); }}
-                    onInvite={async (identifier) => { await api.inviteOrcie(selected.id, identifier); await refreshConversations(); }}
+                    onInvite={async (identifier) => { const state = await api.inviteOrcie(selected.id, identifier); await refreshConversations(); return state; }}
                     onUnshare={async (peerId) => { await api.unshareRoom(selected.id, peerId); await refreshConversations(); }}
                     onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
               ) : undefined}

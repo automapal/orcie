@@ -46,7 +46,7 @@ export interface RoomLinkDeps {
   /** #484: the file frames (host serving, guest fetching); absent while the feature is not wired. */
   files?: { get(peerId: string, f: { roomId: string; fileId: string }): Promise<void>; onFile(peerId: string, f: { roomId: string; fileId: string; result: "ok" | "not_found" | "too_large" | "rate"; size?: number; chunks?: number }): void; onChunk(peerId: string, f: { roomId: string; fileId: string; n: number; data: string }): void };
   /** Release 2 (2a): an application or an answer from an active pairing. Absent while the feature is not wired. */
-  pending?: { dropInvite?(peerId: string, roomId: string): boolean; holdUpdate?(peerId: string, roomId: string, patch: { orgs?: readonly string[]; roster?: readonly unknown[] }): boolean; apply(peerId: string, roomId: string): void; answer(peerId: string, roomId: string, accept: boolean): void; invited?(peerId: string, inv: { org: string; roomId: string; roomName: string; orgs: readonly string[] }): "adopt" | "held" | "refused" };
+  pending?: { peerCut?(peerId: string): void; dropInvite?(peerId: string, roomId: string): boolean; holdUpdate?(peerId: string, roomId: string, patch: { orgs?: readonly string[]; roster?: readonly unknown[] }): boolean; apply(peerId: string, roomId: string): void; answer(peerId: string, roomId: string, accept: boolean): void; invited?(peerId: string, inv: { org: string; roomId: string; roomName: string; orgs: readonly string[] }): "adopt" | "held" | "refused" };
 }
 
 export interface RoomLink {
@@ -188,6 +188,6 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     sendReply: (peerId, r) => send(peerId, "room.reply", { ...r }),
     sendMsg: (peerId, r) => send(peerId, "room.msg", { roomId: r.roomId, roomSeq: r.roomSeq, sender: { org: roomLabel(r.sender.org, "Orcie"), displayName: roomLabel(r.sender.displayName), kind: r.sender.kind }, text: roomText(r.text) || "(empty)", wake: [...r.wake], ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}), ...(r.files && r.files.length > 0 ? { files: r.files.slice(0, ROOM_LIMITS.filesPerMsg).map((x) => ({ fileId: x.fileId, name: roomLabel(x.name, "file").slice(0, 120), size: x.size, contentType: x.contentType })) } : {}) }),
     sendActivity: (peerId, r) => send(peerId, "room.activity", { roomId: r.roomId, agentId: r.agentId, state: r.state, ...(r.tool !== undefined ? { tool: r.tool } : {}), ...(r.displayName !== undefined ? { displayName: roomLabel(r.displayName) } : {}) }),
-    peerCut: (peerId) => receiver.peerCut(peerId),
+    peerCut: (peerId) => { receiver.peerCut(peerId); d.pending?.peerCut?.(peerId); },
   };
 }

@@ -2,13 +2,13 @@
 // pairings that already exist. A guest's `room.apply` waits here for the host owner's answer; the owner's own apply goes out as a
 // frame. Nothing here tells a guest whether a room exists (design §3): every refusal looks like no answer.
 // Author: automapal-orcie-be-4.
-import { ROOM_LIMITS, type RoomPendingItem } from "@orcie/contract";
+import { ROOM_LIMITS, type InvitePendingView, type RoomPendingItem } from "@orcie/contract";
 import type { NetRoomStore } from "../adapters/sqlite-netrooms.js";
 
 const DAY_MS = 86_400_000;
 
 /** What an unsolicited `room.invite` carried; every field is the host's claim. */
-export interface InviteData { org: string; roomId: string; roomName: string; orgs: readonly string[]; /** The host's latest roster, sent while the invite waited. */ roster?: readonly unknown[] }
+export interface InviteData { org: string; roomId: string; roomName: string; orgs: readonly string[]; /** The host's latest roster, sent while the invite waited. */ roster?: readonly unknown[]; /** The pairing the item came from, kept so an answer or a cut can tell it from another Orcie that later takes the name. */ peerId?: string }
 
 export interface RoomPendingDeps {
   store: NetRoomStore;
@@ -38,6 +38,8 @@ export interface RoomPendingDeps {
   changed(waiting: number): void;
   /** A Needs-you item for an application (the host owner answers there or on the list). Returns an opaque handle for `settle`. */
   notify?(item: RoomPendingItem): string | undefined;
+  /** The invites waiting in a room changed (added, sent, dropped): the owner's view of it refreshes. */
+  roomChanged?(roomId: string): void;
   settle?(handle: string): void;
   /** Not paired with `name`: starts a pairing by name (D98; the name statement and fingerprint check happen there). False when it cannot start. */
   startPairing?(name: string): Promise<boolean>;
@@ -63,6 +65,8 @@ export function createRoomPending(d: RoomPendingDeps) {
     const inv = p.kind === "invite" ? inviteOf(p.payload) : undefined;
     return { id: p.id, kind: p.kind, identifier: p.identifier, roomId: p.roomId, title: inv?.roomName ?? x.title, org: x.org, fingerprint: x.fingerprint, ...(inv?.orgs ? { orgs: [...inv.orgs] } : {}), paired: name ? d.peerByName(name.toLowerCase()) !== undefined : false, createdAt: p.createdAt, expiresAt: p.expiresAt };
   };
+  /** The pairing a pending item was received from (rows from before this was kept have none). */
+  const boundPeer = (payload: string | undefined): string | undefined => { try { const v = payload ? (JSON.parse(payload) as { peerId?: unknown }).peerId : undefined; return typeof v === "string" ? v : undefined; } catch { return undefined; } };
   const list = (): RoomPendingItem[] => d.store.pendingList(d.now()).map(view);
   const changed = () => d.changed(d.store.pendingList(d.now()).length);
 
@@ -81,14 +85,14 @@ export function createRoomPending(d: RoomPendingDeps) {
     const fail = (why: string) => { if (d.store.failApplied(identifier, roomId, d.now(), "invite") === 1) d.audit("room.invite_unsent", why); };
     try {
       if (d.nameHolds && !(await d.nameHolds(name, peerId))) {
-        d.store.takeApplied(identifier, roomId, d.now(), "invite");
+        d.store.takeApplied(identifier, roomId, d.now(), "invite"); d.roomChanged?.(roomId);
         d.audit("room.refused", `invite to ${identifier} refused: this name now belongs to a different Orcie`);
         return;
       }
       const r = d.inviteOut?.(roomId, peerId) ?? "refused";
       if (r === "retry") fail(`pairing ${peerId}: invite not sent`);
       else {
-        d.store.takeApplied(identifier, roomId, d.now(), "invite");
+        d.store.takeApplied(identifier, roomId, d.now(), "invite"); d.roomChanged?.(roomId);
         if (r === "refused") d.audit("room.refused", `invite to ${identifier} refused when the pairing became active`);
       }
     } catch { fail(`pairing ${peerId}: name not checked`); }
@@ -108,6 +112,15 @@ export function createRoomPending(d: RoomPendingDeps) {
       else unsent(identifier, roomId, `pairing ${peerId}: apply not sent`);
     } catch { unsent(identifier, roomId, `pairing ${peerId}: name not checked`); }
     finally { inFlight.delete(key); }
+  };
+
+  /** Closes a pending item with no frame and no answer to the other side. */
+  const drop = (p: { id: number; kind: string; identifier: string; roomId: string }, why: string): void => {
+    const h = d.store.pendingHandle(p.id);
+    if (!d.store.answerPending(p.id, d.now())) return;
+    if (h !== undefined) d.settle?.(h);
+    d.audit("room.pending_answered", `${p.kind} from ${p.identifier} dropped: ${why} (room ${p.roomId})`);
+    changed();
   };
 
   return {
@@ -137,8 +150,28 @@ export function createRoomPending(d: RoomPendingDeps) {
       if (r === "total_limit") return { ok: false, status: 429, code: "pending_full" };
       d.store.addApplied(identifier, roomId, d.now(), 7 * DAY_MS, false, "invite");
       d.audit("room.invite_unpaired", `invite of ${identifier} kept for pairing`);
+      d.roomChanged?.(roomId);
       void Promise.resolve(d.startPairing?.(name)).then((ok) => { if (!ok) d.audit("room.invite_unsent", `no pairing started with ${identifier}`); }, () => d.audit("room.invite_unsent", `pairing with ${identifier} not started`));
       return { ok: true };
+    },
+
+    /** The pairing `peerId` was cut: what it left waiting goes, so an answer cannot reach whoever takes its name next. */
+    peerCut(peerId: string): void {
+      for (const p of d.store.pendingList(d.now())) if (boundPeer(p.payload) === peerId) drop(p, "its pairing was cut");
+    },
+
+    /** The invites of `roomId` still waiting for a pairing (the host owner's room view). `since` is the expiry minus the 7 days they are kept. */
+    invitesPending(roomId: string): InvitePendingView[] {
+      return d.store.appliedOfRoom(roomId, d.now(), "invite").map((i) => ({
+        identifier: i.identifier,
+        name: i.identifier.endsWith(IDENTIFIER_SUFFIX) ? i.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : i.identifier,
+        since: new Date(Date.parse(i.expiresAt) - 7 * DAY_MS).toISOString(),
+      }));
+    },
+
+    /** Drops the invites whose 7 days ran out, with an audit line each, and refreshes their rooms. */
+    sweepInvites(): void {
+      for (const e of d.store.expireApplied(d.now(), "invite")) { d.audit("room.invite_expired", `invite of ${e.identifier} dropped: no pairing within 7 days`); d.roomChanged?.(e.roomId); }
     },
 
     /** A pairing with `name` became active: the applications waiting for it go out. */
@@ -156,7 +189,7 @@ export function createRoomPending(d: RoomPendingDeps) {
       if (!name) return "refused";
       const identifier = `${name.toLowerCase()}${IDENTIFIER_SUFFIX}`;
       if (d.store.takeApplied(identifier, inv.roomId, d.now())) { d.audit("room.applied_invited", `pairing ${peerId}: invited to ${inv.roomId} after our application`); return "adopt"; }
-      const r = d.store.addPending({ kind: "invite", identifier, roomId: inv.roomId, payload: JSON.stringify(inv) }, d.now(), { perIdentifierPerDay: ROOM_LIMITS.pendingPerIdentifierPerDay, total: ROOM_LIMITS.pendingTotal, ttlMs: 7 * DAY_MS });
+      const r = d.store.addPending({ kind: "invite", identifier, roomId: inv.roomId, payload: JSON.stringify({ ...inv, peerId }) }, d.now(), { perIdentifierPerDay: ROOM_LIMITS.pendingPerIdentifierPerDay, total: ROOM_LIMITS.pendingTotal, ttlMs: 7 * DAY_MS });
       if (!r.ok) { d.audit("room.refused", `pairing ${peerId}: room.invite refused: ${r.reason}`); return "refused"; }
       d.audit("room.invite_pending", `pairing ${peerId}: room.invite waits for the owner (${inv.roomId})`);
       const h = d.notify?.(view(r.pending)); if (h) d.store.setPendingHandle(r.pending.id, h);
@@ -199,7 +232,7 @@ export function createRoomPending(d: RoomPendingDeps) {
       const identifier = `${name.toLowerCase()}${IDENTIFIER_SUFFIX}`;
       if (!d.hosted(roomId)) { d.audit("room.refused", `pairing ${peerId}: room.apply refused: not_offered`); return; }
       if (d.store.sharedWith(roomId, d.now()).includes(peerId)) { d.audit("room.refused", `pairing ${peerId}: room.apply refused: already_shared`); return; }
-      const r = d.store.addPending({ kind: "apply", identifier, roomId }, d.now(), { perIdentifierPerDay: ROOM_LIMITS.pendingPerIdentifierPerDay, total: ROOM_LIMITS.pendingTotal, ttlMs: 7 * DAY_MS });
+      const r = d.store.addPending({ kind: "apply", identifier, roomId, payload: JSON.stringify({ peerId }) }, d.now(), { perIdentifierPerDay: ROOM_LIMITS.pendingPerIdentifierPerDay, total: ROOM_LIMITS.pendingTotal, ttlMs: 7 * DAY_MS });
       if (!r.ok) { d.audit("room.refused", `pairing ${peerId}: room.apply refused: ${r.reason}`); return; }
       const h = d.notify?.(view(r.pending)); if (h) d.store.setPendingHandle(r.pending.id, h);
       changed();
@@ -232,6 +265,14 @@ export function createRoomPending(d: RoomPendingDeps) {
     answer(id: number, accept: boolean): AnswerResult {
       const p = d.store.pendingList(d.now()).find((x) => x.id === id);
       if (!p) return { ok: false, status: 404, code: "pending_not_found" };
+      const bound = boundPeer(p.payload);
+      if (bound !== undefined) {
+        const name = p.identifier.endsWith(IDENTIFIER_SUFFIX) ? p.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : undefined;
+        if ((name ? d.peerByName(name.toLowerCase()) : undefined) !== bound) { // the pairing was cut, or another Orcie now holds the name: nothing is sent or adopted
+          drop(p, "its pairing is gone");
+          return { ok: false, status: 404, code: "pending_not_found" };
+        }
+      }
       if (accept && p.kind === "invite") {
         const name = p.identifier.endsWith(IDENTIFIER_SUFFIX) ? p.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : undefined;
         const pid = name ? d.peerByName(name.toLowerCase()) : undefined;

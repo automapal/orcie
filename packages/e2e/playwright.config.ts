@@ -25,7 +25,7 @@ export default defineConfig({
     // Never reuse a server already on the port: a stale dev server gives false results. Playwright fails if the port is busy.
     reuseExistingServer: process.env.ORCIE_E2E_REUSE === "1",
     timeout: 120_000,
-    env: { ORCIE_PORT: port, ORCIE_EXTERNAL_PORT: process.env.ORCIE_EXTERNAL_PORT ?? "7791", ORCIE_PEER_PORT: process.env.ORCIE_PEER_PORT ?? "7793", ORCIE_TEST_LOGIN: "1", ORCIE_TEST_MAX_AGENTS: "200", ORCIE_DATA_DIR: ".data/e2e", ORCIE_HR: "1", ORCIE_DAILY_LIMITS: "1" },
+    env: { ORCIE_PORT: port, ORCIE_EXTERNAL_PORT: process.env.ORCIE_EXTERNAL_PORT ?? "7791", ORCIE_PEER_PORT: process.env.ORCIE_PEER_PORT ?? "7793", ORCIE_TEST_LOGIN: "1", ORCIE_TEST_MAX_AGENTS: "200", ORCIE_TEST_HIRES_PER_HOUR: "500", ORCIE_DATA_DIR: ".data/e2e", ORCIE_HR: "1", ORCIE_DAILY_LIMITS: "1" },
   },
   projects: [
     { name: "desktop", use: { viewport: { width: 1280, height: 800 } } },
