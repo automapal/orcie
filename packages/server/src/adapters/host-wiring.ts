@@ -98,7 +98,7 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
     known: () => inner.known(),
     // #195: the wrapper must pass the attention calls through, or host-provider's flag is a no-op in the real server.
     attention: (id) => inner.attention?.(id),
-    flagAttention: (id) => inner.flagAttention?.(id),
+    flagAttention: (id, kind) => inner.flagAttention?.(id, kind),
     clearAttention: (id) => inner.clearAttention?.(id),
   };
   const turn: HostTurnDeps = {

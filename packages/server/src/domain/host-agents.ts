@@ -124,6 +124,8 @@ export interface TmuxBridge {
   idle(agentId: string, gapMs?: number): Promise<boolean>;
   /** #195: false when a linked session's pane runs something other than Claude Code (a shell). Always true for Orcie's own sessions. */
   claudeHere?(agentId: string): Promise<boolean>;
+  /** #195: true when another tmux session runs Claude Code in the same folder as this linked session (their transcripts can't be told apart). Always false for Orcie's own sessions. */
+  folderShared?(agentId: string): Promise<boolean>;
 }
 
 export interface TmuxBridgeDeps {
@@ -180,6 +182,13 @@ export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
     async claudeHere(agentId) {
       if (d.sessionOf?.(agentId) === undefined) return true;
       return isClaudeCommand((await t(["display-message", "-p", "-t", pane(agentId), "#{pane_current_command}"])).stdout);
+    },
+    async folderShared(agentId) {
+      const me = d.sessionOf?.(agentId);
+      if (me === undefined) return false;
+      const all = await listTmuxSessions(d.runner, tmux);
+      const mine = all.find((s) => s.name === me);
+      return mine !== undefined && all.some((s) => s.name !== me && s.folder === mine.folder && isClaudeCommand(s.command));
     },
     async type(agentId, text) {
       // #195: a linked session is the owner's, and nothing says Claude Code is still in it. Text pasted into a shell would run as
@@ -249,8 +258,9 @@ export interface HostSessions {
   /** Every agent this knows of, for the switch-off and `down`. */
   known(): readonly string[];
   /** #195: set while a linked session's pane is not running Claude Code (a turn was refused, nothing sent); cleared by `clearAttention`. */
-  attention?(agentId: string): "not_claude" | undefined;
-  flagAttention?(agentId: string): void;
+  attention?(agentId: string): "not_claude" | "folder_shared" | undefined;
+  /** Flags the agent and audits `host.<kind>` (default `not_claude`) every time. */
+  flagAttention?(agentId: string, kind?: "not_claude" | "folder_shared"): void;
   clearAttention?(agentId: string): void;
 }
 
@@ -271,10 +281,10 @@ export function createHostSessions(d: HostSessionsDeps): HostSessions {
     if (!l) return false;
     return d.bridge.start(id, l.folder, l.command, l.env);
   };
-  const attn = new Set<string>();
+  const attn = new Map<string, "not_claude" | "folder_shared">();
   return {
-    attention: (id) => (attn.has(id) ? "not_claude" : undefined),
-    flagAttention(id) { attn.add(id); d.audit("host.not_claude", id); }, // every refused turn is audited
+    attention: (id) => attn.get(id),
+    flagAttention(id, kind = "not_claude") { attn.set(id, kind); d.audit(`host.${kind}`, id); }, // every refused turn is audited
     clearAttention(id) { attn.delete(id); },
     state: (id) => get(id).state,
     async start(id) {
@@ -362,7 +372,7 @@ export function replyFromTranscript(jsonl: string, fromLine = 0): string | undef
   return out || undefined;
 }
 
-export type HostTurnResult = { ok: true; text: string } | { ok: false; reason: "not_running" | "not_claude" | "busy" | "type_failed" | "timeout" | "no_reply" };
+export type HostTurnResult = { ok: true; text: string } | { ok: false; reason: "not_running" | "not_claude" | "folder_shared" | "busy" | "type_failed" | "timeout" | "no_reply" };
 
 /** The agent's newest transcript file and its text (both "" when none yet). */
 export interface HostTranscript { path: string; text: string }
@@ -387,6 +397,8 @@ export async function runHostTurn(d: HostTurnDeps, agentId: string, prompt: stri
   const poll = d.pollMs ?? 1000;
   if (!(await d.bridge.alive(agentId))) return { ok: false, reason: "not_running" };
   if (d.bridge.claudeHere && !(await d.bridge.claudeHere(agentId))) return { ok: false, reason: "not_claude" };
+  // A second Claude Code started in the same folder after the link mixes the transcripts: refuse before anything is sent.
+  if (d.bridge.folderShared && (await d.bridge.folderShared(agentId))) return { ok: false, reason: "folder_shared" };
   // The batch is typed in only once the session is idle (a fresh session is still starting, or the owner is typing in it):
   // wait for that, up to `waitIdleMs`; still busy then, the batch waits for the next wake.
   const idleBy = d.now() + (d.waitIdleMs ?? 120_000);

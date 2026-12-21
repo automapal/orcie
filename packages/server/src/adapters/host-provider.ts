@@ -53,6 +53,7 @@ export function createHostProvider(d: HostProviderDeps): AiProvider {
             const r = await runHostTurn(d.turn, input.agentId, input.prompt, d.turnMs ?? 30 * 60_000);
             if (!r.ok) {
               if (r.reason === "not_claude") { d.sessions.flagAttention?.(input.agentId); throw new Error("this agent's tmux session is not running Claude Code any more; nothing was sent to it. Start claude in it, or unlink the agent"); }
+              if (r.reason === "folder_shared") { d.sessions.flagAttention?.(input.agentId, "folder_shared"); throw new Error("another tmux session runs Claude Code in the same folder as this agent's session, so their transcripts can't be told apart; nothing was sent. Stop the other one, or unlink the agent"); }
               if (r.reason === "busy") throw new Error(HOST_BUSY);
               if (r.reason === "no_reply") return;
               throw new Error(`the host session did not answer (${r.reason})`);
