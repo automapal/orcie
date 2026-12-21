@@ -149,3 +149,50 @@ describe("#474 slice 2: add, switch and sign-out of accounts", () => {
     expect(list.accounts.find((x) => x.id === a.id)?.signedIn).toBe(false);
   });
 });
+
+describe("#474: unfinished add-account sign-ins leave no account behind", () => {
+  async function bootFlow(ttl: number, seed?: (dir: string) => void) {
+    dir = mkdtempSync(join(tmpdir(), "orcie-acct3-"));
+    seed?.(dir);
+    const providers = createProviderRegistry(); providers.register(new FakeProvider("claude"));
+    const credentials = openFileCredentials(dir, "default");
+    credentials.put("provider", "claude", "test-login-not-a-secret");
+    const containers = createAgentContainers({ runtime: new FakeRuntime(), credentials, image: "orcie-agent:1", dataDir: dir });
+    const keys = { remove: () => undefined, kind: () => undefined, codeSignIns: () => ({ start: () => ({ url: "https://example.test/x" }), complete: async () => ({ ok: false as const, code: "bad" }), cancel: () => true }) };
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, credentials, hrProviderId: "claude", providerKeys: { claude: keys as never }, accountFlowTtlMs: ttl });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+    const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const labels = async () => ((await (await call("GET", "/api/providers/claude/accounts")).json()) as { accounts: Array<{ label: string }> }).accounts.map((a) => a.label);
+    return { call, labels };
+  }
+
+  it("a pending sign-in that nobody finishes is dropped with its account after the TTL", async () => {
+    const { call, labels } = await bootFlow(200);
+    expect((await call("POST", "/api/providers/claude/signin", { label: "Work" })).status).toBe(200);
+    expect(await labels()).toEqual(["Default", "Work"]);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await labels()).toEqual(["Default"]);
+  });
+
+  it("on startup, an account with no credential and no agent is removed; one with a credential stays", async () => {
+    let kept = "", gone = "";
+    const { labels } = await bootFlow(60_000, (d) => {
+      const s = openSqliteStore(d, { now: () => new Date() }, "default");
+      const g = s.addProviderAccount("claude", "Gone", "oauth"), k = s.addProviderAccount("claude", "Kept", "oauth");
+      if (g.ok) gone = g.account.id; if (k.ok) kept = k.account.id;
+      openFileCredentials(d, "default").put("provider", accountCredentialName("claude", kept), "test-login-not-a-secret");
+      s.close?.();
+    });
+    expect(gone).not.toBe("");
+    expect(await labels()).toEqual(["Default", "Kept"]);
+  });
+
+  it("on stop, a pending sign-in's account is removed", async () => {
+    const { call } = await bootFlow(60_000);
+    await call("POST", "/api/providers/claude/signin", { label: "Work" });
+    await srv!.stop(); srv = undefined;
+    const s = openSqliteStore(dir, { now: () => new Date() }, "default");
+    expect(s.providerAccounts("claude").map((a) => a.label)).not.toContain("Work");
+    s.close?.();
+  });
+});

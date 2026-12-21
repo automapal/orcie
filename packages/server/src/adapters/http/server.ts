@@ -333,6 +333,8 @@ export interface ServerOptions {
   readonly instanceName?: string;
   /** Background dialing and pings for peer links (default on). */
   readonly peerTimers?: boolean;
+  /** How long an add-account sign-in may stay pending before its account is dropped (default 20 minutes; tests shorten it). */
+  readonly accountFlowTtlMs?: number;
   /** External agents' listener (spec 07.5): loopback or a private-network address only; absent means none runs. */
   readonly external?: { readonly host: string; readonly port: number };
   /** Whether agents may have a browser (B2). Defaults to BROWSER_AVAILABLE in browser-flag.ts (on); tests pass it to turn it off or on. */
@@ -1335,7 +1337,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const accountAdded = (pid: string, a: ProviderAccount) => audit.record({ kind: "provider.account_added", detail: `${pid} ${a.id} ${a.label}` }, clock.now());
   /** Add-account sign-ins in flight: one scoped manager per pending account, so its tokens land in that account's own credential. */
   const accountFlows = new Map<string, { pid: string; sk: string; device?: DeviceSignIns; code?: NonNullable<ReturnType<NonNullable<ProviderKeys["codeSignIns"]>>>; account: ProviderAccount; done: boolean }>();
-  const dropPending = (id: string) => { const fl = accountFlows.get(id); if (!fl) return; accountFlows.delete(id); fl.device?.close(); if (!fl.done) store.removeProviderAccount(fl.pid, id); };
+  const dropPending = (id: string) => { const fl = accountFlows.get(id); if (!fl) return; accountFlows.delete(id); clearTimeout((fl as { ttl?: ReturnType<typeof setTimeout> }).ttl); fl.device?.close(); if (!fl.done) store.removeProviderAccount(fl.pid, id); };
+  /** A sign-in nobody finishes ends by itself: its account goes with it. */
+  const armFlowTtl = (id: string) => { const fl = accountFlows.get(id) as { ttl?: ReturnType<typeof setTimeout> } | undefined; if (!fl) return; const t = setTimeout(() => dropPending(id), opts.accountFlowTtlMs ?? 20 * 60_000); t.unref(); fl.ttl = t; };
+  /** Non-default accounts with no credential and no agents are leftovers of a sign-in that never finished. */
+  const sweepCredentialless = () => {
+    for (const pid of hireableProviderIds()) for (const a of store.providerAccounts(pid)) {
+      if (a.id === DEFAULT_ACCOUNT_ID || accountFlows.has(a.id) || store.agentsOnAccount(pid, a.id).length > 0) continue;
+      let has = false; try { has = credentials.get("provider", accountCredentialName(pid, a.id)) !== undefined; } catch { has = true; }
+      if (!has) store.removeProviderAccount(pid, a.id);
+    }
+  };
   /**
    * D100: the owner switches an agent's provider, with its model, from PUT /api/agents/:id/resources. Checked at once, then 202
    * {agent} with `providerSwitch` while it runs in the background (a request through the tunnel can't wait minutes): running turns
@@ -4535,7 +4547,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const a = await newAccount(pid, label, "oauth");
               if (!a.ok) return send(res, a.status, a.body);
               const code = opts.providerKeys![pid]!.codeSignIns!(accountCredentials(credentials, a.account.id));
-              accountFlows.set(a.account.id, { pid, sk, code, account: a.account, done: false });
+              accountFlows.set(a.account.id, { pid, sk, code, account: a.account, done: false }); armFlowTtl(a.account.id);
               audit.record({ kind: "provider.signin_started", detail: `${pid} google` }, clock.now());
               return send(res, 200, { ...code.start(sk), accountId: a.account.id });
             }
@@ -4577,7 +4589,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 if (kind === "provider.signed_in") { fl.done = true; accountAdded(pid, a.account); noteSignIn(); void checkProviders().catch(() => undefined); }
                 else if (kind !== "provider.signin_started") setTimeout(() => dropPending(a.account.id), 0);
               }, accountCredentials(credentials, a.account.id));
-              accountFlows.set(a.account.id, fl as never);
+              accountFlows.set(a.account.id, fl as never); armFlowTtl(a.account.id);
               scoped = fl.device;
             }
             const r = await scoped.start(sk);
@@ -6247,6 +6259,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   server.on("upgrade", upgrade);
 
+  sweepCredentialless();
   await checkProviders(); // the first agent view already shows provider_signed_out
   keepAlive(server);
   await new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(opts.port, host, ok); });
@@ -6840,7 +6853,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // D114: `orcie down` ends every host agent's tmux session (`up` starts them fresh on their next turn).
       if (hostWiring) for (const id of hostWiring.sessions.known()) await hostWiring.sessions.stop(id).catch(() => undefined);
       for (const d of deviceSignIns.values()) d.close();
-      for (const fl of accountFlows.values()) fl.device?.close();
+      for (const id of [...accountFlows.keys()]) dropPending(id);
+      sweepCredentialless();
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
