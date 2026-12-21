@@ -175,9 +175,11 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   const pct = Math.max(0, Math.min(100, Math.round(progress.percent)));
   const longStep = progress.state === "building" && LONG_STEPS.has(steps[currentIndex] ?? "");
   const failed = progress.state === "failed" || requestError !== undefined;
-  // A known errorCode is translated; otherwise the server's plain words, then the generic line for a failure with neither.
+  // A known errorCode is translated; an unknown or missing code gets the translated generic line, with the server's
+  // plain-worded error shown under it as the detail.
   const codeKey = progress.errorCode ? ERROR_KEYS.get(progress.errorCode) : undefined;
-  const errorText = requestError ?? (codeKey ? tr(codeKey, { name }) : progress.error) ?? tr("settings.providers.setup.failed", { name });
+  const errorLine = requestError ?? (codeKey ? tr(codeKey, { name }) : tr("settings.providers.setup.unfinished"));
+  const errorDetail = requestError === undefined && !codeKey && progress.error ? progress.error : undefined;
 
   return (
     <div className="provider-setup" data-testid={`provider-setup-${provider.id}`} aria-busy={progress.state === "building"}>
@@ -201,7 +203,8 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
       {longStep && !failed ? <p className="admin-sub provider-setup-hint" data-testid={`provider-setup-hint-${provider.id}`}>{tr("settings.providers.setup.longStep")}</p> : null}
       {failed ? (
         <div className="provider-setup-failed" role="alert" data-testid={`provider-setup-error-${provider.id}`}>
-          <p className="error">{errorText}</p>
+          <p className="error">{errorLine}</p>
+          {errorDetail ? <p className="admin-sub provider-setup-detail">{errorDetail}</p> : null}
           <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} disabled={starting} onClick={() => void start()}>
             {tr(starting ? "settings.providers.setup.retrying" : "settings.providers.setup.retry")}
           </button>

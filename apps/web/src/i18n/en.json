@@ -874,6 +874,7 @@
  "settings.providers.setup.retry": "Retry",
  "settings.providers.setup.retrying": "Retrying…",
  "settings.providers.setup.failed": "Setting up {name} failed. Try again.",
+ "settings.providers.setup.unfinished": "Setup did not finish. Try again.",
  "settings.providers.setup.err.build": "The {name} image could not be built. Check Docker and try again.",
  "settings.providers.setup.err.verify": "The {name} setup check failed. Try again.",
  "settings.providers.setup.err.interrupted": "Setting up {name} was interrupted. Try again.",
