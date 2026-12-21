@@ -1566,8 +1566,11 @@ select:disabled { opacity: .55; cursor: default; }
 .share-tool { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9em; }
 .share-with { display: block; width: 100%; text-align: left; min-height: 36px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 .share-with:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.share-invite { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-top: 1px solid var(--line); font-size: 13px; }
+.share-invite-row { display: flex; gap: 6px; }
+.share-invite-row input { flex: 1; min-width: 0; font-size: 16px; }
 .link.danger { color: var(--bad); }
-@media (max-width: 640px) { .chat-header .hdr-btn[data-testid="room-share"] { height: 44px; } .share-row, .share-with { min-height: 44px; } .share-row .link { min-height: 44px; padding: 0 8px; } }
+@media (max-width: 640px) { .chat-header .hdr-btn[data-testid="room-share"] { height: 44px; } .share-row, .share-with { min-height: 44px; } .share-row .link { min-height: 44px; padding: 0 8px; } .share-invite-row input, .share-invite-row button { min-height: 44px; } }
 /* C4 guest mirror: the only controls on a shared room mirrored from another Orcie. */
 .mirror-bar { padding: 10px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
 .mirror-bar p { margin: 0; overflow-wrap: anywhere; }
