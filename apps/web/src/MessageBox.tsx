@@ -24,8 +24,10 @@ function touchFirst(): boolean {
  * Where a message is written (spec 08 section 1.1). Desktop: Enter sends, Shift+Enter is a new line. Phone: Enter is a
  * new line and the button sends. Typing @ offers the conversation's members.
  */
-export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer", placeholder, mentionables = [], prefill, draftKey, onUpload }: {
+export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer", composerId, placeholder, mentionables = [], prefill, draftKey, onUpload }: {
   onSend: (text: string, attachmentIds?: readonly string[]) => void; disabled?: boolean; testIdPrefix?: string; placeholder?: string;
+  /** DOM id for the textarea, when the page's skip link points at it (the main composer). */
+  composerId?: string;
   mentionables?: readonly Mentionable[];
   /** Put this text in the box, focused, caret at the end. A new `nonce` applies it again. */
   prefill?: { readonly text: string; readonly nonce: number } | undefined;
@@ -174,9 +176,10 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
           ))}
         </ul>
       ) : null}
-      <textarea ref={box} data-testid={`${testIdPrefix}-input`} className="mbox-input" rows={1} value={text} placeholder={hint}
+      {/* aria-expanded is not allowed on a textarea (axe aria-allowed-attr); aria-autocomplete + aria-controls name the listbox while it is open. */}
+      <textarea ref={box} id={composerId} data-testid={`${testIdPrefix}-input`} className="mbox-input" rows={1} value={text} placeholder={hint}
         maxLength={MESSAGE_LIMIT} disabled={disabled} aria-label={hint}
-        aria-autocomplete="list" aria-expanded={listOpen} {...(listOpen ? { "aria-controls": listId } : {})}
+        aria-autocomplete="list" {...(listOpen ? { "aria-controls": listId } : {})}
         onChange={(e) => { setText(e.target.value); track(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
         onSelect={(e) => { const t = e.currentTarget; track(t.value, t.selectionStart ?? t.value.length); }}
         onKeyDown={onKey}

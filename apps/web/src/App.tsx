@@ -1352,6 +1352,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const bannerStuck = stuck.filter((a) => providerOf(a) === bannerProvider);
   const bannerLabel = bannerProvider === "claude" ? "Claude" : realProviders.find((p) => p.id === bannerProvider)?.label ?? bannerProvider ?? "";
   const showClaudeBanner = isOwner && bannerProvider !== undefined && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
+  // The skip link's #message-box target exists only while the main composer is on screen and focusable (not in a page panel,
+  // not an ended mirror, not a read-only member view, not an archived room).
+  const showSkipToComposer = selected !== undefined && (panel === "none" || panel === "hire")
+    && (selected.mirror
+      ? (selected.mirror as MirrorView).state !== "ended"
+      : (isOwner || !(canSend === false || (canSend !== true && refusedToPost.current))) && (selected as { archived?: boolean }).archived !== true);
   const claudeBanner = (testId: string) => (
     <p className="notice claude-banner" role="status" data-testid={testId} data-provider={bannerProvider}>
       <span>{bannerStuck.length === 0 || bannerStuck.length === onReal.length ? t("banner.provider.all", { provider: bannerLabel })
@@ -1367,10 +1373,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     <MentionNames.Provider value={mentionHere}>
     <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || agentsOpen || needsOpen ? " has-selection" : ""}`}>
       {/* #463: the first Tab stop on a chat; shown only on focus. By keyboard the message box was ~29 Tabs in at 1280. */}
-      {selected ? <a className="skip-link" href="#message-box" data-testid="skip-to-composer" onClick={(e) => {
-        e.preventDefault();
-        document.querySelector<HTMLTextAreaElement>("main .mbox-input:not(:disabled)")?.focus();
-      }}>{tr("app.skipToComposer")}</a> : null}
+      {showSkipToComposer ? <nav className="skip-link-nav" aria-label={tr("app.skipToComposer")}>
+        <a className="skip-link" href="#message-box" data-testid="skip-to-composer" onClick={(e) => {
+          e.preventDefault();
+          document.querySelector<HTMLTextAreaElement>("main .mbox-input:not(:disabled)")?.focus();
+        }}>{tr("app.skipToComposer")}</a>
+      </nav> : null}
       <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && ownerPages ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
@@ -1529,11 +1537,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={allAgents.filter((a) => a.sharedRooms !== false).map((a) => ({ id: a.id, name: a.name, status: a.status }))}
               hiddenNote={(() => { const n = allAgents.filter((a) => a.sharedRooms === false && !(selected.mirror as MirrorView).agents.some((m) => m.agentId === a.id)).length; return n ? NO_SHARED_TEXT.pickerHidden(n) : undefined; })()}
               onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }}
-              composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" mentionables={mirrorMentionables}
+              composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" composerId="message-box" mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
               ? <p className="read-only-note" role="status" data-testid="read-only-note">{tr("app.readOnly")}{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>{tr("app.readOnlyRetry")}</button></> : null}</p>
-              : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
+              : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)} composerId="message-box"
               onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? t("composer.archived") : composerPlaceholder(selected.kind, selected.title)} />}
           </>
         ) : null}
