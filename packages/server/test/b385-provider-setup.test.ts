@@ -46,7 +46,7 @@ describe("createProviderSetup (the state machine)", () => {
     const t = make(async (_id, report) => { report(1, 0.3); if (++n === 1) throw new Error("Error: no space left on device\n    at build (/app/x.js:1:1)\n    at run (/app/y.js:2:2)"); });
     t.s.start("gemini"); await t.s.settled("gemini");
     const f = t.s.status("gemini")!;
-    expect(f).toMatchObject({ state: "failed", step: 1, error: "no space left on device" });
+    expect(f).toMatchObject({ state: "failed", step: 1, error: "no space left on device", errorCode: "unknown" });
     expect(f.error).not.toMatch(/\bat \w|\/app\//);
     expect(t.s.start("gemini")!.state).toBe("building");
     await t.s.settled("gemini");
