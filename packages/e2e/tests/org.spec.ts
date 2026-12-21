@@ -7,6 +7,8 @@ import { CSRF, signInAsOwner } from "./helpers";
 type Agent = { id: string; name: string; dmId: string };
 
 test("org chart lists every agent under You and opens the DM on click", async ({ page }) => {
+  // Many steps (two viewports, screenshots, a manager edit and reset): on a loaded box it ran past 60 s with no assertion failing.
+  test.slow();
   const session = await signInAsOwner(page.request);
   await page.goto("/");
   const list = async () => ((await (await page.request.get("/api/agents")).json()) as { agents: Agent[] }).agents;
