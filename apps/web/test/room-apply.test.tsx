@@ -80,7 +80,7 @@ describe("C4 §3 consent text", () => {
   };
   it("invite: names the host's org list as an unverified claim, and says it also pairs when not yet paired", async () => {
     await show(invite);
-    expect(screen.getByTestId("room-pending-consent").textContent).toBe("Beta Co, Gamma and these Orcies will see every message in this room from now on. The host sent this list and we can’t verify it.");
+    expect(screen.getByTestId("room-pending-consent").textContent).toBe("People at Beta Co, Gamma and their Orcies will see every message in this room from now on. The host sent this list; we can’t verify it.");
     expect(screen.getByTestId("room-pending-pairs").textContent).toBe("This also pairs your Orcie with Beta Co.");
   });
   it("already paired: no pairing line", async () => {
@@ -93,12 +93,16 @@ describe("C4 §3 consent text", () => {
     expect(screen.queryByTestId("room-pending-pairs")).toBeNull();
     expect(screen.getByTestId("room-pending-consent").textContent).toBe("beta and its Orcies will see every message in this room from now on.");
   });
+  it("a non-array orgs from the server does not throw", async () => {
+    await show({ ...invite, orgs: "Beta Co" as unknown as string[] });
+    expect(screen.getByTestId("room-pending-consent").textContent).toContain("didn’t send a list");
+  });
   it("zh-CN", async () => {
     const { setLocale } = await import("../src/i18n");
     setLocale("zh-CN");
     try {
       await show(invite);
-      expect(screen.getByTestId("room-pending-consent").textContent).toBe("Beta Co, Gamma 及这些 Orcie 从现在起将看到此房间中的每条消息。该名单由房主发送，我们无法核实。");
+      expect(screen.getByTestId("room-pending-consent").textContent).toBe("Beta Co, Gamma 的成员及其 Orcie 从现在起将看到此房间中的每条消息。该名单由房主发送，我们无法核实。");
       expect(screen.getByTestId("room-pending-pairs").textContent).toBe("这也会将你的 Orcie 与 Beta Co 配对。");
     } finally { setLocale("en"); }
   });

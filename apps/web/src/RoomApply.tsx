@@ -21,7 +21,7 @@ export function roomApplyErrorText(e: unknown): string {
 export function consentText(r: PendingRoomRequest): string {
   const who = r.org ?? r.identifier;
   if (r.kind === "apply") return t("roomPending.consentApply", { who });
-  const orgs = (r.orgs ?? []).filter((o) => typeof o === "string" && o !== "");
+  const orgs = (Array.isArray(r.orgs) ? r.orgs : []).filter((o) => typeof o === "string" && o !== "");
   return orgs.length > 0 ? t("roomPending.consentInvite", { orgs: orgs.join(", ") }) : t("roomPending.consentInviteNone", { who });
 }
 
