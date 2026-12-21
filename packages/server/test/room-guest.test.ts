@@ -166,6 +166,15 @@ describe("C4 guest: a shared room", () => {
     expect(refusals()).toEqual(["pairing pH: room.msg refused: rate"]);
   });
 
+  it("test 12: past the turn limit the host is told once, with room.slow, however many more it sends within the minute", async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    g.addAgent("conv_1", "me1");
+    for (let i = 0; i < 25; i++) await g.hooks.msg(msg(["me1"]));
+    expect(turns).toHaveLength(20);
+    expect(sent.filter((s) => s.type === "room.slow")).toEqual([{ peerId: "pH", type: "room.slow", body: { roomId: expect.any(String) } }]);
+  });
+
   it("Add my agent: only the owner's own agents, sent to the host as room.agents add; nothing changes if the host can't be told", async () => {
     const g = guest();
     await g.hooks.invited(invite());

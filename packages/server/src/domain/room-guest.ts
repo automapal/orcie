@@ -105,6 +105,14 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
     turns.set(peerId, list);
     return true;
   };
+  // The host is told once a minute per room that it is going too fast (room.slow); a notice only.
+  const slowAt = new Map<string, number>();
+  const askSlow = (peerId: string, roomId: string): void => {
+    const k = `${peerId}/${roomId}`, t = d.now().getTime();
+    if (t - (slowAt.get(k) ?? -Infinity) < 60_000) return;
+    slowAt.set(k, t);
+    d.send(peerId, "room.slow", { roomId });
+  };
   // D105: the owner's posts waiting for the host's answer, by post id.
   const pending = new Map<string, { peerId: string; roomId: string; done: (r: RoomPostResult | "timeout") => void }>();
   // The latest host room message seen in each mirror: an answer to the owner's own post says it follows that one (room.reply needs one).
@@ -197,7 +205,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         lastSeq.set(m.conversationId, Math.max(lastSeq.get(m.conversationId) ?? 0, f.roomSeq));
         d.show({ conversationId: m.conversationId, peerId: f.peerId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, roomId: f.roomId, ...(f.files ? { files: f.files } : {}), ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
         if (f.wake.length === 0 || !d.turn) return;
-        if (!turnOk(f.peerId, f.wake.length)) return refuse(f.peerId, "room.msg", "rate");
+        if (!turnOk(f.peerId, f.wake.length)) { askSlow(f.peerId, f.roomId); return refuse(f.peerId, "room.msg", "rate"); }
         for (const a of new Set(f.wake)) wokenBy.set(wkey(m.conversationId, a), { roomSeq: f.roomSeq, gen: ++gen, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
         d.turn({ conversationId: m.conversationId, peerId: f.peerId, roomId: f.roomId, agentIds: [...new Set(f.wake)], text: f.text, hostOrg: m.hostOrg, roomSeq: f.roomSeq, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
       },

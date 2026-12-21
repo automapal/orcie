@@ -99,6 +99,7 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
   });
   d.peers.register("room.agents", receiver.handlers["room.agents"]);
   d.peers.register("room.ack", receiver.handlers["room.ack"]);
+  d.peers.register("room.slow", receiver.handlers["room.slow"]);
   d.peers.register("room.leave", async (ctx) => {
     const got = take(ctx, "room.leave"); if (!got) return;
     if (d.isMirror(got.frame.roomId, ctx.peerId)) {
