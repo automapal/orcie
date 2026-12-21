@@ -235,7 +235,7 @@ describe("signing in on the public address", () => {
     expect((await pub("GET", "/api/vault", [["Cookie", full.cookie]])).status).toBe(200);
   });
   it("D85: the public deny list is exactly this; any change shows up in review", () => {
-    expect(PUBLIC_DENY).toEqual(["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code", "/api/2fa/local-enroll", "/api/2fa/local-confirm", "/api/2fa/local-status", "/api/cloud/device", "/api/local/stop", "/api/owner/password/reset"]);
+    expect(PUBLIC_DENY).toEqual(["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code", "/api/2fa/local-enroll", "/api/2fa/local-confirm", "/api/2fa/local-status", "/api/cloud/device", "/api/local/drain", "/api/local/stop", "/api/owner/password/reset"]);
   });
   it("D85: every route taken off the deny list: a half-signed-in owner is refused and the owner who passed two-step gets through (members: member-google-only)", async () => {
     await start();

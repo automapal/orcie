@@ -387,7 +387,7 @@ export async function printStatus(d: Deps): Promise<number> {
 // ---------------------------------------------------------------- up and down
 
 /** Starts the server in the background from this checkout and waits until it answers. Idempotent. */
-export async function up(d: Deps, o: { fromSetup?: boolean } = {}): Promise<number> {
+export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: number } = {}): Promise<number> {
   const s0 = readSettings(d);
   if (!s0) { d.log(`Not set up yet. Run \`${orcieCmd(d, "setup", "./orcie")}\` first.`); return 1; }
   // Without a build id the image checks can't run (QA on 6c26b10): a release then refuses to start; a clone only warns.
@@ -406,14 +406,16 @@ export async function up(d: Deps, o: { fromSetup?: boolean } = {}): Promise<numb
       // An image this install never had (set up before that provider existed): add it, and restart so the server offers it.
       const m = await addMissingImages(d, s0);
       if (m.added.length === 0) { d.log(`Already running at ${url(s0.port)}`); return 0; }
-      d.log(`Restarting Orcie so it offers ${m.added.join(" and ")} agents. Any agent turn running now is stopped; the agents and their storage are kept.`);
-      const stopped0 = await down(d);
-      if (stopped0 !== 0) return stopped0;
+      d.log(`Restarting Orcie so it offers ${m.added.join(" and ")} agents. Running turns finish first; the agents and their storage are kept.`);
+      await drainServer(d, o.drainTimeoutMs);
+      const stopped0 = await down(d).catch(async (e) => { await endDrain(d); throw e; });
+      if (stopped0 !== 0) { await endDrain(d); return stopped0; }
       return up(d);
     }
-    d.log(`Restarting Orcie because this is a new build (${d.buildId}; running ${st.build ?? "an unknown build"}). Any agent turn running now is stopped; the agents and their storage are kept.`);
-    const stopped = await down(d);
-    if (stopped !== 0) return stopped;
+    d.log(`Restarting Orcie because this is a new build (${d.buildId}; running ${st.build ?? "an unknown build"}). Running turns finish first; the agents and their storage are kept.`);
+    await drainServer(d, o.drainTimeoutMs);
+    const stopped = await down(d).catch(async (e) => { await endDrain(d); throw e; });
+    if (stopped !== 0) { await endDrain(d); return stopped; }
   }
   // D59: Orcie starts without Claude; agents on it show "not signed in" and the owner's page asks for the sign-in.
   // #234: setup ends with its own line about providers instead.
@@ -496,6 +498,50 @@ export async function up(d: Deps, o: { fromSetup?: boolean } = {}): Promise<numb
   rmSync(buildingMark(d), { force: true });
   d.log(`The server did not answer in time. See ${logFile(d)}`);
   return 1;
+}
+
+/** #453: how long an upgrade waits for running turns before it restarts anyway (`--drain-timeout` overrides, in seconds). */
+export const DRAIN_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * #453: before Orcie restarts for an upgrade, asks the server to start no new turns (drain mode; new messages are stored and wait) and
+ * waits until the running ones finish, or `timeoutMs`. Returns how many turns were still running when it gave up (0: all finished).
+ * A server that doesn't know the route (an older build) or a failed call waits for nothing: the restart goes on as before.
+ */
+export async function drainServer(d: Deps, timeoutMs = DRAIN_TIMEOUT_MS): Promise<number> {
+  const s = readSettings(d);
+  if (!s) return 0;
+  const token = (() => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; } })();
+  if (!token) return 0;
+  const h = { authorization: `Bearer ${token}` };
+  const api = `${url(s.port)}/api/local/drain`;
+  type Drain = { draining?: boolean; running?: Array<{ name?: string }> };
+  const left = (r: { status: number; body: unknown } | undefined): Drain | undefined => (r?.status === 200 ? (r.body as Drain) : undefined);
+  const ttlMs = timeoutMs + 60_000; // the server ends the drain by itself if this command dies (Ctrl-C) before it can
+  let st = left(await d.post(api, h, { json: { on: true, ttlMs } }).catch(() => undefined));
+  if (!st) return 0;
+  let waited = 0, said = -1;
+  while ((st.running?.length ?? 0) > 0 && waited < timeoutMs) {
+    const n = st.running!.length;
+    if (n !== said) { d.log(`Updating Orcie: waiting for ${n} running turn${n === 1 ? "" : "s"} to finish (${st.running!.map((r) => r.name ?? "an agent").join(", ")}).`); said = n; }
+    await d.sleep(1000); waited += 1000;
+    st = left(await d.get(api, h).catch(() => undefined));
+    if (!st) return 0;
+  }
+  const cut = st.running?.length ?? 0;
+  if (cut > 0) {
+    d.log(`${cut} turn${cut === 1 ? " was" : "s were"} still running after ${Math.round(timeoutMs / 1000)} s; restarting anyway. Each is retried once after the restart.`);
+    await d.post(api, h, { json: { on: true, cut, ttlMs } }).catch(() => undefined);
+  }
+  return cut;
+}
+
+/** Best effort: ends a drain this command began, when the restart did not happen (the server's own ttl is the backstop). */
+export async function endDrain(d: Deps): Promise<void> {
+  const s = readSettings(d);
+  const token = (() => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; } })();
+  if (!s || !token) return;
+  await d.post(`${url(s.port)}/api/local/drain`, { authorization: `Bearer ${token}` }, { json: { on: false } }).catch(() => undefined);
 }
 
 /**
