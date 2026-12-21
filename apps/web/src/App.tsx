@@ -5,7 +5,7 @@ import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Api, ApiError, SignedOutError, relaxedChatOf, type AppVersion, type ProviderSwitchView } from "./api";
-import type { SessionBody } from "./contract";
+import type { SessionBody, ProviderAccount } from "./contract";
 import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
@@ -1215,7 +1215,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     const [host, providers] = await Promise.all([api.resourceHost().catch((e: unknown) => { if (e instanceof SignedOutError) throw e; return undefined; }), api.modelsByProvider()]);
     const own = providerId ?? "claude";
     const p = providers.find((x) => x.id === own);
-    return { host, models: p ? [...p.models] : [], unsupported: p?.unsupported, providerName: p?.name, providerId: own, providers };
+    // #474: the accounts of each signed-in provider, for the account picker (a failed read just means no picker).
+    const accounts: Record<string, readonly ProviderAccount[]> = {};
+    await Promise.all(providers.filter((x) => x.signedIn).map(async (x) => { accounts[x.id] = await api.providerAccounts(x.id).catch((e: unknown) => { if (e instanceof SignedOutError) throw e; return []; }); }));
+    return { host, models: p ? [...p.models] : [], unsupported: p?.unsupported, providerName: p?.name, providerId: own, providers, accounts };
   };
   const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => {
     const r = resourcesOf(a as AgentView);

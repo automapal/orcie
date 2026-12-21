@@ -1752,12 +1752,12 @@ export class Api {
     return out;
   }
   /** Owner only (R): changes CPU, memory or model; CPU and memory apply to the container at once. */
-  async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string; diskGb?: number; providerId?: string }): Promise<{ agent: AgentView; warning?: string }> {
+  async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string; diskGb?: number; providerId?: string; providerAccountId?: string }): Promise<{ agent: AgentView; warning?: string }> {
     const body: Record<string, unknown> = {};
     // The disk size goes on its own (the server refuses it with anything else), one of the sizes it offers.
     if (r.diskGb !== undefined) {
       if (!(DISK_SIZES_GB as readonly number[]).includes(r.diskGb)) throw new Error("invalid disk size");
-      if (r.cpus !== undefined || r.memoryMb !== undefined || r.model !== undefined || r.providerId !== undefined) throw new Error("the disk size goes on its own");
+      if (r.cpus !== undefined || r.memoryMb !== undefined || r.model !== undefined || r.providerId !== undefined || r.providerAccountId !== undefined) throw new Error("the disk size goes on its own");
       body["diskGb"] = r.diskGb;
     }
     if (r.cpus !== undefined) { if (!Number.isInteger(r.cpus) || r.cpus < 1) throw new Error("invalid cpus"); body["cpus"] = r.cpus; }
@@ -1769,6 +1769,8 @@ export class Api {
       if (r.model === undefined) throw new Error("a new provider needs a model");
       body["providerId"] = r.providerId;
     }
+    // #474: the account the agent uses; on its own it switches account on the same provider (a D100 switch).
+    if (r.providerAccountId !== undefined) { if (!isValidId(r.providerAccountId)) throw new Error("invalid account"); body["providerAccountId"] = r.providerAccountId; }
     if (Object.keys(body).length === 0) throw new Error("nothing to change");
     const res = await this.call<{ agent?: AgentView; warning?: unknown }>("PUT", `/api/agents/${Api.id(agentId)}/resources`, body);
     if (!res?.agent) throw new Error("bad response");
