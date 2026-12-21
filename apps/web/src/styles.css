@@ -1966,8 +1966,19 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   .post-calls { margin: 2px 0; font-size: 12.5px; }
   .post-calls > summary { padding: 1px 4px; margin-left: -4px; }
   .post-calls ol { margin-top: 3px; }
-  .post-call-state { white-space: nowrap; font-size: 11.5px; }
-  .post-call-summary { font-size: 12px; }
+  /* One fixed two-line call row on a phone, whatever the summary or state length: icon, tool and summary on the first
+     line (the summary cut with an ellipsis, with a gap before "Input and output"), then the state and its time on the
+     second (the reason cut first, the time kept). The link spans both lines, so the row stays its 44 px tap height. */
+  .post-call { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+  .post-call-line { display: contents; }
+  .post-call-line > .ic { grid-column: 1; grid-row: 1; }
+  .post-call-tool { grid-column: 2; grid-row: 1; }
+  .post-call-summary { grid-column: 3; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .post-call-state { grid-column: 1 / 4; grid-row: 2; display: flex; min-width: 0; margin-left: 0; padding-left: 20px; padding-right: 8px; white-space: nowrap; font-size: 11.5px; }
+  .post-call-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .post-call-took { flex: none; white-space: nowrap; }
+  .post-call .call-toggle { grid-column: 4; grid-row: 1 / span 2; align-self: center; }
+  .post-call .call-detail-body { grid-column: 1 / -1; grid-row: 3; }
   .activity { margin: 4px 8px 8px; padding: 2px 8px; font-size: 12.5px; }
   .activity-agent { padding: 3px 0; }
   /* Two lines at most on a phone: the name, what it is doing and Stop on the first, the turn's count under them. */

@@ -30,19 +30,29 @@ for (const vp of [{ name: "phone", width: 390, height: 844 }, { name: "large pho
     const reply = page.getByTestId("message").filter({ has: page.getByTestId("tool-calls") }).last();
     await reply.getByTestId("tool-calls").locator("summary").click();
     await expect(reply.getByTestId("tool-call")).toHaveCount(2);
+    // Wait for the rows' final content (summary, state and time) before measuring, so the height is the settled one.
+    await expect(reply.getByTestId("tool-call").first()).toContainText("ENOENT");
+    await expect(reply.getByTestId("tool-call").first().locator(".post-call-took")).toBeVisible();
+    await expect(reply.getByTestId("call-detail-toggle")).toHaveCount(2);
     // The header, the call rows with their links, and the composer take the height they need on a phone.
     expect(await heightOf(page, ".chat-header"), "header height").toBeLessThanOrEqual(58);
     expect((await reply.getByTestId("tool-calls").boundingBox())!.height, "two call rows with links").toBeLessThanOrEqual(150);
     const call = (await reply.getByTestId("tool-call").first().boundingBox())!;
     expect(call.height, "one call row").toBeLessThanOrEqual(52);
     expect(await heightOf(page, ".mbox"), "composer height").toBeLessThanOrEqual(94);
-    // The link sits at the end of its row and is still a 44 px tap target inside it.
+    // The link sits at the end of its row with a gap after the summary/state text, and is still a 44 px tap target inside it.
     const toggle = reply.getByTestId("call-detail-toggle").first();
     const t = (await toggle.boundingBox())!;
     expect(t.height, "44 px tap target").toBeGreaterThanOrEqual(44);
     expect(t.y, "link aligned with its row").toBeGreaterThanOrEqual(call.y - 1);
     expect(t.y + t.height, "link inside its row").toBeLessThanOrEqual(call.y + call.height + 1);
     expect(t.x, "link at the end of the row").toBeGreaterThan(call.x + call.width * 0.6);
+    const gapBeforeLink = await reply.getByTestId("tool-call").first().evaluate((li) => {
+      const link = li.querySelector(".call-toggle")!.getBoundingClientRect();
+      const right = Math.max(...[...li.querySelectorAll(".post-call-summary, .post-call-what, .post-call-took")].map((e) => e.getBoundingClientRect().right));
+      return link.left - right;
+    });
+    expect(gapBeforeLink, "gap before the link").toBeGreaterThanOrEqual(6);
     // It opens the detail under the row, with no sideways scroll.
     await toggle.click();
     await expect(reply.getByTestId("call-detail")).toBeVisible();
