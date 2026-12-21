@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signInAsOwner } from "./helpers";
+import { CSRF, signInAsOwner } from "./helpers";
 
 // #198: "Remove <org> from this room" asks first (Cancel is the default), then calls DELETE …/orcies/:peerId. The route is answered
 // here; the server half has its own tests. en and zh-CN, at 1280 and 390.
@@ -11,21 +11,23 @@ for (const [locale, ask, confirmText, cancelText] of [["en", "Remove Acme from t
     test(`remove an Orcie from a room, ${locale} at ${w}`, async ({ page }) => {
       await page.setViewportSize({ width: w, height: h });
       await page.addInitScript((l) => localStorage.setItem("orcie.locale", l), locale);
-      await signInAsOwner(page.request);
-      const list = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string }[] };
-      const room = list.conversations.find((c) => c.kind === "room");
-      test.skip(!room, "this server has no room");
+      const session = await signInAsOwner(page.request);
+      // Own room, so an archived or missing first room left by another spec cannot matter. [automapal-orcie-fe-2]
+      const made = await page.request.post("/api/rooms", { data: { title: "Remove Acme", agentIds: [] }, headers: { [CSRF]: session.csrfToken } });
+      const madeBody = await made.text();
+      expect(made.ok(), madeBody).toBe(true);
+      const room = JSON.parse(madeBody) as { id: string };
       let removed = false;
       const calls: string[] = [];
       await page.route("**/api/peers", async (r) => { await r.fulfill({ json: { peers: [PEER], codes: [] } }); });
-      await page.route(`**/api/conversations/${room!.id}/orcies/${PEER.id}`, async (r) => { calls.push(r.request().method()); removed = true; await r.fulfill({ status: 204, body: "" }); });
+      await page.route(`**/api/conversations/${room.id}/orcies/${PEER.id}`, async (r) => { calls.push(r.request().method()); removed = true; await r.fulfill({ status: 204, body: "" }); });
       await page.route("**/api/conversations", async (r) => {
         const res = await r.fetch();
         const body = await res.json() as { conversations: { id: string }[] };
-        const conversations = body.conversations.map((c) => c.id !== room!.id || removed ? c : { ...c, sharedWith: [{ peerId: PEER.id, org: "Acme" }], remoteMembers: [] });
+        const conversations = body.conversations.map((c) => c.id !== room.id || removed ? c : { ...c, sharedWith: [{ peerId: PEER.id, org: "Acme" }], remoteMembers: [] });
         await r.fulfill({ response: res, json: { ...body, conversations } });
       });
-      await page.goto(`/c/${room!.id}`);
+      await page.goto(`/c/${room.id}`);
       await page.getByTestId("room-share").click();
       await page.getByTestId("share-remove-org").click();
       const dlg = page.getByTestId("share-remove-ask");
