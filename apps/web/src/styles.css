@@ -1570,6 +1570,8 @@ select:disabled { opacity: .55; cursor: default; }
 .share-invite-row { display: flex; gap: 6px; }
 .share-invite-row input { flex: 1; min-width: 0; font-size: 16px; }
 .share-invite .pop-hint { overflow-wrap: anywhere; }
+.share-pending { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.share-pending .pop-hint { margin: 0; overflow-wrap: anywhere; }
 .link.danger { color: var(--bad); }
 @media (max-width: 640px) { .chat-header .hdr-btn[data-testid="room-share"] { height: 44px; } .share-row, .share-with { min-height: 44px; } .share-row .link { min-height: 44px; padding: 0 8px; } .share-invite-row input, .share-invite-row button { min-height: 44px; } }
 /* C4 guest mirror: the only controls on a shared room mirrored from another Orcie. */
