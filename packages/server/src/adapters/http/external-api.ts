@@ -62,6 +62,28 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
     return ms.length ? msgView(ms[ms.length - 1]!) : null;
   };
 
+  /** BYO pairing (design §1): `orcie link` trades a code for the agent's token. No bearer yet, so it shares the per-address failure count. */
+  async function link(req: IncomingMessage, out: (s: number, b: unknown) => void, ip: string, f: { n: number; until: number } | undefined) {
+    let raw = "";
+    for await (const c of req) { raw += c; if (raw.length > 1024) return out(413, { error: "body too large", code: "too_long" }); }
+    let code: unknown;
+    try { const v = JSON.parse(raw) as unknown; const ks = v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v) : []; if (ks.length !== 1 || ks[0] !== "code") throw new Error(); code = (v as Record<string, unknown>)["code"]; if (typeof code !== "string") throw new Error(); }
+    catch { return out(400, { error: "send {code}", code: "bad_body" }); }
+    const agentId = d.external.redeemLinkCode(code as string, now());
+    const agent = agentId ? d.store.agent(agentId) : undefined;
+    if (!agentId || !agent || agent.providerId !== EXTERNAL_PROVIDER || !d.store.agents().some((a) => a.id === agentId)) {
+      const n = (f ? f.n : 0) + 1;
+      failures.set(ip, { n, until: n >= EXTERNAL_LIMITS.failedAuthPerAddress ? Date.now() + EXTERNAL_LIMITS.lockoutMs : 0 });
+      if (n === EXTERNAL_LIMITS.failedAuthPerAddress) refuse(undefined, "repeated bad link codes from one address; locked out for 60 s");
+      await sleep(200);
+      return out(401, { error: "invalid or expired code", code: "bad_code" });
+    }
+    const token = d.external.issue(agentId, now()); // rotates: any older token stops
+    d.external.markLinked(agentId, now());
+    d.audit.record({ kind: "external.linked", agentId, detail: "linked with a pairing code; new token issued, the old one stopped" }, now());
+    return out(200, { token, agentId, name: agent.name });
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const ip = req.socket.remoteAddress ?? "?";
     const out = (status: number, body: unknown) => {
@@ -70,6 +92,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
     };
     const f = failures.get(ip);
     if (f && f.until > Date.now()) { req.resume(); return out(429, { error: "too many failed attempts; try again later", code: "rate_limited" }); }
+    if (req.method === "POST" && new URL(req.url ?? "/", "http://x").pathname.replace(/\/+$/, "") === `${EXTERNAL_BASE}/link`) return link(req, out, ip, f);
     const auth = req.headers.authorization ?? "";
     const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
     const agentId = token ? d.external.agentFor(token) : undefined;

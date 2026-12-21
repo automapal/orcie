@@ -19,7 +19,20 @@ export interface ExternalStore {
   setDeny(agentId: string, ids: readonly string[]): void;
   touch(agentId: string, now: Date): void;
   lastSeen(agentId: string): string | undefined;
+  /** BYO pairing: a single-use code for the agent (replacing any older one), kept only as a hash. Shown once, like `K7QM-2XPD`. */
+  issueLinkCode(agentId: string, now: Date, ttlMs: number): { code: string; expiresAt: string };
+  /** Spends the code: the agent it was made for, or undefined when wrong, used or expired. */
+  redeemLinkCode(code: string, now: Date): string | undefined;
+  /** When the agent's live code ends, or undefined when none is waiting. */
+  pendingLink(agentId: string, now: Date): string | undefined;
+  /** Records that the agent paired with a code just now (a token rotation by the owner is not a link). */
+  markLinked(agentId: string, now: Date): void;
+  /** When the agent last paired with a code. */
+  linkedAt(agentId: string): string | undefined;
 }
+
+const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
+const normCode = (c: string) => c.toUpperCase().replace(/[\s-]/g, "");
 
 const hash = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 
@@ -30,8 +43,11 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS external_agents (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, token_hash TEXT, deny TEXT NOT NULL DEFAULT '[]', issued_at TEXT, last_seen TEXT, PRIMARY KEY (workspace_id, agent_id));
+    CREATE TABLE IF NOT EXISTS external_link_codes (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, code_hash TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
+    CREATE UNIQUE INDEX IF NOT EXISTS external_link_code_hash ON external_link_codes (code_hash);
     CREATE UNIQUE INDEX IF NOT EXISTS external_token ON external_agents (token_hash) WHERE token_hash IS NOT NULL;
   `);
+  try { db.exec("ALTER TABLE external_agents ADD COLUMN linked_at TEXT"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
   const ensure = (a: string) => q("INSERT OR IGNORE INTO external_agents (workspace_id, agent_id) VALUES (?,?)").run(workspaceId, a);
   return {
@@ -58,6 +74,30 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
     setDeny(a, ids) { ensure(a); q("UPDATE external_agents SET deny=? WHERE workspace_id=? AND agent_id=?").run(JSON.stringify([...new Set(ids)]), workspaceId, a); },
     touch(a, now) { q("UPDATE external_agents SET last_seen=? WHERE workspace_id=? AND agent_id=?").run(now.toISOString(), workspaceId, a); },
     lastSeen(a) { return (q("SELECT last_seen FROM external_agents WHERE workspace_id=? AND agent_id=?").get(workspaceId, a) as { last_seen: string | null } | undefined)?.last_seen ?? undefined; },
+    issueLinkCode(a, now, ttlMs) {
+      let raw = "";
+      for (const b of randomBytes(8)) raw += CODE_ALPHABET[b % CODE_ALPHABET.length]; // 31 does not divide 256: the bias is negligible for a 10-minute, rate-limited code
+      const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
+      q("INSERT OR REPLACE INTO external_link_codes (workspace_id, agent_id, code_hash, expires_at) VALUES (?,?,?,?)").run(workspaceId, a, hash(raw), expiresAt);
+      return { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, expiresAt };
+    },
+    redeemLinkCode(code, now) {
+      if (typeof code !== "string" || code.length > 32) return undefined;
+      const n = normCode(code);
+      if (!/^[A-Z2-9]{8}$/.test(n)) return undefined;
+      const h = hash(n);
+      const r = q("SELECT agent_id, expires_at FROM external_link_codes WHERE workspace_id=? AND code_hash=?").get(workspaceId, h) as { agent_id: string; expires_at: string } | undefined;
+      if (!r) return undefined;
+      // Single use: the delete decides who wins if two redeems race.
+      if (Number(q("DELETE FROM external_link_codes WHERE workspace_id=? AND code_hash=?").run(workspaceId, h).changes) !== 1) return undefined;
+      return Date.parse(r.expires_at) > now.getTime() ? r.agent_id : undefined;
+    },
+    pendingLink(a, now) {
+      const r = q("SELECT expires_at FROM external_link_codes WHERE workspace_id=? AND agent_id=?").get(workspaceId, a) as { expires_at: string } | undefined;
+      return r && Date.parse(r.expires_at) > now.getTime() ? r.expires_at : undefined;
+    },
+    markLinked(a, now) { ensure(a); q("UPDATE external_agents SET linked_at=? WHERE workspace_id=? AND agent_id=?").run(now.toISOString(), workspaceId, a); },
+    linkedAt(a) { return (q("SELECT linked_at FROM external_agents WHERE workspace_id=? AND agent_id=?").get(workspaceId, a) as { linked_at: string | null } | undefined)?.linked_at ?? undefined; },
     close: () => db.close(),
   };
 }

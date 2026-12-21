@@ -2643,5 +2643,19 @@
  "roomPending.pairs": "This also pairs your Orcie with {org}.",
  "hire.account": "Account",
  "hire.err.account_not_for_provider": "That account isn't one of Claude's accounts on this Orcie. Pick another account or sign in under Settings → AI providers.",
- "agent.res.accountChanged": "{name} will switch accounts once its current reply is done, then restart. Memory and work carry over."
+ "agent.res.accountChanged": "{name} will switch accounts once its current reply is done, then restart. Memory and work carry over.",
+ "agent.menu.linkCode": "Link with a code…",
+ "ext.link.title": "Link {name}",
+ "ext.link.how": "On the machine where the agent runs, run this one command:",
+ "ext.link.cli": "Agent",
+ "ext.link.once": "The code works once and ends in 10 minutes. The token is saved on that machine and is never shown here.",
+ "ext.link.waiting": "Waiting for it to link. Time left:",
+ "ext.link.left": "Time left",
+ "ext.link.linked": "{name} is linked.",
+ "ext.link.lastSeen": "Last seen {when}.",
+ "ext.link.expired": "The code expired.",
+ "ext.link.new": "New code",
+ "ext.link.done": "Done",
+ "ext.link.cliClaude": "Claude Code",
+ "ext.link.cliCodex": "Codex"
 }

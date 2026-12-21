@@ -5254,6 +5254,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (external.revoke(a.id)) audit.record({ kind: "external.token_revoked", agentId: a.id, detail: "token revoked" }, clock.now());
           return send(res, 204);
         }
+        case "POST /api/agents/:id/link-code":
+        case "GET /api/agents/:id/link-code": {
+          const post = key.startsWith("POST");
+          const body = post ? await readJson(req) : { ok: true as const, value: {} };
+          if (!body.ok || !body.value || typeof body.value !== "object" || Array.isArray(body.value) || Object.keys(body.value).length > 0) return send(res, 400, { error: "the body must be {}" });
+          const a = store.agents().find((x) => x.id === id);
+          if (!a) return notFound(res);
+          if (a.providerId !== EXTERNAL_PROVIDER) return send(res, 409, { error: "only external agents can be linked", code: "not_external" });
+          if (post) {
+            const c = external.issueLinkCode(a.id, clock.now(), EXTERNAL_LIMITS.linkCodeTtlMs);
+            audit.record({ kind: "external.link_code", agentId: a.id, detail: "pairing code made; valid 10 minutes, single use" }, clock.now());
+            return send(res, 200, { ...c, endpoint: externalUrlOf() });
+          }
+          const expiresAt = external.pendingLink(a.id, clock.now()), lastSeenAt = external.lastSeen(a.id);
+          return send(res, 200, { pending: !!expiresAt, ...(expiresAt ? { expiresAt } : {}), linked: !!lastSeenAt, ...(external.linkedAt(a.id) ? { linkedAt: external.linkedAt(a.id) } : {}), ...(lastSeenAt ? { lastSeenAt } : {}) });
+        }
         case "GET /api/agents/:id/deny": {
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);

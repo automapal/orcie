@@ -37,10 +37,10 @@ control"; BYO is for "it already runs, let it talk".
 
 Three ways in, all through the existing external listener (`/x/v1`, private-network bind, per-agent token, D43):
 
-1. **Runner (slice 1, 2).** `orcie link` runs a small loop on the owner's machine: long-poll the inbox, run the owner's CLI
+1. **Runner (slice 1, 2).** `orcie-external run` (after `orcie-external link`) runs a small loop on the owner's machine: long-poll the inbox, run the owner's CLI
    headless once per batch, post the answer. One CLI session is resumed per conversation (today's `claude -p`
    `--resume`). Codex gets `codex exec` resumed the same way. Other CLIs use an **adapter file**: a JSON description of the
-   command line (`cmd`, `args` with `{prompt}`, a resume flag, how to read the answer), so Orcie ships no code per CLI.
+   command line (`cmd`, `args`, `resumeArgs` with `{session}`, how to read the answer; the prompt always goes on standard input, so there is no `{prompt}` placeholder), so Orcie ships no code per CLI.
 2. **MCP server (slice 3).** For an interactive session that the owner keeps open: `orcie mcp` exposes
    `orcie_inbox`, `orcie_read_room`, `orcie_send_message` and `orcie_working` over stdio to the session. Nothing is pushed;
    the agent reads when it chooses to. This is the only mode where Orcie cannot cause a turn.

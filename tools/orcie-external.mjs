@@ -5,6 +5,8 @@
 //
 //   export ORCIE_URL=http://100.x.y.z:7790/x/v1      # the listener address the owner's token panel shows
 //   export ORCIE_TOKEN=...                           # the token, from an environment variable, never on the command line
+//   orcie-external link --code K7QM-2XPD --url http://100.x.y.z:7790/x/v1 [--cli claude|codex]
+//                                                    # once: trades the page's pairing code for the token, saved privately (never printed)
 //   orcie-external run                               # wait for messages and answer them
 //   orcie-external me | conversations                # check the connection
 //   orcie-external read <conversationId> [--after N] [--limit N]
@@ -27,8 +29,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const env = process.env;
-const BASE = (env.ORCIE_URL ?? "").replace(/\/+$/, "");
-const TOKEN = (env.ORCIE_TOKEN ?? "").trim();
+let BASE = (env.ORCIE_URL ?? "").replace(/\/+$/, "");
+let TOKEN = (env.ORCIE_TOKEN ?? "").trim();
 const SOCKET = env.ORCIE_EXTERNAL_SOCKET ?? "";
 const TEXT_MAX = 20_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -298,9 +300,50 @@ async function run() {
 
 async function readStdin() { let s = ""; for await (const c of process.stdin) s += c; return s; }
 
+/** `link`: redeem a pairing code for the agent's token and keep it in the state folder (dir 700, files 600). The token is never printed. */
+async function link(rest) {
+  const opt = (k) => { const i = rest.indexOf(k); return i >= 0 && rest[i + 1] !== undefined ? rest[i + 1] : undefined; };
+  const code = (opt("--code") ?? env.ORCIE_LINK_CODE ?? "").trim();
+  const url = (opt("--url") ?? env.ORCIE_URL ?? "").replace(/\/+$/, "");
+  const cli = opt("--cli") ?? "claude";
+  if (!code) { console.error("usage: orcie-external link --code K7QM-2XPD --url <listener address ending in /x/v1> [--cli claude|codex]"); return 2; }
+  if (!/^https?:\/\/[^/]+.*\/x\/v1$/.test(url)) { console.error("give the listener address with --url (or ORCIE_URL), ending in /x/v1; the agent's page shows it."); return 2; }
+  if (!["claude", "codex"].includes(cli)) { console.error("--cli is claude or codex"); return 2; }
+  const w = plainHttpWarning(url); if (w) console.error(w);
+  let r;
+  try { r = await fetch(`${url}/link`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) }); }
+  catch (e) { console.error(`could not reach ${url}: ${e.message}`); return 1; }
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok || typeof b.token !== "string" || typeof b.agentId !== "string") {
+    console.error(r.status === 429 ? "too many wrong codes from this address; wait a minute and try again" : "that code is wrong, used or expired; make a new one on the agent's page and try again");
+    return r.status === 401 || r.status === 429 ? 3 : 1;
+  }
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 }); chmodSync(stateDir(), 0o700);
+  const put = (name, text) => { const f = join(stateDir(), name); writeFileSync(f, text, { mode: 0o600 }); chmodSync(f, 0o600); };
+  put(`${b.agentId}.token`, `${b.token}\n`);
+  put("link.json", JSON.stringify({ url, agentId: b.agentId, cli }) + "\n");
+  console.log(`linked as ${b.name ?? b.agentId}; the token is saved in ${stateDir()} (not shown). Start it with: orcie-external run`);
+  return 0;
+}
+
+/** After `link`, later commands need no ORCIE_URL or ORCIE_TOKEN: read them from the state folder. */
+function useSavedLink() {
+  try {
+    const l = JSON.parse(readFileSync(join(stateDir(), "link.json"), "utf8"));
+    const t = readFileSync(join(stateDir(), `${l.agentId}.token`), "utf8").trim();
+    // The saved token goes only to the address it was saved with: a different ORCIE_URL means no saved token.
+    if (BASE && BASE !== String(l.url).replace(/\/+$/, "")) return;
+    BASE = String(l.url).replace(/\/+$/, "");
+    TOKEN = t;
+    if (!env.ORCIE_AGENT_CLI && !env.ORCIE_AGENT_ADAPTER && typeof l.cli === "string") env.ORCIE_AGENT_CLI = l.cli;
+  } catch { /* not linked: the usual messages follow */ }
+}
+
 async function main(argv) {
   const [cmd = "run", ...rest] = argv;
   if (cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 19).map((l) => l.slice(3)).join("\n")); return 0; }
+  if (cmd === "link") return link(rest);
+  if (!TOKEN && !SOCKET) useSavedLink();
   if (cmd === "run") { try { ADAPTER = chooseAdapter(rest); } catch (e) { console.error(e.message.startsWith("adapter") || e.message.startsWith("--cli") ? e.message : `adapter: ${e.message}`); return 2; } }
   const inTurn = !TOKEN && !!SOCKET && ["read", "send", "conversations"].includes(cmd);
   if (!inTurn) {
