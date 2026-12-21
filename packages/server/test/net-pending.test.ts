@@ -62,4 +62,15 @@ describe("pending invites and applications (release 2)", () => {
     store!.close(); store = openSqliteNetRooms(dir, "w");
     expect(store.pendingList(at(1))).toHaveLength(1);
   });
+
+  it("keeps our own outgoing applications limited per identifier and in total, across a restart", () => {
+    const L = { perIdentifierPerDay: 2, total: 3 };
+    expect(store!.recordOutgoing(ident(1), at(0), L)).toBe("ok");
+    expect(store!.recordOutgoing(ident(1), at(1), L)).toBe("ok");
+    store!.close(); store = openSqliteNetRooms(dir, "w");
+    expect(store.recordOutgoing(ident(1), at(2), L)).toBe("identifier_limit");
+    expect(store.recordOutgoing(ident(2), at(3), L)).toBe("ok");
+    expect(store.recordOutgoing(ident(3), at(4), L)).toBe("total_limit");
+    expect(store.recordOutgoing(ident(3), at(86_400_000 + 5), L)).toBe("ok");
+  });
 });
