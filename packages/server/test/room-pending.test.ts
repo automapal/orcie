@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 const make = (over: { holder?: string; hosted?: boolean; paired?: boolean; describe?: boolean; holds?: boolean; startOk?: boolean; sendOk?: boolean; inviteOut?: "sent" | "retry" | "refused"; gate?: Promise<void>; block?: "room_exists" | "room_limit" } = {}) => {
   const store = openSqliteNetRooms(mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "rp-")), "w");
   const t = { now: new Date("2026-12-20T10:00:00Z") };
-  const log = { sent: [] as string[], shared: [] as string[], audit: [] as string[], events: [] as number[], settled: [] as string[], checks: 0 };
+  const log = { sent: [] as string[], shared: [] as string[], audit: [] as string[], events: [] as number[], settled: [] as string[], checks: 0, rooms: [] as string[] };
   const rp = createRoomPending({
     store, now: () => t.now,
     peerByName: (n) => (over.paired === false ? undefined : n === "bob" ? (over.holder ?? "p1") : undefined),
@@ -24,6 +24,7 @@ const make = (over: { holder?: string; hosted?: boolean; paired?: boolean; descr
     adopt: (p, inv) => { log.sent.push(`adopt ${p} ${inv.roomId} ${inv.roomName}`); },
     audit: (k, d) => log.audit.push(`${k}: ${d}`),
     changed: (n) => log.events.push(n),
+    roomChanged: (r) => log.rooms.push(r),
     startPairing: async (n) => { log.sent.push(`pair ${n}`); return over.startOk !== false; },
     nameHolds: async () => { log.checks++; await over.gate; return over.holds !== false; },
     notify: (i) => `h${i.id}`, settle: (h) => log.settled.push(h),
@@ -210,6 +211,37 @@ describe("our own applications (2b)", () => {
     b.rp.paired("bob", "p1"); await tick(); b.rp.paired("bob", "p1"); await tick();
     expect(b.log.sent.filter((x) => x.startsWith("invite"))).toHaveLength(1);
     expect(b.log.audit.some((x) => x.startsWith("room.refused"))).toBe(true);
+  });
+  it("invitesPending lists the waiting invite with name and since; it leaves when sent, and an apply is not listed", async () => {
+    const { rp, log, t } = make({ paired: false });
+    const t0 = t.now.toISOString();
+    rp.inviteUnpaired("bob.user.orcie.automapal.com", "bob", "room1");
+    rp.apply("carol.user.orcie.automapal.com", "carol", "room1"); await tick();
+    expect(rp.invitesPending("room1")).toEqual([{ identifier: "bob.user.orcie.automapal.com", name: "bob", since: t0 }]);
+    expect(rp.invitesPending("other")).toEqual([]);
+    expect(log.rooms).toEqual(["room1"]);
+    rp.paired("bob", "p1"); await tick();
+    expect(rp.invitesPending("room1")).toEqual([]);
+    expect(log.rooms).toEqual(["room1", "room1"]);
+  });
+  it("a name that no longer holds drops the waiting invite from the view", async () => {
+    const { rp, log } = make({ paired: false, holds: false });
+    rp.inviteUnpaired("bob.user.orcie.automapal.com", "bob", "room1"); await tick();
+    rp.paired("bob", "p1"); await tick();
+    expect(rp.invitesPending("room1")).toEqual([]);
+    expect(log.rooms).toEqual(["room1", "room1"]);
+  });
+  it("after 7 days the invite is dropped with an audit line and the room refreshes; nothing is sent", async () => {
+    const { rp, log, t } = make({ paired: false });
+    rp.inviteUnpaired("bob.user.orcie.automapal.com", "bob", "room1"); await tick();
+    t.now = new Date(t.now.getTime() + 7 * 86_400_000 + 1);
+    expect(rp.invitesPending("room1")).toEqual([]);
+    rp.sweepInvites();
+    expect(log.audit.filter((a) => a.startsWith("room.invite_expired"))).toHaveLength(1);
+    expect(log.rooms).toEqual(["room1", "room1"]);
+    rp.sweepInvites(); expect(log.audit.filter((a) => a.startsWith("room.invite_expired"))).toHaveLength(1);
+    rp.paired("bob", "p1"); await tick();
+    expect(log.sent.some((x) => x.startsWith("invite"))).toBe(false);
   });
   it("an invite and an apply to the same Orcie do not take each other's record", async () => {
     const { rp, log } = make({ paired: false });
