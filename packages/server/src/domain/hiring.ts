@@ -78,10 +78,10 @@ export function createHiring(d: {
       const m = o["manager"].trim();
       const asAgent = d.store.agents().find((x) => x.id === m) ?? d.store.agents().find((x) => agentNameKey(x.name) === agentNameKey(m));
       const owner = (d.ownerNames?.() ?? []).some((n) => n.trim().toLowerCase() === m.toLowerCase() || n.trim().toLowerCase() === m.replace(/ \(owner\)$/i, "").toLowerCase());
-      if (m === "" || ["owner", "the owner", "none"].includes(m.toLowerCase()) || (!asAgent && owner)) out.manager = "";
+      if (m === "" || (!asAgent && (["owner", "the owner", "none"].includes(m.toLowerCase()) || owner))) out.manager = "";
       else {
         const a = asAgent;
-        if (!a) return { ok: false, error: `no agent named ${m.slice(0, 40)}` };
+        if (!a) return { ok: false, error: `no agent named ${m.slice(0, 40)}; for the owner, give "owner" or an empty manager` };
         if (a.id === self) return { ok: false, error: "an agent can't report to itself" };
         out.manager = a.id;
       }

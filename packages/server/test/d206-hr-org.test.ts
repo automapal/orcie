@@ -101,6 +101,11 @@ describe("#206 HR sets the org chart", () => {
     }
     const [bad] = await hr([{ name: "set_agent_org", args: { agent: b, manager: "Nobody Atall" } }]);
     expect(bad!.ok).toBe(false);
+    expect(bad!.text).toContain('for the owner, give "owner" or an empty manager');
+    // An agent actually named "none" is a real manager, not the owner.
+    const n = await agent("none");
+    await hr([{ name: "set_agent_org", args: { agent: b, manager: "none" } }]);
+    expect((await orgOf(b)).manager).toBe(n);
   });
 
   it("never lets a person manage more agents without the owner's confirm: the move and the hire's org are refused", async () => {
