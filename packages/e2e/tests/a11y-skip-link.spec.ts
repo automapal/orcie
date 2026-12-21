@@ -13,6 +13,10 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
       await page.goto(`/c/${ECHO_DM}`);
       await expect(page.getByTestId("composer-input")).toBeVisible();
       const skip = page.getByTestId("skip-to-composer");
+      // Axe skip-link/region: the link sits in a landmark and its #message-box target exists and is focusable.
+      await expect(skip).toHaveAttribute("href", "#message-box");
+      expect(await skip.evaluate((el) => el.closest("nav") !== null)).toBe(true);
+      await expect(page.locator("#message-box")).toBeVisible();
       const onScreen = async () => { const b = (await skip.boundingBox())!; return b.y + b.height > 0 && b.y < h; };
       expect(await onScreen(), "hidden until focused").toBe(false);
       await page.keyboard.press("Tab");

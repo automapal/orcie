@@ -33,13 +33,18 @@ describe("Composer mentions", () => {
     const onSend = vi.fn();
     render(<Composer onSend={onSend} mentionables={people} />);
     const box = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+    expect(box).not.toHaveAttribute("aria-expanded"); // axe aria-allowed-attr: not allowed on a textarea
+    expect(box).not.toHaveAttribute("aria-controls");
     type(box, "hey @b");
     expect(screen.getByTestId("mention-list")).toBeInTheDocument();
+    expect(box).not.toHaveAttribute("aria-expanded");
+    expect(box).toHaveAttribute("aria-controls", screen.getByTestId("mention-list").id);
     expect(screen.getAllByTestId("mention-option").map((o) => o.querySelector(".mention-name")?.textContent)).toEqual(["bo"]);
     fireEvent.keyDown(box, { key: "Enter" });
     expect(onSend).not.toHaveBeenCalled();
     expect(box.value).toBe("hey @bo ");
     expect(screen.queryByTestId("mention-list")).toBeNull();
+    expect(box).not.toHaveAttribute("aria-controls");
   });
   it("moves through the list with the arrow keys", () => {
     render(<Composer onSend={() => undefined} mentionables={people} />);

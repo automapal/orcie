@@ -543,7 +543,7 @@
  "pause.tag.title": "所有智能体都已暂停。可在顶部横幅中恢复。",
  "pause.button.title": "紧急停止：所有智能体立即停止，在你恢复之前什么都不会唤醒。消息会保留。",
  "pause.pausing": "正在暂停…",
- "pause.button.aria": "暂停所有智能体",
+ "pause.button.aria": "全部暂停：暂停所有智能体",
  "banner.signIn": "登录",
  "doctor.title": "健康检查",
  "doctor.lead": "与运行 Orcie 的电脑上的 `orcie doctor`（服务器安装：`sudo orcie doctor`） 相同的检查。",
