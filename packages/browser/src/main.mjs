@@ -16,12 +16,16 @@ import { FILL_FN } from "./fill.mjs";
 import { holdAllows, holdHosts, navigateAllowed } from "./hold.mjs";
 import { COVERED, createCacheHold } from "./nocache.mjs";
 import { createFillGuard } from "./fillguard.mjs";
+import { createDownloads } from "./downloads.mjs";
 
 const DISPLAY = ":99", PROXY = 9223;
 /** The egress proxy container, the only thing this sidecar's network reaches (set by the server; host:port). */
 const EGRESS = /^[a-z0-9.-]{1,64}:\d{1,5}$/.test(process.env.ORCIE_EGRESS ?? "") ? process.env.ORCIE_EGRESS : "orcie-egress:3128";
 const VNC_SOCK = "/tmp/orcie-vnc.sock";
 const PROFILE = "/browser/profile", DOWNLOADS = "/browser/downloads";
+// #568: finished downloads land here (named, under the per-file cap); the server copies them to the agent's storage and removes them.
+const SAVED = "/browser/saved", SAVED_TMP = "/browser/saved/.part";
+const DOWNLOAD_MAX_BYTES = Math.max(1, Number(process.env.ORCIE_DOWNLOAD_MAX_MB) || 100) * 1024 * 1024;
 const MCP_SOCK = "/sock/mcp.sock", CTL_SOCK = "/tmp/orcie-browser-ctl.sock";
 const MCP_CLI = "/opt/mcp/node_modules/@playwright/mcp/cli.js";
 const MAX_MCP = 1; // one MCP session (and so one CDP client) at a time: Chromium has one pipe
@@ -62,8 +66,8 @@ const readOnly = (m) => (/^(Page|DOM|CSS|Accessibility|Runtime|Network|Log|Inspe
   || /^(Browser\.getVersion|Target\.(getTargets|getTargetInfo|getBrowserContexts|setDiscoverTargets|setAutoAttach|attachToTarget|detachFromTarget)|Runtime\.runIfWaitingForDebugger|Page\.(getFrameTree|captureScreenshot|getLayoutMetrics|getNavigationHistory)|DOM\.(getDocument|describeNode|querySelector|querySelectorAll|getBoxModel|getOuterHTML|resolveNode|requestChildNodes)|Accessibility\.(getFullAXTree|getPartialAXTree|queryAXTree))$/.test(m);
 export const blocked = (m) => !readOnly(m);
 /**
- * No downloads in v1 (agent-browser.md, c9dd7db). The agent's Playwright sends its own setDownloadBehavior (allow, into its
- * output folder) when it attaches, so these are answered with success and never reach Chromium, whoever holds control and
+ * Downloads go only where this process says (#568; agent-browser.md "Downloads"). The agent's Playwright sends its own
+ * setDownloadBehavior (allow, into its output folder) when it attaches, so these are answered with success and never reach Chromium, whoever holds control and
  * whatever session the message names. Target.sendMessageToTarget (the legacy wrapper, which would carry any method inside a
  * string) is refused outright; Playwright uses flattened sessions, never the wrapper.
  */
@@ -130,13 +134,15 @@ function onChromiumMessage(text) {
     if (j.result?.sessionId && p.client === cdp.client) cdp.clientSessions.add(j.result.sessionId);
     // A new browser context gets downloads denied before the client learns its id, so no page in it can download first.
     const ctx = p.method === "Target.createBrowserContext" ? j.result?.browserContextId : undefined;
-    if (typeof ctx === "string") { gateClient(denyDownloads(ctx), JSON.stringify({ ...j, id: p.origId }), p.client); return; }
+    if (typeof ctx === "string") { gateClient(allowDownloads(ctx), JSON.stringify({ ...j, id: p.origId }), p.client); return; }
     toClient(JSON.stringify({ ...j, id: p.origId }), p.client);
     return;
   }
   // Any context this process hasn't denied yet (one made some other way) gets the deny as soon as a target in it shows up.
   const seenCtx = j.params?.targetInfo?.browserContextId;
-  if ((j.method === "Target.targetCreated" || j.method === "Target.attachedToTarget") && typeof seenCtx === "string" && !denied.has(seenCtx)) void denyDownloads(seenCtx);
+  if ((j.method === "Target.targetCreated" || j.method === "Target.attachedToTarget") && typeof seenCtx === "string" && !allowed.has(seenCtx)) void allowDownloads(seenCtx);
+  if (j.method === "Browser.downloadWillBegin" && j.params) downloads.begin(j.params);
+  if (j.method === "Browser.downloadProgress" && j.params) downloads.progress(j.params);
   // Events: never this process's own sessions to the client.
   if (j.sessionId && cdp.internalSessions.has(j.sessionId)) return;
   if (j.method === "Target.attachedToTarget" && j.params?.sessionId && !j.sessionId) {
@@ -179,12 +185,19 @@ const cacheHold = createCacheHold({
 // The sidecar starts held (hold.hosts = []), so the overrides start on too; a sweep also catches tabs opened with no client.
 void cacheHold.on();
 setInterval(() => { if (cacheHold.held()) void cacheHold.sweep(); }, 1000).unref();
-/** Contexts whose downloads this process has denied ("" is the default context); cleared when Chromium restarts. */
-const denied = new Set();
-function denyDownloads(browserContextId) {
-  denied.add(browserContextId ?? "");
-  return cdpCall("Browser.setDownloadBehavior", { behavior: "deny", ...(browserContextId ? { browserContextId } : {}) }).then(() => undefined, () => undefined);
+/** Contexts whose download behavior this process has set ("" is the default context); cleared when Chromium restarts. */
+const allowed = new Set();
+/** Files are written as <guid> in DOWNLOADS ("allowAndName"); downloads.mjs renames or refuses them. */
+function allowDownloads(browserContextId) {
+  allowed.add(browserContextId ?? "");
+  return cdpCall("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: SAVED_TMP, eventsEnabled: true, ...(browserContextId ? { browserContextId } : {}) }).then(() => undefined, () => undefined);
 }
+const downloads = createDownloads({
+  dir: SAVED, partDir: SAVED_TMP, maxBytes: DOWNLOAD_MAX_BYTES,
+  cancel: (guid) => cdpCall("Browser.cancelDownload", { guid }),
+  onSaved: (f) => console.log(JSON.stringify({ download: "saved", ...f })),
+  onRefused: (f) => console.log(JSON.stringify({ download: "refused", ...f })),
+});
 /** A command from this process (status, typing for the owner); never refused. */
 function cdpCall(method, params = {}, sessionId) {
   return new Promise((resolve, reject) => {
@@ -207,7 +220,7 @@ function startChromium() {
     p.stdio[3].on("error", () => {}); p.stdio[4].on("error", () => {});
     const t = Date.now();
     p.on("exit", () => {
-      cdp.proc = null; internal.pageSession = null; internal.pageTargetId = null; cdp.internalSessions.clear(); denied.clear(); holdSessions.clear(); cacheHold.reset();
+      cdp.proc = null; internal.pageSession = null; internal.pageTargetId = null; cdp.internalSessions.clear(); allowed.clear(); holdSessions.clear(); cacheHold.reset();
       guard.reset(); // D67: no filled document or value outlives the browser
       for (const [, q] of cdp.pending) q.internal ? q.reject(new Error("the browser restarted")) : undefined;
       cdp.pending.clear(); cdp.client?.close();
@@ -215,9 +228,8 @@ function startChromium() {
     });
     p.on("error", () => {});
     void cdpCall("Browser.getVersion").then((v) => { cdp.version = v; }, () => {});
-    // Every start, before the agent can connect a client: the default context denies downloads (the image's managed policy
-    // DownloadRestrictions=3 already blocks them from the first page; this is the second layer).
-    void denyDownloads();
+    // Every start, before the agent can connect a client: the default context saves downloads under the cap.
+    void allowDownloads();
   };
   go();
 }
@@ -517,7 +529,7 @@ async function main() {
       process.exit(78);
     }
   }
-  for (const d of [PROFILE, DOWNLOADS]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  for (const d of [PROFILE, DOWNLOADS, SAVED, SAVED_TMP]) mkdirSync(d, { recursive: true, mode: 0o700 });
   supervise("xvfb", "Xvfb", [DISPLAY, "-nolisten", "tcp", "-screen", "0", "1280x800x24", "-noreset"]);
   for (let i = 0; i < 50 && !existsSync("/tmp/.X11-unix/X99"); i++) await new Promise((r) => setTimeout(r, 100));
   // VNC on a Unix socket only (no TCP port: -rfbport 0, -rfbportv6 -1), read by vncpipe.mjs over `docker exec` for the live view

@@ -9,14 +9,16 @@ const policy = JSON.parse(readFileSync(new URL("../../browser/chromium-policy.js
 const dockerfile = readFileSync(new URL("../../browser/Dockerfile", import.meta.url), "utf8");
 
 describe("the sidecar's managed Chromium policy", () => {
-  it("turns off password saving and every kind of autofill, and keeps downloads blocked", () => {
+  it("turns off password saving and every kind of autofill, and no longer blocks downloads (#568: the sidecar caps them)", () => {
     expect(policy).toMatchObject({
-      DownloadRestrictions: 3,
       PasswordManagerEnabled: false,
       AutofillAddressEnabled: false,
       AutofillCreditCardEnabled: false,
       PasswordLeakDetectionEnabled: false,
     });
+  });
+  it("does not set DownloadRestrictions, which would block the downloads the sidecar now allows", () => {
+    expect(policy).not.toHaveProperty("DownloadRestrictions");
   });
   it("is installed as a managed policy in the image", () => {
     expect(dockerfile).toMatch(/COPY packages\/browser\/chromium-policy\.json \/etc\/chromium\/policies\/managed\/orcie\.json/);
