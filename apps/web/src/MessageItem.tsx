@@ -45,13 +45,15 @@ async function toClipboard(text: string): Promise<boolean> {
 }
 
 /** One message in the conversation (spec 08 section 1.1). `showHeader` is false for a follow-on in a run. */
-export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, onNoticeAction, agentName, onDeliveryRetry, onDeliveryDelete }: {
+export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, onNoticeAction, agentName, agentAccount, onDeliveryRetry, onDeliveryDelete }: {
   message: MessageView; showHeader: boolean; isOwner: boolean; focused: boolean; onOpenThread?: ((seq: number) => void) | undefined;
   /** D111: this Orcie's own label, beside one of our agents' posts in a room where another Orcie's agent has the same name. */
   ownOrg?: string | undefined;
   /** Owner only: the one thing to do about a failed turn's notice (Settings, Restart, the agent's DM). */
   onNoticeAction?: ((a: NoticeAction) => void) | undefined;
   agentName?: ((agentId: string) => string | undefined) | undefined;
+  /** #474 slice 2: the label of the provider account an agent uses, for a signed-out-account notice. */
+  agentAccount?: ((agentId: string) => string | undefined) | undefined;
   /** Owner only (L3): the tool calls behind this reply. */
   calls?: readonly ActivityEntry[] | undefined;
   /** D128, owner only: Retry and Delete on the owner's own failed post to a shared room. */
@@ -65,6 +67,16 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const system = m.senderRole === "system";
   const action = system ? noticeAction(m as { noticeCode?: string; noticeAgentId?: unknown }, isOwner) : undefined;
+  const paramsAgent = m.noticeParams?.["agent"];
+  const resolvedAgent = typeof paramsAgent === "string" && paramsAgent !== "" ? paramsAgent
+    : typeof m.noticeAgentId === "string" ? agentName?.(m.noticeAgentId) : undefined;
+  const noticeParams = system && resolvedAgent !== undefined && paramsAgent === undefined
+    ? { ...(m.noticeParams ?? {}), agent: resolvedAgent } : m.noticeParams;
+  const noticeForText = noticeParams === m.noticeParams ? m : { ...m, noticeParams };
+  const noticeAccount = system
+    ? (typeof m.noticeParams?.["account"] === "string" && m.noticeParams["account"] !== "" ? m.noticeParams["account"]
+      : typeof m.noticeAgentId === "string" ? agentAccount?.(m.noticeAgentId) : undefined)
+    : undefined;
   const replies = m.replyCount ?? 0;
   const time = shortTime(m.createdAt);
 
@@ -105,7 +117,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
           </div>
         ) : null}
         {system
-          ? <><p className="post-notice">{systemText(m, isOwner)}</p>
+          ? <><p className="post-notice">{systemText(noticeForText, isOwner, noticeAccount)}</p>
             {action && onNoticeAction ? <button type="button" className="link notice-action" data-testid="notice-action" data-kind={action.kind}
               onClick={() => onNoticeAction(action)}>{noticeActionLabel(action, m.noticeCode, "agentId" in action ? agentName?.(action.agentId) : undefined)}</button> : null}</>
           : <div className="post-body"><MessageText text={m.text} /></div>}

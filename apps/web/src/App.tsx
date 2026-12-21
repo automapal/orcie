@@ -359,6 +359,41 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   useEffect(() => { if (canSend === true || isOwner) refusedToPost.current = false; }, [canSend, isOwner]);
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
 
+  // #474 slice 2: the account label of each agent that has one, so a signed-out-account notice can name the account.
+  // Parameters are the #474 accounts route (ProviderAccounts) and the agent's providerAccountId; a missing route or a
+  // failed read just leaves the notice's generic sentence. [automapal-orcie-fe-4]
+  const [agentAccounts, setAgentAccounts] = useState<Readonly<Record<string, string>>>({});
+  useEffect(() => {
+    if (!isOwner) { setAgentAccounts((cur) => (Object.keys(cur).length === 0 ? cur : {})); return; }
+    // Only fetch accounts for agents that actually have a signed-out-account notice: every agent now carries a default
+    // providerAccountId, so fetching for all of them would call the accounts route for providers (e.g. fake) needlessly.
+    const noticeIds = new Set<string>();
+    for (const list of Object.values(state.messages)) for (const m of list) {
+      const mm = m as { noticeCode?: unknown; noticeReason?: unknown; noticeAgentId?: unknown };
+      if ((mm.noticeCode === "provider_signed_out" || mm.noticeReason === "turn.provider_signed_out") && typeof mm.noticeAgentId === "string") noticeIds.add(mm.noticeAgentId);
+    }
+    const list = allAgents.filter((a) => noticeIds.has(a.id) && a.providerId && typeof (a as { providerAccountId?: unknown }).providerAccountId === "string");
+    const loadAccounts = (api as { providerAccounts?: (providerId: string) => Promise<readonly ProviderAccount[]> }).providerAccounts;
+    if (list.length === 0 || typeof loadAccounts !== "function") { setAgentAccounts((cur) => (Object.keys(cur).length === 0 ? cur : {})); return; }
+    const pids = [...new Set(list.map((a) => a.providerId))];
+    let live = true;
+    Promise.all(pids.map(async (pid) => [pid, await loadAccounts.call(api, pid).catch((e: unknown) => {
+      if (live && e instanceof SignedOutError) goSignedOut();
+      return [] as readonly ProviderAccount[];
+    })] as const)).then((entries) => {
+      if (!live) return;
+      const byProvider = new Map(entries.map(([pid, accounts]) => [pid, new Map(accounts.map((x) => [x.id, x.label]))]));
+      const next: Record<string, string> = {};
+      for (const a of list) {
+        const id = (a as { providerAccountId?: string }).providerAccountId;
+        const label = id ? byProvider.get(a.providerId)?.get(id) : undefined;
+        if (label) next[a.id] = label;
+      }
+      setAgentAccounts(next);
+    });
+    return () => { live = false; };
+  }, [allAgents, api, goSignedOut, isOwner, state.messages]);
+
   const selectedId = location.kind === "conversation" ? location.id : undefined;
   const selected = conversations.find((c) => c.id === selectedId);
   // L3: the tool calls behind each agent reply in the open conversation (owner). Read on open and again shortly after an agent
@@ -1452,11 +1487,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onDeliveryRetry={isOwner ? retryDelivery : undefined} onDeliveryDelete={isOwner ? deleteDelivery : undefined}
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg}
               onNoticeAction={isOwner ? (a) => {
-                if (a.kind === "settings") { openPage("settings"); return; }
+                if (a.kind === "settings") { openPage("settings", "providers"); return; }
                 if (a.kind === "restart") { const n = allAgents.find((x) => x.id === a.agentId)?.name; void restartAgent(a.agentId).then(() => setFlash(n ? t("app.restarting", { name: n }) : t("app.restarting.anon")), () => setFlash(n ? t("app.restartFailed", { name: n }) : t("app.restartFailed.anon"))); return; }
                 const ag = allAgents.find((x) => x.id === a.agentId); if (ag?.dmId) openDm(ag.dmId); else setFlash(ag ? t("app.noDm", { name: ag.name }) : t("app.agentGone"));
               } : undefined}
               agentName={(id) => allAgents.find((x) => x.id === id)?.name}
+              agentAccount={(id) => agentAccounts[id]}
               emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : headerMembers && headerMembers.length === 0)
                 ? (selected.mirror ? tr("app.empty.mirror") : !isOwner ? tr("app.empty.member", { title: selected.title }) : tr("app.empty.owner", { title: selected.title }))
                 : tr("app.empty.room", { title: selected.title })) : tr("app.empty.dm", { name: openAgent?.name ?? selected.title })} />
