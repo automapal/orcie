@@ -2498,6 +2498,7 @@
  "roomApply.err.bad": "这不是有效的 Orcie 标识。",
  "roomApply.err.perDay": "今天向该 Orcie 的申请太多了。请明天再试。",
  "roomApply.err.total": "等待中的申请太多了。请稍后再试。",
+ "roomPending.fingerprint": "接受之前，请确认 {name} 显示的指纹与下面完全一致。请当面或通过你信任的通话核对，不要通过消息。",
  "roomPending.label": "来自其他 Orcie 的房间请求",
  "roomPending.apply": "{who} 申请加入房间“{room}”。",
  "roomPending.invite": "{who} 邀请你加入房间“{room}”。",

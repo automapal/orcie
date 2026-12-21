@@ -82,7 +82,12 @@ export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onS
         {rows.map((r) => (
           <li key={r.id} className="invite-card" data-testid="room-pending-row" data-id={r.id} data-kind={r.kind}>
             <p>{tr(r.kind === "apply" ? "roomPending.apply" : "roomPending.invite", { who: r.org ? `${r.org} (${r.identifier})` : r.identifier, room: r.title ?? r.roomId })}</p>
-            {r.fingerprint ? <p className="admin-sub">{r.fingerprint}</p> : null}
+            {r.fingerprint ? (
+              <div data-testid="room-pending-fingerprint">
+                <p className="admin-sub">{tr("roomPending.fingerprint", { name: r.org ?? r.identifier })}</p>
+                <p className="room-pending-fp">{r.fingerprint}</p>
+              </div>
+            ) : null}
             <div className="row">
               <button type="button" className="primary" data-testid="room-pending-accept" disabled={busy === r.id} onClick={() => void answer(r, true)}>{tr("roomPending.accept")}</button>
               <button type="button" data-testid="room-pending-decline" disabled={busy === r.id} onClick={() => void answer(r, false)}>{tr("roomPending.decline")}</button>
