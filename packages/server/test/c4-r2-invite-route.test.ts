@@ -37,7 +37,7 @@ const BETA = "beta.user.orcie.automapal.com";
 
 describe("C4 r2 host invite by identifier", () => {
   it("a paired Orcie is invited by identifier: room.invite goes out and the guest gets the mirror", async () => {
-    const a = await instance("Alpha"), b = await instance("Beta");
+    const a = await instance("Alpha", async () => true), b = await instance("Beta");
     await pair(a, b);
     const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
     const r = await a.call("POST", `/api/conversations/${rid}/orcies`, { identifier: BETA });
@@ -62,7 +62,7 @@ describe("C4 r2 host invite by identifier", () => {
     expect(r.status).toBe(409); expect(await j(r)).toEqual({ error: "not_paired", code: "not_paired" });
   });
   it("an unknown room is 404, and a second invite of the same Orcie is 409 already_shared", async () => {
-    const a = await instance("Alpha"), b = await instance("Beta");
+    const a = await instance("Alpha", async () => true), b = await instance("Beta");
     await pair(a, b);
     expect((await a.call("POST", "/api/conversations/nope/orcies", { identifier: BETA })).status).toBe(404);
     const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
@@ -71,7 +71,7 @@ describe("C4 r2 host invite by identifier", () => {
     expect(again.status).toBe(409); expect((await j(again)).code).toBe("already_shared");
   });
   it("a guest's mirror cannot invite onward", async () => {
-    const a = await instance("Alpha"), b = await instance("Beta");
+    const a = await instance("Alpha", async () => true), b = await instance("Beta");
     await pair(a, b);
     const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
     await a.call("POST", `/api/conversations/${rid}/orcies`, { identifier: BETA });
@@ -105,5 +105,14 @@ describe("C4 r2 host invite by identifier", () => {
     const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
     expect((await a.call("POST", `/api/conversations/${rid}/orcies`, { identifier: BETA })).status).toBe(200);
     await until(async () => (await mirrors(b)).length === 1);
+  });
+  it("with no cloud to check the name, the invite fails closed: 409 name_unchecked, nothing sent", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    await pair(a, b);
+    const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
+    const r = await a.call("POST", `/api/conversations/${rid}/orcies`, { identifier: BETA });
+    expect(r.status).toBe(409); expect(await j(r)).toEqual({ error: "name_unchecked", code: "name_unchecked" });
+    await new Promise((res) => setTimeout(res, 200));
+    expect(await mirrors(b)).toEqual([]);
   });
 });

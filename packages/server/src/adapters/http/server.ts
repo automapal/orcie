@@ -5915,9 +5915,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 if (!own0 || own0.kind !== "room" || mirrors.byConversation(id!)) return notFound(res);
                 if (!target) return send(res, 409, { error: "not_paired", code: "not_paired" });
                 const nameCheck = opts.nameHeld ?? (nameStatementOf ? (n: string, k: Uint8Array) => nameHeldBy(nameStatementOf!, n, k) : undefined);
-                if (nameCheck) {
+                {
                   let held: boolean;
-                  try { held = await nameCheck(ib.name, target.key); } catch { held = false; c4Audit("room.refused", `invite to ${ib.identifier} refused: name not checked`); return send(res, 409, { error: "name_unchecked", code: "name_unchecked" }); }
+                  try { if (!nameCheck) throw new Error("no cloud"); held = await nameCheck(ib.name, target.key); } catch { held = false; c4Audit("room.refused", `invite to ${ib.identifier} refused: name not checked`); return send(res, 409, { error: "name_unchecked", code: "name_unchecked" }); }
                   if (!held) { c4Audit("room.refused", `invite to ${ib.identifier} refused: this name now belongs to a different Orcie`); return send(res, 409, { error: "name_changed", code: "name_changed" }); }
                 }
                 sharePeerId = target.id;
