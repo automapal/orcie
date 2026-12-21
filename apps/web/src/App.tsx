@@ -363,15 +363,20 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // Parameters are the #474 accounts route (ProviderAccounts) and the agent's providerAccountId; a missing route or a
   // failed read just leaves the notice's generic sentence. [automapal-orcie-fe-4]
   const [agentAccounts, setAgentAccounts] = useState<Readonly<Record<string, string>>>({});
+  // Keyed on which agents have a signed-out notice (a sorted id string), not on state.messages, so a new message does not reload accounts.
+  const signedOutKey = useMemo(() => {
+    const ids = new Set<string>();
+    for (const list of Object.values(state.messages)) for (const m of list) {
+      const mm = m as { noticeCode?: unknown; noticeReason?: unknown; noticeAgentId?: unknown };
+      if ((mm.noticeCode === "provider_signed_out" || mm.noticeReason === "turn.provider_signed_out") && typeof mm.noticeAgentId === "string") ids.add(mm.noticeAgentId);
+    }
+    return [...ids].sort().join("\n");
+  }, [state.messages]);
   useEffect(() => {
     if (!isOwner) { setAgentAccounts((cur) => (Object.keys(cur).length === 0 ? cur : {})); return; }
     // Only fetch accounts for agents that actually have a signed-out-account notice: every agent now carries a default
     // providerAccountId, so fetching for all of them would call the accounts route for providers (e.g. fake) needlessly.
-    const noticeIds = new Set<string>();
-    for (const list of Object.values(state.messages)) for (const m of list) {
-      const mm = m as { noticeCode?: unknown; noticeReason?: unknown; noticeAgentId?: unknown };
-      if ((mm.noticeCode === "provider_signed_out" || mm.noticeReason === "turn.provider_signed_out") && typeof mm.noticeAgentId === "string") noticeIds.add(mm.noticeAgentId);
-    }
+    const noticeIds = new Set<string>(signedOutKey ? signedOutKey.split("\n") : []);
     const list = allAgents.filter((a) => noticeIds.has(a.id) && a.providerId && typeof (a as { providerAccountId?: unknown }).providerAccountId === "string");
     const loadAccounts = (api as { providerAccounts?: (providerId: string) => Promise<readonly ProviderAccount[]> }).providerAccounts;
     if (list.length === 0 || typeof loadAccounts !== "function") { setAgentAccounts((cur) => (Object.keys(cur).length === 0 ? cur : {})); return; }
@@ -392,7 +397,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       setAgentAccounts(next);
     });
     return () => { live = false; };
-  }, [allAgents, api, goSignedOut, isOwner, state.messages]);
+  }, [allAgents, api, goSignedOut, isOwner, signedOutKey]);
 
   const selectedId = location.kind === "conversation" ? location.id : undefined;
   const selected = conversations.find((c) => c.id === selectedId);

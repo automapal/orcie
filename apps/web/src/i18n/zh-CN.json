@@ -839,6 +839,7 @@
  "settings.usage.cost": "费用",
  "settings.usage.account": "账号：{account}",
  "settings.usage.byPerson": "按成员",
+ "settings.usage.defaultAccount": "默认",
  "settings.usage.byAgent": "按智能体",
  "settings.usage.loading": "正在加载…",
  "settings.usage.est": "（估）",

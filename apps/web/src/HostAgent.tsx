@@ -16,8 +16,6 @@ export const HOST_AGENT_TEXT = {
   get stopped() { return t("host.stopped"); },
   linked: (session: string) => t("host.linked", { session }),
   get noHook() { return t("host.noHook"); },
-  get notClaude() { return t("host.attention.not_claude"); },
-  get folderShared() { return t("host.attention.folder_shared"); },
   get linkLost() { return t("host.linkLost"); },
   get unlink() { return t("host.unlink"); },
   get unlinking() { return t("host.unlinking"); },
