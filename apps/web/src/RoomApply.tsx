@@ -17,6 +17,14 @@ export function roomApplyErrorText(e: unknown): string {
   return t("common.tryAgain");
 }
 
+/** C4 §3 consent text. An invite names the host's claimed org list and says it is only a claim; an application says who will see the room. */
+export function consentText(r: PendingRoomRequest): string {
+  const who = r.org ?? r.identifier;
+  if (r.kind === "apply") return t("roomPending.consentApply", { who });
+  const orgs = (Array.isArray(r.orgs) ? r.orgs : []).filter((o) => typeof o === "string" && o !== "");
+  return orgs.length > 0 ? t("roomPending.consentInvite", { orgs: orgs.join(", ") }) : t("roomPending.consentInviteNone", { who });
+}
+
 export function RoomApplyForm({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   const tr = useT();
   const [identifier, setIdentifier] = useState("");
@@ -82,6 +90,8 @@ export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onS
         {rows.map((r) => (
           <li key={r.id} className="invite-card" data-testid="room-pending-row" data-id={r.id} data-kind={r.kind}>
             <p>{tr(r.kind === "apply" ? "roomPending.apply" : "roomPending.invite", { who: r.org ? `${r.org} (${r.identifier})` : r.identifier, room: r.title ?? r.roomId })}</p>
+            <p className="admin-sub" data-testid="room-pending-consent">{consentText(r)}</p>
+            {r.paired === false ? <p className="admin-sub" data-testid="room-pending-pairs">{tr("roomPending.pairs", { org: r.org ?? r.identifier })}</p> : null}
             {r.fingerprint ? (
               <div data-testid="room-pending-fingerprint">
                 <p className="admin-sub">{tr("roomPending.fingerprint", { name: r.org ?? r.identifier })}</p>

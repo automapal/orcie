@@ -249,7 +249,9 @@ function tmuxSessionsOf(v: unknown): readonly HostTmuxSession[] {
 export interface HostLinkBody { readonly name: string; readonly session: string; readonly model?: string }
 
 /** C4 r2: one waiting invite (they offer a room) or application (they ask to join ours). */
-export interface PendingRoomRequest { readonly id: number; readonly kind: "invite" | "apply"; readonly identifier: string; readonly org: string | null; readonly fingerprint: string | null; readonly roomId: string; readonly title: string | null; readonly createdAt: string | number; readonly expiresAt: string | number }
+export interface PendingRoomRequest { readonly id: number; readonly kind: "invite" | "apply"; readonly identifier: string; readonly org: string | null; readonly fingerprint: string | null; readonly roomId: string; readonly title: string | null; readonly createdAt: string | number; readonly expiresAt: string | number;
+  /** Invites only: the host's org list for the room (the host's claim; this Orcie cannot verify it). */ readonly orgs?: readonly string[];
+  /** A pairing with the sender already exists. `false` = accepting also pairs this Orcie with them. */ readonly paired?: boolean }
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
