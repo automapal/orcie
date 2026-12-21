@@ -42,8 +42,16 @@ export interface RoomReceiver {
 export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
   // Reply times per peer within the last minute. In memory: a restart only gives a peer a fresh minute.
   const replies = new Map<string, number[]>();
+  const refusedAt = new Map<string, number>();
   const refuse = (ctx: PeerFrameContext, type: string, reason: string) => {
     // The type and the reason only: never the frame's text, ids or names.
+    // #122: one audit row per pairing, frame type and reason a minute, so a flood of refused frames cannot grow the audit table.
+    const key = `${ctx.peerId}\n${type}\n${reason}`, t = d.now().getTime();
+    const last = refusedAt.get(key);
+    if (last !== undefined && t - last < 60_000) return;
+    if (refusedAt.size >= 4096) for (const [k, v] of refusedAt) if (t - v >= 60_000) refusedAt.delete(k);
+    if (refusedAt.size >= 4096) return; // still full of fresh keys: stay silent rather than grow
+    refusedAt.set(key, t);
     d.audit("room.refused", `pairing ${ctx.peerId}: ${type} refused: ${reason}`);
   };
   /** The parsed frame of the expected type from an active pairing, or undefined (refused and audited). */

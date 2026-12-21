@@ -44,7 +44,7 @@ describe("C4 receiver: who may send what", () => {
       await r.handlers["room.reply"]({ peerId: "pA", frame: frame("room.reply", { roomId: "r1", agentId: "ag1", text: "x", inReplyTo: 1, ...extra }) });
     }
     expect(replies).toEqual([]);
-    expect(refusals()).toEqual(Array(3).fill("pairing pA: room.reply refused: bad_frame"));
+    expect(refusals()).toEqual(["pairing pA: room.reply refused: bad_frame"]); // #122: one row a minute per peer, type and reason
   });
 
   it("a guest cannot speak for another peer's agent or room, or for an agent that is not in the room", async () => {
@@ -53,7 +53,7 @@ describe("C4 receiver: who may send what", () => {
     await r.handlers["room.reply"](reply("pA", "r1", "ag-other"));  // A's other agent, not invited
     await r.handlers["room.reply"](reply("pA", "r-other", "ag1"));  // a room A is not in
     expect(replies).toEqual([]);
-    expect(refusals()).toEqual(["pairing pB: room.reply refused: not_in_room", "pairing pA: room.reply refused: not_in_room", "pairing pA: room.reply refused: not_in_room"]);
+    expect(refusals()).toEqual(["pairing pB: room.reply refused: not_in_room", "pairing pA: room.reply refused: not_in_room"]);
   });
 
   it("only an active pairing's frames are acted on", async () => {
@@ -63,7 +63,7 @@ describe("C4 receiver: who may send what", () => {
     peers["pA"] = { state: "pending_confirm", name: "Alpha Org" };
     await r.handlers["room.reply"](reply("pA", "r1", "ag1"));
     expect(replies).toEqual([]);
-    expect(refusals()).toEqual(Array(2).fill("pairing pA: room.reply refused: pairing_not_active"));
+    expect(refusals()).toEqual(["pairing pA: room.reply refused: pairing_not_active"]);
   });
 
   it("a frame of the wrong type for the handler, or bad input, is refused before anything is written", async () => {
@@ -72,7 +72,7 @@ describe("C4 receiver: who may send what", () => {
     for (const roomId of bad) await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.leave", { roomId, agentId: "ag1" }) });
     for (const agentId of bad) await r.handlers["room.agents"](agents("pA", "r1", { add: [{ agentId, displayName: "A" }] }));
     await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.reply", { roomId: "r1", agentId: "ag1", text: "x", inReplyTo: 1 }) });
-    expect(refusals()).toHaveLength(bad.length * 2 + 1);
+    expect(refusals()).toEqual(["pairing pA: room.leave refused: bad_frame", "pairing pA: room.agents refused: bad_frame"]);
     expect(refusals().every((d) => d.endsWith("bad_frame"))).toBe(true);
     expect(store!.roomsOfPeer("pA")).toBe(0); expect(store!.members("r1")).toEqual([]);
     expect(store!.hasLeft("r1", "pA", "ag1")).toBe(false);
@@ -192,7 +192,7 @@ describe("C4 receiver: room.agents, the whole Orcie leaving, and acks", () => {
     await r.handlers["room.agents"](agents("pA", "r1", { remove: ["bg1", "nope", "ag1"] }));
     expect(store!.member("r1", "pB", "bg1")).toBeDefined(); expect(store!.member("r1", "pA", "ag1")).toBeUndefined();
     expect(left).toEqual([{ peerId: "pA", org: "Alpha Org", roomId: "r1", agentRef: "ag1", name: "Agent ag1" }]);
-    expect(refusals()).toEqual(["pairing pA: room.agents refused: not_in_room", "pairing pA: room.agents refused: not_in_room"]);
+    expect(refusals()).toEqual(["pairing pA: room.agents refused: not_in_room"]);
   });
 
   it("the guest taking out its own agent is not final: the same pairing may add it back; the host's removal stays final", async () => {
@@ -334,5 +334,19 @@ describe("D105: room.post, the guest owner's own post", () => {
     expect(posts).toEqual([]);
     expect(refusals()).toEqual(["pairing pA: room.post refused: left"]);
     expect(answers).toEqual([{ peerId: "pA", roomId: "r1", postId: "p1", result: "not_shared" }]);
+  });
+});
+
+describe("#122: refusal audits are throttled", () => {
+  it("a flood of refused frames gives one audit row a minute per peer, type and reason; the next minute gives one more", async () => {
+    const r = boot();
+    for (let i = 0; i < 500; i++) await r.handlers["room.reply"](reply("pA", "r1", "nobody"));
+    expect(refusals()).toEqual(["pairing pA: room.reply refused: not_in_room"]);
+    await r.handlers["room.reply"](reply("pB", "r1", "nobody")); // another peer has its own row
+    await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.reply", { roomId: "r1" }) }); // another type/reason too
+    expect(refusals()).toHaveLength(3);
+    t0 += 61_000;
+    for (let i = 0; i < 5; i++) await r.handlers["room.reply"](reply("pA", "r1", "nobody"));
+    expect(refusals()).toHaveLength(4);
   });
 });
