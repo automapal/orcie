@@ -44,7 +44,7 @@ export function ToolCalls({ calls }: { calls: readonly ActivityEntry[] }) {
                 <Icon name={activityToolIcon(c.tool)} />
                 <b className="post-call-tool">{activityToolName(c.tool)}</b>
                 {detail ? <span className="post-call-summary">{detail}</span> : null}
-                <span className="post-call-state">{outcomeWords(st, c.reason, c.exitCode, c.signal)}{took ? ` · ${took}` : ""}</span>
+                <span className="post-call-state"><span className="post-call-what">{outcomeWords(st, c.reason, c.exitCode, c.signal)}</span>{took ? <span className="post-call-took">{` · ${took}`}</span> : null}</span>
               </span>
               <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} />
             </li>
