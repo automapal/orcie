@@ -32,6 +32,12 @@ async function pair(a: I, b: I) {
   await until(async () => (await peersOf(a))[0].state === "active" && (await peersOf(b))[0].state === "active");
 }
 const mirrors = async (x: I) => ((await x.get("/api/conversations")).conversations as any[]).filter((c) => c.mirror);
+/** #198: an invite waits for the guest's owner; accepts it so the mirror is made. */
+const acceptInvite = async (x: I) => {
+  let id = 0;
+  await until(async () => { const p = ((await x.get("/api/peers/rooms/pending")).pending as any[]).find((i) => i.kind === "invite"); if (p) id = p.id; return !!p; });
+  expect((await x.call("POST", `/api/peers/rooms/pending/${id}/answer`, { accept: true })).status).toBe(200);
+};
 const ALPHA = "alpha.user.orcie.automapal.com";
 const BETA = "beta.user.orcie.automapal.com";
 
@@ -42,6 +48,7 @@ describe("C4 r2 host invite by identifier", () => {
     const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
     const r = await a.call("POST", `/api/conversations/${rid}/orcies`, { identifier: BETA });
     expect(r.status).toBe(200);
+    await acceptInvite(b);
     await until(async () => (await mirrors(b)).length === 1);
     expect((await mirrors(b))[0].title).toBe("Design");
   });
@@ -75,6 +82,7 @@ describe("C4 r2 host invite by identifier", () => {
     await pair(a, b);
     const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
     await a.call("POST", `/api/conversations/${rid}/orcies`, { identifier: BETA });
+    await acceptInvite(b);
     await until(async () => (await mirrors(b)).length === 1);
     const mid = (await mirrors(b))[0].id as string;
     expect((await b.call("POST", `/api/conversations/${mid}/orcies`, { identifier: ALPHA })).status).toBe(404);
@@ -104,6 +112,7 @@ describe("C4 r2 host invite by identifier", () => {
     await pair(a, b);
     const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
     expect((await a.call("POST", `/api/conversations/${rid}/orcies`, { identifier: BETA })).status).toBe(200);
+    await acceptInvite(b);
     await until(async () => (await mirrors(b)).length === 1);
   });
   it("with no cloud to check the name, the invite fails closed: 409 name_unchecked, nothing sent", async () => {

@@ -133,6 +133,10 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     expect((await A.req("POST", "/api/rooms", { title: room, agentIds: ["echo"] })).status).toBeLessThan(300);
     const r = await A.req("POST", `/api/conversations/${room}/peers`, { peerId: aPeer });
     expect(r.status, r.text).toBeLessThan(300);
+    // #198: an invite waits for the guest's owner; nothing is mirrored until Accept.
+    await expect.poll(async () => ((await B.req("GET", "/api/peers/rooms/pending")).json.pending ?? []).some((p: any) => p.kind === "invite" && p.roomId === room)).toBe(true);
+    const inv = ((await B.req("GET", "/api/peers/rooms/pending")).json.pending as any[]).find((p) => p.kind === "invite" && p.roomId === room);
+    expect((await B.req("POST", `/api/peers/rooms/pending/${inv.id}/answer`, { accept: true })).status).toBeLessThan(300);
     await sleepUntilMirror(B, room, "active");
   };
   const post = async (X: Owner, room: string, text: string) =>
