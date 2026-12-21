@@ -116,7 +116,8 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     if (d.isMirror(f.roomId, ctx.peerId)) return refuse(ctx, "room.invite", "already_known");
     const inv = { peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomName: f.roomName, orgs: f.orgs };
     // Design §3.1: an invite nobody asked for creates nothing until the owner accepts; one we applied for is the answer to that.
-    const verdict = d.pending?.invited ? d.pending.invited(ctx.peerId, inv) : "adopt";
+    if (!d.pending?.invited) return refuse(ctx, "room.invite", "not_offered");
+    const verdict = d.pending.invited(ctx.peerId, inv);
     if (verdict === "adopt") await d.guest.invited(inv);
   });
   d.peers.register("room.apply", (ctx) => {
