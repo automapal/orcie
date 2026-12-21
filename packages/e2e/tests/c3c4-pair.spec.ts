@@ -161,7 +161,8 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     }
 
     // The guest leaves: the host sees the leave line, the guest's room is ended and readable, with no live dot.
-    await pb.getByTestId("mirror-more").click(); // the bar is folded once the guest has agents
+    await pb.getByTestId("mirror-menu").click();
+    await pb.getByTestId("mirror-menu-agents").click();
     await pb.getByTestId("mirror-leave").click();
     await sleepUntilMirror(B, room, "ended");
     await expect(pa.getByText("echo (Beta) left the room.")).toBeVisible();
@@ -234,6 +235,8 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     await expect(guestRow.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "working", { timeout: 15_000 });
     // A mirror turn has no tools (server.ts), so the host sees the guest's state with no tool label.
     await expect(guestRow.getByTestId("member-tool")).toHaveText("Working…");
+    await pb.getByTestId("mirror-menu").click();
+    await pb.getByTestId("mirror-menu-agents").click();
     const hostRow = pb.getByTestId("mirror-host-agent").filter({ hasText: "echo" });
     await expect(hostRow.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "working", { timeout: 15_000 });
     await expect(hostRow.getByTestId("mirror-host-tool")).toHaveText("Bash");

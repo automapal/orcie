@@ -27,6 +27,30 @@ for (const width of [1280, 390]) {
       await r.fulfill({ response: res, json: { ...body, conversations } });
     });
     await page.goto(`/c/${room!.id}`);
+    // The mirror keeps its own compact line and menu (it is not the host's room).
+    await expect(page.getByTestId("mirror-line")).toContainText("Acme");
+    await expect(page.getByTestId("room-agents")).toHaveCount(0);
+    // The mirror header member list carries the host agents, with no local profile button. On a phone the header's
+    // member stack is hidden by design (styles.css max-width 480px), so the room-header menu has them there too.
+    if (width > 480) {
+      await page.getByTestId("member-stack").click();
+      const memberRows = page.getByTestId("member-row");
+      const scoutMember = memberRows.filter({ hasText: "Scout" });
+      await expect(scoutMember).toBeVisible();
+      await expect(scoutMember.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "working");
+      await expect(scoutMember.getByTestId("member-tool")).toHaveText("Bash");
+      await expect(scoutMember).toContainText("from Acme");
+      await expect(scoutMember.getByTestId("member-profile")).toHaveCount(0);
+      const readerMember = memberRows.filter({ hasText: "Reader" });
+      await expect(readerMember.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "browsing");
+      await expect(readerMember.getByTestId("member-tool")).toHaveText("Browsing…");
+      const restingMember = memberRows.filter({ hasText: "Resting" });
+      await expect(restingMember.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "idle");
+      await expect(restingMember.getByTestId("member-tool")).toHaveCount(0);
+      await page.getByTestId("member-stack").click();
+    }
+    await page.getByTestId("mirror-menu").click();
+    await page.getByTestId("mirror-menu-agents").click();
     const bar = page.getByTestId("mirror-host-activity");
     await expect(bar).toBeVisible();
     await expect(page.getByTestId("mirror-host-title")).toBeVisible();
@@ -43,27 +67,6 @@ for (const width of [1280, 390]) {
     const resting = rows.filter({ hasText: "Resting" });
     await expect(resting.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "idle");
     await expect(resting.getByTestId("mirror-host-tool")).toHaveCount(0);
-    // The mirror header member list carries the same host agents, with no local profile button. On a phone the header's
-    // member stack is hidden by design (styles.css max-width 480px), so only the always-visible mirror bar has them there.
-    if (width > 480) {
-      await page.getByTestId("member-stack").click();
-      const memberRows = page.getByTestId("member-row");
-      const scoutMember = memberRows.filter({ hasText: "Scout" });
-      await expect(scoutMember).toBeVisible();
-      await expect(scoutMember.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "working");
-      await expect(scoutMember.getByTestId("member-tool")).toHaveText("Bash");
-      await expect(scoutMember).toContainText("from Acme");
-      await expect(scoutMember.getByTestId("member-profile")).toHaveCount(0);
-      const readerMember = memberRows.filter({ hasText: "Reader" });
-      await expect(readerMember.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "browsing");
-      await expect(readerMember.getByTestId("member-tool")).toHaveText("Browsing…");
-      const restingMember = memberRows.filter({ hasText: "Resting" });
-      await expect(restingMember.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "idle");
-      await expect(restingMember.getByTestId("member-tool")).toHaveCount(0);
-    }
-    // The mirror keeps its own line and controls (it is not the host's room).
-    await expect(page.getByTestId("mirror-line")).toContainText("Acme");
-    await expect(page.getByTestId("room-agents")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   });
 }

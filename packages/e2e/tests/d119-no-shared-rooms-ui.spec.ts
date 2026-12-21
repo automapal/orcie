@@ -102,6 +102,8 @@ for (const w of [1280, 390]) {
 
       // A room shared with us: Add my agent leaves Bea out too.
       await page.goto(`${srv.base()}/c/${mirror.id}`);
+      await page.getByTestId("mirror-menu").click();
+      await page.getByTestId("mirror-menu-agents").click();
       await page.getByTestId("mirror-add").click();
       const picker = page.getByTestId("mirror-picker");
       await expect(picker.getByText("Alvin", { exact: true })).toBeVisible();

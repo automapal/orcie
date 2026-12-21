@@ -4,7 +4,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentMenu } from "../src/AgentMenu";
-import { MirrorBar } from "../src/MirrorBar";
+import { MirrorControls } from "../src/MirrorBar";
 import { RoomControls } from "../src/RoomControls";
 import { setLocale } from "../src/i18n";
 
@@ -25,9 +25,9 @@ describe("the more buttons draw an icon, not a text ⋯", () => {
       drawsIcon(room);
       expect(room).toHaveAccessibleName();
 
-      render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "active", agents: [{ agentId: "a1", name: "Scout" }] }} myAgents={[{ id: "a1", name: "Scout", status: "idle" }]}
+      render(<MirrorControls mirror={{ hostOrg: "Acme", hostActivity: [], state: "active", agents: [{ agentId: "a1", name: "Scout" }] }} myAgents={[{ id: "a1", name: "Scout", status: "idle" }]}
         onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
-      const more = screen.getByTestId("mirror-more");
+      const more = screen.getByTestId("mirror-menu");
       drawsIcon(more);
       expect(more).toHaveAccessibleName();
 

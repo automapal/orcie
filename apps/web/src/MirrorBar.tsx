@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentPicker, type PickableAgent } from "./AgentPicker";
 import { StatusDot } from "./Avatar";
 import type { MirrorEnd, MirrorInfo } from "./contract";
 import { ApiError } from "./api";
 import { notShareableText } from "./NoSharedRooms";
 import type { HostAgentActivity, MirrorHostActivityView } from "./roomActivity";
+import { usePopover } from "./RoomControls";
 import { remoteActivityText, uiStatus } from "./status";
 import { useT, type TKey } from "./i18n";
 import { Icon } from "./Icons";
@@ -17,88 +18,124 @@ const ENDED: Readonly<Record<MirrorEnd, TKey>> = {
 };
 
 /**
- * The controls on a mirror. D105: the guest owner posts in the host's room as a person from this Orcie (`room.post`), so
- * an active mirror has a message box (text only: no threads, no files); an ended one has none. "Add my agent" doubles as
- * accepting the share. The UI is not the security boundary: the host stamps the sender and caps the rate.
+ * The compact notice under a mirror's messages. The add/remove/leave controls live in the room header's menu
+ * (`MirrorControls`), so no standing button row sits above the composer. D105: an active mirror also has a message
+ * box (text only: no threads, no files); an ended one has none. The UI is not the security boundary: the host stamps
+ * the sender and caps the rate.
  */
-export function MirrorBar({ mirror, hostAgents, myAgents, onAdd, onRemove, onLeave, composer, hiddenNote }: {
+export function MirrorBar({ mirror, composer }: { mirror: MirrorView; composer?: ReactNode }) {
+  const tr = useT();
+  const ended = mirror.state === "ended";
+  const active = tr("mirror.active", { org: mirror.hostOrg });
+  const detail = mirror.agents.length === 0
+    ? tr("mirror.addHint")
+    : tr("mirror.yours", { names: mirror.agents.map((a) => a.name).join(tr("mirror.listSep")) });
+  return (
+    <div className="mirror-bar" data-testid="mirror-bar">
+      <p className="mirror-line" data-testid="mirror-line" role="status">
+        {ended ? endedLine(tr(ENDED[mirror.ended ?? "room_ended"]), tr("mirror.endedRest", { org: mirror.hostOrg })) : (
+          <>
+            {active}{/[。！？]$/.test(active) ? "" : " "}<span className="mirror-sub">{detail}</span>
+          </>
+        )}
+      </p>
+      {!ended && composer ? <div className="mirror-composer">{composer}</div> : null}
+    </div>
+  );
+}
+
+/**
+ * The mirrored room's header menu. "Agents in this room…" opens the host agents' activity, our own agents here (with
+ * Remove), Add my agent (with its picker), Done and Leave. [automapal-orcie-fe-4]
+ */
+export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, onLeave, hiddenNote }: {
   mirror: MirrorView; myAgents: readonly PickableAgent[];
   /** C4 #359: the host's own agents in this room with their live state and tool label; absent or idle shows no words. */
   hostAgents?: readonly HostAgentActivity[] | undefined;
   /** D119: why some of my agents aren't listed (set to "Don't add to shared rooms"). */
   hiddenNote?: string | undefined;
   onAdd: (agentId: string) => Promise<void>; onRemove: (agentId: string) => Promise<void>; onLeave: () => Promise<void>;
-  /** The message box, shown under the bar while the mirror is active. */
-  composer?: ReactNode;
 }) {
   const tr = useT();
+  const pop = usePopover();
+  const addRef = useRef<HTMLButtonElement>(null);
+  const [view, setView] = useState<"menu" | "agents">("menu");
   const [open, setOpen] = useState(false);
-  // Commander's 390 check: once the owner has an agent here, the bar folds to one line with ⋯ so the chat keeps its room.
-  const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
-  const added = new Set((mirror.agents).map((a) => a.agentId));
   const ended = mirror.state === "ended";
-  const folded = !ended && mirror.agents.length > 0 && !more;
-  const run = async (f: () => Promise<void>, fail: string, agentId?: string) => {
+  const added = new Set((mirror.agents).map((a) => a.agentId));
+  useEffect(() => {
+    if (!pop.open) { setView("menu"); setOpen(false); setErr(undefined); }
+  }, [pop.open]);
+  useEffect(() => { if (pop.open && view === "agents") addRef.current?.focus(); }, [pop.open, view]);
+  if (ended) return null;
+  const run = async (f: () => Promise<void>, fail: string, agentId?: string, after?: () => void) => {
     setBusy(true); setErr(undefined);
-    try { await f(); setOpen(false); } catch (e) { setErr(e instanceof ApiError && e.status === 409 && e.code === "agent_removed" ? tr("mirror.removedLine") : notShareableText(e, myAgents.find((a) => a.id === agentId)?.name) ?? fail); } finally { setBusy(false); }
+    try { await f(); setOpen(false); after?.(); }
+    catch (e) { setErr(e instanceof ApiError && e.status === 409 && e.code === "agent_removed" ? tr("mirror.removedLine") : notShareableText(e, myAgents.find((a) => a.id === agentId)?.name) ?? fail); }
+    finally { setBusy(false); }
   };
   return (
-    <div className="mirror-bar" data-testid="mirror-bar">
-      {hostAgents && hostAgents.length > 0 ? (
-        <div className="mirror-host-group">
-        <p className="mirror-host-title" id="mirror-host-title" data-testid="mirror-host-title">{tr("mirror.hostAgentsLabel", { org: mirror.hostOrg })}</p>
-        <ul className="mirror-host" data-testid="mirror-host-activity" aria-labelledby="mirror-host-title">
-          {hostAgents.map((h) => {
-            const text = remoteActivityText(h.activity.state, h.activity.tool);
-            return (
-              <li key={h.agentId} data-testid="mirror-host-agent" data-agent={h.agentId} data-state={h.activity.state}>
-                <StatusDot status={uiStatus(h.activity.state)} />
-                <span className="mirror-host-name">{h.name ?? tr("mirror.hostAgent", { org: mirror.hostOrg })}</span>
-                {text ? <span className="mirror-host-tool" data-testid="mirror-host-tool">{text}</span> : null}
-              </li>
-            );
-          })}
-        </ul>
-        </div>
-      ) : null}
-      {folded ? (
-        <div className="mirror-fold">
-          <p className="mirror-line grow" data-testid="mirror-line" role="status">{tr("mirror.yours", { names: mirror.agents.map((a) => a.name).join(tr("mirror.listSep")) })}</p>
-          <button type="button" className="mirror-more" data-testid="mirror-more" aria-expanded={false} aria-label={tr("mirror.controls")} title={tr("mirror.controls")} onClick={() => setMore(true)}><Icon name="more" /></button>
-        </div>
-      ) : <>
-      <p className="mirror-line" data-testid="mirror-line" role="status">
-        {ended ? endedLine(tr(ENDED[mirror.ended ?? "room_ended"]), tr("mirror.endedRest", { org: mirror.hostOrg }))
-          : <>{tr("mirror.active", { org: mirror.hostOrg })}</>}
-      </p>
-      {!ended && mirror.agents.length > 0 ? (
-        <ul className="mirror-added" data-testid="mirror-added" aria-label={tr("mirror.yoursLabel")}>
-          {mirror.agents.map((a) => (
-            <li key={a.agentId}><span className="grow">{a.name}</span>
-              <button type="button" data-testid="mirror-remove" aria-label={tr("mirror.removeLabel", { name: a.name })} disabled={busy} onClick={() => void run(() => onRemove(a.agentId), tr("mirror.err.remove"))}>{tr("mirror.remove")}</button></li>
-          ))}
-        </ul>
-      ) : null}
-      {!ended ? (
-        <div className="mirror-actions">
-          <button type="button" className="primary" data-testid="mirror-add" aria-expanded={open} disabled={busy} onClick={() => { setMore(true); setOpen((v) => !v); }}>{tr("mirror.add")}</button>
-          {mirror.agents.length > 0 ? <button type="button" data-testid="mirror-less" onClick={() => { setMore(false); setOpen(false); }}>{tr("mirror.done")}</button> : null}
-          <button type="button" data-testid="mirror-leave" disabled={busy} onClick={() => void run(onLeave, tr("mirror.err.leave"))}>{tr("mirror.leave")}</button>
-        </div>
-      ) : null}
-      {open && !ended ? (
-        <div className="mirror-picker" data-testid="mirror-picker">
-          {myAgents.filter((a) => !added.has(a.id)).length === 0 ? (hiddenNote ? null : <p className="pop-hint">{tr("mirror.allHere")}</p>)
-            : <AgentPicker agents={myAgents.filter((a) => !added.has(a.id))} checked={() => false} testId="mirror-pick" idPrefix="mirror-pick" disabled={busy}
-                onToggle={(id) => void run(() => onAdd(id), tr("mirror.err.add"), id)} />}
-          {hiddenNote ? <p className="pop-hint" data-testid="mirror-picker-hidden">{hiddenNote}</p> : null}
-        </div>
-      ) : null}
-      {err ? <p className="error" role="alert" data-testid="mirror-error">{err}</p> : null}
-      </>}
-      {!ended && composer ? <div className="mirror-composer">{composer}</div> : null}
+    <div className="room-controls mirror-room-controls">
+      <div className="hdr-pop" ref={pop.box}>
+        <button type="button" className="hdr-btn" data-testid="mirror-menu" aria-label={tr("mirror.controls")} title={tr("mirror.controls")}
+          aria-expanded={pop.open} onClick={() => {
+            setErr(undefined);
+            if (!pop.open) { setView("menu"); setOpen(false); }
+            pop.setOpen((v) => !v);
+          }}><Icon name="more" /></button>
+        {pop.open ? (
+          <div className="pop mirror-pop" role="dialog" aria-label={view === "agents" ? tr("room.agents.dialog") : tr("mirror.controls")} data-testid="mirror-menu-panel">
+            {view === "menu" ? (
+              <button type="button" className="pop-action" data-testid="mirror-menu-agents" onClick={() => { setErr(undefined); setView("agents"); }}>{tr("mirror.menu.agents")}</button>
+            ) : (
+              <div className="mirror-controls" data-testid="mirror-controls">
+                <p className="pop-hint mirror-controls-title" data-testid="mirror-controls-title">{tr("room.agents.dialog")}</p>
+                {hostAgents && hostAgents.length > 0 ? (
+                  <div className="mirror-host-group">
+                    <p className="mirror-host-title" id="mirror-host-title" data-testid="mirror-host-title">{tr("mirror.hostAgentsLabel", { org: mirror.hostOrg })}</p>
+                    <ul className="mirror-host" data-testid="mirror-host-activity" aria-labelledby="mirror-host-title">
+                      {hostAgents.map((h) => {
+                        const text = remoteActivityText(h.activity.state, h.activity.tool);
+                        return (
+                          <li key={h.agentId} data-testid="mirror-host-agent" data-agent={h.agentId} data-state={h.activity.state}>
+                            <StatusDot status={uiStatus(h.activity.state)} />
+                            <span className="mirror-host-name">{h.name ?? tr("mirror.hostAgent", { org: mirror.hostOrg })}</span>
+                            {text ? <span className="mirror-host-tool" data-testid="mirror-host-tool">{text}</span> : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
+                {mirror.agents.length > 0 ? (
+                  <ul className="mirror-added" data-testid="mirror-added" aria-label={tr("mirror.yoursLabel")}>
+                    {mirror.agents.map((a) => (
+                      <li key={a.agentId}><span className="grow">{a.name}</span>
+                        <button type="button" data-testid="mirror-remove" aria-label={tr("mirror.removeLabel", { name: a.name })} disabled={busy} onClick={() => void run(() => onRemove(a.agentId), tr("mirror.err.remove"))}>{tr("mirror.remove")}</button></li>
+                    ))}
+                  </ul>
+                ) : null}
+                <div className="mirror-actions">
+                  <button ref={addRef} type="button" className="primary" data-testid="mirror-add" aria-expanded={open} disabled={busy} onClick={() => setOpen((v) => !v)}>{tr("mirror.add")}</button>
+                  <button type="button" data-testid="mirror-less" onClick={() => { setOpen(false); setView("menu"); pop.setOpen(false); }}>{tr("mirror.done")}</button>
+                  <button type="button" data-testid="mirror-leave" disabled={busy} onClick={() => void run(onLeave, tr("mirror.err.leave"), undefined, () => pop.setOpen(false))}>{tr("mirror.leave")}</button>
+                </div>
+                {open ? (
+                  <div className="mirror-picker" data-testid="mirror-picker">
+                    {myAgents.filter((a) => !added.has(a.id)).length === 0 ? (hiddenNote ? null : <p className="pop-hint">{tr("mirror.allHere")}</p>)
+                      : <AgentPicker agents={myAgents.filter((a) => !added.has(a.id))} checked={() => false} testId="mirror-pick" idPrefix="mirror-pick" disabled={busy}
+                          onToggle={(id) => void run(() => onAdd(id), tr("mirror.err.add"), id)} />}
+                    {hiddenNote ? <p className="pop-hint" data-testid="mirror-picker-hidden">{hiddenNote}</p> : null}
+                  </div>
+                ) : null}
+                {err ? <p className="error" role="alert" data-testid="mirror-error">{err}</p> : null}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }
