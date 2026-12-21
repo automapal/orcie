@@ -64,16 +64,27 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
   // Top-level and thread messages alike. System notices are never journaled (spec 03.2). D93: tainted messages are journaled too; the router taints a turn that pulls one in from a conversation where it isn't reviewed.
   const SELECT = `SELECT m.conversation_id, c.title, m.seq, m.sender_name, m.text, m.created_at FROM messages_visible m
     JOIN conversations c ON c.workspace_id=m.workspace_id AND c.id=m.conversation_id`;
+  /** #505: the active mirrors of other Orcies' rooms this agent was added to (net_mirror_agents), oldest first, with the host's org. Read-only: never part of conversationIds, so send, recall and search do not reach them. */
+  const mirrorsOf = (agentId: string, turn?: string): Array<{ id: string; title: string; org: string }> => {
+    if (!dmOf(agentId, turn) || !tableExists("net_mirrors") || !tableExists("net_mirror_agents")) return [];
+    return (q(`SELECT c.id, c.title, n.host_org FROM net_mirrors n JOIN net_mirror_agents a ON a.workspace_id=n.workspace_id AND a.conversation_id=n.conversation_id
+      JOIN conversations c ON c.workspace_id=n.workspace_id AND c.id=n.conversation_id
+      WHERE n.workspace_id=? AND n.state='active' AND c.kind='room' AND c.archived=0 AND a.agent_id=? ORDER BY c.rowid`).all(workspaceId, agentId) as Array<{ id: string; title: string; host_org: string }>)
+      .map((r) => ({ id: r.id, title: r.title, org: r.host_org }));
+  };
   const inList = (ids: string[]) => ids.map(() => "?").join(",");
 
   return {
     conversationIds,
     rooms(agentId, turn) {
       const ids = conversationIds(agentId, turn);
-      if (!ids.length) return [];
+      const mirrors = mirrorsOf(agentId, turn).map((m) => ({ id: m.id, title: m.title, sharedFrom: m.org, agents: [] as string[] }));
+      if (!ids.length) return mirrors;
       const rows = q(`SELECT c.id, c.title, c.purpose FROM conversations c WHERE c.workspace_id=? AND c.kind='room' AND c.archived=0 AND c.id IN (${inList(ids)}) ORDER BY c.rowid`).all(workspaceId, ...ids) as Array<{ id: string; title: string; purpose: string | null }>;
       const who = q("SELECT a.name FROM room_members m JOIN agents a ON a.workspace_id=m.workspace_id AND a.id=m.agent_id WHERE m.workspace_id=? AND m.room_id=? AND a.retired=0 ORDER BY a.name");
-      return rows.map((r) => ({ id: r.id, title: r.title, ...(r.purpose ? { purpose: r.purpose } : {}), agents: (who.all(workspaceId, r.id) as Array<{ name: string }>).map((a) => a.name) }));
+      const own = rows.map((r) => ({ id: r.id, title: r.title, ...(r.purpose ? { purpose: r.purpose } : {}), agents: (who.all(workspaceId, r.id) as Array<{ name: string }>).map((a) => a.name) }));
+      const name = q("SELECT name FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, agentId) as { name: string } | undefined;
+      return [...own, ...mirrors.map((m) => ({ ...m, agents: name ? [name.name] : [] }))];
     },
     chats(agentId, turn) {
       const ids = conversationIds(agentId, turn);
@@ -124,7 +135,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
       return { notes, messages };
     },
     readRoom(agentId, conversationId, limit, before, turn) {
-      if (!conversationIds(agentId, turn).includes(conversationId)) return undefined;
+      if (!conversationIds(agentId, turn).includes(conversationId) && !mirrorsOf(agentId, turn).some((m) => m.id === conversationId)) return undefined;
       const n = Math.max(1, Math.min(100, Math.floor(limit)));
       const rows = (before !== undefined
         ? q(`${SELECT} WHERE m.workspace_id=? AND m.conversation_id=? AND m.sender_role != 'system' AND m.seq < ? ORDER BY m.seq DESC LIMIT ?`).all(workspaceId, conversationId, Math.floor(before), n)
