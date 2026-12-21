@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { vi, afterEach, describe, expect, it } from "vitest";
 import { defaultModel } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
@@ -13,6 +13,9 @@ import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { createHiring } from "../src/domain/hiring.js";
 import type { ToolContext } from "../src/ports.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
+
+// the slowest end-to-end files: these start real servers, so a loaded host needs more than the 20 s default
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let dir = ""; let srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); });
