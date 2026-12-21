@@ -45,10 +45,12 @@ async function toClipboard(text: string): Promise<boolean> {
 }
 
 /** One message in the conversation (spec 08 section 1.1). `showHeader` is false for a follow-on in a run. */
-export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, onNoticeAction, agentName, agentAccount, onDeliveryRetry, onDeliveryDelete }: {
+export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, hostOrg, onNoticeAction, agentName, agentAccount, onDeliveryRetry, onDeliveryDelete }: {
   message: MessageView; showHeader: boolean; isOwner: boolean; focused: boolean; onOpenThread?: ((seq: number) => void) | undefined;
   /** D111: this Orcie's own label, beside one of our agents' posts in a room where another Orcie's agent has the same name. */
   ownOrg?: string | undefined;
+  /** #484: the other Orcie's label, in a guest's mirror; names where a file we could not get was meant to come from. */
+  hostOrg?: string | undefined;
   /** Owner only: the one thing to do about a failed turn's notice (Settings, Restart, the agent's DM). */
   onNoticeAction?: ((a: NoticeAction) => void) | undefined;
   agentName?: ((agentId: string) => string | undefined) | undefined;
@@ -128,7 +130,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
             {m.attachments.map((a, i) => {
               const href = attachmentHref(a.url);
               // U10: an image is shown inline only when the server says its bytes are one of the inline types.
-              const inline = href !== undefined && (INLINE_IMAGE_TYPES as readonly string[]).includes(a.contentType);
+              const inline = href !== undefined && (a.state ?? "ready") === "ready" && (INLINE_IMAGE_TYPES as readonly string[]).includes(a.contentType);
               const name = displayFileName(a.name);
               const size = typeof a.size === "number" ? sizeText(a.size) : undefined;
               if (inline) return (
@@ -138,14 +140,20 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
                 </li>
               );
               // Anything else is a download card: what kind of file, its name, its size, and that clicking downloads it.
+              // #484: a mirrored post's file may not be here yet (fetching) or never arrive (unavailable, failed): a card without a link.
+              const state = a.state ?? "ready";
+              const stateText = state === "fetching" ? tr("msg.file.fetching")
+                : state === "unavailable" ? tr("msg.file.unavailable", { org: hostOrg ?? tr("msg.file.otherOrg") })
+                : state === "failed" ? tr("msg.file.failed", { org: hostOrg ?? tr("msg.file.otherOrg") })
+                : href ? tr("msg.download") : tr("msg.unavailable");
               const body = <>
                 <span className="file-ic" aria-hidden="true">{fileKind(a.contentType)}</span>
                 <span className="file-meta"><span className="file-name">{name}</span>
-                  <span className="post-file-size">{[size, href ? tr("msg.download") : tr("msg.unavailable")].filter(Boolean).join(" · ")}</span></span>
+                  <span className="post-file-size" data-testid="attachment-state" data-state={state}>{[size, stateText].filter(Boolean).join(" · ")}</span></span>
               </>;
               return (
-                <li key={i} className="post-file" data-testid="attachment">
-                  {href ? <a className="file-card" href={href} rel="noopener" download="" title={tr("msg.downloadName", { name })}>{body}</a> : <span className="file-card">{body}</span>}
+                <li key={i} className="post-file" data-testid="attachment" data-state={state}>
+                  {href && state === "ready" ? <a className="file-card" href={href} rel="noopener" download="" title={tr("msg.downloadName", { name })}>{body}</a> : <span className="file-card">{body}</span>}
                 </li>
               );
             })}

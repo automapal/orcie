@@ -2053,3 +2053,4 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .account-row .provider-confirm { flex: 1 1 100%; }
 .account-add { margin-top: 8px; }
 @media (max-width: 700px) { .provider-accounts button, .account-rename input, .account-add input { min-height: 44px; } }
+.post-file-size[data-state="unavailable"], .post-file-size[data-state="failed"] { color: var(--danger, #b3261e); }
