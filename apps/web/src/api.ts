@@ -2117,18 +2117,43 @@ export class Api {
   }
   /** C4 r2: ask another Orcie (by its identifier) to join one of its rooms. 200 `{ok:true}`; refusals carry a `code`. */
   async applyToRoom(identifier: string, roomId: string): Promise<void> { await this.call("POST", "/api/peers/rooms/apply", { identifier, roomId }); }
-  /** C4 r2: invites and applications waiting for this owner's answer, oldest first. `undefined` = no such route on this server. */
+  /**
+   * C4 r2: invites and applications waiting for this owner's answer, oldest first. `undefined` = no such route on this server.
+   * #198: a guest's unsolicited room.invite arrives here as kind "invite" (title = host's room name, org, fingerprint, expiresAt).
+   * Every row is checked field by field; a malformed row is dropped rather than guessed at. [automapal-orcie-fe-4]
+   */
   async pendingRoomRequests(): Promise<readonly PendingRoomRequest[] | undefined> {
     try {
       const r = await this.call<{ pending?: unknown }>("GET", "/api/peers/rooms/pending");
-      return (Array.isArray(r?.pending) ? r.pending : []).filter((x): x is PendingRoomRequest => !!x && typeof x === "object" && typeof (x as PendingRoomRequest).id === "number"
-        && ((x as PendingRoomRequest).kind === "invite" || (x as PendingRoomRequest).kind === "apply"));
+      const out: PendingRoomRequest[] = [];
+      for (const x of Array.isArray(r?.pending) ? r.pending : []) {
+        if (!x || typeof x !== "object") continue;
+        const o = x as Record<string, unknown>;
+        const id = o["id"], kind = o["kind"], identifier = o["identifier"], roomId = o["roomId"];
+        const createdAt = o["createdAt"], expiresAt = o["expiresAt"];
+        const time = (v: unknown): v is string | number => typeof v === "number" ? Number.isFinite(v) : ISO(v);
+        const textOrNull = (v: unknown): string | null => v === null || typeof v === "string" ? v : null;
+        if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) continue;
+        if (kind !== "invite" && kind !== "apply") continue;
+        if (typeof identifier !== "string" || identifier === "" || typeof roomId !== "string" || roomId === "") continue;
+        if (!time(createdAt) || !time(expiresAt)) continue;
+        // #198: carry an invite's org list (strings only) and paired flag (boolean only); fe's consentText reads them.
+        const orgs = Array.isArray(o["orgs"]) ? o["orgs"].filter((v): v is string => typeof v === "string" && v !== "") : undefined;
+        const paired = typeof o["paired"] === "boolean" ? o["paired"] : undefined;
+        out.push({ id, kind, identifier, roomId, title: textOrNull(o["title"]), org: textOrNull(o["org"]), fingerprint: textOrNull(o["fingerprint"]), createdAt, expiresAt,
+          ...(orgs !== undefined ? { orgs } : {}), ...(paired !== undefined ? { paired } : {}) });
+      }
+      return out;
     } catch (e) {
       if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined;
       throw e;
     }
   }
-  async answerRoomRequest(id: number, accept: boolean): Promise<void> { await this.call("POST", `/api/peers/rooms/pending/${Math.trunc(id)}/answer`, { accept }); }
+  /** C4 r2/#198: answer a pending invite (accept makes the mirror; decline sends room.leave) or application. [automapal-orcie-fe-4] */
+  async answerRoomRequest(id: number, accept: boolean): Promise<void> {
+    if (!Number.isSafeInteger(id) || id < 1 || typeof accept !== "boolean") throw new Error("invalid pending room answer");
+    await this.call("POST", `/api/peers/rooms/pending/${id}/answer`, { accept });
+  }
   async acceptInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/accept`, {}); }
   async declineInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/decline`, {}); }
   /** Sender only: cancel an open invite (the route answers 404 `invite_ended` for an incoming id). */
