@@ -1792,7 +1792,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const base0 = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
     const hostFolder = a.providerId === HOST_PROVIDER ? control.hostFolder?.(a.id) : undefined;
     // D114: a host agent shows its folder and session; greyed out (off) while the switch is off.
-    const view0: AgentView = a.providerId === HOST_PROVIDER ? { ...base0, host: { folder: hostFolder ?? "", ...(control.hostLink?.(a.id) ? { tmuxSession: control.hostLink(a.id)!, noHook: true as const, ...(hostSessions?.attention?.(a.id) ? { attention: "not_claude" as const } : {}) } : {}), state: hostSessions?.state(a.id) ?? "stopped", ...(control.hostAgentsSince?.() ? {} : { off: true as const }) } } : base0;
+    const view0: AgentView = a.providerId === HOST_PROVIDER ? { ...base0, host: { folder: hostFolder ?? "", ...(control.hostLink?.(a.id) ? { tmuxSession: control.hostLink(a.id)!, noHook: true as const, ...(hostSessions?.attention?.(a.id) ? { attention: hostSessions.attention(a.id)! } : {}) } : {}), state: hostSessions?.state(a.id) ?? "stopped", ...(control.hostAgentsSince?.() ? {} : { off: true as const }) } } : base0;
     // D115: a co-owner's request sees their own direct message with the agent, not the first owner's.
     const actor = auditActor.getStore();
     const view = actor ? { ...view0, dmId: store.ensureCoOwnerDm(a.id, actor.id) ?? view0.dmId } : view0;
