@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, renderHook, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api, ApiError, type PendingRoomRequest } from "../src/api";
-import { PendingRoomRequests, RoomApplyForm } from "../src/RoomApply";
+import { PendingRoomRequests, RoomApplyForm, useRoomRequestCount } from "../src/RoomApply";
 
 afterEach(cleanup);
 const row: PendingRoomRequest = { id: 7, kind: "apply", identifier: "beta", org: null, fingerprint: null, roomId: "r1", title: "Plans", createdAt: 1, expiresAt: 2 };
@@ -38,5 +38,23 @@ describe("PendingRoomRequests", () => {
     rows = [{ ...row, id: 8 }];
     rerender(<PendingRoomRequests api={api} changes={1} onSignedOut={() => undefined} />);
     await screen.findByTestId("room-pending-row");
+  });
+});
+
+describe("useRoomRequestCount (the bell)", () => {
+  it("counts the pending requests at load and again when room_pending changes, without Needs you open", async () => {
+    const pendingRoomRequests = vi.fn(async () => [row, { ...row, id: 8 }]);
+    const api = { pendingRoomRequests } as unknown as Api;
+    const { result, rerender } = renderHook(({ c }) => useRoomRequestCount(api, true, c), { initialProps: { c: 0 } });
+    await waitFor(() => expect(result.current[0]).toBe(2));
+    pendingRoomRequests.mockResolvedValue([row]);
+    rerender({ c: 1 });
+    await waitFor(() => expect(result.current[0]).toBe(1));
+  });
+  it("stays at 0 and doesn't ask when disabled", () => {
+    const pendingRoomRequests = vi.fn(async () => [row]);
+    const { result } = renderHook(() => useRoomRequestCount({ pendingRoomRequests } as unknown as Api, false, 0));
+    expect(result.current[0]).toBe(0);
+    expect(pendingRoomRequests).not.toHaveBeenCalled();
   });
 });

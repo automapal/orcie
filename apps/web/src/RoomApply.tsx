@@ -94,3 +94,15 @@ export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onS
     </section>
   );
 }
+
+/** The bell's count of room requests: read at load and again on every `room_pending` change, whether or not Needs you is open. */
+export function useRoomRequestCount(api: Api, enabled: boolean, changes: number): [number, (n: number) => void] {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    Promise.resolve().then(() => api.pendingRoomRequests()).then((r) => { if (live) setCount((r ?? []).length); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [api, enabled, changes]);
+  return [count, setCount];
+}
