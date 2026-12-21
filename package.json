@@ -2,6 +2,7 @@
   "name": "orcie",
   "private": true,
   "license": "Apache-2.0",
+  "author": "Automapal Inc.",
   "workspaces": [
     "packages/*",
     "apps/*"

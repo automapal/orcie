@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
+  "author": "Automapal Inc.",
   "scripts": {
     "e2e": "bash ../../tools/e2e.sh",
     "typecheck": "tsc -p tsconfig.json --noEmit"

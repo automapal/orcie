@@ -70,5 +70,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
+Copyright 2026 Automapal Inc.
+
 Apache License 2.0 (owner, D92 step 5): see `LICENSE` and `NOTICE`. Third-party packages keep their own licences,
 listed in `THIRD_PARTY_NOTICES.md`.
