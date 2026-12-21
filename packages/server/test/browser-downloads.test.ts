@@ -1,5 +1,5 @@
 // #568: the sidecar's download handling (packages/browser/src/downloads.mjs): per-file cap, safe names, collisions.
-import { mkdtempSync, existsSync, readdirSync, writeFileSync } from "node:fs";
+import { rmSync, mkdtempSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -50,7 +50,7 @@ describe("downloads cap and hand-off", () => {
   it("a name freed by the server can be used again", () => {
     const { dir, saved, d } = setup();
     d.begin({ guid: "g1", suggestedFilename: "a.txt" }); writeFileSync(join(dir, "g1"), "x"); d.progress({ guid: "g1", state: "completed" });
-    d.released("a.txt");
+    rmSync(join(dir, "a.txt")); d.released("a.txt");
     d.begin({ guid: "g2", suggestedFilename: "a.txt" }); writeFileSync(join(dir, "g2"), "x"); d.progress({ guid: "g2", state: "completed" });
     expect(saved.map((s) => s.name)).toEqual(["a.txt", "a.txt"]);
   });
@@ -93,5 +93,17 @@ describe("downloads cap and hand-off", () => {
     d.progress({ guid: "nope", state: "completed" });
     expect(saved).toEqual([]);
     expect(readdirSync(dir)).toEqual([]);
+  });
+});
+
+describe("restart safety", () => {
+  it("does not overwrite a saved file the server has not copied yet", () => {
+    const { dir, saved, d } = setup();
+    writeFileSync(join(dir, "r.pdf"), "old");
+    writeFileSync(join(dir, "g1"), "new");
+    d.begin({ guid: "g1", suggestedFilename: "r.pdf" });
+    d.progress({ guid: "g1", state: "completed", totalBytes: 3, receivedBytes: 3 });
+    expect(saved).toEqual([{ name: "r-2.pdf", size: 3 }]);
+    expect(readFileSync(join(dir, "r.pdf"), "utf8")).toBe("old");
   });
 });

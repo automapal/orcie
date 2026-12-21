@@ -17,6 +17,9 @@ describe("the sidecar's managed Chromium policy", () => {
       PasswordLeakDetectionEnabled: false,
     });
   });
+  it("points the default download folder at the capped staging dir, with no prompt", () => {
+    expect(policy).toMatchObject({ DownloadDirectory: "/browser/saved/.part", PromptForDownloadLocation: false });
+  });
   it("does not set DownloadRestrictions, which would block the downloads the sidecar now allows", () => {
     expect(policy).not.toHaveProperty("DownloadRestrictions");
   });

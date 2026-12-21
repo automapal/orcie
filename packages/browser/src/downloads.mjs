@@ -7,7 +7,7 @@ import { existsSync, renameSync, rmSync, statSync } from "node:fs";
 export const NAME_MAX = 120;
 
 /** A safe basename: no path, no control characters, no leading dot, at most NAME_MAX chars; `-2`, `-3` ... on a collision. */
-export function safeName(raw, taken = new Set()) {
+export function safeName(raw, taken = new Set(), exists = () => false) {
   let n = String(raw ?? "").replace(/\\/g, "/").split("/").pop() ?? "";
   n = n.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, "_").trim().replace(/^\.+/, "").replace(/\s+/g, " ");
   if (!n) n = "download";
@@ -16,12 +16,13 @@ export function safeName(raw, taken = new Set()) {
     const ext = dot > 0 && n.length - dot <= 16 ? n.slice(dot) : "";
     n = n.slice(0, NAME_MAX - ext.length) + ext;
   }
-  if (!taken.has(n)) return n;
+  const free = (x) => !taken.has(x) && !exists(x);
+  if (free(n)) return n;
   const dot = n.lastIndexOf(".");
   const [stem, ext] = dot > 0 ? [n.slice(0, dot), n.slice(dot)] : [n, ""];
   for (let i = 2; ; i++) {
     const c = stem.slice(0, NAME_MAX - ext.length - String(i).length - 1) + `-${i}` + ext;
-    if (!taken.has(c)) return c;
+    if (free(c)) return c;
   }
 }
 
@@ -56,7 +57,7 @@ export function createDownloads(o) {
       if (!existsSync(from)) return;
       const size = statSync(from).size;
       if (size > o.maxBytes) { rmSync(from, { force: true }); o.onRefused({ name: d.name, reason: "over_cap", maxBytes: o.maxBytes }); return; }
-      const name = safeName(d.name, taken); taken.add(name);
+      const name = safeName(d.name, taken, (x) => existsSync(`${o.dir}/${x}`)); taken.add(name);
       renameSync(from, `${o.dir}/${name}`);
       o.onSaved({ name, size });
     },

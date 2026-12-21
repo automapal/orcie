@@ -529,6 +529,7 @@ async function main() {
       process.exit(78);
     }
   }
+  rmSync(SAVED_TMP, { recursive: true, force: true }); // partials of a previous run
   for (const d of [PROFILE, DOWNLOADS, SAVED, SAVED_TMP]) mkdirSync(d, { recursive: true, mode: 0o700 });
   supervise("xvfb", "Xvfb", [DISPLAY, "-nolisten", "tcp", "-screen", "0", "1280x800x24", "-noreset"]);
   for (let i = 0; i < 50 && !existsSync("/tmp/.X11-unix/X99"); i++) await new Promise((r) => setTimeout(r, 100));
