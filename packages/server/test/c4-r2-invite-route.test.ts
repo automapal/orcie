@@ -137,4 +137,17 @@ describe("C4 r2 host invite by identifier", () => {
     await until(async () => (await mirrors(b)).length === 1);
     expect((await mirrors(b))[0].title).toBe("Design");
   });
+  it("a name that changes holder before the pairing is active: the kept invite is dropped, nothing is sent (#198)", async () => {
+    let holds = true; const seen: string[] = [];
+    const a = await instance("Alpha", async (n) => { seen.push(n); return holds; }), b = await instance("Beta");
+    const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
+    expect((await a.call("POST", `/api/conversations/${rid}/orcies`, { identifier: BETA })).status).toBe(202);
+    holds = false; // the name now belongs to someone else
+    const before = seen.length;
+    await pair(a, b);
+    await until(() => seen.length > before); // the recheck ran at send time
+    await new Promise((res) => setTimeout(res, 400)); // several sweeps: it must not come back
+    expect(await mirrors(b)).toEqual([]);
+    expect(((await b.get("/api/peers/rooms/pending")).pending as any[]).filter((i) => i.kind === "invite")).toEqual([]);
+  });
 });

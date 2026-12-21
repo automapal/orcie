@@ -6848,6 +6848,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     },
     nameHolds: async (name, peerId) => {
       const p = peerStore.peer(peerId); if (!p) return false;
+      if (opts.nameHeld) return opts.nameHeld(name, p.key); // test seam, the same one the POST check uses
       if (!nameStatementOf) return true;
       return nameHeldBy(nameStatementOf, name, p.key); // the key alone binds name to peer (see nameHeldBy)
     },
