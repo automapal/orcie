@@ -43,7 +43,7 @@ export function answerWords(r: RequestView): string {
   return o ? t("needs.answer.chose", { option: o }) : t("needs.answer.answered");
 }
 
-export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, onInvitesCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount }: {
+export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, roomPendingChanges = 0, onInvitesCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount }: {
   api: Api;
   agents: readonly { id: string; name: string }[];
   /** For the grants picker on an access request (D78). */
@@ -52,6 +52,8 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   accessChanges?: number;
   /** D98: bumps on every `invites` event; the incoming invite cards refetch. */
   invitesChanges?: number;
+  /** C4 r2: bumps on every `room_pending` event; the room request list refetches. */
+  roomPendingChanges?: number;
   onInvitesCount?: ((waiting: number) => void) | undefined;
   onAccessCount?: ((waiting: number) => void) | undefined;
   /** D94: bumps on every `notices` stream event; the security notices show (and report their count) when this is given. */
@@ -113,7 +115,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
         ))}
       </div>
       {tab === "open" && onInvitesCount ? <IncomingInvites api={api} publicAddress={api.publicAddress} changes={invitesChanges} onCount={reportInvites} onSignedOut={onSignedOut} /> : null}
-      {tab === "open" && onInvitesCount ? <PendingRoomRequests api={api} changes={invitesChanges} onSignedOut={onSignedOut} /> : null}
+      {tab === "open" && onInvitesCount ? <PendingRoomRequests api={api} changes={roomPendingChanges} onSignedOut={onSignedOut} /> : null}
       {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} changes={accessChanges} onCount={(n) => { setWaiting(n); onAccessCount(n); }} onSignedOut={onSignedOut} /> : null}
       {/* D121: shown with the owner's other notices; not counted in the badge, since nothing is waiting on an answer. */}
       {tab === "open" && onNoticesCount ? <UpdateNotice api={api} onSignedOut={onSignedOut} /> : null}

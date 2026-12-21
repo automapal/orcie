@@ -50,7 +50,7 @@ export function RoomApplyForm({ api, onSignedOut }: { api: Api; onSignedOut: () 
 }
 
 /** Needs you: invites and applications waiting for this owner. Renders nothing when there are none or the server has no such route. */
-export function PendingRoomRequests({ api, changes = 0, pollMs = 5000, onCount, onSignedOut }: { api: Api; changes?: number; pollMs?: number; onCount?: (n: number) => void; onSignedOut: () => void }) {
+export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onSignedOut }: { api: Api; changes?: number; pollMs?: number; onCount?: (n: number) => void; onSignedOut: () => void }) {
   const tr = useT();
   const [rows, setRows] = useState<readonly PendingRoomRequest[]>([]);
   const [busy, setBusy] = useState<number | undefined>(undefined);
