@@ -36,7 +36,11 @@ export type { ProviderRefusal, ProviderCredentialRefusal, ProviderModelsView } f
 export type { BrowserState, BrowserView, BrowserHolder, BrowserRefusal } from "@orcie/contract";
 export { BROWSER_LIMITS, BROWSER_LIVE_REPLACED } from "@orcie/contract";
 
-export type { ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "@orcie/contract";
+export type { ProviderSetupState, ProviderSetupStepId } from "@orcie/contract";
+// #385: be is adding `errorCode` to the contract's ProviderSetupStatus; stub the field until the contract sha lands.
+export const PROVIDER_SETUP_ERROR_CODES = ["build_failed", "verify_failed", "interrupted"] as const;
+export type ProviderSetupErrorCode = (typeof PROVIDER_SETUP_ERROR_CODES)[number];
+export type ProviderSetupStatus = import("@orcie/contract").ProviderSetupStatus & { readonly errorCode?: ProviderSetupErrorCode };
 export { PROVIDER_SETUP_STEPS } from "@orcie/contract";
 export { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
 export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, CODE_HOST_DEFAULT_ACCOUNT, codeHostSecretOk, isAgentPrefix, isCodeHost } from "@orcie/contract";

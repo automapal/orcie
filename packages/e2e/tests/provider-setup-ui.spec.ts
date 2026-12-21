@@ -9,7 +9,7 @@ import { CSRF, signInAsOwner } from "./helpers";
 // at 390px and 1280px. [automapal-orcie-fe-4]
 const STEPS = ["pull", "build", "bootstrap", "verify"] as const;
 type SetupState = "idle" | "building" | "ready" | "failed";
-interface SetupProgress { state: SetupState; steps: readonly string[]; step: number; percent: number; error?: string }
+interface SetupProgress { state: SetupState; steps: readonly string[]; step: number; percent: number; error?: string; errorCode?: string }
 const progress = (over: Partial<SetupProgress> & Pick<SetupProgress, "state" | "step" | "percent">): SetupProgress => ({
   steps: [...STEPS], ...over,
   ...(over.error !== undefined ? { error: over.error } : {}),
@@ -242,6 +242,40 @@ test("provider setup failure in Chinese at 390 with Retry, then ready", async ({
     expect(await noSideways()).toBe(true);
   } finally { await mock.close(); }
 });
+
+// #385 errorCode: known codes use en/zh keys; unknown or missing codes keep the server's plain words.
+for (const [lang, words] of [
+  ["en", { build: "The OpenAI image could not be built. Check Docker and try again.", verify: "The OpenAI setup check failed. Try again.", interrupted: "Setting up OpenAI was interrupted. Try again.", retry: "Retry" }],
+  ["zh-CN", { build: "无法构建 OpenAI 镜像。请检查 Docker 后重试。", verify: "OpenAI 设置检查失败，请重试。", interrupted: "设置 OpenAI 被中断，请重试。", retry: "重试" }],
+] as const) {
+  test(`provider setup translates errorCode and falls back to server words (${lang})`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    if (lang !== "en") await page.addInitScript((l) => { try { localStorage.setItem("orcie.locale", l); } catch { /* none */ } }, lang);
+    const mock = await mockSetup(page);
+    const error = page.getByTestId("provider-setup-error-openai");
+    try {
+      await page.goto("/settings/providers");
+      await page.getByTestId("provider-add-openai").click();
+      await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+      for (const [code, expected] of [["build_failed", words.build], ["verify_failed", words.verify], ["interrupted", words.interrupted]] as const) {
+        mock.push(progress({ state: "failed", step: 1, percent: 40, error: "server plain words", errorCode: code }));
+        await expect(error).toContainText(expected);
+        await expect(error).not.toContainText("server plain words");
+        await expect(page.getByTestId("provider-setup-retry-openai")).toHaveText(words.retry);
+        await page.getByTestId("provider-setup-retry-openai").click();
+        await expect(error).toHaveCount(0);
+        await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+      }
+      mock.push(progress({ state: "failed", step: 1, percent: 40, error: "Unmapped server words", errorCode: "future_code" }));
+      await expect(error).toContainText("Unmapped server words");
+      await page.getByTestId("provider-setup-retry-openai").click();
+      await expect(error).toHaveCount(0);
+      await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+      mock.push(progress({ state: "failed", step: 1, percent: 40, error: "Plain server words" }));
+      await expect(error).toContainText("Plain server words");
+    } finally { await mock.close(); }
+  });
+}
 
 // The server's real #385 routes (no route stubs): a registered provider is ready, an unknown one is 404 provider_unknown.
 test("provider setup: the server's real setup routes answer in the contract shape", async ({ page }) => {
