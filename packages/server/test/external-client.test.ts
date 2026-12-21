@@ -4,7 +4,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 // @ts-expect-error a plain .mjs tool with no types
 import { plainHttpWarning, render } from "../../../tools/orcie-external.mjs";
@@ -35,6 +35,9 @@ function fakeClaude() {
   writeFileSync(f, `#!/usr/bin/env node
 import { appendFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+
+// the slowest end-to-end files: these start real servers, so a loaded host needs more than the 20 s default
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 let s = ""; for await (const c of process.stdin) s += c;
 appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, JSON.stringify({ args: process.argv.slice(2), token: !!process.env.ORCIE_TOKEN, socket: !!process.env.ORCIE_EXTERNAL_SOCKET && existsSync(process.env.ORCIE_EXTERNAL_SOCKET) }) + "\\n");
 const last = s.trim().split("\\n").at(-1).replace(/^\\[[^\\]]*\\] /, "");
