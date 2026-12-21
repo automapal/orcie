@@ -20,7 +20,7 @@ export interface Scheduler {
   running(): Array<{ agentId: string; conversationId: string }>;
 }
 
-export function createScheduler(run: (agentId: string, conversationId: string, asked: boolean) => Promise<void>, onError: (e: unknown, agentId: string, conversationId: string) => void): Scheduler {
+export function createScheduler(run: (agentId: string, conversationId: string, asked: boolean) => Promise<void>, onError: (e: unknown, agentId: string, conversationId: string) => void, onDrainChange?: () => void): Scheduler {
   const state = new Map<string, { agentId: string; running: boolean; again: boolean; asked: boolean; done: Promise<void> }>();
   const active = new Set<Promise<void>>();
   let draining = false;
@@ -33,7 +33,7 @@ export function createScheduler(run: (agentId: string, conversationId: string, a
         const asked = s.asked; s.asked = false;
         try { await run(agentId, conversationId, asked); } catch (e) { onError(e, agentId, conversationId); }
       }
-    } finally { state.delete(k); }
+    } finally { state.delete(k); if (draining) onDrainChange?.(); }
   }
   function wake(agentId: string, conversationId: string, asked: boolean): Promise<void> {
     const k = key(agentId, conversationId);
@@ -57,7 +57,7 @@ export function createScheduler(run: (agentId: string, conversationId: string, a
     },
     cancel(agentId) { for (const s of state.values()) if (s.agentId === agentId) { s.again = false; s.asked = false; } },
     cancelIn(agentId, conversationId) { const s = state.get(key(agentId, conversationId)); if (s) { s.again = false; s.asked = false; } },
-    setDraining(on) { draining = on; },
+    setDraining(on) { draining = on; onDrainChange?.(); },
     draining: () => draining,
     running: () => [...state.entries()].map(([k, s]) => ({ agentId: s.agentId, conversationId: (JSON.parse(k) as string[])[1]! })),
     async idle() { while (active.size > 0) await Promise.all([...active]); },

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { focusLost, useFocusOnOpen } from "./focusOnOpen";
 import { reducedMotion } from "./motion";
 import { UpdateNotice } from "./UpdateNotice";
-import { ApiError, SignedOutError, versionText, type Api, type AppVersion, type ProviderSetupProgress } from "./api";
+import { ApiError, SignedOutError, versionText, type Api, type AppVersion, type ProviderSetupStatus } from "./api";
 import { PairingSection } from "./Pairing";
 import { connectErrorLine } from "./connectError";
 import { breakAtDots, CloudSection } from "./CloudSection";
@@ -63,7 +63,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   /** C3: the stream's per-DM counters (`remotedm.updated`); an open remote DM refetches when its counter bumps. */
   remoteDms?: Readonly<Record<string, number>> | undefined;
   /** #385: live provider setup progress from the `provider-setup` stream event, by provider id. */
-  providerSetup?: Readonly<Record<string, ProviderSetupProgress>> | undefined;
+  providerSetup?: Readonly<Record<string, ProviderSetupStatus>> | undefined;
   /** D107: the server serves GET /api/tailscale (`features.tailscale`); off, the Tailscale line isn't shown. */
   tailscale?: boolean }) {
   const tr = useT();

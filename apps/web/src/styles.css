@@ -600,6 +600,20 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .pause-error { color: var(--bad); font-size: 13px; }
 .pause-resume { font: inherit; font-weight: 600; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
 .sidebar-tool.pause-all { border-color: color-mix(in srgb, #e74c3c 60%, transparent); }
+/* #453 upgrade drain banner (owner only): shown while Orcie waits for running turns before an update. */
+.drain-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0; padding: 10px 16px; background: color-mix(in srgb, var(--accent) 12%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); flex: none; }
+.drain-text { flex: 1 1 200px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.drain-text b { font-weight: 600; overflow-wrap: anywhere; }
+.drain-text small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.drain-error { color: var(--bad); font-size: 13px; overflow-wrap: anywhere; }
+.drain-skip { flex: none; font: inherit; font-weight: 600; padding: 6px 14px; min-height: 32px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
+.drain-skip:disabled { opacity: .65; cursor: default; }
+@media (max-width: 640px) {
+  .drain-skip { min-height: 44px; }
+  .phone-notice .drain-banner { margin: 0 0 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn, #e0a800) 55%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--warn, #e0a800) 15%, transparent); color: var(--side-title, #fff); }
+  .phone-notice .drain-text small { color: var(--side-muted, #d8d8d8); }
+  .phone-notice .drain-error { color: #ffb4a8; }
+}
 .sidebar-tool.pause-on { cursor: default; background: var(--warn); color: #000; border-color: var(--warn); }
 .sidebar-error { color: #ffb4a8; font-size: 12px; }
 .agent-menu-group { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 4px; }
@@ -610,7 +624,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
    to the whole history before, pushing the composer and the sidebar footer below the window). Banners above keep their size. */
 @media (min-width: 641px) { .app { grid-template-rows: minmax(0, 1fr); } }
 .app > .sidebar, .app > .chat { min-height: 0; }
-.chat > .pause-banner, .chat > .notice { flex: none; }
+.chat > .pause-banner, .chat > .drain-banner, .chat > .notice { flex: none; }
 
 /* Tool calls (U11 activity) */
 .audit-tabs { display: flex; gap: 6px; margin: 4px 0 10px; }
@@ -1935,7 +1949,7 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .provider-setup-steps li[data-state="done"] { color: #1a7f37; }
 .provider-setup-steps li[data-state="error"] { color: var(--bad); font-weight: 600; }
 .provider-setup-mark { flex: 0 0 1.1em; text-align: center; }
-.provider-setup-eta { font-size: 13px; }
+.provider-setup-hint { font-size: 13px; }
 .provider-setup-failed .error { margin: 0 0 6px; font-size: 13px; }
 .provider-setup button { font: inherit; justify-self: start; min-height: 36px; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .provider-setup button.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }

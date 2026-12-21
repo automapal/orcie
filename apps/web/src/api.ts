@@ -6,9 +6,10 @@ import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange } from "./contract";
-import { isClaudeToken, normalizeClaudeToken, parseRelayAddress } from "./contract";
+import { PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
+export type { ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
 import { callOutcome, endReason, errorSummaryText } from "./activity-reason";
@@ -23,6 +24,7 @@ import {
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
+import { normalizeServerDrain, type ServerDrain } from "./drain";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
 import { normalizeBrowserView } from "./browser/state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
@@ -820,101 +822,22 @@ export function isOpenAISignInUrl(u: unknown): u is string {
   catch { return false; }
 }
 export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "chatgpt" | "google"; /** No agent image on this install yet: it can't be signed in to or hired until setup adds it. */ readonly notSetUp?: true; /** #385: a provider whose setup is running or failed in the UI; a ready provider has no setup field. */ readonly setup?: "missing" | "building" | "failed" }
-/** #385: one step of a provider's first-time image build and bootstrap, as the server reports it. */
-export type ProviderSetupState = "idle" | "building" | "done" | "error";
-export type ProviderSetupStepState = "pending" | "active" | "done" | "error";
-export interface ProviderSetupStep { readonly id: string; readonly label?: string; readonly state: ProviderSetupStepState }
-export interface ProviderSetupProgress {
-  readonly state: ProviderSetupState;
-  readonly steps: readonly ProviderSetupStep[];
-  /** The id of the step being worked on (or the next one before the first status arrives). */
-  readonly currentStep?: string;
-  readonly percent: number;
-  /** A stable code for a failed setup, and optional server text kept only as a fallback. */
-  readonly errorCode?: string;
-  readonly errorMessage?: string;
-  readonly etaSeconds?: number;
-}
-const SETUP_STEP_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/i;
-function setupStateOf(v: unknown): ProviderSetupState | undefined {
-  if (typeof v !== "string") return undefined;
-  const s = v.toLowerCase();
-  if (["building", "running", "queued", "starting", "started", "in_progress", "working"].includes(s)) return "building";
-  if (["done", "ready", "complete", "completed", "succeeded", "ok"].includes(s)) return "done";
-  if (["error", "failed", "failure"].includes(s)) return "error";
-  if (["idle", "none", "missing", "not_setup", "not_set_up"].includes(s)) return "idle";
-  return undefined;
-}
-function setupStepStateOf(v: unknown): ProviderSetupStepState | undefined {
-  if (typeof v !== "string") return undefined;
-  const s = v.toLowerCase();
-  if (["done", "complete", "completed", "ok", "succeeded", "ready"].includes(s)) return "done";
-  if (["active", "running", "current", "working", "in_progress"].includes(s)) return "active";
-  if (["error", "failed", "failure"].includes(s)) return "error";
-  if (["pending", "waiting", "queued", "todo", "idle"].includes(s)) return "pending";
-  return undefined;
-}
-/** #385: read the server's provider-setup progress defensively (unknown shapes read as idle; percents are 0..100). */
-export function normalizeProviderSetup(raw: unknown): ProviderSetupProgress {
+/** #385: the server's provider-setup status (contract ProviderSetupStatus), as GET/POST /api/providers/:id/setup and the
+ * owner-only `provider-setup` event carry it. */
+const SETUP_STATES: readonly ProviderSetupState[] = ["idle", "building", "ready", "failed"];
+/** #385: read the server's provider-setup status defensively: unknown states read as idle, percents are clamped to 0..100. */
+export function normalizeProviderSetup(raw: unknown): ProviderSetupStatus {
   const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-  const rawProgress = o.progress && typeof o.progress === "object" && !Array.isArray(o.progress) ? o.progress as Record<string, unknown> : undefined;
-  let state = setupStateOf(o.state) ?? setupStateOf(o.status) ?? setupStateOf(rawProgress?.state) ?? "idle";
-  const rawError = o.error ?? rawProgress?.error;
-  let errorCode: string | undefined;
-  let errorMessage: string | undefined;
-  const readError = (e: unknown) => {
-    if (typeof e === "string") {
-      if (e.length > 0 && e.length <= 64 && /^[a-z0-9][a-z0-9_-]*$/i.test(e)) errorCode ??= e;
-      else if (e.trim().length > 0) errorMessage ??= e.slice(0, 200);
-    } else if (e && typeof e === "object" && !Array.isArray(e)) {
-      const x = e as Record<string, unknown>;
-      if (typeof x.code === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(x.code)) errorCode ??= x.code;
-      else if (typeof x.error === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(x.error)) errorCode ??= x.error;
-      if (typeof x.message === "string" && x.message.trim().length > 0) errorMessage ??= x.message.slice(0, 200);
-    }
-  };
-  readError(rawError);
-  if (typeof o.errorCode === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(o.errorCode)) errorCode ??= o.errorCode;
-  if (typeof o.errorMessage === "string" && o.errorMessage.trim().length > 0) errorMessage ??= o.errorMessage.slice(0, 200);
-  if (errorCode || errorMessage) state = "error";
-  const rawSteps = Array.isArray(o.steps) ? o.steps : Array.isArray(rawProgress?.steps) ? rawProgress.steps : [];
-  const steps: Array<{ id: string; label?: string; state?: ProviderSetupStepState }> = [];
-  for (const item of rawSteps) {
-    if (typeof item === "string" && SETUP_STEP_ID.test(item)) steps.push({ id: item });
-    else if (item && typeof item === "object" && !Array.isArray(item)) {
-      const x = item as Record<string, unknown>;
-      const id = [x.id, x.key, x.name, x.step].find((v): v is string => typeof v === "string" && SETUP_STEP_ID.test(v));
-      if (!id) continue;
-      const label = typeof x.label === "string" && x.label.trim().length > 0 ? x.label.slice(0, 80) : undefined;
-      const st = setupStepStateOf(x.state ?? x.status);
-      steps.push({ id, ...(label ? { label } : {}), ...(st ? { state: st } : {}) });
-    }
-  }
-  const rawCurrent = o.currentStep ?? o.stepId ?? o.step ?? rawProgress?.currentStep ?? rawProgress?.step;
-  let currentStep: string | undefined;
-  if (typeof rawCurrent === "string" && SETUP_STEP_ID.test(rawCurrent)) currentStep = rawCurrent;
-  else if (typeof rawCurrent === "number" && Number.isInteger(rawCurrent) && steps.length > 0) {
-    // #385: `step` is a 0-based index into the steps list.
-    const i = Math.max(0, Math.min(steps.length - 1, rawCurrent));
-    currentStep = steps[i]!.id;
-  }
-  if (!currentStep) currentStep = steps.find((s) => s.state === "active")?.id ?? (state === "done" ? steps.at(-1)?.id : undefined);
-  const activeIndex = currentStep ? steps.findIndex((s) => s.id === currentStep) : steps.findIndex((s) => s.state === "active");
-  const doneIndex = state === "done" ? steps.length : activeIndex >= 0 ? activeIndex : steps.filter((s) => s.state === "done").length;
-  const normalizedSteps: ProviderSetupStep[] = steps.map((s, i) => {
-    const st = s.state ?? (i < doneIndex ? "done" : i === activeIndex && state !== "done" ? (state === "error" ? "error" : "active") : "pending");
-    return { id: s.id, ...(s.label ? { label: s.label } : {}), state: st };
-  });
-  if (!currentStep && normalizedSteps.length > 0) currentStep = normalizedSteps.find((s) => s.state === "active" || s.state === "error")?.id ?? normalizedSteps[0]!.id;
-  const rawPct = [o.percent, o.pct, rawProgress?.percent, rawProgress?.pct].find((v) => typeof v === "number" && Number.isFinite(v)) as number | undefined;
-  let percent: number;
-  if (rawPct !== undefined) percent = Math.round(Math.max(0, Math.min(100, rawPct)));
-  else if (state === "done") percent = 100;
-  else if (normalizedSteps.length > 0) percent = Math.round((normalizedSteps.filter((s) => s.state === "done").length / normalizedSteps.length) * 100);
-  else percent = 0;
-  const rawEta = [o.etaSeconds, o.estimateSeconds, rawProgress?.etaSeconds, rawProgress?.estimateSeconds].find((v) => typeof v === "number" && Number.isFinite(v) && v >= 0) as number | undefined;
-  return { state, steps: normalizedSteps, ...(currentStep ? { currentStep } : {}), percent,
-    ...(errorCode ? { errorCode } : {}), ...(errorMessage ? { errorMessage } : {}), ...(rawEta !== undefined ? { etaSeconds: rawEta } : {}) };
+  const state: ProviderSetupState = typeof o.state === "string" && (SETUP_STATES as readonly string[]).includes(o.state) ? o.state as ProviderSetupState : "idle";
+  const steps: ProviderSetupStepId[] = Array.isArray(o.steps)
+    ? o.steps.filter((s): s is ProviderSetupStepId => typeof s === "string" && (PROVIDER_SETUP_STEPS as readonly string[]).includes(s))
+    : [];
+  const rawStep = typeof o.step === "number" && Number.isFinite(o.step) ? Math.trunc(o.step) : 0;
+  const step = Math.max(0, Math.min(Math.max(0, steps.length - 1), rawStep));
+  const rawPct = typeof o.percent === "number" && Number.isFinite(o.percent) ? o.percent : state === "ready" ? 100 : 0;
+  const percent = Math.round(Math.max(0, Math.min(100, rawPct)));
+  const error = typeof o.error === "string" && o.error.trim().length > 0 ? o.error.trim().slice(0, 200) : undefined;
+  return { state, steps, step, percent, ...(error ? { error } : {}) };
 }
 /** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
 export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string;
@@ -984,8 +907,8 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; lan: boolean; tailscale: boolean; sharedAgents: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown; lan?: unknown; tailscale?: unknown; sharedAgents?: unknown } } | undefined)?.features;
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; lan: boolean; tailscale: boolean; sharedAgents: boolean; drain: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown; lan?: unknown; tailscale?: unknown; sharedAgents?: unknown; drain?: unknown } } | undefined)?.features;
     // D98: `invites` is on only when the pairing record is wired; off, the page never calls /api/peers/invites (it would answer 501).
     return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true, invites: f?.invites === true,
       // D131: Settings → Export and import shows only once the server serves /api/exports and /api/imports.
@@ -995,7 +918,9 @@ export class Api {
       // D107: Settings → Connections reads GET /api/tailscale only once the server serves it.
       tailscale: f?.tailscale === true,
       // C3 (D82): the share screen and the peer budget call their routes only once the server serves them.
-      sharedAgents: f?.sharedAgents === true };
+      sharedAgents: f?.sharedAgents === true,
+      // #453: GET /api/drain (and Update now) are called only once the server serves them; an older server logs no 404.
+      drain: f?.drain === true };
   }
   /**
    * Which Orcie this is (owner's request: the UI shows the version). GET /api/version: owner-only, and unlike /api/status it
@@ -1307,19 +1232,18 @@ export class Api {
    * #385: starts building/bootstrapping a provider's image (or retries after a failure). The server answers 202 and is
    * idempotent while it builds; progress is read with providerSetupStatus (or the progress in the answer when sent).
    */
-  async startProviderSetup(providerId: string): Promise<ProviderSetupProgress> {
+  async startProviderSetup(providerId: string): Promise<ProviderSetupStatus> {
     let raw: unknown;
     try { raw = await this.call<unknown>("POST", `/api/providers/${Api.id(providerId)}/setup`, {}); }
     catch (e) {
-      // #385: the server may answer 202 with an empty body; that still means the build started.
-      if (e instanceof SyntaxError) return { state: "building", steps: [], percent: 0 };
+      // #385: an empty 202 body still means the build started; read the status instead.
+      if (e instanceof SyntaxError) return this.providerSetupStatus(providerId);
       throw e;
     }
-    const p = normalizeProviderSetup(raw);
-    return p.state === "idle" && p.steps.length === 0 ? { state: "building", steps: [], percent: 0 } : p;
+    return normalizeProviderSetup(raw);
   }
-  /** #385: where a provider's image build/bootstrap stands; polled while building. */
-  async providerSetupStatus(providerId: string): Promise<ProviderSetupProgress> {
+  /** #385: where a provider's image build stands; polled while building. */
+  async providerSetupStatus(providerId: string): Promise<ProviderSetupStatus> {
     return normalizeProviderSetup(await this.call<unknown>("GET", `/api/providers/${Api.id(providerId)}/setup`));
   }
   async providers(): Promise<readonly ProviderInfo[]> {
@@ -1684,6 +1608,13 @@ export class Api {
     catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
   }
   async pauseState(): Promise<PauseState> { return normalizePause(await this.call("GET", "/api/pause")); }
+  /** #453: the upgrade drain state (owner only); an older server without the route means no drain. */
+  async drainStatus(): Promise<ServerDrain | undefined> {
+    try { return normalizeServerDrain(await this.call<unknown>("GET", "/api/drain")); }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** #453: skip waiting for running turns so the update can proceed (owner only). */
+  async skipDrain(): Promise<void> { await this.call<unknown>("POST", "/api/drain/skip", {}); }
   /** Owner only (U8): the emergency stop. One click, no code. */
   async pauseAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/pause", {})); }
   /** Owner only (U8): resume; agents with unseen messages are woken once. */

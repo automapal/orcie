@@ -178,17 +178,16 @@ describe("room activity (C4 #359)", () => {
   });
 });
 
-// #385: provider setup progress from the owner-only `provider-setup` event (state, steps, 0-based step, percent, error).
+// #385: provider setup status from the owner-only `provider-setup` event (contract ProviderSetupStatus).
 describe("provider setup progress (#385)", () => {
   const setup = (id: number, o: Record<string, unknown>) => ({ id, type: "provider-setup", providerId: "openai", ...o }) as unknown as StreamEvent;
-  it("keeps the latest status per provider, reading the 0-based step and ready/failed aliases", () => {
+  it("keeps the latest status per provider: building, ready at 100%, failed with its plain-worded error", () => {
     let s = applyEvent(initialState(), setup(1, { state: "building", steps: ["pull", "build", "bootstrap", "verify"], step: 1, percent: 45 }));
-    expect(s.providerSetup?.["openai"]).toMatchObject({ state: "building", currentStep: "build", percent: 45 });
-    expect(s.providerSetup?.["openai"]?.steps.map((x) => x.state)).toEqual(["done", "active", "pending", "pending"]);
+    expect(s.providerSetup?.["openai"]).toEqual({ state: "building", steps: ["pull", "build", "bootstrap", "verify"], step: 1, percent: 45 });
     s = applyEvent(s, setup(2, { state: "ready", steps: ["pull", "build", "bootstrap", "verify"], step: 3, percent: 100 }));
-    expect(s.providerSetup?.["openai"]).toMatchObject({ state: "done", percent: 100 });
-    s = applyEvent(s, setup(3, { state: "failed", steps: ["pull", "build", "bootstrap", "verify"], step: 2, percent: 60, error: "image_build_failed" }));
-    expect(s.providerSetup?.["openai"]).toMatchObject({ state: "error", errorCode: "image_build_failed", currentStep: "bootstrap" });
+    expect(s.providerSetup?.["openai"]).toEqual({ state: "ready", steps: ["pull", "build", "bootstrap", "verify"], step: 3, percent: 100 });
+    s = applyEvent(s, setup(3, { state: "failed", steps: ["pull", "build", "bootstrap", "verify"], step: 2, percent: 60, error: "no space left on device" }));
+    expect(s.providerSetup?.["openai"]).toEqual({ state: "failed", steps: ["pull", "build", "bootstrap", "verify"], step: 2, percent: 60, error: "no space left on device" });
   });
   it("drops a malformed provider id", () => {
     const s = applyEvent(initialState(), setup(1, { providerId: "../x", state: "building" }));

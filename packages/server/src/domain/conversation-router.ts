@@ -993,6 +993,10 @@ export function createRouter(d: RouterDeps): Router {
     }
     const why = failureReason(e);
     notice(conversationId, why ? [why.reason, { agent: agent.name, ...why.params }] : ["turn.failed", { agent: agent.name }], why ? `${agent.name} could not answer: ${why.text}` : `${agent.name} could not answer. Send the message again or try later.`, "agent-failed", true, agent.id);
+  }, () => {
+    // #453 item 3: every drain change (on/off, a running turn finished) reaches the owner's page as `server-drain`.
+    const running = scheduler.running().map((r) => ({ agentId: r.agentId, name: d.store.agent(r.agentId)?.name ?? r.agentId }));
+    d.store.publishEvent({ type: "server-drain", draining: scheduler.draining(), running });
   });
 
   function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false, parentSeq?: number, attachmentIds?: readonly string[], turnOrgs: Iterable<string> = [], taintLocal = false): boolean {
