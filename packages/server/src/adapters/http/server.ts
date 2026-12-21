@@ -1935,6 +1935,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // The operator's CLI token (spec 04 section 4): a file in the data folder, mode 600, new at every start.
   mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
   const serviceToken = randomBytes(32).toString("base64url");
+  let drainTimer: ReturnType<typeof setTimeout> | undefined; // #453: a drain that nobody ends still ends by itself
   writeFileSync(join(opts.dataDir, "service-token"), serviceToken + "\n", { mode: 0o600 });
   chmodSync(join(opts.dataDir, "service-token"), 0o600); // writeFileSync keeps the mode of an existing file
   const signInTokens = new Map<string, number>(); // sha256 of the token -> expiry (ms since epoch)
@@ -4236,9 +4237,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (method === "GET") { req.resume(); return send(res, 200, state()); }
           const body = await readJson(req);
           const b = body.ok && typeof body.value === "object" && body.value !== null && !Array.isArray(body.value) ? (body.value as Record<string, unknown>) : undefined;
-          if (!b || typeof b["on"] !== "boolean" || (b["cut"] !== undefined && (typeof b["cut"] !== "number" || !Number.isInteger(b["cut"]) || b["cut"] < 0))) return send(res, 400, { error: "send {on: true or false}", code: "bad_request" });
+          if (!b || typeof b["on"] !== "boolean" || (b["cut"] !== undefined && (typeof b["cut"] !== "number" || !Number.isInteger(b["cut"]) || b["cut"] < 0)) || (b["ttlMs"] !== undefined && (typeof b["ttlMs"] !== "number" || !Number.isInteger(b["ttlMs"]) || b["ttlMs"] < 1 || b["ttlMs"] > 86_400_000))) return send(res, 400, { error: "send {on: true or false}", code: "bad_request" });
           const before = state();
           router.setDraining(b["on"]);
+          if (drainTimer) { clearTimeout(drainTimer); drainTimer = undefined; }
+          if (b["on"]) { // expires by itself (default 11 min: the CLI's 10 min cap plus a minute), so a CLI that died leaves nothing stuck
+            const ttl = typeof b["ttlMs"] === "number" ? b["ttlMs"] : 11 * 60_000;
+            drainTimer = setTimeout(() => { drainTimer = undefined; router.setDraining(false); audit.record({ kind: "server.drain", detail: "drain expired; waiting messages are answered" }, clock.now()); }, ttl);
+            drainTimer.unref();
+          }
           if (b["on"] && b["cut"] === undefined && !before.draining) audit.record({ kind: "server.drain", detail: `waiting for ${before.running.length} running turn${before.running.length === 1 ? "" : "s"}${before.running.length ? `: ${before.running.map((r) => r.name).join(", ")}` : ""}` }, clock.now());
           else if (b["on"] && typeof b["cut"] === "number") audit.record({ kind: "server.drain", detail: `${b["cut"]} turn${b["cut"] === 1 ? "" : "s"} still running were cut${before.running.length ? `: ${before.running.map((r) => r.name).join(", ")}` : ""}` }, clock.now());
           else if (!b["on"]) audit.record({ kind: "server.drain", detail: "drain ended; waiting messages are answered" }, clock.now());
@@ -6614,6 +6621,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     async idle() { do { while (pending.size > 0) await Promise.allSettled([...pending]); await router.idle(); } while (pending.size > 0); },
     browserSweep: () => sidecars.sweep(),
     async stop() {
+      if (drainTimer) { clearTimeout(drainTimer); drainTimer = undefined; }
       // D114: `orcie down` ends every host agent's tmux session (`up` starts them fresh on their next turn).
       if (hostWiring) for (const id of hostWiring.sessions.known()) await hostWiring.sessions.stop(id).catch(() => undefined);
       for (const d of deviceSignIns.values()) d.close();
