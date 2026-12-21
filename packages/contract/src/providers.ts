@@ -65,6 +65,9 @@ export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
   // names on DeepSeek's Anthropic-API page (2026-12-17); any other non-Claude name is a 400 there, so the first release's deepseek-chat and
   // deepseek-reasoner are retired (agents on them move to the default at start-up).
   deepseek: { name: "DeepSeek", models: ["deepseek-flash", "deepseek-v4-pro"], retired: ["deepseek-chat", "deepseek-reasoner"] },
+  // #558: Claude Code against a model server the owner runs (vLLM, Ollama: POST /v1/messages). No fixed list: the models are whatever
+  // the registered endpoint lists. An endpoint is a provider account (#474) with a baseUrl; see LocalEndpoint.
+  local: { name: "Local model", models: [], accountList: true },
   gemini: { name: "Gemini", models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview", "gemini-3-flash-preview"] },
 };
 
@@ -234,3 +237,31 @@ export const normalizeAccountLabel = (s: string): string | undefined => {
   const t = s.trim();
   return t.length >= 1 && [...t].length <= PROVIDER_ACCOUNT_LABEL_MAX ? t : undefined;
 };
+
+/**
+ * #558: a local model endpoint (provider id "local"). It is a provider account (#474) that also has an address and the models it lists.
+ * Owner only, CSRF, two-step passed. The endpoint is stored only when the probe passes; the address is fixed at registration.
+ * POST /api/providers/local/accounts {label, baseUrl, key?} -> 200 {account: LocalEndpoint}. The probe: GET /v1/models, then a 1-token
+ *   POST /v1/messages, then one tool-call round trip per model. 400 `local_bad_url` (address rules), 502 `local_unreachable`,
+ *   502 `local_not_anthropic_api` (it answers, but not the Anthropic Messages API); 409 `label_taken`, 400 `bad_label`.
+ * POST /api/providers/local/accounts/:accountId/check -> 200 {account}: probe again (models and `toolsOk` refreshed); the same refusals.
+ * GET /api/providers/local/accounts -> LocalEndpointsView; DELETE .../:accountId -> 204 (as #474). The key and the address are never
+ *   sent to a container: the agent only knows the server's tunnel.
+ * Address rules: https anywhere; plain http only to a private, loopback or `.local` address; link-local and metadata addresses
+ *   (169.254.0.0/16, fd00:ec2::254) are refused; no redirects; resolved once per call and pinned to that IP (no DNS rebinding).
+ * Only POST /v1/messages goes upstream, and its model must equal the hired model. No silent fallback: an endpoint that is down fails
+ *   the turn with "Local model <label> can't be reached" (Needs-you, status `local_unreachable`), never on another provider.
+ * Usage: local calls count tokens and are priced at 0.
+ * Audited (id, label only; never the key or the address's credentials): provider.local_added, provider.local_checked, provider.account_removed.
+ */
+export interface LocalEndpoint extends ProviderAccount {
+  readonly baseUrl: string;
+  readonly hasKey: boolean;
+  readonly models: readonly string[];
+  /** Per model: whether the probe's tool-call round trip worked. A model that failed is listed but marked. */
+  readonly toolsOk: Readonly<Record<string, boolean>>;
+  readonly lastCheck: string;
+}
+export interface LocalEndpointsView { readonly accounts: readonly LocalEndpoint[] }
+export interface AddLocalEndpointBody { readonly label: string; readonly baseUrl: string; readonly key?: string }
+export type LocalEndpointRefusal = "local_unreachable" | "local_not_anthropic_api" | "local_bad_url";
