@@ -27,6 +27,10 @@ export interface RoomPendingDeps {
   /** A Needs-you item for an application (the host owner answers there or on the list). Returns an opaque handle for `settle`. */
   notify?(item: RoomPendingItem): string | undefined;
   settle?(handle: string): void;
+  /** Not paired with `name`: starts a pairing by name (D98; the name statement and fingerprint check happen there). False when it cannot start. */
+  startPairing?(name: string): Promise<boolean>;
+  /** Whether the cloud's name statement for `name` still gives this pairing's key and instance (design §3: checked even when paired). */
+  nameHolds?(name: string, peerId: string): Promise<boolean>;
   /** What we know of the other side from the pairing's pinned record and the room (the name statement is checked at pairing). Null where unknown. */
   describe?(kind: "invite" | "apply", name: string, roomId: string): { title: string | null; org: string | null; fingerprint: string | null };
 }
@@ -48,6 +52,19 @@ export function createRoomPending(d: RoomPendingDeps) {
   const list = (): RoomPendingItem[] => d.store.pendingList(d.now()).map(view);
   const changed = () => d.changed(d.store.pendingList(d.now()).length);
 
+  /** Sends the apply only if the name still belongs to the pairing's Orcie; otherwise a silent audited refusal. */
+  const sendAfterCheck = async (identifier: string, name: string, peerId: string, roomId: string): Promise<void> => {
+    try {
+      if (d.nameHolds && !(await d.nameHolds(name, peerId))) {
+        d.store.takeApplied(identifier, roomId, d.now());
+        d.audit("room.refused", `apply to ${identifier} refused: this name now belongs to a different Orcie`);
+        return;
+      }
+      if (d.sendApply(peerId, roomId)) d.store.markAppliedSent(identifier, roomId);
+      else d.audit("room.apply_unsent", `pairing ${peerId}: apply not sent`);
+    } catch { d.audit("room.apply_unsent", `pairing ${peerId}: name not checked`); }
+  };
+
   return {
     list,
     waiting: () => d.store.pendingList(d.now()).length,
@@ -58,10 +75,27 @@ export function createRoomPending(d: RoomPendingDeps) {
       if (r === "identifier_limit") return { ok: false, status: 429, code: "rate_limited" };
       if (r === "total_limit") return { ok: false, status: 429, code: "pending_full" };
       const peerId = d.peerByName(name);
-      // Not paired yet: release 2b (pairing by name) takes it from here. Nothing is sent and the page sees the same answer.
-      if (!peerId) d.audit("room.apply_unpaired", `apply to ${identifier} kept for pairing`);
-      else if (!d.sendApply(peerId, roomId)) d.audit("room.apply_unsent", `pairing ${peerId}: apply not sent`);
+      d.store.addApplied(identifier, roomId, d.now(), 7 * DAY_MS, false);
+      if (peerId) void sendAfterCheck(identifier, name, peerId, roomId);
+      else {
+        // Not paired yet: the application starts the pairing (D98); the frame goes out once the pairing is active (`paired`).
+        d.audit("room.apply_unpaired", `apply to ${identifier} kept for pairing`);
+        void Promise.resolve(d.startPairing?.(name)).then((ok) => { if (!ok) d.audit("room.apply_unsent", `no pairing started with ${identifier}`); }, () => d.audit("room.apply_unsent", `pairing with ${identifier} not started`));
+      }
       return { ok: true };
+    },
+
+    /** A pairing with `name` became active: the applications waiting for it go out. */
+    paired(name: string, peerId?: string): void {
+      const identifier = `${name.toLowerCase()}${IDENTIFIER_SUFFIX}`;
+      const id = peerId ?? d.peerByName(name.toLowerCase()); if (!id) return;
+      for (const roomId of d.store.unsentApplied(identifier, d.now())) void sendAfterCheck(identifier, name.toLowerCase(), id, roomId);
+    },
+
+    /** The host's `room.invite` for a room: if we applied to it, the record is done (the mirror itself is made by the invite handler). */
+    inboundInvite(peerId: string, roomId: string): void {
+      const name = d.nameOf(peerId);
+      if (name && d.store.takeApplied(`${name.toLowerCase()}${IDENTIFIER_SUFFIX}`, roomId, d.now())) d.audit("room.applied_invited", `pairing ${peerId}: invited to ${roomId} after our application`);
     },
 
     /** A `room.apply` frame from an active pairing. Refusals are silent: the guest gets no answer either way. */
@@ -77,8 +111,13 @@ export function createRoomPending(d: RoomPendingDeps) {
       changed();
     },
 
-    /** A `room.answer` from the host after our apply: acceptance arrives as a `room.invite`, so there is nothing to keep. */
-    inboundAnswer(peerId: string, roomId: string, accept: boolean): void { d.audit("room.answered", `pairing ${peerId}: room ${accept ? "accepted" : "declined"} our application (${roomId})`); },
+    /** A `room.answer` from the host after our apply: acceptance only audits (the invite mirrors); a decline audits and closes the record. */
+    inboundAnswer(peerId: string, roomId: string, accept: boolean): void {
+      const name = d.nameOf(peerId);
+      const ours = name !== undefined && d.store.takeApplied(`${name.toLowerCase()}${IDENTIFIER_SUFFIX}`, roomId, d.now());
+      if (!ours) { d.audit("room.refused", `pairing ${peerId}: room.answer refused: not_expected`); return; }
+      d.audit("room.answered", `pairing ${peerId}: room ${accept ? "accepted" : "declined"} our application (${roomId})`);
+    },
 
     answer(id: number, accept: boolean): AnswerResult {
       const p = d.store.pendingList(d.now()).find((x) => x.id === id);

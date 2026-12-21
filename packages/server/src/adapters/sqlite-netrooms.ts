@@ -32,6 +32,13 @@ export interface NetRoomStore {
   pendingHandle(id: number): string | undefined;
   /** Records one of our own applications to `identifier`: refused after `perIdentifierPerDay` to it, or `total` in all, in 24 hours. Kept across restarts. */
   recordOutgoing(identifier: string, now: Date, limits: { perIdentifierPerDay: number; total: number }): "ok" | "identifier_limit" | "total_limit";
+  /** Keeps one of our applications (identifier + room) for `ttlMs`, so the host's invite or answer can be matched to it. `sent` is false until the frame went out (an unpaired apply waits for the pairing). */
+  addApplied(identifier: string, roomId: string, now: Date, ttlMs: number, sent: boolean): void;
+  /** Takes the live record away: true when we had applied to that room of that identifier. */
+  takeApplied(identifier: string, roomId: string, now: Date): boolean;
+  /** The rooms of live applications to `identifier` that were not sent yet. */
+  unsentApplied(identifier: string, now: Date): string[];
+  markAppliedSent(identifier: string, roomId: string): void;
   addInvite(i: NetInvite): void;
   /** The pending invite for this exact room, peer and agent that has not expired. */
   invite(roomId: string, peerId: string, agentRef: string, now: Date): NetInvite | undefined;
@@ -72,6 +79,8 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
     CREATE TABLE IF NOT EXISTS net_pending (id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, kind TEXT NOT NULL, identifier TEXT NOT NULL,
       room_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, answered_at TEXT);
     CREATE TABLE IF NOT EXISTS net_outgoing (workspace_id TEXT NOT NULL, identifier TEXT NOT NULL, at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS net_applied (workspace_id TEXT NOT NULL, identifier TEXT NOT NULL, room_id TEXT NOT NULL, expires_at TEXT NOT NULL, sent INTEGER NOT NULL,
+      PRIMARY KEY (workspace_id, identifier, room_id));
     CREATE TABLE IF NOT EXISTS net_left (workspace_id TEXT NOT NULL, room_id TEXT NOT NULL, peer_id TEXT NOT NULL, agent_ref TEXT NOT NULL,
       left_at TEXT NOT NULL, PRIMARY KEY (workspace_id, room_id, peer_id, agent_ref));
   `);
@@ -115,6 +124,18 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
       q("INSERT INTO net_outgoing (workspace_id, identifier, at) VALUES (?,?,?)").run(workspaceId, identifier, iso);
       return "ok";
     },
+    addApplied(identifier, roomId, now, ttlMs, sent) {
+      q("DELETE FROM net_applied WHERE workspace_id=? AND expires_at<=?").run(workspaceId, now.toISOString());
+      q("INSERT OR REPLACE INTO net_applied (workspace_id, identifier, room_id, expires_at, sent) VALUES (?,?,?,?,?)")
+        .run(workspaceId, identifier, roomId, new Date(now.getTime() + ttlMs).toISOString(), sent ? 1 : 0);
+    },
+    takeApplied(identifier, roomId, now) {
+      return Number(q("DELETE FROM net_applied WHERE workspace_id=? AND identifier=? AND room_id=? AND expires_at>?").run(workspaceId, identifier, roomId, now.toISOString()).changes) > 0;
+    },
+    unsentApplied(identifier, now) {
+      return (q("SELECT room_id FROM net_applied WHERE workspace_id=? AND identifier=? AND sent=0 AND expires_at>? ORDER BY rowid").all(workspaceId, identifier, now.toISOString()) as { room_id: string }[]).map((r) => r.room_id);
+    },
+    markAppliedSent(identifier, roomId) { q("UPDATE net_applied SET sent=1 WHERE workspace_id=? AND identifier=? AND room_id=?").run(workspaceId, identifier, roomId); },
     addInvite(i) {
       q("INSERT OR REPLACE INTO net_invites (workspace_id, room_id, peer_id, agent_ref, delivery, created_at, expires_at) VALUES (?,?,?,?,?,?,?)")
         .run(workspaceId, i.roomId, i.peerId, i.agentRef, i.delivery, i.createdAt, i.expiresAt);

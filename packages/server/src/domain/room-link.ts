@@ -44,7 +44,7 @@ export interface RoomLinkDeps {
   host: NonNullable<RoomReceiverDeps["hooks"]>;
   guest: GuestHooks;
   /** Release 2 (2a): an application or an answer from an active pairing. Absent while the feature is not wired. */
-  pending?: { apply(peerId: string, roomId: string): void; answer(peerId: string, roomId: string, accept: boolean): void };
+  pending?: { apply(peerId: string, roomId: string): void; answer(peerId: string, roomId: string, accept: boolean): void; invited?(peerId: string, roomId: string): void };
 }
 
 export interface RoomLink {
@@ -111,6 +111,7 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     // A room already known here (hosted or mirrored) is never created again from a frame.
     if (d.isMirror(f.roomId, ctx.peerId)) return refuse(ctx, "room.invite", "already_known");
     await d.guest.invited({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomName: f.roomName, orgs: f.orgs });
+    d.pending?.invited?.(ctx.peerId, f.roomId);
   });
   d.peers.register("room.apply", (ctx) => {
     const got = take(ctx, "room.apply"); if (!got) return;
