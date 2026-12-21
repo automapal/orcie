@@ -5,7 +5,7 @@ const str = (description: string, max = 2000) => ({ type: "string", description,
 /** #206: an agent's place in the org chart, as HR gives it (hire_agent, set_agent_org). */
 const ORG_ARG = { type: "object", description: "Where the agent sits in the org chart.", properties: {
   team: str("Team, up to 60 characters.", 60),
-  manager: str("The name of the agent it reports to; empty for the owner.", 40),
+  manager: str("The name of the agent it reports to; empty or \"owner\" for the owner.", 40),
   responsibilities: str("What it is responsible for, up to 1000 characters.", 1000),
 }, additionalProperties: false } as const;
 

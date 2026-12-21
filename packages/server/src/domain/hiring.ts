@@ -8,11 +8,11 @@ import { defaultModel, modelSupported, PROVIDER_ORDER } from "@orcie/contract";
 import { checkModelFor, listsWith, providerNotSignedIn } from "./provider-models.js";
 import { parseHirePlan, type HirePlans } from "./hire-plan.js";
 
-/** Spec 02.3: a cap on total agents and on hires per hour. Both are configurable defaults (00.4.9). */
-export const HIRE_CAPS = { maxAgents: 40, perHour: 10, perTurn: 3 } as const;
+/** Spec 02.3: a cap on total agents and on hires per hour. Both are configurable defaults (00.4.9). Owner #495: no cap per turn, so one request can hire a whole team. */
+export const HIRE_CAPS = { maxAgents: 40, perHour: 10 } as const;
 /** D125 (lead): the most active agents one member manager may have hired; a lay-off frees a place. Inside the owner's HIRE_CAPS. */
 export const MANAGER_HIRE_CAP = 5;
-export type HireCaps = { maxAgents: number; perHour: number; perTurn?: number };
+export type HireCaps = { maxAgents: number; perHour: number };
 
 /** Why a hire must be refused now, or undefined. Shared by HR's tool and the web route. */
 export function checkHireCaps(store: Pick<Store, "agents" | "agentsCreatedBetween">, now: Date, caps: HireCaps = HIRE_CAPS): string | undefined {
@@ -54,7 +54,6 @@ export function createHiring(d: {
     d.audit.record({ kind: "hr.refused", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${name}: ${reason}` }, d.clock.now());
     throw new Error(reason);
   };
-  const perTurn = new WeakMap<ToolContext, number>(); // each turn has its own context object
   /** D148: HR's own provider if it is signed in, else the first signed-in one in PROVIDER_ORDER (then any other offered), else none. */
   const defaultProvider = async (own: string): Promise<string | undefined> => {
     if (await d.signedIn(own)) return own;
@@ -132,9 +131,6 @@ export function createHiring(d: {
         if (d.store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return refuse(ctx, name, "an agent with that name exists");
         const capped = checkHireCaps(d.store, d.clock.now(), d.caps);
         if (capped) return refuse(ctx, name, capped);
-        const maxPerTurn = d.caps?.perTurn ?? HIRE_CAPS.perTurn;
-        if ((perTurn.get(ctx) ?? 0) >= maxPerTurn) return refuse(ctx, name, `at most ${maxPerTurn} hires in one turn`);
-        perTurn.set(ctx, (perTurn.get(ctx) ?? 0) + 1);
         const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model, ...(parsed.value.resources ?? {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}) });
         d.audit.record({ kind: "hr.hired", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `hired ${a.name}` }, d.clock.now());
         // The sidebar learns of the new agent and its DM at once (the client refetches on an id it doesn't know).
