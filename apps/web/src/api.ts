@@ -2178,6 +2178,19 @@ export class Api {
     if (!l || typeof l.host !== "string" || !/^[0-9A-Fa-f.:]{2,45}$/.test(l.host) || typeof l.port !== "number" || !Number.isInteger(l.port) || l.port < 1 || l.port > 65535) return null;
     return `http://${l.host.includes(":") ? `[${l.host}]` : l.host}:${l.port}${EXTERNAL_BASE}`;
   }
+  /** Owner only: a single-use pairing code for an external agent (10 minutes). `orcie link` trades it for the token, so the page never sees one. */
+  async issueLinkCode(agentId: string): Promise<{ code: string; expiresAt: string }> {
+    const r = await this.call<{ code?: unknown; expiresAt?: unknown }>("POST", `/api/agents/${Api.id(agentId)}/link-code`, {});
+    if (typeof r?.code !== "string" || !/^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(r.code) || typeof r.expiresAt !== "string" || Number.isNaN(Date.parse(r.expiresAt))) throw new Error("bad response");
+    return { code: r.code, expiresAt: r.expiresAt };
+  }
+  /** Owner only: is a code waiting, has the agent linked, and when was it last seen. */
+  async linkStatus(agentId: string): Promise<{ pending: boolean; expiresAt?: string; linked: boolean; linkedAt?: string; lastSeenAt?: string }> {
+    const r = await this.call<{ pending?: unknown; expiresAt?: unknown; linked?: unknown; linkedAt?: unknown; lastSeenAt?: unknown }>("GET", `/api/agents/${Api.id(agentId)}/link-code`);
+    const date = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined);
+    const expiresAt = date(r?.expiresAt), lastSeenAt = date(r?.lastSeenAt), linkedAt = date(r?.linkedAt);
+    return { pending: r?.pending === true, ...(expiresAt ? { expiresAt } : {}), linked: r?.linked === true, ...(linkedAt ? { linkedAt } : {}), ...(lastSeenAt ? { lastSeenAt } : {}) };
+  }
   /** Owner only: revoke an external agent's token; it can't connect until a new one is issued. */
   async revokeExternalToken(agentId: string): Promise<void> {
     await this.call("DELETE", `/api/agents/${Api.id(agentId)}/token`);

@@ -1291,6 +1291,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       rotate: (id: string) => api.rotateExternalToken(id),
       revoke: (id: string) => api.revokeExternalToken(id),
       endpoint: () => api.externalEndpoint(),
+      issueLink: (id: string) => api.issueLinkCode(id),
+      linkStatus: (id: string) => api.linkStatus(id),
       loadDeny: (id: string) => api.externalDeny(id),
       saveDeny: (id: string, ids: readonly string[]) => api.setExternalDeny(id, ids),
       others: (id: string) => allAgents.filter((a) => a.id !== id).map((a) => ({ id: a.id, name: a.name })),

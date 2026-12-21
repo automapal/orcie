@@ -5,9 +5,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { copyText } from "./copyText";
 import { ApiError } from "./api";
 import { Avatar } from "./Avatar";
-import { AGENT_NAME_PATTERN, EXTERNAL_BASE } from "./contract";
+import { AGENT_NAME_PATTERN, EXTERNAL_BASE, EXTERNAL_LIMITS } from "./contract";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
+import { FULL, formatDate } from "./i18n/dates";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
 
 export interface DenyChoice { readonly id: string; readonly name: string }
@@ -129,6 +130,87 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
           <button type="submit" className="primary" data-testid="external-submit" disabled={!ok || busy}>{tr(busy ? "ext.add.adding" : "ext.add.submit")}</button>
         </div>
       </form>
+    </div>
+  );
+}
+
+export interface LinkStatus { readonly pending: boolean; readonly expiresAt?: string; readonly linked: boolean; readonly linkedAt?: string; readonly lastSeenAt?: string }
+
+/** BYO: the pairing code for an existing agent. One command to run where the agent lives; the code is single use and ends in 10 minutes. */
+export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusTo }: {
+  name: string; endpoint: string | null;
+  issue: () => Promise<{ code: string; expiresAt: string }>; status: () => Promise<LinkStatus>;
+  onClose: () => void; returnFocusTo?: ReturnFocusTo | undefined;
+}) {
+  const tr = useT();
+  useReturnFocus({ fallback: () => returnFocusTo?.current });
+  const [cli, setCli] = useState<"claude" | "codex">("claude");
+  const [made, setMade] = useState<{ code: string; expiresAt: number } | undefined>(undefined);
+  const [now, setNow] = useState(() => Date.now());
+  const [st, setSt] = useState<LinkStatus | undefined>(undefined);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [copied, setCopied] = useState<"yes" | "no" | undefined>(undefined);
+  const done = useRef<HTMLButtonElement>(null);
+  const make = async () => {
+    setError(undefined); setCopied(undefined); setSt(undefined);
+    try { const r = await issue(); setMade({ code: r.code, expiresAt: Date.parse(r.expiresAt) }); setNow(Date.now()); }
+    catch (e) { setMade(undefined); setError(externalErrorText(e)); }
+  };
+  useEffect(() => { void make(); /* once, when the panel opens */ // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => { done.current?.focus(); }, []);
+  useEffect(() => { const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i); }, []);
+  // Only a link made with THIS code counts: an older token's last-seen time must not show "linked".
+  const linked = st?.linked === true && st.pending !== true && made !== undefined && st.linkedAt !== undefined && Date.parse(st.linkedAt) >= made.expiresAt - EXTERNAL_LIMITS.linkCodeTtlMs - 1000;
+  useEffect(() => {
+    if (!made) return;
+    let live = true;
+    const poll = () => { status().then((s) => { if (live) setSt(s); }, () => undefined); };
+    const i = setInterval(poll, 3000);
+    return () => { live = false; clearInterval(i); };
+  }, [made, status]);
+  const left = made ? Math.max(0, Math.ceil((made.expiresAt - now) / 1000)) : 0;
+  const expired = made !== undefined && left === 0 && !linked;
+  const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  const base = endpoint ? (endpoint.endsWith(EXTERNAL_BASE) ? endpoint : `${endpoint.replace(/\/$/, "")}${EXTERNAL_BASE}`) : undefined;
+  const command = made && base ? `orcie-external link --cli ${cli} --code ${made.code} --url ${base}` : undefined;
+  async function copy() {
+    if (!command) return;
+    try { await copyText(command); setCopied("yes"); } catch { setCopied("no"); }
+  }
+  return (
+    <div className="modal-backdrop" data-testid="external-link-panel">
+      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="ext-link-title">
+        <h2 id="ext-link-title">{tr("ext.link.title", { name })}</h2>
+        {error ? <p className="error" role="alert" data-testid="link-error">{error}</p> : null}
+        {!base && !error ? <p className="muted" data-testid="external-no-listener">{tr("ext.token.noListener", { name, host: "ORCIE_EXTERNAL_HOST", port: "ORCIE_EXTERNAL_PORT" })}</p> : null}
+        {linked ? (
+          <p role="status" data-testid="link-status">{tr("ext.link.linked", { name })} <span data-testid="link-last-seen">{tr("ext.link.lastSeen", { when: formatDate(st!.lastSeenAt ?? st!.linkedAt!, FULL) })}</span></p>
+        ) : made && !expired && command ? (
+          <>
+            <p>{tr("ext.link.how")}</p>
+            <label>{tr("ext.link.cli")}
+              <select data-testid="link-cli" value={cli} onChange={(e) => setCli(e.target.value === "codex" ? "codex" : "claude")}>
+                <option value="claude">{tr("ext.link.cliClaude")}</option>
+                <option value="codex">{tr("ext.link.cliCodex")}</option>
+              </select>
+            </label>
+            <div className="ext-token-row">
+              <code className="ext-token" data-testid="link-command">{command}</code>
+              <button type="button" data-testid="link-copy" onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
+            </div>
+            {copied === "no" ? <p className="error" role="alert">{tr("ext.token.copyFailed")}</p> : null}
+            <p className="muted">{tr("ext.link.once")}</p>
+            <p role="status" data-testid="link-status">{tr("ext.link.waiting")} <span data-testid="link-countdown" aria-label={tr("ext.link.left")}>{clock}</span></p>
+          </>
+        ) : expired ? (
+          <p role="status" data-testid="link-status">{tr("ext.link.expired")}</p>
+        ) : null}
+        <div className="modal-actions">
+          {expired || linked ? <button type="button" data-testid="link-new" onClick={() => void make()}>{tr("ext.link.new")}</button> : null}
+          <button ref={done} type="button" className="primary" data-testid="link-done" onClick={onClose}>{tr("ext.link.done")}</button>
+        </div>
+      </div>
     </div>
   );
 }

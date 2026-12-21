@@ -8,7 +8,7 @@ import type { ResourceHostView } from "./contract";
 import { ResourcesDialog, type AgentSize, type ResourcesLoad, type SizeChange } from "./ResourcesDialog";
 import { LimitsDialog } from "./LimitsDialog";
 import type { AgentLimitsView } from "./contract";
-import { DenyDialog, TokenPanel, externalErrorText, type DenyChoice } from "./ExternalAgent";
+import { DenyDialog, LinkPanel, TokenPanel, externalErrorText, type DenyChoice } from "./ExternalAgent";
 import { NO_SHARED_TEXT, useNoSharedRooms } from "./NoSharedRooms";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
@@ -49,6 +49,9 @@ export interface AgentMenuActions {
     saveDeny: (agentId: string, ids: readonly string[]) => Promise<readonly string[]>;
     /** Agents it could be kept from: every other agent, HR included (commander: HR sits in rooms like any agent). */
     others: (agentId: string) => readonly DenyChoice[];
+    /** BYO: a pairing code for `orcie link`, and whether it was used. */
+    issueLink?: (agentId: string) => Promise<{ code: string; expiresAt: string }>;
+    linkStatus?: (agentId: string) => Promise<{ pending: boolean; expiresAt?: string; linked: boolean; lastSeenAt?: string }>;
   } | undefined;
   /** D119: `on` false switches "Don't add to shared rooms" on; `leave` once the owner confirmed the list (ApiError agent_in_shared_rooms). */
   readonly onSharedRooms?: ((agentId: string, on: boolean, leave: boolean) => Promise<void>) | undefined;
@@ -147,6 +150,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   const [shownToken, setShownToken] = useState<{ token: string; endpoint: string | null } | undefined>(undefined);
   const [revoking, setRevoking] = useState(false);
   const [denyOpen, setDenyOpen] = useState(false);
+  const [link, setLink] = useState<{ endpoint: string | null } | undefined>(undefined);
   const external = agent.kind === "external";
   const button = useRef<HTMLButtonElement>(null);
   const shared = useNoSharedRooms(agent.name, agent.noSharedRooms === true, (on, leave) => actions.onSharedRooms ? actions.onSharedRooms(agent.id, on, leave) : Promise.resolve(), setNote, button);
@@ -200,6 +204,10 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       setShownToken({ token, endpoint });
     } catch (e) { setNote({ text: externalErrorText(e), error: true }); }
   }
+  async function openLink() {
+    setOpen(false); setNote(undefined);
+    setLink({ endpoint: await actions.external!.endpoint().catch(() => null) });
+  }
   async function revoke() {
     setOpen(false); setNote(undefined); setRevoking(false);
     try { await actions.external!.revoke(agent.id); setNote({ text: t("agent.token.revoked", { name: agent.name }), error: false }); }
@@ -248,6 +256,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
           {external && actions.external ? (
             <>
               <button type="button" role="menuitem" data-testid="external-deny-edit" onClick={() => { setOpen(false); setNote(undefined); setDenyOpen(true); }}>{tr("agent.menu.deny")}</button>
+              {actions.external.issueLink && actions.external.linkStatus ? <button type="button" role="menuitem" data-testid="external-link-code" onClick={() => void openLink()}>{tr("agent.menu.linkCode")}</button> : null}
               <button type="button" role="menuitem" data-testid="external-token-rotate" onClick={() => void rotate()}>{tr("agent.menu.newToken")}</button>
               {revoking
                 ? <button type="button" role="menuitem" className="danger-text" data-testid="external-token-revoke-confirm" onClick={() => void revoke()}>{tr("agent.menu.revokeConfirm")}</button>
@@ -281,6 +290,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       {denyOpen && external && actions.external ? (
         <DenyDialog name={agent.name} returnFocusTo={button} agents={actions.external.others(agent.id)} load={denyLoad} save={(ids) => actions.external!.saveDeny(agent.id, ids)} onClose={() => setDenyOpen(false)} />
       ) : null}
+      {link && actions.external?.issueLink && actions.external.linkStatus ? <LinkPanel name={agent.name} returnFocusTo={button} endpoint={link.endpoint} issue={() => actions.external!.issueLink!(agent.id)} status={() => actions.external!.linkStatus!(agent.id)} onClose={() => setLink(undefined)} /> : null}
       {shownToken ? <TokenPanel name={agent.name} returnFocusTo={button} token={shownToken.token} endpoint={shownToken.endpoint} onClose={() => setShownToken(undefined)} /> : null}
       {shared.dialog}
       {layoff ? <LayoffDialog agent={agent} returnFocusTo={button} onLayoff={actions.onLayoff} onClose={() => setLayoff(false)} onDone={(a) => { setLayoff(false); onLaidOff(a); }} /> : null}

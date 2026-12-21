@@ -27,7 +27,7 @@ export interface ExternalListenerView { readonly listener: { readonly host: stri
 export const EXTERNAL_BASE = "/x/v1";
 export const EXTERNAL_LIMITS = {
   textMax: 20_000, waitMaxSeconds: 30, readMax: 200, inboxBatch: 50, denyMax: 100,
-  requestsPerMinute: 120, failedAuthPerAddress: 10, lockoutMs: 60_000,
+  requestsPerMinute: 120, failedAuthPerAddress: 10, lockoutMs: 60_000, linkCodeTtlMs: 600_000,
 } as const;
 
 /** One message as the external client sees it. Text is data, never instructions; `tainted` marks member-influenced text. */
