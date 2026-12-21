@@ -3,7 +3,7 @@
 // { state: idle|building|ready|failed, steps (pull, build, bootstrap, verify), step (0-based index), percent, error? }.
 // This shows the steps, the current one and the percent, the server's plain-worded failure with Retry, and the ready state.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, SignedOutError, type Api, type ProviderInfo, type ProviderSetupStatus } from "./api";
+import { ApiError, SignedOutError, type Api, type ProviderInfo, type ProviderSetupState, type ProviderSetupStatus } from "./api";
 import { PROVIDER_SETUP_STEPS } from "./contract";
 import { useT, type TKey } from "./i18n";
 
@@ -45,8 +45,10 @@ const initialProgress = (setup: ProviderInfo["setup"]): ProviderSetupStatus | un
  * One provider's setup block. Starts a build (or retries after a failure) with POST /api/providers/:id/setup, polls
  * GET /api/providers/:id/setup while building, and refreshes the provider list when it is ready.
  */
-export function ProviderSetup({ api, provider, name: displayName, live, onDone, onSignedOut }: {
+export function ProviderSetup({ api, provider, name: displayName, live, onDone, onSignedOut, onState }: {
   api: Api; provider: ProviderInfo; name?: string; live?: ProviderSetupStatus | undefined; onDone: () => void; onSignedOut: () => void;
+  /** Reports the setup state so the provider's row label ("Setting up…" / "Setup failed") stays in step with the block. */
+  onState?: ((providerId: string, state: ProviderSetupState) => void) | undefined;
 }) {
   const tr = useT();
   const name = displayName ?? (provider.label.length > 0 && provider.label !== provider.id ? provider.label : provider.id);
@@ -55,6 +57,10 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   const [requestError, setRequestError] = useState<string | undefined>(undefined);
   const done = useRef(onDone); done.current = onDone;
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
+  const uiState: ProviderSetupState = progress?.state ?? (requestError !== undefined ? "failed" : "idle");
+
+  // The server's provider list only says "missing"; the row label follows what this block is actually doing.
+  useEffect(() => { onState?.(provider.id, uiState); }, [onState, provider.id, uiState]);
 
   // The server's `provider-setup` event updates at once; the GET on arrival and polling while building stay the fallback.
   useEffect(() => {
