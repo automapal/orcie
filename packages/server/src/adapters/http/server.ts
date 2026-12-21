@@ -6703,7 +6703,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   if (sharedAgentsOn) peers!.register("agent.reply", remoteAnswer("agent.reply"));
   if (sharedAgentsOn) peers!.register("agent.refused", remoteAnswer("agent.refused"));
   roomLink = createRoomLink({
-    pending: { apply: (p, r) => roomPending.inboundApply(p, r), answer: (p, r, a) => roomPending.inboundAnswer(p, r, a), invited: (p, r) => roomPending.inboundInvite(p, r) },
+    pending: { apply: (p, r) => roomPending.inboundApply(p, r), answer: (p, r, a) => roomPending.inboundAnswer(p, r, a), invited: (p, r) => roomPending.inboundInvite(p, r), holdUpdate: (p, r, u) => roomPending.holdUpdate(p, r, u), dropInvite: (p, r) => roomPending.dropInvite(p, r) },
     ...(opts.roomPostAnswerDelayMs ? { answerDelayMs: opts.roomPostAnswerDelayMs } : {}),
     peers: peers, store: netRooms, activity: roomActivity, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now(), selfOrg: () => selfOrgLabel(),
@@ -6820,11 +6820,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     },
     sendApply: (peerId, roomId) => roomLink!.sendApply(peerId, roomId),
     sendAnswer: (peerId, roomId, accept) => roomLink!.sendAnswer(peerId, roomId, accept),
+    sendLeave: (peerId, roomId) => roomLink!.sendLeave(peerId, roomId),
+    adoptBlock: (peerId, roomId) => roomGuest.blocked(peerId, roomId),
+    adopt: (peerId, inv) => {
+      const { roster, ...rest } = inv;
+      void Promise.resolve(guestTap.invited({ peerId, ...rest })).then(() => roster ? guestTap.roster({ peerId, org: inv.org, roomId: inv.roomId, roster: roster as any }) : undefined)
+        .catch(() => audit.record({ kind: "room.refused", detail: `pairing ${peerId}: adopting invite ${inv.roomId} failed` }, clock.now()));
+    },
     share: (roomId, peerId) => { const r = roomHost.share(roomId, peerId); if (r.ok) pushRoster(roomId); return r.ok; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()),
     changed: (waiting) => store.publishEvent({ type: "room_pending", waiting }),
     notify: (item) => {
-      const r = requests.ask("platform", item.roomId, { kind: "fyi", title: `${item.identifier} asks to join this room`, urgency: "normal", conversationId: item.roomId, detail: { kind: "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } } as never, true, clock.now());
+      const inv = item.kind === "invite";
+      const r = requests.ask("platform", item.roomId, { kind: "fyi", title: inv ? `${item.identifier} wants to share the room "${item.title ?? "a room"}" with you` : `${item.identifier} asks to join this room`, urgency: "normal", ...(inv ? {} : { conversationId: item.roomId }), detail: { kind: inv ? "room_invite" : "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } } as never, true, clock.now());
       if ("request" in r && r.request) { publishRequest(r.request); return String(r.request.id); }
       return undefined;
     },
@@ -6836,7 +6844,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!p) return { title: null, org: null, fingerprint: null };
       const org = cleanPeerName(p.name).slice(0, 60) || null;
       const m = kind === "invite" ? mirrors.byConversation(roomId) : undefined;
-      const shown = kind === "apply" || (m !== undefined && m.peerId === p.id) || (org !== null && mirrors.orgs(roomId).some((o) => o.toLowerCase() === org.toLowerCase()));
+      const shown = kind === "apply" || kind === "invite" || (m !== undefined && m.peerId === p.id) || (org !== null && mirrors.orgs(roomId).some((o) => o.toLowerCase() === org.toLowerCase()));
       return { title: store.conversation(roomId)?.title ?? null, org: shown ? org : null, fingerprint: peerFingerprints.get(p.id) ?? null };
     },
   });

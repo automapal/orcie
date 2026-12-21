@@ -50,6 +50,9 @@ describe("C4 routes", () => {
     expect((await j(r)).sharedWith).toEqual([{ peerId: aToB, org: "Beta" }]);
     // B got the room.invite: a read-only mirror of "Design" from Alpha, with no agents yet.
     const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    // #198: the invite waits for Beta's owner; accepting it makes the mirror.
+    await until(async () => ((await b.get("/api/peers/rooms/pending")).pending as any[]).length === 1);
+    expect((await b.call("POST", `/api/peers/rooms/pending/${((await b.get("/api/peers/rooms/pending")).pending as any[])[0].id}/answer`, { accept: true })).status).toBe(200);
     await until(async () => !!(await mirrorOf()));
     const mb = await mirrorOf();
     expect(mb.title).toBe("Design");
@@ -129,10 +132,13 @@ describe("C4 routes", () => {
     const { aToB } = await pair(a, b);
     const rid = await room(a);
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
-    expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "zebraquartz from the host", clientMessageId: "q1" })).status).toBeLessThan(300);
     const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    // #198: the invite waits for Beta's owner; accepting it makes the mirror.
+    await until(async () => ((await b.get("/api/peers/rooms/pending")).pending as any[]).length === 1);
+    expect((await b.call("POST", `/api/peers/rooms/pending/${((await b.get("/api/peers/rooms/pending")).pending as any[])[0].id}/answer`, { accept: true })).status).toBe(200);
     await until(async () => !!(await mirrorOf()));
     const mid = (await mirrorOf()).id as string;
+    expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "zebraquartz from the host", clientMessageId: "q1" })).status).toBeLessThan(300);
     await until(async () => JSON.stringify(await b.get(`/api/conversations/${mid}/messages`)).includes("zebraquartz"));
     const token = readFileSync(join(b.dir, "service-token"), "utf8").trim();
     const l = await fetch(`${b.srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "person", email: "mia@example.com" }) });

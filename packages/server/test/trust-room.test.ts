@@ -105,6 +105,7 @@ describe("Trust: the route", () => {
     expect(await trusted(a, room)).toBeFalsy();
     expect(await ended(a)).toEqual([`${room}: peer_added`]);
     const mirror = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    { const G = b; await until(async () => ((await G.get("/api/peers/rooms/pending")).pending as any[]).length === 1); expect((await G.call("POST", `/api/peers/rooms/pending/${((await G.get("/api/peers/rooms/pending")).pending as any[])[0].id}/answer`, { accept: true })).status).toBe(200); }
     await until(async () => !!(await mirror()));
     const mid = (await mirror()).id as string;
     for (const m of ["PUT", "DELETE"]) expect((await b.call(m, `/api/rooms/${mid}/trust`, {})).status).toBe(404);

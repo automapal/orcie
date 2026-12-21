@@ -92,6 +92,7 @@ describe("D111 duplicate names in a shared room", () => {
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
     // The guest's mirror: it shows our label as the guest stores it, and its own selfOrg.
     const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    { const G = b; await until(async () => ((await G.get("/api/peers/rooms/pending")).pending as any[]).length === 1); expect((await G.call("POST", `/api/peers/rooms/pending/${((await G.get("/api/peers/rooms/pending")).pending as any[])[0].id}/answer`, { accept: true })).status).toBe(200); }
     await until(async () => !!(await mirrorOf()));
     expect((await mirrorOf()).mirror.hostOrg).toBe("Orcie (peer)");
     expect((await mirrorOf()).selfOrg).toBe("Beta");

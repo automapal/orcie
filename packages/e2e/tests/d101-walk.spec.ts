@@ -62,6 +62,10 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     const peerB = (await peers(A))[0]!;
     const share = await post(A, `/api/conversations/${roomId}/peers`, { peerId: peerB.id });
     expect(share.status(), await share.text()).toBeLessThan(300);
+    // #198: the invite waits for B's owner.
+    await expect.poll(async () => ((await (await B.request.get("/api/peers/rooms/pending")).json()) as { pending: { kind: string; roomId: string }[] }).pending.some((p) => p.kind === "invite" && p.roomId === roomId), { timeout: 30_000 }).toBe(true);
+    const invId = ((await (await B.request.get("/api/peers/rooms/pending")).json()) as { pending: { id: number; kind: string; roomId: string }[] }).pending.find((p) => p.kind === "invite" && p.roomId === roomId)!.id;
+    expect((await post(B, `/api/peers/rooms/pending/${invId}/answer`, { accept: true })).status()).toBeLessThan(300);
     let mirror = "";
     await expect.poll(async () => {
       const cs = ((await (await B.request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string; title?: string }[] }).conversations;
@@ -281,6 +285,10 @@ test.describe("D128 walk: a slow host", () => {
     roomId = ((await room.json()) as { id: string }).id;
     await expect.poll(async () => ((await (await A.request.get("/api/peers")).json()) as { peers: { connected?: boolean }[] }).peers[0]?.connected, { timeout: 40_000 }).toBe(true);
     expect((await post(A, `/api/conversations/${roomId}/peers`, { peerId: (await peers(A))[0]!.id })).status()).toBeLessThan(300);
+    // #198: the invite waits for B's owner.
+    await expect.poll(async () => ((await (await B.request.get("/api/peers/rooms/pending")).json()) as { pending: { kind: string; roomId: string }[] }).pending.some((p) => p.kind === "invite" && p.roomId === roomId), { timeout: 30_000 }).toBe(true);
+    const invId = ((await (await B.request.get("/api/peers/rooms/pending")).json()) as { pending: { id: number; kind: string; roomId: string }[] }).pending.find((p) => p.kind === "invite" && p.roomId === roomId)!.id;
+    expect((await post(B, `/api/peers/rooms/pending/${invId}/answer`, { accept: true })).status()).toBeLessThan(300);
     await expect.poll(async () => {
       const cs = ((await (await B.request.get("/api/conversations")).json()) as { conversations: { id: string; title?: string }[] }).conversations;
       mirror = cs.find((c) => c.title === "D128 walk")?.id ?? ""; return mirror;

@@ -52,6 +52,8 @@ export interface RoomGuestDeps {
 export type GuestResult = { ok: true } | { ok: false; status: 404 | 409; code: "not_found" | RoomRouteRefusal };
 
 export interface RoomGuest {
+  /** Whether a share of `roomId` from the pairing would be refused now (a mirror exists, or the pairing is at its room limit). */
+  blocked(peerId: string, roomId: string): "room_exists" | "room_limit" | undefined;
   /** room-link.ts's guest hooks: they only get frames that passed the strict parse on an active pairing, with the org from it. */
   readonly hooks: GuestHooks;
   /** For room-link.ts: this (room, pairing) is a mirror here, active or ended, so its frames are the guest's to judge. */
@@ -168,6 +170,11 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
   };
   const endPosts = (conversationId: string): void => { for (const o of [...outs.values()]) if (o.conversationId === conversationId) onPostEvent(o, { kind: "mirror_ended" }); };
   return {
+    /** Whether a share of `roomId` from the pairing would be refused now. */
+    blocked(peerId: string, roomId: string): "room_exists" | "room_limit" | undefined {
+      if (d.store.byRoom(peerId, roomId)) return "room_exists";
+      return d.store.count(peerId) >= ROOM_LIMITS.roomsPerPeer ? "room_limit" : undefined;
+    },
     hooks: {
       invited(f) {
         // One mirror per room, ever: a share after Leave or a removal is refused (final), and so is a second share.
