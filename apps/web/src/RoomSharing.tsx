@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ApiError } from "./api";
+import { ApiError, type InviteOrcieState } from "./api";
 import { StatusDot } from "./Avatar";
 import { roomErrorText, usePopover } from "./RoomControls";
 import { notShareableText } from "./NoSharedRooms";
@@ -76,8 +76,8 @@ export function sharingOf(c: unknown): { sharedWith: SharedOrg[]; remoteMembers:
  * out again. The other side adds its own agents; this side never picks them.
  */
 export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, onInvite, onUnshare, onRemoveAgent, notShareable }: {
-  /** C4 r2: invite an already paired Orcie by its identifier (POST …/orcies). Absent: the form is not shown. */
-  onInvite?: ((identifier: string) => Promise<void>) | undefined;
+  /** C4 r2: invite another Orcie by its identifier (POST …/orcies). An unpaired Orcie starts pairing (`pairing`); absent: the form is not shown. */
+  onInvite?: ((identifier: string) => Promise<InviteOrcieState | void>) | undefined;
   /** D119: the name of an agent in this room set to "Don't add to shared rooms", for the refusal's words. */
   notShareable?: string | undefined;
   /** The active pairings, fetched each time the panel opens. */
@@ -91,7 +91,7 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
   const [asking, setAsking] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [identifier, setIdentifier] = useState("");
-  const [sentTo, setSentTo] = useState<string | undefined>(undefined);
+  const [sent, setSent] = useState<{ readonly identifier: string; readonly state: InviteOrcieState } | undefined>(undefined);
   const [paired, setPaired] = useState<readonly PairedOrcie[] | undefined>(undefined);
   useEffect(() => {
     if (!pop.open) return;
@@ -110,8 +110,12 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
     e.preventDefault();
     const id = identifier.trim();
     if (!id || !onInvite) return;
-    setSentTo(undefined);
-    await run("invite", async () => { await onInvite(id); setSentTo(id); setIdentifier(""); });
+    setSent(undefined);
+    await run("invite", async () => {
+      const state = await onInvite(id);
+      setSent({ identifier: id, state: state === "pairing" ? "pairing" : "sent" });
+      setIdentifier("");
+    });
   }
   return (
     <div className="hdr-pop" ref={pop.box}>
@@ -176,10 +180,12 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
               <label htmlFor="share-invite-identifier">{tr("room.invite.label")}</label>
               <div className="share-invite-row">
                 <input id="share-invite-identifier" data-testid="share-invite-identifier" value={identifier} autoComplete="off" autoCapitalize="none" spellCheck={false}
-                  placeholder={tr("room.invite.placeholder")} onChange={(e) => { setIdentifier(e.target.value); setSentTo(undefined); }} />
+                  placeholder={tr("room.invite.placeholder")} onChange={(e) => { setIdentifier(e.target.value); setSent(undefined); }} />
                 <button type="submit" data-testid="share-invite-send" disabled={busy !== undefined || identifier.trim() === ""}>{busy === "invite" ? tr("room.invite.sending") : tr("room.invite.send")}</button>
               </div>
-              {sentTo ? <p className="pop-hint" role="status" data-testid="share-invite-sent">{tr("room.invite.sent", { identifier: sentTo })}</p> : null}
+              {sent ? <p className="pop-hint share-invite-sent" role="status" data-testid="share-invite-sent" data-state={sent.state}>
+                {tr(sent.state === "pairing" ? "room.invite.pairing" : "room.invite.sent", { identifier: sent.identifier })}
+              </p> : null}
             </form>
           ) : null}
           {error ? <p className="error" role="alert" data-testid="room-share-error">{error}</p> : null}

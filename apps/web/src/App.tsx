@@ -1489,7 +1489,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   sharing={<RoomSharing {...roomSharing} loadPaired={loadPaired}
                     notShareable={allAgents.find((a) => a.sharedRooms === false && ((selected as { memberIds?: readonly string[] }).memberIds ?? []).includes(a.id))?.name}
                     onShare={async (peerId) => { await api.shareRoom(selected.id, peerId); await refreshConversations(); }}
-                    onInvite={async (identifier) => { await api.inviteOrcie(selected.id, identifier); await refreshConversations(); }}
+                    onInvite={async (identifier) => { const state = await api.inviteOrcie(selected.id, identifier); await refreshConversations(); return state; }}
                     onUnshare={async (peerId) => { await api.unshareRoom(selected.id, peerId); await refreshConversations(); }}
                     onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
               ) : undefined}
