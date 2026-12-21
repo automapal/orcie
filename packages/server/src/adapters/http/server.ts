@@ -16,7 +16,7 @@ import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEq
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { DoctorBody, ExportView, VaultEntryView } from "@orcie/contract";
+import type { DoctorBody, ExportView, ProviderAccount, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
@@ -26,7 +26,7 @@ import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type Doc
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { BUNDLE_MAX_BYTES, USAGE_RANGES, type UsageRange } from "@orcie/contract";
+import { BUNDLE_MAX_BYTES, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
@@ -44,6 +44,7 @@ import { hashInviteToken, openSqliteInvites, type InviteGrants } from "../sqlite
 import { dummyHash, hashPassword, passwordRefusal, verifyPassword } from "../password-hash.js";
 import { normalizeLogin, openSqlitePasswords, RESET_TOKEN_SHAPE } from "../sqlite-passwords.js";
 import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteInviteLinks, TOKEN_SHAPE } from "../sqlite-invite-links.js";
+import { DEFAULT_ACCOUNT_ID, accountCredentialName } from "../../domain/provider-accounts.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
@@ -403,7 +404,7 @@ const MIME: Record<string, string> = {
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
 // `browser` shows what the agent really has: false while the browser is held (browser-flag.ts), whatever is stored.
-const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org, ...(a.profileBy ? { profileBy: a.profileBy } : {}) });
+const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, ...(a.providerAccountId && a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER ? { providerAccountId: a.providerAccountId } : {}), model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org, ...(a.profileBy ? { profileBy: a.profileBy } : {}) });
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -1304,6 +1305,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // fallback to another provider's image (lead, before OpenAI joined PROVIDERS).
   const providerSignedIn = async (providerId: string) => providerId === EXTERNAL_PROVIDER
     || ((opts.containers?.canRun?.(providerId) ?? true) && (await providers.resolve(providerId).catch(() => ({ ok: false as const }))).ok);
+  /** #474: an account is signed in when its credential is there; 'default' is the provider's own login. */
+  const accountSignedIn = async (providerId: string, accountId: string) => accountId === DEFAULT_ACCOUNT_ID
+    ? providerSignedIn(providerId)
+    : (() => { try { return credentials.get("provider", accountCredentialName(providerId, accountId)) !== undefined; } catch { return false; } })();
+  const accountsOf = async (pid: string): Promise<ProviderAccount[]> => {
+    if (!hireableProviderIds().includes(pid)) return [];
+    const oauth = opts.providerKeys?.[pid]?.kind() !== undefined || deviceSignIns.has(pid) || codeSignIns.has(pid);
+    if (await providerSignedIn(pid)) store.ensureDefaultAccount(pid, oauth ? "oauth" : "key");
+    return Promise.all(store.providerAccounts(pid).map(async (x) => ({ ...x, signedIn: await accountSignedIn(pid, x.id) })));
+  };
+  /** The refusal for an account pick on a provider (400), or undefined when it is one of the provider's own and signed in. */
+  const checkAccountPick = async (pid: string, accountId: string) => {
+    if (pid !== EXTERNAL_PROVIDER) await accountsOf(pid);
+    if (!store.providerAccount(pid, accountId)) return { error: "that account belongs to another provider, or doesn't exist", code: "account_not_for_provider" };
+    if (!(await accountSignedIn(pid, accountId))) return providerNotSignedIn(pid);
+    return undefined;
+  };
   /**
    * D100: the owner switches an agent's provider, with its model, from PUT /api/agents/:id/resources. Checked at once, then 202
    * {agent} with `providerSwitch` while it runs in the background (a request through the tunnel can't wait minutes): running turns
@@ -1350,7 +1368,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return out;
   };
   const NO_CONTAINER = (a: AgentRow) => ({ error: a.providerId === HOST_PROVIDER ? "an agent on this Mac has no container" : "an external agent has no container", code: "no_container" });
-  const switchProvider = async (res: ServerResponse, a: AgentRow, body: Record<string, unknown>) => {
+  const switchProvider = async (res: ServerResponse, a: AgentRow, body: Record<string, unknown>, accountId?: string) => {
     const to = body["providerId"], model = body["model"];
     if (typeof to !== "string" || typeof model !== "string" || Object.keys(body).some((k) => k !== "providerId" && k !== "model")) {
       return send(res, 400, { error: "a provider switch is {providerId, model}, on its own", code: "bad_resources" });
@@ -1359,11 +1377,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!(await providerSignedIn(to))) return send(res, 400, providerNotSignedIn(to));
     const wrong = checkModelFor(to, model, listsWith(to, await providers.models(to)));
     if (wrong) return send(res, 400, wrong);
-    if (!runProviderSwitch(a, to, model)) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "provider_switch_running" });
+    // #474: another provider without a pick runs on its first signed-in account; a pick is checked against that provider.
+    let account = accountId;
+    if (account !== undefined) { const bad = await checkAccountPick(to, account); if (bad) return send(res, 400, bad); }
+    else account = (await accountsOf(to)).find((x) => x.signedIn)?.id;
+    if (!runProviderSwitch(a, to, model, account)) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "provider_switch_running" });
     return send(res, 202, { agent: agentView(a) });
   };
   /** D100's background part, for the owner's switch above and HR following a sign-in (D148): false when one is already running. */
-  const runProviderSwitch = (a: AgentRow, to: string, model: string): boolean => {
+  const runProviderSwitch = (a: AgentRow, to: string, model: string, accountId?: string): boolean => {
     const drained = providerSwitches.has(a.id) ? undefined : router.beginSwitch(a.id);
     if (!drained) return false;
     const startedAt = clock.now().toISOString();
@@ -1375,9 +1397,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         publishAgent(a.id);
         const now = store.agent(a.id);
         if (!now) return; // laid off meanwhile: nothing to switch
-        const from = { providerId: now.providerId, model: now.model };
+        const from = { providerId: now.providerId, model: now.model, accountId: now.providerAccountId ?? DEFAULT_ACCOUNT_ID };
         const moved = store.setProvider(a.id, to, model);
         if (!moved) return;
+        if (accountId) store.setProviderAccount(a.id, accountId);
         if (opts.containers) {
           try { await opts.containers.recreate(a.id); } catch (firstError) {
             console.error("provider switch failed:", startupError(firstError, a.id));
@@ -1387,6 +1410,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               console.error("provider switch retry failed:", startupError(retryError, a.id));
               if (await providerSignedIn(from.providerId)) {
                 store.setProvider(a.id, from.providerId, from.model);
+                store.setProviderAccount(a.id, from.accountId);
                 try { await opts.containers.recreate(a.id); } catch { /* it starts again before its next turn */ }
                 store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
                   ...reasonFields(["agent.switch_failed", { agent: moved.name, provider: to, from: from.providerId, model: from.model, error }]),
@@ -1407,6 +1431,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // (a vault_fill, the live view) can reach a browser the agent no longer has. Its profile folder and logins stay for Claude.
         if (opts.containers?.hasBrowser?.(a.id) === false) await sidecars.remove(a.id).catch(() => undefined);
         audit.record({ kind: "agent.provider_changed", agentId: a.id, detail: `${from.providerId} ${from.model} -> ${to} ${model}` }, clock.now());
+        if (accountId && accountId !== from.accountId) audit.record({ kind: "agent.account_changed", agentId: a.id, detail: `${from.providerId} ${from.accountId} -> ${to} ${accountId}` }, clock.now());
         store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
           ...reasonFields(["agent.switched_provider", { agent: moved.name, provider: to, model }]),
           text: `${moved.name} now runs on ${providerName(to)} (${model}). Its memory, notes, promises, reminders and work carry over.` });
@@ -1475,7 +1500,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     plans: hirePlans,
     setOrg: (id, org) => hrSetOrg(id, org),
     ownerNames: () => people.list().filter((o) => o.role === "owner").flatMap((o) => [o.id, o.displayName, ownerLabel(o)]),
-    store, providerIds: hireableProviderIds, signedIn: providerSignedIn, models: (pid) => providers.models(pid), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
+    store, providerIds: hireableProviderIds, signedIn: providerSignedIn, accounts: { check: (pid, aid) => checkAccountPick(pid, aid), first: async (pid) => (await accountsOf(pid)).find((x) => x.signedIn)?.id }, models: (pid) => providers.models(pid), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
       const p = opts.containers.ensure(id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
@@ -4544,6 +4569,39 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           return send(res, 405, { error: "method_not_allowed" });
         }
+        // #474: a provider's accounts. Add is the sign-in or key flow with {label} (it never replaces one); rename and sign out are here.
+        case "GET /api/providers/:id/accounts": {
+          const pid = hit.params["id"] ?? "";
+          if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          return send(res, 200, { accounts: await accountsOf(pid) });
+        }
+        case "PATCH /api/providers/:id/accounts/:accountId": {
+          const pid = hit.params["id"] ?? "", aid = hit.params["accountId"] ?? "";
+          if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          const body = await readJson(req);
+          const v = body.ok ? body.value as Record<string, unknown> | null : null;
+          if (!body.ok || !v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "label" || typeof v["label"] !== "string") return send(res, 400, { error: "send exactly {\"label\": \"...\"}", code: "bad_label" });
+          const label = normalizeAccountLabel(v["label"]);
+          if (!label) return send(res, 400, { error: `the label is 1 to ${PROVIDER_ACCOUNT_LABEL_MAX} characters`, code: "bad_label" });
+          await accountsOf(pid);
+          const r = store.renameProviderAccount(pid, aid, label);
+          if (!r.ok) return r.code === "account_unknown" ? send(res, 404, { error: "account_unknown", code: "account_unknown" }) : send(res, 409, { error: "this provider already has an account with that label", code: "label_taken" });
+          return send(res, 200, { ...r.account, signedIn: await accountSignedIn(pid, aid) });
+        }
+        case "DELETE /api/providers/:id/accounts/:accountId": {
+          const pid = hit.params["id"] ?? "", aid = hit.params["accountId"] ?? "";
+          if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          await accountsOf(pid);
+          if (!store.providerAccount(pid, aid)) return send(res, 404, { error: "account_unknown", code: "account_unknown" });
+          // The login goes; agents on the account keep pointing at it (their turns are refused as for a signed-out provider, never reassigned),
+          // so an account in use stays listed as signed out. One nobody uses is forgotten.
+          if (aid === DEFAULT_ACCOUNT_ID) opts.providerKeys?.[pid]?.remove();
+          else credentials.remove("provider", accountCredentialName(pid, aid));
+          if (store.agentsOnAccount(pid, aid).length === 0 && aid !== DEFAULT_ACCOUNT_ID) store.removeProviderAccount(pid, aid);
+          audit.record({ kind: "provider.account_removed", detail: `${pid} ${aid}` }, clock.now());
+          try { await checkProviders(); } catch { console.error(`provider check after sign-out failed: ${pid}`); }
+          res.writeHead(204).end(); return;
+        }
         case "GET /api/agents": {
           const inc = url.searchParams.get("include");
           if (inc !== null && inc !== "retired") return send(res, 400, { error: 'include must be "retired"' });
@@ -5119,10 +5177,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
           if (!hasContainer(a)) return send(res, 409, NO_CONTAINER(a));
+          // #474: {providerAccountId} picks the account. Another account (with or without another provider) is a D100 switch: turns
+          // finish, then the container restarts. The account is checked against the provider the agent will be on.
+          let pickAccount: string | undefined;
+          if (body.value && typeof body.value === "object" && !Array.isArray(body.value) && "providerAccountId" in body.value) {
+            const { providerAccountId, ...rest } = body.value as Record<string, unknown>;
+            if (typeof providerAccountId !== "string" || !isValidId(providerAccountId)) return send(res, 400, { error: "providerAccountId is not a valid id", code: "account_not_for_provider" });
+            pickAccount = providerAccountId; body.value = rest;
+            const target = typeof rest["providerId"] === "string" ? rest["providerId"] : a.providerId;
+            if (target === a.providerId && providerAccountId !== (a.providerAccountId ?? DEFAULT_ACCOUNT_ID)) {
+              const bad = await checkAccountPick(a.providerId, providerAccountId); if (bad) return send(res, 400, bad);
+              if (Object.keys(rest).some((k) => k !== "providerId" && k !== "model")) return send(res, 400, { error: "an account switch is {providerAccountId} (with a model), on its own", code: "bad_resources" });
+              return switchProvider(res, a, { providerId: a.providerId, model: typeof rest["model"] === "string" ? rest["model"] : a.model }, providerAccountId);
+            }
+          }
           if (touchesProvider(body.value)) {
             // D100: another provider is a switch; the agent's own is no change (dropped, the rest is checked as usual).
             const { providerId, ...rest } = body.value as Record<string, unknown>;
-            if (providerId !== a.providerId) return switchProvider(res, a, body.value as Record<string, unknown>);
+            if (providerId !== a.providerId) return switchProvider(res, a, body.value as Record<string, unknown>, pickAccount);
             body.value = rest;
           }
           // P0: the model must be one of the agent's own provider's (a test provider without a built-in list keeps Claude's).
@@ -5203,6 +5275,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/agents": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          // #474: {providerAccountId} is checked here; the rest of the body is parsed as before.
+          let pickedAccount: unknown;
+          if (body.value && typeof body.value === "object" && !Array.isArray(body.value) && "providerAccountId" in body.value) {
+            const { providerAccountId, ...rest } = body.value as Record<string, unknown>;
+            pickedAccount = providerAccountId; body.value = rest;
+            if (typeof pickedAccount !== "string" || !isValidId(pickedAccount)) return send(res, 400, { error: "providerAccountId is not a valid id", code: "account_not_for_provider" });
+          }
           const parsed = parseCreateAgent(body.value, hireableProviderIds(), hostSize, { allowHost: true });
           if (!parsed.ok) return send(res, 400, refusal(parsed));
           if (parsed.value.host) return hireHostAgent(res, { ...parsed.value, host: parsed.value.host });
@@ -5213,11 +5292,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const wrongModel = checkModelFor(parsed.value.providerId, hireModel, listsWith(parsed.value.providerId, offered));
           if (wrongModel) return send(res, 400, wrongModel);
           if (!(await providerSignedIn(parsed.value.providerId))) return send(res, 400, providerNotSignedIn(parsed.value.providerId));
+          // Without a pick, the provider's first signed-in account (the oldest: Default for an existing install).
+          let hireAccount = typeof pickedAccount === "string" ? pickedAccount : undefined;
+          if (hireAccount !== undefined) { const bad = await checkAccountPick(parsed.value.providerId, hireAccount); if (bad) return send(res, 400, bad); }
+          else hireAccount = (await accountsOf(parsed.value.providerId)).find((x) => x.signedIn)?.id;
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
           // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);
           if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
-          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: hireModel, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}), ...(parsed.value.browser !== undefined && parsed.value.providerId !== EXTERNAL_PROVIDER ? { browser: parsed.value.browser } : {}) });
+          const created = store.createAgent({ ...(hireAccount ? { providerAccountId: hireAccount } : {}), name: parsed.value.name, providerId: parsed.value.providerId, model: hireModel, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}), ...(parsed.value.browser !== undefined && parsed.value.providerId !== EXTERNAL_PROVIDER ? { browser: parsed.value.browser } : {}) });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {
             const p = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
