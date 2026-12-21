@@ -237,9 +237,14 @@ describe("unsolicited invites (#198)", () => {
   it("waits as a kind=invite item with the host's room name; nothing is created", () => {
     const { rp, log } = make();
     expect(rp.inboundInvite("p1", inv("rI"))).toBe("held");
-    expect(rp.list()).toMatchObject([{ kind: "invite", roomId: "rI", title: "Plans", identifier: "bob.user.orcie.automapal.com", orgs: ["Bob Co", "Carol Ltd"], paired: expect.any(Boolean) }]);
+    expect(rp.list()).toMatchObject([{ kind: "invite", roomId: "rI", title: "Plans", identifier: "bob.user.orcie.automapal.com", orgs: ["Bob Co", "Carol Ltd"], paired: true }]);
     expect(log.sent).toEqual([]); expect(log.events).toEqual([1]);
     expect(log.audit.some((a) => a.startsWith("room.invite_pending"))).toBe(true);
+  });
+  it("marks an invite from an unpaired Orcie paired=false", () => {
+    const { rp } = make({ paired: false });
+    rp.inboundInvite("p1", inv("rI"));
+    expect(rp.list()[0]).toMatchObject({ paired: false });
   });
   it("accept makes the mirror from the stored invite, settles the item and audits", () => {
     const { rp, log } = make();
