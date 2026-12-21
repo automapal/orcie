@@ -1498,7 +1498,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const hiring = createHiring({
     plans: hirePlans,
     setOrg: (id, org) => hrSetOrg(id, org),
-    store, providerIds: hireableProviderIds, signedIn: providerSignedIn, models: (pid) => providers.models(pid), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
+    store, providerIds: hireableProviderIds, signedIn: providerSignedIn, accounts: { check: (pid, aid) => checkAccountPick(pid, aid), first: async (pid) => (await accountsOf(pid)).find((x) => x.signedIn)?.id }, models: (pid) => providers.models(pid), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
       const p = opts.containers.ensure(id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));

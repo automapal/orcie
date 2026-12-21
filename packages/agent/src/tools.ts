@@ -76,6 +76,7 @@ const ALL_TOOLS: readonly ToolDef[] = [
     inputSchema: { type: "object", properties: {
       name: str("The new agent's name: 1 to 40 letters, digits, spaces, _ or -.", 40),
       providerId: str("AI provider id; defaults to your own.", 40),
+      providerAccountId: str("Optional account of that provider to run on (an id from the owner's account list); refused if it isn't that provider's or isn't signed in.", 64),
       model: str("Model name; defaults to your own.", 80),
       resources: { type: "object", properties: { cpus: { type: "number", minimum: 0.25 }, memoryMb: { type: "integer", minimum: 256 } }, required: ["cpus", "memoryMb"], additionalProperties: false },
       profile: { type: "object", description: "What the new agent is for, from the owner's request. It becomes the agent's standing brief.", properties: {
