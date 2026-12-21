@@ -35,8 +35,6 @@ export type AnswerResult = { ok: true } | { ok: false; status: 404; code: "pendi
 export const IDENTIFIER_SUFFIX = ".user.orcie.automapal.com";
 
 export function createRoomPending(d: RoomPendingDeps) {
-  const outgoing = new Map<string, number[]>(); // identifier -> times of our own applications in the last day
-  const handles = new Map<number, string>();
   const iso = (t: number) => new Date(t).toISOString();
 
   const view = (p: { id: number; kind: "invite" | "apply"; identifier: string; roomId: string; createdAt: string; expiresAt: string }): RoomPendingItem =>
@@ -50,12 +48,9 @@ export function createRoomPending(d: RoomPendingDeps) {
 
     /** The owner applies to a room of another Orcie. Always `ok` for the page unless our own limits refuse (no probing). */
     apply(identifier: string, name: string, roomId: string): ApplyResult {
-      const now = d.now().getTime();
-      const times = (outgoing.get(identifier) ?? []).filter((t) => now - t < DAY_MS);
-      if (times.length >= ROOM_LIMITS.pendingPerIdentifierPerDay) return { ok: false, status: 429, code: "rate_limited" };
-      let total = 0; for (const [k, v] of outgoing) { const live = v.filter((t) => now - t < DAY_MS); if (live.length) total += live.length; else outgoing.delete(k); }
-      if (total >= ROOM_LIMITS.pendingTotal) return { ok: false, status: 429, code: "pending_full" };
-      times.push(now); outgoing.set(identifier, times);
+      const r = d.store.recordOutgoing(identifier, d.now(), { perIdentifierPerDay: ROOM_LIMITS.pendingPerIdentifierPerDay, total: ROOM_LIMITS.pendingTotal });
+      if (r === "identifier_limit") return { ok: false, status: 429, code: "rate_limited" };
+      if (r === "total_limit") return { ok: false, status: 429, code: "pending_full" };
       const peerId = d.peerByName(name);
       // Not paired yet: release 2b (pairing by name) takes it from here. Nothing is sent and the page sees the same answer.
       if (!peerId) d.audit("room.apply_unpaired", `apply to ${identifier} kept for pairing`);
@@ -72,7 +67,7 @@ export function createRoomPending(d: RoomPendingDeps) {
       if (d.store.sharedWith(roomId, d.now()).includes(peerId)) { d.audit("room.refused", `pairing ${peerId}: room.apply refused: already_shared`); return; }
       const r = d.store.addPending({ kind: "apply", identifier, roomId }, d.now(), { perIdentifierPerDay: ROOM_LIMITS.pendingPerIdentifierPerDay, total: ROOM_LIMITS.pendingTotal, ttlMs: 7 * DAY_MS });
       if (!r.ok) { d.audit("room.refused", `pairing ${peerId}: room.apply refused: ${r.reason}`); return; }
-      const h = d.notify?.(view(r.pending)); if (h) handles.set(r.pending.id, h);
+      const h = d.notify?.(view(r.pending)); if (h) d.store.setPendingHandle(r.pending.id, h);
       changed();
     },
 
@@ -81,8 +76,10 @@ export function createRoomPending(d: RoomPendingDeps) {
 
     answer(id: number, accept: boolean): AnswerResult {
       const p = d.store.pendingList(d.now()).find((x) => x.id === id);
-      if (!p || !d.store.answerPending(id, d.now())) return { ok: false, status: 404, code: "pending_not_found" };
-      const h = handles.get(id); if (h !== undefined) { handles.delete(id); d.settle?.(h); }
+      if (!p) return { ok: false, status: 404, code: "pending_not_found" };
+      const h = d.store.pendingHandle(id);
+      if (!d.store.answerPending(id, d.now())) return { ok: false, status: 404, code: "pending_not_found" };
+      if (h !== undefined) d.settle?.(h);
       const name = p.identifier.endsWith(IDENTIFIER_SUFFIX) ? p.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : undefined;
       const peerId = name ? d.peerByName(name) : undefined;
       if (p.kind === "apply" && peerId) {

@@ -90,3 +90,25 @@ describe("apply (outgoing)", () => {
     expect(rp.apply("z.user.orcie.automapal.com", "z", "r")).toEqual({ ok: false, status: 429, code: "pending_full" });
   });
 });
+
+describe("restart", () => {
+  it("settles the Needs-you item of a pending apply that was raised before a restart", () => {
+    const dir = mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "rp-"));
+    const t = new Date("2026-12-20T10:00:00Z");
+    const settled: string[] = [];
+    const build = (store: ReturnType<typeof openSqliteNetRooms>) => createRoomPending({
+      store, now: () => t, peerByName: (n) => (n === "bob" ? "p1" : undefined), nameOf: (id) => (id === "p1" ? "bob" : undefined),
+      hosted: (r) => r === "room1", sendApply: () => true, sendAnswer: () => true, share: () => true, audit: () => undefined, changed: () => undefined,
+      notify: (i) => `h${i.id}`, settle: (h) => settled.push(h),
+    });
+    const s1 = openSqliteNetRooms(dir, "w");
+    const a = build(s1); a.inboundApply("p1", "room1");
+    const id = a.list()[0]!.id;
+    s1.close();
+    const s2 = openSqliteNetRooms(dir, "w");
+    expect(build(s2).answer(id, false)).toEqual({ ok: true });
+    expect(settled).toEqual([`h${id}`]);
+    s2.close();
+  });
+});
+
