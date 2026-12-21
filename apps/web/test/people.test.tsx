@@ -77,8 +77,10 @@ describe("Root with a pending person", () => {
 
 describe("PeoplePage", () => {
   it("lists people and sign-ins, approves, and turns someone off only after confirming", async () => {
+    let reloads = 0;
     const api = {
-      people: vi.fn(async () => [person("owner", { role: "owner", email: "" }), person("ann", { state: "pending" }), person("<b>bo</b>")]),
+      // the reload after a change is slow, as on a loaded machine: the buttons stay disabled until it ends
+      people: vi.fn(async () => { if (reloads++) await new Promise((r) => setTimeout(r, 150)); return [person("owner", { role: "owner", email: "" }), person("ann", { state: "pending" }), person("<b>bo</b>")]; }),
       sessions: vi.fn(async () => [session(1, "owner", { current: true }), session(2, "ann")]),
       setPersonState: vi.fn(async () => person("ann")),
       revokeSession: vi.fn(async () => undefined),
@@ -100,8 +102,11 @@ describe("PeoplePage", () => {
     await waitFor(() => expect(api.setPersonState).toHaveBeenCalledTimes(1));
     const sess = screen.getAllByTestId("session-row");
     expect(sess[0]).toHaveTextContent("This browser");
-    fireEvent.click(sess[1]!.querySelector("[data-testid=session-revoke]")!);
-    fireEvent.click(screen.getByTestId("session-revoke-confirm"));
+    // the page reloads after the change and keeps its buttons disabled until that finishes; a click on a disabled button does nothing
+    const revoke = sess[1]!.querySelector("[data-testid=session-revoke]") as HTMLButtonElement;
+    await waitFor(() => expect(revoke).toBeEnabled());
+    fireEvent.click(revoke);
+    fireEvent.click(await screen.findByTestId("session-revoke-confirm"));
     await waitFor(() => expect(api.revokeSession).toHaveBeenCalledWith(sid(2)));
   });
 });
