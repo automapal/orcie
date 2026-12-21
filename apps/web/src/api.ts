@@ -1506,6 +1506,10 @@ export class Api {
   async shareRoom(roomId: string, peerId: string): Promise<void> {
     await this.call("POST", `/api/conversations/${Api.id(roomId)}/peers`, { peerId });
   }
+  /** C4 r2, owner only: invite an already paired Orcie by its identifier. 409 `not_paired` | `name_changed` | `name_unchecked`, 400 `bad_identifier`. */
+  async inviteOrcie(roomId: string, identifier: string): Promise<void> {
+    await this.call("POST", `/api/conversations/${Api.id(roomId)}/orcies`, { identifier });
+  }
   /** C4, owner only: stop sharing a room with that Orcie; its agents leave the room. */
   async unshareRoom(roomId: string, peerId: string): Promise<void> {
     await this.call("DELETE", `/api/conversations/${Api.id(roomId)}/peers/${Api.id(peerId)}`);
