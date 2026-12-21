@@ -957,9 +957,15 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .remote-dm-form textarea { width: 100%; box-sizing: border-box; }
 .pair-section .muted { color: var(--muted); }
 /* Settings → AI providers (P1): same look as the pairing section. */
-.provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+@media (max-width: 700px) { .provider-list { grid-template-columns: minmax(0, 1fr); } }
 .provider-row { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-.provider-head { margin: 0 0 8px; }
+.provider-row { min-width: 0; }
+.provider-head { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; min-height: 44px; }
+.provider-title { display: grid; gap: 2px; min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.provider-icon { flex: none; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); background: color-mix(in srgb, var(--fg) 6%, var(--bg)); color: var(--fg); }
+.provider-icon .ic { width: 22px; height: 22px; }
+.provider-letter { font-weight: 700; font-size: 17px; line-height: 1; }
 .provider-state { font-size: 13px; }
 .provider-state.on { color: #1a7f37; }
 /* D102: relaxed mode on is a warning, not a good state (commander's nit on 1f86a8a2). */
@@ -1254,7 +1260,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
 @media (max-width: 640px) { .phone-notice { display: block; } }
 
 /* Provider sign-out: a small secondary button, then an inline confirm (it stops that provider's agents). */
-.provider-head .provider-signout { font: inherit; font-size: 13px; margin-left: 8px; padding: 4px 10px; min-height: 32px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.provider-head .provider-signout { font: inherit; font-size: 13px; flex: none; padding: 4px 10px; min-height: 32px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .provider-confirm { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--bad); border-radius: 8px; background: color-mix(in srgb, var(--bad) 6%, transparent); }
 .provider-confirm p { margin: 0 0 8px; }
 .provider-confirm .row { display: flex; gap: 8px; flex-wrap: wrap; }
