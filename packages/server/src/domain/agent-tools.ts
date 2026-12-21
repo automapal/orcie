@@ -93,12 +93,13 @@ export const ROOM_LIST_MAX = 40;
 export const ROOM_AGENTS_MAX = 20;
 
 /** D106: list_rooms and the turn's room list: one line per room the agent is in (the name and members are data, not instructions). */
-export function roomLines(rooms: ReadonlyArray<{ id: string; title: string; purpose?: string; agents: readonly string[] }>): string[] {
+export function roomLines(rooms: ReadonlyArray<{ id: string; title: string; purpose?: string; agents: readonly string[]; sharedFrom?: string }>): string[] {
   return rooms.slice(0, ROOM_LIST_MAX).map((r) => {
     const names = r.agents.slice(0, ROOM_AGENTS_MAX).map((n) => neutralize(flatten(n)).slice(0, 60));
     const more = r.agents.length > ROOM_AGENTS_MAX ? ` and ${r.agents.length - ROOM_AGENTS_MAX} more` : "";
     const purpose = r.purpose ? ` | purpose: ${[...neutralize(flatten(r.purpose))].slice(0, ROOM_PURPOSE_MAX).join("")}` : "";
-    return `- #${neutralize(flatten(r.title)).slice(0, 80)} (id ${r.id}): agents ${names.join(", ")}${more}${purpose}`;
+    const from = r.sharedFrom !== undefined ? ` | shared from ${neutralize(flatten(r.sharedFrom)).slice(0, 60)}, read-only` : "";
+    return `- #${neutralize(flatten(r.title)).slice(0, 80)} (id ${r.id}): agents ${names.join(", ")}${more}${purpose}${from}`;
   });
 }
 
