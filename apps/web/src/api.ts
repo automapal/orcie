@@ -1512,9 +1512,9 @@ export class Api {
   async inviteOrcie(roomId: string, identifier: string): Promise<void> {
     await this.call("POST", `/api/conversations/${Api.id(roomId)}/orcies`, { identifier });
   }
-  /** C4, owner only: stop sharing a room with that Orcie; its agents leave the room. */
+  /** C4, owner only: remove that Orcie (and its agents) from a room (DELETE …/orcies/:peerId, #198). */
   async unshareRoom(roomId: string, peerId: string): Promise<void> {
-    await this.call("DELETE", `/api/conversations/${Api.id(roomId)}/peers/${Api.id(peerId)}`);
+    await this.call("DELETE", `/api/conversations/${Api.id(roomId)}/orcies/${Api.id(peerId)}`);
   }
   /** C4, owner only: take one of the other Orcie's agents out of a room. */
   async removeRemoteAgent(roomId: string, peerId: string, agentId: string): Promise<void> {
