@@ -33,6 +33,21 @@ export type { OwnSharedAgent, OwnSharedAgentsView, PeerBudgetView, SharedAgentRe
 export { SHARED_AGENT_LIMITS, isDmId } from "@orcie/contract";
 export { PROVIDERS, PROVIDER_ORDER, firstSignedIn } from "@orcie/contract";
 export type { ProviderRefusal, ProviderCredentialRefusal, ProviderModelsView } from "@orcie/contract";
+// #385: the provider-setup shapes from be/385-setup-route @ c3688e46, listed here ahead of the shared contract.
+// Once that branch is on main, replace this block with re-exports from "@orcie/contract".
+export type ProviderSetupState = "idle" | "building" | "ready" | "failed";
+export const PROVIDER_SETUP_STEPS = ["pull", "build", "bootstrap", "verify"] as const;
+export type ProviderSetupStepId = (typeof PROVIDER_SETUP_STEPS)[number];
+export interface ProviderSetupStatus {
+  readonly state: ProviderSetupState;
+  readonly steps: readonly ProviderSetupStepId[];
+  /** 0-based index of the step being worked on (the last one when ready). */
+  readonly step: number;
+  /** 0..100 over the whole setup. */
+  readonly percent: number;
+  /** Plain words for a failed setup, never a stack trace. */
+  readonly error?: string;
+}
 export type { BrowserState, BrowserView, BrowserHolder, BrowserRefusal } from "@orcie/contract";
 export { BROWSER_LIMITS, BROWSER_LIVE_REPLACED } from "@orcie/contract";
 

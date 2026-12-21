@@ -4,7 +4,7 @@ import { callOutcome, endReason, errorSummaryText } from "./activity-reason";
 import { normalizePauseEvent } from "./pause-state";
 import { normalizeBrowserState } from "./browser/state";
 import { normalizeHirePlan } from "./hire-plan";
-import { normalizeProviderSetup, type ProviderSetupProgress } from "./api";
+import { normalizeProviderSetup, type ProviderSetupStatus } from "./api";
 import type { HirePlanView } from "./contract";
 import type { BrowserState } from "./contract";
 import { assertNever, isValidId, type ActivityEndReason, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
@@ -49,7 +49,7 @@ export interface StreamState {
   /** C4 #359: remote agents' live state per conversation (`room_activity`, owner only, live only) over the fetched room view. */
   readonly roomActivity?: Readonly<Record<string, Readonly<Record<string, RemoteActivity>>>> | undefined;
   /** #385: providers' image build/bootstrap progress from the owner-only `provider-setup` event. */
-  readonly providerSetup?: Readonly<Record<string, ProviderSetupProgress>> | undefined;
+  readonly providerSetup?: Readonly<Record<string, ProviderSetupStatus>> | undefined;
 }
 
 /** C4 #359: what another Orcie's agent is doing in a shared room (or a host agent in a mirror), display only. */
