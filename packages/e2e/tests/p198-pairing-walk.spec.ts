@@ -67,12 +67,13 @@ test.describe("#198: an unpaired invite's pairing row becomes a member once pair
     await expect.poll(async () => (await getJson<{ peers: { state: string }[] }>(A, "/api/peers")).peers.map((p) => p.state).join(), { timeout: 30_000 }).toMatch(/active/);
     // The invite goes out once the pairing is active (the host's next sweep, at most 30 s).
     await expect.poll(async () => (await getJson<{ pending: { kind: string; roomId: string }[] }>(B, "/api/peers/rooms/pending")).pending.some((p) => p.kind === "invite" && p.roomId === roomId), { timeout: 60_000 }).toBe(true);
-    // Still a pairing row on A until B's owner answers: nothing is shared yet.
+    // The held invite went out, so A's room already lists B's org as shared (invited); the pairing row is gone.
     await openMenu(page, "en", 1280);
-    await expect(page.getByTestId("share-org")).toHaveCount(0);
+    await expect(page.getByTestId("share-org")).toContainText(TEXT.en.shared);
+    await expect(page.getByTestId("share-invite-pending")).toHaveCount(0);
     const inv = (await getJson<{ pending: { id: number; kind: string; roomId: string }[] }>(B, "/api/peers/rooms/pending")).pending.find((p) => p.kind === "invite" && p.roomId === roomId)!;
     expect((await post(B, `/api/peers/rooms/pending/${inv.id}/answer`, { accept: true })).status()).toBeLessThan(300);
-    // The open menu (no reload) turns the row into a member.
+    // B's answer keeps B's org a member of the room.
     await expect(page.getByTestId("share-org")).toContainText(TEXT.en.shared, { timeout: 30_000 });
     await expect(page.getByTestId("share-invite-pending")).toHaveCount(0);
     await expect(page.getByTestId("share-invite-sent")).toHaveCount(0);
