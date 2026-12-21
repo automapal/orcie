@@ -22,7 +22,7 @@ export const defaultEcho = (text: string): string => /^\s*echo\s*:/i.test(text) 
 export type ScriptedUsage = { readonly inputTokens?: number; readonly cacheWriteTokens?: number; readonly cacheReadTokens?: number; readonly outputTokens?: number; readonly estimated?: boolean };
 export type ScriptedReply = string | { blocks: readonly string[] } | { text?: string; tools?: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error"; input?: string; output?: string; exitCode?: number; signal?: string; errorSummary?: string }>; usage?: ScriptedUsage | null }
   /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
-  | { fail: "model_not_found" | "transient" | "stopped_vault" | "restricted_unsupported" | "container_down" | "provider_limit" };
+  | { fail: "model_not_found" | "transient" | "stopped_vault" | "restricted_unsupported" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude" };
 
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
@@ -90,6 +90,7 @@ export class FakeProvider implements AiProvider {
         if (fail === "stopped_vault") throw new ProviderTurnError("stopped: another turn signed in with a password", "stopped_vault");
         if (fail === "container_down") throw new ProviderTurnError("agent container is not running", "container_down");
         if (fail === "provider_limit") throw new ProviderTurnError("the provider answered 429", "provider_limit");
+        if (fail === "host_folder_shared" || fail === "host_not_claude") throw new ProviderTurnError("scripted host session refusal", fail);
         if (fail === "restricted_unsupported") throw new Error(RESTRICTED_UNSUPPORTED);
         if (fail === "transient") throw new Error("the provider is overloaded (scripted transient failure)");
         // Scripted tool calls go through the same handler a real provider would use, so the platform's checks apply.
