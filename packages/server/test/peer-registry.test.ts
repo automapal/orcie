@@ -143,7 +143,7 @@ describe("peer frame registry: failures and order (QA on 40a9ff2)", () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const log: string[] = [];
     let running = 0, overlap = false;
-    b.srv.peers.register("room.slow", async (c) => {
+    b.srv.peers.register("room.ordered", async (c) => {
       running++; if (running > 1) overlap = true;
       const n = Number(c.frame["n"]);
       log.push(`start ${n}`);
@@ -152,7 +152,7 @@ describe("peer frame registry: failures and order (QA on 40a9ff2)", () => {
       running--;
     });
     const { aToB } = await pair(a, b);
-    for (const n of [1, 2, 3]) a.srv.peers.sendFrame(aToB, "room.slow", { n });
+    for (const n of [1, 2, 3]) a.srv.peers.sendFrame(aToB, "room.ordered", { n });
     await until(() => log.length === 6);
     expect(log).toEqual(["start 1", "end 1", "start 2", "end 2", "start 3", "end 3"]);
     expect(overlap).toBe(false);
