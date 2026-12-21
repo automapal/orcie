@@ -15,7 +15,7 @@ describe("D140 Resources and model in zh-CN", () => {
       load={async () => ({ host, models: ["sonnet", "opus"] })} />);
     expect(await screen.findByTestId("resources-host")).toHaveTextContent("Docker 有 8 核 CPU 和 16 GB 内存。单个智能体最多可用 12 GB");
     expect(screen.getByRole("dialog")).toHaveTextContent("资源和模型：Ada");
-    expect(screen.getByTestId("resources-preset")).toHaveTextContent("Small：1 核 CPU，2 GB");
+    expect(screen.getByTestId("resources-preset")).toHaveTextContent("小：1 核 CPU，2 GB");
     expect(screen.getByTestId("resources-model")).toHaveTextContent("Sonnet 5.5：均衡（当前）");
     expect(screen.getByTestId("resources-disk-used")).toHaveTextContent("已用 3 / 10 GB");
     expect(screen.getByTestId("resources-disk")).toHaveTextContent("文件磁盘");

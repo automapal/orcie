@@ -17,7 +17,7 @@ const accounts = [
   { id: B, providerId: "claude", label: LONG, signedIn: true, kind: "oauth", addedAt: "2026-12-02T00:00:00Z" },
   { id: C, providerId: "claude", label: "Old", signedIn: false, kind: "oauth", addedAt: "2026-12-03T00:00:00Z" },
 ];
-const BRAND = /^(Claude|OpenAI|Gemini|DeepSeek|Codex|Orcie|Default|Old|Work|sonnet|opus|Sonnet|Opus|Haiku|CPU|Docker|Mac|Code|TypeScript|projects|site|echo|Phoebe)$/;
+const BRAND = /^(Claude|OpenAI|Gemini|DeepSeek|Codex|Orcie|Default|Old|Work|sonnet|opus|Sonnet|Opus|Haiku|CPU|Docker|Mac|Code|TypeScript|projects|site|echo|Phoebe|tmux)$/;
 
 test.describe.configure({ mode: "serial" });
 let cookies: Awaited<ReturnType<typeof srv.owner>>["cookies"];
