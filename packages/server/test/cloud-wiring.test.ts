@@ -74,6 +74,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   fakeScript: "test injection; works only with test login",
   restricted: "C3/C4: set by the peer DM store once C3 lands; tests set it to exercise the router's restricted turn",
   peerTimers: "default on",
+  pendingSweepMs: "test-only: retry sweep period (default 30 s)",
   accountFlowTtlMs: "#474: default 20 minutes; tests shorten it to exercise the pending sign-in drop",
   pairing: "test injection; production builds the real store inside startServer (sqlite record, signed mailbox client)",
   nameHeld: "test injection; production rechecks the cloud name statement inside startServer",

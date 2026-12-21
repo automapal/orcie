@@ -336,6 +336,8 @@ export interface ServerOptions {
   readonly instanceName?: string;
   /** Background dialing and pings for peer links (default on). */
   readonly peerTimers?: boolean;
+  /** Tests: how often kept applications and invites are retried for an active pairing (default 30 s). */
+  readonly pendingSweepMs?: number;
   /** How long an add-account sign-in may stay pending before its account is dropped (default 20 minutes; tests shorten it). */
   readonly accountFlowTtlMs?: number;
   /** External agents' listener (spec 07.5): loopback or a private-network address only; absent means none runs. */
@@ -6889,7 +6891,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     },
   });
   // 2b: an application kept for a pairing that came up before the link was live goes out on the next sweep.
-  const appliedSweep = setInterval(() => { try { roomPending.sweepInvites(); for (const p of peerStore.peers()) if (p.state === "active") roomPending.paired(p.name, p.id); } catch { /* closing */ } }, 30_000); appliedSweep.unref();
+  const appliedSweep = setInterval(() => { try { roomPending.sweepInvites(); for (const p of peerStore.peers()) if (p.state === "active") roomPending.paired(p.name, p.id); } catch { /* closing */ } }, opts.pendingSweepMs ?? 30_000); appliedSweep.unref();
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
   const offInvites = pairingStore?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(pairingStore.list()) })) ?? (() => undefined);
   const offRoomEvents = store.onEvent((_id, json) => {

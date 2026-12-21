@@ -10,7 +10,7 @@ let dirs: string[] = []; let servers: RunningServer[] = [];
 const j = (r: Response) => r.json() as Promise<any>;
 async function instance(name: string, nameHeld?: (n: string, k: Uint8Array) => Promise<boolean>) {
   const dir = mkdtempSync(join(tmpdir(), "orcie-c4p-")); dirs.push(dir);
-  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, instanceName: name, peerTimers: false, ...(nameHeld ? { nameHeld } : {}), peer: { host: "127.0.0.1", port: 0 } });
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, instanceName: name, peerTimers: false, pendingSweepMs: 100, ...(nameHeld ? { nameHeld } : {}), peer: { host: "127.0.0.1", port: 0 } });
   servers.push(srv);
   const { cookie, csrf } = await ownerSession(srv.url, dir, true);
   const call = (method: string, path: string, body?: unknown) =>
@@ -126,5 +126,15 @@ describe("C4 r2 host invite by identifier", () => {
     expect(r.status).toBe(409); expect(await j(r)).toEqual({ error: "name_unchecked", code: "name_unchecked" });
     await new Promise((res) => setTimeout(res, 200));
     expect(await mirrors(b)).toEqual([]);
+  });
+  it("an invite kept for an unpaired Orcie goes out once the pairing is active, and the guest gets the mirror (#198)", async () => {
+    const a = await instance("Alpha", async () => true), b = await instance("Beta");
+    const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
+    expect((await a.call("POST", `/api/conversations/${rid}/orcies`, { identifier: BETA })).status).toBe(202);
+    expect(await mirrors(b)).toEqual([]);
+    await pair(a, b);
+    await acceptInvite(b);
+    await until(async () => (await mirrors(b)).length === 1);
+    expect((await mirrors(b))[0].title).toBe("Design");
   });
 });
