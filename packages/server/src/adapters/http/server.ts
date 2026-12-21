@@ -6797,11 +6797,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     },
     sendApply: (peerId, roomId) => roomLink!.sendApply(peerId, roomId),
     sendAnswer: (peerId, roomId, accept) => roomLink!.sendAnswer(peerId, roomId, accept),
+    sendLeave: (peerId, roomId) => roomLink!.sendLeave(peerId, roomId),
+    adopt: (peerId, inv) => { void guestTap.invited({ peerId, ...inv }); },
     share: (roomId, peerId) => { const r = roomHost.share(roomId, peerId); if (r.ok) pushRoster(roomId); return r.ok; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()),
     changed: (waiting) => store.publishEvent({ type: "room_pending", waiting }),
     notify: (item) => {
-      const r = requests.ask("platform", item.roomId, { kind: "fyi", title: `${item.identifier} asks to join this room`, urgency: "normal", conversationId: item.roomId, detail: { kind: "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } } as never, true, clock.now());
+      const inv = item.kind === "invite";
+      const r = requests.ask("platform", item.roomId, { kind: "fyi", title: inv ? `${item.identifier} wants to share the room "${item.title ?? "a room"}" with you` : `${item.identifier} asks to join this room`, urgency: "normal", ...(inv ? {} : { conversationId: item.roomId }), detail: { kind: inv ? "room_invite" : "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } } as never, true, clock.now());
       if ("request" in r && r.request) { publishRequest(r.request); return String(r.request.id); }
       return undefined;
     },
@@ -6813,7 +6816,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!p) return { title: null, org: null, fingerprint: null };
       const org = cleanPeerName(p.name).slice(0, 60) || null;
       const m = kind === "invite" ? mirrors.byConversation(roomId) : undefined;
-      const shown = kind === "apply" || (m !== undefined && m.peerId === p.id) || (org !== null && mirrors.orgs(roomId).some((o) => o.toLowerCase() === org.toLowerCase()));
+      const shown = kind === "apply" || kind === "invite" || (m !== undefined && m.peerId === p.id) || (org !== null && mirrors.orgs(roomId).some((o) => o.toLowerCase() === org.toLowerCase()));
       return { title: store.conversation(roomId)?.title ?? null, org: shown ? org : null, fingerprint: peerFingerprints.get(p.id) ?? null };
     },
   });

@@ -18,6 +18,8 @@ const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; ho
     sendApply: (p, r) => { log.sent.push(`apply ${p} ${r}`); return over.sendOk !== false; },
     sendAnswer: (p, r, a) => { log.sent.push(`answer ${p} ${r} ${a}`); return true; },
     share: (r, p) => { log.shared.push(`${r} ${p}`); return true; },
+    sendLeave: (p, r) => { log.sent.push(`leave ${p} ${r}`); return true; },
+    adopt: (p, inv) => { log.sent.push(`adopt ${p} ${inv.roomId} ${inv.roomName}`); },
     audit: (k, d) => log.audit.push(`${k}: ${d}`),
     changed: (n) => log.events.push(n),
     startPairing: async (n) => { log.sent.push(`pair ${n}`); return over.startOk !== false; },
@@ -124,21 +126,22 @@ describe("restart", () => {
 });
 
 
+const inv = (roomId: string) => ({ org: "Bob Co", roomId, roomName: "Plans", orgs: ["Bob Co", "Carol Ltd"] });
 const tick = () => new Promise((r) => setTimeout(r, 0));
 describe("our own applications (2b)", () => {
   it("a paired apply is sent after the name check and kept until the invite; the invite clears it", async () => {
     const { rp, log } = make();
     expect(rp.apply("bob.user.orcie.automapal.com", "bob", "r9")).toEqual({ ok: true }); await tick();
     expect(log.sent).toEqual(["apply p1 r9"]);
-    rp.inboundInvite("p1", "r9");
+    expect(rp.inboundInvite("p1", inv("r9"))).toBe("adopt");
     expect(log.audit.some((a) => a.startsWith("room.applied_invited"))).toBe(true);
     rp.inboundAnswer("p1", "r9", false); // record already gone: nothing was asked
     expect(log.audit.at(-1)).toContain("not_expected");
   });
   it("an invite for a room we did not apply to leaves no applied audit", () => {
     const { rp, log } = make();
-    rp.inboundInvite("p1", "rX");
-    expect(log.audit).toEqual([]);
+    expect(rp.inboundInvite("p1", inv("rX"))).toBe("held");
+    expect(log.audit.some((a) => a.startsWith("room.applied_invited"))).toBe(false);
   });
   it("a name that now belongs to a different Orcie is refused silently: nothing sent, record dropped", async () => {
     const { rp, log } = make({ holds: false });
@@ -226,5 +229,46 @@ describe("closeApply (the host shared the room itself)", () => {
     log.events.length = 0;
     rp.closeApply("room2", "p1"); rp.closeApply("room1", "p9");
     expect(rp.list()).toHaveLength(1); expect(log.events).toEqual([]);
+  });
+});
+
+describe("unsolicited invites (#198)", () => {
+  it("waits as a kind=invite item with the host's room name; nothing is created", () => {
+    const { rp, log } = make();
+    expect(rp.inboundInvite("p1", inv("rI"))).toBe("held");
+    expect(rp.list()).toMatchObject([{ kind: "invite", roomId: "rI", title: "Plans", identifier: "bob.user.orcie.automapal.com" }]);
+    expect(log.sent).toEqual([]); expect(log.events).toEqual([1]);
+    expect(log.audit.some((a) => a.startsWith("room.invite_pending"))).toBe(true);
+  });
+  it("accept makes the mirror from the stored invite, settles the item and audits", () => {
+    const { rp, log } = make();
+    rp.inboundInvite("p1", inv("rI")); const id = rp.list()[0]!.id;
+    expect(rp.answer(id, true)).toEqual({ ok: true });
+    expect(log.sent).toEqual(["adopt p1 rI Plans"]); expect(log.settled).toEqual([`h${id}`]); expect(rp.list()).toEqual([]);
+    expect(log.audit.at(-1)).toContain("invite from bob.user.orcie.automapal.com accepted");
+  });
+  it("decline tells the host we are out, creates nothing and audits", () => {
+    const { rp, log } = make();
+    rp.inboundInvite("p1", inv("rI")); const id = rp.list()[0]!.id;
+    expect(rp.answer(id, false)).toEqual({ ok: true });
+    expect(log.sent).toEqual(["leave p1 rI"]);
+    expect(log.audit.at(-1)).toContain("declined");
+  });
+  it("a duplicate is not listed twice; the 6th from one identifier in a day is refused and audited", () => {
+    const { rp, log } = make();
+    for (let i = 0; i < 6; i++) rp.inboundInvite("p1", inv(`r${i}`));
+    rp.inboundInvite("p1", inv("r0"));
+    expect(rp.list()).toHaveLength(5);
+    expect(log.audit.some((a) => a.includes("room.invite refused"))).toBe(true);
+  });
+  it("expires after 7 days; an answer then finds nothing", () => {
+    const { rp, t } = make();
+    rp.inboundInvite("p1", inv("rI")); const id = rp.list()[0]!.id;
+    t.now = new Date(t.now.getTime() + 7 * 86_400_000 + 1);
+    expect(rp.answer(id, true)).toMatchObject({ ok: false, status: 404 });
+  });
+  it("an unknown pairing is refused", () => {
+    const { rp } = make();
+    expect(rp.inboundInvite("zz", inv("rI"))).toBe("refused");
   });
 });
