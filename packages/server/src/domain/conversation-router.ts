@@ -143,6 +143,10 @@ export interface Router {
   /** D63: `attachmentIds` are files the agent shared (share_file), stored for this conversation and not yet attached. */
   post(agentId: string, conversationId: string, text: string, tainted?: boolean, attachmentIds?: readonly string[]): boolean;
   idle(): Promise<void>;
+  /** #453: drain before an upgrade. On: no new turn starts (messages are stored and stay unseen); running turns finish. Off: wakes everything that waited. */
+  setDraining(on: boolean): void;
+  /** #453: the turns still running, and whether drain mode is on. */
+  drainState(): { draining: boolean; running: Array<{ agentId: string; conversationId: string }> };
   /**
    * Stop (spec 01.9): cancels the agent's running turns and clears its queued ones. Nothing from a cancelled turn is posted, and its
    * messages stay unseen, so the next turn gets them again. Returns whether anything was running.
@@ -1142,6 +1146,11 @@ export function createRouter(d: RouterDeps): Router {
       return post(agentId, conversationId, text, tainted, undefined, undefined, true, undefined, attachmentIds);
     },
     idle: () => scheduler.idle(),
+    setDraining(on) {
+      scheduler.setDraining(on);
+      if (!on) this.resumeAll(); // what waited while draining runs now
+    },
+    drainState: () => ({ draining: scheduler.draining(), running: scheduler.running() }),
     pauseAll() {
       const ids = new Set([...aborts.keys(), ...d.store.agents().map((a) => a.id)]);
       let n = 0;
