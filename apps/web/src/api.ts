@@ -1694,11 +1694,10 @@ export class Api {
     await this.call("PUT", `/api/agents/${Api.id(agentId)}/autonomy`, { level });
   }
   /**
-   * D71: the owner's sudo switch for one agent. Turning it on for an agent holding password grants is refused with
-   * ApiError code `sudo_has_grants` until sent again with `confirm`.
+   * D71: the owner's sudo switch for one agent. An agent with sudo keeps its password grants (#455).
    */
-  async setAgentSudo(agentId: string, on: boolean, confirm = false): Promise<AgentView> {
-    return normalizeAgent(await this.call<AgentView>("PUT", `/api/agents/${Api.id(agentId)}/sudo`, confirm ? { on, confirm: true } : { on }));
+  async setAgentSudo(agentId: string, on: boolean): Promise<AgentView> {
+    return normalizeAgent(await this.call<AgentView>("PUT", `/api/agents/${Api.id(agentId)}/sudo`, { on }));
   }
   /** D102: relaxed mode, per install, off by default. `undefined` when this server doesn't serve the route (404, 501). */
   /** D108: first owner only. "on", or "default" while the whole-Orcie switch is on, needs a passed two-step (403 2fa_setup_required). */

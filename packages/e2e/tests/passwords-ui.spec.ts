@@ -112,6 +112,38 @@ test.describe("Passwords page (D57)", () => {
     });
   }
 
+  // #455: every agent is admin (sudo) and keeps its passwords: the grant goes through, no confirm, the row says "admin (sudo)".
+  for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+    test(`a password can be given to an agent with sudo, with no confirm (${width})`, async ({ page }) => {
+      const { request, csrf, cookies } = await srv.owner();
+      const agentName = `Su${uniq()}`;
+      const made = await request.post("/api/agents", { data: { name: agentName, providerId: "fake" }, headers: { [CSRF]: csrf } });
+      expect(made.ok()).toBe(true);
+      const id = ((await made.json()) as { id?: string; agent?: { id: string } }).id ?? "";
+      const on = await request.put(`/api/agents/${id}/sudo`, { data: { on: true }, headers: { [CSRF]: csrf } });
+      expect(on.ok()).toBe(true);
+      await page.context().addCookies(cookies);
+      await page.setViewportSize({ width, height });
+      const service = `sudo${uniq()}`;
+      await page.goto(`${srv.base()}/settings/passwords`);
+      await page.getByTestId("vault-add").click();
+      await page.getByTestId("vault-service").fill(service);
+      await page.getByTestId("vault-new-account").fill("me@example.com");
+      await page.getByTestId("vault-new-url").fill("https://login.example/signin");
+      await page.getByTestId("vault-new-secret").focus();
+      await page.keyboard.insertText(CANARY);
+      await page.getByTestId("vault-new-save").click();
+      await expect(page.getByTestId("vault-note")).toContainText(`Saved the password for ${service}.`);
+      await page.getByTestId(`vault-open-${service}`).click();
+      await expect(page.getByTestId(`vault-sudo-${service}-${agentName}`)).toHaveText("admin (sudo)");
+      await page.getByTestId(`vault-grant-${service}-${agentName}`).check();
+      await expect(page.getByTestId(`vault-who-${service}`)).toHaveText(`Used by ${agentName}.`);
+      await expect(page.getByTestId(`vault-grant-${service}-${agentName}`)).toBeChecked();
+      await expect(page.getByTestId("sudo-confirm")).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+  }
+
   for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     test(`an entry with no sign-in site offers to set it, suggesting Google's for Gmail (${width})`, async ({ page }) => {
       const { cookies } = await srv.owner();
