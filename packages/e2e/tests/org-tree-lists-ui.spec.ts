@@ -35,7 +35,11 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.getByTestId("open-passwords").click();
     await page.getByTestId(`vault-open-${svc}`).click();
     const grants = page.getByTestId(`vault-grants-${svc}`);
-    const mine = async () => (await grants.locator(".org-tree-list > li").evaluateAll((lis) => lis.map((li) => `${(li as HTMLElement).dataset["depth"]}:${li.querySelector(".tree-item")!.textContent!.trim()}`)))
+    const mine = async () => (await grants.locator(".org-tree-list > li").evaluateAll((lis) => lis.map((li) => {
+      const item = li.querySelector(".tree-item")!.cloneNode(true) as HTMLElement;
+      item.querySelectorAll('[data-testid^="vault-sudo-"]').forEach((e) => e.remove()); // the "admin (sudo)" tag is not the name
+      return `${(li as HTMLElement).dataset["depth"]}:${item.textContent!.trim()}`;
+    })))
       .filter((s) => s.endsWith(String(w)));
     await expect.poll(mine).toEqual([`0:Lead${w}`, `1:Ann${w}`, `2:Kit${w}`, `1:Bo${w}`]);
     const x = async (n: string) => (await page.getByTestId(`vault-grant-${svc}-${n}`).boundingBox())!.x;
