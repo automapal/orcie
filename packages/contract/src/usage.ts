@@ -99,6 +99,8 @@ export interface UsageLineView extends UsageTokens {
   readonly turns: number;
   /** Turns whose tokens are estimates (characters / 4): the page marks the tokens "est." when this is above 0. */
   readonly estTurns: number;
+  /** #474: set on agent rows: the provider account the usage was on. */
+  readonly providerAccountId?: string;
   /** USD; `null` when part of it has no price; absent when everything is "included" (subscriptions). */
   readonly costUsd?: number | null;
   /** True when some of it is a subscription sign-in (shown as "included"). */

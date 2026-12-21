@@ -153,6 +153,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "DELETE", pattern: "/api/providers/:id/signin/:flow", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id/signin", access: "owner" },
   { method: "PUT", pattern: "/api/providers/:id/signin", access: "owner" },
+  { method: "GET", pattern: "/api/providers/:id/accounts", access: "owner" }, // #474
+  { method: "PATCH", pattern: "/api/providers/:id/accounts/:accountId", access: "owner" },
+  { method: "DELETE", pattern: "/api/providers/:id/accounts/:accountId", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id", access: "owner" },
   { method: "GET", pattern: "/api/agents", access: "owner" },
   { method: "POST", pattern: "/api/agents", access: "owner" },
