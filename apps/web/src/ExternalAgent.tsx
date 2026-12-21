@@ -135,7 +135,7 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
 }
 
 /** BYO slice 3: the command an interactive session runs to read Orcie when it chooses (nothing is pushed to it). */
-export const MCP_COMMAND = "orcie mcp";
+export const MCP_COMMAND = "orcie-external mcp";
 
 export interface LinkStatus { readonly pending: boolean; readonly expiresAt?: string; readonly linked: boolean; readonly linkedAt?: string; readonly lastSeenAt?: string }
 

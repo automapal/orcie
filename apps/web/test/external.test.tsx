@@ -182,7 +182,7 @@ describe("link code (BYO slice 2)", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
       expect(screen.getByTestId("link-countdown")).toHaveTextContent("8:5");
       expect(document.body.textContent).not.toMatch(/orx_/);
-      expect(screen.getByTestId("link-mcp-command")).toHaveTextContent(/^orcie mcp$/);
+      expect(screen.getByTestId("link-mcp-command")).toHaveTextContent(/^orcie-external mcp$/);
       expect(screen.getByTestId("link-mcp-copy")).toBeInTheDocument();
     } finally { vi.useRealTimers(); }
   });
