@@ -46,6 +46,13 @@ describe("C4 link: registration and roles", () => {
     expect(guest).toEqual([]); expect(hostEv).toEqual([]);
   });
 
+  it("test 20: a session with no active pairing (unknown or cut) reaches no room handler with any frame type, and each is audited", async () => {
+    for (const peerId of ["pUnknown", "pC"]) for (const type of [...handlers.keys()]) await call(type, peerId, fr(type, { roomId: "r1" }));
+    expect(guest).toEqual([]); expect(hostEv).toEqual([]); expect(sent).toEqual([]);
+    expect(refusals()).toHaveLength(2 * handlers.size);
+    expect(refusals().every((a) => a.endsWith("refused: pairing_not_active"))).toBe(true);
+  });
+
   it("a room.invite on an active pairing calls the guest hook with the pairing's org; a bad or extra-field one does not", async () => {
     await call("room.invite", "pA", fr("room.invite", { roomId: "r1", roomName: "Plan", orgs: ["Alpha Org"] }));
     expect(guest).toEqual([["invited", { peerId: "pA", org: "Alpha Org", roomId: "r1", roomName: "Plan", orgs: ["Alpha Org"] }]]);
