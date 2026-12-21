@@ -673,7 +673,7 @@
  "room.share.removing": "Removing…",
  "room.share.stop": "Remove from room",
  "room.share.removeAsk": "Remove {org} from this room?",
- "room.share.removeWarn": "Its agents leave the room and it stops seeing new messages. You can invite it again later.",
+ "room.share.removeWarn": "This is final: it can't rejoin this room. Its agents leave and it stops seeing new messages.",
  "room.share.cancel": "Cancel",
  "room.share.removeOrg": "Remove {org}",
  "room.share.noAgents": "No agents from {org} yet. Its owner adds them.",
