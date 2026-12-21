@@ -8,7 +8,7 @@ import type { NetRoomStore } from "../adapters/sqlite-netrooms.js";
 const DAY_MS = 86_400_000;
 
 /** What an unsolicited `room.invite` carried; every field is the host's claim. */
-export interface InviteData { org: string; roomId: string; roomName: string; orgs: readonly string[]; /** The host's latest roster, sent while the invite waited. */ roster?: readonly unknown[] }
+export interface InviteData { /** The pairing the invite came in on (set when it is held); the answer goes to it, never to whoever holds the name later. */ peerId?: string; org: string; roomId: string; roomName: string; orgs: readonly string[]; /** The host's latest roster, sent while the invite waited. */ roster?: readonly unknown[] }
 
 export interface RoomPendingDeps {
   store: NetRoomStore;
@@ -48,7 +48,7 @@ export interface RoomPendingDeps {
 }
 
 export type ApplyResult = { ok: true } | { ok: false; status: 429; code: "rate_limited" | "pending_full" };
-export type AnswerResult = { ok: true } | { ok: false; status: 404; code: "pending_not_found" } | { ok: false; status: 409; code: "room_exists" | "room_limit" };
+export type AnswerResult = { ok: true } | { ok: false; status: 404; code: "pending_not_found" } | { ok: false; status: 409; code: "room_exists" | "room_limit" | "not_paired" };
 
 export const IDENTIFIER_SUFFIX = ".user.orcie.automapal.com";
 
@@ -156,7 +156,7 @@ export function createRoomPending(d: RoomPendingDeps) {
       if (!name) return "refused";
       const identifier = `${name.toLowerCase()}${IDENTIFIER_SUFFIX}`;
       if (d.store.takeApplied(identifier, inv.roomId, d.now())) { d.audit("room.applied_invited", `pairing ${peerId}: invited to ${inv.roomId} after our application`); return "adopt"; }
-      const r = d.store.addPending({ kind: "invite", identifier, roomId: inv.roomId, payload: JSON.stringify(inv) }, d.now(), { perIdentifierPerDay: ROOM_LIMITS.pendingPerIdentifierPerDay, total: ROOM_LIMITS.pendingTotal, ttlMs: 7 * DAY_MS });
+      const r = d.store.addPending({ kind: "invite", identifier, roomId: inv.roomId, payload: JSON.stringify({ ...inv, peerId }) }, d.now(), { perIdentifierPerDay: ROOM_LIMITS.pendingPerIdentifierPerDay, total: ROOM_LIMITS.pendingTotal, ttlMs: 7 * DAY_MS });
       if (!r.ok) { d.audit("room.refused", `pairing ${peerId}: room.invite refused: ${r.reason}`); return "refused"; }
       d.audit("room.invite_pending", `pairing ${peerId}: room.invite waits for the owner (${inv.roomId})`);
       const h = d.notify?.(view(r.pending)); if (h) d.store.setPendingHandle(r.pending.id, h);
@@ -190,6 +190,21 @@ export function createRoomPending(d: RoomPendingDeps) {
       d.audit("room.pending_answered", `invite from ${p.identifier} withdrawn by the host (room ${roomId} left) at ${iso(d.now().getTime())}`);
       changed();
       return true;
+    },
+
+    /** A pairing was cut: its held invites go (nothing can be answered to it), with their Needs-you items. Returns how many. */
+    dropPeer(peerId: string): number {
+      let n = 0;
+      for (const p of d.store.pendingList(d.now())) {
+        if (p.kind !== "invite" || inviteOf(p.payload)?.peerId !== peerId) continue;
+        const h = d.store.pendingHandle(p.id);
+        if (!d.store.answerPending(p.id, d.now())) continue;
+        if (h !== undefined) d.settle?.(h);
+        d.audit("room.pending_answered", `invite from ${p.identifier} dropped: pairing ${peerId} was cut at ${iso(d.now().getTime())}`);
+        n++;
+      }
+      if (n) changed();
+      return n;
     },
 
     /** A `room.apply` frame from an active pairing. Refusals are silent: the guest gets no answer either way. */
@@ -234,8 +249,11 @@ export function createRoomPending(d: RoomPendingDeps) {
       if (!p) return { ok: false, status: 404, code: "pending_not_found" };
       if (accept && p.kind === "invite") {
         const name = p.identifier.endsWith(IDENTIFIER_SUFFIX) ? p.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : undefined;
-        const pid = name ? d.peerByName(name.toLowerCase()) : undefined;
-        const why = pid ? d.adoptBlock?.(pid, p.roomId) : undefined;
+        // The pairing the invite came in on, not whoever holds the name now. A cut or re-paired one is gone: nothing is adopted.
+        const stored = inviteOf(p.payload)?.peerId;
+        const pid = stored ?? (name ? d.peerByName(name.toLowerCase()) : undefined); // rows held before #198 carry no id
+        if (!pid || d.nameOf(pid) === undefined) { d.audit("room.refused", `accept of invite ${p.roomId} from ${p.identifier} refused: not_paired`); return { ok: false, status: 409, code: "not_paired" }; }
+        const why = d.adoptBlock?.(pid, p.roomId);
         // The item stays, so the owner sees why and can decline it (or accept after leaving a room).
         if (why) { d.audit("room.refused", `accept of invite ${p.roomId} from ${p.identifier} refused: ${why}`); return { ok: false, status: 409, code: why }; }
       }
@@ -243,7 +261,7 @@ export function createRoomPending(d: RoomPendingDeps) {
       if (!d.store.answerPending(id, d.now())) return { ok: false, status: 404, code: "pending_not_found" };
       if (h !== undefined) d.settle?.(h);
       const name = p.identifier.endsWith(IDENTIFIER_SUFFIX) ? p.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : undefined;
-      const peerId = name ? d.peerByName(name.toLowerCase()) : undefined;
+      const peerId = p.kind === "invite" ? (inviteOf(p.payload)?.peerId ?? (name ? d.peerByName(name.toLowerCase()) : undefined)) : name ? d.peerByName(name.toLowerCase()) : undefined;
       if (p.kind === "apply" && peerId) {
         if (accept && d.hosted(p.roomId)) { if (!d.share(p.roomId, peerId)) d.audit("room.refused", `pairing ${peerId}: share after accept refused`); }
         else d.sendAnswer(peerId, p.roomId, false);

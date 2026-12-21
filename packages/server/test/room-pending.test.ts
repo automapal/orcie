@@ -6,14 +6,14 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; holds?: boolean; startOk?: boolean; sendOk?: boolean; inviteOut?: "sent" | "retry" | "refused"; gate?: Promise<void>; block?: "room_exists" | "room_limit" } = {}) => {
+const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; holds?: boolean; startOk?: boolean; sendOk?: boolean; inviteOut?: "sent" | "retry" | "refused"; gate?: Promise<void>; block?: "room_exists" | "room_limit"; repaired?: boolean; cut?: boolean } = {}) => {
   const store = openSqliteNetRooms(mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "rp-")), "w");
   const t = { now: new Date("2026-12-20T10:00:00Z") };
   const log = { sent: [] as string[], shared: [] as string[], audit: [] as string[], events: [] as number[], settled: [] as string[], checks: 0 };
   const rp = createRoomPending({
     store, now: () => t.now,
-    peerByName: (n) => (over.paired === false ? undefined : n === "bob" ? "p1" : undefined),
-    nameOf: (id) => (id === "p1" ? "bob" : undefined),
+    peerByName: (n) => (over.paired === false ? undefined : n === "bob" ? (over.repaired ? "p2" : "p1") : undefined),
+    nameOf: (id) => (id === "p1" && !over.cut || (id === "p2" && over.repaired) ? "bob" : undefined),
     hosted: (r) => over.hosted !== false && r === "room1",
     sendApply: (p, r) => { log.sent.push(`apply ${p} ${r}`); return over.sendOk !== false; },
     sendAnswer: (p, r, a) => { log.sent.push(`answer ${p} ${r} ${a}`); return true; },
@@ -341,5 +341,56 @@ describe("unsolicited invites (#198)", () => {
   it("an unknown pairing is refused", () => {
     const { rp } = make();
     expect(rp.inboundInvite("zz", inv("rI"))).toBe("refused");
+  });
+});
+
+describe("#198 low items", () => {
+  it("accepting answers the pairing stored with the invite: once it is cut, 409 not_paired and nothing is adopted or sent", () => {
+    const over = { cut: false };
+    const { rp, log } = make(over);
+    rp.inboundInvite("p1", inv("rI")); const id = rp.list()[0]!.id;
+    over.cut = true; // pairing p1 is cut; nobody holds the name
+    expect(rp.answer(id, true)).toEqual({ ok: false, status: 409, code: "not_paired" });
+    expect(log.sent).toEqual([]); expect(rp.list()).toHaveLength(1);
+    expect(log.audit.at(-1)).toContain("not_paired");
+  });
+  it("an invite held on p1 is not adopted into the re-paired p2 that now holds the name: 409 not_paired", () => {
+    const over = { repaired: false, cut: false };
+    const { rp, log } = make(over);
+    rp.inboundInvite("p1", inv("rI")); const id = rp.list()[0]!.id;
+    over.cut = true; over.repaired = true; // p1 cut, the same name re-paired as p2
+    expect(rp.answer(id, true)).toEqual({ ok: false, status: 409, code: "not_paired" });
+    expect(log.sent).toEqual([]);
+    rp.inboundInvite("p2", inv("rJ")); const j = rp.list().find((x) => x.roomId === "rJ")!.id;
+    expect(rp.answer(j, true)).toEqual({ ok: true });
+    expect(log.sent).toEqual(["adopt p2 rJ Plans"]);
+  });
+  it("a decline after the pairing is cut still closes the item and sends nothing to anyone else", () => {
+    const over = { cut: false };
+    const { rp, log } = make(over);
+    rp.inboundInvite("p1", inv("rI")); const id = rp.list()[0]!.id;
+    over.cut = true;
+    expect(rp.answer(id, false)).toEqual({ ok: true });
+    expect(rp.list()).toEqual([]);
+    expect(log.sent.every((x) => !x.startsWith("adopt"))).toBe(true);
+  });
+  it("dropPeer removes that pairing's held invites (and their Needs-you items), not another pairing's", () => {
+    const { rp, log } = make({ repaired: true });
+    rp.inboundInvite("p1", inv("rI")); rp.inboundInvite("p2", inv("rJ"));
+    expect(rp.list()).toHaveLength(2);
+    expect(rp.dropPeer("p1")).toBe(1);
+    expect(rp.list().map((x) => x.roomId)).toEqual(["rJ"]);
+    expect(log.settled).toHaveLength(1);
+    expect(log.audit.some((a) => a.includes("dropped: pairing p1 was cut"))).toBe(true);
+    expect(rp.dropPeer("p1")).toBe(0);
+  });
+  it("an invite for an unpaired Orcie whose name changes holder before the pairing activates is never sent", async () => {
+    const { rp, log } = make({ paired: false, holds: false });
+    rp.inviteUnpaired("bob.user.orcie.automapal.com", "bob", "room1"); await tick();
+    rp.paired("bob", "p1"); await tick();
+    rp.paired("bob", "p1"); await tick();
+    expect(log.sent).toEqual(["pair bob"]);
+    expect(log.audit.filter((a) => a.includes("different Orcie"))).toHaveLength(1);
+    expect(log.checks).toBe(1);
   });
 });
