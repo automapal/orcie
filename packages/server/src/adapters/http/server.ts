@@ -6821,7 +6821,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     sendApply: (peerId, roomId) => roomLink!.sendApply(peerId, roomId),
     sendAnswer: (peerId, roomId, accept) => roomLink!.sendAnswer(peerId, roomId, accept),
     sendLeave: (peerId, roomId) => roomLink!.sendLeave(peerId, roomId),
-    adopt: (peerId, inv) => { const { roster, ...rest } = inv; void Promise.resolve(guestTap.invited({ peerId, ...rest })).then(() => roster ? guestTap.roster({ peerId, org: inv.org, roomId: inv.roomId, roster: roster as any }) : undefined); },
+    adoptBlock: (peerId, roomId) => roomGuest.blocked(peerId, roomId),
+    adopt: (peerId, inv) => {
+      const { roster, ...rest } = inv;
+      void Promise.resolve(guestTap.invited({ peerId, ...rest })).then(() => roster ? guestTap.roster({ peerId, org: inv.org, roomId: inv.roomId, roster: roster as any }) : undefined)
+        .catch(() => audit.record({ kind: "room.refused", detail: `pairing ${peerId}: adopting invite ${inv.roomId} failed` }, clock.now()));
+    },
     share: (roomId, peerId) => { const r = roomHost.share(roomId, peerId); if (r.ok) pushRoster(roomId); return r.ok; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()),
     changed: (waiting) => store.publishEvent({ type: "room_pending", waiting }),

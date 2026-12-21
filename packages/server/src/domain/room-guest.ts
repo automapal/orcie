@@ -168,6 +168,11 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
   };
   const endPosts = (conversationId: string): void => { for (const o of [...outs.values()]) if (o.conversationId === conversationId) onPostEvent(o, { kind: "mirror_ended" }); };
   return {
+    /** Whether a share of `roomId` from the pairing would be refused now. */
+    blocked(peerId: string, roomId: string): "room_exists" | "room_limit" | undefined {
+      if (d.store.byRoom(peerId, roomId)) return "room_exists";
+      return d.store.count(peerId) >= ROOM_LIMITS.roomsPerPeer ? "room_limit" : undefined;
+    },
     hooks: {
       invited(f) {
         // One mirror per room, ever: a share after Leave or a removal is refused (final), and so is a second share.

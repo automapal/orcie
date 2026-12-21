@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; holds?: boolean; startOk?: boolean; sendOk?: boolean; gate?: Promise<void> } = {}) => {
+const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; holds?: boolean; startOk?: boolean; sendOk?: boolean; gate?: Promise<void>; block?: "room_exists" | "room_limit" } = {}) => {
   const store = openSqliteNetRooms(mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "rp-")), "w");
   const t = { now: new Date("2026-12-20T10:00:00Z") };
   const log = { sent: [] as string[], shared: [] as string[], audit: [] as string[], events: [] as number[], settled: [] as string[], checks: 0 };
@@ -19,6 +19,7 @@ const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; ho
     sendAnswer: (p, r, a) => { log.sent.push(`answer ${p} ${r} ${a}`); return true; },
     share: (r, p) => { log.shared.push(`${r} ${p}`); return true; },
     sendLeave: (p, r) => { log.sent.push(`leave ${p} ${r}`); return true; },
+    ...(over.block ? { adoptBlock: () => over.block } : {}),
     adopt: (p, inv) => { log.sent.push(`adopt ${p} ${inv.roomId} ${inv.roomName}`); },
     audit: (k, d) => log.audit.push(`${k}: ${d}`),
     changed: (n) => log.events.push(n),
@@ -236,7 +237,7 @@ describe("unsolicited invites (#198)", () => {
   it("waits as a kind=invite item with the host's room name; nothing is created", () => {
     const { rp, log } = make();
     expect(rp.inboundInvite("p1", inv("rI"))).toBe("held");
-    expect(rp.list()).toMatchObject([{ kind: "invite", roomId: "rI", title: "Plans", identifier: "bob.user.orcie.automapal.com" }]);
+    expect(rp.list()).toMatchObject([{ kind: "invite", roomId: "rI", title: "Plans", identifier: "bob.user.orcie.automapal.com", orgs: ["Bob Co", "Carol Ltd"], paired: expect.any(Boolean) }]);
     expect(log.sent).toEqual([]); expect(log.events).toEqual([1]);
     expect(log.audit.some((a) => a.startsWith("room.invite_pending"))).toBe(true);
   });
@@ -246,6 +247,14 @@ describe("unsolicited invites (#198)", () => {
     expect(rp.answer(id, true)).toEqual({ ok: true });
     expect(log.sent).toEqual(["adopt p1 rI Plans"]); expect(log.settled).toEqual([`h${id}`]); expect(rp.list()).toEqual([]);
     expect(log.audit.at(-1)).toContain("invite from bob.user.orcie.automapal.com accepted");
+  });
+  it.each(["room_limit", "room_exists"] as const)("accept refused with 409 %s keeps the item, adopts nothing and audits", (block) => {
+    const { rp, log } = make({ block });
+    rp.inboundInvite("p1", inv("rI")); const id = rp.list()[0]!.id;
+    expect(rp.answer(id, true)).toEqual({ ok: false, status: 409, code: block });
+    expect(log.sent).toEqual([]); expect(log.settled).toEqual([]); expect(rp.list()).toHaveLength(1);
+    expect(log.audit.at(-1)).toContain(`refused: ${block}`);
+    expect(rp.answer(id, false)).toEqual({ ok: true }); expect(log.sent).toEqual(["leave p1 rI"]);
   });
   it("decline tells the host we are out, creates nothing and audits", () => {
     const { rp, log } = make();
