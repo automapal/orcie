@@ -30,6 +30,8 @@ export interface NetRoomStore {
   /** Keeps the Needs-you handle of a pending item, so a restart cannot orphan it. */
   setPendingHandle(id: number, handle: string): void;
   pendingHandle(id: number): string | undefined;
+  /** Replaces the payload of a pending item (a held invite takes the host's later roster and org list). */
+  setPendingPayload(id: number, payload: string): void;
   /** Records one of our own applications to `identifier`: refused after `perIdentifierPerDay` to it, or `total` in all, in 24 hours. Kept across restarts. */
   recordOutgoing(identifier: string, now: Date, limits: { perIdentifierPerDay: number; total: number }): "ok" | "identifier_limit" | "total_limit";
   /** Keeps one of our applications (identifier + room) for `ttlMs`, so the host's invite or answer can be matched to it. `sent` is false until the frame went out (an unpaired apply waits for the pairing). */
@@ -116,6 +118,7 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
     answerPending(id, now) {
       return Number(q("UPDATE net_pending SET answered_at=? WHERE workspace_id=? AND id=? AND answered_at IS NULL AND expires_at>?").run(now.toISOString(), workspaceId, id, now.toISOString()).changes) > 0;
     },
+    setPendingPayload(id, payload) { q("UPDATE net_pending SET payload=? WHERE workspace_id=? AND id=?").run(payload, workspaceId, id); },
     setPendingHandle(id, handle) { q("UPDATE net_pending SET handle=? WHERE workspace_id=? AND id=?").run(handle, workspaceId, id); },
     pendingHandle(id) {
       const r = q("SELECT handle FROM net_pending WHERE workspace_id=? AND id=?").get(workspaceId, id) as { handle: string | null } | undefined;

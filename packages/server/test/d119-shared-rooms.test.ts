@@ -111,6 +111,7 @@ describe("D119: Don't add to shared rooms", () => {
     const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
     const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    { const G = b; await until(async () => ((await G.get("/api/peers/rooms/pending")).pending as any[]).length === 1); expect((await G.call("POST", `/api/peers/rooms/pending/${((await G.get("/api/peers/rooms/pending")).pending as any[])[0].id}/answer`, { accept: true })).status).toBe(200); }
     await until(async () => !!(await mirrorOf()));
     const mirror = await mirrorOf();
     const [bAgent] = await agentsOf(b);
@@ -132,6 +133,7 @@ describe("D119: Don't add to shared rooms", () => {
     const bToA = (await peersOf(b))[0].id as string;
     expect((await b.call("POST", `/api/conversations/${bRoom}/peers`, { peerId: bToA })).status).toBe(200);
     const mirrorOf = async () => ((await a.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    { const G = a; await until(async () => ((await G.get("/api/peers/rooms/pending")).pending as any[]).length === 1); expect((await G.call("POST", `/api/peers/rooms/pending/${((await G.get("/api/peers/rooms/pending")).pending as any[])[0].id}/answer`, { accept: true })).status).toBe(200); }
     await until(async () => !!(await mirrorOf()));
     const mirror = await mirrorOf();
     const [ag] = await agentsOf(a);

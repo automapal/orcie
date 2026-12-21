@@ -52,6 +52,7 @@ async function sharedRoom() {
   const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [aAgent.id] }))).id as string;
   expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
   const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    { const G = b; await until(async () => ((await G.get("/api/peers/rooms/pending")).pending as any[]).length === 1); expect((await G.call("POST", `/api/peers/rooms/pending/${((await G.get("/api/peers/rooms/pending")).pending as any[])[0].id}/answer`, { accept: true })).status).toBe(200); }
   await until(async () => !!(await mirrorOf()));
   const mirror = await mirrorOf();
   const bAgent = ((await b.get("/api/agents")).agents as any[])[0];
@@ -275,6 +276,7 @@ describe("C4 guest turns", () => {
     const { aToB: aToC } = await pair(a, c);
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToC })).status).toBe(200);
     const mirrorC = async () => ((await c.get("/api/conversations")).conversations as any[]).find((x) => x.mirror);
+    { const G = c; await until(async () => ((await G.get("/api/peers/rooms/pending")).pending as any[]).length === 1); expect((await G.call("POST", `/api/peers/rooms/pending/${((await G.get("/api/peers/rooms/pending")).pending as any[])[0].id}/answer`, { accept: true })).status).toBe(200); }
     await until(async () => !!(await mirrorC()));
     const mc = await mirrorC();
     const cAgent = ((await c.get("/api/agents")).agents as any[])[0];

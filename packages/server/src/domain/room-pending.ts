@@ -8,7 +8,7 @@ import type { NetRoomStore } from "../adapters/sqlite-netrooms.js";
 const DAY_MS = 86_400_000;
 
 /** What an unsolicited `room.invite` carried; every field is the host's claim. */
-export interface InviteData { org: string; roomId: string; roomName: string; orgs: readonly string[] }
+export interface InviteData { org: string; roomId: string; roomName: string; orgs: readonly string[]; /** The host's latest roster, sent while the invite waited. */ roster?: readonly unknown[] }
 
 export interface RoomPendingDeps {
   store: NetRoomStore;
@@ -123,6 +123,19 @@ export function createRoomPending(d: RoomPendingDeps) {
       const h = d.notify?.(view(r.pending)); if (h) d.store.setPendingHandle(r.pending.id, h);
       changed();
       return "held";
+    },
+
+    /** A host's `room.orgs` or `room.roster` for a room whose invite still waits: kept in the held invite and replayed on Accept.
+     *  True when an invite was holding it (so it is not a refusal). */
+    holdUpdate(peerId: string, roomId: string, patch: { orgs?: readonly string[]; roster?: readonly unknown[] }): boolean {
+      const name = d.nameOf(peerId);
+      if (!name) return false;
+      const identifier = `${name.toLowerCase()}${IDENTIFIER_SUFFIX}`;
+      const p = d.store.pendingList(d.now()).find((x) => x.kind === "invite" && x.identifier === identifier && x.roomId === roomId);
+      const inv = p && inviteOf(p.payload);
+      if (!p || !inv) return false;
+      d.store.setPendingPayload(p.id, JSON.stringify({ ...inv, ...patch }));
+      return true;
     },
 
     /** A `room.apply` frame from an active pairing. Refusals are silent: the guest gets no answer either way. */
