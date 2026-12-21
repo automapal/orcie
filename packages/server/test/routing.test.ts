@@ -68,6 +68,20 @@ describe("scheduler", () => {
     expect(maxSame).toBe(1);
     expect(log.filter((l) => l === "start ada/c1")).toHaveLength(2); // the two wakes during the turn became one follow-up
   });
+  it("drain: a running turn finishes, wakes during the drain start nothing and no follow-up runs; the turn is listed while it runs", async () => {
+    const log: string[] = []; let gate!: () => void;
+    const s = createScheduler(async (a, c) => { log.push(`start ${a}/${c}`); await new Promise<void>((r) => { gate = r; }); log.push(`end ${a}/${c}`); }, () => {});
+    s.wake("ada", "c1", false); await new Promise((r) => setTimeout(r, 10));
+    s.setDraining(true);
+    expect(s.draining()).toBe(true);
+    expect(s.running()).toEqual([{ agentId: "ada", conversationId: "c1" }]);
+    s.wake("ada", "c1", false); s.wake("bo", "c1", false); // a message during the drain: nothing starts
+    gate(); await s.idle();
+    expect(log).toEqual(["start ada/c1", "end ada/c1"]); // finished, no follow-up, bo never started
+    expect(s.running()).toEqual([]);
+    s.setDraining(false); s.wake("bo", "c1", false); await new Promise((r) => setTimeout(r, 10)); gate(); await s.idle();
+    expect(log).toContain("start bo/c1");
+  });
   it("passes the asked flag on, and one failing turn does not stop later ones", async () => {
     const seen: boolean[] = []; const errors: unknown[] = [];
     const s = createScheduler(async (_a, _c, asked) => { seen.push(asked); if (seen.length === 1) throw new Error("x"); }, (e) => errors.push(e));

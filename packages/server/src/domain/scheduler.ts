@@ -13,16 +13,22 @@ export interface Scheduler {
   cancel(agentId: string): void;
   /** Drops the agent's queued follow-up turn in one conversation only. */
   cancelIn(agentId: string, conversationId: string): void;
+  /** #453: drain mode. On: no turn starts and no queued follow-up runs; turns already running finish. Wakes are dropped (the messages stay unseen for the start-up wake). */
+  setDraining(on: boolean): void;
+  draining(): boolean;
+  /** #453: the turns running right now. */
+  running(): Array<{ agentId: string; conversationId: string }>;
 }
 
 export function createScheduler(run: (agentId: string, conversationId: string, asked: boolean) => Promise<void>, onError: (e: unknown, agentId: string, conversationId: string) => void): Scheduler {
   const state = new Map<string, { agentId: string; running: boolean; again: boolean; asked: boolean; done: Promise<void> }>();
   const active = new Set<Promise<void>>();
+  let draining = false;
   const key = (a: string, c: string) => JSON.stringify([a, c]);
   async function drain(agentId: string, conversationId: string, k: string) {
     const s = state.get(k)!;
     try {
-      while (s.again) {
+      while (s.again && !draining) {
         s.again = false;
         const asked = s.asked; s.asked = false;
         try { await run(agentId, conversationId, asked); } catch (e) { onError(e, agentId, conversationId); }
@@ -32,6 +38,7 @@ export function createScheduler(run: (agentId: string, conversationId: string, a
   function wake(agentId: string, conversationId: string, asked: boolean): Promise<void> {
     const k = key(agentId, conversationId);
     const s = state.get(k);
+    if (draining) return s ? s.done : Promise.resolve();
     if (s) { s.again = true; s.asked ||= asked; return s.done; }
     const entry = { agentId, running: true, again: true, asked, done: Promise.resolve() };
     state.set(k, entry);
@@ -50,6 +57,9 @@ export function createScheduler(run: (agentId: string, conversationId: string, a
     },
     cancel(agentId) { for (const s of state.values()) if (s.agentId === agentId) { s.again = false; s.asked = false; } },
     cancelIn(agentId, conversationId) { const s = state.get(key(agentId, conversationId)); if (s) { s.again = false; s.asked = false; } },
+    setDraining(on) { draining = on; },
+    draining: () => draining,
+    running: () => [...state.entries()].map(([k, s]) => ({ agentId: s.agentId, conversationId: (JSON.parse(k) as string[])[1]! })),
     async idle() { while (active.size > 0) await Promise.all([...active]); },
   };
 }

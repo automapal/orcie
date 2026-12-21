@@ -290,7 +290,12 @@ const run = async (): Promise<number> => {
       if (server) return serverSetup(serverIo(), serverFlags());
       return setup(deps, { ...(flag("--fake") ? { fake: true } : flag("--docker") ? { fake: false } : {}), yes: flag("--yes"), ...(portValue !== undefined ? { port: portValue } : {}) });
     }
-    case "up": return withNotice(up(deps));
+    case "up": {
+      const t = rest.find((a) => a.startsWith("--drain-timeout="));
+      const secs = t ? Number(t.slice(16)) : undefined;
+      if (secs !== undefined && !(Number.isInteger(secs) && secs >= 0 && secs <= 86_400)) { console.error("--drain-timeout must be 0 to 86400 seconds"); return 1; }
+      return withNotice(up(deps, secs !== undefined ? { drainTimeoutMs: secs * 1000 } : {}));
+    }
     case "wait": return waitCommand(deps, rest);
     case "down": return down(deps);
     case "status": return withNotice(printStatus(deps));
