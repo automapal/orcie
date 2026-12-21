@@ -457,6 +457,8 @@
  "side.tasks.hint": "为你的智能体排好的工作",
  "side.agents.hint": "每个智能体的模型、用量和工作",
  "overview.lead": "每个智能体的服务商和模型，以及它用掉的 token。可以在这里更换模型，保存方式与智能体的设置相同。",
+ "usage.ran": "实际运行 {model}",
+ "usage.ranDiffers": "与设置的模型不同（{set}）",
  "overview.modelFor": "{name} 的模型",
  "overview.signInFirst": "（请先登录）",
  "overview.retired": "已解雇",
