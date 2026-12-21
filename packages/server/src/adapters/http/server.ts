@@ -5899,7 +5899,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (req.method === "DELETE") {
             req.resume();
             r = key.startsWith("DELETE /api/conversations/:id/peers/") ? roomHost.removePeer(id!, peerId!)
-              : key.startsWith("DELETE /api/conversations/:id/orcies/") ? roomHost.removePeer(id!, peerId!, { ended: true })
+              : key.startsWith("DELETE /api/conversations/:id/orcies/") ? roomHost.removePeer(id!, peerId!)
               : key.includes("/remote-members/") ? roomHost.removeAgent(id!, peerId!, agentId!)
               : roomGuest.removeAgent(id!, agentId!);
           } else {

@@ -58,6 +58,8 @@ describe("DELETE /api/conversations/:id/orcies/:peerId", () => {
     expect((await a.call("DELETE", `/api/conversations/${rid}/orcies/${aToB}`)).status).toBe(200);
     expect((await a.get(`/api/conversations/${rid}`)).sharedWith).toBeUndefined();
     await until(async () => (await mirrorOf())?.mirror?.state !== "active");
+    // The guest is told it was removed (not that the room ended): the same notice as the older peer removal.
+    expect((await mirrorOf()).mirror.ended).toBe("removed");
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(409);
     expect((await a.call("DELETE", `/api/conversations/${rid}/orcies/${aToB}`)).status).toBe(404); // already gone
     const removed = ((await a.get("/api/audit?kind=room.peer_removed")).entries as any[]).map((e) => e.detail as string);
