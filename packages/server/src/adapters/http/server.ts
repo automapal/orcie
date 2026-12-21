@@ -5887,6 +5887,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/conversations/:id/peers":
         case "POST /api/conversations/:id/orcies":
         case "DELETE /api/conversations/:id/peers/:peerId":
+        case "DELETE /api/conversations/:id/orcies/:peerId":
         case "DELETE /api/conversations/:id/remote-members/:peerId/:agentId":
         case "POST /api/conversations/:id/mirror/agents":
         case "DELETE /api/conversations/:id/mirror/agents/:agentId":
@@ -5898,6 +5899,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (req.method === "DELETE") {
             req.resume();
             r = key.startsWith("DELETE /api/conversations/:id/peers/") ? roomHost.removePeer(id!, peerId!)
+              : key.startsWith("DELETE /api/conversations/:id/orcies/") ? roomHost.removePeer(id!, peerId!)
               : key.includes("/remote-members/") ? roomHost.removeAgent(id!, peerId!, agentId!)
               : roomGuest.removeAgent(id!, agentId!);
           } else {
@@ -5906,14 +5908,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (key.endsWith("/peers") || key.endsWith("/orcies")) {
               let sharePeerId: string;
               if (key.endsWith("/orcies")) {
-                // C4 r2: invite by identifier. Only an already paired Orcie; the name statement is rechecked first (design §3).
+                // C4 r2: invite by identifier. A paired Orcie is invited now, after the name statement is rechecked (design §3); an unpaired one starts the pairing and is invited once it is active. net_applied is keyed by identifier and room (not kind), so an invite and an apply for the same room id would replace each other; room ids are random.
                 const ident = body.value && typeof body.value === "object" ? (body.value as Record<string, unknown>)["identifier"] : undefined;
                 if (typeof ident === "string" && parseOrcieIdentifier(ident) === undefined) return send(res, 400, { error: "bad_identifier", code: "bad_identifier" });
                 const ib = parseInviteByIdentifierBody(body.value); if (!ib) return send(res, 400, { error: "send {identifier}", code: "bad_body" });
                 const target = peerStore.peers().find((p) => p.state === "active" && p.name.toLowerCase() === ib.name);
                 const own0 = store.conversation(id!);
                 if (!own0 || own0.kind !== "room" || mirrors.byConversation(id!)) return notFound(res);
-                if (!target) return send(res, 409, { error: "not_paired", code: "not_paired" });
+                if (!target) {
+                  // #198: not paired yet. The invite starts the pairing (D98, like an unpaired apply); room.invite goes out once it is active.
+                  if (own0.archived) return send(res, 409, { error: "archived", code: "archived" });
+                  const scu = shareable(own0.memberIds);
+                  if (!scu.ok) return send(res, 409, NOT_SHAREABLE(scu.agent));
+                  const u = roomPending.inviteUnpaired(ib.identifier, ib.name, id!);
+                  if (!u.ok) return send(res, u.status, { error: u.code, code: u.code });
+                  return send(res, 202, { status: "pairing", identifier: ib.identifier });
+                }
                 const nameCheck = opts.nameHeld ?? (nameStatementOf ? (n: string, k: Uint8Array) => nameHeldBy(nameStatementOf!, n, k) : undefined);
                 {
                   let held: boolean;
@@ -5942,7 +5952,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
           }
           if (!r.ok) return r.status === 404 ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
-          if (key.startsWith("DELETE /api/conversations/:id/peers/")) pushRoster(id!);
+          if (key.startsWith("DELETE /api/conversations/:id/peers/") || key.startsWith("DELETE /api/conversations/:id/orcies/")) pushRoster(id!);
           const c = store.conversation(id!);
           return c ? send(res, 200, withC4(c)) : send(res, 204);
         }
@@ -6817,6 +6827,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const p = peerStore.peer(peerId); if (!p) return false;
       if (!nameStatementOf) return true;
       return nameHeldBy(nameStatementOf, name, p.key); // the key alone binds name to peer (see nameHeldBy)
+    },
+    inviteOut: (roomId, peerId) => {
+      const own = store.conversation(roomId);
+      if (!own || own.kind !== "room" || own.archived || mirrors.byConversation(roomId)) return "refused";
+      const sc = shareable(own.memberIds); if (!sc.ok) return "refused";
+      const r = roomHost.share(roomId, peerId);
+      if (r.ok) { pushRoster(roomId); return "sent"; }
+      return r.code === "peer_unreachable" ? "retry" : "refused";
     },
     sendApply: (peerId, roomId) => roomLink!.sendApply(peerId, roomId),
     sendAnswer: (peerId, roomId, accept) => roomLink!.sendAnswer(peerId, roomId, accept),

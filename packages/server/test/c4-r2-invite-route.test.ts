@@ -62,11 +62,13 @@ describe("C4 r2 host invite by identifier", () => {
     const r = await a.call("POST", `/api/conversations/${rid}/orcies`, {});
     expect(r.status).toBe(400); expect((await j(r)).code).toBe("bad_body");
   });
-  it("an Orcie that is not paired is refused 409 not_paired", async () => {
+  it("an Orcie that is not paired starts the pairing: 202, nothing shared yet (#198)", async () => {
     const a = await instance("Alpha");
     const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
     const r = await a.call("POST", `/api/conversations/${rid}/orcies`, { identifier: BETA });
-    expect(r.status).toBe(409); expect(await j(r)).toEqual({ error: "not_paired", code: "not_paired" });
+    expect(r.status).toBe(202); expect(await j(r)).toEqual({ status: "pairing", identifier: BETA });
+    const st = await j(await a.call("GET", `/api/conversations/${rid}`));
+    expect(JSON.stringify(st)).not.toContain("beta");
   });
   it("an unknown room is 404, and a second invite of the same Orcie is 409 already_shared", async () => {
     const a = await instance("Alpha", async () => true), b = await instance("Beta");

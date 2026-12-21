@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; holds?: boolean; startOk?: boolean; sendOk?: boolean; gate?: Promise<void>; block?: "room_exists" | "room_limit" } = {}) => {
+const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; holds?: boolean; startOk?: boolean; sendOk?: boolean; inviteOut?: "sent" | "retry" | "refused"; gate?: Promise<void>; block?: "room_exists" | "room_limit" } = {}) => {
   const store = openSqliteNetRooms(mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "rp-")), "w");
   const t = { now: new Date("2026-12-20T10:00:00Z") };
   const log = { sent: [] as string[], shared: [] as string[], audit: [] as string[], events: [] as number[], settled: [] as string[], checks: 0 };
@@ -18,6 +18,7 @@ const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; ho
     sendApply: (p, r) => { log.sent.push(`apply ${p} ${r}`); return over.sendOk !== false; },
     sendAnswer: (p, r, a) => { log.sent.push(`answer ${p} ${r} ${a}`); return true; },
     share: (r, p) => { log.shared.push(`${r} ${p}`); return true; },
+    inviteOut: (r, p) => { log.sent.push(`invite ${p} ${r}`); return over.inviteOut ?? "sent"; },
     sendLeave: (p, r) => { log.sent.push(`leave ${p} ${r}`); return true; },
     ...(over.block ? { adoptBlock: () => over.block } : {}),
     adopt: (p, inv) => { log.sent.push(`adopt ${p} ${inv.roomId} ${inv.roomName}`); },
@@ -174,6 +175,48 @@ describe("our own applications (2b)", () => {
     expect(log.sent).toEqual(["pair bob", "apply p1 r9"]);
     rp.paired("bob", "p1"); await tick();
     expect(log.sent).toHaveLength(2); // sent once
+  });
+  it("an invite of an unpaired Orcie starts the pairing and room.invite goes out once, when it is active", async () => {
+    const { rp, log } = make({ paired: false });
+    expect(rp.inviteUnpaired("bob.user.orcie.automapal.com", "bob", "room1")).toEqual({ ok: true });
+    await tick();
+    expect(log.sent).toEqual(["pair bob"]);
+    rp.paired("bob", "p1"); await tick();
+    expect(log.sent).toEqual(["pair bob", "invite p1 room1"]);
+    rp.paired("bob", "p1"); await tick();
+    expect(log.sent).toHaveLength(2);
+  });
+  it("an invite whose name no longer holds is refused and audited, never sent", async () => {
+    const { rp, log } = make({ paired: false, holds: false });
+    rp.inviteUnpaired("bob.user.orcie.automapal.com", "bob", "room1"); await tick();
+    rp.paired("bob", "p1"); await tick();
+    expect(log.sent).toEqual(["pair bob"]);
+    expect(log.audit.some((a) => a.startsWith("room.refused") && a.includes("different Orcie"))).toBe(true);
+    rp.paired("bob", "p1"); await tick();
+    expect(log.checks).toBe(1); // dropped, not retried
+  });
+  it("an invite the link could not send is retried with backoff; a refused one is dropped", async () => {
+    const a = make({ paired: false, inviteOut: "retry" });
+    a.rp.inviteUnpaired("bob.user.orcie.automapal.com", "bob", "room1"); await tick();
+    a.rp.paired("bob", "p1"); await tick();
+    a.rp.paired("bob", "p1"); await tick(); // delay not passed
+    expect(a.log.sent.filter((x) => x.startsWith("invite"))).toHaveLength(1);
+    expect(a.log.audit.filter((x) => x.startsWith("room.invite_unsent"))).toHaveLength(1);
+    a.t.now = new Date(a.t.now.getTime() + 30_000);
+    a.rp.paired("bob", "p1"); await tick();
+    expect(a.log.sent.filter((x) => x.startsWith("invite"))).toHaveLength(2);
+    const b = make({ paired: false, inviteOut: "refused" });
+    b.rp.inviteUnpaired("bob.user.orcie.automapal.com", "bob", "room1"); await tick();
+    b.rp.paired("bob", "p1"); await tick(); b.rp.paired("bob", "p1"); await tick();
+    expect(b.log.sent.filter((x) => x.startsWith("invite"))).toHaveLength(1);
+    expect(b.log.audit.some((x) => x.startsWith("room.refused"))).toBe(true);
+  });
+  it("an invite and an apply to the same Orcie do not take each other's record", async () => {
+    const { rp, log } = make({ paired: false });
+    rp.inviteUnpaired("bob.user.orcie.automapal.com", "bob", "room1");
+    rp.apply("bob.user.orcie.automapal.com", "bob", "r9"); await tick();
+    rp.paired("bob", "p1"); await tick();
+    expect(log.sent.filter((x) => x.startsWith("invite") || x.startsWith("apply")).sort()).toEqual(["apply p1 r9", "invite p1 room1"]);
   });
   it("an apply the link could not send stays for the next sweep", async () => {
     const { rp, log } = make({ paired: false, startOk: false });

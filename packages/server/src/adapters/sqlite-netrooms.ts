@@ -19,6 +19,8 @@ export type PendingKind = "invite" | "apply";
 export interface NetPending { id: number; kind: PendingKind; identifier: string; roomId: string; createdAt: string; expiresAt: string; /** An invite's room name, host org and org list as the host claimed them (JSON), kept until the owner answers. */ payload?: string }
 export type PendingRefusal = "identifier_limit" | "total_limit" | "duplicate";
 
+/** `apply`: our application to a host's room; `invite`: our invite of an Orcie that is not paired yet, sent once the pairing is active. */
+export type AppliedKind = "apply" | "invite";
 export interface NetRoomStore {
   /** Records a pending invite or application: at most `perIdentifierPerDay` from one identifier in 24 hours (counted even once
    *  answered, so declining does not reset it), `total` pending overall, and one pending per kind, identifier and room. */
@@ -35,14 +37,14 @@ export interface NetRoomStore {
   /** Records one of our own applications to `identifier`: refused after `perIdentifierPerDay` to it, or `total` in all, in 24 hours. Kept across restarts. */
   recordOutgoing(identifier: string, now: Date, limits: { perIdentifierPerDay: number; total: number }): "ok" | "identifier_limit" | "total_limit";
   /** Keeps one of our applications (identifier + room) for `ttlMs`, so the host's invite or answer can be matched to it. `sent` is false until the frame went out (an unpaired apply waits for the pairing). */
-  addApplied(identifier: string, roomId: string, now: Date, ttlMs: number, sent: boolean): void;
+  addApplied(identifier: string, roomId: string, now: Date, ttlMs: number, sent: boolean, kind?: AppliedKind): void;
   /** Takes the live record away: true when we had applied to that room of that identifier. */
-  takeApplied(identifier: string, roomId: string, now: Date): boolean;
+  takeApplied(identifier: string, roomId: string, now: Date, kind?: AppliedKind): boolean;
   /** The rooms of live applications to `identifier` that were not sent yet and whose retry delay has passed. */
-  unsentApplied(identifier: string, now: Date): string[];
-  markAppliedSent(identifier: string, roomId: string): void;
+  unsentApplied(identifier: string, now: Date, kind?: AppliedKind): string[];
+  markAppliedSent(identifier: string, roomId: string, kind?: AppliedKind): void;
   /** An unsent application failed to go out: counts the failure and delays the next try (doubling from 30 s, at most 6 h). Returns the number of failures so far. */
-  failApplied(identifier: string, roomId: string, now: Date): number;
+  failApplied(identifier: string, roomId: string, now: Date, kind?: AppliedKind): number;
   addInvite(i: NetInvite): void;
   /** The pending invite for this exact room, peer and agent that has not expired. */
   invite(roomId: string, peerId: string, agentRef: string, now: Date): NetInvite | undefined;
@@ -88,7 +90,7 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
     CREATE TABLE IF NOT EXISTS net_left (workspace_id TEXT NOT NULL, room_id TEXT NOT NULL, peer_id TEXT NOT NULL, agent_ref TEXT NOT NULL,
       left_at TEXT NOT NULL, PRIMARY KEY (workspace_id, room_id, peer_id, agent_ref));
   `);
-  for (const [col, ddl] of [["tries", "INTEGER NOT NULL DEFAULT 0"], ["next_try_at", "TEXT"]] as const)
+  for (const [col, ddl] of [["tries", "INTEGER NOT NULL DEFAULT 0"], ["next_try_at", "TEXT"], ["kind", "TEXT NOT NULL DEFAULT 'apply'"]] as const)
     if (!(db.prepare("PRAGMA table_info(net_applied)").all() as { name: string }[]).some((c) => c.name === col)) db.exec(`ALTER TABLE net_applied ADD COLUMN ${col} ${ddl}`);
   if (!(db.prepare("PRAGMA table_info(net_pending)").all() as { name: string }[]).some((c) => c.name === "payload")) db.exec("ALTER TABLE net_pending ADD COLUMN payload TEXT");
   if (!(db.prepare("PRAGMA table_info(net_pending)").all() as { name: string }[]).some((c) => c.name === "handle")) db.exec("ALTER TABLE net_pending ADD COLUMN handle TEXT");
@@ -132,23 +134,23 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
       q("INSERT INTO net_outgoing (workspace_id, identifier, at) VALUES (?,?,?)").run(workspaceId, identifier, iso);
       return "ok";
     },
-    addApplied(identifier, roomId, now, ttlMs, sent) {
+    addApplied(identifier, roomId, now, ttlMs, sent, kind = "apply") {
       q("DELETE FROM net_applied WHERE workspace_id=? AND expires_at<=?").run(workspaceId, now.toISOString());
-      q("INSERT OR REPLACE INTO net_applied (workspace_id, identifier, room_id, expires_at, sent) VALUES (?,?,?,?,?)")
-        .run(workspaceId, identifier, roomId, new Date(now.getTime() + ttlMs).toISOString(), sent ? 1 : 0);
+      q("INSERT OR REPLACE INTO net_applied (workspace_id, identifier, room_id, expires_at, sent, kind) VALUES (?,?,?,?,?,?)")
+        .run(workspaceId, identifier, roomId, new Date(now.getTime() + ttlMs).toISOString(), sent ? 1 : 0, kind);
     },
-    takeApplied(identifier, roomId, now) {
-      return Number(q("DELETE FROM net_applied WHERE workspace_id=? AND identifier=? AND room_id=? AND expires_at>?").run(workspaceId, identifier, roomId, now.toISOString()).changes) > 0;
+    takeApplied(identifier, roomId, now, kind = "apply") {
+      return Number(q("DELETE FROM net_applied WHERE workspace_id=? AND identifier=? AND room_id=? AND kind=? AND expires_at>?").run(workspaceId, identifier, roomId, kind, now.toISOString()).changes) > 0;
     },
-    unsentApplied(identifier, now) {
-      return (q("SELECT room_id FROM net_applied WHERE workspace_id=? AND identifier=? AND sent=0 AND expires_at>? AND (next_try_at IS NULL OR next_try_at<=?) ORDER BY rowid").all(workspaceId, identifier, now.toISOString(), now.toISOString()) as { room_id: string }[]).map((r) => r.room_id);
+    unsentApplied(identifier, now, kind = "apply") {
+      return (q("SELECT room_id FROM net_applied WHERE workspace_id=? AND identifier=? AND kind=? AND sent=0 AND expires_at>? AND (next_try_at IS NULL OR next_try_at<=?) ORDER BY rowid").all(workspaceId, identifier, kind, now.toISOString(), now.toISOString()) as { room_id: string }[]).map((r) => r.room_id);
     },
-    markAppliedSent(identifier, roomId) { q("UPDATE net_applied SET sent=1 WHERE workspace_id=? AND identifier=? AND room_id=?").run(workspaceId, identifier, roomId); },
-    failApplied(identifier, roomId, now) {
-      const r = q("SELECT tries FROM net_applied WHERE workspace_id=? AND identifier=? AND room_id=?").get(workspaceId, identifier, roomId) as { tries: number } | undefined;
+    markAppliedSent(identifier, roomId, kind = "apply") { q("UPDATE net_applied SET sent=1 WHERE workspace_id=? AND identifier=? AND room_id=? AND kind=?").run(workspaceId, identifier, roomId, kind); },
+    failApplied(identifier, roomId, now, kind = "apply") {
+      const r = q("SELECT tries FROM net_applied WHERE workspace_id=? AND identifier=? AND room_id=? AND kind=?").get(workspaceId, identifier, roomId, kind) as { tries: number } | undefined;
       if (!r) return 0;
       const tries = r.tries + 1, delay = Math.min(30_000 * 2 ** (tries - 1), 6 * 60 * 60_000);
-      q("UPDATE net_applied SET tries=?, next_try_at=? WHERE workspace_id=? AND identifier=? AND room_id=?").run(tries, new Date(now.getTime() + delay).toISOString(), workspaceId, identifier, roomId);
+      q("UPDATE net_applied SET tries=?, next_try_at=? WHERE workspace_id=? AND identifier=? AND room_id=? AND kind=?").run(tries, new Date(now.getTime() + delay).toISOString(), workspaceId, identifier, roomId, kind);
       return tries;
     },
     addInvite(i) {
