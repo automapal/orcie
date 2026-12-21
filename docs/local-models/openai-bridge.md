@@ -51,10 +51,10 @@ the upstream key never reaches an agent container or Orcie's own config.
 
 ## 4. Register in Orcie (#558 Local model)
 
-Add the bridge as a Local model: URL `http://<bridge-host>:4000`, key = the bridge key, and an accepted alias equal to
-the `model_name` from the config (`my-model`). The #558 proxy rewrites `body.model` to the alias you registered, so
-the agent can use whatever name its runner sends and LiteLLM still receives a `model_name` it routes. Claude Code may
-print `unrecognized_model` for the alias. It is a warning and the turn completes.
+Add the bridge as a Local model: URL `http://<bridge-host>:4000`, key = the bridge key, and model = the `model_name`
+from the config (`my-model`). Orcie runs Claude Code with an alias it accepts (`--model sonnet`), because Claude Code
+refuses an unknown name such as `qwen2.5:7b` with `unrecognized_model` before it sends anything. The #558 proxy rewrites
+`body.model` to the model you registered, so LiteLLM receives `my-model`, a `model_name` it routes.
 
 Probe it from the Orcie host before relying on it:
 
