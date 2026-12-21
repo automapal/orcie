@@ -209,3 +209,22 @@ describe("our own applications (2b)", () => {
     b.close();
   });
 });
+
+describe("closeApply (the host shared the room itself)", () => {
+  it("answers the open apply for that room with no frame, settles its item and publishes the count", () => {
+    const { rp, log } = make();
+    rp.inboundApply("p1", "room1");
+    log.events.length = 0;
+    rp.closeApply("room1", "p1");
+    expect(rp.list()).toEqual([]); expect(log.events).toEqual([0]); expect(log.settled).toHaveLength(1);
+    expect(log.sent).toEqual([]); expect(log.shared).toEqual([]);
+    expect(log.audit.join("\n")).toContain("closed: room shared");
+  });
+  it("leaves other rooms, other Orcies and an empty list alone (no event)", () => {
+    const { rp, log } = make();
+    rp.inboundApply("p1", "room1");
+    log.events.length = 0;
+    rp.closeApply("room2", "p1"); rp.closeApply("room1", "p9");
+    expect(rp.list()).toHaveLength(1); expect(log.events).toEqual([]);
+  });
+});

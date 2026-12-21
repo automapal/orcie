@@ -18,6 +18,8 @@ export interface RoomHostDeps {
   audit(kind: string, detail: string): void;
   /** The room changed (a peer or agent was removed); the owner's pages refetch. */
   changed?(conversationId: string): void;
+  /** The room was shared with the pairing (the invite is out): an open application of that Orcie for it is answered by this. */
+  shared?(conversationId: string, peerId: string): void;
   now(): Date;
   /** C3 #359: received live states of the remote agents (in memory; expired or absent reads idle). */
   activity?: RoomActivityStore;
@@ -65,6 +67,7 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
           d.send(id, "room.orgs", { roomId: conversationId, orgs: others });
         }
       }
+      d.shared?.(conversationId, peerId);
       return { ok: true };
     },
     removePeer(conversationId, peerId) {

@@ -128,6 +128,22 @@ export function createRoomPending(d: RoomPendingDeps) {
       d.audit("room.answered", `pairing ${peerId}: room ${accept ? "accepted" : "declined"} our application (${roomId})`);
     },
 
+    /** The host shared `roomId` with the pairing (an invite went out): its open application for that room is answered by it, with no frame. */
+    closeApply(roomId: string, peerId: string): void {
+      const name = d.nameOf(peerId); if (!name) return;
+      const identifier = `${name.toLowerCase()}${IDENTIFIER_SUFFIX}`;
+      let any = false;
+      for (const p of d.store.pendingList(d.now())) {
+        if (p.kind !== "apply" || p.identifier !== identifier || p.roomId !== roomId) continue;
+        const h = d.store.pendingHandle(p.id);
+        if (!d.store.answerPending(p.id, d.now())) continue;
+        if (h !== undefined) d.settle?.(h);
+        d.audit("room.pending_answered", `apply from ${p.identifier} closed: room shared with it at ${iso(d.now().getTime())}`);
+        any = true;
+      }
+      if (any) changed();
+    },
+
     answer(id: number, accept: boolean): AnswerResult {
       const p = d.store.pendingList(d.now()).find((x) => x.id === id);
       if (!p) return { ok: false, status: 404, code: "pending_not_found" };
