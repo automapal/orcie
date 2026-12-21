@@ -2571,6 +2571,10 @@
  "roomPending.accept": "接受",
  "roomPending.decline": "拒绝",
  "roomPending.gone": "该请求已被回复或已过期。",
+ "roomPending.consentInvite": "{orgs} 及这些 Orcie 从现在起将看到此房间中的每条消息。该名单由房主发送，我们无法核实。",
+ "roomPending.consentInviteNone": "{who} 及其 Orcie 从现在起将看到此房间中的每条消息。房主没有发送房间内其他成员的名单。",
+ "roomPending.consentApply": "{who} 及其 Orcie 从现在起将看到此房间中的每条消息。",
+ "roomPending.pairs": "这也会将你的 Orcie 与 {org} 配对。",
  "hire.account": "账号",
  "hire.err.account_not_for_provider": "这个账号不是这个 Orcie 上 Claude 的账号。请选另一个账号，或在“设置 → AI 服务商”中登录。",
  "agent.res.accountChanged": "{name} 会在当前回复结束后切换账号并重启。记忆和工作会保留。"

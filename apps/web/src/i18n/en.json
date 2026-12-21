@@ -2613,6 +2613,10 @@
  "roomPending.accept": "Accept",
  "roomPending.decline": "Decline",
  "roomPending.gone": "That request has already been answered or has expired.",
+ "roomPending.consentInvite": "{orgs} and these Orcies will see every message in this room from now on. The host sent this list and we can’t verify it.",
+ "roomPending.consentInviteNone": "{who} and its Orcies will see every message in this room from now on. The host didn’t send a list of who else is in it.",
+ "roomPending.consentApply": "{who} and its Orcies will see every message in this room from now on.",
+ "roomPending.pairs": "This also pairs your Orcie with {org}.",
  "hire.account": "Account",
  "hire.err.account_not_for_provider": "That account isn't one of Claude's accounts on this Orcie. Pick another account or sign in under Settings → AI providers.",
  "agent.res.accountChanged": "{name} will switch accounts once its current reply is done, then restart. Memory and work carry over."
