@@ -1,0 +1,86 @@
+// #558 slice 1: the local endpoint routes over HTTP, against a stub upstream. Author: automapal-orcie-be.
+import { mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { ownerSession } from "./browser-auth.js";
+
+let dir = ""; let srv: RunningServer | undefined; const servers: http.Server[] = [];
+afterEach(async () => { await srv?.stop(); srv = undefined; for (const s of servers.splice(0)) s.close(); if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+async function upstream(ok = true) {
+  const seen: { path: string; headers: http.IncomingHttpHeaders }[] = [];
+  const s = http.createServer((req, res) => {
+    let t = ""; req.on("data", (d) => (t += d)); req.on("end", () => {
+      seen.push({ path: req.url ?? "", headers: req.headers });
+      const b = t ? JSON.parse(t) : {};
+      res.writeHead(ok ? 200 : 404, { "content-type": "application/json" });
+      if (!ok) return void res.end("{}");
+      if (req.url === "/v1/models") return void res.end(JSON.stringify({ data: [{ id: "qwen" }] }));
+      const last = b.messages[b.messages.length - 1];
+      const content = Array.isArray(last.content) ? [{ type: "text", text: "sunny" }] : b.tools ? [{ type: "tool_use", id: "t1", name: "get_weather", input: { city: "Paris" } }] : [{ type: "text", text: "hi" }];
+      res.end(JSON.stringify({ type: "message", role: "assistant", content }));
+    });
+  });
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r)); servers.push(s);
+  return { url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, seen, close: () => s.close() };
+}
+async function boot() {
+  dir = mkdtempSync(join(tmpdir(), "orcie-local-"));
+  const providers = createProviderRegistry(); providers.register(new FakeProvider("claude"));
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude" });
+  const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+  const call = (method: string, path: string, body?: unknown, withCsrf = true) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, ...(withCsrf ? { "x-csrf-token": csrf } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { call };
+}
+const A = "/api/providers/local/accounts";
+
+describe("local endpoints over HTTP (#558)", () => {
+  it("registers after a passing probe, lists, re-checks and forgets; the key and address stay out of the audit", async () => {
+    const up = await upstream(); const { call } = await boot();
+    const r = await call("POST", A, { label: "Mac Studio", baseUrl: up.url, key: "sekret-key-123" });
+    expect(r.status).toBe(200);
+    const { account } = await r.json() as { account: { id: string; baseUrl: string; hasKey: boolean; models: string[]; toolsOk: Record<string, boolean> } };
+    expect(account).toMatchObject({ baseUrl: up.url, hasKey: true, models: ["qwen"], toolsOk: { qwen: true } });
+    expect(JSON.stringify(account)).not.toContain("sekret");
+    const list = await (await call("GET", A)).json() as { accounts: { label: string }[] };
+    expect(list.accounts.map((x) => x.label)).toEqual(["Mac Studio"]);
+    expect((await call("POST", `${A}/${account.id}/check`)).status).toBe(200);
+    const audit = JSON.stringify(await (await call("GET", "/api/audit")).json());
+    expect(audit).toContain("provider.local_added"); expect(audit).toContain("provider.local_checked");
+    expect(audit).not.toContain("sekret"); expect(audit).not.toContain(up.url);
+    expect((await call("DELETE", `${A}/${account.id}`)).status).toBe(204);
+    expect(((await (await call("GET", A)).json()) as { accounts: unknown[] }).accounts).toEqual([]);
+  });
+
+  it("refuses: bad body, taken label, bad address, unreachable, not the Anthropic API; stores nothing on a refusal", async () => {
+    const up = await upstream(); const bad = await upstream(false); const { call } = await boot();
+    const code = async (r: Response) => [r.status, ((await r.json()) as { code?: string }).code];
+    expect(await code(await call("POST", A, { label: "", baseUrl: up.url }))).toEqual([400, "bad_label"]);
+    expect(await code(await call("POST", A, { label: "x", baseUrl: "http://169.254.169.254" }))).toEqual([400, "local_bad_url"]);
+    expect(await code(await call("POST", A, { label: "x", baseUrl: up.url, extra: 1 }))).toEqual([400, "bad_request"]);
+    expect(await code(await call("POST", A, { label: "x", baseUrl: bad.url }))).toEqual([502, "local_not_anthropic_api"]);
+    const dead = await upstream(); dead.close(); await new Promise((r) => setTimeout(r, 20));
+    expect(await code(await call("POST", A, { label: "x", baseUrl: dead.url }))).toEqual([502, "local_unreachable"]);
+    expect(((await (await call("GET", A)).json()) as { accounts: unknown[] }).accounts).toEqual([]);
+    expect((await call("POST", A, { label: "Dup", baseUrl: up.url })).status).toBe(200);
+    expect(await code(await call("POST", A, { label: "dup", baseUrl: up.url }))).toEqual([409, "label_taken"]);
+  });
+
+  it("is owner-only and CSRF-protected", async () => {
+    const up = await upstream(); const { call } = await boot();
+    expect((await call("POST", A, { label: "x", baseUrl: up.url }, false)).status).toBe(403);
+    expect((await fetch(`${srv!.url}${A}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBeGreaterThanOrEqual(401);
+  });
+
+  it("keeps the key in credentials only (not in the database)", async () => {
+    const up = await upstream(); const { call } = await boot();
+    await call("POST", A, { label: "k", baseUrl: up.url, key: "sekret-key-123" });
+    for (const f of readdirSync(dir).filter((n) => n.endsWith(".db"))) expect(readFileSync(join(dir, f)).includes("sekret-key-123")).toBe(false);
+  });
+});

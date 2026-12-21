@@ -1,6 +1,7 @@
 import type { Ask } from "./domain/requests.js";
 import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ProviderAccount, ProviderAccountKind, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
 
+export interface LocalEndpointRow { baseUrl: string; hasKey: boolean; models: string[]; toolsOk: Record<string, boolean>; lastCheck: string }
 export interface NewMessage {
   readonly conversationId: string;
   readonly senderId: string;
@@ -133,6 +134,9 @@ export interface Store {
   addProviderAccount(providerId: string, label: string, kind: ProviderAccountKind): { ok: true; account: ProviderAccount } | { ok: false; code: "label_taken" };
   renameProviderAccount(providerId: string, accountId: string, label: string): { ok: true; account: ProviderAccount } | { ok: false; code: "account_unknown" | "label_taken" };
   removeProviderAccount(providerId: string, accountId: string): boolean;
+  /** #558: a local endpoint's address and last probe, by account id. */
+  localEndpoint(accountId: string): LocalEndpointRow | undefined;
+  setLocalEndpoint(accountId: string, e: LocalEndpointRow): void;
   /** The active agents that run on this account. */
   agentsOnAccount(providerId: string, accountId: string): AgentRow[];
   /** The disk limit: the owner's size for /data. Undefined for an unknown or retired agent. */

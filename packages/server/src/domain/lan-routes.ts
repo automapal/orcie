@@ -11,6 +11,7 @@
 export const LAN_SECRET: ReadonlySet<string> = new Set([
   "POST /api/exports",
   "GET /api/exports/:id/file",
+  "POST /api/providers/local/accounts", // carries the endpoint's key
   "POST /api/imports",
   "POST /api/imports/:id/preview",
   "GET /api/reset/:token",
@@ -64,6 +65,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "DELETE /api/invite-links/:id",
   "DELETE /api/invites/:id",
   "DELETE /api/peers/:id",
+  "POST /api/providers/local/accounts/:accountId/check",
   "PUT /api/peers/:id/shared-agents/:agentId",
   "DELETE /api/peers/:id/shared-agents/:agentId",
   "PUT /api/agents/:id/peer-budget",
