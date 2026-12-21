@@ -298,6 +298,22 @@ describe("D105: room.post, the guest owner's own post", () => {
     await r.handlers["room.post"](post("pA", "r1", "x", "n20")); // the 21st new id
     expect(answers.at(-1)!.result).toBe("room_post_rate");
   });
+  it("#122: resends of a stored post id are capped at 120 a minute per peer; over it they get no answer; the minute starts fresh", async () => {
+    const stored = new Set<string>();
+    posts = []; answers = []; stores = true;
+    const r = boot({ answer: (peerId, x) => { answers.push({ peerId, ...x }); }, hooks: { seen: (x) => stored.has(x.postId), post: (p) => { posts.push(p); stored.add(p.postId); return true; } } });
+    share("r1", "pA");
+    await r.handlers["room.post"](post("pA", "r1", "same", "pSame")); // stored
+    for (let i = 0; i < 120; i++) await r.handlers["room.post"](post("pA", "r1", "same", "pSame"));
+    expect(answers).toHaveLength(121);
+    for (let i = 0; i < 50; i++) await r.handlers["room.post"](post("pA", "r1", "same", "pSame"));
+    expect(answers).toHaveLength(121);
+    expect(posts).toHaveLength(121);
+    expect(refusals()).toEqual(["pairing pA: room.post refused: resend_rate"]); // the 50 refusals are one audit row a minute (#122 item 1)
+    t0 += 61_000;
+    await r.handlers["room.post"](post("pA", "r1", "same", "pSame"));
+    expect(answers).toHaveLength(122);
+  });
   it("the guest owner's name, if sent, reaches the hook (the host cleans it again); a bad one makes the frame bad", async () => {
     const r = bootP(); share("r1", "pA");
     await r.handlers["room.post"]({ peerId: "pA", frame: frame("room.post", { roomId: "r1", postId: "n1", text: "hi", name: "Dana Lee" }) });
