@@ -60,7 +60,7 @@ export function createFileTools(d: FileToolDeps): FileTools {
     const id = arg(args, "id", 40)!;
     const f = FILE_ID_PATTERN.test(id) ? d.store.file(id) : undefined;
     // Membership now, on every call: after a removal or a lay-off it is the same answer as a file that doesn't exist.
-    if (!f || !d.isMember(ctx.agentId, f.conversationId)) throw new Error("no such file");
+    if (!f || f.state !== undefined || !d.isMember(ctx.agentId, f.conversationId)) throw new Error("no such file");
     const now = d.clock.now().getTime();
     const recent = (served.get(ctx.agentId) ?? []).filter((x) => now - x.at < DAY_MS);
     const used = recent.reduce((a, x) => a + x.bytes, 0);
