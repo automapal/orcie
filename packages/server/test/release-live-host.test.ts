@@ -55,7 +55,7 @@ describe("release-brew.sh with a red live check (stub repo)", () => {
     const bare = join(t, "origin.git"); sh(t, "clone", "-q", "--bare", repo, bare); sh(repo, "remote", "add", "origin", bare); sh(repo, "fetch", "-q", "origin");
     // gh repo clone <repo> <dir>: an empty release repo with one commit and no tags. Any other gh call fails the test.
     put(join(bin, "gh"), `#!/bin/bash\nif [ "$1 $2" = "repo clone" ]; then git init -q "$4" && git -C "$4" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "orcie 0.0.1 (built from automapal/orcie 0000000)"; exit 0; fi\necho "unexpected gh $*" >&2; exit 9\n`);
-    const r = spawnSync("bash", ["scripts/release-brew.sh"], { cwd: repo, env: homeCache ? { ...process.env, ORCIE_RELEASE_FAST: "0", PATH: `${bin}:${process.env.PATH}`, HOME: t, XDG_CACHE_HOME: "" } : { ...process.env, ORCIE_RELEASE_FAST: "0", PATH: `${bin}:${process.env.PATH}`, XDG_CACHE_HOME: cache }, encoding: "utf8", timeout: 60_000 });
+    const r = spawnSync("bash", ["scripts/release-brew.sh"], { cwd: repo, env: homeCache ? { ...process.env, ORCIE_RELEASE_FAST: "0", PATH: `${bin}:${process.env.PATH}`, HOME: t, XDG_CACHE_HOME: "" } : { ...process.env, ORCIE_RELEASE_FAST: "0", PATH: `${bin}:${process.env.PATH}`, XDG_CACHE_HOME: cache, HOME: "/nonexistent-home" }, encoding: "utf8", timeout: 60_000 });
     const out = `${r.stdout}${r.stderr}`;
     const short = sh(repo, "rev-parse", "--short=7", "HEAD");
     return { r, out, short, repo, cache, mark, t, seen };
