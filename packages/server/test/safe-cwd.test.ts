@@ -32,5 +32,5 @@ describe("leaveStartFolder", () => {
     };
     expect(run(false)).toMatch(/getcwd/);
     expect(run(true)).toBe("");
-  });
+  }, 120_000); // two node startups; on a loaded Mac the default 20 s limit was not enough
 });
