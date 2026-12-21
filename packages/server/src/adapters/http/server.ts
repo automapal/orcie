@@ -1473,6 +1473,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const hiring = createHiring({
     plans: hirePlans,
     setOrg: (id, org) => hrSetOrg(id, org),
+    ownerNames: () => people.list().filter((o) => o.role === "owner").flatMap((o) => [o.id, o.displayName, ownerLabel(o)]),
     store, providerIds: hireableProviderIds, signedIn: providerSignedIn, models: (pid) => providers.models(pid), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
