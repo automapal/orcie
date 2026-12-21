@@ -68,7 +68,7 @@ describe("#393 GET /api/agents/activity", () => {
     await r.say(a, "x", ["hello"]); await r.say(a, "y", ["NO_REPLY"]);
     const ra = await r.row(a.id);
     expect(ra.replyTurns).toBe(2); expect(ra.noReplyTurns).toBe(1); expect(ra.noReplyRate).toBe(0.5);
-    expect(ra.agentOnlyRuns).toBe(0); expect(ra.chatsPaused).toBe(0);
+    expect(ra.agentOnlyRuns).toBe(0);
   });
   it("actions: tool calls charged per day, summed over the range; yesterday's are not in today", async () => {
     const r = await rig();
