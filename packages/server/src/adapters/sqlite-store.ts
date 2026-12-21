@@ -16,6 +16,7 @@ const noticeParamsOf = (raw: string | null | undefined): { noticeParams?: Notice
 
 /** conversation-router EXTERNAL_PROVIDER: an external agent has no container, so no web or browser of its own. */
 const EXTERNAL = "external";
+const HOST = "host"; // HOST_PROVIDER (host-provider.ts); a host agent runs in the owner's tmux, not a container
 
 // Loaded through require so test runners that do not know the node:sqlite builtin still work.
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -113,6 +114,25 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!agentCols.includes("browser_on")) db.exec("ALTER TABLE agents ADD COLUMN browser_on INTEGER NOT NULL DEFAULT 0");
   if (!agentCols.includes("shared_rooms_off")) db.exec("ALTER TABLE agents ADD COLUMN shared_rooms_off INTEGER NOT NULL DEFAULT 0"); // D119
   if (!agentCols.includes("sudo_on")) db.exec("ALTER TABLE agents ADD COLUMN sudo_on INTEGER NOT NULL DEFAULT 0"); // D71: off for every agent
+  // D152 (owner #446): sudo is on by default for every container agent. One-time migration, run when `sudo_default` is added: each
+  // agent gets sudo unless it is HR, a host or external agent, or the owner's last recorded switch (audit `agent.sudo`, "x -> false")
+  // was off. The container is recreated with the new label by the agent's next ensure, i.e. at its next turn, never mid-turn.
+  if (!agentCols.includes("sudo_default")) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec("ALTER TABLE agents ADD COLUMN sudo_default INTEGER NOT NULL DEFAULT 1");
+      const off = new Set<string>();
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit'").get()) {
+        const last = new Map<string, boolean>();
+        for (const r of db.prepare("SELECT agent_id, detail FROM audit WHERE workspace_id=? AND kind='agent.sudo' AND agent_id IS NOT NULL ORDER BY id").all(workspaceId) as Array<{ agent_id: string; detail: string }>) last.set(r.agent_id, /-> true$/.test(r.detail));
+        for (const [id, on] of last) if (!on) off.add(id);
+      }
+      for (const r of db.prepare("SELECT id FROM agents WHERE workspace_id=? AND retired=0 AND role<>'hr' AND provider_id NOT IN (?,?) AND sudo_on=0").all(workspaceId, EXTERNAL, HOST) as Array<{ id: string }>) {
+        if (!off.has(r.id)) db.prepare("UPDATE agents SET sudo_on=1 WHERE workspace_id=? AND id=?").run(workspaceId, r.id);
+      }
+      db.exec("COMMIT");
+    } catch (e) { try { db.exec("ROLLBACK"); } catch { /* already rolled back */ } throw e; }
+  }
   // D62 (owner, 2026-12-05): web and the browser are on by default for every container agent, existing ones included, HR too.
   // `browser_set_by` is 'owner' once the owner has set either switch, NULL while it was never set, so the switch-on below can
   // tell an owner's explicit off from the old default. Run once, when the column is added: before it, the only record of an
@@ -290,7 +310,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         throw e;
       }
       q("UPDATE agents SET browser_on=?, browser_set_by=? WHERE workspace_id=? AND id=?").run(browser ? 1 : 0, setBy, workspaceId, id);
-      return { id, name, providerId, model, dmId, role, cpus, memoryMb, profile: prof, web, browser, sudo: false, org: { team: "", manager: "", responsibilities: "" } };
+      // D152: sudo is on for a new container agent; not for HR, a host or an external agent.
+      const sudo = role !== "hr" && providerId !== EXTERNAL && providerId !== HOST;
+      if (sudo) q("UPDATE agents SET sudo_on=1 WHERE workspace_id=? AND id=?").run(workspaceId, id);
+      return { id, name, providerId, model, dmId, role, cpus, memoryMb, profile: prof, web, browser, sudo, org: { team: "", manager: "", responsibilities: "" } };
     },
     retire(agentId) {
       const r = q("UPDATE agents SET retired=1 WHERE workspace_id=? AND id=? AND retired=0").run(workspaceId, agentId);

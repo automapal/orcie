@@ -141,6 +141,8 @@ COPY packages/agent/bin/orcie-tool /usr/local/bin/orcie-tool
 RUN chmod 0755 /usr/local/bin/orcie-tool \
  && for t in remember recall list_rooms read_room send_message remind_me still_working task_next task_add task_finish list_reminders cancel_reminder promise_add promise_list promise_done promise_cancel ask_owner check_request use_approval report_status fetch_file share_file request_browser_help hire_agent propose_plan set_agent_org create_room; do ln -s orcie-tool "/usr/local/bin/$t"; done
 COPY packages/agent/gitconfig /etc/gitconfig
+# D152: a sudo container reads its system git config from here (GIT_CONFIG_SYSTEM): a read-only volume holds this directory, and /etc/gitconfig is one file.
+COPY packages/agent/gitconfig /usr/local/share/orcie/gitconfig
 # The tool hooks (D37, D39) as managed settings: root-owned, so the agent cannot change them, and they apply even though the
 # CLI runs with --setting-sources "" (no user or project settings, which the agent could write).
 COPY packages/agent/managed-settings.json /etc/claude-code/managed-settings.json

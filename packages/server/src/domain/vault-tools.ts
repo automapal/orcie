@@ -31,8 +31,10 @@ export function createVaultTools(o: {
    * Absent: every provider counts as asking (tests).
    */
   serverDecides?: (agentId: string, tool: string) => boolean;
-  /** D71: whether the agent has sudo in its container; such an agent gets no secret (vault_get and vault_fill: `vault_sudo`). */
+  /** D71/D152: whether the agent has sudo in its container; it still gets its passwords, and vault.get / vault.fill are audited "(sudo)". */
   sudo?: (agentId: string) => boolean;
+  /** D152: whether the agent's sudo container had a tampered /etc/ld.so.preload at this turn's start; the vault is refused (`vault.refused tampered`). */
+  tampered?: (agentId: string) => boolean;
   /**
    * Called after a successful get, before the secret is returned: the D37 egress rules start here, and (D69) the agent's browser
    * sidecar is held. A throw or a rejection refuses the get: the secret is not returned.
@@ -52,7 +54,7 @@ export function createVaultTools(o: {
   hasBrowser?: (agentId: string) => boolean;
 }): VaultTools {
   const record = (ctx: ToolContext, kind: string, detail: string) =>
-    o.audit.record({ kind, agentId: ctx.agentId, conversationId: ctx.conversationId, detail }, o.clock.now());
+    o.audit.record({ kind, agentId: ctx.agentId, conversationId: ctx.conversationId, detail: (kind === "vault.get" || kind === "vault.fill") && o.sudo?.(ctx.agentId) ? `${detail} (sudo)` : detail }, o.clock.now());
   const args0 = (v: unknown, keys: readonly string[]): Record<string, unknown> => {
     if (typeof v !== "object" || v === null || Array.isArray(v) || Object.keys(v).some((k) => !keys.includes(k))) throw new Error("bad arguments");
     return v as Record<string, unknown>;
@@ -92,10 +94,7 @@ export function createVaultTools(o: {
     call: ((ctx: ToolContext, name: "vault_list" | "vault_get" | "vault_fill", args: unknown): string | Promise<string> => {
       // The flag first: while it is off, nothing below runs, so grants and entries are never even looked at.
       if (!o.enabled) { record(ctx, "vault.off", name); throw new Error(VAULT_OFF); }
-      if (name !== "vault_list" && o.sudo?.(ctx.agentId)) {
-        record(ctx, "vault.refused", `${name}: vault_sudo`);
-        throw new Error("vault_sudo: passwords are not available to an agent with sudo in its container; the owner can turn sudo off in Settings → Agents");
-      }
+      if (o.tampered?.(ctx.agentId)) { record(ctx, "vault.refused", `${name} tampered`); const m = "refused: this container's library preload was changed, so the vault is closed for this turn"; if (name === "vault_fill") return Promise.reject(new Error(m)); throw new Error(m); }
       if (name === "vault_fill") {
         if (o.fillEnabled === false) { record(ctx, "vault.fill", "disabled"); return Promise.reject(new Error("disabled")); }
         return fillCall(ctx, args);

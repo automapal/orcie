@@ -50,6 +50,21 @@ describe("vault tools while VAULT_ENABLED is off", () => {
   });
 });
 
+describe("D152: a sudo agent and the vault", () => {
+  it("gets the secret, audited (sudo); with a tampered ld.so.preload the get is refused, audited vault.refused tampered, and no secret is read", () => {
+    add("github");
+    let tampered = false; let reads = 0;
+    const t = createVaultTools({ enabled: true, vault: () => { reads++; return vault; }, audit, clock, sudo: () => true, tampered: () => tampered });
+    expect(JSON.parse(t.call(ctx(), "vault_get", { service: "github" }) as string).secret).toBe(SECRET);
+    expect(rows().some((r) => r.kind === "vault.get" && /\(sudo\)$/.test(r.detail))).toBe(true);
+    tampered = true; const before = reads;
+    for (const n of ["vault_list", "vault_get"] as const) expect(() => t.call(ctx(), n, n === "vault_get" ? { service: "github" } : {})).toThrow(/preload/);
+    expect(reads).toBe(before);
+    expect(rows().filter((r) => r.kind === "vault.refused").map((r) => r.detail)).toEqual(["vault_get tampered", "vault_list tampered"]);
+    expect(JSON.stringify(audit.recent(100))).not.toContain(SECRET);
+  });
+});
+
 describe("vault tools with the vault on (unit, enabled: true)", () => {
   it("vault_get returns a granted entry with its secret; the audit row names the entry, never the value", () => {
     const e = add("GitHub");

@@ -24,6 +24,8 @@ export interface AgentContainers {
   useBrowser(browserFor: (agentId: string) => boolean): void;
   /** D71: whether the agent's container gets sudo (the owner's switch). */
   useSudo?(sudoFor: (agentId: string) => boolean): void;
+  /** D152: whether the last start of this sudo agent's container found /etc/ld.so.preload non-empty (or could not read it); the vault is refused for the turn then. */
+  tampered?(agentId: string): boolean;
   /** D102: whether relaxed mode is on, asked at every start: then a Codex agent can have its browser too (RELAXED_BROWSER_PROVIDERS). */
   useRelaxed?(relaxed: () => boolean): void;
   /** Told at each start whether the agent's browser had to stay off (D58(d)), so the server can audit it and say so once. */
@@ -124,6 +126,8 @@ export function createAgentContainers(opts: {
   let browserFor: (agentId: string) => boolean = () => false;
   let sudoFor: (agentId: string) => boolean = () => false;
   let relaxedOn: () => boolean = () => false;
+  // D152: agents whose sudo container had a non-empty /etc/ld.so.preload at its last start (a root agent could preload a library into the hook's node).
+  const tamperedIds = new Set<string>();
   // Claude always; in D102 relaxed mode also the providers whose runner can drive the browser.
   // D129: Codex (openai) has its browser in any mode, the guard after vault_get being the sidecar's; the others only relaxed (D102).
   const providerBrowser = (providerId: string) => BROWSER_PROVIDERS.includes(providerId) || (relaxedOn() && RELAXED_BROWSER_PROVIDERS.includes(providerId));
@@ -139,6 +143,7 @@ export function createAgentContainers(opts: {
     token,
     useLimits(fn) { limitsFor = fn; },
     useSudo(fn) { sudoFor = fn; },
+    tampered: (agentId) => tamperedIds.has(agentId),
     useRelaxed(fn) { relaxedOn = fn; },
     useKnown(fn) { opts.knownAgents?.(fn); },
     useDiskSize(fn) { diskSizeFor = fn; },
@@ -269,6 +274,13 @@ export function createAgentContainers(opts: {
         ...diskOf(dataGbOf(agentId)),
         ...(sudoFor(agentId) ? { sudo: true } : {}),
       });
+      // D152: root can write /etc/ld.so.preload (not an Orcie file, so not read-only); cleared at the start, checked at every start.
+      // Exit 0 = absent or empty. Anything else, or a failed check, counts as tampered (fails closed).
+      if (sudoFor(agentId)) {
+        let clean = false;
+        try { clean = (await opts.runtime.exec(agentId, ["sh", "-c", "test ! -s /etc/ld.so.preload"])).code === 0; } catch { clean = false; }
+        if (clean) tamperedIds.delete(agentId); else tamperedIds.add(agentId);
+      } else tamperedIds.delete(agentId);
       // D62: the sidecar starts per turn (browser-sidecars.ts), so a start here no longer says anything about the browser.
       if (browser && info.browserOff) browserOffFor?.(agentId, info.browserOff);
       return info;

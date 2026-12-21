@@ -183,10 +183,20 @@ const AGENT_READY_EVERY_MS = 250;
  * account check fails without a shadow line ("account validation failure, is your account locked?") before sudoers is read.
  * `*` is no password, not locked (`!` would be locked). An existing passwd entry for the uid keeps its name. Run as root.
  */
+/**
+ * D152: Orcie's own files in an image, by directory. A sudo container (root, writable root filesystem) gets each one that exists in
+ * its image as a read-only volume over the same path: root has no SYS_ADMIN, so it cannot remount them, and the hook's node, the
+ * hook scripts, the managed settings and the tools stay the image's own. /usr/local/share/orcie holds the gitconfig copy that
+ * GIT_CONFIG_SYSTEM names in a sudo container (/etc/gitconfig is one file, and a volume holds a directory).
+ */
+export const SUDO_RO_DIRS: readonly string[] = ["/app", "/etc/claude-code", "/etc/codex", "/opt/claude-code", "/opt/dsh", "/opt/gemini-cli", "/usr/local/bin", "/usr/local/share/orcie"];
+export const SUDO_GITCONFIG = "/usr/local/share/orcie/gitconfig";
+
 export function sudoUserScript(uid: string, gid: string): string {
   if (!/^\d{1,10}$/.test(uid) || !/^\d{1,10}$/.test(gid)) throw new Error("bad uid or gid");
   return `u=$(getent passwd ${uid} | cut -d: -f1); if [ -z "$u" ]; then u=agent; echo "agent:x:${uid}:${gid}:agent:/data:/bin/bash" >> /etc/passwd; fi; `
-    + `grep -q "^$u:" /etc/shadow || echo "$u:*:20000:0:99999:7:::" >> /etc/shadow`;
+    + `grep -q "^$u:" /etc/shadow || echo "$u:*:20000:0:99999:7:::" >> /etc/shadow; `
+    + `rm -f /etc/ld.so.preload`; // D152: no preload at the start (the server checks it again at every turn)
 }
 
 /**
@@ -490,6 +500,36 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     }
     await must(["volume", "create", "--label", label, vol]);
     return vol;
+  }
+  /**
+   * D152: the read-only volumes of Orcie's own files for this image: one per directory that exists in it, named by the image id,
+   * ours by label, filled once by a short root run of the image itself (no network), marked when done. Returns [volume, dir] pairs.
+   */
+  const roVolumes = new Map<string, Promise<Array<[string, string]>>>();
+  async function ensureRoVolumes(image: string): Promise<Array<[string, string]>> {
+    const idr = await must(["image", "inspect", "--format", "{{.Id}}", image]);
+    const id = idr.stdout.trim().replace(/^sha256:/, "").slice(0, 12);
+    if (!/^[a-f0-9]{3,12}$/.test(id)) throw new Error("container runtime refused: unexpected image id");
+    let p = roVolumes.get(id);
+    if (!p) {
+      p = (async () => {
+        const vols = SUDO_RO_DIRS.map((d, i) => [`orcie-ro-${id}-${i}`, d] as [string, string]);
+        for (const [v] of vols) {
+          const r = await exec(["volume", "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, v]);
+          if (r.code === 0) { if (r.stdout.trim() !== opts.workspaceId) throw new Error("container runtime refused: a volume with this name is not ours (D34)"); continue; }
+          await must(["volume", "create", "--label", label, v]);
+        }
+        // For each directory: absent in the image -> "-"; else copied once (marker), then listed.
+        const script = vols.map(([, d], i) => `if [ -d ${d} ]; then if [ ! -e /ro/${i}/.orcie-ro ]; then cp -a ${d}/. /ro/${i}/ && touch /ro/${i}/.orcie-ro; fi; echo ${i}; fi`).join("; ");
+        const run = await must(["run", "--rm", "--network", "none", "--user", "0", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--cap-add", "CHOWN", "--cap-add", "FOWNER", "--entrypoint", "sh",
+          ...vols.flatMap(([v], i) => ["--mount", `type=volume,src=${v},dst=/ro/${i}`]), "--", image, "-c", script]);
+        const present = new Set(run.stdout.split("\n").map((x) => x.trim()).filter((x) => /^\d+$/.test(x)).map(Number));
+        return vols.filter((_, i) => present.has(i));
+      })();
+      roVolumes.set(id, p);
+      p.catch(() => roVolumes.delete(id));
+    }
+    return p;
   }
   /**
    * D121: this run of the agent's container as the marker must name it: `net:[inode] <boot id> <PID 1 start time>`, read from
@@ -880,6 +920,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
           // D121: the host block's marker, read-only here; the service waits for it (ORCIE_HOST_BLOCK=1).
           "--label", `${HOST_BLOCK_LABEL}=${blockWant}`,
           ...(block ? ["--env", "ORCIE_HOST_BLOCK=1", "--mount", `type=volume,src=${await ensureHostBlockVolume(spec.agentId, true)},dst=${HOST_BLOCK_DIR},readonly`] : []),
+          // D152: a sudo container's Orcie files are read-only (root can't remount: no SYS_ADMIN), and git reads its system config from there.
+          ...(spec.sudo === true ? [...(await ensureRoVolumes(spec.image)).flatMap(([v, d]) => ["--mount", `type=volume,src=${v},dst=${d},readonly`]), "--env", `GIT_CONFIG_SYSTEM=${SUDO_GITCONFIG}`] : []),
           ...restartFor(spec.disk, restartNo),
           "--", spec.image,
         ]);

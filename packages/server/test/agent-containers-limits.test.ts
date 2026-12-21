@@ -55,3 +55,35 @@ describe("R bounds", () => {
     expect(await rt("x y").engine!()).toBeUndefined();
   });
 });
+
+describe("D152: the per-start ld.so.preload check and idle-only sudo recreation", () => {
+  const mk = (sudo: boolean, exec: (argv: readonly string[]) => Promise<{ code: number; stdout: string; stderr: string }>) => {
+    const ensure = vi.fn(async (_spec: unknown) => ({ state: "running" as const }));
+    const remove = vi.fn(async () => undefined);
+    const rt = { ensure, remove, exec } as unknown as ContainerRuntime;
+    const credsOk = { get: () => "tok", put: () => undefined, remove: () => undefined } as unknown as CredentialStore;
+    const c = createAgentContainers({ runtime: rt, credentials: credsOk, image: "x", dataDir: mkdtempSync(join(tmpdir(), "d152-")) });
+    c.useSudo?.(() => sudo);
+    return { c, ensure, remove };
+  };
+  it("clean preload: not tampered; non-empty or unreadable: tampered, until the next clean start", async () => {
+    let code = 0;
+    const { c } = mk(true, async () => { if (code === 9) throw new Error("gone"); return { code, stdout: "", stderr: "" }; });
+    await c.ensure("ada"); expect(c.tampered?.("ada")).toBe(false);
+    code = 1; await c.ensure("ada"); expect(c.tampered?.("ada")).toBe(true);
+    code = 9; await c.ensure("ada"); expect(c.tampered?.("ada")).toBe(true);
+    code = 0; await c.ensure("ada"); expect(c.tampered?.("ada")).toBe(false);
+  });
+  it("a container without sudo is never checked", async () => {
+    const exec = vi.fn(async () => ({ code: 1, stdout: "", stderr: "" }));
+    const { c } = mk(false, exec);
+    await c.ensure("ada");
+    expect(exec).not.toHaveBeenCalled(); expect(c.tampered?.("ada")).toBe(false);
+  });
+  it("turning sudo on never removes a container: only ensure (the next start) carries the new spec", async () => {
+    const { c, remove, ensure } = mk(true, async () => ({ code: 0, stdout: "", stderr: "" }));
+    await c.ensure("ada");
+    expect(remove).not.toHaveBeenCalled();
+    expect(ensure.mock.calls[0]![0]).toMatchObject({ sudo: true });
+  });
+});
