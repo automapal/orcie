@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
-import { DownloadRefused, FETCH_MAX_BYTES, openShared, writeDownload, writeFetched } from "./files.js";
+import { DownloadRefused, clearDownloads, FETCH_MAX_BYTES, openShared, writeDownload, writeFetched } from "./files.js";
 import { validModel, validSession, validSystem, type Runner } from "./claude.js";
 import { createModelTunnel } from "./model-tunnel.js";
 import type { ProcId } from "./sweep.js";
@@ -238,6 +238,10 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
         if (e instanceof DownloadRefused) return json(e.status, { code: e.code, error: e.message });
         return json(500, { error: e instanceof Error ? e.message.slice(0, 200) : "the download could not be saved" });
       }
+    }
+    if (path === "/downloads" && req.method === "DELETE") {
+      try { return json(200, { removed: clearDownloads(opts.downloadsDir ?? "/data/downloads") }); }
+      catch (e) { return json(500, { error: e instanceof Error ? e.message.slice(0, 200) : "the downloads could not be cleared" }); }
     }
     if (path === "/files/out" && req.method === "GET") {
       const q = new URL(req.url ?? "/", "http://x").searchParams;

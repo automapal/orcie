@@ -23,6 +23,11 @@
 //                                                pointer and clipboard messages (RFB client types 4, 5, 6) while the agent holds
 //                                                control, so the page must not rely on its own state. At most one live view per
 //                                                agent per session; a second closes the first (code 4001).
+// GET  /api/agents/:id/browser/downloads     -> {files: [{name, size, sha256, savedAt}], maxMb}. What the browser saved into the agent's
+//                                                downloads/ folder. While there are any, the agent's file and shell turns are marked untrusted.
+// POST /api/agents/:id/browser/downloads/clear {} -> {removed}. Deletes the files and the list; this (and only this) lifts that mark.
+//                                                Owner only; audited browser.downloads_cleared.
+// GET/PUT /api/browser/download-cap {maxMb}   -> {maxMb}. The per-file cap (default 100, 1..10240); audited browser.download_cap.
 //
 // Owner stream: an event `browser` {agentId, state: BrowserState} whenever the state changes (polled about every 2 s while an
 // owner stream is open, spec 07.1).

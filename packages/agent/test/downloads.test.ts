@@ -79,4 +79,19 @@ describe("PUT /downloads/<name>", () => {
     const dot = await fetch(`${url}/downloads/${encodeURIComponent(".x")}?max=${MB}`, { method: "PUT", headers: auth, body: "x" });
     expect(dot.status).toBe(400);
   });
+  it("DELETE /downloads needs the token and empties the folder, links unfollowed, folder kept", async () => {
+    const root = fresh();
+    const outside = join(root, "outside"); mkdirSync(outside); writeFileSync(join(outside, "keep.txt"), "k");
+    const dl = join(root, "downloads"); mkdirSync(dl); writeFileSync(join(dl, "a.txt"), "x"); mkdirSync(join(dl, "sub")); writeFileSync(join(dl, "sub", "b"), "y"); symlinkSync(outside, join(dl, "ln"));
+    const runner: TurnFn = async function* () { yield { type: "text", text: "ok" }; };
+    server = createAgentService({ token: TOKEN, downloadsDir: dl, storageRoot: root, runner: withDecide(runner, toolAllowed) });
+    server.listen(0, "127.0.0.1"); await once(server, "listening");
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    expect((await fetch(`${url}/downloads`, { method: "DELETE" })).status).toBe(401);
+    expect(existsSync(join(dl, "a.txt"))).toBe(true);
+    const r = await fetch(`${url}/downloads`, { method: "DELETE", headers: { Authorization: `Bearer ${TOKEN}` } });
+    expect([r.status, await r.json()]).toEqual([200, { removed: 3 }]);
+    expect(existsSync(dl)).toBe(true); expect(existsSync(join(dl, "a.txt"))).toBe(false); expect(existsSync(join(dl, "ln"))).toBe(false);
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("k");
+  });
 });

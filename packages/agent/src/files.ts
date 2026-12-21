@@ -1,7 +1,7 @@
 // D63: the agent's side of fetch_file and share_file. The server pushes a fetched file here and pulls a shared one from here
 // (host to container only). This side checks only paths: that a written file lands in the real files folder and that a shared
 // file is a regular file inside the agent's storage. Limits, membership, taint and secrets are the server's.
-import { closeSync, constants, statfsSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, unlinkSync, writeSync, type ReadStream } from "node:fs";
+import { closeSync, constants, readdirSync, rmSync, statfsSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, unlinkSync, writeSync, type ReadStream } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 export const FILE_ID = /^f_[A-Za-z0-9_-]{22}$/;
@@ -97,4 +97,16 @@ export function writeDownload(dir: string, name: string, bytes: Buffer, maxBytes
   closeSync(fd);
   if (realpathSync(dirname(p)) !== folder) { try { unlinkSync(p); } catch { /* gone */ } throw new Error("the downloads folder changed while writing"); }
   return p;
+}
+
+/** The owner's Clear: removes everything in the downloads folder (files, links without following them, folders); returns how many entries. */
+export function clearDownloads(dir: string): number {
+  const want = resolve(dir);
+  let st;
+  try { st = lstatSync(want); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return 0; throw e; }
+  if (st.isSymbolicLink()) { unlinkSync(want); return 1; }
+  if (!st.isDirectory()) return 0;
+  let n = 0;
+  for (const name of readdirSync(want)) { rmSync(join(want, name), { recursive: true, force: true }); n++; }
+  return n;
 }

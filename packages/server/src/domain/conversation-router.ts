@@ -82,6 +82,8 @@ export interface RouterDeps {
   noneSignedIn?: (() => Promise<boolean>) | undefined;
   /** Reminders and promises (U7): open promises go in the memory block; due reminders are delivered by `remind`. */
   reminders?: ReminderStore | undefined;
+  /** #568: the agent has browser downloads in its storage (the manifest has rows): its file and shell tools read untrusted bytes. */
+  downloads?: { has(agentId: string): boolean; pump?(agentId: string): Promise<void> } | undefined;
   /** Pause all (U8): while paused no turn starts and nothing is posted; messages stay unseen until resume. */
   control?: ControlStore | undefined;
   /** #421: daily token and action limits stop an agent only when this is true. Off until per-agent token tracking is solid; usage is still counted. */
@@ -231,6 +233,9 @@ export function lastBlock(blocks: readonly string[]): string {
 
 /** #407: this many agent-only messages in a row and a wake says so; a name-only reply then wakes as unasked. */
 export const AGENT_RUN_SENSE = 4;
+
+/** #568: the provider's own tools that read or change files or run commands, so can read a downloaded file. */
+const FILE_SHELL_TOOLS: ReadonlySet<string> = new Set(["Bash", "Read", "Glob", "Grep", "Edit", "Write", "NotebookEdit"]);
 
 export function createRouter(d: RouterDeps): Router {
   // #407: per agent and UTC day, what the Agents overview shows about replies: turns run, turns that ended in NO_REPLY (or a dropped
@@ -847,6 +852,8 @@ export function createRouter(d: RouterDeps): Router {
             usedTools = true;
             if (!isPlatformToolEvent(ev.name) && !NO_ACTION_TOOLS.has(ev.name)) countRanAction();
             const io = !isWebTool(ev.name) && !isPlatformToolEvent(ev.name);
+            // #568: while the agent has downloads, the first file or shell tool of a turn marks the turn untrusted (D30; relaxed mode as usual).
+            if (FILE_SHELL_TOOLS.has(ev.name) && d.downloads?.has(agentId) === true) taintNow();
             const input = io && typeof ev.input === "string" && ev.input !== "" ? ev.input : undefined;
             const opened = isWebTool(ev.name) ? (taintNow(), startItem(ev.name, undefined, webSummary(ev.name, ev.host), undefined, input !== undefined))
               : !isPlatformToolEvent(ev.name) ? startItem(ev.name, undefined, builtinSummary(ev.name, redactor.quiet(typeof ev.summary === "string" ? ev.summary : "")), undefined, input !== undefined) : undefined;
@@ -874,6 +881,8 @@ export function createRouter(d: RouterDeps): Router {
         if (rt !== undefined && e instanceof Error && e.message === RESTRICTED_UNSUPPORTED) refusedRestricted = true; else throw e;
       } finally {
         await checkCalls(); // D129: before the reply is posted, however the turn ended
+        // #568: files the browser saved during the turn are handed to the agent's downloads folder (never fails the turn).
+        if (d.downloads?.pump) await d.downloads.pump(agentId).catch(() => undefined);
         const tail = replyStream.flush(); // every way out: done, stopped, failed or timed out
         if (tail) { text += tail; if (blocks.length) blocks[blocks.length - 1] += tail; else blocks.push(tail); }
         const hits = redactor.counts();

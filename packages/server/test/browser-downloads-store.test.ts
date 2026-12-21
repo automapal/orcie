@@ -32,4 +32,11 @@ describe("download manifest", () => {
     s.add("a1", { name: "x", size: 1, sha256: "a" }, at); s.close(); s = openSqliteDownloads(dir);
     expect(s.has("a1")).toBe(true);
   });
+  it("the per-file cap is 100 MB until set, then kept across a reopen, and refuses nonsense", () => {
+    expect(s.maxMb()).toBe(100);
+    s.setMaxMb(250); s.close(); s = openSqliteDownloads(dir);
+    expect(s.maxMb()).toBe(250);
+    for (const bad of [0, -1, Number.NaN, 20_000]) expect(() => s.setMaxMb(bad)).toThrow();
+    expect(s.maxMb()).toBe(250);
+  });
 });
