@@ -26,6 +26,8 @@ export interface RoomPendingDeps {
   sendLeave?(peerId: string, roomId: string): boolean;
   /** The guest owner accepted an invite: makes the mirror from the invite as it was received. */
   adopt?(peerId: string, inv: InviteData): void;
+  /** Why accepting an invite would make no mirror (the room already has one, or the pairing is at its room limit), if so. */
+  adoptBlock?(peerId: string, roomId: string): "room_exists" | "room_limit" | undefined;
   /** The owner accepted a guest's application: share the room with the pairing (sends the invite). */
   share(roomId: string, peerId: string): boolean; // true when the room is now shared
   audit(kind: string, detail: string): void;
@@ -43,7 +45,7 @@ export interface RoomPendingDeps {
 }
 
 export type ApplyResult = { ok: true } | { ok: false; status: 429; code: "rate_limited" | "pending_full" };
-export type AnswerResult = { ok: true } | { ok: false; status: 404; code: "pending_not_found" };
+export type AnswerResult = { ok: true } | { ok: false; status: 404; code: "pending_not_found" } | { ok: false; status: 409; code: "room_exists" | "room_limit" };
 
 export const IDENTIFIER_SUFFIX = ".user.orcie.automapal.com";
 
@@ -56,7 +58,7 @@ export function createRoomPending(d: RoomPendingDeps) {
     const name = p.identifier.endsWith(IDENTIFIER_SUFFIX) ? p.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : undefined;
     const x = (name ? d.describe?.(p.kind, name, p.roomId) : undefined) ?? { title: null, org: null, fingerprint: null };
     const inv = p.kind === "invite" ? inviteOf(p.payload) : undefined;
-    return { id: p.id, kind: p.kind, identifier: p.identifier, roomId: p.roomId, title: inv?.roomName ?? x.title, org: x.org, fingerprint: x.fingerprint, createdAt: p.createdAt, expiresAt: p.expiresAt };
+    return { id: p.id, kind: p.kind, identifier: p.identifier, roomId: p.roomId, title: inv?.roomName ?? x.title, org: x.org, fingerprint: x.fingerprint, ...(inv?.orgs ? { orgs: [...inv.orgs] } : {}), paired: name ? d.peerByName(name.toLowerCase()) !== undefined : false, createdAt: p.createdAt, expiresAt: p.expiresAt };
   };
   const list = (): RoomPendingItem[] => d.store.pendingList(d.now()).map(view);
   const changed = () => d.changed(d.store.pendingList(d.now()).length);
@@ -178,6 +180,13 @@ export function createRoomPending(d: RoomPendingDeps) {
     answer(id: number, accept: boolean): AnswerResult {
       const p = d.store.pendingList(d.now()).find((x) => x.id === id);
       if (!p) return { ok: false, status: 404, code: "pending_not_found" };
+      if (accept && p.kind === "invite") {
+        const name = p.identifier.endsWith(IDENTIFIER_SUFFIX) ? p.identifier.slice(0, -IDENTIFIER_SUFFIX.length) : undefined;
+        const pid = name ? d.peerByName(name) : undefined;
+        const why = pid ? d.adoptBlock?.(pid, p.roomId) : undefined;
+        // The item stays, so the owner sees why and can decline it (or accept after leaving a room).
+        if (why) { d.audit("room.refused", `accept of invite ${p.roomId} from ${p.identifier} refused: ${why}`); return { ok: false, status: 409, code: why }; }
+      }
       const h = d.store.pendingHandle(id);
       if (!d.store.answerPending(id, d.now())) return { ok: false, status: 404, code: "pending_not_found" };
       if (h !== undefined) d.settle?.(h);

@@ -10,7 +10,7 @@
 //        -> 200 {ok:true}, also for an unknown or not-offered room (design §3: no probing). 400 bad_identifier (before any fetch),
 //        429 rate_limited (6th in a day per identifier), 429 pending_full (51st pending). Errors are {error, code}, the same value in both.
 //   GET    /api/peers/rooms/pending                            -> {pending: RoomPendingItem[]}  expired left out; null fields are filled in 2b
-//   POST   /api/peers/rooms/pending/:id/answer                 {accept:boolean} -> 200 {ok:true}; 404 pending_not_found; 400 bad_body
+//   POST   /api/peers/rooms/pending/:id/answer                 {accept:boolean} -> 200 {ok:true}; 404 pending_not_found; 409 room_exists | room_limit (accepting an invite makes no room; the item stays); 400 bad_body
 //   POST   /api/conversations/:id/mirror/agents                {agentId} add one of the guest's own agents: room.agents {add}
 //   DELETE /api/conversations/:id/mirror/agents/:agentId                 take it out again: room.agents {remove}
 //   POST   /api/conversations/:id/mirror/leave                 {}        leave the room: room.leave (no agentId); final
@@ -136,7 +136,7 @@ export function parseMirrorLeaveBody(v: unknown): MirrorLeaveBody | undefined {
 }
 
 /** C4 r2: the refusal codes of POST /api/peers/rooms/apply and of the answer route. */
-export const ROOM_PENDING_ERRORS = ["bad_identifier", "rate_limited", "pending_full", "pending_not_found", "bad_body"] as const;
+export const ROOM_PENDING_ERRORS = ["bad_identifier", "rate_limited", "pending_full", "pending_not_found", "bad_body", "room_exists", "room_limit"] as const;
 export type RoomPendingError = (typeof ROOM_PENDING_ERRORS)[number];
 /** C4 r2: one open application or invite, oldest first. title, org and fingerprint are null until slice 2b fills them. */
 export interface RoomPendingItem {
@@ -147,6 +147,10 @@ export interface RoomPendingItem {
   title: string | null;
   org: string | null;
   fingerprint: string | null;
+  /** Invites: the orgs the host listed for the room (c4-rooms §3 consent text). Absent for applications and when none were sent. */
+  orgs?: string[];
+  /** Whether a pairing with the sender's identifier already exists; false means accepting also pairs ("This also pairs your Orcie with <org>"). */
+  paired?: boolean;
   createdAt: string;
   expiresAt: string;
 }
