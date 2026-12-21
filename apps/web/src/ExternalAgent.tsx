@@ -134,6 +134,9 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
   );
 }
 
+/** BYO slice 3: the command an interactive session runs to read Orcie when it chooses (nothing is pushed to it). */
+export const MCP_COMMAND = "orcie mcp";
+
 export interface LinkStatus { readonly pending: boolean; readonly expiresAt?: string; readonly linked: boolean; readonly linkedAt?: string; readonly lastSeenAt?: string }
 
 /** BYO: the pairing code for an existing agent. One command to run where the agent lives; the code is single use and ends in 10 minutes. */
@@ -178,6 +181,10 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
     if (!command) return;
     try { await copyText(command); setCopied("yes"); } catch { setCopied("no"); }
   }
+  const [mcpCopied, setMcpCopied] = useState<"yes" | "no" | undefined>(undefined);
+  async function copyMcp() {
+    try { await copyText(MCP_COMMAND); setMcpCopied("yes"); } catch { setMcpCopied("no"); }
+  }
   return (
     <div className="modal-backdrop" data-testid="external-link-panel">
       <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="ext-link-title">
@@ -205,6 +212,17 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
           </>
         ) : expired ? (
           <p role="status" data-testid="link-status">{tr("ext.link.expired")}</p>
+        ) : null}
+        {base && !error ? (
+          <section className="ext-mcp" data-testid="link-mcp" aria-labelledby="ext-mcp-title">
+            <h3 id="ext-mcp-title">{tr("ext.link.mcpTitle")}</h3>
+            <p className="muted">{tr("ext.link.mcpHow", { name })}</p>
+            <div className="ext-token-row">
+              <code className="ext-token" data-testid="link-mcp-command">{MCP_COMMAND}</code>
+              <button type="button" data-testid="link-mcp-copy" onClick={() => void copyMcp()}>{tr(mcpCopied === "yes" ? "common.copied" : "common.copy")}</button>
+            </div>
+            {mcpCopied === "no" ? <p className="error" role="alert">{tr("ext.token.copyFailed")}</p> : null}
+          </section>
         ) : null}
         <div className="modal-actions">
           {expired || linked ? <button type="button" data-testid="link-new" onClick={() => void make()}>{tr("ext.link.new")}</button> : null}

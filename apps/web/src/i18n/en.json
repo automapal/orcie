@@ -2657,5 +2657,7 @@
  "ext.link.new": "New code",
  "ext.link.done": "Done",
  "ext.link.cliClaude": "Claude Code",
- "ext.link.cliCodex": "Codex"
+ "ext.link.cliCodex": "Codex",
+ "ext.link.mcpTitle": "Or let an open session read when it chooses",
+ "ext.link.mcpHow": "Run this in the session after linking. {name} can then read its inbox and rooms and post; nothing is pushed to it, so Orcie never starts a turn."
 }
