@@ -21,7 +21,7 @@ const AGENTS: OverviewAgent[] = [
   { id: "a2", name: "Bo", providerId: "openai", model: "gpt-5.5", paused: true },
 ];
 const days = ["2026-12-14", "2026-12-15", "2026-12-16"].map((day, i) => ({ day, pricedTokens: i * 1000 }));
-const ACTIVITY = [{ agentId: "a1", name: "Ada", retired: false, messages: 12, turns: 4, actions: 9, tasksDone: 3, noReplyTurns: 3, replyTurns: 4, noReplyRate: 0.75, agentOnlyRuns: 2, chatsPaused: 1, prsLinked: null }, { agentId: "a2", name: "Bo", retired: false, messages: 1, turns: 1, actions: 0, tasksDone: 0, prsLinked: 2 }];
+const ACTIVITY = [{ agentId: "a1", name: "Ada", retired: false, messages: 12, turns: 4, actions: 9, tasksDone: 3, noReplyTurns: 3, replyTurns: 4, noReplyRate: 0.75, agentOnlyRuns: 2, prsLinked: null }, { agentId: "a2", name: "Bo", retired: false, messages: 1, turns: 1, actions: 0, tasksDone: 0, prsLinked: 2 }];
 function setup(onSet = vi.fn(async () => undefined), agents = AGENTS) {
   const api = {
     usage: vi.fn(async (r: UsageReport["range"]) => report(r, r === "30d" ? [line("a1", "Ada", 9000), line("a2", "Bo", 100), line("gone", "Old", 50)] : r === "7d" ? [line("a1", "Ada", 3000, days)] : [])),
@@ -66,18 +66,18 @@ describe("the page", () => {
     expect(screen.getByTestId("overview-work-text-a2")).toHaveTextContent("Messages 1 · Turns 1 · Actions 0 · Tasks done 0 · PRs linked 2");
     expect(screen.getByTestId("overview-work-gone")).toHaveTextContent("Messages 0");
   });
-  it("#407: the sense line shows the NO_REPLY rate, agent-only runs and paused chats; a dash only before any turn", async () => {
+  it("#407: the sense line shows the NO_REPLY rate, agent-only runs; a dash only before any turn", async () => {
     setup();
-    expect(await screen.findByTestId("overview-sense-a1")).toHaveTextContent("NO_REPLY 75% (3 of 4 reply turns) · Agent-only runs 2 · Chats paused 1 · since the server started");
-    expect(screen.getByTestId("overview-sense-a2")).toHaveTextContent("NO_REPLY — · Agent-only runs 0 · Chats paused 0 · since the server started");
+    expect(await screen.findByTestId("overview-sense-a1")).toHaveTextContent("NO_REPLY 75% (3 of 4 reply turns) · Agent-only runs 2 · since the server started");
+    expect(screen.getByTestId("overview-sense-a2")).toHaveTextContent("NO_REPLY — · Agent-only runs 0 · since the server started");
     expect(screen.getByTestId("overview-sense-a2")).not.toHaveTextContent("reply turns");
   });
   it("#407: the sense line reads in Chinese; with 0 reply turns it shows only a dash", async () => {
     act(() => setLocale("zh-CN"));
     setup();
-    expect(await screen.findByTestId("overview-sense-a1")).toHaveTextContent("NO_REPLY 75%（4 个回复回合中 3 个）· 仅智能体之间的连续消息 2 · 暂停的对话 1");
+    expect(await screen.findByTestId("overview-sense-a1")).toHaveTextContent("NO_REPLY 75%（4 个回复回合中 3 个）· 仅智能体之间的连续消息 2");
     const a2 = screen.getByTestId("overview-sense-a2");
-    expect(a2).toHaveTextContent("NO_REPLY — · 仅智能体之间的连续消息 0 · 暂停的对话 0 · 自服务器启动以来");
+    expect(a2).toHaveTextContent("NO_REPLY — · 仅智能体之间的连续消息 0 · 自服务器启动以来");
     expect(a2).not.toHaveTextContent("回复回合");
   });
   it("Work done says not available yet when the activity request fails", async () => {
@@ -86,8 +86,8 @@ describe("the page", () => {
     expect(await screen.findByTestId("overview-work-a1")).toHaveTextContent("Not available yet");
   });
   it("agentActivityOf keeps well-formed rows and whole numbers, null for a missing PR count", () => {
-    expect(agentActivityOf({ agents: [{ agentId: "a", name: "A", messages: 2.7, turns: -1, prsLinked: 0 }, { name: "x" }, null] })).toEqual([{ agentId: "a", name: "A", retired: false, messages: 2, turns: 0, actions: 0, tasksDone: 0, noReplyTurns: 0, replyTurns: 0, agentOnlyRuns: 0, chatsPaused: 0, noReplyRate: null, prsLinked: 0 }]);
-    expect(agentActivityOf({ agents: [{ agentId: "b", noReplyTurns: 3, replyTurns: 4, noReplyRate: 0.75, agentOnlyRuns: 2, chatsPaused: 1 }, { agentId: "c", noReplyRate: 7 }] }).map((r) => [r.noReplyTurns, r.replyTurns, r.noReplyRate, r.agentOnlyRuns, r.chatsPaused])).toEqual([[3, 4, 0.75, 2, 1], [0, 0, null, 0, 0]]);
+    expect(agentActivityOf({ agents: [{ agentId: "a", name: "A", messages: 2.7, turns: -1, prsLinked: 0 }, { name: "x" }, null] })).toEqual([{ agentId: "a", name: "A", retired: false, messages: 2, turns: 0, actions: 0, tasksDone: 0, noReplyTurns: 0, replyTurns: 0, agentOnlyRuns: 0, noReplyRate: null, prsLinked: 0 }]);
+    expect(agentActivityOf({ agents: [{ agentId: "b", noReplyTurns: 3, replyTurns: 4, noReplyRate: 0.75, agentOnlyRuns: 2 }, { agentId: "c", noReplyRate: 7 }] }).map((r) => [r.noReplyTurns, r.replyTurns, r.noReplyRate, r.agentOnlyRuns])).toEqual([[3, 4, 0.75, 2], [0, 0, null, 0]]);
     expect(() => agentActivityOf("nope")).toThrow();
     expect(() => agentActivityOf({})).toThrow();
     expect(() => agentActivityOf({ agents: "x" })).toThrow();

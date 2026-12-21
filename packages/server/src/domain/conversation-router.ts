@@ -137,7 +137,7 @@ export interface Router {
   recover(): void;
   /** Call for every stored message: decides who is woken (no loop guard, D146). */
   /** #407: per agent, from `fromDay` (UTC, YYYY-MM-DD): turns run, turns that ended in NO_REPLY, agent-only runs it took part in, chats paused. In memory. */
-  replyStats(fromDay: string): Map<string, { turns: number; noReply: number; runs: number; paused: number }>;
+  replyStats(fromDay: string): Map<string, { turns: number; noReply: number; runs: number }>;
   onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[]; parentSeq?: number; qualifiedOnly?: ReadonlySet<string> }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
   /** D63: `attachmentIds` are files the agent shared (share_file), stored for this conversation and not yet attached. */
@@ -227,23 +227,20 @@ export function lastBlock(blocks: readonly string[]): string {
 
 /** #407: this many agent-only messages in a row and a wake says so; a name-only reply then wakes as unasked. */
 export const AGENT_RUN_SENSE = 4;
-/** #407: this many agent-only messages in a row and agent wakes there stop until a person posts. */
-export const AGENT_RUN_BACKSTOP = 30;
-export const CHAT_PAUSED_TEXT = "Paused agent-to-agent chat here; post to continue.";
 
 export function createRouter(d: RouterDeps): Router {
   // #407: per agent and UTC day, what the Agents overview shows about replies: turns run, turns that ended in NO_REPLY (or a dropped
-  // acknowledgement), agent-only runs the agent took part in, and the chats paused at the backstop. In memory: they start at 0 on restart.
-  const replyStatsByDay = new Map<string, Map<string, { turns: number; noReply: number; runs: number; paused: number }>>();
-  const bump = (agentId: string, k: "turns" | "noReply" | "runs" | "paused") => {
+  // acknowledgement), agent-only runs the agent took part in. In memory: they start at 0 on restart.
+  const replyStatsByDay = new Map<string, Map<string, { turns: number; noReply: number; runs: number }>>();
+  const bump = (agentId: string, k: "turns" | "noReply" | "runs") => {
     const day = d.clock.now().toISOString().slice(0, 10);
     let a = replyStatsByDay.get(agentId); if (!a) replyStatsByDay.set(agentId, a = new Map());
-    let e = a.get(day); if (!e) { a.set(day, e = { turns: 0, noReply: 0, runs: 0, paused: 0 }); if (a.size > 35) a.delete(a.keys().next().value!); }
+    let e = a.get(day); if (!e) { a.set(day, e = { turns: 0, noReply: 0, runs: 0 }); if (a.size > 35) a.delete(a.keys().next().value!); }
     e[k]++;
   };
   /** #407: the messages at the end of a chat that no person wrote (system lines skipped), and when a person last wrote. */
   function agentRun(conversationId: string): { count: number; lastPersonAt?: string } {
-    const got = d.delivery.recentBefore?.(conversationId, Number.MAX_SAFE_INTEGER, AGENT_RUN_BACKSTOP + 1).messages ?? [];
+    const got = d.delivery.recentBefore?.(conversationId, Number.MAX_SAFE_INTEGER, AGENT_RUN_SENSE + 1).messages ?? [];
     let count = 0, lastPersonAt: string | undefined;
     for (let i = got.length - 1; i >= 0; i--) {
       if (got[i]!.senderRole === "agent") { count++; continue; }
@@ -253,8 +250,6 @@ export function createRouter(d: RouterDeps): Router {
     }
     return { count, ...(lastPersonAt ? { lastPersonAt } : {}) };
   }
-  /** Chats paused at the backstop; a person's post clears it. */
-  const chatPaused = new Set<string>();
   /** The reason the next turn of (agent, conversation) was woken for, set by onMessage; the stronger one is kept when wakes merge. */
   const wakeWhy = new Map<string, WakeReason>();
   const setWhy = (agentId: string, conversationId: string, reason: WakeReason) => {
@@ -1025,19 +1020,10 @@ export function createRouter(d: RouterDeps): Router {
     if (!kind || m.senderRole === "system" || d.control?.paused()) return;
     if (d.wakesFromPeerOnly?.(conversationId) === true) return; // C4 mirror: only the host's room.msg wakes anyone (wakeIn)
     // #407: agents may answer each other freely, but the platform watches for runs of agent-only messages: from AGENT_RUN_SENSE a wake says
-    // so and a reply that only names the other agent wakes it unasked; at AGENT_RUN_BACKSTOP agent wakes here stop until a person posts.
-    // (There are no daily limits any more, #392: the backstop is this one.)
-    if (m.senderRole === "owner" || m.senderRole === "member") chatPaused.delete(conversationId);
+    // so and a reply that only names the other agent wakes it unasked. Nothing pauses the chat (owner #468 removed the 30-message backstop).
     let run = { count: 0 };
     if (m.senderRole === "agent" && (kind === "room" || kind === "agent-pair")) {
-      if (chatPaused.has(conversationId)) return; // paused: a turn that was still running at pause time posts without waking anyone
       run = agentRun(conversationId);
-      if (run.count >= AGENT_RUN_BACKSTOP) {
-        chatPaused.add(conversationId);
-        for (const x of d.delivery.members(conversationId)) bump(x.id, "paused");
-        notice(conversationId, ["agents.chat_paused", {}], CHAT_PAUSED_TEXT);
-        return;
-      }
       if (run.count === AGENT_RUN_SENSE) for (const x of d.delivery.members(conversationId)) bump(x.id, "runs");
     }
     const sense = run.count >= AGENT_RUN_SENSE;
@@ -1045,7 +1031,7 @@ export function createRouter(d: RouterDeps): Router {
     const members = d.delivery.members(conversationId);
     // An agent-pair chat is a DM between two agents: the other one is always woken, @name or not. A message sent on purpose with
     // send_message asks it, and the first answer to that asks the sender back (so it can pass the answer on). Any other answer
-    // wakes it unasked, so the exchange can end with NO_REPLY (the run backstop, #407, stops what is left).
+    // wakes it unasked, so the exchange can end with NO_REPLY.
     if (kind === "agent-pair" && m.senderRole === "agent") {
       const waiting = pairAsker.get(conversationId);
       if (m.direct === true) pairAsker.set(conversationId, m.senderId);
@@ -1091,7 +1077,7 @@ export function createRouter(d: RouterDeps): Router {
     const askers = new Set<string>(); // #407: agents this post answers (they get "a result you asked for")
     if (kind === "room" && m.senderRole === "agent") {
       // Reply-to-asker (Test Room bug): an agent's post in a room wakes the agent that last asked it there, @ or not. One hop only:
-      // the asker is not marked as asked back, so replies without @ never chain on their own (the run backstop, #407, stops @ chains).
+      // the asker is not marked as asked back, so replies without @ never chain on their own.
       const byAsker = askedBy.get(conversationId) ?? new Map<string, string>();
       const asker = byAsker.get(m.senderId);
       byAsker.delete(m.senderId);
@@ -1143,10 +1129,10 @@ export function createRouter(d: RouterDeps): Router {
     agentTainted,
     onMessage,
     replyStats(fromDay: string) {
-      const out = new Map<string, { turns: number; noReply: number; runs: number; paused: number }>();
+      const out = new Map<string, { turns: number; noReply: number; runs: number }>();
       for (const [id, days] of replyStatsByDay) for (const [day, e] of days) if (day >= fromDay) {
-        const o = out.get(id) ?? { turns: 0, noReply: 0, runs: 0, paused: 0 };
-        o.turns += e.turns; o.noReply += e.noReply; o.runs += e.runs; o.paused += e.paused; out.set(id, o);
+        const o = out.get(id) ?? { turns: 0, noReply: 0, runs: 0 };
+        o.turns += e.turns; o.noReply += e.noReply; o.runs += e.runs; out.set(id, o);
       }
       return out;
     },
