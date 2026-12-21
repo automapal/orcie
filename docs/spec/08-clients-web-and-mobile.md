@@ -129,6 +129,7 @@ The web app keeps these `data-testid` values stable; acceptance and browser test
 - Home-network HTTPS and Claude sign-in: `lan-https` (the doctor's home-network HTTPS row, with `data-level` and `data-code`), `lan-https-link` (the HTTPS address, shown first while HTTPS is serving) and `lan-https-fix` (the doctor's fix line when the row is not ok); `claude-signin-card` (the Claude sign-in card in Settings → AI providers, D59).
 - Remote agents' live status (C4, #359): `mirror-host-title` (the bar's visible "Agents from {org}" heading, which names the list), `mirror-host-activity`, `mirror-host-agent` and `mirror-host-tool` (the host agents' status and current tool in the guest's mirror bar), `member-tool` (a remote agent's current tool in the room member list) and `share-agent-activity` (the same in the room share panel).
 - Usage by-person and by-agent buckets (D120, #375): `usage-people-buckets` and `usage-agents-buckets` (the four token buckets inside an open detail row).
+- Usage by-agent model line (#454): `usage-agents-ran` (the model the agent ran on, when it differs from the one set) and `usage-agents-ran-differs` (the note that it differs from the set model).
 
 ## 2. Mobile app (iOS, native): later phase, not v1
 - Same experience as the web for the owner: conversation list, chat, threads, Needs you with one-tap answers, push of important events (later), agents list, browser view.
