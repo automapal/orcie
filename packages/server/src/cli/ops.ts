@@ -408,14 +408,14 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
       if (m.added.length === 0) { d.log(`Already running at ${url(s0.port)}`); return 0; }
       d.log(`Restarting Orcie so it offers ${m.added.join(" and ")} agents. Running turns finish first; the agents and their storage are kept.`);
       await drainServer(d, o.drainTimeoutMs);
-      const stopped0 = await down(d);
-      if (stopped0 !== 0) return stopped0;
+      const stopped0 = await down(d).catch(async (e) => { await endDrain(d); throw e; });
+      if (stopped0 !== 0) { await endDrain(d); return stopped0; }
       return up(d);
     }
     d.log(`Restarting Orcie because this is a new build (${d.buildId}; running ${st.build ?? "an unknown build"}). Running turns finish first; the agents and their storage are kept.`);
     await drainServer(d, o.drainTimeoutMs);
-    const stopped = await down(d);
-    if (stopped !== 0) return stopped;
+    const stopped = await down(d).catch(async (e) => { await endDrain(d); throw e; });
+    if (stopped !== 0) { await endDrain(d); return stopped; }
   }
   // D59: Orcie starts without Claude; agents on it show "not signed in" and the owner's page asks for the sign-in.
   // #234: setup ends with its own line about providers instead.
@@ -517,7 +517,8 @@ export async function drainServer(d: Deps, timeoutMs = DRAIN_TIMEOUT_MS): Promis
   const api = `${url(s.port)}/api/local/drain`;
   type Drain = { draining?: boolean; running?: Array<{ name?: string }> };
   const left = (r: { status: number; body: unknown } | undefined): Drain | undefined => (r?.status === 200 ? (r.body as Drain) : undefined);
-  let st = left(await d.post(api, h, { json: { on: true } }).catch(() => undefined));
+  const ttlMs = timeoutMs + 60_000; // the server ends the drain by itself if this command dies (Ctrl-C) before it can
+  let st = left(await d.post(api, h, { json: { on: true, ttlMs } }).catch(() => undefined));
   if (!st) return 0;
   let waited = 0, said = -1;
   while ((st.running?.length ?? 0) > 0 && waited < timeoutMs) {
@@ -530,9 +531,17 @@ export async function drainServer(d: Deps, timeoutMs = DRAIN_TIMEOUT_MS): Promis
   const cut = st.running?.length ?? 0;
   if (cut > 0) {
     d.log(`${cut} turn${cut === 1 ? " was" : "s were"} still running after ${Math.round(timeoutMs / 1000)} s; restarting anyway. Each is retried once after the restart.`);
-    await d.post(api, h, { json: { on: true, cut } }).catch(() => undefined);
+    await d.post(api, h, { json: { on: true, cut, ttlMs } }).catch(() => undefined);
   }
   return cut;
+}
+
+/** Best effort: ends a drain this command began, when the restart did not happen (the server's own ttl is the backstop). */
+export async function endDrain(d: Deps): Promise<void> {
+  const s = readSettings(d);
+  const token = (() => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; } })();
+  if (!s || !token) return;
+  await d.post(`${url(s.port)}/api/local/drain`, { authorization: `Bearer ${token}` }, { json: { on: false } }).catch(() => undefined);
 }
 
 /**

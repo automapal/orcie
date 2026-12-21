@@ -292,7 +292,7 @@ describe("up, down, status", () => {
       post: async (u, _h, o) => { calls.push(`POST ${u.split("/api")[1]} ${JSON.stringify(o?.json)}`); return { status: 200, body: { draining: true, running: [{ name: "Ada" }] } }; },
       get: async (u) => { calls.push(`GET ${u.split("/api")[1]}`); polls++; return { status: 200, body: { draining: true, running: polls < 3 ? [{ name: "Ada" }] : [] } }; } };
     expect(await drainServer(w.deps, 60_000)).toBe(0);
-    expect(calls).toEqual(['POST /local/drain {"on":true}', "GET /local/drain", "GET /local/drain", "GET /local/drain"]);
+    expect(calls).toEqual(['POST /local/drain {"on":true,"ttlMs":120000}', "GET /local/drain", "GET /local/drain", "GET /local/drain"]);
     expect(w.logs.join("\n")).toMatch(/waiting for 1 running turn to finish \(Ada\)/);
     expect(w.signals).toEqual([]);
   });
@@ -303,7 +303,7 @@ describe("up, down, status", () => {
       post: async (_u, _h, o) => { posts.push(o?.json); return { status: 200, body: { draining: true, running: [{ name: "Ada" }, { name: "Bo" }] } }; },
       get: async () => ({ status: 200, body: { draining: true, running: [{ name: "Ada" }, { name: "Bo" }] } }) };
     expect(await drainServer(w.deps, 3000)).toBe(2);
-    expect(posts).toEqual([{ on: true }, { on: true, cut: 2 }]);
+    expect(posts).toEqual([{ on: true, ttlMs: 63_000 }, { on: true, cut: 2, ttlMs: 63_000 }]); // the server ends the drain itself 60 s after the cap
     expect(w.logs.join("\n")).toMatch(/2 turns were still running after 3 s; restarting anyway\. Each is retried once/);
   });
   it("drainServer: an old server (no drain route) is not waited for", async () => {
@@ -705,6 +705,18 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     const clone2 = world();
     expect(await up(clone2.deps)).toBe(0);
     expect(clone2.logs.join("\n")).toMatch(/Warning: can't tell which build/);
+  });
+  it("#453: when the restart fails after the drain (down can't stop the server), up ends the drain again", async () => {
+    const { w } = labelled({});
+    expect(await setup(w.deps)).toBe(0);
+    const again = labelled({ [T.agent]: "0.0.37+55f1450", [T.browser]: "0.0.37+55f1450", [T.codex]: "0.0.37+55f1450" });
+    for (const p of w.alive) again.w.alive.add(p); again.w.healthy.value = true;
+    const posts: string[] = []; let gone = false;
+    again.w.deps = { ...again.w.deps, alive: (pid) => !gone && again.w.alive.has(pid), // the server dies during the drain, so down finds nothing to stop, so down finds nothing to stop (returns 1)
+      post: async (u, _h, o) => { posts.push(`${u.split("/api")[1]} ${JSON.stringify(o?.json)}`); if (posts.length === 1) gone = true; return u.endsWith("/drain") ? { status: 200, body: { draining: true, running: [] } } : undefined; } };
+    expect(await up(again.w.deps)).not.toBe(0);
+    expect(posts[0]).toMatch(/^\/local\/drain \{"on":true,"ttlMs":660000\}$/);
+    expect(posts.at(-1)).toBe('/local/drain {"on":false}');
   });
   it("a server still running another build: up restarts it, says why, and checks the images first (lead on f40d6cb)", async () => {
     const { w } = labelled({});
