@@ -677,6 +677,7 @@
  "room.invite.send": "邀请",
  "room.invite.sending": "正在邀请…",
  "room.invite.sent": "已向 {identifier} 发出邀请。对方所有者接受之前，它看不到任何内容。",
+ "room.invite.pairing": "已请求与 {identifier} 配对。对方接受后会发送邀请。",
  "room.invite.err.bad": "这不是有效的 Orcie 标识。",
  "room.invite.err.notPaired": "你还没有与该 Orcie 配对。请先在设置中配对。未发送任何内容。",
  "room.invite.err.nameChanged": "这个名称现在属于另一个 Orcie，不是你配对的那个。未发送任何内容。",
