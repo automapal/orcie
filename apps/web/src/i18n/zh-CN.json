@@ -519,6 +519,14 @@
  "pause.banner": "所有智能体都已暂停。",
  "pause.banner.since": "所有智能体自 {at} 起已暂停。",
  "pause.banner.detail": "消息会保留，在你恢复之前什么都不会唤醒。有未读消息的智能体届时会回复。",
+ "drain.banner": {
+  "other": "正在更新 Orcie，等待 {count} 个运行中的回合"
+ },
+ "drain.running": "仍在工作：{names}",
+ "drain.skip": "立即更新",
+ "drain.skipping": "正在更新…",
+ "drain.err": "没能立即更新，请重试。",
+ "drain.err.unsupported": "此服务器暂不支持这项操作。",
  "pause.resuming": "正在恢复…",
  "pause.resume": "恢复",
  "pause.tag.title": "所有智能体都已暂停。可在顶部横幅中恢复。",
