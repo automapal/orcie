@@ -102,7 +102,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   else if (dot === "unhealthy") line = tr("header.unavailable");
   else line = tr("header.idle");
   // As the earlier Orcie header: "Idle · Backend engineer · opus-5-5" on one line under the name (L2).
-  const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && dot !== "browsing" && !working ? (CLAUDE_MODEL_VERSION[agent.model] ?? agent.model.replace(/^claude-/, "")) : "";
+  const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && dot !== "browsing" && !working ? (typeof agent.model === "string" ? CLAUDE_MODEL_VERSION[agent.model] ?? agent.model.replace(/^claude-/, "") : "") : "";
   // D93 Trust: on its own full-width row under the header, so a phone header does not squeeze it beside the buttons.
   const trustedLine = isRoom && isOwner && (conversation as { trusted?: boolean }).trusted === true;
   const purposeLine = isRoom ? roomPurpose(conversation) : undefined;

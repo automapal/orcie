@@ -75,6 +75,7 @@
  "signin.busy.limit.lead": "这个地址在过去一分钟内收到了大量请求。请等一分钟后重新加载。",
  "signin.busy.load.title": "Orcie 没有加载完成",
  "signin.busy.load.lead": "页面有一部分没有加载出来。当这个地址在过去一分钟内收到过多请求时，可能会出现这种情况。请等一分钟后重新加载。",
+ "signin.broke.title": "此页面出了问题",
  "signin.busy.reload": "重新加载",
  "join.loading": "正在检查你的邀请…",
  "join.unknown.title": "这个邀请链接无效",
