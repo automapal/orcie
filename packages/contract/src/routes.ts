@@ -101,6 +101,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/2fa/reset", access: "local" },
   /** Windows audit B3: `orcie down` asks the server to stop (a signal can't, on Windows). A local request with the service token. */
   { method: "POST", pattern: "/api/local/stop", access: "local" },
+  /** #453: `orcie up`/upgrade drains first: no new turns start, running ones finish. GET shows who is still working. Local request with the service token. */
+  { method: "POST", pattern: "/api/local/drain", access: "local" },
+  { method: "GET", pattern: "/api/local/drain", access: "local" },
   /** D85: `orcie 2fa setup-code` (service token): a single-use code, valid for 10 minutes, that first-time two-step setup on the public address needs. */
   { method: "POST", pattern: "/api/2fa/setup-code", access: "local" },
   /** D141: `orcie 2fa enroll` at the machine (service token): starts two-step enrolment and returns the secret for the terminal. Never from a browser, never over the network. */

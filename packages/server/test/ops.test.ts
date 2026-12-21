@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { orcieCmd, buildingMark, checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../src/cli/ops.js";
+import { orcieCmd, buildingMark, checkPrerequisites, down, drainServer, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { mirrorsFromEnv, NODE_IMAGE_DIGEST } from "../src/cli/mirrors.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
@@ -283,6 +283,33 @@ describe("up, down, status", () => {
     expect(await down(w.deps)).toBe(0);
     expect(asks).toEqual([{ url: "http://127.0.0.1:8088/api/local/stop", auth: "Bearer tok-1234567890" }]);
     expect(w.signals).toEqual([]);
+  });
+  // #453: drain first, so running turns finish before the restart.
+  it("drainServer waits while turns run, then returns 0 cut; on Windows it only uses the control route, never a signal", async () => {
+    const w = world(); await setup(w.deps, { fake: true });
+    let polls = 0; const calls: string[] = [];
+    w.deps = { ...w.deps, os: "win32",
+      post: async (u, _h, o) => { calls.push(`POST ${u.split("/api")[1]} ${JSON.stringify(o?.json)}`); return { status: 200, body: { draining: true, running: [{ name: "Ada" }] } }; },
+      get: async (u) => { calls.push(`GET ${u.split("/api")[1]}`); polls++; return { status: 200, body: { draining: true, running: polls < 3 ? [{ name: "Ada" }] : [] } }; } };
+    expect(await drainServer(w.deps, 60_000)).toBe(0);
+    expect(calls).toEqual(['POST /local/drain {"on":true}', "GET /local/drain", "GET /local/drain", "GET /local/drain"]);
+    expect(w.logs.join("\n")).toMatch(/waiting for 1 running turn to finish \(Ada\)/);
+    expect(w.signals).toEqual([]);
+  });
+  it("drainServer: when the cap expires it says so, reports the cut turns to the server and returns their count", async () => {
+    const w = world(); await setup(w.deps, { fake: true });
+    const posts: unknown[] = [];
+    w.deps = { ...w.deps,
+      post: async (_u, _h, o) => { posts.push(o?.json); return { status: 200, body: { draining: true, running: [{ name: "Ada" }, { name: "Bo" }] } }; },
+      get: async () => ({ status: 200, body: { draining: true, running: [{ name: "Ada" }, { name: "Bo" }] } }) };
+    expect(await drainServer(w.deps, 3000)).toBe(2);
+    expect(posts).toEqual([{ on: true }, { on: true, cut: 2 }]);
+    expect(w.logs.join("\n")).toMatch(/2 turns were still running after 3 s; restarting anyway\. Each is retried once/);
+  });
+  it("drainServer: an old server (no drain route) is not waited for", async () => {
+    const w = world(); await setup(w.deps, { fake: true });
+    w.deps = { ...w.deps, post: async () => ({ status: 401, body: undefined }) };
+    expect(await drainServer(w.deps, 60_000)).toBe(0);
   });
   it("on Windows, a server that doesn't take the request gets no SIGTERM, only the forced end after the grace period", async () => {
     const w = world(); await setup(w.deps, { fake: true });
