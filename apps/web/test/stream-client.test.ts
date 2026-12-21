@@ -33,13 +33,14 @@ describe("openStream", () => {
     FakeES.last.emit(JSON.stringify(ev));
     expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: ev.type }));
   });
-  it("passes a provider-setup event on with its provider id from the payload and the numeric event id from the SSE envelope", () => {
+  it("passes a provider-setup event on with its numeric id and providerId (contract)", () => {
     const onEvent = vi.fn();
     openStream({ EventSourceImpl: FakeES as never, onEvent });
-    FakeES.last.emit(JSON.stringify({ id: "openai", type: "provider-setup", state: "building", steps: ["pull", "build", "bootstrap", "verify"], step: 1, percent: 45 }), "42");
-    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 42, type: "provider-setup", providerId: "openai" }));
+    FakeES.last.emit(JSON.stringify({ id: 42, type: "provider-setup", providerId: "openai", state: "building", steps: ["pull", "build", "bootstrap", "verify"], step: 1, percent: 45 }));
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 42, type: "provider-setup", providerId: "openai", step: 1, percent: 45 }));
     onEvent.mockClear();
-    FakeES.last.emit(JSON.stringify({ id: "openai", type: "provider-setup", state: "building" })); // no envelope id: dropped
+    // The provider id is `providerId`, never the event id: an event whose id is a string is dropped.
+    FakeES.last.emit(JSON.stringify({ id: "openai", type: "provider-setup", providerId: "openai", state: "building" }));
     expect(onEvent).not.toHaveBeenCalled();
   });
   it.each(["not json", "{}", JSON.stringify({ id: "1", type: "resync" }), JSON.stringify({ id: 1, type: "nope" }), JSON.stringify({ id: 0, type: "resync" }), JSON.stringify(null)])(

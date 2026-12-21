@@ -27,6 +27,7 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { BUNDLE_MAX_BYTES, USAGE_RANGES, type UsageRange } from "@orcie/contract";
+import { pairingFingerprint } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
@@ -120,6 +121,7 @@ const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
 };
 import { PROVIDER_VIA_RESOURCES, checkModelFor, crossProviderModels, listsWith, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
 import { hrFollowTarget } from "../../domain/hr-provider.js";
+import { createProviderSetup } from "../../domain/provider-setup.js";
 import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type AgentBrowserStatus, type BrowserHolder, type BrowserState } from "@orcie/contract";
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
@@ -295,6 +297,8 @@ export interface ServerOptions {
    * lists them as `setup: "missing"`, so Settings says how to add them instead of leaving them out.
    */
   readonly notSetUp?: readonly string[];
+  /** #385: builds a provider's agent image for POST /api/providers/:id/setup. Absent: the build fails at once with a plain note. */
+  readonly buildProviderImage?: import("../../domain/provider-setup.js").ProviderImageBuilder;
   /** D114: the host agents' tmux sessions (main.ts, on a Mac with tmux). Turning the switch off stops each of them. */
   readonly hostSessions?: import("../../domain/host-agents.js").HostSessions;
   /** #195: lists the owner's tmux sessions (tests inject a fake; main.ts uses the host wiring's). */
@@ -724,6 +728,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
+  // #385: image setup for providers this install lists as not set up. The build's own failure text is turned into plain words.
+  const providerSetup = createProviderSetup({
+    buildable: () => (opts.notSetUp ?? []).filter((pid) => !providers.ids().includes(pid)),
+    ready: (pid) => providers.ids().includes(pid) && pid !== HOST_PROVIDER,
+    build: opts.buildProviderImage ?? (async () => { throw new Error("This install can't build agent images from the page. Run setup on the computer that runs Orcie."); }),
+    publish: (providerId, status) => store.publishEvent({ type: "provider-setup", providerId, ...status }),
+    audit: (kind, providerId, detail) => audit.record({ kind, detail: detail ? `${providerId}: ${detail}` : providerId }, clock.now()),
+  });
   // D58(d): why the browser was kept off at the agent's last start, for browserStatus (cleared by a clean start).
   const browserKeptOff = new Map<string, "wrong_profile" | "start_failed">();
   /** Whether the sidecar last reported itself running (from its `state` answer). */
@@ -998,6 +1010,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // the rest of the cloud code (the local test cloud's when set). Not built with an injected cloud client or the in-process test cloud:
   // neither has the invite mailbox, and `opts.pairing` is the injection point for tests of the routes.
   const pairingRecord = !opts.pairing && (wiring.root === "pinned" || wiring.root === "local" || wiring.root === "profile") ? openSqlitePairing(opts.dataDir, workspaceId) : undefined;
+  let nameStatementOf: ReturnType<typeof createNameStatement> | undefined; // D98's checked name statement, for a paired name's recheck (room applications)
   const pairingStore: PairingStore | undefined = opts.pairing ?? (pairingRecord ? (() => {
     const base = localCloud ? localCloud.base : profile ? profile.cloud : CLOUD_URL;
     const root = localCloud ? localCloud.root : profile ? profile.root : pinnedCloudRoot();
@@ -1010,7 +1023,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       myKey: () => peerId.publicKey,
       sign: (m) => edSign(null, m, key),
       verify: (k, m, sg) => { try { return edVerify(null, m, createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(k).toString("base64url") }, format: "jwk" }), sg); } catch { return false; } },
-      statement: createNameStatement({ base, fetch, root, ...(profile ? { issuer: profile.cloud } : {}), keyList: () => cloudStore.keyList(), refreshKeys: () => cloud.refreshKeys(), nowS }),
+      statement: (nameStatementOf = createNameStatement({ base, fetch, root, ...(profile ? { issuer: profile.cloud } : {}), keyList: () => cloudStore.keyList(), refreshKeys: () => cloud.refreshKeys(), nowS })),
       now: () => clock.now().getTime(),
       random: (n) => randomBytes(n),
       newId: () => randomBytes(12).toString("base64url"),
@@ -1021,7 +1034,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       onPinned: (peer) => {
         if (!addPairedPeer(peerStore, peer, clock.now())) return;
         audit.record({ kind: "peer.paired", detail: `pairing by invite with ${cleanPeerName(peer.name)}; active` }, clock.now());
-        void peers?.reconnectNow().catch(() => undefined);
+        void peers?.reconnectNow().then(() => roomPending.paired(peer.name)).catch(() => undefined);
       },
     });
     void p.sweepOnStart().finally(() => p.run(opts.pairingPollMs ?? 5000));
@@ -4429,6 +4442,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const v = reqViewer();
           return t && deliveryVisible(t.parent.delivery, session!.person.role === "owner" ? "owner" : "other") ? send(res, 200, { parent: messageForViewer(v, t.parent), replies: t.replies.filter((m) => deliveryVisible(m.delivery, session!.person.role === "owner" ? "owner" : "other")).map((m) => messageForViewer(v, m)) }) : notFound(res);
         }
+        case "POST /api/providers/:id/setup":
+        case "GET /api/providers/:id/setup": {
+          // #385: owner only (registry). 404 for a provider this install doesn't list or run; one build at a time per provider.
+          const pid = hit.params["id"] ?? "";
+          const st = req.method === "POST" ? providerSetup.start(pid) : providerSetup.status(pid);
+          if (!st) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          return send(res, req.method === "POST" && st.state !== "ready" ? 202 : 200, st);
+        }
         case "GET /api/providers": {
           // Only the id, whether it can run a turn, and how it is signed in; never why a login failed, never the credential.
           const list = await Promise.all(providers.ids().filter((pid) => pid !== HOST_PROVIDER).map(async (pid) => {
@@ -4822,7 +4843,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "GET /api/peers/listener": return send(res, 200, { listener: peers!.listener() });
         // C4 release 2 (2a, contract #1263): applications to join a room by Orcie identifier. Owner only; no probing (design §3).
-        case "GET /api/peers/rooms/pending": return send(res, 200, { pending: roomPending.list() });
+        case "GET /api/peers/rooms/pending": { await warmPeerFingerprints(); return send(res, 200, { pending: roomPending.list() }); }
         case "POST /api/peers/rooms/apply":
         case "POST /api/peers/rooms/pending/:id/answer": {
           const body = await readJson(req);
@@ -6461,7 +6482,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   if (sharedAgentsOn) peers!.register("agent.reply", remoteAnswer("agent.reply"));
   if (sharedAgentsOn) peers!.register("agent.refused", remoteAnswer("agent.refused"));
   roomLink = createRoomLink({
-    pending: { apply: (p, r) => roomPending.inboundApply(p, r), answer: (p, r, a) => roomPending.inboundAnswer(p, r, a) },
+    pending: { apply: (p, r) => roomPending.inboundApply(p, r), answer: (p, r, a) => roomPending.inboundAnswer(p, r, a), invited: (p, r) => roomPending.inboundInvite(p, r) },
     ...(opts.roomPostAnswerDelayMs ? { answerDelayMs: opts.roomPostAnswerDelayMs } : {}),
     peers: peers, store: netRooms, activity: roomActivity, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now(), selfOrg: () => selfOrgLabel(),
@@ -6558,11 +6579,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
   });
   // C4 release 2 (2a): applications by identifier; the page refetches GET /api/peers/rooms/pending on `room_pending`.
+  const peerFingerprints = new Map<string, string>(); // filled by warmPeerFingerprints (the fingerprint is async)
+  const warmPeerFingerprints = async () => { let mine: Uint8Array; try { mine = loadPeerIdentity(opts.dataDir).publicKey; } catch { return; } for (const p of peerStore.peers()) if (!peerFingerprints.has(p.id)) { try { peerFingerprints.set(p.id, await pairingFingerprint(mine, p.key)); } catch { /* shown as null */ } } };
   const roomPending = createRoomPending({
     store: netRooms, now: () => clock.now(),
     peerByName: (name) => peerStore.peers().find((p) => p.state === "active" && p.name.toLowerCase() === name)?.id,
     nameOf: (peerId) => { const p = peerStore.peer(peerId); return p && p.state === "active" ? p.name : undefined; },
     hosted: (roomId) => { const c = store.conversation(roomId); return c !== undefined && c.kind === "room" && !c.archived && !mirrors.byConversation(roomId); },
+    startPairing: async (name) => {
+      const ps = pairingStore; if (!ps) return false;
+      if (ps.list().some((v) => v.direction === "out" && v.name.toLowerCase() === name && ["waiting", "code", "confirming"].includes(v.state))) return true;
+      try { await ps.start(name); return true; } catch { return false; }
+    },
+    nameHolds: async (name, peerId) => {
+      const p = peerStore.peer(peerId); if (!p) return false;
+      if (!nameStatementOf) return true;
+      const st = await nameStatementOf(name);
+      return st !== undefined && Buffer.from(st.publicKey).equals(p.key) && st.instanceId === p.instanceId;
+    },
     sendApply: (peerId, roomId) => roomLink!.sendApply(peerId, roomId),
     sendAnswer: (peerId, roomId, accept) => roomLink!.sendAnswer(peerId, roomId, accept),
     share: (roomId, peerId) => { const r = roomHost.share(roomId, peerId); if (r.ok) pushRoster(roomId); return r.ok; },
@@ -6574,7 +6608,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return undefined;
     },
     settle: (h) => { const done = requests.dismiss(Number(h)); if (typeof done === "object" && done.changed) publishRequest(done.request); },
+    // 2b: the fields come from the pairing's pinned record (matched by name among active pairings, whose key and instance were pinned at
+    // pairing), never from a frame. A guest sees the sender org only if it is the host's own or listed in the room's orgs.
+    describe: (kind, name, roomId) => {
+      const p = peerStore.peers().find((x) => x.state === "active" && x.name.toLowerCase() === name);
+      if (!p) return { title: null, org: null, fingerprint: null };
+      const org = cleanPeerName(p.name).slice(0, 60) || null;
+      const m = kind === "invite" ? mirrors.byConversation(roomId) : undefined;
+      const shown = kind === "apply" || (m !== undefined && m.peerId === p.id) || (org !== null && mirrors.orgs(roomId).some((o) => o.toLowerCase() === org.toLowerCase()));
+      return { title: store.conversation(roomId)?.title ?? null, org: shown ? org : null, fingerprint: peerFingerprints.get(p.id) ?? null };
+    },
   });
+  // 2b: an application kept for a pairing that came up before the link was live goes out on the next sweep.
+  const appliedSweep = setInterval(() => { try { for (const p of peerStore.peers()) if (p.state === "active") roomPending.paired(p.name, p.id); } catch { /* closing */ } }, 30_000); appliedSweep.unref();
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
   const offInvites = pairingStore?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(pairingStore.list()) })) ?? (() => undefined);
   const offRoomEvents = store.onEvent((_id, json) => {
@@ -6627,7 +6673,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
-      clearInterval(reminderTimer); clearInterval(fileSweep);
+      clearInterval(reminderTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
       await peers?.stop();
       offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
       peerStore.close();

@@ -167,3 +167,25 @@ export const isClaudeToken = (cleaned: string): boolean => cleaned.length <= CLA
 
 /** The fixed text for `token_invalid`: says what's expected, never what was sent. */
 export const CLAUDE_TOKEN_HINT = "Paste the token that `claude setup-token` printed (it starts with sk-ant-oat).";
+
+/**
+ * #385: building a provider's agent image from the web (Settings → AI providers). Owner only, two-step passed.
+ * POST /api/providers/:id/setup -> 202 ProviderSetupStatus. Starts the build, or retries one that failed. A second POST while a
+ *   build runs starts nothing and returns the current state (still 202). A provider that is already ready returns 200 `ready`.
+ * GET /api/providers/:id/setup -> 200 ProviderSetupStatus.
+ * Both: 404 `provider_unknown` for a provider this install doesn't know; only providers the install lists as set-up-able build.
+ * Each change is also sent on the owner's stream as a `provider-setup` event with this body plus `providerId`.
+ * `error` is plain words (never a stack trace). Audited: provider.setup_started, provider.setup_done, provider.setup_failed.
+ */
+export type ProviderSetupState = "idle" | "building" | "ready" | "failed";
+export const PROVIDER_SETUP_STEPS = ["pull", "build", "bootstrap", "verify"] as const;
+export type ProviderSetupStepId = (typeof PROVIDER_SETUP_STEPS)[number];
+export interface ProviderSetupStatus {
+  readonly state: ProviderSetupState;
+  readonly steps: readonly ProviderSetupStepId[];
+  /** 0-based index of the step being worked on (the last one when ready). */
+  readonly step: number;
+  /** 0..100 over the whole setup. */
+  readonly percent: number;
+  readonly error?: string;
+}

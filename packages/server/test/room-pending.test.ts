@@ -6,21 +6,24 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-const make = (over: { hosted?: boolean; paired?: boolean } = {}) => {
+const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; holds?: boolean; startOk?: boolean; sendOk?: boolean; gate?: Promise<void> } = {}) => {
   const store = openSqliteNetRooms(mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "rp-")), "w");
   const t = { now: new Date("2026-12-20T10:00:00Z") };
-  const log = { sent: [] as string[], shared: [] as string[], audit: [] as string[], events: [] as number[], settled: [] as string[] };
+  const log = { sent: [] as string[], shared: [] as string[], audit: [] as string[], events: [] as number[], settled: [] as string[], checks: 0 };
   const rp = createRoomPending({
     store, now: () => t.now,
     peerByName: (n) => (over.paired === false ? undefined : n === "bob" ? "p1" : undefined),
     nameOf: (id) => (id === "p1" ? "bob" : undefined),
     hosted: (r) => over.hosted !== false && r === "room1",
-    sendApply: (p, r) => { log.sent.push(`apply ${p} ${r}`); return true; },
+    sendApply: (p, r) => { log.sent.push(`apply ${p} ${r}`); return over.sendOk !== false; },
     sendAnswer: (p, r, a) => { log.sent.push(`answer ${p} ${r} ${a}`); return true; },
     share: (r, p) => { log.shared.push(`${r} ${p}`); return true; },
     audit: (k, d) => log.audit.push(`${k}: ${d}`),
     changed: (n) => log.events.push(n),
+    startPairing: async (n) => { log.sent.push(`pair ${n}`); return over.startOk !== false; },
+    nameHolds: async () => { log.checks++; await over.gate; return over.holds !== false; },
     notify: (i) => `h${i.id}`, settle: (h) => log.settled.push(h),
+    ...(over.describe ? { describe: (_k, n, r) => (n === "bob" ? { title: `Room ${r}`, org: "Bob Co", fingerprint: "aaaa-bbbb" } : { title: null, org: null, fingerprint: null }) } : {}),
   });
   return { rp, log, t };
 };
@@ -52,6 +55,14 @@ describe("inbound apply", () => {
   });
 });
 
+describe("name fields", () => {
+  it("fills title, org and fingerprint from the pairing's record", () => {
+    const { rp } = make({ describe: true });
+    rp.inboundApply("p1", "room1");
+    expect(rp.list()[0]).toMatchObject({ title: "Room room1", org: "Bob Co", fingerprint: "aaaa-bbbb" });
+  });
+});
+
 describe("answer", () => {
   it("accept shares the room and settles the Needs-you item; a second answer is 404", () => {
     const { rp, log } = make();
@@ -73,9 +84,9 @@ describe("answer", () => {
 });
 
 describe("apply (outgoing)", () => {
-  it("sends the frame to a paired identifier, and answers ok without sending for an unpaired one", () => {
-    const a = make(); expect(a.rp.apply("bob.user.orcie.automapal.com", "bob", "r9")).toEqual({ ok: true }); expect(a.log.sent).toEqual(["apply p1 r9"]);
-    const b = make({ paired: false }); expect(b.rp.apply("bob.user.orcie.automapal.com", "bob", "r9")).toEqual({ ok: true }); expect(b.log.sent).toEqual([]);
+  it("sends the frame to a paired identifier, and answers ok without sending for an unpaired one", async () => {
+    const a = make(); expect(a.rp.apply("bob.user.orcie.automapal.com", "bob", "r9")).toEqual({ ok: true }); await new Promise((r) => setTimeout(r, 0)); expect(a.log.sent).toEqual(["apply p1 r9"]);
+    const b = make({ paired: false }); expect(b.rp.apply("bob.user.orcie.automapal.com", "bob", "r9")).toEqual({ ok: true }); await new Promise((r) => setTimeout(r, 0)); expect(b.log.sent).toEqual(["pair bob"]);
   });
   it("the 6th in a day per identifier is rate_limited, and a day later it is allowed again", () => {
     const { rp, t } = make();
@@ -88,5 +99,113 @@ describe("apply (outgoing)", () => {
     const { rp } = make();
     for (let i = 0; i < 10; i++) for (let j = 0; j < 5; j++) expect(rp.apply(`n${i}.user.orcie.automapal.com`, `n${i}`, "r")).toEqual({ ok: true });
     expect(rp.apply("z.user.orcie.automapal.com", "z", "r")).toEqual({ ok: false, status: 429, code: "pending_full" });
+  });
+});
+
+describe("restart", () => {
+  it("settles the Needs-you item of a pending apply that was raised before a restart", () => {
+    const dir = mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "rp-"));
+    const t = new Date("2026-12-20T10:00:00Z");
+    const settled: string[] = [];
+    const build = (store: ReturnType<typeof openSqliteNetRooms>) => createRoomPending({
+      store, now: () => t, peerByName: (n) => (n === "bob" ? "p1" : undefined), nameOf: (id) => (id === "p1" ? "bob" : undefined),
+      hosted: (r) => r === "room1", sendApply: () => true, sendAnswer: () => true, share: () => true, audit: () => undefined, changed: () => undefined,
+      notify: (i) => `h${i.id}`, settle: (h) => settled.push(h),
+    });
+    const s1 = openSqliteNetRooms(dir, "w");
+    const a = build(s1); a.inboundApply("p1", "room1");
+    const id = a.list()[0]!.id;
+    s1.close();
+    const s2 = openSqliteNetRooms(dir, "w");
+    expect(build(s2).answer(id, false)).toEqual({ ok: true });
+    expect(settled).toEqual([`h${id}`]);
+    s2.close();
+  });
+});
+
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+describe("our own applications (2b)", () => {
+  it("a paired apply is sent after the name check and kept until the invite; the invite clears it", async () => {
+    const { rp, log } = make();
+    expect(rp.apply("bob.user.orcie.automapal.com", "bob", "r9")).toEqual({ ok: true }); await tick();
+    expect(log.sent).toEqual(["apply p1 r9"]);
+    rp.inboundInvite("p1", "r9");
+    expect(log.audit.some((a) => a.startsWith("room.applied_invited"))).toBe(true);
+    rp.inboundAnswer("p1", "r9", false); // record already gone: nothing was asked
+    expect(log.audit.at(-1)).toContain("not_expected");
+  });
+  it("an invite for a room we did not apply to leaves no applied audit", () => {
+    const { rp, log } = make();
+    rp.inboundInvite("p1", "rX");
+    expect(log.audit).toEqual([]);
+  });
+  it("a name that now belongs to a different Orcie is refused silently: nothing sent, record dropped", async () => {
+    const { rp, log } = make({ holds: false });
+    expect(rp.apply("bob.user.orcie.automapal.com", "bob", "r9")).toEqual({ ok: true }); await tick();
+    expect(log.sent).toEqual([]);
+    expect(log.audit.some((a) => a.includes("different Orcie"))).toBe(true);
+    rp.inboundAnswer("p1", "r9", true);
+    expect(log.audit.at(-1)).toContain("not_expected");
+  });
+  it("an unpaired apply starts the pairing and goes out once it is active", async () => {
+    const { rp, log } = make({ paired: false });
+    rp.apply("bob.user.orcie.automapal.com", "bob", "r9"); await tick();
+    expect(log.sent).toEqual(["pair bob"]);
+    rp.paired("bob", "p1"); await tick();
+    expect(log.sent).toEqual(["pair bob", "apply p1 r9"]);
+    rp.paired("bob", "p1"); await tick();
+    expect(log.sent).toHaveLength(2); // sent once
+  });
+  it("an apply the link could not send stays for the next sweep", async () => {
+    const { rp, log } = make({ paired: false, startOk: false });
+    rp.apply("bob.user.orcie.automapal.com", "bob", "r9"); await tick();
+    expect(log.audit.some((a) => a.startsWith("room.apply_unsent"))).toBe(true);
+  });
+  it("a link that is down backs the retry off per record and audits only the first failure", async () => {
+    const { rp, log, t } = make({ sendOk: false });
+    rp.apply("bob.user.orcie.automapal.com", "bob", "r9"); await tick();
+    expect(log.audit.filter((a) => a.startsWith("room.apply_unsent"))).toHaveLength(1);
+    expect(log.checks).toBe(1);
+    t.now = new Date(t.now.getTime() + 30_000); // the first delay (30 s) has passed: due
+    rp.paired("bob", "p1"); await tick();
+    expect(log.checks).toBe(2);
+    t.now = new Date(t.now.getTime() + 30_000); // second delay is 60 s: not due
+    rp.paired("bob", "p1"); await tick();
+    expect(log.checks).toBe(2);
+    t.now = new Date(t.now.getTime() + 30_000);
+    rp.paired("bob", "p1"); await tick();
+    expect(log.checks).toBe(3);
+    expect(log.audit.filter((a) => a.startsWith("room.apply_unsent"))).toHaveLength(1);
+  });
+  it("the sweep and the pairing becoming active do not send one record twice", async () => {
+    let open!: () => void;
+    const { rp, log } = make({ paired: false, gate: new Promise<void>((r) => { open = r; }) });
+    rp.apply("bob.user.orcie.automapal.com", "bob", "r9"); await tick();
+    rp.paired("bob", "p1"); rp.paired("bob", "p1"); // both while the name check is still open
+    open(); await tick(); await tick();
+    expect(log.sent.filter((x) => x.startsWith("apply"))).toEqual(["apply p1 r9"]);
+    expect(log.checks).toBe(1);
+  });
+  it("a decline closes the record and audits; an accept only audits", () => {
+    const { rp, log } = make();
+    rp.apply("bob.user.orcie.automapal.com", "bob", "r9"); rp.apply("bob.user.orcie.automapal.com", "bob", "r8");
+    rp.inboundAnswer("p1", "r9", false); rp.inboundAnswer("p1", "r8", true);
+    expect(log.audit.filter((a) => a.startsWith("room.answered"))).toHaveLength(2);
+    rp.inboundAnswer("p1", "r9", false);
+    expect(log.audit.at(-1)).toContain("not_expected");
+  });
+  it("an answer nobody asked for is refused silently", () => {
+    const { rp, log } = make();
+    rp.inboundAnswer("p1", "rZ", true);
+    expect(log.audit).toEqual(["room.refused: pairing p1: room.answer refused: not_expected"]);
+  });
+  it("the record survives a restart and expires after 7 days", async () => {
+    const dir = mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "rp-")); const now = new Date("2026-12-20T10:00:00Z");
+    const a = openSqliteNetRooms(dir, "w"); a.addApplied("bob.user.orcie.automapal.com", "r9", now, 7 * 86_400_000, false); a.close();
+    const b = openSqliteNetRooms(dir, "w");
+    expect(b.unsentApplied("bob.user.orcie.automapal.com", now)).toEqual(["r9"]);
+    expect(b.takeApplied("bob.user.orcie.automapal.com", "r9", new Date(now.getTime() + 7 * 86_400_000 + 1))).toBe(false);
+    b.close();
   });
 });

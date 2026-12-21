@@ -145,6 +145,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/providers", access: "owner" },
   /** P1: save or delete a provider's API key (providers.ts). Never returns the key. */
   { method: "PUT", pattern: "/api/providers/:id", access: "owner" },
+  /** #385: build a provider's agent image (POST starts or retries, GET reads progress). */
+  { method: "POST", pattern: "/api/providers/:id/setup", access: "owner" },
+  { method: "GET", pattern: "/api/providers/:id/setup", access: "owner" },
   { method: "POST", pattern: "/api/providers/:id/signin", access: "owner" },
   { method: "GET", pattern: "/api/providers/:id/signin/:flow", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id/signin/:flow", access: "owner" },
