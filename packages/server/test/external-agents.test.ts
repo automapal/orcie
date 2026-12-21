@@ -251,7 +251,7 @@ describe("external agents (07.5)", () => {
 
 // GAPS 41, "connected agent gets none": an external agent is never given a provider credential, and no external route returns one.
 describe("a connected agent gets no provider credential (GAPS 41)", () => {
-  it("with Claude signed in, nothing the agent is handed or can read contains the credential, ", async () => {
+  it("with Claude signed in, nothing the agent is handed or can read contains the credential", async () => {
     const secret = "sk-ant-oat01-gaps41abcdefghijklmnopqrstuvwxyz";
     await srv.stop(); rmSync(dir, { recursive: true, force: true });
     dir = mkdtempSync(join(tmpdir(), "orcie-ext-"));
