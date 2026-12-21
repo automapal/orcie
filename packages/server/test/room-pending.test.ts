@@ -407,7 +407,7 @@ describe("answer after the pairing changed (#198 low items)", () => {
     expect(rp.answer(a!.id, true)).toMatchObject({ ok: false, status: 404, code: "pending_not_found" });
     expect(rp.answer(a!.id, true)).toMatchObject({ ok: false, status: 404 }); // a repeated Accept finds nothing
     expect(rp.answer(b!.id, false)).toMatchObject({ ok: false, status: 404 }); // Decline sends no leave to the new peer
-    expect(log.sent).toEqual([]); expect(log.sent.filter((x) => x.startsWith("adopt"))).toEqual([]);
+    expect(log.sent).toEqual([]); // so no adopt and no leave either
     expect(rp.list()).toEqual([]);
   });
   it("still answers normally while the same pairing holds the name", () => {
