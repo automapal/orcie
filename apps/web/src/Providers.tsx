@@ -13,6 +13,7 @@ import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
 import { ProviderSetup } from "./ProviderSetup";
+import { ProviderIcon } from "./Icons";
 import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { bothNodes, bothText } from "./commands";
@@ -339,13 +340,16 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
         <ul className="provider-list">
           {providers.map((p) => (
             <li key={p.id} className="provider-row" data-testid={`provider-${p.id}`}>
-              <p className="provider-head">
-                <strong>{nameOf(p)}</strong>{" "}
-                <span className={p.signedIn ? "provider-state on" : p.setup === "failed" ? "provider-state warn" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
-                  {p.setup === "building" ? tr("settings.providers.state.settingUp") : p.setup === "failed" ? tr("settings.providers.state.setupFailed") : p.notSetUp ? tr("settings.providers.state.notSetUp") : p.signedIn ? (p.kind === "chatgpt" ? tr("settings.providers.state.chatgpt") : p.kind === "google" ? tr("settings.providers.state.google") : tr("settings.providers.state.signedIn")) : tr("settings.providers.state.notSignedIn")}
-                </span>
-                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini" || p.id === "deepseek") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>{tr("settings.providers.signOut")}</button></> : null}
-              </p>
+              <div className="provider-head">
+                <ProviderIcon id={p.id} name={nameOf(p)} />
+                <div className="provider-title">
+                  <strong>{nameOf(p)}</strong>
+                  <span className={p.signedIn ? "provider-state on" : p.setup === "failed" ? "provider-state warn" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
+                    {p.setup === "building" ? tr("settings.providers.state.settingUp") : p.setup === "failed" ? tr("settings.providers.state.setupFailed") : p.notSetUp ? tr("settings.providers.state.notSetUp") : p.signedIn ? (p.kind === "chatgpt" ? tr("settings.providers.state.chatgpt") : p.kind === "google" ? tr("settings.providers.state.google") : tr("settings.providers.state.signedIn")) : tr("settings.providers.state.notSignedIn")}
+                  </span>
+                </div>
+                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini" || p.id === "deepseek") && confirming !== p.id ? <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>{tr("settings.providers.signOut")}</button> : null}
+              </div>
               {p.signedIn && confirming === p.id ? (
                 <div className="provider-confirm" role="alertdialog" aria-label={tr("settings.providers.signOutAsk", { name: nameOf(p) })} data-testid={`provider-signout-ask-${p.id}`}>
                   <p><strong>{tr("settings.providers.signOutAsk", { name: nameOf(p) })}</strong> {tr("settings.providers.signOutWarn", { name: nameOf(p) })}</p>
