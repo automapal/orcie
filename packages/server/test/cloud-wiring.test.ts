@@ -76,6 +76,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   peerTimers: "default on",
   accountFlowTtlMs: "#474: default 20 minutes; tests shorten it to exercise the pending sign-in drop",
   pairing: "test injection; production builds the real store inside startServer (sqlite record, signed mailbox client)",
+  nameHeld: "test injection; production rechecks the cloud name statement inside startServer",
   hostSessions: "D114: tests only; the server builds the sessions itself from hostAgents",
   hostHome: "D114: tests only; production uses this process's home folder",
   hostOs: "Windows audit m2: tests only; production uses this process's platform",

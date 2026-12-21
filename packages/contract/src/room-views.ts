@@ -110,6 +110,12 @@ export type RoomRouteRefusal =
   | "room_post_rate"
   /** D105: the host refused the post: the room is no longer shared with this Orcie. Nothing was stored here. */
   | "not_shared"
+  /** C4 r2, POST …/orcies: no active pairing holds that identifier (pair first). */
+  | "not_paired"
+  /** C4 r2, POST …/orcies: the name now belongs to a different Orcie than the pairing's pinned key; nothing was sent. */
+  | "name_changed"
+  /** C4 r2, POST …/orcies: the name statement could not be checked right now; nothing was sent, the pairing is unchanged. */
+  | "name_unchecked"
   /** D119: the agent is set to "Don't add to shared rooms" (or, for POST …/peers, one of the room's agents is); see AgentNotShareable. */
   | "agent_not_shareable";
 
@@ -120,6 +126,13 @@ const exactly = (v: Record<string, unknown>, keys: readonly string[]) => Object.
 /** Strict body checks: exactly these keys, ids in the contract's id alphabet. Anything else is a 400. */
 export function parseSharePeerBody(v: unknown): SharePeerBody | undefined {
   return isObj(v) && exactly(v, ["peerId"]) && typeof v["peerId"] === "string" && ID.test(v["peerId"]) ? { peerId: v["peerId"] } : undefined;
+}
+/** C4 r2: `POST /api/conversations/:id/orcies`, the host invites a paired Orcie by identifier. `name` is the identifier's label, already checked. */
+export interface InviteByIdentifierBody { identifier: string; name: string }
+export function parseInviteByIdentifierBody(v: unknown): InviteByIdentifierBody | undefined {
+  if (!isObj(v) || !exactly(v, ["identifier"])) return undefined;
+  const name = parseOrcieIdentifier(v["identifier"]);
+  return name === undefined ? undefined : { identifier: v["identifier"] as string, name };
 }
 /** C4 r2: `POST /api/peers/rooms/apply`. `name` is the identifier's label, already checked (400 `bad_identifier` otherwise, before any fetch). */
 export interface ApplyBody { identifier: string; name: string; roomId: string }
