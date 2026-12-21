@@ -25,6 +25,8 @@ import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
 import { RemindersPage } from "./RemindersPage";
 import { PauseBanner, PauseButton } from "./PauseControls";
+import { DrainBanner } from "./DrainBanner";
+import type { ServerDrain } from "./drain";
 import { VmHomeBanner } from "./VmSection";
 import { DoctorHomeBanner } from "./Doctor";
 import { useFirstChatStage } from "./firstChat";
@@ -342,6 +344,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
 
   // U8: Pause all. Read once at load and after a resync; the owner-only `pause` event keeps it current.
   const [pause, setPause] = useState<{ paused: boolean; since?: string }>({ paused: false });
+  // #453: upgrade drain state (owner only), read at load and after a resync; the owner-only `server-drain` event keeps it live.
+  const [drain, setDrain] = useState<ServerDrain | undefined>(undefined);
+  // #453: GET /api/drain is an optional route; call it only when GET /api/session says features.drain (no 404 console errors on older servers).
+  const drainOk = useRef(false);
+  const drainKnown = useRef(false);
   // U4: a short note on the home screen after a lay-off.
   const [flash, setFlash] = useState<string | undefined>(undefined);
   const outbox = useRef(new Outbox());
@@ -399,10 +406,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
-        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan); setTailscaleOk(features.tailscale); setSharedAgentsOk(features.sharedAgents);
+        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan); setTailscaleOk(features.tailscale); setSharedAgentsOk(features.sharedAgents); drainOk.current = features.drain;
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) takeProviders(ps); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
+        if (isOwner && features.drain) { Promise.resolve().then(() => api.drainStatus()).then((d) => { if (live && !drainEventSeen.current) setDrain(d); }).catch(() => undefined); }
         setSignedOut(false); noteSignedIn();
         setReady(true);
       } catch (e) {
@@ -421,6 +429,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const pauseEventSeen = useRef(false);
   useEffect(() => { if (state.pause) { pauseEventSeen.current = true; setPause(state.pause); } }, [state.pause]);
   useEffect(() => { if (state.needsResync && isOwner) { pauseEventSeen.current = false; Promise.resolve().then(() => api.pauseState()).then((p) => { if (!pauseEventSeen.current) setPause(p); }).catch(() => undefined); } }, [state.needsResync]); // eslint-disable-line react-hooks/exhaustive-deps
+  const drainEventSeen = useRef(false);
+  useEffect(() => { if (state.serverDrain) { drainEventSeen.current = true; drainKnown.current = true; setDrain(state.serverDrain); } }, [state.serverDrain]);
+  useEffect(() => { if (state.needsResync && isOwner && (drainOk.current || drainKnown.current)) { drainEventSeen.current = false; Promise.resolve().then(() => api.drainStatus()).then((d) => { if (!drainEventSeen.current) setDrain(d); }).catch(() => undefined); } }, [state.needsResync]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live stream. A revoke ends everything; a resync means refetch.
   useEffect(() => {
@@ -431,6 +442,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       // had and take current status from the server.
       if (wasDown.current) {
         wasDown.current = false; dispatch({ type: "clear-live" }); void loadAgentsRef.current();
+        // #453: the drain banner is current state, not replayed; read it again after a reconnect when the server serves the route.
+        if (drainOk.current || drainKnown.current) {
+          drainEventSeen.current = false;
+          void Promise.resolve().then(() => api.drainStatus()).then((d) => { if (!drainEventSeen.current) setDrain(d); }).catch(() => undefined);
+        }
       }
       // The initial list read happens before this stream opens, and the server does not replay events before it: read the
       // conversations on every open (a first open too) so a reply in that gap still shows its unread count and preview.
@@ -1169,6 +1185,23 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   async function resumeAll() {
     try { setPause(await api.resumeAll()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
+  // #453: Update now skips the wait; on success the server is about to restart, so the banner goes. A 409 `not_draining`
+  // means the drain ended before the click: that is no drain, not a failure; clear the banner and read GET /api/drain again
+  // (a newer server-drain event still wins while the read is in flight).
+  async function skipDrain() {
+    try { await api.skipDrain(); setDrain({ draining: false, running: [] }); }
+    catch (e) {
+      if (e instanceof SignedOutError) { goSignedOut(); throw e; }
+      if (e instanceof ApiError && e.status === 409 && e.code === "not_draining") {
+        drainEventSeen.current = false;
+        setDrain({ draining: false, running: [] });
+        try { const next = await api.drainStatus(); if (!drainEventSeen.current) setDrain(next); }
+        catch (err) { if (err instanceof SignedOutError) goSignedOut(); }
+        return;
+      }
+      throw e;
+    }
+  }
   async function setAutonomy(agentId: string, level: "off" | "supervised") {
     try { await api.setAutonomy(agentId, level); await loadAgents(); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
@@ -1280,7 +1313,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined}
-        phoneNotice={showClaudeBanner ? claudeBanner("claude-banner-phone")
+        phoneNotice={isOwner && drain?.draining ? <DrainBanner state={drain} onSkip={skipDrain} testId="drain-banner-phone" />
+          : showClaudeBanner ? claudeBanner("claude-banner-phone")
           : memberGone ? <p className="notice" role="status" data-testid="member-notice">{tr("app.memberGone")} <button type="button" className="link" data-testid="member-notice-dismiss" onClick={() => setGoneSeen(location.kind === "conversation" ? location.id : "")}>{tr("app.dismiss")}</button></p> : undefined}
         getStarted={isOwner ? { ...getStartedProgress(getStarted), onOpen: () => { goHome(); setHomeOnPhone(true); } } : undefined} />
       <RelaxedHere.Provider value={relaxedHere}>
@@ -1309,6 +1343,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
+        {isOwner ? <DrainBanner state={drain} onSkip={skipDrain} /> : null}
         <BrowserHelpNotice asks={helpAsks.filter((h) => h.id !== browserFor)} onOpen={openHelp} />
         {stale ? (
           <p className="notice update-notice" role="status" data-testid="update-available">

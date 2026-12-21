@@ -5,6 +5,7 @@ import { normalizePauseEvent } from "./pause-state";
 import { normalizeBrowserState } from "./browser/state";
 import { normalizeHirePlan } from "./hire-plan";
 import { normalizeProviderSetup, type ProviderSetupStatus } from "./api";
+import { normalizeServerDrain, type ServerDrain } from "./drain";
 import type { HirePlanView } from "./contract";
 import type { BrowserState } from "./contract";
 import { assertNever, isValidId, type ActivityEndReason, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
@@ -50,6 +51,8 @@ export interface StreamState {
   readonly roomActivity?: Readonly<Record<string, Readonly<Record<string, RemoteActivity>>>> | undefined;
   /** #385: providers' image build/bootstrap progress from the owner-only `provider-setup` event. */
   readonly providerSetup?: Readonly<Record<string, ProviderSetupStatus>> | undefined;
+  /** #453: upgrade drain state from the owner-only `server-drain` event (control state, kept across reconnects like pause). */
+  readonly serverDrain?: ServerDrain | undefined;
 }
 
 /** C4 #359: what another Orcie's agent is doing in a shared room (or a host agent in a mirror), display only. */
@@ -241,6 +244,12 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       return base;
     case "room_pending":
       return { ...base, roomPending: { waiting: typeof ev.waiting === "number" && Number.isSafeInteger(ev.waiting) && ev.waiting >= 0 ? ev.waiting : (state.roomPending?.waiting ?? 0), changes: (state.roomPending?.changes ?? 0) + 1 } };
+    case "server-drain": {
+      // #453: an upgrade started or finished draining, or the set of running turns changed. A malformed event is ignored.
+      const drain = normalizeServerDrain(ev);
+      if (!drain) return base;
+      return { ...base, serverDrain: drain };
+    }
     case "provider-setup": {
       // #385: a provider's build progress changed (contract ProviderSetupStatus). The provider id is validated; a malformed event is dropped.
       const raw = ev as unknown as { providerId?: unknown };
