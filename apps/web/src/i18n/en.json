@@ -466,6 +466,8 @@
  "side.tasks.hint": "Work queued for your agents",
  "side.agents.hint": "Model, usage and work for every agent",
  "overview.lead": "Every agent's provider and model, and the tokens it used. Change a model here; it saves the same way as in the agent's settings.",
+ "usage.ran": "Ran {model}",
+ "usage.ranDiffers": "not the set model ({set})",
  "overview.modelFor": "Model for {name}",
  "overview.signInFirst": "(sign in first)",
  "overview.retired": "Laid off",

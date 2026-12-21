@@ -2054,3 +2054,9 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .account-add { margin-top: 8px; }
 @media (max-width: 700px) { .provider-accounts button, .account-rename input, .account-add input { min-height: 44px; } }
 .post-file-size[data-state="unavailable"], .post-file-size[data-state="failed"] { color: var(--danger, #b3261e); }
+/* #454: the model that actually ran, and the flag when it is not the set one */
+.ran-model { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.ov-ran { min-width: 0; }
+.ran-differs { display: inline-block; padding: 2px 6px; border-radius: 4px; font-weight: 600; white-space: normal;
+  background: color-mix(in srgb, var(--warn) 18%, var(--bg)); color: var(--text, inherit); border: 1px solid var(--warn); }
+@media (max-width: 640px) { .usage-who .ran-model { align-items: flex-end; text-align: right; } }
