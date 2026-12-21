@@ -46,6 +46,17 @@ function sentence(reason: NoticeReason, p: NoticeParams): { key: TKey; vars: Rec
     case "room.agent_removed_by_host":
       if (p["agent"] === undefined) key = "notice.reason.room.agent_removed_by_host.anon";
       break;
+    case "turn.provider_signed_out": {
+      // #474 slice 2: when the account is known (by the notice or the agent's account label), name it.
+      const account = typeof p["account"] === "string" && p["account"] !== "" ? p["account"] : undefined;
+      if (account !== undefined) {
+        const prov = typeof p["provider"] === "string" ? providerName(p["provider"]) : undefined;
+        key = prov !== undefined ? "notice.reason.turn.provider_signed_out.account" : "notice.reason.turn.provider_signed_out.accountOnly";
+        vars["account"] = account;
+        if (prov !== undefined) vars["provider"] = prov;
+      }
+      break;
+    }
     default: break;
   }
   // Every {slot} in the sentence must be filled, or the server's English stays.
@@ -55,13 +66,29 @@ function sentence(reason: NoticeReason, p: NoticeParams): { key: TKey; vars: Rec
   return { key: key as TKey, vars };
 }
 
+function paramsOf(raw: unknown): NoticeParams {
+  return raw && typeof raw === "object" && !Array.isArray(raw)
+    ? Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter((e): e is [string, string | number] => typeof e[1] === "string" || (typeof e[1] === "number" && Number.isFinite(e[1]))))
+    : {};
+}
+
 /** A notice in the current language from its reason and params; undefined in English, or when the server's own text should stay. */
 export function reasonText(m: { noticeReason?: unknown; noticeParams?: unknown }): string | undefined {
   if (getLocale() === "en" || !isNoticeReason(m.noticeReason)) return undefined;
-  const raw = m.noticeParams;
-  const p: NoticeParams = raw && typeof raw === "object" && !Array.isArray(raw)
-    ? Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter((e): e is [string, string | number] => typeof e[1] === "string" || (typeof e[1] === "number" && Number.isFinite(e[1]))))
-    : {};
-  const s = sentence(m.noticeReason, p);
+  const s = sentence(m.noticeReason, paramsOf(m.noticeParams));
+  return s ? t(s.key, s.vars) : undefined;
+}
+
+/**
+ * #474 slice 2: a turn refused because its provider account is signed out. When the account is named (in the notice's
+ * params or from the agent's account label), build the sentence in the current language, English included, so it names
+ * both the agent and the account; undefined keeps the server's own sentence. [automapal-orcie-fe-4]
+ */
+export function signedOutAccountText(m: { noticeReason?: unknown; noticeParams?: unknown }, account?: string): string | undefined {
+  if (!isNoticeReason(m.noticeReason) || m.noticeReason !== "turn.provider_signed_out") return undefined;
+  const p = paramsOf(m.noticeParams);
+  const named = account ?? (typeof p["account"] === "string" ? p["account"] : undefined);
+  if (named === undefined || named === "") return undefined;
+  const s = sentence("turn.provider_signed_out", { ...p, account: named });
   return s ? t(s.key, s.vars) : undefined;
 }

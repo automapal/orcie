@@ -21,6 +21,8 @@ export interface MessagePaneProps {
   pending?: readonly Pending[];
   /** D111: the label to show beside one of our own agents' posts (only in a room with a name clash). */
   ownOrg?: ((m: MessageView) => string | undefined) | undefined;
+  /** #484: the host Orcie's label in a guest's mirror, for a file we could not get from it. */
+  hostOrg?: string | undefined;
   /** A message number from the address: scrolled to and marked on open. */
   highlightSeq?: number | undefined;
   /** Seq of the first unread message when the conversation was opened; the "New" line goes before it. */
@@ -39,6 +41,8 @@ export interface MessagePaneProps {
   /** Owner only: what a failed turn's notice offers (see noticeActions.ts), and agent names for its label. */
   onNoticeAction?: ((a: NoticeAction) => void) | undefined;
   agentName?: ((agentId: string) => string | undefined) | undefined;
+  /** #474 slice 2: an agent's provider account label, for a signed-out-account notice. */
+  agentAccount?: ((agentId: string) => string | undefined) | undefined;
   /** #463: whether this conversation's history has been read yet. New replies are announced only after it has, so the
    *  history itself is never read out. */
   historyLoaded?: boolean | undefined;
@@ -148,7 +152,7 @@ export function MessagePane(props: MessagePaneProps) {
           {entries.map((e) => {
             if (e.kind === "day") return <li key={e.key} className="pane-day" role="separator" aria-label={e.label}><span>{e.label}</span></li>;
             if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider" role="separator" aria-label={tr("pane.newAria")}><span>{tr("pane.new")}</span></li>;
-            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onDeliveryRetry={props.onDeliveryRetry} onDeliveryDelete={props.onDeliveryDelete} onNoticeAction={props.onNoticeAction} agentName={props.agentName} ownOrg={props.ownOrg?.(e.message)} />;
+            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onDeliveryRetry={props.onDeliveryRetry} onDeliveryDelete={props.onDeliveryDelete} onNoticeAction={props.onNoticeAction} agentName={props.agentName} agentAccount={props.agentAccount} ownOrg={props.ownOrg?.(e.message)} hostOrg={props.hostOrg} />;
           })}
           {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
         </ol>

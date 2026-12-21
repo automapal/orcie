@@ -1114,16 +1114,17 @@ input.switch:disabled { opacity: .55; cursor: default; }
   .back { display: inline-flex; align-items: center; justify-content: center; margin-left: -10px; padding: 0 0 3px; font-size: 28px; }
   .org-title { display: flex; align-items: center; gap: 2px; }
   .edit-profile { display: inline-flex; align-items: center; justify-content: center; }
-  /* Org chart on a phone: the card takes its row; name and role get the card's full width, and Edit and ⋯ sit on a second
-     line under them only when the name would get under 150px, so nothing is cut or squeezed to a word per line. Edit and ⋯
-     always end at the card's right edge, so a wrapped row lines up with the unwrapped ones. Each level indents less. */
-  .onode-card { display: flex; flex-wrap: wrap; width: 100%; max-width: 100%; min-width: 0; padding: 4px 8px 4px 0; row-gap: 0; }
+  /* Org chart on a phone: Edit and ⋯ stay on the name row at every width (both 36px, so the name keeps the room) and end at the
+     card's right edge; name and role wrap beside them, never cut. Each level indents 12px. */
+  .onode-card { display: flex; flex-wrap: nowrap; width: 100%; max-width: 100%; min-width: 0; padding: 4px 6px 4px 0; }
   .onode-you { display: flex; width: 100%; }
-  .onode { flex: 1 1 150px; min-width: 0; max-width: none; }
-  .onode-card > .onode-actions { margin-left: auto; padding: 0 0 4px 8px; }
-  .org ul ul { margin-left: 8px; padding-left: 14px; }
-  .org ul ul > li::before { left: -14px; width: 12px; }
-  .org ul ul > li::after { left: -14px; }
+  .onode { flex: 1 1 auto; min-width: 0; max-width: none; }
+  .onode-card > .onode-actions { margin-left: auto; gap: 4px; align-self: flex-start; margin-top: 8px; }
+  .onode-actions button { min-width: 36px; min-height: 36px; padding-left: 8px; padding-right: 8px; }
+  .org ul ul { margin-left: 0; padding-left: 12px; }
+  .org ul ul > li::before { left: -12px; width: 10px; }
+  .org ul ul > li::after { left: -12px; }
+  .org ul ul ul ul ul { margin-left: 0; }
 }
 
 /* Files: drag and drop onto the message box (G5). */
@@ -1718,6 +1719,8 @@ select:disabled { opacity: .55; cursor: default; }
 .usage-open { text-align: left; font-weight: 600; overflow-wrap: anywhere; background: none; border: 0; padding: 0; }
 /* The global button hover (line 6) would paint a grey box behind the name, and a phone tap leaves :hover stuck (commander on d43bb5eb). */
 .usage-open:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
+.usage-who { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.usage-account { font-size: 12px; color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .usage-range button { min-height: 44px; padding: 0 14px; }
   .usage-table thead { display: none; }
@@ -1730,6 +1733,7 @@ select:disabled { opacity: .55; cursor: default; }
   .usage-table .usage-buckets td { display: block; padding: 4px 0; text-align: left; }
   .usage-table .usage-buckets td::before { content: none; }
   .usage-open { min-height: 44px; text-align: right; }
+  .usage-who { align-items: flex-end; }
 }
 
 /* D122: Settings with a left sub-nav; on a phone the list is one screen and each section another. */
@@ -2049,3 +2053,4 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .account-row .provider-confirm { flex: 1 1 100%; }
 .account-add { margin-top: 8px; }
 @media (max-width: 700px) { .provider-accounts button, .account-rename input, .account-add input { min-height: 44px; } }
+.post-file-size[data-state="unavailable"], .post-file-size[data-state="failed"] { color: var(--danger, #b3261e); }

@@ -201,7 +201,7 @@ export interface ProviderSetupStatus {
  * GET /api/providers/:id/accounts -> 200 ProviderAccountsView { accounts }, oldest first. 404 `provider_unknown`.
  * Add: the existing sign-in / key flow with `label` in its body (POST /api/providers/:id/signin, PUT /api/providers/gemini/signin,
  *   PUT /api/providers/:id with a key). A `label` makes a NEW account and never replaces one; the flow's own answers carry the new
- *   account's `accountId` (DeviceSignInStart.accountId; the done status and the 204 stay as they are, the page re-reads the list).
+ *   account's `accountId` (DeviceSignInStart.accountId; the done status and the 204 stay as they are; a key pasted with a label answers 200 {accountId}).
  *   Without `label` the flow acts on the account labelled "Default" (made if none), as before.
  * PATCH /api/providers/:id/accounts/:accountId {label} -> 200 {account}: rename. 404 `account_unknown`.
  * DELETE /api/providers/:id/accounts/:accountId -> 204: signs that account out. Agents using it keep their records and

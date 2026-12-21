@@ -58,6 +58,10 @@ export interface StoredFile {
   readonly createdAt: string;
   /** The message it is attached to, once posted. */
   readonly messageSeq: number | null;
+  /** #484: a file fetched from another Orcie's post: absent = ready; otherwise its bytes are not (all) here. */
+  readonly state?: "fetching" | "unavailable" | "failed";
+  /** #484: the host's id for it, the handle `room.file_get` used. */
+  readonly remoteId?: string;
 }
 
 export type EventInput =
@@ -198,6 +202,8 @@ export interface Store {
   messageBySeq?(conversationId: string, seq: number): MessageView | undefined;
   /** G5 files: the row only; the caller has already written the bytes. */
   addFile(f: Omit<StoredFile, "messageSeq">): void;
+  /** #484: a fetched file's state; "ready" clears it and sets the stored byte count. */
+  setFileState?(id: string, state: "ready" | "fetching" | "unavailable" | "failed", size?: number, contentType?: string): void;
   file(id: string): StoredFile | undefined;
   /** Uploads never attached, created before `before`: the 24-hour sweep. */
   unattachedFiles(before: Date): string[];
@@ -619,7 +625,8 @@ export interface MemoryStore {
    * D106: the rooms of `conversationIds` (same per-turn scope), oldest first, each with its title and the names of the agents in it
    * (laid-off agents left out). The agent itself is in each. Empty for an unknown agent.
    */
-  rooms(agentId: string, turnConversationId?: string): Array<{ id: string; title: string; purpose?: string; agents: string[] }>;
+  rooms(agentId: string, turnConversationId?: string): Array<{ id: string; title: string; purpose?: string; agents: string[]; sharedFrom?: string }>;
+  // #505: `sharedFrom` (the host's org) marks a mirror of another Orcie's room the agent was added to: listed and readable, never written to or searched.
   /** #gpt-issues: the agent's chats with other agents (agent-pair) in the same per-turn scope, oldest first, each with the other agent's name (laid-off agents left out). */
   chats(agentId: string, turnConversationId?: string): Array<{ id: string; with: string }>;
   /** The agent's own DM with the owner, by its id (not by list position); undefined for an unknown agent. */

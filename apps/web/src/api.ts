@@ -224,6 +224,30 @@ function hostAgentsOf(v: unknown): HostAgentsState {
   const since = typeof o?.since === "string" && !Number.isNaN(Date.parse(o.since)) ? o.since : undefined;
   return o?.on === true ? { on: true, ...(since ? { since } : {}) } : { on: false };
 }
+/** #195: one tmux session running on the owner's Mac, as GET /api/host/tmux-sessions lists it. [automapal-orcie-fe-4] */
+export interface HostTmuxSession {
+  readonly name: string;
+  readonly windows: number;
+  readonly attached: boolean;
+  readonly folder: string;
+  readonly command: string;
+  /** Set when another host agent is linked to this session already. */
+  readonly linkedTo?: string;
+}
+function tmuxSessionsOf(v: unknown): readonly HostTmuxSession[] {
+  const list = (v as { sessions?: unknown } | null | undefined)?.sessions;
+  if (!Array.isArray(list)) throw new Error("bad tmux sessions answer");
+  return list.flatMap((x) => {
+    const o = x as Record<string, unknown>;
+    if (typeof o?.["name"] !== "string" || o["name"] === "" || typeof o["folder"] !== "string") return [];
+    const linkedTo = typeof o["linkedTo"] === "string" && o["linkedTo"] !== "" ? o["linkedTo"] : undefined;
+    return [{ name: o["name"], windows: typeof o["windows"] === "number" && Number.isFinite(o["windows"]) && o["windows"] >= 0 ? Math.trunc(o["windows"]) : 0,
+      attached: o["attached"] === true, folder: o["folder"], command: typeof o["command"] === "string" ? o["command"] : "", ...(linkedTo ? { linkedTo } : {}) }];
+  });
+}
+/** #195: POST /api/host/links body; the server answers 201 with the agent (409 tmux_session_linked | tmux_session_gone). */
+export interface HostLinkBody { readonly name: string; readonly session: string; readonly model?: string }
+
 /** C4 r2: one waiting invite (they offer a room) or application (they ask to join ours). */
 export interface PendingRoomRequest { readonly id: number; readonly kind: "invite" | "apply"; readonly identifier: string; readonly org: string | null; readonly fingerprint: string | null; readonly roomId: string; readonly title: string | null; readonly createdAt: string | number; readonly expiresAt: string | number }
 
@@ -267,7 +291,12 @@ export function agentActivityOf(v: unknown): AgentActivityRow[] {
 }
 /** #393: one UTC day of an agent's usage (pricedTokens), oldest first; absent from an older server. */
 export interface UsageDay { readonly day: string; readonly pricedTokens: number }
-export interface UsageLine extends UsageTokens { readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean; readonly daily?: readonly UsageDay[] }
+export interface UsageLine extends UsageTokens {
+  readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number;
+  /** #474 slice 2: on an agent row, the provider and account the usage ran on. */
+  readonly ranProviderId?: string; readonly providerAccountId?: string;
+  readonly costUsd?: number | null; readonly included?: boolean; readonly daily?: readonly UsageDay[];
+}
 export interface UsagePair extends UsageTokens { readonly person: string; readonly agent: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
 export interface UsageReport { readonly range: UsageRange; readonly since?: string; readonly people: readonly UsageLine[]; readonly agents: readonly UsageLine[]; readonly pairs: readonly UsagePair[]; readonly pricesDate: string }
 const KEY = /^[^\u0000-\u001f<>]{1,120}$/; // person ids, `system`, `guest:<org>` (an org's name may be any text), agent ids
@@ -292,11 +321,18 @@ export function usageReportOf(v: unknown, range: UsageRange): UsageReport {
   const daily = (x: unknown): UsageDay[] | undefined => Array.isArray(x)
     ? x.slice(0, 31).flatMap((d): UsageDay[] => { const r = (d && typeof d === "object" ? d : {}) as Record<string, unknown>; const day = dayOf(r["day"]); return day ? [{ day, pricedTokens: count(r["pricedTokens"]) }] : []; })
     : undefined;
-  const line = (r: Record<string, unknown>): UsageLine[] => { const d = daily(r["daily"]); return typeof r["key"] === "string" && KEY.test(r["key"]) && typeof r["name"] === "string" ? [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r), ...(d ? { daily: d } : {}) }] : []; };
+  // #474 slice 2: an agent row says which provider and account it ran on; a people row never does.
+  const line = (r: Record<string, unknown>, agent: boolean): UsageLine[] => {
+    const d = daily(r["daily"]);
+    if (!(typeof r["key"] === "string" && KEY.test(r["key"]) && typeof r["name"] === "string")) return [];
+    const ranProviderId = agent && typeof r["ranProviderId"] === "string" && KEY.test(r["ranProviderId"]) ? r["ranProviderId"] : undefined;
+    const providerAccountId = agent && typeof r["providerAccountId"] === "string" && KEY.test(r["providerAccountId"]) ? r["providerAccountId"] : undefined;
+    return [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r), ...(ranProviderId ? { ranProviderId } : {}), ...(providerAccountId ? { providerAccountId } : {}), ...(d ? { daily: d } : {}) }];
+  };
   const pair = (r: Record<string, unknown>): UsagePair[] => typeof r["person"] === "string" && KEY.test(r["person"]) && typeof r["agent"] === "string" && KEY.test(r["agent"]) ? [{ person: r["person"], agent: r["agent"], ...nums(r), ...money(r) }] : [];
   const day = (x: unknown) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);
   const since = day(o["since"]);
-  return { range, ...(since ? { since } : {}), people: list(o["people"]).flatMap(line), agents: list(o["agents"]).flatMap(line), pairs: list(o["pairs"]).flatMap(pair), pricesDate: day(o["pricesDate"]) ?? "" };
+  return { range, ...(since ? { since } : {}), people: list(o["people"]).flatMap((r) => line(r, false)), agents: list(o["agents"]).flatMap((r) => line(r, true)), pairs: list(o["pairs"]).flatMap(pair), pricesDate: day(o["pricesDate"]) ?? "" };
 }
 
 /** D119: a shared room the agent is in, from 409 `agent_in_shared_rooms`. */
@@ -502,10 +538,14 @@ export function relaxedOf(v: unknown): RelaxedView {
 
 /** D114: a host agent's session as the page may trust it; undefined for a container agent or a bad answer. */
 export function hostOf(v: unknown): HostAgentView | undefined {
-  const o = v as { folder?: unknown; state?: unknown; off?: unknown } | null | undefined;
+  const o = v as { folder?: unknown; state?: unknown; off?: unknown; tmuxSession?: unknown; noHook?: unknown; attention?: unknown } | null | undefined;
   if (!o || typeof o !== "object" || typeof o.folder !== "string" || o.folder === "") return undefined;
   const state = o.state === "running" || o.state === "crashed" ? o.state : "stopped";
-  return { folder: o.folder, state, ...(o.off === true ? { off: true as const } : {}) };
+  // #195: keep the tmux link fields (tmuxSession / noHook / attention) alongside the folder and state. [automapal-orcie-fe-4]
+  const tmuxSession = typeof o.tmuxSession === "string" && o.tmuxSession !== "" ? o.tmuxSession : undefined;
+  const attention = o.attention === "not_claude" || o.attention === "folder_shared" ? o.attention : undefined;
+  return { folder: o.folder, state, ...(tmuxSession ? { tmuxSession, ...(o.noHook === true ? { noHook: true as const } : {}), ...(attention ? { attention } : {}) } : {}),
+    ...(o.off === true ? { off: true as const } : {}) };
 }
 
 /** D108: a conversation's own relaxed setting as the page may trust it; undefined when not sent (members, an older server). */
@@ -1675,6 +1715,25 @@ export class Api {
   /** D114: first owner only (co-owner: 403 first_owner_only); on needs two-step set up and passed (403 2fa_setup_required). Off ends every host session. */
   async setHostAgents(on: boolean): Promise<HostAgentsState> {
     return hostAgentsOf(await this.call<unknown>("PUT", "/api/safety/host-agents", { on: on === true }));
+  }
+  /** #195: the tmux sessions already running on the owner's Mac (owner only; 409 host_agents_off while the switch is off). [automapal-orcie-fe-4] */
+  async hostTmuxSessions(): Promise<readonly HostTmuxSession[]> {
+    return tmuxSessionsOf(await this.call<unknown>("GET", "/api/host/tmux-sessions"));
+  }
+  /** #195: link a new host agent to one of those sessions; posts only {name, session, model?}. [automapal-orcie-fe-4] */
+  async linkHostAgent(body: HostLinkBody): Promise<AgentView> {
+    const name = body.name.trim(), session = body.session;
+    if (name === "" || name.length > 64 || /[\0\n\r]/.test(name)) throw new Error("invalid agent name");
+    if (typeof session !== "string" || session === "" || session.length > 128 || /[\0\n\r]/.test(session)) throw new Error("invalid tmux session");
+    const closed: Record<string, unknown> = { name, session };
+    if (body.model !== undefined) closed["model"] = body.model;
+    return normalizeAgent(await this.call<AgentView>("POST", "/api/host/links", closed));
+  }
+  /** #195: let a linked agent go; its tmux session is left running. Body {}; 409 not_linked. [automapal-orcie-fe-4] */
+  async unlinkHostAgent(agentId: string): Promise<{ unlinked: true; session?: string }> {
+    const r = await this.call<{ unlinked?: unknown; session?: unknown }>("POST", `/api/agents/${Api.id(agentId)}/host-unlink`, {});
+    if (r?.unlinked !== true) throw new Error("bad unlink answer");
+    return { unlinked: true, ...(typeof r.session === "string" && r.session !== "" ? { session: r.session } : {}) };
   }
   /** Item 4 (commander): the `orcie doctor` checks for the web, owner only. `undefined` when the server doesn't serve it yet. */
   async doctor(): Promise<DoctorCheck[] | undefined> {

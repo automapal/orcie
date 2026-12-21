@@ -491,6 +491,12 @@ export function createRouter(d: RouterDeps): Router {
       notice(conversationId, [found.reason === "unknown-provider" ? "turn.provider_unavailable" : "turn.provider_signed_out", { agent: agent.name, provider: agent.providerId }], `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`, "provider_signed_out", false, agent.id);
       return;
     }
+    // #474: an agent's own account signed out: refused like a signed-out provider, never moved to another account.
+    if (d.providerSignedOut?.(agent.id)) {
+      if (retry) putPending(retry);
+      notice(conversationId, ["turn.provider_signed_out", { agent: agent.name, provider: agent.providerId }], `${agent.name} cannot answer: its AI provider account is signed out.`, "provider_signed_out", false, agent.id);
+      return;
+    }
     // D123: an agent on a model openai-rules.ts hasn't checked (set before D123, or by a restore) gets a clear reply before
     // any turn runs, never a mid-turn failure. Hire and switch already refuse such a model (checkModelFor).
     if (!modelSupported(agent.providerId, agent.model)) {
@@ -882,7 +888,7 @@ export function createRouter(d: RouterDeps): Router {
         // A batch counts once, as agent_usage charges it (backend on d43bb5eb): max(earlier attempts, this one). A retry only follows a
         // kill, and a killed attempt never reached this line, so the batch's turn and the tokens it charged are counted here, once.
         const counted = fitUsageBuckets(usage, Math.max(priorT, usagePriced));
-        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, payer, ...counted, estimated: !sawUsage || usageEstimated, turn: true });
+        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, providerAccountId: agent.providerAccountId, payer, ...counted, estimated: !sawUsage || usageEstimated, turn: true });
         d.usage?.ended(agentId, conversationId);
         if (lateCounted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.

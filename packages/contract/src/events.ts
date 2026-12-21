@@ -76,13 +76,27 @@ export interface MessageView {
    * checked against the grant of this message's conversation. Clients choose inline image or
    * download from contentType.
    */
-  readonly attachments: readonly UploadResponse[];
+  readonly attachments: readonly MessageAttachment[];
   /** Top-level message number when this is a thread reply (a reply to a reply uses the same one). */
   readonly parentSeq?: number;
   /** Top-level messages only: replies so far and the time of the latest. */
   readonly replyCount?: number;
   readonly lastReplyAt?: string | null;
 }
+
+/**
+ * #484: where a file of a mirrored post stands on the guest Orcie. `ready`: stored here, `url` is its /api/files path.
+ * `fetching`: asked of the host, not here yet. `unavailable`: the host would not serve it (gone, no longer in the room, over the
+ * limit). `failed`: the pairing or the transfer failed; it is final: nothing retries it, and the host must post the file again. Only a mirror's post has a state other than ready.
+ */
+export type AttachmentState = "ready" | "fetching" | "unavailable" | "failed";
+/**
+ * One file on a message. A message of this Orcie's own rooms has `url`, `contentType`, `name` and `size` only (no `id`, no
+ * `state`; read as ready). A mirrored post's file also has `id` (the guest-side file id once stored, otherwise the host's handle)
+ * and `state`; while it is not `ready`, `url` is "" and the client shows a card without a link. `name` and `contentType` are
+ * untrusted display text from the other Orcie.
+ */
+export type MessageAttachment = UploadResponse & { readonly id?: string; readonly state?: AttachmentState };
 
 export interface WorkLogEntry {
   readonly kind: "narration" | "tool";

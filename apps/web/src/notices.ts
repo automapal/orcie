@@ -1,6 +1,6 @@
 import type { NoticeCode } from "./contract";
 import { t, type TKey } from "./i18n";
-import { reasonText } from "./noticeReason";
+import { reasonText, signedOutAccountText } from "./noticeReason";
 
 // A platform notice is a stored system message. The client ignores the server's text and shows
 // its own fixed text for the code, which is also where translations will hook in.
@@ -15,8 +15,10 @@ export const GENERIC_NOTICE = t(GENERIC_NOTICE_KEY, undefined, "en");
 /** What a system message says. The owner reads the server's own words (a reminder, a failed turn's reason, a model change:
  * text the server wrote, shown as plain text), in another language built from its #183 reason and params when they fit; a
  * member, or a message with no text, gets the fixed text for its code. */
-export function systemText(m: { noticeCode?: string | undefined; text?: string | undefined; noticeReason?: unknown; noticeParams?: unknown }, isOwner: boolean): string {
+export function systemText(m: { noticeCode?: string | undefined; text?: string | undefined; noticeReason?: unknown; noticeParams?: unknown }, isOwner: boolean, account?: string): string {
   const t = typeof m.text === "string" ? m.text.trim() : "";
+  const withAccount = isOwner ? signedOutAccountText(m, account) : undefined;
+  if (withAccount !== undefined) return withAccount;
   return isOwner && t !== "" ? reasonText(m) ?? t : noticeText(m.noticeCode);
 }
 
