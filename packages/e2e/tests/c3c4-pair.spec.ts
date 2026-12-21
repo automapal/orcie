@@ -183,6 +183,7 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     // From the host's real control (the room's share menu, "stop sharing with Beta"); neither page reloads.
     await pa.getByTestId("room-share").click();
     await pa.getByTestId("share-org").filter({ hasText: "Beta" }).getByTestId("share-remove-org").click();
+    await pa.getByTestId("share-remove-confirm").click();
     await sleepUntilMirror(B, room, "ended");
     await expect(status(pa)).toContainText("1 member");
     await expect(status(pb)).toHaveText("Shared from Alpha (ended)");

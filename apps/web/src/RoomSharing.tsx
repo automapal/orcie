@@ -88,6 +88,7 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
   const tr = useT();
   const pop = usePopover();
   const [busy, setBusy] = useState<string | undefined>(undefined);
+  const [asking, setAsking] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [identifier, setIdentifier] = useState("");
   const [sentTo, setSentTo] = useState<string | undefined>(undefined);
@@ -131,10 +132,22 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
               <section key={s.peerId} className="share-org" data-testid="share-org">
                 <div className="share-row">
                   <span className="share-name">{rich(tr("room.share.sharedWith"), { org: <b>{s.org}</b> })}</span>
-                  <button type="button" className="link danger" data-testid="share-remove-org" disabled={busy !== undefined}
-                    title={tr("room.share.stopTitle", { org: s.org })}
-                    onClick={() => void run(`org:${s.peerId}`, () => onUnshare(s.peerId))}>{tr(busy === `org:${s.peerId}` ? "room.share.removing" : "room.share.stop")}</button>
+                  {asking !== s.peerId ? (
+                    <button type="button" className="link danger" data-testid="share-remove-org" disabled={busy !== undefined}
+                      title={tr("room.share.stopTitle", { org: s.org })}
+                      onClick={() => { setError(undefined); setAsking(s.peerId); }}>{tr("room.share.stop")}</button>
+                  ) : null}
                 </div>
+                {asking === s.peerId ? (
+                  <div className="provider-confirm" role="alertdialog" aria-label={tr("room.share.removeAsk", { org: s.org })} data-testid="share-remove-ask">
+                    <p><strong>{tr("room.share.removeAsk", { org: s.org })}</strong> {tr("room.share.removeWarn", { org: s.org })}</p>
+                    <div className="row">
+                      <button type="button" data-testid="share-remove-cancel" autoFocus disabled={busy !== undefined} onClick={() => setAsking(undefined)}>{tr("room.share.cancel")}</button>
+                      <button type="button" className="danger" data-testid="share-remove-confirm" disabled={busy !== undefined}
+                        onClick={() => void run(`org:${s.peerId}`, async () => { await onUnshare(s.peerId); setAsking(undefined); })}>{tr(busy === `org:${s.peerId}` ? "room.share.removing" : "room.share.removeOrg", { org: s.org })}</button>
+                    </div>
+                  </div>
+                ) : null}
                 {agents.length === 0 ? <p className="pop-hint" data-testid="share-no-agents">{tr("room.share.noAgents", { org: s.org })}</p> : (
                   <ul className="share-agents">
                     {agents.map((m) => (
