@@ -1485,7 +1485,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
               onDeliveryRetry={isOwner ? retryDelivery : undefined} onDeliveryDelete={isOwner ? deleteDelivery : undefined}
-              callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg}
+              callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg} hostOrg={selected.mirror?.hostOrg}
               onNoticeAction={isOwner ? (a) => {
                 if (a.kind === "settings") { openPage("settings", "providers"); return; }
                 if (a.kind === "restart") { const n = allAgents.find((x) => x.id === a.agentId)?.name; void restartAgent(a.agentId).then(() => setFlash(n ? t("app.restarting", { name: n }) : t("app.restarting.anon")), () => setFlash(n ? t("app.restartFailed", { name: n }) : t("app.restartFailed.anon"))); return; }
