@@ -62,3 +62,10 @@ export function createNameStatement(o: NameStatementOptions): (name: string) => 
     return { name: v.value.name, publicKey: pk, instanceId: v.value.instanceId };
   };
 }
+
+/** 2b: does the cloud still say this paired peer holds the name? The statement's key must equal the key pinned at pairing. The statement's
+ * instance id is the cloud's own id, the pinned peer's is derived from its key, so they are never equal and are not compared: the key binds it. */
+export async function nameHeldBy(lookup: (name: string) => Promise<NameKey | undefined>, name: string, peerKey: Uint8Array): Promise<boolean> {
+  const st = await lookup(name);
+  return st !== undefined && Buffer.from(st.publicKey).equals(Buffer.from(peerKey));
+}
