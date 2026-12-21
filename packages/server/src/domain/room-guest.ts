@@ -94,6 +94,7 @@ const NOT_FOUND: GuestResult = { ok: false, status: 404, code: "not_found" };
 const refusal = (code: RoomRouteRefusal): GuestResult => ({ ok: false, status: 409, code });
 
 export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
+  const orgAudited = new Set<string>(); // one sender_org audit per peer and room
   const refuse = (peerId: string, type: string, reason: string) => d.audit("room.refused", `pairing ${peerId}: ${type} refused: ${reason}`);
   // Turns a host may start here, per pairing per minute: past it the message is still shown, but nobody is woken.
   const turns = new Map<string, number[]>();
