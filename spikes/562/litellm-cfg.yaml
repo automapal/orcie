@@ -1,0 +1,10 @@
+model_list:
+  - model_name: bridge-model
+    litellm_params:
+      model: openai/chat_completions/gpt-stub
+      api_base: http://127.0.0.1:<stub-port>/v1
+      api_key: sk-upstream-1
+general_settings:
+  master_key: sk-bridge-local
+litellm_settings:
+  telemetry: false
