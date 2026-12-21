@@ -295,8 +295,8 @@ export function agentActivityOf(v: unknown): AgentActivityRow[] {
 export interface UsageDay { readonly day: string; readonly pricedTokens: number }
 export interface UsageLine extends UsageTokens {
   readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number;
-  /** #474 slice 2: on an agent row, the provider and account the usage ran on. */
-  readonly ranProviderId?: string; readonly providerAccountId?: string;
+  /** #474 slice 2 / #454: on an agent row, the provider, model and account the usage ran on; `ranDiffers` is the server's verdict against the agent's set model. */
+  readonly ranModel?: string; readonly ranDiffers?: boolean; readonly ranProviderId?: string; readonly providerAccountId?: string;
   readonly costUsd?: number | null; readonly included?: boolean; readonly daily?: readonly UsageDay[];
 }
 export interface UsagePair extends UsageTokens { readonly person: string; readonly agent: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
@@ -328,8 +328,10 @@ export function usageReportOf(v: unknown, range: UsageRange): UsageReport {
     const d = daily(r["daily"]);
     if (!(typeof r["key"] === "string" && KEY.test(r["key"]) && typeof r["name"] === "string")) return [];
     const ranProviderId = agent && typeof r["ranProviderId"] === "string" && KEY.test(r["ranProviderId"]) ? r["ranProviderId"] : undefined;
+    const ranModel = agent && typeof r["ranModel"] === "string" && KEY.test(r["ranModel"]) ? r["ranModel"] : undefined;
+    const ranDiffers = agent && r["ranDiffers"] === true ? true : undefined;
     const providerAccountId = agent && typeof r["providerAccountId"] === "string" && KEY.test(r["providerAccountId"]) ? r["providerAccountId"] : undefined;
-    return [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r), ...(ranProviderId ? { ranProviderId } : {}), ...(providerAccountId ? { providerAccountId } : {}), ...(d ? { daily: d } : {}) }];
+    return [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r), ...(ranModel ? { ranModel } : {}), ...(ranDiffers ? { ranDiffers } : {}), ...(ranProviderId ? { ranProviderId } : {}), ...(providerAccountId ? { providerAccountId } : {}), ...(d ? { daily: d } : {}) }];
   };
   const pair = (r: Record<string, unknown>): UsagePair[] => typeof r["person"] === "string" && KEY.test(r["person"]) && typeof r["agent"] === "string" && KEY.test(r["agent"]) ? [{ person: r["person"], agent: r["agent"], ...nums(r), ...money(r) }] : [];
   const day = (x: unknown) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);

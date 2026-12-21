@@ -49,7 +49,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms, providerSetup }: { account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
+export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms, providerSetup, setModels }: { /** #454: each agent's set model by id (Usage flags a turn that ran on another). */ setModels?: ReadonlyMap<string, string> | undefined; account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
   /** D122: the section in the address (/settings/<id>); none: the list on a phone, Account on a wider screen. */
   section?: SettingsSection | undefined; onSection?: ((s: SettingsSection | undefined) => void) | undefined;
   /** D131: whether this session has two-step (export and import need it); undefined when not known. */
@@ -161,7 +161,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       {lan ? <LanSection api={api} onSignedOut={onSignedOut} /> : null}
       {tailscale ? <TailscaleSection api={api} onSignedOut={onSignedOut} /> : null}
     </>,
-    usage: () => <UsageSection api={api} onSignedOut={onSignedOut} />,
+    usage: () => <UsageSection api={api} onSignedOut={onSignedOut} setModels={setModels} />,
     export: () => <ExportImportSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={onSetUpTwoFactor} />,
     system: () => <>
       <DoctorSection api={api} onSignedOut={onSignedOut} onOpenProviders={toProviders} />

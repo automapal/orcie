@@ -146,6 +146,22 @@ describe("pieces", () => {
     expect(r.agents[0]!.daily).toEqual([{ day: "2026-12-01", pricedTokens: 5 }]);
     expect(r.agents[1]).not.toHaveProperty("daily");
   });
+  it("#454 the ov-ran line: the model that ran, flagged when it is not the set one; en and zh-CN", async () => {
+    const ran = (k: string, n: string, m: string): UsageLine => ({ ...line(k, n, 5), ranModel: m, ...(k === "a1" ? { ranDiffers: true } : {}) });
+    const api = {
+      usage: vi.fn(async (r: UsageReport["range"]) => report(r, r === "today" ? [ran("a1", "Ada", "deepseek-r"), ran("a2", "Bo", "gpt-5.5")] : [])),
+      modelsByProvider: vi.fn(async () => PROVIDERS), agentActivity: vi.fn(async () => ACTIVITY),
+    };
+    const { unmount } = render(<AgentsOverview api={api as never} agents={AGENTS} onSet={vi.fn(async () => undefined)} onSignedOut={vi.fn()} />);
+    expect(await screen.findByTestId("overview-ran-a1")).toHaveTextContent("Ran");
+    expect(screen.getByTestId("overview-ran-a1-differs")).toHaveTextContent("not the set model");
+    expect(screen.queryByTestId("overview-ran-a2-differs")).toBeNull();
+    unmount();
+    act(() => setLocale("zh-CN"));
+    render(<AgentsOverview api={api as never} agents={AGENTS} onSet={vi.fn(async () => undefined)} onSignedOut={vi.fn()} />);
+    expect(await screen.findByTestId("overview-ran-a1")).toHaveTextContent("实际运行");
+    expect(screen.getByTestId("overview-ran-a1-differs")).toHaveTextContent("与设置的模型不同");
+  });
   it("/agents is a page of its own", () => {
     expect(parseLocation("/agents")).toEqual({ kind: "agents" });
     expect(formatLocation({ kind: "agents" })).toBe("/agents");
