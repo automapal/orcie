@@ -12,12 +12,15 @@ test("org chart lists every agent under You and opens the DM on click", async ({
   const list = async () => ((await (await page.request.get("/api/agents")).json()) as { agents: Agent[] }).agents;
   // The nesting below needs two workers; a fresh data dir has one, so this test makes what it needs instead of relying on an earlier spec.
   for (let n = (await list()).filter((a) => (a as { role?: string }).role !== "hr").length; n < 2; n++) {
-    const r = await page.request.post("/api/agents", { data: { name: `OrgSpec${Date.now()}${n}`, providerId: "fake" }, headers: { [CSRF]: session.csrfToken } });
+    const r = await page.request.post("/api/agents", { data: { name: `OrgSpec${Date.now()}${n}`, providerId: "fake" }, headers: { [CSRF]: session.csrfToken }, timeout: 20_000 });
     expect(r.status()).toBe(201);
   }
   const agents = await list();
   expect(agents.length).toBeGreaterThan(0);
-  await page.getByTestId("open-org").click();
+  // Bounded on purpose: on a loaded box this step once sat for the whole test timeout with Home on screen and no error;
+  // with a limit it fails in 20 s and the call log says what the click was waiting on.
+  await expect(page.getByTestId("open-org")).toBeVisible();
+  await page.getByTestId("open-org").click({ timeout: 20_000 });
   await expect(page).toHaveURL(/\/org$/);
   await expect(page.getByTestId("org-chart")).toBeVisible();
   await expect(page.getByTestId("org-you")).toContainText(`${agents.length} ${agents.length === 1 ? "agent" : "agents"}`);
@@ -34,13 +37,19 @@ test("org chart lists every agent under You and opens the DM on click", async ({
   await page.setViewportSize({ width: 1280, height: 800 });
   // Set a manager in the chart: the second worker reports to the first, and its card moves under it.
   const workers = agents.filter((a) => (a as { role?: string }).role !== "hr");
-  const [boss, report] = [workers[0]!, workers[1]!];
+  const report = workers[1]!;
   const card = (id: string) => page.locator(`li:has(> .onode-card [data-testid="org-node"][data-id="${id}"])`);
   // QA: whatever fails on the way, the finally puts the report back under You, so a failed run can't leave a manager behind
   // for the next spec (the UI reset below is part of the test; the API one in the finally is the safety net).
   try {
     await card(report.id).getByTestId("org-edit").first().click();
-    await page.getByTestId("org-manager").selectOption(boss.id);
+    // The select offers only agents that aren't below the report, and earlier specs may have left a chain, so the boss is
+    // taken from what it offers (a fixed id once hung selectOption for the whole test timeout on an option that wasn't there).
+    const offered = await page.getByTestId("org-manager").locator("option").evaluateAll((o) => o.map((e) => (e as HTMLOptionElement).value));
+    const bossId = offered.find((v) => workers.some((w) => w.id === v && w.id !== report.id));
+    expect(bossId, `a worker offered as manager among ${offered.join(", ")}`).toBeTruthy();
+    const boss = { id: bossId! };
+    await page.getByTestId("org-manager").selectOption(boss.id, { timeout: 15_000 });
     await page.getByTestId("org-team").fill("Platform");
     await page.getByTestId("org-save").click();
     await expect(page.getByTestId("org-form")).toHaveCount(0);
