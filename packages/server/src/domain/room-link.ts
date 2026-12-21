@@ -46,7 +46,7 @@ export interface RoomLinkDeps {
   /** #484: the file frames (host serving, guest fetching); absent while the feature is not wired. */
   files?: { get(peerId: string, f: { roomId: string; fileId: string }): Promise<void>; onFile(peerId: string, f: { roomId: string; fileId: string; result: "ok" | "not_found" | "too_large" | "rate"; size?: number; chunks?: number }): void; onChunk(peerId: string, f: { roomId: string; fileId: string; n: number; data: string }): void };
   /** Release 2 (2a): an application or an answer from an active pairing. Absent while the feature is not wired. */
-  pending?: { apply(peerId: string, roomId: string): void; answer(peerId: string, roomId: string, accept: boolean): void; invited?(peerId: string, inv: { org: string; roomId: string; roomName: string; orgs: readonly string[] }): "adopt" | "held" | "refused" };
+  pending?: { holdUpdate?(peerId: string, roomId: string, patch: { orgs?: readonly string[]; roster?: readonly unknown[] }): boolean; apply(peerId: string, roomId: string): void; answer(peerId: string, roomId: string, accept: boolean): void; invited?(peerId: string, inv: { org: string; roomId: string; roomName: string; orgs: readonly string[] }): "adopt" | "held" | "refused" };
 }
 
 export interface RoomLink {
@@ -129,12 +129,12 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
   });
   d.peers.register("room.orgs", async (ctx) => {
     const got = take(ctx, "room.orgs"); if (!got) return;
-    if (!d.isMirror(got.frame.roomId, ctx.peerId)) return refuse(ctx, "room.orgs", "not_a_mirror");
+    if (!d.isMirror(got.frame.roomId, ctx.peerId)) { if (d.pending?.holdUpdate?.(ctx.peerId, got.frame.roomId, { orgs: got.frame.orgs })) return; return refuse(ctx, "room.orgs", "not_a_mirror"); }
     await d.guest.orgs({ peerId: ctx.peerId, org: got.org, roomId: got.frame.roomId, orgs: got.frame.orgs });
   });
   d.peers.register("room.roster", async (ctx) => {
     const got = take(ctx, "room.roster"); if (!got) return;
-    if (!d.isMirror(got.frame.roomId, ctx.peerId)) return refuse(ctx, "room.roster", "not_a_mirror");
+    if (!d.isMirror(got.frame.roomId, ctx.peerId)) { if (d.pending?.holdUpdate?.(ctx.peerId, got.frame.roomId, { roster: got.frame.roster })) return; return refuse(ctx, "room.roster", "not_a_mirror"); }
     await d.guest.roster({ peerId: ctx.peerId, org: got.org, roomId: got.frame.roomId, roster: got.frame.roster });
   });
   d.peers.register("room.msg", async (ctx) => {
