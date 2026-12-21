@@ -63,7 +63,33 @@ export const withUsageTotals = (t: UsageBuckets): UsageTokens => ({ ...t, legacy
 /** #393: one UTC day of an agent's priced tokens (sparkline). */
 export interface UsageDay { readonly day: string; readonly pricedTokens: number }
 /** An agent row; for the 7d and 30d ranges `daily` has one entry per UTC day, oldest first, gaps 0. */
-export interface UsageAgentView extends UsageLineView { readonly daily?: readonly UsageDay[] }
+export interface UsageAgentView extends UsageLineView {
+  readonly daily?: readonly UsageDay[];
+  /** #454: the model and provider the agent ran on in the range: those of its latest day with turns (the row with the most turns that day), not strictly the last turn; absent when nothing ran, or the rows predate the provider being kept; `ranModel` alone is absent when the model was "" (the provider's default). */
+  readonly ranModel?: string;
+  readonly ranProviderId?: string;
+  /** #454: true when that is not the model the agent is set to now (the server compares, see `usageSameModel`); absent when it matches or is unknown. */
+  readonly ranDiffers?: boolean;
+}
+
+/** A model's name for comparing: lower case, without a "vendor/" prefix, dots as dashes ("anthropic/claude-sonnet-4.5" is "claude-sonnet-4-5"). */
+export function usageModelKey(model: string): string {
+  const m = model.trim().toLowerCase();
+  return m.slice(m.lastIndexOf("/") + 1).replace(/\./g, "-");
+}
+const usageBareAlias = /^(sonnet|opus|haiku)$/;
+/** The host agents' (D114) provider reaches Claude, so it is the same provider as "claude". */
+const usageProviderFamily = (id: string): string => (id === "host" ? "claude" : id);
+/** #454: are these the same provider and model, aliases aside? An empty model (the provider's default) is not comparable, so counts as the same. */
+export function usageSameModel(a: { providerId: string; model: string }, b: { providerId: string; model: string }): boolean {
+  if (usageProviderFamily(a.providerId) !== usageProviderFamily(b.providerId)) return false;
+  if (a.model === "" || b.model === "") return true;
+  const x = usageModelKey(a.model), y = usageModelKey(b.model);
+  if (x === y) return true;
+  // only a bare alias stands for every version of its family; two full ids that differ (even by version) differ
+  const fam = (k: string) => usageBareAlias.test(k) ? k : /^(?:claude-)?(sonnet|opus|haiku)-/.exec(k)?.[1];
+  return (usageBareAlias.test(x) || usageBareAlias.test(y)) && fam(x) !== undefined && fam(x) === fam(y);
+}
 
 /** One row of the person or agent table, or one (person, agent) pair. */
 export interface UsageLineView extends UsageTokens {
