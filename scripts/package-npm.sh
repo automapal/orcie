@@ -53,6 +53,7 @@ fs.writeFileSync(path.join(dir, "README.md"), [
   "Update: `orcie update` (Orcie also tells you once a day when a newer version is out; `ORCIE_NO_UPDATE_CHECK=1` turns that off).",
   "Your data is kept outside the package, so updating or reinstalling never touches it.", "",
   "Needs Node.js 22.13 or newer and a container runtime (Docker Desktop on Windows and macOS).", "",
+  "Copyright 2026 Automapal Inc.", "",
   "Licensed under the Apache License 2.0 (LICENSE); third-party notices are in NOTICE and THIRD_PARTY_NOTICES.md.", "",
 ].join("\n"));
 JS

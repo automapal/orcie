@@ -3,6 +3,7 @@ name = "orcie-contract"
 version = "0.0.0"
 description = "Generated Python model for Orcie (from proto/) and its conformance tests"
 license = "Apache-2.0"
+authors = [{ name = "Automapal Inc." }]
 requires-python = ">=3.12"
 dependencies = ["protobuf==7.36.2"]
 
