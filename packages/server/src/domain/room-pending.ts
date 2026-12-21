@@ -53,7 +53,15 @@ export function createRoomPending(d: RoomPendingDeps) {
   const changed = () => d.changed(d.store.pendingList(d.now()).length);
 
   /** Sends the apply only if the name still belongs to the pairing's Orcie; otherwise a silent audited refusal. */
+  const inFlight = new Set<string>();
+  /** A send that did not go out: backed off per record, and only the first failure is audited. */
+  const unsent = (identifier: string, roomId: string, why: string): void => {
+    if (d.store.failApplied(identifier, roomId, d.now()) === 1) d.audit("room.apply_unsent", why);
+  };
   const sendAfterCheck = async (identifier: string, name: string, peerId: string, roomId: string): Promise<void> => {
+    const key = `${identifier}\n${roomId}`;
+    if (inFlight.has(key)) return; // the sweep and the pairing becoming active can both ask: one send per record
+    inFlight.add(key);
     try {
       if (d.nameHolds && !(await d.nameHolds(name, peerId))) {
         d.store.takeApplied(identifier, roomId, d.now());
@@ -61,8 +69,9 @@ export function createRoomPending(d: RoomPendingDeps) {
         return;
       }
       if (d.sendApply(peerId, roomId)) d.store.markAppliedSent(identifier, roomId);
-      else d.audit("room.apply_unsent", `pairing ${peerId}: apply not sent`);
-    } catch { d.audit("room.apply_unsent", `pairing ${peerId}: name not checked`); }
+      else unsent(identifier, roomId, `pairing ${peerId}: apply not sent`);
+    } catch { unsent(identifier, roomId, `pairing ${peerId}: name not checked`); }
+    finally { inFlight.delete(key); }
   };
 
   return {

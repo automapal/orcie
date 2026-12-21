@@ -6,22 +6,22 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; holds?: boolean; startOk?: boolean } = {}) => {
+const make = (over: { hosted?: boolean; paired?: boolean; describe?: boolean; holds?: boolean; startOk?: boolean; sendOk?: boolean; gate?: Promise<void> } = {}) => {
   const store = openSqliteNetRooms(mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "rp-")), "w");
   const t = { now: new Date("2026-12-20T10:00:00Z") };
-  const log = { sent: [] as string[], shared: [] as string[], audit: [] as string[], events: [] as number[], settled: [] as string[] };
+  const log = { sent: [] as string[], shared: [] as string[], audit: [] as string[], events: [] as number[], settled: [] as string[], checks: 0 };
   const rp = createRoomPending({
     store, now: () => t.now,
     peerByName: (n) => (over.paired === false ? undefined : n === "bob" ? "p1" : undefined),
     nameOf: (id) => (id === "p1" ? "bob" : undefined),
     hosted: (r) => over.hosted !== false && r === "room1",
-    sendApply: (p, r) => { log.sent.push(`apply ${p} ${r}`); return true; },
+    sendApply: (p, r) => { log.sent.push(`apply ${p} ${r}`); return over.sendOk !== false; },
     sendAnswer: (p, r, a) => { log.sent.push(`answer ${p} ${r} ${a}`); return true; },
     share: (r, p) => { log.shared.push(`${r} ${p}`); return true; },
     audit: (k, d) => log.audit.push(`${k}: ${d}`),
     changed: (n) => log.events.push(n),
     startPairing: async (n) => { log.sent.push(`pair ${n}`); return over.startOk !== false; },
-    nameHolds: async () => over.holds !== false,
+    nameHolds: async () => { log.checks++; await over.gate; return over.holds !== false; },
     notify: (i) => `h${i.id}`, settle: (h) => log.settled.push(h),
     ...(over.describe ? { describe: (_k, n, r) => (n === "bob" ? { title: `Room ${r}`, org: "Bob Co", fingerprint: "aaaa-bbbb" } : { title: null, org: null, fingerprint: null }) } : {}),
   });
@@ -161,6 +161,31 @@ describe("our own applications (2b)", () => {
     const { rp, log } = make({ paired: false, startOk: false });
     rp.apply("bob.user.orcie.automapal.com", "bob", "r9"); await tick();
     expect(log.audit.some((a) => a.startsWith("room.apply_unsent"))).toBe(true);
+  });
+  it("a link that is down backs the retry off per record and audits only the first failure", async () => {
+    const { rp, log, t } = make({ sendOk: false });
+    rp.apply("bob.user.orcie.automapal.com", "bob", "r9"); await tick();
+    expect(log.audit.filter((a) => a.startsWith("room.apply_unsent"))).toHaveLength(1);
+    expect(log.checks).toBe(1);
+    t.now = new Date(t.now.getTime() + 30_000); // the first delay (30 s) has passed: due
+    rp.paired("bob", "p1"); await tick();
+    expect(log.checks).toBe(2);
+    t.now = new Date(t.now.getTime() + 30_000); // second delay is 60 s: not due
+    rp.paired("bob", "p1"); await tick();
+    expect(log.checks).toBe(2);
+    t.now = new Date(t.now.getTime() + 30_000);
+    rp.paired("bob", "p1"); await tick();
+    expect(log.checks).toBe(3);
+    expect(log.audit.filter((a) => a.startsWith("room.apply_unsent"))).toHaveLength(1);
+  });
+  it("the sweep and the pairing becoming active do not send one record twice", async () => {
+    let open!: () => void;
+    const { rp, log } = make({ paired: false, gate: new Promise<void>((r) => { open = r; }) });
+    rp.apply("bob.user.orcie.automapal.com", "bob", "r9"); await tick();
+    rp.paired("bob", "p1"); rp.paired("bob", "p1"); // both while the name check is still open
+    open(); await tick(); await tick();
+    expect(log.sent.filter((x) => x.startsWith("apply"))).toEqual(["apply p1 r9"]);
+    expect(log.checks).toBe(1);
   });
   it("a decline closes the record and audits; an accept only audits", () => {
     const { rp, log } = make();

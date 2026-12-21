@@ -36,9 +36,11 @@ export interface NetRoomStore {
   addApplied(identifier: string, roomId: string, now: Date, ttlMs: number, sent: boolean): void;
   /** Takes the live record away: true when we had applied to that room of that identifier. */
   takeApplied(identifier: string, roomId: string, now: Date): boolean;
-  /** The rooms of live applications to `identifier` that were not sent yet. */
+  /** The rooms of live applications to `identifier` that were not sent yet and whose retry delay has passed. */
   unsentApplied(identifier: string, now: Date): string[];
   markAppliedSent(identifier: string, roomId: string): void;
+  /** An unsent application failed to go out: counts the failure and delays the next try (doubling from 30 s, at most 6 h). Returns the number of failures so far. */
+  failApplied(identifier: string, roomId: string, now: Date): number;
   addInvite(i: NetInvite): void;
   /** The pending invite for this exact room, peer and agent that has not expired. */
   invite(roomId: string, peerId: string, agentRef: string, now: Date): NetInvite | undefined;
@@ -84,6 +86,8 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
     CREATE TABLE IF NOT EXISTS net_left (workspace_id TEXT NOT NULL, room_id TEXT NOT NULL, peer_id TEXT NOT NULL, agent_ref TEXT NOT NULL,
       left_at TEXT NOT NULL, PRIMARY KEY (workspace_id, room_id, peer_id, agent_ref));
   `);
+  for (const [col, ddl] of [["tries", "INTEGER NOT NULL DEFAULT 0"], ["next_try_at", "TEXT"]] as const)
+    if (!(db.prepare("PRAGMA table_info(net_applied)").all() as { name: string }[]).some((c) => c.name === col)) db.exec(`ALTER TABLE net_applied ADD COLUMN ${col} ${ddl}`);
   if (!(db.prepare("PRAGMA table_info(net_pending)").all() as { name: string }[]).some((c) => c.name === "handle")) db.exec("ALTER TABLE net_pending ADD COLUMN handle TEXT");
   if (!(db.prepare("PRAGMA table_info(net_members)").all() as { name: string }[]).some((c) => c.name === "name")) db.exec("ALTER TABLE net_members ADD COLUMN name TEXT NOT NULL DEFAULT ''");
   const q = (sql: string) => db.prepare(sql);
@@ -133,9 +137,16 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
       return Number(q("DELETE FROM net_applied WHERE workspace_id=? AND identifier=? AND room_id=? AND expires_at>?").run(workspaceId, identifier, roomId, now.toISOString()).changes) > 0;
     },
     unsentApplied(identifier, now) {
-      return (q("SELECT room_id FROM net_applied WHERE workspace_id=? AND identifier=? AND sent=0 AND expires_at>? ORDER BY rowid").all(workspaceId, identifier, now.toISOString()) as { room_id: string }[]).map((r) => r.room_id);
+      return (q("SELECT room_id FROM net_applied WHERE workspace_id=? AND identifier=? AND sent=0 AND expires_at>? AND (next_try_at IS NULL OR next_try_at<=?) ORDER BY rowid").all(workspaceId, identifier, now.toISOString(), now.toISOString()) as { room_id: string }[]).map((r) => r.room_id);
     },
     markAppliedSent(identifier, roomId) { q("UPDATE net_applied SET sent=1 WHERE workspace_id=? AND identifier=? AND room_id=?").run(workspaceId, identifier, roomId); },
+    failApplied(identifier, roomId, now) {
+      const r = q("SELECT tries FROM net_applied WHERE workspace_id=? AND identifier=? AND room_id=?").get(workspaceId, identifier, roomId) as { tries: number } | undefined;
+      if (!r) return 0;
+      const tries = r.tries + 1, delay = Math.min(30_000 * 2 ** (tries - 1), 6 * 60 * 60_000);
+      q("UPDATE net_applied SET tries=?, next_try_at=? WHERE workspace_id=? AND identifier=? AND room_id=?").run(tries, new Date(now.getTime() + delay).toISOString(), workspaceId, identifier, roomId);
+      return tries;
+    },
     addInvite(i) {
       q("INSERT OR REPLACE INTO net_invites (workspace_id, room_id, peer_id, agent_ref, delivery, created_at, expires_at) VALUES (?,?,?,?,?,?,?)")
         .run(workspaceId, i.roomId, i.peerId, i.agentRef, i.delivery, i.createdAt, i.expiresAt);

@@ -6522,7 +6522,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   });
   // C4 release 2 (2a): applications by identifier; the page refetches GET /api/peers/rooms/pending on `room_pending`.
   const peerFingerprints = new Map<string, string>(); // filled by warmPeerFingerprints (the fingerprint is async)
-  const warmPeerFingerprints = async () => { for (const p of peerStore.peers()) if (!peerFingerprints.has(p.id)) { try { peerFingerprints.set(p.id, await pairingFingerprint(loadPeerIdentity(opts.dataDir).publicKey, p.key)); } catch { /* shown as null */ } } };
+  const warmPeerFingerprints = async () => { let mine: Uint8Array; try { mine = loadPeerIdentity(opts.dataDir).publicKey; } catch { return; } for (const p of peerStore.peers()) if (!peerFingerprints.has(p.id)) { try { peerFingerprints.set(p.id, await pairingFingerprint(mine, p.key)); } catch { /* shown as null */ } } };
   const roomPending = createRoomPending({
     store: netRooms, now: () => clock.now(),
     peerByName: (name) => peerStore.peers().find((p) => p.state === "active" && p.name.toLowerCase() === name)?.id,
