@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import type { DatabaseSync as Db } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ensureVisibleMessages } from "./sqlite-visible.js";
-import { SEARCH_LIMITS, cleanNoticeParams, isNoticeReason, fileUrl, previewOf, type MessageDelivery, type DeliveryFailure, type DeliveryState, type SearchHit, type ConversationView, type MessageView, type NoticeCode, type NoticeParams, type ThreadSummary } from "@orcie/contract";
+import { SEARCH_LIMITS, cleanNoticeParams, isNoticeReason, fileUrl, previewOf, type MessageDelivery, type DeliveryFailure, type DeliveryState, type SearchHit, type ConversationView, type ProviderAccount, type MessageView, type NoticeCode, type NoticeParams, type ThreadSummary } from "@orcie/contract";
 import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.js";
 
 /** #183: a notice's params as stored (a JSON object of plain words and numbers), and back; anything else is dropped. */
@@ -97,6 +97,9 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   ensureVisibleMessages(db);
   // Databases made before roles and resource limits existed: every agent is a worker with the default 1 CPU and 2 GB.
   const agentCols = (db.prepare("PRAGMA table_info(agents)").all() as Array<{ name: string }>).map((c) => c.name);
+  // #474: provider accounts. Each provider's existing login is the account 'default' (named 'Default'); every agent points at it.
+  db.exec("CREATE TABLE IF NOT EXISTS provider_accounts (workspace_id TEXT NOT NULL, provider_id TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL, kind TEXT NOT NULL, added_at TEXT NOT NULL, PRIMARY KEY (workspace_id, provider_id, id))");
+  if (!agentCols.includes("provider_account_id")) db.exec("ALTER TABLE agents ADD COLUMN provider_account_id TEXT NOT NULL DEFAULT 'default'");
   if (!agentCols.includes("role")) db.exec("ALTER TABLE agents ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");
   if (!agentCols.includes("cpus")) db.exec("ALTER TABLE agents ADD COLUMN cpus REAL NOT NULL DEFAULT 1");
   if (!agentCols.includes("memory_mb")) db.exec("ALTER TABLE agents ADD COLUMN memory_mb INTEGER NOT NULL DEFAULT 2048");
@@ -259,13 +262,16 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     if (o && typeof o === "object") for (const k of PROFILE_BY_FIELDS) { const v = (o as Record<string, unknown>)[k]; if (typeof v === "string" && v) out[k] = v; }
     return out;
   };
-  const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb), ...(r.disk_gb != null ? { diskGb: Number(r.disk_gb) } : {}),
+  const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, providerAccountId: String(r.provider_account_id || "default"), model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb), ...(r.disk_gb != null ? { diskGb: Number(r.disk_gb) } : {}),
     profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? ""), skills: String(r.profile_skills ?? ""), startingMemory: String(r.profile_memory ?? "") }, web: Number(r.web_on ?? 0) === 1,
     browser: Number(r.web_on ?? 0) === 1 && Number(r.browser_on ?? 0) === 1, sudo: Number(r.sudo_on ?? 0) === 1,
     ...(Number(r.shared_rooms_off ?? 0) === 1 ? { noSharedRooms: true } : {}),
     ...(() => { const by = profileByOf(r.profile_by); return Object.keys(by).length ? { profileBy: by } : {}; })(),
     ...(r.hired_by ? { hiredBy: String(r.hired_by) } : {}),
     org: { team: String(r.org_team ?? ""), manager: String(r.org_manager ?? ""), responsibilities: String(r.org_responsibilities ?? ""), ...(r.org_manager_person ? { managerPerson: String(r.org_manager_person) } : {}) } });
+  const accountOf = (r: any): ProviderAccount => ({ id: String(r.id), providerId: String(r.provider_id), label: String(r.label), signedIn: false, kind: r.kind === "key" ? "key" : "oauth", addedAt: String(r.added_at) });
+  const labelTaken = (providerId: string, label: string, except?: string) =>
+    (q("SELECT id, label FROM provider_accounts WHERE workspace_id=? AND provider_id=?").all(workspaceId, providerId) as any[]).some((r) => r.id !== except && String(r.label).toLowerCase() === label.toLowerCase());
   const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
   const uniqueId = (table: "agents" | "conversations", base: string, prefix = "") => {
     for (let n = 1; ; n++) {
@@ -290,7 +296,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const r = q("SELECT * FROM agents WHERE workspace_id=? AND dm_id=?").get(workspaceId, cid);
       return r ? agentRow(r) : undefined;
     },
-    createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048, profile = {}, web: webIn, browser: browserIn, hiredBy }) {
+    createAgent({ name, providerId, model, role = "worker", cpus = 1, memoryMb = 2048, profile = {}, web: webIn, browser: browserIn, hiredBy, providerAccountId }) {
       // D62: on unless given. Only the owner's hire passes either switch (HR's hire_agent refuses them), so a given one is the owner's.
       const container = providerId !== EXTERNAL;
       const web = container && (webIn ?? true), browser = container && web && (browserIn ?? true);
@@ -303,6 +309,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         q("INSERT INTO agents (workspace_id, id, name, provider_id, model, dm_id, role, cpus, memory_mb, created_at, profile_role, profile_description, profile_instructions, profile_skills, profile_memory, web_on) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
           .run(workspaceId, id, name, providerId, model, dmId, role, cpus, memoryMb, clock.now().toISOString(), prof.role, prof.description, prof.instructions, prof.skills, prof.startingMemory, web ? 1 : 0);
         q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?,?,?,?)").run(workspaceId, dmId, "owner-dm", name);
+        if (providerAccountId) q("UPDATE agents SET provider_account_id=? WHERE workspace_id=? AND id=?").run(providerAccountId, workspaceId, id);
         if (hiredBy) q("UPDATE agents SET hired_by=? WHERE workspace_id=? AND id=?").run(hiredBy, workspaceId, id); // D125: a manager's hire
         db.exec("COMMIT");
       } catch (e) {
@@ -313,7 +320,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       // D152: sudo is on for a new container agent; not for HR, a host or an external agent.
       const sudo = role !== "hr" && providerId !== EXTERNAL && providerId !== HOST;
       if (sudo) q("UPDATE agents SET sudo_on=1 WHERE workspace_id=? AND id=?").run(workspaceId, id);
-      return { id, name, providerId, model, dmId, role, cpus, memoryMb, profile: prof, web, browser, sudo, org: { team: "", manager: "", responsibilities: "" } };
+      return { id, name, providerId, providerAccountId: providerAccountId || "default", model, dmId, role, cpus, memoryMb, profile: prof, web, browser, sudo, org: { team: "", manager: "", responsibilities: "" } };
     },
     retire(agentId) {
       const r = q("UPDATE agents SET retired=1 WHERE workspace_id=? AND id=? AND retired=0").run(workspaceId, agentId);
@@ -361,6 +368,40 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     setProvider(agentId, providerId, model) {
       const res = q("UPDATE agents SET provider_id=?, model=? WHERE workspace_id=? AND id=? AND retired=0").run(providerId, model, workspaceId, agentId);
       return Number(res.changes) > 0 ? this.agent(agentId) : undefined;
+    },
+    setProviderAccount(agentId, accountId) {
+      const res = q("UPDATE agents SET provider_account_id=? WHERE workspace_id=? AND id=? AND retired=0").run(accountId, workspaceId, agentId);
+      return Number(res.changes) > 0 ? this.agent(agentId) : undefined;
+    },
+    providerAccounts(providerId) {
+      return (q("SELECT * FROM provider_accounts WHERE workspace_id=? AND provider_id=? ORDER BY added_at, id").all(workspaceId, providerId) as any[]).map(accountOf);
+    },
+    providerAccount(providerId, accountId) {
+      const r = q("SELECT * FROM provider_accounts WHERE workspace_id=? AND provider_id=? AND id=?").get(workspaceId, providerId, accountId);
+      return r ? accountOf(r) : undefined;
+    },
+    ensureDefaultAccount(providerId, kind) {
+      q("INSERT OR IGNORE INTO provider_accounts (workspace_id, provider_id, id, label, kind, added_at) VALUES (?,?,?,?,?,?)").run(workspaceId, providerId, "default", "Default", kind, clock.now().toISOString());
+      return this.providerAccount(providerId, "default")!;
+    },
+    addProviderAccount(providerId, label, kind) {
+      if (labelTaken(providerId, label)) return { ok: false, code: "label_taken" };
+      let id = "";
+      do { id = `a${randomBytes(5).toString("hex")}`; } while (this.providerAccount(providerId, id));
+      q("INSERT INTO provider_accounts (workspace_id, provider_id, id, label, kind, added_at) VALUES (?,?,?,?,?,?)").run(workspaceId, providerId, id, label, kind, clock.now().toISOString());
+      return { ok: true, account: this.providerAccount(providerId, id)! };
+    },
+    renameProviderAccount(providerId, accountId, label) {
+      if (!this.providerAccount(providerId, accountId)) return { ok: false, code: "account_unknown" };
+      if (labelTaken(providerId, label, accountId)) return { ok: false, code: "label_taken" };
+      q("UPDATE provider_accounts SET label=? WHERE workspace_id=? AND provider_id=? AND id=?").run(label, workspaceId, providerId, accountId);
+      return { ok: true, account: this.providerAccount(providerId, accountId)! };
+    },
+    removeProviderAccount(providerId, accountId) {
+      return Number(q("DELETE FROM provider_accounts WHERE workspace_id=? AND provider_id=? AND id=?").run(workspaceId, providerId, accountId).changes) > 0;
+    },
+    agentsOnAccount(providerId, accountId) {
+      return (q("SELECT * FROM agents WHERE workspace_id=? AND retired=0 AND provider_id=? AND provider_account_id=? ORDER BY id").all(workspaceId, providerId, accountId) as any[]).map(agentRow);
     },
     setDiskGb(agentId, gb) {
       const res = q("UPDATE agents SET disk_gb=? WHERE workspace_id=? AND id=? AND retired=0").run(gb, workspaceId, agentId);

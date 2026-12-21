@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
+import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ProviderAccount, ProviderAccountKind, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -68,6 +68,8 @@ export interface AgentRow {
   readonly id: string;
   readonly name: string;
   readonly providerId: string;
+  /** #474: the provider account this agent runs on ("default" until the owner picks another). */
+  readonly providerAccountId?: string;
   readonly model: string;
   readonly dmId: string;
   readonly role: "hr" | "worker";
@@ -100,7 +102,7 @@ export interface Store {
   agent(id: string): AgentRow | undefined;
   agentForDm(conversationId: string): AgentRow | undefined;
   /** Derives a unique id from the name and creates the owner DM. */
-  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean; browser?: boolean; hiredBy?: string }): AgentRow;
+  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean; browser?: boolean; hiredBy?: string; providerAccountId?: string }): AgentRow;
   /** Sets the given profile fields, web and browser; the others stay. Undefined for an unknown or retired agent. */
   /** D125: `by` is a member manager's person id; every profile field (and org.team) given is then theirs. Without it, the owner's. */
   updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean, org?: Partial<AgentOrg>, browser?: boolean, by?: string): AgentRow | undefined;
@@ -116,6 +118,19 @@ export interface Store {
   setResources(agentId: string, r: { cpus: number; memoryMb: number; model: string }): AgentRow | undefined;
   /** D100: the owner's provider switch, provider and model together (checked by the caller). Undefined for an unknown or retired agent. */
   setProvider(agentId: string, providerId: string, model: string): AgentRow | undefined;
+  /** #474: the agent's provider account (checked by the caller). Undefined for an unknown or retired agent. */
+  setProviderAccount(agentId: string, accountId: string): AgentRow | undefined;
+  /** #474: the provider's accounts, oldest first. The migration made 'default' for every provider an agent already ran on. */
+  providerAccounts(providerId: string): ProviderAccount[];
+  providerAccount(providerId: string, accountId: string): ProviderAccount | undefined;
+  /** Makes the 'Default' account if the provider has none yet; the existing login is that account. */
+  ensureDefaultAccount(providerId: string, kind: ProviderAccountKind): ProviderAccount;
+  /** A new account; label is already normalized. `label_taken` when the provider has that label (case-insensitive). */
+  addProviderAccount(providerId: string, label: string, kind: ProviderAccountKind): { ok: true; account: ProviderAccount } | { ok: false; code: "label_taken" };
+  renameProviderAccount(providerId: string, accountId: string, label: string): { ok: true; account: ProviderAccount } | { ok: false; code: "account_unknown" | "label_taken" };
+  removeProviderAccount(providerId: string, accountId: string): boolean;
+  /** The active agents that run on this account. */
+  agentsOnAccount(providerId: string, accountId: string): AgentRow[];
   /** The disk limit: the owner's size for /data. Undefined for an unknown or retired agent. */
   setDiskGb(agentId: string, gb: number): AgentRow | undefined;
   /** Lay-off (spec 02.4): the agent is a member of nothing and is woken nowhere; its rows and history stay. False if unknown or already retired. */
