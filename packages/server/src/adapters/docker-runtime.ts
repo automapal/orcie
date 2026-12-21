@@ -680,7 +680,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       : `type=bind,src=${b.storageDir},dst=/browser`;
     await must([
       "run", "--detach", "--init", ...LOG_LIMIT, "--name", sc, "--label", label, "--label", `${BROWSER_LABEL}=sidecar`, "--label", `${DISK_LABEL}=${diskWant(b.disk)}`, "--network", net, "--ip", addr,
-      "--env", `ORCIE_EGRESS=${EGRESS_ALIAS}:3128`,
+      "--env", `ORCIE_EGRESS=${EGRESS_ALIAS}:3128`, "--env", `ORCIE_DOWNLOAD_MAX_MB=${Number.isInteger(b.downloadMaxMb) && b.downloadMaxMb! >= 1 && b.downloadMaxMb! <= 10240 ? b.downloadMaxMb : 100}`,
       "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", `seccomp=${b.seccompProfile}`,
       // Without AppArmor (Windows) the entrypoint is told so, and checks its own seccomp, no-new-privileges and capabilities instead.
       ...(appArmor ? ["--security-opt", `apparmor=${BROWSER_APPARMOR}`] : ["--env", "ORCIE_BROWSER_APPARMOR=0"]),
@@ -1010,7 +1010,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       if (!USER_SPEC.test(user)) throw new Error("invalid user");
       if (user.split(":").some((n) => Number(n) === 0)) throw new Error("containers must not run as root (uid or gid 0)");
       await ensureSocketVolume(b.agentId);
-      await ensureBrowser({ agentId: b.agentId, browser: { image: b.image, storageDir: b.storageDir, seccompProfile: b.seccompProfile, ...(b.disk ? { disk: b.disk } : {}) } }, user, num(b.cpus, "cpus"));
+      await ensureBrowser({ agentId: b.agentId, browser: { image: b.image, storageDir: b.storageDir, seccompProfile: b.seccompProfile, ...(b.downloadMaxMb ? { downloadMaxMb: b.downloadMaxMb } : {}), ...(b.disk ? { disk: b.disk } : {}) } }, user, num(b.cpus, "cpus"));
     },
     async removeBrowser(agentId) { await removeSidecarOnly(agentId); },
     async inspectBrowser(agentId) {

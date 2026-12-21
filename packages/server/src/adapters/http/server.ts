@@ -790,8 +790,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const downloadPump = createDownloadPump({
     control: (agentId, cmd, ms) => sidecarPort.browserControl(agentId, cmd, ms),
-    put: async (agentId, name, bytes, maxBytes) => {
-      const r = await agentCall(agentId, `/downloads/${encodeURIComponent(name)}?max=${maxBytes}`, { method: "PUT", body: new Uint8Array(bytes), signal: AbortSignal.timeout(120_000) });
+    put: async (agentId, name, body, size, maxBytes) => {
+      const r = await agentCall(agentId, `/downloads/${encodeURIComponent(name)}?max=${maxBytes}`, { method: "PUT", body: Readable.toWeb(Readable.from(body)) as unknown as ReadableStream, duplex: "half", headers: { "content-length": String(size) }, signal: AbortSignal.timeout(30 * 60_000) } as RequestInit);
       if (r.ok) return { ok: true };
       const b = await r.json().catch(() => ({})) as { code?: unknown; error?: unknown };
       if (r.status >= 500 && r.status !== 507) throw new Error(`the agent's service answered ${r.status}`); // not a refusal: the file stays for the next try
@@ -825,6 +825,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   });
   const sidecarSweep = setInterval(() => { void sidecars.sweep().catch(() => undefined); }, 30_000);
   sidecarSweep.unref();
+  opts.containers?.useDownloadMaxMb?.(() => downloads.maxMb());
   opts.containers?.useBrowserOff?.((agentId, off) => {
     dropThumbs(agentId);
     browserOffNotice(agentId, off);

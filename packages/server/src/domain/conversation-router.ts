@@ -234,8 +234,6 @@ export function lastBlock(blocks: readonly string[]): string {
 /** #407: this many agent-only messages in a row and a wake says so; a name-only reply then wakes as unasked. */
 export const AGENT_RUN_SENSE = 4;
 
-/** #568: the provider's own tools that read or change files or run commands, so can read a downloaded file. */
-const FILE_SHELL_TOOLS: ReadonlySet<string> = new Set(["Bash", "Read", "Glob", "Grep", "Edit", "Write", "NotebookEdit"]);
 
 export function createRouter(d: RouterDeps): Router {
   // #407: per agent and UTC day, what the Agents overview shows about replies: turns run, turns that ended in NO_REPLY (or a dropped
@@ -852,8 +850,8 @@ export function createRouter(d: RouterDeps): Router {
             usedTools = true;
             if (!isPlatformToolEvent(ev.name) && !NO_ACTION_TOOLS.has(ev.name)) countRanAction();
             const io = !isWebTool(ev.name) && !isPlatformToolEvent(ev.name);
-            // #568: while the agent has downloads, the first file or shell tool of a turn marks the turn untrusted (D30; relaxed mode as usual).
-            if (FILE_SHELL_TOOLS.has(ev.name) && d.downloads?.has(agentId) === true) taintNow();
+            // #568: while the agent has downloads, the first tool that isn't a platform tool (any runtime, not only Claude Code's) marks the turn untrusted (D30; relaxed mode as usual).
+            if (!isPlatformToolEvent(ev.name) && d.downloads?.has(agentId) === true) taintNow();
             const input = io && typeof ev.input === "string" && ev.input !== "" ? ev.input : undefined;
             const opened = isWebTool(ev.name) ? (taintNow(), startItem(ev.name, undefined, webSummary(ev.name, ev.host), undefined, input !== undefined))
               : !isPlatformToolEvent(ev.name) ? startItem(ev.name, undefined, builtinSummary(ev.name, redactor.quiet(typeof ev.summary === "string" ? ev.summary : "")), undefined, input !== undefined) : undefined;

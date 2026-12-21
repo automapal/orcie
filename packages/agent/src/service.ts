@@ -228,7 +228,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
     const dl = /^\/downloads\/([^/]{1,2000})$/.exec(path ?? "");
     if (dl && req.method === "PUT") {
       const q = new URL(req.url ?? "/", "http://x").searchParams;
-      const cap = Math.min(Number(q.get("max")) || 0, 4 * 1024 * 1024 * 1024);
+      const cap = Math.min(Number(q.get("max")) || 0, 10240 * 1024 * 1024);
       if (cap <= 0) return json(400, { error: "no cap given" });
       // A refusal is answered first and the connection closed after it, so the sender reads the code.
       const refuse = (code: number, body: object) => { res.once("finish", () => req.destroy()); res.setHeader("Connection", "close"); return json(code, body); };
