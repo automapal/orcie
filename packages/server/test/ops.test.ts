@@ -306,6 +306,17 @@ describe("up, down, status", () => {
     expect(posts).toEqual([{ on: true, ttlMs: 63_000 }, { on: true, cut: 2, ttlMs: 63_000 }]); // the server ends the drain itself 60 s after the cap
     expect(w.logs.join("\n")).toMatch(/2 turns were still running after 3 s; restarting anyway\. Each is retried once/);
   });
+  it("drainServer: when the owner skips the wait (skip:true) it restarts at once and reports the cut turns", async () => {
+    const w = world(); await setup(w.deps, { fake: true });
+    let polls = 0; const posts: unknown[] = [];
+    w.deps = { ...w.deps,
+      post: async (_u, _h, o) => { posts.push(o?.json); return { status: 200, body: { draining: true, running: [{ name: "Ada" }] } }; },
+      get: async () => { polls++; return { status: 200, body: { draining: true, skip: polls >= 2, running: [{ name: "Ada" }] } }; } };
+    expect(await drainServer(w.deps, 600_000)).toBe(1);
+    expect(polls).toBe(2);
+    expect(posts).toEqual([{ on: true, ttlMs: 660_000 }, { on: true, cut: 1, ttlMs: 660_000 }]);
+    expect(w.logs.join("\n")).toMatch(/Update now: restarting with 1 turn still running/);
+  });
   it("drainServer: an old server (no drain route) is not waited for", async () => {
     const w = world(); await setup(w.deps, { fake: true });
     w.deps = { ...w.deps, post: async () => ({ status: 401, body: undefined }) };
