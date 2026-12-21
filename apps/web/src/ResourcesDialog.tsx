@@ -11,6 +11,8 @@ import { signedInFirst } from "./providerOrder";
 import { t, useT, type TKey } from "./i18n";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
 
+const PRESET_NAMES = new Set(["Small", "Medium", "Large"]);
+
 export interface AgentSize {
   readonly cpus: number; readonly memoryMb: number; readonly model: string;
   /** The disk limit (GAPS); absent when it is off. */
@@ -214,7 +216,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
               <div className="res-presets" role="group" aria-label={tr("res.sizes")}>
                 {host.presets.map((p) => (
                   <button key={p.label} type="button" className="chip" data-testid="resources-preset" aria-pressed={cpus === p.cpus && gb * 1024 === p.memoryMb} disabled={busy || moving}
-                    onClick={() => { setCpus(p.cpus); setGb(p.memoryMb / 1024); }}>{tr("res.preset", { label: p.label, cpus: p.cpus, gb: p.memoryMb / 1024 })}</button>
+                    onClick={() => { setCpus(p.cpus); setGb(p.memoryMb / 1024); }}>{tr("res.preset", { label: PRESET_NAMES.has(p.label) ? tr(`res.presetName.${p.label}` as TKey) : p.label, cpus: p.cpus, gb: p.memoryMb / 1024 })}</button>
                 ))}
               </div>
             ) : null}
