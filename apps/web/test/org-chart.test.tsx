@@ -56,6 +56,14 @@ describe("org chart page", () => {
     fireEvent.click(nodes[1]!);
     expect(onOpen).toHaveBeenCalledWith("dm-dev");
   });
+  it("names a team once: a report in its manager's team doesn't repeat it, one in another team does (owner #498)", () => {
+    render(<OrgChart agents={[ag("mgr", undefined, "Sales"), ag("rep", "mgr", "Sales"), ag("ops", "mgr", "Ops")]} onOpen={() => undefined} />);
+    const [mgr, rep, ops] = screen.getAllByTestId("org-node");
+    expect(mgr).toHaveTextContent("mgr role · team Sales");
+    expect(rep).toHaveTextContent("rep role");
+    expect(rep).not.toHaveTextContent("team Sales");
+    expect(ops).toHaveTextContent("ops role · team Ops");
+  });
   it("says so when there are no agents", () => {
     render(<OrgChart agents={[]} onOpen={() => undefined} />);
     expect(screen.getByTestId("org-sub")).toHaveTextContent("No agents yet.");

@@ -444,9 +444,9 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .org ul { list-style: none; margin: 0; padding: 0; }
 .org ul ul { margin-left: 16px; padding-left: 20px; }
 .org li { position: relative; padding: 4px 0; }
-.org ul ul > li::before { content: ""; position: absolute; left: -20px; top: 22px; width: 18px; border-top: 1px solid var(--line); }
+.org ul ul > li::before { content: ""; position: absolute; left: -20px; top: 34px; width: 18px; border-top: 1px solid var(--line); }
 .org ul ul > li::after { content: ""; position: absolute; left: -20px; top: 0; bottom: 0; border-left: 1px solid var(--line); }
-.org ul ul > li:last-child::after { bottom: auto; height: 22px; }
+.org ul ul > li:last-child::after { bottom: auto; height: 34px; }
 .onode { display: inline-flex; align-items: center; gap: 8px; min-width: 180px; max-width: 360px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); text-align: left; cursor: pointer; font: inherit; }
 .onode:hover, .onode:focus-visible { border-color: var(--accent); outline: none; }
 .onode-you { cursor: default; border-style: dashed; }
@@ -456,7 +456,7 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .onode-text small { color: var(--muted); font-size: 12px; line-height: 1.3; }
 .onode-tag { align-self: flex-start; margin-top: 2px; padding: 0 6px; border: 1px solid var(--line); border-radius: 99px; font-size: 11px; color: var(--muted); }
 /* The card is one unit: its border holds the agent button and, inside its right edge, Edit and ⋯ (both outlined alike). */
-.onode-card { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 8px 4px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.onode-card { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; min-height: 60px; box-sizing: border-box; padding: 4px 8px 4px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .onode-card > .onode { flex: 1 1 auto; min-width: 0; }
 /* Edit and ⋯ wrap as one unit, under the name when the card is narrow, lined up with the name rather than the card's edge. */
 .onode-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
@@ -464,9 +464,11 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .org ul ul ul ul ul > li::before { left: -12px; width: 10px; }
 .org ul ul ul ul ul > li::after { left: -12px; }
 .onode-card:hover, .onode-card:focus-within { border-color: var(--accent); }
-/* Every card is one width, so a row of siblings lines up whatever its names and roles (lead: the cards were ragged). Wider than
-   most names with Edit and ⋯; a deep level narrower than that shrinks every card in its row alike. */
-.onode-card, .onode-you { width: 400px; max-width: 100%; box-sizing: border-box; }
+/* Owner #498: every card ends at the same right edge, whatever its depth, so the chart reads as one column; Edit and ⋯ stay
+   at the right of the name (a long role wraps beside them, never cut) instead of dropping under it on a desktop. */
+.org > ul { width: 560px; max-width: 100%; }
+.onode-card, .onode-you { width: 100%; max-width: 100%; box-sizing: border-box; }
+.onode-you { display: flex; min-height: 60px; }
 .onode-card > .onode { border-color: transparent; }
 .onode-card > .onode:hover, .onode-card > .onode:focus-visible { border-color: transparent; }
 .onode-card > .onode:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
