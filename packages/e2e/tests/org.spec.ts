@@ -7,19 +7,20 @@ import { CSRF, signInAsOwner } from "./helpers";
 type Agent = { id: string; name: string; dmId: string };
 
 test("org chart lists every agent under You and opens the DM on click", async ({ page }) => {
-  // Many steps (two viewports, screenshots, a manager edit and reset): on a loaded box it ran past 60 s with no assertion failing.
-  test.slow();
   const session = await signInAsOwner(page.request);
   await page.goto("/");
   const list = async () => ((await (await page.request.get("/api/agents")).json()) as { agents: Agent[] }).agents;
   // The nesting below needs two workers; a fresh data dir has one, so this test makes what it needs instead of relying on an earlier spec.
   for (let n = (await list()).filter((a) => (a as { role?: string }).role !== "hr").length; n < 2; n++) {
-    const r = await page.request.post("/api/agents", { data: { name: `OrgSpec${Date.now()}${n}`, providerId: "fake" }, headers: { [CSRF]: session.csrfToken } });
+    const r = await page.request.post("/api/agents", { data: { name: `OrgSpec${Date.now()}${n}`, providerId: "fake" }, headers: { [CSRF]: session.csrfToken }, timeout: 20_000 });
     expect(r.status()).toBe(201);
   }
   const agents = await list();
   expect(agents.length).toBeGreaterThan(0);
-  await page.getByTestId("open-org").click();
+  // Bounded on purpose: on a loaded box this step once sat for the whole test timeout with Home on screen and no error;
+  // with a limit it fails in 20 s and the call log says what the click was waiting on.
+  await expect(page.getByTestId("open-org")).toBeVisible();
+  await page.getByTestId("open-org").click({ timeout: 20_000 });
   await expect(page).toHaveURL(/\/org$/);
   await expect(page.getByTestId("org-chart")).toBeVisible();
   await expect(page.getByTestId("org-you")).toContainText(`${agents.length} ${agents.length === 1 ? "agent" : "agents"}`);
