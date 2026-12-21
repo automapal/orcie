@@ -1948,6 +1948,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // The operator's CLI token (spec 04 section 4): a file in the data folder, mode 600, new at every start.
   mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
   const serviceToken = randomBytes(32).toString("base64url");
+  let drainSkip = false; // #453: the owner pressed "Update now"; the CLI's wait sees skip:true and restarts at once
   let drainTimer: ReturnType<typeof setTimeout> | undefined; // #453: a drain that nobody ends still ends by itself
   writeFileSync(join(opts.dataDir, "service-token"), serviceToken + "\n", { mode: 0o600 });
   chmodSync(join(opts.dataDir, "service-token"), 0o600); // writeFileSync keeps the mode of an existing file
@@ -4032,7 +4033,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
-            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore, exports: isOwner, ...(isOwner && sharedAgentsOn ? { [SHARED_AGENTS_FEATURE]: true } : {}), ...(isOwner && lanManager ? { lan: true } : {}), ...(isOwner && tsName ? { tailscale: true } : {}) }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
+            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore, exports: isOwner, ...(isOwner ? { drain: true } : {}), ...(isOwner && sharedAgentsOn ? { [SHARED_AGENTS_FEATURE]: true } : {}), ...(isOwner && lanManager ? { lan: true } : {}), ...(isOwner && tsName ? { tailscale: true } : {}) }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
             publicAddress: isPub(req),
             via: viaOf(req),
@@ -4246,23 +4247,35 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const auth = req.headers.authorization ?? "";
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) { req.resume(); return send(res, 401); }
-          const state = () => { const s = router.drainState(); return { draining: s.draining, running: s.running.map((r) => ({ agentId: r.agentId, name: store.agent(r.agentId)?.name ?? r.agentId, conversationId: r.conversationId })) }; };
+          const state = () => { const s = router.drainState(); return { draining: s.draining, skip: s.draining && drainSkip, running: s.running.map((r) => ({ agentId: r.agentId, name: store.agent(r.agentId)?.name ?? r.agentId, conversationId: r.conversationId })) }; };
           if (method === "GET") { req.resume(); return send(res, 200, state()); }
           const body = await readJson(req);
           const b = body.ok && typeof body.value === "object" && body.value !== null && !Array.isArray(body.value) ? (body.value as Record<string, unknown>) : undefined;
           if (!b || typeof b["on"] !== "boolean" || (b["cut"] !== undefined && (typeof b["cut"] !== "number" || !Number.isInteger(b["cut"]) || b["cut"] < 0)) || (b["ttlMs"] !== undefined && (typeof b["ttlMs"] !== "number" || !Number.isInteger(b["ttlMs"]) || b["ttlMs"] < 1 || b["ttlMs"] > 86_400_000))) return send(res, 400, { error: "send {on: true or false}", code: "bad_request" });
           const before = state();
+          if (!b["on"] || !before.draining) drainSkip = false; // a new drain or the end of one starts without a skip
           router.setDraining(b["on"]);
           if (drainTimer) { clearTimeout(drainTimer); drainTimer = undefined; }
           if (b["on"]) { // expires by itself (default 11 min: the CLI's 10 min cap plus a minute), so a CLI that died leaves nothing stuck
             const ttl = typeof b["ttlMs"] === "number" ? b["ttlMs"] : 11 * 60_000;
-            drainTimer = setTimeout(() => { drainTimer = undefined; router.setDraining(false); audit.record({ kind: "server.drain", detail: "drain expired; waiting messages are answered" }, clock.now()); }, ttl);
+            drainTimer = setTimeout(() => { drainTimer = undefined; drainSkip = false; router.setDraining(false); audit.record({ kind: "server.drain", detail: "drain expired; waiting messages are answered" }, clock.now()); }, ttl);
             drainTimer.unref();
           }
           if (b["on"] && b["cut"] === undefined && !before.draining) audit.record({ kind: "server.drain", detail: `waiting for ${before.running.length} running turn${before.running.length === 1 ? "" : "s"}${before.running.length ? `: ${before.running.map((r) => r.name).join(", ")}` : ""}` }, clock.now());
           else if (b["on"] && typeof b["cut"] === "number") audit.record({ kind: "server.drain", detail: `${b["cut"]} turn${b["cut"] === 1 ? "" : "s"} still running were cut${before.running.length ? `: ${before.running.map((r) => r.name).join(", ")}` : ""}` }, clock.now());
           else if (!b["on"]) audit.record({ kind: "server.drain", detail: "drain ended; waiting messages are answered" }, clock.now());
           return send(res, 200, state());
+        }
+        case "GET /api/drain":
+        case "POST /api/drain/skip": {
+          // #453 item 3: the owner's page shows the drain ("waiting for N running turns") and can skip the wait. Same body as the server-drain event.
+          req.resume();
+          const s = router.drainState();
+          if (method === "POST") {
+            if (!s.draining) return send(res, 409, { error: "Orcie is not updating", code: "not_draining" });
+            if (!drainSkip) { drainSkip = true; audit.record({ kind: "server.drain", detail: `the owner skipped the wait${s.running.length ? ` with ${s.running.length} turn${s.running.length === 1 ? "" : "s"} running` : ""}` }, clock.now()); }
+          }
+          return send(res, 200, { draining: s.draining, running: s.running.map((r) => ({ agentId: r.agentId, name: store.agent(r.agentId)?.name ?? r.agentId })) });
         }
         case "POST /api/2fa/reset": {
           // `orcie 2fa-reset` (lost phone): a local request with the service token. Signs the owner out everywhere.
