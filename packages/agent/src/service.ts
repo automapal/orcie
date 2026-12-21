@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
-import { DownloadRefused, clearDownloads, FETCH_MAX_BYTES, openShared, writeDownload, writeFetched } from "./files.js";
+import { DownloadRefused, clearDownloads, FETCH_MAX_BYTES, openShared, writeDownloadStream, decodeDownloadName, writeFetched } from "./files.js";
 import { validModel, validSession, validSystem, type Runner } from "./claude.js";
 import { createModelTunnel } from "./model-tunnel.js";
 import type { ProcId } from "./sweep.js";
@@ -225,17 +225,19 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       catch (e) { return json(409, { error: e instanceof Error ? e.message.slice(0, 200) : "the file could not be saved" }); }
     }
     // #568: a browser download the server pulled from the sidecar. The cap comes with the request; the quota is the volume's.
-    const dl = /^\/downloads\/([^/]{1,100})$/.exec(path ?? "");
+    const dl = /^\/downloads\/([^/]{1,2000})$/.exec(path ?? "");
     if (dl && req.method === "PUT") {
       const q = new URL(req.url ?? "/", "http://x").searchParams;
       const cap = Math.min(Number(q.get("max")) || 0, 4 * 1024 * 1024 * 1024);
       if (cap <= 0) return json(400, { error: "no cap given" });
-      const parts: Buffer[] = []; let size = 0; let over = false;
-      for await (const c of req as AsyncIterable<Buffer>) { size += c.length; if (size > cap) { over = true; break; } parts.push(c); }
-      if (over) { req.destroy(); return json(413, { code: "too_large", error: `over the ${Math.floor(cap / (1024 * 1024))} MB per-file cap` }); }
-      try { return json(200, { path: writeDownload(opts.downloadsDir ?? "/data/downloads", decodeURIComponent(dl[1]!), Buffer.concat(parts), cap) }); }
-      catch (e) {
-        if (e instanceof DownloadRefused) return json(e.status, { code: e.code, error: e.message });
+      // A refusal is answered first and the connection closed after it, so the sender reads the code.
+      const refuse = (code: number, body: object) => { res.once("finish", () => req.destroy()); res.setHeader("Connection", "close"); return json(code, body); };
+      const len = Number(req.headers["content-length"]);
+      try {
+        const r = await writeDownloadStream(opts.downloadsDir ?? "/data/downloads", decodeDownloadName(dl[1]!), req as AsyncIterable<Buffer>, cap, undefined, Number.isFinite(len) ? len : undefined);
+        return json(200, { path: r.path });
+      } catch (e) {
+        if (e instanceof DownloadRefused) return refuse(e.status, { code: e.code, error: e.message });
         return json(500, { error: e instanceof Error ? e.message.slice(0, 200) : "the download could not be saved" });
       }
     }

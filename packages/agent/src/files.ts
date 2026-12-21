@@ -60,8 +60,23 @@ export function openShared(root: string, path: string, max: number): { name: str
   return { name: basename(real), size: st.size, stream: createReadStream("", { fd, autoClose: true }) };
 }
 
-/** A download name the sidecar's list returned: plain characters, no slash, no leading dot, at most 100. */
-export const DOWNLOAD_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._ -]{0,99}$/;
+/** The longest download name; the same as the sidecar's NAME_MAX. */
+export const DOWNLOAD_NAME_MAX = 120;
+
+/**
+ * A name the sidecar's safeName can make: no slash or backslash, no control character or one of <>:"|?*, no leading dot, no
+ * whitespace but single inner spaces, at most 120 characters. Any language and ( ) [ ] + , & are fine.
+ */
+export function validDownloadName(name: string): boolean {
+  if (typeof name !== "string" || name.length < 1 || name.length > DOWNLOAD_NAME_MAX) return false;
+  if (/[\u0000-\u001f\u007f<>:"|?*/\\]/.test(name) || name.startsWith(".")) return false;
+  return !/\s/.test(name.replace(/(?<=\S) (?=\S)/g, ""));
+}
+
+/** Decodes a name from the URL; a bad % escape is a refused name, not a crash. */
+export function decodeDownloadName(raw: string): string {
+  try { return decodeURIComponent(raw); } catch { throw new DownloadRefused(400, "bad_name", "not a name the sidecar listed"); }
+}
 
 export class DownloadRefused extends Error {
   constructor(readonly status: number, readonly code: "bad_name" | "too_large" | "quota" | "conflict", message: string) { super(message); }
@@ -77,26 +92,37 @@ export function freeBytes(dir: string): number {
 }
 
 /**
- * Writes a browser download as <dir>/<name>, mode 600, never through a link and never over an existing file. The cap and the
- * free space are checked here on every write, whatever the server checked. The bytes are never read or parsed.
+ * Writes a browser download as <dir>/<name>, mode 600, never through a link and never over an existing file. The body is
+ * streamed into the file: the cap and the free space are checked on every chunk, and a partial file is deleted on a refusal,
+ * an abort or any error. The bytes are never read or parsed.
  */
-export function writeDownload(dir: string, name: string, bytes: Buffer, maxBytes: number, free: (dir: string) => number = freeBytes): string {
-  if (!DOWNLOAD_NAME.test(name)) throw new DownloadRefused(400, "bad_name", "not a name the sidecar listed");
-  if (bytes.length > maxBytes) throw new DownloadRefused(413, "too_large", `over the ${Math.floor(maxBytes / (1024 * 1024))} MB per-file cap`);
+export async function writeDownloadStream(dir: string, name: string, body: AsyncIterable<Buffer>, maxBytes: number, free: (dir: string) => number = freeBytes, declared?: number): Promise<{ path: string; size: number }> {
+  if (!validDownloadName(name)) throw new DownloadRefused(400, "bad_name", "not a name the sidecar listed");
+  const capText = `over the ${Math.floor(maxBytes / (1024 * 1024))} MB per-file cap`;
+  if (declared !== undefined && declared > maxBytes) throw new DownloadRefused(413, "too_large", capText);
   const folder = realFolder(dir);
-  if (bytes.length > free(folder)) throw new DownloadRefused(507, "quota", "would pass your storage quota");
+  const room = free(folder);
+  if (declared !== undefined && declared > room) throw new DownloadRefused(507, "quota", "would pass your storage quota");
   const p = join(folder, name);
-  const fd = (() => {
-    try { return openSync(p, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); }
-    catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST" || (e as NodeJS.ErrnoException).code === "ELOOP") throw new DownloadRefused(409, "conflict", "a file with that name is already in downloads"); throw e; }
-  })();
+  let fd: number;
+  try { fd = openSync(p, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST" || (e as NodeJS.ErrnoException).code === "ELOOP") throw new DownloadRefused(409, "conflict", "a file with that name is already in downloads"); throw e; }
+  let size = 0; let done = false;
   try {
-    let off = 0;
-    while (off < bytes.length) off += writeSync(fd, bytes, off, bytes.length - off);
-  } catch (e) { closeSync(fd); try { unlinkSync(p); } catch { /* gone */ } throw e; }
-  closeSync(fd);
-  if (realpathSync(dirname(p)) !== folder) { try { unlinkSync(p); } catch { /* gone */ } throw new Error("the downloads folder changed while writing"); }
-  return p;
+    for await (const c of body) {
+      size += c.length;
+      if (size > maxBytes) throw new DownloadRefused(413, "too_large", capText);
+      if (size > room) throw new DownloadRefused(507, "quota", "would pass your storage quota");
+      let off = 0;
+      while (off < c.length) off += writeSync(fd, c, off, c.length - off);
+    }
+    if (realpathSync(dirname(p)) !== folder) throw new Error("the downloads folder changed while writing");
+    done = true;
+    return { path: p, size };
+  } finally {
+    closeSync(fd);
+    if (!done) { try { unlinkSync(p); } catch { /* gone */ } }
+  }
 }
 
 /** The owner's Clear: removes everything in the downloads folder (files, links without following them, folders); returns how many entries. */
