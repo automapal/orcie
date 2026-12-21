@@ -58,3 +58,15 @@ describe("useRoomRequestCount (the bell)", () => {
     expect(pendingRoomRequests).not.toHaveBeenCalled();
   });
 });
+
+describe("PendingRoomRequests fingerprint (2b)", () => {
+  it("shows the org and a fingerprint check before Accept, and keeps the fallback while they're null", async () => {
+    const api = { pendingRoomRequests: vi.fn(async () => [{ ...row, org: "Beta Co", fingerprint: "AB12 CD34" }, { ...row, id: 9 }]) } as unknown as Api;
+    render(<PendingRoomRequests api={api} onSignedOut={() => undefined} />);
+    const rows = await screen.findAllByTestId("room-pending-row");
+    expect(rows[0]!.textContent).toContain("Beta Co (beta)");
+    expect(rows[0]!.textContent).toContain("AB12 CD34");
+    expect(rows[1]!.querySelector("[data-testid=room-pending-fingerprint]")).toBeNull();
+    expect(rows[1]!.textContent).toContain("beta");
+  });
+});

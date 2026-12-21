@@ -1595,6 +1595,7 @@ select:disabled { opacity: .55; cursor: default; }
 .invite-form label { font-weight: 600; }
 .invite-form[data-testid="room-apply-form"] { margin-top: 16px; }
 .room-apply-heading { font-size: 1em; margin: 0 0 4px; }
+.room-pending-fp { font-family: ui-monospace, Menlo, monospace; font-size: 1.1em; letter-spacing: .04em; margin: 4px 0; overflow-wrap: anywhere; }
 .invite-form .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .invite-form input { flex: 1 1 160px; min-width: 0; }
 .invite-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }

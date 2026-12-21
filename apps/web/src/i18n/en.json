@@ -2546,6 +2546,7 @@
  "roomApply.err.bad": "That isn't a valid Orcie identifier.",
  "roomApply.err.perDay": "Too many requests to that Orcie today. Try again tomorrow.",
  "roomApply.err.total": "Too many requests are waiting. Try again later.",
+ "roomPending.fingerprint": "Check that {name} shows exactly this fingerprint before you accept. Compare it in person or over a call you trust, not through a message.",
  "roomPending.label": "Room requests from other Orcies",
  "roomPending.apply": "{who} asks to join the room “{room}”.",
  "roomPending.invite": "{who} invites you to the room “{room}”.",
