@@ -108,3 +108,19 @@ describe("D120 api reading", () => {
     expect(r.people[3]).toMatchObject({ inputTokens: 40, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 2, legacyTokens: 42, pricedTokens: 42 });
   });
 });
+
+describe("#474 default account label", () => {
+  it("is translated in zh-CN, not hardcoded English", async () => {
+    const { setLocale } = await import("../src/i18n");
+    const { act } = await import("@testing-library/react");
+    act(() => setLocale("zh-CN"));
+    try {
+      const withAcct: UsageReport = { ...report, agents: [{ ...report.agents[0]!, providerAccountId: "default", ranProviderId: "claude" } as never] };
+      const api = { usage: async () => withAcct, providerAccounts: async () => { throw new Error("no"); } };
+      render(<UsageSection api={api as never} onSignedOut={() => undefined} />);
+      const row = await screen.findByTestId("usage-agents-row");
+      await waitFor(() => expect(row).toHaveTextContent("默认"));
+      expect(row).not.toHaveTextContent("Default");
+    } finally { act(() => setLocale("en")); }
+  });
+});
