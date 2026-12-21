@@ -3,6 +3,7 @@
 // only when both said it matches. The code is a secret: it lives only in this component's state, never in storage or the URL,
 // and is forgotten when its panel closes. Every text shown for a refusal is written here; the server's words are never shown.
 import { InviteSection } from "./PeerInvites";
+import { RoomApplyForm } from "./RoomApply";
 import { copyText } from "./copyText";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
@@ -374,6 +375,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
             })}
           </ul>
         )}
+      {panel.kind === "none" && invites ? <RoomApplyForm api={api} onSignedOut={onSignedOut} /> : null}
     </section>
   );
 }

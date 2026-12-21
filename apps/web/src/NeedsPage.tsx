@@ -11,6 +11,7 @@ import { AccessRequests } from "./AccessRequests";
 import { SecurityNotices } from "./SecurityNotices";
 import { UpdateNotice } from "./UpdateNotice";
 import { IncomingInvites } from "./PeerInvites";
+import { PendingRoomRequests } from "./RoomApply";
 import { t, useT, type TKey } from "./i18n";
 
 export type NeedsTab = "open" | "snoozed" | "fyi" | "history";
@@ -42,7 +43,7 @@ export function answerWords(r: RequestView): string {
   return o ? t("needs.answer.chose", { option: o }) : t("needs.answer.answered");
 }
 
-export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, onInvitesCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount }: {
+export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, roomPendingChanges = 0, onInvitesCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount }: {
   api: Api;
   agents: readonly { id: string; name: string }[];
   /** For the grants picker on an access request (D78). */
@@ -51,6 +52,8 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   accessChanges?: number;
   /** D98: bumps on every `invites` event; the incoming invite cards refetch. */
   invitesChanges?: number;
+  /** C4 r2: bumps on every `room_pending` event; the room request list refetches. */
+  roomPendingChanges?: number;
   onInvitesCount?: ((waiting: number) => void) | undefined;
   onAccessCount?: ((waiting: number) => void) | undefined;
   /** D94: bumps on every `notices` stream event; the security notices show (and report their count) when this is given. */
@@ -70,7 +73,9 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   // D94: open security notices; while there are any, the page doesn't say nothing needs the owner.
   const [noticesOpen, setNoticesOpen] = useState(0);
   const [invitesOpen, setInvitesOpen] = useState(0);
-  const reportInvites = useCallback((n: number) => { setInvitesOpen(n); onInvitesCount?.(n); }, [onInvitesCount]);
+  const [roomReqOpen, setRoomReqOpen] = useState(0);
+  const reportInvites = useCallback((n: number) => setInvitesOpen(n), []);
+  useEffect(() => { onInvitesCount?.(invitesOpen + roomReqOpen); }, [invitesOpen, roomReqOpen, onInvitesCount]);
   const reportNotices = useCallback((n: number) => { setNoticesOpen(n); onNoticesCount?.(n); }, [onNoticesCount]);
   const [tab, setTab] = useState<NeedsTab>("open");
   const [list, setList] = useState<RequestView[]>([]);
@@ -112,12 +117,13 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
         ))}
       </div>
       {tab === "open" && onInvitesCount ? <IncomingInvites api={api} publicAddress={api.publicAddress} changes={invitesChanges} onCount={reportInvites} onSignedOut={onSignedOut} /> : null}
+      {tab === "open" && onInvitesCount ? <PendingRoomRequests api={api} changes={roomPendingChanges} onCount={setRoomReqOpen} onSignedOut={onSignedOut} /> : null}
       {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} changes={accessChanges} onCount={(n) => { setWaiting(n); onAccessCount(n); }} onSignedOut={onSignedOut} /> : null}
       {/* D121: shown with the owner's other notices; not counted in the badge, since nothing is waiting on an answer. */}
       {tab === "open" && onNoticesCount ? <UpdateNotice api={api} onSignedOut={onSignedOut} /> : null}
       {tab === "open" && onNoticesCount ? <SecurityNotices api={api} changes={noticesChanges} rooms={rooms} onCount={reportNotices} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} /> : null}
       {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
-      {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? (waiting > 0 || noticesOpen > 0 || invitesOpen > 0 ? tr("needs.empty.else") : tr("needs.empty.none")) : tr("needs.empty.here")}</p> : null}
+      {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? (waiting > 0 || noticesOpen > 0 || invitesOpen > 0 || roomReqOpen > 0 ? tr("needs.empty.else") : tr("needs.empty.none")) : tr("needs.empty.here")}</p> : null}
       <ol className="needs-list">
         {list.map((r) => <RequestCard key={r.id} r={r} agentName={name(r.agentId)} onOpenConversation={onOpenConversation} onAddPassword={onAddPassword} act={act} api={api} />)}
       </ol>
