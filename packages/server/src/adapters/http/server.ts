@@ -120,6 +120,7 @@ const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
 };
 import { PROVIDER_VIA_RESOURCES, checkModelFor, crossProviderModels, listsWith, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
 import { hrFollowTarget } from "../../domain/hr-provider.js";
+import { createProviderSetup } from "../../domain/provider-setup.js";
 import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type AgentBrowserStatus, type BrowserHolder, type BrowserState } from "@orcie/contract";
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
@@ -295,6 +296,8 @@ export interface ServerOptions {
    * lists them as `setup: "missing"`, so Settings says how to add them instead of leaving them out.
    */
   readonly notSetUp?: readonly string[];
+  /** #385: builds a provider's agent image for POST /api/providers/:id/setup. Absent: the build fails at once with a plain note. */
+  readonly buildProviderImage?: import("../../domain/provider-setup.js").ProviderImageBuilder;
   /** D114: the host agents' tmux sessions (main.ts, on a Mac with tmux). Turning the switch off stops each of them. */
   readonly hostSessions?: import("../../domain/host-agents.js").HostSessions;
   /** #195: lists the owner's tmux sessions (tests inject a fake; main.ts uses the host wiring's). */
@@ -724,6 +727,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
+  // #385: image setup for providers this install lists as not set up. The build's own failure text is turned into plain words.
+  const providerSetup = createProviderSetup({
+    buildable: () => (opts.notSetUp ?? []).filter((pid) => !providers.ids().includes(pid)),
+    ready: (pid) => providers.ids().includes(pid) && pid !== HOST_PROVIDER,
+    build: opts.buildProviderImage ?? (async () => { throw new Error("This install can't build agent images from the page. Run setup on the computer that runs Orcie."); }),
+    publish: (providerId, status) => store.publishEvent({ type: "provider-setup", providerId, ...status }),
+    audit: (kind, providerId, detail) => audit.record({ kind, detail: detail ? `${providerId}: ${detail}` : providerId }, clock.now()),
+  });
   // D58(d): why the browser was kept off at the agent's last start, for browserStatus (cleared by a clean start).
   const browserKeptOff = new Map<string, "wrong_profile" | "start_failed">();
   /** Whether the sidecar last reported itself running (from its `state` answer). */
@@ -4389,6 +4400,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const t = store.thread(id!, seq);
           const v = reqViewer();
           return t && deliveryVisible(t.parent.delivery, session!.person.role === "owner" ? "owner" : "other") ? send(res, 200, { parent: messageForViewer(v, t.parent), replies: t.replies.filter((m) => deliveryVisible(m.delivery, session!.person.role === "owner" ? "owner" : "other")).map((m) => messageForViewer(v, m)) }) : notFound(res);
+        }
+        case "POST /api/providers/:id/setup":
+        case "GET /api/providers/:id/setup": {
+          // #385: owner only (registry). 404 for a provider this install doesn't list or run; one build at a time per provider.
+          const pid = hit.params["id"] ?? "";
+          const st = req.method === "POST" ? providerSetup.start(pid) : providerSetup.status(pid);
+          if (!st) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          return send(res, req.method === "POST" && st.state !== "ready" ? 202 : 200, st);
         }
         case "GET /api/providers": {
           // Only the id, whether it can run a turn, and how it is signed in; never why a login failed, never the credential.
