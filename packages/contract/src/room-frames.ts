@@ -36,7 +36,24 @@ export const ROOM_LIMITS = {
   /** Release 2: pending invites and applications from one identifier in a day (the 6th is refused), and pending in total (the 51st). */
   pendingPerIdentifierPerDay: 5,
   pendingTotal: 50,
+  /** #484: files named on one `room.msg`. */
+  filesPerMsg: 10,
+  /** #484: one `room.file_chunk` carries at most this many raw bytes (base64 in the frame, well inside frameMaxBytes). */
+  fileChunkBytes: 16 * 1024,
+  /** #484: `room.file_get` frames per peer per minute; the 11th is refused with `rate`. */
+  fileGetsPerMinute: 10,
+  /** #484: a file the host will serve to a guest, in bytes (the same as FILE_LIMITS.maxBytes). */
+  fileMaxBytes: 25 * 1024 * 1024,
 } as const;
+
+/**
+ * #484: a file attached to a post on the host, as the guest is told of it (metadata only). `fileId` is the host's id and is
+ * only a handle for `room.file_get`; `name` and `contentType` are cleaned, untrusted display text.
+ */
+export type RoomFileRef = { readonly fileId: string; readonly name: string; readonly size: number; readonly contentType: string };
+/** #484: why the host did not serve a file: not attached to a post of a room shared with this pairing, gone, over the limit, or too many asks. */
+export type RoomFileRefusal = "not_found" | "too_large" | "rate";
+export const ROOM_FILE_REFUSALS: readonly RoomFileRefusal[] = ["not_found", "too_large", "rate"];
 
 type Base = { readonly seq: number; readonly ts: number };
 export type RoomAgent = { readonly agentId: string; readonly displayName: string };
@@ -53,7 +70,16 @@ export type RoomFrame =
   /** Release 2: the answer to an invite or an application, either way: the owner accepted or declined. */
   | (Base & { readonly t: "room.answer"; readonly roomId: string; readonly accept: boolean })
   | (Base & { readonly t: "room.agents"; readonly roomId: string; readonly add?: readonly RoomAgent[]; readonly remove?: readonly string[] })
-  | (Base & { readonly t: "room.msg"; readonly roomId: string; readonly roomSeq: number; readonly sender: RoomSender; readonly text: string; readonly parentSeq?: number; readonly wake: readonly string[] })
+  | (Base & { readonly t: "room.msg"; readonly roomId: string; readonly roomSeq: number; readonly sender: RoomSender; readonly text: string; readonly parentSeq?: number; readonly wake: readonly string[]; /** #484: the files attached to the post (metadata; fetch with room.file_get). */ readonly files?: readonly RoomFileRef[] })
+  /** #484: the guest asks for one file named on a post it was sent (guest -> host). */
+  | (Base & { readonly t: "room.file_get"; readonly roomId: string; readonly fileId: string })
+  /**
+   * #484: the host's answer to one `room.file_get` (host -> guest): `ok` with the exact byte `size` and the `chunks` that follow
+   * as `room.file_chunk`, or a refusal. The guest checks the bytes it got against `size` and drops them if they differ.
+   */
+  | (Base & { readonly t: "room.file"; readonly roomId: string; readonly fileId: string; readonly result: "ok" | RoomFileRefusal; readonly size?: number; readonly chunks?: number })
+  /** #484: chunk `n` (from 0) of a served file, base64 (host -> guest). */
+  | (Base & { readonly t: "room.file_chunk"; readonly roomId: string; readonly fileId: string; readonly n: number; readonly data: string })
   | (Base & { readonly t: "room.reply"; readonly roomId: string; readonly agentId: string; readonly text: string; readonly inReplyTo: number; readonly parentSeq?: number })
   /** D105: the guest owner's own message in a room the host shares with it (guest -> host); `postId` is the guest's, for the answer. */
   | (Base & { readonly t: "room.post"; readonly roomId: string; readonly postId: string; readonly text: string; readonly parentSeq?: number; /** #358: the guest owner's name: their D105 shared-room name when set, otherwise their own Orcie name; the host falls back to "Owner" only when the install has no name at all. */ readonly name?: string })
@@ -74,7 +100,7 @@ export type RoomFrame =
 export type RoomPostResult = "accepted" | "room_post_rate" | "not_shared";
 export const ROOM_POST_RESULTS: readonly RoomPostResult[] = ["accepted", "room_post_rate", "not_shared"];
 export type RoomFrameType = RoomFrame["t"];
-export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.apply", "room.answer", "room.agents", "room.msg", "room.reply", "room.post", "room.post_result", "room.ack", "room.orgs", "room.roster", "room.leave", "room.activity"];
+export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.apply", "room.answer", "room.agents", "room.msg", "room.reply", "room.post", "room.post_result", "room.ack", "room.orgs", "room.roster", "room.leave", "room.activity", "room.file_get", "room.file", "room.file_chunk"];
 export const isRoomFrameType = (t: unknown): t is RoomFrameType => typeof t === "string" && (ROOM_FRAME_TYPES as readonly string[]).includes(t);
 
 const ID = /^[A-Za-z0-9_-]+$/;
@@ -98,6 +124,11 @@ const label = (v: unknown, max: number): v is string => typeof v === "string" &&
 const text = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= ROOM_LIMITS.textMax && !TEXT_CONTROL.test(v.replace(/[\n\t]/g, "")) && !TEXT_BAD.test(v);
 const nat = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
 const orgs = (v: unknown): v is string[] => Array.isArray(v) && v.length <= ROOM_LIMITS.orgsMax && v.every((o) => label(o, ROOM_LIMITS.labelMax)) && new Set(v.map(labelKey)).size === v.length;
+/** #484: the files of one post: a few, each a handle, a cleaned name, an exact size within the limit and a plain content type. */
+const CONTENT_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,60}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,60}$/;
+const fileRefs = (v: unknown): v is RoomFileRef[] => Array.isArray(v) && v.length >= 1 && v.length <= ROOM_LIMITS.filesPerMsg && v.every((f) =>
+  isObj(f) && exactly(f, ["fileId", "name", "size", "contentType"]) && id(f["fileId"]) && label(f["name"], 120) && typeof f["size"] === "number" && Number.isSafeInteger(f["size"]) && f["size"] >= 0 && f["size"] <= ROOM_LIMITS.fileMaxBytes && typeof f["contentType"] === "string" && CONTENT_TYPE.test(f["contentType"]))
+  && new Set(v.map((f) => (f as RoomFileRef).fileId)).size === v.length;
 /** A display name or org label as the strict parse takes it (D105: also the owner's "Your name in shared rooms"). */
 export const isRoomLabel = (v: unknown): v is string => label(v, ROOM_LIMITS.labelMax);
 const exactly = (o: Record<string, unknown>, keys: readonly string[], optional: readonly string[] = []) =>
@@ -141,10 +172,11 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
       return o as unknown as RoomFrame;
     }
     case "room.msg": {
-      if (!exactly(o, [...base, "roomId", "roomSeq", "sender", "text", "wake"], ["parentSeq"]) || !id(o["roomId"]) || !nat(o["roomSeq"]) || !text(o["text"])) return undefined;
+      if (!exactly(o, [...base, "roomId", "roomSeq", "sender", "text", "wake"], ["parentSeq", "files"]) || !id(o["roomId"]) || !nat(o["roomSeq"]) || !text(o["text"])) return undefined;
       const wake = o["wake"];
       if (!Array.isArray(wake) || wake.length > ROOM_LIMITS.remoteAgentsPerRoom || !wake.every(id) || new Set(wake).size !== wake.length) return undefined;
       if (o["parentSeq"] !== undefined && !nat(o["parentSeq"])) return undefined;
+      if (o["files"] !== undefined && !fileRefs(o["files"])) return undefined;
       const s = o["sender"];
       if (!isObj(s) || !exactly(s, ["org", "displayName", "kind"]) || !label(s["org"], ROOM_LIMITS.labelMax) || !label(s["displayName"], ROOM_LIMITS.labelMax) || (s["kind"] !== "person" && s["kind"] !== "agent")) return undefined;
       return o as unknown as RoomFrame;
@@ -191,6 +223,24 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
       }
       return o as unknown as RoomFrame;
     }
+    case "room.file_get":
+      if (!exactly(o, [...base, "roomId", "fileId"]) || !id(o["roomId"]) || !id(o["fileId"])) return undefined;
+      return o as unknown as RoomFrame;
+    case "room.file": {
+      if (!exactly(o, [...base, "roomId", "fileId", "result"], ["size", "chunks"]) || !id(o["roomId"]) || !id(o["fileId"])) return undefined;
+      if (o["result"] === "ok") {
+        const size = o["size"], chunks = o["chunks"];
+        if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || size > ROOM_LIMITS.fileMaxBytes) return undefined;
+        if (typeof chunks !== "number" || !Number.isSafeInteger(chunks) || chunks !== Math.ceil(size / ROOM_LIMITS.fileChunkBytes)) return undefined;
+        return o as unknown as RoomFrame;
+      }
+      if (!(ROOM_FILE_REFUSALS as readonly unknown[]).includes(o["result"]) || o["size"] !== undefined || o["chunks"] !== undefined) return undefined;
+      return o as unknown as RoomFrame;
+    }
+    case "room.file_chunk":
+      if (!exactly(o, [...base, "roomId", "fileId", "n", "data"]) || !id(o["roomId"]) || !id(o["fileId"]) || typeof o["n"] !== "number" || !Number.isSafeInteger(o["n"]) || o["n"] < 0) return undefined;
+      if (typeof o["data"] !== "string" || o["data"].length > Math.ceil(ROOM_LIMITS.fileChunkBytes / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(o["data"]) || o["data"].length % 4 !== 0) return undefined;
+      return o as unknown as RoomFrame;
     case "room.leave":
       if (!exactly(o, [...base, "roomId"], ["agentId", "ended"]) || !id(o["roomId"]) || (o["agentId"] !== undefined && !id(o["agentId"])) || (o["ended"] !== undefined && (o["ended"] !== true || o["agentId"] !== undefined))) return undefined;
       return o as unknown as RoomFrame;

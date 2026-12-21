@@ -16,6 +16,9 @@ const good: Record<string, Record<string, unknown>> = {
   "room.roster": { t: "room.roster", ...base, roomId: "room_ab12", roster: [{ org: "Acme", kind: "person", name: "Dana" }, { org: "Acme", kind: "agent", name: "Scout" }] },
   "room.leave": { t: "room.leave", ...base, roomId: "room_ab12", agentId: "agent_x" },
   "room.activity": { t: "room.activity", ...base, roomId: "room_ab12", agentId: "agent_x", state: "working", tool: "shell_exec" },
+  "room.file_get": { t: "room.file_get", ...base, roomId: "room_ab12", fileId: "f_" + "a".repeat(22) },
+  "room.file": { t: "room.file", ...base, roomId: "room_ab12", fileId: "f_" + "a".repeat(22), result: "ok", size: 20000, chunks: 2 },
+  "room.file_chunk": { t: "room.file_chunk", ...base, roomId: "room_ab12", fileId: "f_" + "a".repeat(22), n: 0, data: "aGVsbG8=" },
 };
 
 const optional: Record<string, string[]> = { "room.agents": ["add", "remove"], "room.leave": ["agentId"], "room.activity": ["tool", "displayName"] };
@@ -217,5 +220,37 @@ describe("room.activity (C4 #359 live status)", () => {
     for (const displayName of ["", " Scout", "Sc\u200bout", "Sco\nut", "x".repeat(ROOM_LIMITS.labelMax + 1), 3, null]) {
       expect(act({ displayName }), JSON.stringify(displayName)).toBeUndefined();
     }
+  });
+});
+
+describe("room files (#484)", () => {
+  const ref = { fileId: "f_" + "a".repeat(22), name: "plan.pdf", size: 1234, contentType: "application/pdf" };
+  const msg = (files: unknown) => parseRoomFrame({ ...good["room.msg"], files });
+  it("carries file metadata on room.msg", () => {
+    expect(msg([ref])).toMatchObject({ files: [ref] });
+  });
+  it("refuses bad file lists", () => {
+    const many = Array.from({ length: ROOM_LIMITS.filesPerMsg + 1 }, (_, i) => ({ ...ref, fileId: "f_" + String(i).padStart(22, "a") }));
+    for (const f of [[], many, [ref, ref], [{ ...ref, size: ROOM_LIMITS.fileMaxBytes + 1 }], [{ ...ref, contentType: "no" }], [{ ...ref, name: "a\nb" }], "x"]) {
+      expect(msg(f), JSON.stringify(f).slice(0, 60)).toBeUndefined();
+    }
+  });
+  it("parses room.file_get", () => {
+    expect(parseRoomFrame({ t: "room.file_get", ...base, roomId: "room_ab12", fileId: ref.fileId })).toBeDefined();
+    expect(parseRoomFrame({ t: "room.file_get", ...base, roomId: "room_ab12", fileId: "bad id!" })).toBeUndefined();
+  });
+  it("parses room.file results", () => {
+    const f = { t: "room.file", ...base, roomId: "room_ab12", fileId: ref.fileId };
+    expect(parseRoomFrame({ ...f, result: "ok", size: 40000, chunks: 3 })).toBeDefined();
+    expect(parseRoomFrame({ ...f, result: "ok", size: 40000, chunks: 2 })).toBeUndefined();
+    expect(parseRoomFrame({ ...f, result: "not_found" })).toBeDefined();
+    expect(parseRoomFrame({ ...f, result: "rate", size: 1 })).toBeUndefined();
+    expect(parseRoomFrame({ ...f, result: "bogus" })).toBeUndefined();
+  });
+  it("parses room.file_chunk", () => {
+    const c = { t: "room.file_chunk", ...base, roomId: "room_ab12", fileId: ref.fileId, n: 0 };
+    expect(parseRoomFrame({ ...c, data: "aGVsbG8=" })).toBeDefined();
+    expect(parseRoomFrame({ ...c, data: "not base64!" })).toBeUndefined();
+    expect(parseRoomFrame({ ...c, data: "A".repeat(60000) })).toBeUndefined();
   });
 });
