@@ -308,8 +308,10 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
           <Icon name={expanded ? "shrink" : "expand"} /></button>
         <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label={tr("browser.close")} title={tr("browser.closeKeeps", { name: agentName })}><Icon name="close" /></button>
       </header>
-      {(
-        <>
+      {/* #669: two columns when the view is wide and the owner holds control: the picture on the left, the takeover controls
+          and Downloads on the right, so the picture takes the full height. Narrow, both wrappers are display: contents. */}
+      <div className="bp-body">
+        <div className="bp-main">
           {state?.helpPending && !owner ? (
             <div className="bp-help" data-testid="browser-help" role="alert">
               <strong>{tr("browser.helpAsk", { name: agentName })}</strong>
@@ -333,6 +335,8 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
               <button type="button" className="link" onClick={() => setAttempt((n) => n + 1)}>{tr("browser.reconnect")}</button></p>
           ) : null}
           {error ? <p className="bp-msg error" data-testid="browser-error" role="alert">{error}</p> : null}
+        </div>
+        <div className="bp-side" data-testid="browser-side">
           <div className="bp-controls">
             {owner ? (
               <>
@@ -364,8 +368,8 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
             )}
           </div>
           <DownloadsSection compact={!expanded} api={api} agentId={agentId} agentName={agentName} onSignedOut={onSignedOut} />
-        </>
-      )}
+        </div>
+      </div>
     </section>
   );
 }

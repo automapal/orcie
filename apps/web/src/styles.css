@@ -1029,7 +1029,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
    never cut off. Only the picture gives way: it is 16:10 of the view's width until the window is too short, then it shrinks
    (the picture is letterboxed inside it). */
 .browser-panel.pip { container-type: inline-size; }
-.browser-panel.pip > * { flex-shrink: 0; }
+.browser-panel.pip > *, .browser-panel.pip :is(.bp-body, .bp-main, .bp-side) > * { flex-shrink: 0; }
 .browser-panel.pip .bp-screen { flex: 0 1 auto; aspect-ratio: auto; height: calc(100cqw / 1.6); min-height: 96px; }
 .browser-panel.pip .bp-page { display: none; } /* the page is in the picture; Expand shows its title */
 .browser-panel.pip .bp-holder { margin-right: auto; }
@@ -1078,6 +1078,22 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .bp-row button:disabled { opacity: .55; cursor: default; }
 .bp-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .bp-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+/* #669 (owner): a wide view puts the owner's takeover controls (type field, Type, the note, Hand back, Downloads) in a column on
+   the right, so the picture gets the panel's full height. Narrow (390 and the default 380 px floating view), the two wrappers
+   are display: contents and the panel stacks exactly as before. Wide means the panel itself, not the window: the expanded view
+   on a desktop, or a floating view widened to 640 px or more. */
+.browser-panel.max { container-type: inline-size; }
+.bp-body, .bp-main, .bp-side { display: contents; }
+@container (min-width: 640px) {
+  .browser-panel.owner .bp-body { display: flex; flex-direction: row; align-items: stretch; min-height: 0; }
+  .browser-panel.owner .bp-main { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; container-type: inline-size; }
+  .browser-panel.owner .bp-side { display: flex; flex-direction: column; flex: 0 0 300px; min-width: 0; border-left: 1px solid var(--line); overflow-y: auto; }
+  .browser-panel.owner .bp-side > .bp-controls { border-top: 0; }
+  .browser-panel.owner .bp-side .bp-row > input[type=text], .browser-panel.owner .bp-side .bp-field { flex-basis: 100%; }
+  .browser-panel.owner .bp-side .bp-row button { flex: 1 1 0; padding: 0 8px; }
+  .browser-panel.max.owner .bp-body { flex: 1 1 auto; }
+  .browser-panel.max.owner .bp-main .bp-screen { flex: 1 1 auto; min-height: 0; }
+}
 .bp-ended { display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 6px 4px 12px; font-size: 13px; color: var(--muted); }
 .bp-ended > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) {
