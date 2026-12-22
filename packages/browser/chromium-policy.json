@@ -1,7 +1,8 @@
 {
-  "DownloadRestrictions": 3,
   "PasswordManagerEnabled": false,
   "AutofillAddressEnabled": false,
   "AutofillCreditCardEnabled": false,
-  "PasswordLeakDetectionEnabled": false
+  "PasswordLeakDetectionEnabled": false,
+  "DownloadDirectory": "/browser/saved/.part",
+  "PromptForDownloadLocation": false
 }

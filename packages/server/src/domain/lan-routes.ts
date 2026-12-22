@@ -51,6 +51,8 @@ export const LAN_SECRET: ReadonlySet<string> = new Set([
 ]);
 
 export const LAN_POWER: ReadonlySet<string> = new Set([
+  "POST /api/agents/:id/browser/downloads/clear",
+  "PUT /api/browser/download-cap",
   "POST /api/imports/:id/apply",
   "DELETE /api/agents/:id/report",
   "DELETE /api/agents/:id/token",
@@ -213,6 +215,8 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "POST /api/agents/:id/browser/restart",
   "GET /api/agents/:id/browser/screenshot",
   "GET /api/agents/:id/browser/live",
+  "GET /api/agents/:id/browser/downloads",
+  "GET /api/browser/download-cap",
   "GET /api/agents/:id/deny",
   "GET /api/agents/:id/link-code",
   "GET /api/external",

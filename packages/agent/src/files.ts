@@ -1,7 +1,7 @@
 // D63: the agent's side of fetch_file and share_file. The server pushes a fetched file here and pulls a shared one from here
 // (host to container only). This side checks only paths: that a written file lands in the real files folder and that a shared
 // file is a regular file inside the agent's storage. Limits, membership, taint and secrets are the server's.
-import { closeSync, constants, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, unlinkSync, writeSync, type ReadStream } from "node:fs";
+import { closeSync, constants, readdirSync, rmSync, statfsSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, unlinkSync, writeSync, type ReadStream } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 export const FILE_ID = /^f_[A-Za-z0-9_-]{22}$/;
@@ -58,4 +58,81 @@ export function openShared(root: string, path: string, max: number): { name: str
   if (!st.isFile()) { closeSync(fd); throw Object.assign(new Error("not a regular file"), { status: 403 }); }
   if (st.size > max) { closeSync(fd); throw Object.assign(new Error("the file is over 25 MB"), { status: 413 }); }
   return { name: basename(real), size: st.size, stream: createReadStream("", { fd, autoClose: true }) };
+}
+
+/** The longest download name; the same as the sidecar's NAME_MAX. */
+export const DOWNLOAD_NAME_MAX = 120;
+
+/**
+ * A name the sidecar's safeName can make: no slash or backslash, no control character or one of <>:"|?*, no leading dot, no
+ * whitespace but single inner spaces, at most 120 characters. Any language and ( ) [ ] + , & are fine.
+ */
+export function validDownloadName(name: string): boolean {
+  if (typeof name !== "string" || name.length < 1 || name.length > DOWNLOAD_NAME_MAX) return false;
+  if (/[\u0000-\u001f\u007f<>:"|?*/\\]/.test(name) || name.startsWith(".")) return false;
+  return !/\s/.test(name.replace(/(?<=\S) (?=\S)/g, ""));
+}
+
+/** Decodes a name from the URL; a bad % escape is a refused name, not a crash. */
+export function decodeDownloadName(raw: string): string {
+  try { return decodeURIComponent(raw); } catch { throw new DownloadRefused(400, "bad_name", "not a name the sidecar listed"); }
+}
+
+export class DownloadRefused extends Error {
+  constructor(readonly status: number, readonly code: "bad_name" | "too_large" | "quota" | "conflict", message: string) { super(message); }
+}
+
+/** Free bytes on the volume holding `dir` (its nearest existing parent). */
+export function freeBytes(dir: string): number {
+  let d = resolve(dir);
+  for (;;) {
+    try { const s = statfsSync(d); return Number(s.bavail) * Number(s.bsize); }
+    catch (e) { const up = dirname(d); if (up === d) throw e; d = up; }
+  }
+}
+
+/**
+ * Writes a browser download as <dir>/<name>, mode 600, never through a link and never over an existing file. The body is
+ * streamed into the file: the cap and the free space are checked on every chunk, and a partial file is deleted on a refusal,
+ * an abort or any error. The bytes are never read or parsed.
+ */
+export async function writeDownloadStream(dir: string, name: string, body: AsyncIterable<Buffer>, maxBytes: number, free: (dir: string) => number = freeBytes, declared?: number): Promise<{ path: string; size: number }> {
+  if (!validDownloadName(name)) throw new DownloadRefused(400, "bad_name", "not a name the sidecar listed");
+  const capText = `over the ${Math.floor(maxBytes / (1024 * 1024))} MB per-file cap`;
+  if (declared !== undefined && declared > maxBytes) throw new DownloadRefused(413, "too_large", capText);
+  const folder = realFolder(dir);
+  const room = free(folder);
+  if (declared !== undefined && declared > room) throw new DownloadRefused(507, "quota", "would pass your storage quota");
+  const p = join(folder, name);
+  let fd: number;
+  try { fd = openSync(p, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST" || (e as NodeJS.ErrnoException).code === "ELOOP") throw new DownloadRefused(409, "conflict", "a file with that name is already in downloads"); throw e; }
+  let size = 0; let done = false;
+  try {
+    for await (const c of body) {
+      size += c.length;
+      if (size > maxBytes) throw new DownloadRefused(413, "too_large", capText);
+      if (size > room) throw new DownloadRefused(507, "quota", "would pass your storage quota");
+      let off = 0;
+      while (off < c.length) off += writeSync(fd, c, off, c.length - off);
+    }
+    if (realpathSync(dirname(p)) !== folder) throw new Error("the downloads folder changed while writing");
+    done = true;
+    return { path: p, size };
+  } finally {
+    closeSync(fd);
+    if (!done) { try { unlinkSync(p); } catch { /* gone */ } }
+  }
+}
+
+/** The owner's Clear: removes everything in the downloads folder (files, links without following them, folders); returns how many entries. */
+export function clearDownloads(dir: string): number {
+  const want = resolve(dir);
+  let st;
+  try { st = lstatSync(want); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return 0; throw e; }
+  if (st.isSymbolicLink()) { unlinkSync(want); return 1; }
+  if (!st.isDirectory()) return 0;
+  let n = 0;
+  for (const name of readdirSync(want)) { rmSync(join(want, name), { recursive: true, force: true }); n++; }
+  return n;
 }

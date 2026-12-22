@@ -216,7 +216,7 @@ describe("browser routes (B3)", () => {
     expect(r.status).toBe(200);
     expect((await r.json() as { running: boolean }).running).toBe(true);
     expect(sc.s.starts).toBe(1);
-    expect(sc.s.calls.slice(-3)).toEqual(["state", "restart", "state"]);
+    expect(sc.s.calls.filter((c) => c !== "downloads").slice(-3)).toEqual(["state", "restart", "state"]);
     // Running: no new start.
     expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(200);
     expect(sc.s.starts).toBe(1);

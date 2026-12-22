@@ -4,7 +4,7 @@
 // cache write, cache read, output). Counts only: the server keeps no text for this. Phones show the tables as cards.
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { modelLabel } from "./ResourcesDialog";
-import { SignedOutError, type Api, type UsageLine, type UsagePair, type UsageReport } from "./api";
+import { SignedOutError, type Api, type UsageLine, type UsageModel, type UsagePair, type UsageReport } from "./api";
 import { USAGE_RANGES, type ProviderAccount, type UsageRange } from "./contract";
 import { t, useT } from "./i18n";
 
@@ -38,16 +38,32 @@ export const USAGE_TEXT = {
 export function ranModelOf(l: { ranModel?: string | undefined; ranDiffers?: boolean | undefined } | undefined, set: string | undefined): { ran: string; differs: boolean } | undefined {
   return l?.ranModel ? { ran: l.ranModel, differs: l.ranDiffers === true && !!set } : undefined;
 }
-/** #454: "Ran X" and, when it is not the set model, a flag naming the set one. */
+/** #454: "Ran X" and, when it is not the set model, a flag naming both the set and the ran model. */
 export function RanModel({ line, set, testId }: { line: { ranModel?: string | undefined; ranDiffers?: boolean | undefined } | undefined; set: string | undefined; testId: string }) {
   const tr = useT();
   const r = ranModelOf(line, set);
   if (!r) return null;
   return (
     <span className="ran-model" data-testid={testId}>
-      <span className="ran-model-name">{tr("usage.ran", { model: modelLabel(r.ran) })}</span>
-      {r.differs ? <span className="tag ran-differs" role="note" data-testid={`${testId}-differs`}>{tr("usage.ranDiffers", { set: modelLabel(set!) })}</span> : null}
+      {r.differs
+        ? <span className="tag ran-differs" role="note" data-testid={`${testId}-differs`}>{tr("usage.ranDiffers", { set: modelLabel(set!), ran: modelLabel(r.ran) })}</span>
+        : <span className="ran-model-name">{tr("usage.ran", { model: modelLabel(r.ran) })}</span>}
     </span>
+  );
+}
+/** #454: the tokens of each model that actually ran for this agent, most tokens first as the server sends them. */
+export function RanModels({ models, name }: { models: readonly UsageModel[] | undefined; name: string }) {
+  const tr = useT();
+  if (!models || models.length === 0) return null;
+  return (
+    <ul className="usage-models" data-testid="usage-agents-models" aria-label={tr("settings.usage.modelsLabel", { name })}>
+      {models.map((m) => (
+        <li key={`${m.providerId ?? ""}\u0000${m.model}`} data-testid="usage-agents-model" data-model={m.model}>
+          <span className="usage-model-name">{modelLabel(m.model)}</span>
+          <span className="usage-model-tokens" data-testid="usage-agents-model-tokens" title={tr("settings.usage.pricedHint")}>{tr("settings.usage.modelTokens", { tokens: compact(m.tokens.pricedTokens) })}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -165,6 +181,7 @@ function UsageTable({ title, testId, first, rows, open, prefix, setOpen, detail,
                       <button type="button" className="link usage-open" aria-expanded={isOpen} data-testid={`${testId}-open`} onClick={() => setOpen(isOpen ? undefined : id)}>{r.name}</button>
                       {(() => { const acct = accountLabel?.(r); return acct ? <span className="usage-account" data-testid="usage-account">{USAGE_TEXT.account(acct)}</span> : null; })()}
                       {setModels ? <RanModel line={r} set={setModels.get(r.key)} testId={`${testId}-ran`} /> : null}
+                      <RanModels models={r.models} name={r.name} />
                     </div>
                   </th>
                   <td data-label={USAGE_TEXT.turns}>{r.turns}</td>
