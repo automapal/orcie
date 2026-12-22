@@ -4,7 +4,7 @@ import { render, screen } from "@testing-library/react";
 import { Api, ApiError, normalizeLan } from "../src/api";
 import { LanSection, LAN_TEXT } from "../src/LanSection";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LAN_REFUSAL_TEXT, NEEDS_ENCRYPTED_TEXT, NOT_ENCRYPTED_TEXT, forbiddenText, lanRefusalText, mountNotEncryptedBanner, notEncrypted, unmountNotEncryptedBanner } from "../src/notEncrypted";
+import { LAN_REFUSAL_TEXT, NEEDS_ENCRYPTED_TEXT, NOT_ENCRYPTED_TEXT, forbiddenText, lanRefusalText, mountNotEncryptedBanner, notEncrypted, unmountNotEncryptedBanner, localHintText } from "../src/notEncrypted";
 import { ExportImportSection } from "../src/ExportImportSection";
 
 const at = (protocol: string, hostname: string) => ({ protocol, hostname });
@@ -49,7 +49,9 @@ describe("D136 LAN refusals", () => {
   it("each LAN code has its own words; any other 403 stays 'not allowed'", () => {
     for (const code of ["needs_encrypted_connection", "lan_owner_power", "lan_owner_only"] as const) {
       expect(lanRefusalText(new ApiError(403, code))).toBe(LAN_REFUSAL_TEXT[code]);
-      expect(forbiddenText(new ApiError(403, code))).toBe(LAN_REFUSAL_TEXT[code]);
+      // #671: the owner-power refusal also says what to do instead (the local address).
+      if (code === "lan_owner_power") expect(forbiddenText(new ApiError(403, code))).toBe(`${LAN_REFUSAL_TEXT[code]} ${localHintText()}`);
+      else expect(forbiddenText(new ApiError(403, code))).toBe(LAN_REFUSAL_TEXT[code]);
     }
     expect(LAN_REFUSAL_TEXT.needs_encrypted_connection).toBe(NEEDS_ENCRYPTED_TEXT);
     expect(forbiddenText(new ApiError(403))).toBe("You are not allowed to do that.");

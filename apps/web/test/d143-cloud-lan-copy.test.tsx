@@ -12,6 +12,7 @@ import { linkErrorText } from "../src/InviteLinks";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); vi.unstubAllGlobals(); });
 const LAN_EN = "This can't be done over the home-network address, because it isn't encrypted. Open Orcie on the computer itself or through an SSH tunnel.";
+const HINT_EN = "On the computer running Orcie, open http://localhost:8088. If that doesn't load, run orcie status there: it shows the address.";
 const notLinked: CloudStatus = { offered: true, registered: false, signInReady: false };
 const api = (register: () => Promise<string>) => ({ cloudStatus: vi.fn(async () => notLinked), cloudRegister: vi.fn(register), cloudClaimName: vi.fn() });
 
@@ -34,12 +35,14 @@ describe("the cloud link names Google or email (D137)", () => {
 describe("over the home network (lan_owner_power, needs_encrypted_connection)", () => {
   it("both codes say why, in English and Chinese, from every generic catch", () => {
     for (const code of ["lan_owner_power", "needs_encrypted_connection"] as const) {
-      expect(tryAgainText(new ApiError(403, code))).toBe(LAN_EN);
-      expect(linkErrorText(new ApiError(403, code))).toBe(LAN_EN);
+      // #671: the owner-power refusal goes on with what to do instead.
+      const want = code === "lan_owner_power" ? `${LAN_EN} ${HINT_EN}` : LAN_EN;
+      expect(tryAgainText(new ApiError(403, code))).toBe(want);
+      expect(linkErrorText(new ApiError(403, code))).toBe(want);
     }
     expect(tryAgainText(new ApiError(500, "internal"))).toBe("That didn't work. Try again.");
     act(() => setLocale("zh-CN"));
-    expect(tryAgainText(new ApiError(403, "lan_owner_power"))).toBe("无法通过家庭网络地址执行此操作，因为它没有加密。请在运行 Orcie 的电脑上直接打开，或通过 SSH 隧道打开。");
+    expect(tryAgainText(new ApiError(403, "lan_owner_power"))).toBe("无法通过家庭网络地址执行此操作，因为它没有加密。请在运行 Orcie 的电脑上直接打开，或通过 SSH 隧道打开。在运行 Orcie 的电脑上打开 http://localhost:8088。如果打不开，请在那台电脑上运行 orcie status，它会显示地址。");
   });
   it("a refused link says why, not 'That didn't work'", async () => {
     const a = api(async () => { throw new ApiError(403, "lan_owner_power"); });

@@ -1264,6 +1264,8 @@
  "settings.lan.needsEncrypted": "无法通过家庭网络地址执行此操作，因为它没有加密。请在运行 Orcie 的电脑上直接打开，或通过 SSH 隧道打开。",
  "settings.lan.ownerPower": "无法通过家庭网络地址执行此操作，因为它没有加密。请在运行 Orcie 的电脑上直接打开，或通过 SSH 隧道打开。",
  "settings.lan.ownerOnly": "只有所有者可以通过家庭网络使用 Orcie。",
+ "settings.lan.ownerPowerHint": "{why}{hint}",
+ "settings.lan.localHint": "在运行 Orcie 的电脑上打开 {url}。如果打不开，请在那台电脑上运行 {cmd}，它会显示地址。",
  "settings.lan.forbidden": "你没有权限这样做。",
  "settings.tailscale.heading": "Tailscale",
  "settings.tailscale.off": "关闭。要通过 Tailscale 从你自己的设备访问 Orcie，请在这台电脑上运行 {cmd}。",

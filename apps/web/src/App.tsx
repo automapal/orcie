@@ -73,7 +73,7 @@ import { unsentReason } from "./unsent";
 import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
 import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView, HirePlanView, RoomRosterEntry } from "./contract";
-import { mountNotEncryptedBanner, unmountNotEncryptedBanner } from "./notEncrypted";
+import { mountNotEncryptedBanner, tryAgainText, unmountNotEncryptedBanner } from "./notEncrypted";
 
 export interface AppProps {
   api: Api;
@@ -133,7 +133,7 @@ export function deliveryErrorText(e: unknown): string {
   if (e.code === "not_failed") return t("app.delivery.notFailed");
   if (e.code === "not_retriable" || e.code === "too_many_pending" || e.code === "mirror_ended") return unsentReason(e.code);
   if (e.status === 429) return t("app.delivery.wait");
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /** The command named in the low-recovery-codes line, the same in every language. */

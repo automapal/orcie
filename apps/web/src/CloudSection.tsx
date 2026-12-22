@@ -4,7 +4,8 @@
 // here, approves it at the cloud after signing in with Google there, and this page follows along until it is done. Shown only
 // when this build offers the cloud. The approve address is the server's, shown as a link only when it is plain https.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { tryAgainText } from "./notEncrypted";
+import { tryAgainText, isLanPower } from "./notEncrypted";
+import { LanPowerNote } from "./LanPowerNote";
 import { twoFactorErrorText } from "./TwoFactor";
 import { copyText } from "./copyText";
 import type { NameAvailability } from "./api";
@@ -180,7 +181,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   const tr = useT();
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ text: string } | undefined>(undefined);
+  const [error, setError] = useState<{ text: string; lanPower?: boolean } | undefined>(undefined);
   // Set once the owner started connecting in this page: if the approve address goes away without a connection, say so.
   const [started, setStarted] = useState(false);
   // A random word-word-NN to start from (the name is public in the address); typing replaces it.
@@ -196,7 +197,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   const fail = useCallback((e: unknown, forName = false) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     const code = e instanceof ApiError ? e.code : undefined;
-    setError({ text: forName ? nameRefusal(code) : refusal(e) });
+    setError({ text: forName ? nameRefusal(code) : refusal(e), lanPower: !forName && isLanPower(e) });
   }, [onSignedOut]);
   const load = useCallback(async () => { try { setS(await api.cloudStatus()); } catch (e) { fail(e); } }, [api, fail]);
   useEffect(() => { void load(); }, [load]);
@@ -473,11 +474,13 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
               <p className="admin-sub">{tr("settings.cloud.lan.name")}</p>
               <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-lan-name" availability={availability} domain={s.nameDomain ?? NAME_DOMAIN} />
             </>
-          ) : lan ? <p className="admin-sub" data-testid="cloud-connect-lan">{tr("settings.lan.ownerPower")}</p> : null}
-          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || (lan && !lanFlow) || (lanFlow !== undefined && !nameOk)} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
+          ) : null}
+          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || (lan && !lanFlow) || (lanFlow !== undefined && !nameOk)} aria-describedby={lan && !lanFlow ? "cloud-connect-lan" : undefined} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
+          {/* #671: without the LAN link calls, right under the greyed-out button, why and what to do instead. */}
+          {lan && !lanFlow ? <LanPowerNote id="cloud-connect-lan" testId="cloud-connect-lan" /> : null}
         </>
       )}
-      {error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}</p> : null}
+      {error?.lanPower ? <LanPowerNote testId="cloud-error" role="alert" /> : error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}</p> : null}
     </div>
   );
 }

@@ -1283,6 +1283,8 @@
  "settings.lan.needsEncrypted": "This can't be done over the home-network address, because it isn't encrypted. Open Orcie on the computer itself or through an SSH tunnel.",
  "settings.lan.ownerPower": "This can't be done over the home-network address, because it isn't encrypted. Open Orcie on the computer itself or through an SSH tunnel.",
  "settings.lan.ownerOnly": "Only the owner can use Orcie over the home network.",
+ "settings.lan.ownerPowerHint": "{why} {hint}",
+ "settings.lan.localHint": "On the computer running Orcie, open {url}. If that doesn't load, run {cmd} there: it shows the address.",
  "settings.lan.forbidden": "You are not allowed to do that.",
  "settings.tailscale.heading": "Tailscale",
  "settings.tailscale.off": "Off. To reach Orcie from your own devices over Tailscale, run {cmd} on this computer.",

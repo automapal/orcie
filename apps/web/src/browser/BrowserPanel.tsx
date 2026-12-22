@@ -6,6 +6,7 @@ import { Api, ApiError, SignedOutError } from "../api";
 import { BROWSER_LIMITS, type BrowserState, type BrowserView } from "../contract";
 import { Icon } from "../Icons";
 import { t, useT, type TKey } from "../i18n";
+import { tryAgainText } from "../notEncrypted";
 import { DownloadsSection } from "./DownloadsSection";
 import { startLive, defaultLiveDeps, type LiveDeps, type LiveFallback, type LiveHandle, type LiveStatus } from "./live";
 
@@ -74,7 +75,7 @@ function errorText(e: unknown, name: string): string {
     if (e.code === "browser_busy") return t("browser.err.busy", { name });
     if (e.code === "not_holding") return t("browser.err.notHolding");
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /** The words for live.ts's fallback code, in the chosen language. */

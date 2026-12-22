@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ApiError, SignedOutError, type RelaxedChat, type RelaxedMode } from "./api";
 import { SAFETY_TEXT } from "./SafetySection";
 import { t, useT } from "./i18n";
+import { tryAgainText } from "./notEncrypted";
 
 /** D108's words, in the chosen language: read when used, so a language switch applies at once. */
 export const RELAXED_CHAT_TEXT = {
@@ -50,7 +51,7 @@ export function RelaxedChatBar({ relaxed, canChange, onSet, onSignedOut }: {
     catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
       setError(e instanceof ApiError && e.code === "2fa_setup_required" ? RELAXED_CHAT_TEXT.needs2fa
-        : e instanceof ApiError && e.code === "first_owner_only" ? RELAXED_CHAT_TEXT.firstOwner : tr("common.tryAgain"));
+        : e instanceof ApiError && e.code === "first_owner_only" ? RELAXED_CHAT_TEXT.firstOwner : tryAgainText(e));
     } finally { setBusy(false); }
   }
   // The quiet case (the switch off, the chat following it) shows nothing: there is nothing to relax until the switch is on.

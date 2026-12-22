@@ -4,6 +4,7 @@ import { profileErrorText } from "./formError";
 import { draftOf, ProfileFields, profileTooLong, type ProfileDraft } from "./ProfileFields";
 import { ApiError, type Api } from "./api";
 import { useT } from "./i18n";
+import { tryAgainText } from "./notEncrypted";
 import { reportedWhen, type AgentReport } from "./reportStatus";
 import { ProfileHistory } from "./ProfileHistory";
 import { RunbooksPanel } from "./RunbooksPanel";
@@ -155,7 +156,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
           <p className="profile-report-text" data-testid="profile-report-text">{report.text}</p>
           <p className="hint" data-testid="profile-report-when">{tr("profile.report.when", { when: reportedWhen(report), name })}</p>
           {onClearReport ? <button type="button" className="link" data-testid="profile-report-clear" disabled={clearing}
-            onClick={() => { setClearing(true); setClearError(undefined); onClearReport().catch(() => setClearError(tr("common.tryAgain"))).finally(() => setClearing(false)); }}>{clearing ? tr("profile.report.clearing") : tr("profile.report.clear")}</button> : null}
+            onClick={() => { setClearing(true); setClearError(undefined); onClearReport().catch((e: unknown) => setClearError(tryAgainText(e))).finally(() => setClearing(false)); }}>{clearing ? tr("profile.report.clearing") : tr("profile.report.clear")}</button> : null}
           {clearError ? <p className="error" role="alert" data-testid="profile-report-clear-error">{clearError}</p> : null}
         </section>
       ) : null}
