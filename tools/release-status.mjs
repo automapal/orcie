@@ -348,7 +348,7 @@ export async function collectWork({ token, releases, unreleased, head, now = Dat
     pulls: pulls.map((p) => ({ number: p.number, title: p.title, by: p.by, branch: p.branch, url: p.url, updatedAt: p.updatedAt, onBoard: rows.some((r) => pullsFor([r.now, ...r.next].join(" "), [p]).length > 0) })),
     counts: { on: team.filter((t) => t.track.state === "on").length, risk: team.filter((t) => t.track.state === "risk").length, off: team.filter((t) => t.track.state === "off").length } };
   const stageOfSha = (sha) => stageOf({ state: "closed" }, { shas: [sha], releases, unreleased, inRelease });
-  try { work.graph = await featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl }); } catch (e) { work.graphError = `feature map unavailable (${e.message})`; }
+  try { work.graph = await featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now }); } catch (e) { work.graphError = `feature map unavailable (${e.message})`; }
   workCache = { at: now, work };
   return work;
 }
@@ -365,6 +365,8 @@ function dedupe(items, prs) {
 //   commit   an open pull request's newest MAP_COMMITS commits, or a merged one's commit on main
 //   agent    a commit's "Agent:" trailer or "[agent]" subject prefix (else the pull request's)
 // All links are many-to-many: a pull request can name two issues, an agent makes many commits.
+/** What counts as blocking in a board cell, for the map's detail panel (wider than trackOf's, which sets the badge). */
+export const BLOCK_DETAIL = /\b(blocked|wait(?:s|ing)? (?:on|for)|waiting|parked|on hold|held|can'?t reproduce|no reply|no push(?: in \d+ ?h)?|silent|needs? (?:the )?(?:owner|commander|a rebase|rebase))\b/i;
 export const MAP_COMMITS = 3;
 /** Merged pull requests shown per feature (the newest). */
 export const MAP_MERGED = 3;
@@ -383,7 +385,7 @@ const short = (who) => String(who ?? "").replace(/^automapal-(?:orcie-)?/, "");
  *  ordered so its boxes sit under the boxes they link to (fewer crossing lines).
  *  item(n): an issue or PR with its stage; prCommits: Map(PR number -> [{ sha, message }], oldest first);
  *  stageOfSha(sha) -> { stage: "merged" | "released", version? }. */
-export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item, stageOfSha = () => ({ stage: "merged" }), maxCommits = MAP_COMMITS, maxMerged = MAP_MERGED }) {
+export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item, stageOfSha = () => ({ stage: "merged" }), maxCommits = MAP_COMMITS, maxMerged = MAP_MERGED, now = Date.now() }) {
   const isIssue = (n) => n !== BOARD_ISSUE && !pulls.some((p) => p.number === n) && !item(n).pr;
   const features = new Set(); const tasks = new Map(); const commits = [];
   const cells = rows.flatMap((r) => [r.now, ...r.next].filter(Boolean).map((cell) => ({ who: r.who, cell })));
@@ -426,23 +428,54 @@ export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item,
   const seen = new Set(); const cOrder = commits.filter((c) => !seen.has(c.id) && seen.add(c.id)).map((c, i) => ({ c, k: tIdx.get(c.task), i })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.c);
   const aPos = new Map();
   cOrder.forEach((c, i) => { if (c.by) aPos.set(c.by, [...(aPos.get(c.by) ?? []), i]); });
+  // What a click on a box shows (owner #576): the gap left, who is on it (their board cell), and what blocks it.
+  const slots = rows.flatMap((r) => [{ who: r.who, slot: "Now", cell: r.now }, ...r.next.map((cell) => ({ who: r.who, slot: "Next", cell }))]).filter((s) => s.cell);
+  const person = (s) => ({ who: short(s.who), slot: s.slot, cell: s.cell.length > 240 ? s.cell.slice(0, 239) + "…" : s.cell });
+  const pullOf = (t) => pulls.find((p) => `p:${p.number}` === t.id);
+  const blockersOf = (ss, ts) => [
+    ...ss.flatMap((s) => { const m = BLOCK_DETAIL.exec(s.cell); return m ? [`${short(s.who)} (${s.slot}): ${m[0].toLowerCase()}, “${person(s).cell}”`] : []; }),
+    ...ts.flatMap((t) => { const p = pullOf(t); const h = p?.updatedAt ? Math.floor((now - Date.parse(p.updatedAt)) / 3_600_000) : 0; return h >= STALE_HOURS ? [`${t.label} has not moved for ${h} h`] : []; }),
+  ];
+  const peopleOf = (ss, ts) => {
+    const out = ss.map(person); const named = new Set(out.map((p) => p.who));
+    for (const t of ts) if (t.who && t.stage === "pr" && !named.has(short(t.who))) { named.add(short(t.who)); out.push({ who: short(t.who), slot: "PR author", cell: "" }); }
+    return out;
+  };
+  const taskGap = (t) => t.stage === "pr" ? `${t.label} is open: waiting for review and merge` : t.stage === "merged" ? `${t.label} is on main: waiting for the next release`
+    : t.stage === "released" ? `${t.label} is released (${t.version ?? "?"})` : `no pull request yet (planned by ${short(t.who)})`;
+  const taskSlots = (t) => slots.filter((s) => (t.stage === "issue" ? s.who === t.who && t.features.some((n) => refsOf(s.cell).includes(n)) : pullOf(t) ? pullsFor(s.cell, [pullOf(t)]).length > 0 : refsOf(s.cell).includes(Number(t.id.slice(2)))));
+  const featureDetail = (n) => {
+    const it = item(n); const ts = T.filter((t) => t.features.includes(n));
+    const ss = slots.filter((s) => refsOf(s.cell).includes(n) || ts.some((t) => pullOf(t) && pullsFor(s.cell, [pullOf(t)]).length));
+    const live = ts.filter((t) => t.stage === "pr" || t.stage === "merged" || (t.stage === "issue" && !ts.some((x) => x.stage === "pr")));
+    const gap = !it.open && !ts.some((t) => t.stage === "pr") ? [`done: the issue is closed${it.stage === "released" ? ` (released ${it.version})` : it.stage === "merged" ? "; its last change is on main, waiting for the next release" : ""}`]
+      : live.length ? live.map((t) => (t.stage === "issue" && ts.some((x) => x.stage === "merged" || x.stage === "released") ? `more planned by ${short(t.who)}: no new pull request yet` : taskGap(t)))
+      : ts.length ? ["everything merged for it is released, but the issue is still open: the rest of it is not built yet, or it only needs closing"]
+      : ["nothing on the board works on it yet"];
+    return { gap, people: peopleOf(ss, ts), blockers: blockersOf(ss, ts.filter((t) => t.stage === "pr")) };
+  };
+  const taskDetail = (t) => {
+    const ss = taskSlots(t);
+    const gap = [taskGap(t), ...(t.stage === "released" ? t.features.filter((n) => item(n).open).map((n) => `#${n} is still open: something else is left for it`) : [])];
+    return { gap, people: peopleOf(ss, [t]).concat(t.who && !ss.some((s) => s.who === t.who) && t.stage !== "pr" ? [{ who: short(t.who), slot: "author", cell: "" }] : []), blockers: blockersOf(ss, t.stage === "pr" ? [t] : []) };
+  };
   return {
-    features: F.map((n) => { const it = item(n); return { id: `f:${n}`, number: n, title: it.title, url: it.url, stage: it.stage, ...(it.version ? { version: it.version } : {}), ...(it.via ? { via: it.via } : {}) }; }),
-    tasks: tOrder.map((t) => ({ ...t, who: t.who ? short(t.who) : undefined, features: t.features.map((n) => `f:${n}`) })),
+    features: F.map((n) => { const it = item(n); return { id: `f:${n}`, number: n, title: it.title, url: it.url, stage: it.stage, ...(it.version ? { version: it.version } : {}), ...(it.via ? { via: it.via } : {}), detail: featureDetail(n) }; }),
+    tasks: tOrder.map((t) => ({ ...t, who: t.who ? short(t.who) : undefined, features: t.features.map((n) => `f:${n}`), detail: taskDetail(t) })),
     commits: cOrder.map(({ task, by, ...c }) => ({ ...c, tasks: [task], ...(by ? { agent: `a:${by}` } : {}) })),
     agents: [...aPos.keys()].sort((a, b) => mean(aPos.get(a)) - mean(aPos.get(b))).map((a) => ({ id: `a:${a}`, label: short(a), commits: aPos.get(a).length })),
   };
 }
 const prCommitCache = new Map();
 /** Fetches the open pull requests' commits (cached per head commit) and builds the map. */
-async function featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl }) {
+async function featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now }) {
   const prCommits = new Map();
   for (const p of pulls.slice(0, 40)) {
     const key = `${p.number}@${p.head}`;
     if (!prCommitCache.has(key)) { try { prCommitCache.set(key, (await gh(`/pulls/${p.number}/commits?per_page=100`, token, fetchImpl)).map((c) => ({ sha: c.sha, message: c.commit?.message ?? "" }))); } catch { prCommitCache.set(key, []); } }
     prCommits.set(p.number, prCommitCache.get(key));
   }
-  return buildGraph({ rows, pulls, prCommits, log, item, stageOfSha });
+  return buildGraph({ rows, pulls, prCommits, log, item, stageOfSha, now });
 }
 /** For tests: forget the cached board. */
 export const resetWorkCache = () => { workCache = undefined; itemCache = new Map(); };
@@ -529,6 +562,10 @@ table.work td{vertical-align:top;padding:8px;border-bottom:1px solid var(--line)
 .boxes{display:flex;gap:8px;flex:1;justify-content:safe center}
 .node{position:relative;z-index:1;flex:none;width:150px;border:1px solid var(--line);border-left:4px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--bg);font-size:12px;line-height:1.35;color:inherit;text-decoration:none;display:flex;flex-direction:column;gap:2px;transition:opacity .2s}
 .node .nt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.node small{display:block;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.node:hover,.node:focus,.node.lit{border-color:var(--running)}.n-f{background:var(--soft);font-size:13px;width:170px}.n-a{width:110px}.n-c{width:112px;font-size:11.5px}.n-c .nt{-webkit-line-clamp:2}.n-t{width:140px}
+.node{cursor:pointer}.node[aria-pressed=true]{outline:2px solid var(--running);outline-offset:1px}
+.fdetail{border:1px solid var(--line);border-radius:10px;margin-top:8px;padding:10px 14px;font-size:14px}.fdetail .dh{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.fdetail .dh b{flex:1;min-width:200px}
+.fdetail h3{font-size:13px;margin:10px 0 2px;color:var(--muted)}.fdetail ul{margin:0;padding-left:18px}.fdetail p{margin:4px 0}.fdetail button.chip{background:none;cursor:pointer;font:inherit;font-size:12px}
+.fdetail .close{border:0;background:none;color:var(--muted);font-size:20px;cursor:pointer;line-height:1}
 .node.s-issue{border-left-color:var(--muted)}.node.s-pr{border-left-color:var(--running)}.node.s-merged{border-left-color:var(--pending)}.node.s-released{border-left-color:var(--ok)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body><div id="app"></div><div id="toast" role="status"></div>
@@ -569,10 +606,10 @@ function featureMap(app) {
   // Owner #569: feature → tasks → commits → agents, each box linked to the boxes it belongs to (many-to-many).
   const G = S.work?.graph; app.append($("h2", {}, "Features → tasks → commits → agents"));
   if (!G) { app.append($("p", { class: "muted" }, S.work?.graphError || S.work?.error || "feature map not loaded")); return; }
-  app.append($("div", { class: "legend muted" }, "Features are the issues on ", $("a", { href: S.work.boardUrl, target: "_blank", rel: "noopener" }, "board #232"), "; tasks are their pull requests (open, merged, or planned); commits are each pull request\u2019s newest; agents made the commits. Point at a box to follow its links. ",
+  app.append($("div", { class: "legend muted" }, "Features are the issues on ", $("a", { href: S.work.boardUrl, target: "_blank", rel: "noopener" }, "board #232"), "; tasks are their pull requests (open, merged, or planned); commits are each pull request\u2019s newest; agents made the commits. Point at a box to follow its links; click it for the gap, who is on it, and what blocks it. ",
     ...["issue", "pr", "merged", "released"].map((k) => $("span", { class: "chip s-" + k }, $("i", {}), STAGE[k]))));
   const wrap = $("div", { class: "fmap" }); const svg = document.createElementNS(SVGNS, "svg"); wrap.append(svg);
-  const box = {}; const up = {}; const down = {}; const edges = [];
+  const box = {}; const byId = {}; const up = {}; const down = {}; const edges = [];
   const link = (a, b) => { if (!box[a] || !box[b]) return; edges.push([a, b]); (down[a] ||= []).push(b); (up[b] ||= []).push(a); };
   const node = (kind, n) => {
     const stage = kind === "a" ? "" : n.stage;
@@ -580,8 +617,8 @@ function featureMap(app) {
       : kind === "t" ? [$("span", { class: "nt" }, $("b", {}, n.label), " " + n.title), $("small", {}, (n.who ? n.who + " · " : "") + (n.stage === "released" ? "released " + (n.version || "") : CSTAGE[n.stage] || n.stage))]
       : kind === "c" ? [$("span", { class: "nt" }, $("code", {}, n.label), " " + n.title), $("small", {}, n.stage === "released" ? "released " + (n.version || "") : CSTAGE[n.stage] || n.stage)]
       : [$("b", {}, n.label), $("small", {}, n.commits + " commit" + (n.commits === 1 ? "" : "s") + " shown")];
-    const b = $(n.url ? "a" : "div", { class: "node n-" + kind + (stage ? " s-" + stage : ""), "data-id": n.id, tabindex: "0", ...(n.url ? { href: n.url, target: "_blank", rel: "noopener" } : {}), title: (n.title || n.label || "") }, ...kids);
-    box[n.id] = b; return b;
+    const b = $("div", { class: "node n-" + kind + (stage ? " s-" + stage : ""), "data-id": n.id, tabindex: "0", role: "button", "aria-pressed": String(mapSel === n.id), title: (n.title || n.label || "") }, ...kids);
+    box[n.id] = b; byId[n.id] = { kind, n }; return b;
   };
   for (const [name, kind, list] of [["Features", "f", G.features], ["Tasks", "t", G.tasks], ["Commits", "c", G.commits], ["Agents", "a", G.agents]]) {
     wrap.append($("div", { class: "lane" }, $("div", { class: "lname muted" }, name + " (" + list.length + ")"), $("div", { class: "boxes" }, ...(list.length ? list.map((n) => node(kind, n)) : [$("span", { class: "muted" }, "none")]))));
@@ -595,8 +632,17 @@ function featureMap(app) {
     for (const [k, b] of Object.entries(box)) b.classList.toggle("lit", Boolean(on?.has(k)));
     for (const p of svg.children) p.classList.toggle("lit", Boolean(on?.has(p.dataset.a) && on.has(p.dataset.b)));
   };
-  for (const [k, b] of Object.entries(box)) { b.addEventListener("mouseenter", () => light(k)); b.addEventListener("focus", () => light(k)); b.addEventListener("mouseleave", () => light(null)); b.addEventListener("blur", () => light(null)); }
-  const scroll = $("div", { class: "fscroll" }, wrap); app.append(scroll);
+  // Owner #576: a click (or Enter/Space) selects a box: its chain stays lit and the panel below says the gap, who is on it,
+  // and what blocks it; the GitHub link is in the panel. A second click on the same box closes it.
+  const panel = $("div", { class: "fdetail", "aria-live": "polite" });
+  const pick = (k) => { mapSel = mapSel === k ? null : k; for (const [id, b] of Object.entries(box)) b.setAttribute("aria-pressed", String(id === mapSel)); light(mapSel); showDetail(panel, mapSel && byId[mapSel], { up, down, byId, pick }); };
+  for (const [k, b] of Object.entries(box)) {
+    b.addEventListener("mouseenter", () => light(k)); b.addEventListener("focus", () => light(k)); b.addEventListener("mouseleave", () => light(mapSel)); b.addEventListener("blur", () => light(mapSel));
+    b.addEventListener("click", () => pick(k)); b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(k); } });
+  }
+  if (mapSel && !byId[mapSel]) mapSel = null;
+  const scroll = $("div", { class: "fscroll" }, wrap); app.append(scroll, panel);
+  if (mapSel) { light(mapSel); showDetail(panel, byId[mapSel], { up, down, byId, pick }); } else showDetail(panel, null);
   const draw = () => {
     const w = wrap.getBoundingClientRect(); svg.setAttribute("width", wrap.scrollWidth); svg.setAttribute("height", wrap.scrollHeight); svg.replaceChildren();
     for (const [a, b] of edges) {
@@ -608,7 +654,36 @@ function featureMap(app) {
   };
   drawMap = draw; requestAnimationFrame(() => { draw(); scroll.scrollLeft = mapScroll ?? (scroll.scrollWidth - scroll.clientWidth) / 2; scroll.addEventListener("scroll", () => { mapScroll = scroll.scrollLeft; }); });
 }
-let drawMap = () => {}; let mapScroll = null; window.addEventListener("resize", () => drawMap());
+let drawMap = () => {}; let mapScroll = null; let mapSel = null; window.addEventListener("resize", () => drawMap());
+const KIND = { f: "Feature", t: "Task", c: "Commit", a: "Agent" };
+function showDetail(panel, sel, ctx) {
+  if (!sel) { panel.replaceChildren($("p", { class: "muted" }, "Click a box to see what is left, who is on it, and what blocks it.")); return; }
+  const { kind, n } = sel; const { up, down, byId, pick } = ctx;
+  const list = (items, empty) => items.length ? $("ul", {}, ...items.map((x) => $("li", {}, ...[].concat(x)))) : $("p", { class: "muted" }, empty);
+  const rel = (ids) => ids.filter((id) => byId[id]).map((id) => { const r = byId[id]; const c = $("button", { type: "button", class: "chip s-" + (r.n.stage || "") }, $("i", {}), (r.kind === "f" ? "#" + r.n.number : r.n.label) + (r.n.title ? " · " + String(r.n.title).slice(0, 50) : "")); c.addEventListener("click", () => pick(id)); return c; });
+  const name = kind === "f" ? "#" + n.number + " " + n.title : kind === "a" ? n.label : n.label + " " + (n.title || "");
+  const stage = kind === "a" ? "" : kind === "f" ? stageText(n) : n.stage === "released" ? "released " + (n.version || "") : CSTAGE[n.stage] || n.stage;
+  const head = $("div", { class: "dh" }, $("span", { class: "muted" }, KIND[kind]), $("b", {}, name), stage ? $("span", { class: "chip s-" + n.stage }, $("i", {}), stage) : "",
+    n.url ? $("a", { href: n.url, target: "_blank", rel: "noopener" }, "Open on GitHub ↗") : "", $("button", { type: "button", class: "close", "aria-label": "close" }, "×"));
+  head.lastChild.addEventListener("click", () => pick(mapSel));
+  const out = [head]; const d = n.detail;
+  const held = (S.held || S.gate?.state === "held") && n.stage === "merged" ? ["releases are held: " + (S.held ? "a commit says “" + S.held + "”" : S.gate.why || "hook gate held")] : [];
+  if (d) {
+    out.push($("h3", {}, "Gap"), list(d.gap, "nothing left"));
+    out.push($("h3", {}, "Who is on it"), list(d.people.map((p) => [$("b", {}, p.who), " (" + p.slot + ")" + (p.cell ? ": " + p.cell : "")]), "nobody on the board"));
+    out.push($("h3", {}, "Blocking"), list([...d.blockers, ...held], "nothing blocking that the board or GitHub shows"));
+  } else if (kind === "c") {
+    const ag = n.agent && byId[n.agent];
+    out.push($("p", {}, "By " + (ag ? ag.n.label : "unknown agent") + " · " + stage + "."), ...(held.length ? [$("h3", {}, "Blocking"), list(held, "")] : []));
+  } else if (kind === "a") {
+    const row = S.work?.team?.find((t) => t.who.replace(/^automapal-(orcie-)?/, "") === n.label);
+    out.push($("h3", {}, "On the board"), row ? list([[$("b", {}, "Now: "), row.now || "—", row.track ? " · " + ({ on: "on track", risk: "at risk", off: "off track" }[row.track.state]) + (row.track.why ? " (" + row.track.why + ")" : "") : ""], ...row.next.map((x) => [$("b", {}, "Next: "), x])], "") : $("p", { class: "muted" }, "not on board #232"));
+  }
+  const ups = rel(up[n.id] || []), downs = rel(down[n.id] || []);
+  if (ups.length) out.push($("h3", {}, kind === "t" ? "For features" : kind === "c" ? "Task" : "Commits"), $("div", {}, ...ups));
+  if (downs.length) out.push($("h3", {}, kind === "f" ? "Tasks" : kind === "t" ? "Commits" : "Agent"), $("div", {}, ...downs));
+  panel.replaceChildren(...out);
+}
 function workBoard(app) {
   // Who works on what (the pinned board issue), whether it is on track, and where each item is: issue → PR → main → release.
   const W = S.work; app.append($("h2", {}, "Who is on what"));
