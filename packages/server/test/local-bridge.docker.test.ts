@@ -3,7 +3,7 @@
 // server's D46 tunnel; the agent answers after one real tool round trip (Claude Code's Bash); no key enters the container; with
 // LiteLLM stopped the turn fails as local_unreachable. local-bridge.test.ts covers the same path with a fake container and a stub bridge.
 //
-// Opt-in (needs a Docker engine; Docker Desktop on a Mac works):
+// Opt-in (needs a Docker engine; Docker Desktop on a Mac works). Skipped unless all three are set:
 //   ORCIE_LOCAL_DOCKER=1
 //   ORCIE_LOCAL_AGENT_IMAGE=<the Claude agent image, built from packages/agent/Dockerfile>
 //   ORCIE_LITELLM_IMAGE=<a LiteLLM image, e.g. ghcr.io/berriai/litellm:main-v1.114.2 (the spike's version)>
@@ -21,9 +21,10 @@ import { probeLocal } from "../src/adapters/local-probe.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { accountCredentials } from "../src/domain/provider-accounts.js";
 
-const ON = process.env["ORCIE_LOCAL_DOCKER"] === "1";
 const AGENT_IMAGE = process.env["ORCIE_LOCAL_AGENT_IMAGE"] ?? "";
 const LITELLM_IMAGE = process.env["ORCIE_LITELLM_IMAGE"] ?? "";
+// Skipped unless all three are set: a missing image skips the test rather than failing it.
+const ON = process.env["ORCIE_LOCAL_DOCKER"] === "1" && AGENT_IMAGE !== "" && LITELLM_IMAGE !== "";
 const exec = cliExec();
 const RUN = `orcie-562-${process.pid}`;
 const NET = `${RUN}-net`; const STUB = `${RUN}-chat`; const LITELLM = `${RUN}-litellm`;
@@ -115,8 +116,6 @@ describe.skipIf(!ON)("#562 c3 on real containers: an egress-blocked Claude agent
     `fetch(${JSON.stringify(url)},{signal:AbortSignal.timeout(4000)}).then(()=>process.exit(0),()=>process.exit(1))`], undefined, 30_000)).code === 0;
 
   beforeAll(async () => {
-    expect(AGENT_IMAGE, "set ORCIE_LOCAL_AGENT_IMAGE").toBeTruthy();
-    expect(LITELLM_IMAGE, "set ORCIE_LITELLM_IMAGE").toBeTruthy();
     // The owner's side: a chat-only server and LiteLLM on their own network (a user network, so names resolve), each published on loopback.
     await ok(["network", "create", NET]);
     await ok(["run", "--detach", "--name", STUB, "--network", NET, "--publish", "127.0.0.1::8000", "--entrypoint", "node", AGENT_IMAGE, "-e", STUB_JS]);
