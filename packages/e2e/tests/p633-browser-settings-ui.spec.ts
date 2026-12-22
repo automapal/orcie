@@ -19,13 +19,16 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.goto(`${srv.base()}/settings/browser`);
     const input = page.getByTestId("browser-cap");
     await expect(input).toBeVisible();
-    await expect(input).toHaveAttribute("max", String(cap.limitMb));
-    await expect(page.getByTestId("browser-cap-hint")).toContainText(`${cap.limitMb} MB`);
-    await input.fill(String(cap.limitMb + 1));
+    // With no browser disk the bound is the free space, which moves by a few MB between reads: the page's own bound must be
+    // near the server's, and the rest of the test uses the page's.
+    const lim = Number(await input.getAttribute("max"));
+    expect(Math.abs(lim - cap.limitMb), "max near the server's limitMb").toBeLessThanOrEqual(256);
+    await expect(page.getByTestId("browser-cap-hint")).toContainText(`${lim} MB`);
+    await input.fill(String(lim + 1));
     await page.getByTestId("browser-cap-save").click();
-    await expect(page.getByTestId("browser-cap-note")).toHaveText(`Enter a whole number of MB from 1 to ${cap.limitMb}.`);
+    await expect(page.getByTestId("browser-cap-note")).toHaveText(`Enter a whole number of MB from 1 to ${lim}.`);
     // A small disk can make the 1280 run save the whole limit; pick a value that differs from the saved one (or Save stays off).
-    const want = Math.min(cap.limitMb, w === 1280 ? 2048 : 512);
+    const want = Math.min(lim, w === 1280 ? 2048 : 512);
     const mb = String(want !== cap.maxMb ? want : want > 1 ? want - 1 : 2);
     await input.fill(mb);
     await page.getByTestId("browser-cap-save").click();
@@ -40,7 +43,9 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.evaluate(() => localStorage.setItem("orcie.locale", "zh-CN"));
     await page.reload();
     await expect(page.getByTestId("browser-settings")).toContainText("浏览器下载");
-    await expect(page.getByTestId("browser-cap-hint")).toContainText(`1 到 ${cap.limitMb} MB`);
+    const zh = (await page.getByTestId("browser-cap-hint").textContent()) ?? "";
+    const n = Number(/1 到 (\d+) MB/.exec(zh)?.[1]);
+    expect(Math.abs(n - cap.limitMb), zh).toBeLessThanOrEqual(256);
     expect(await noOverflow(page)).toBe(0);
     await page.screenshot({ path: test.info().outputPath(`p633-browser-${w}-zh.png`), fullPage: true });
   });
