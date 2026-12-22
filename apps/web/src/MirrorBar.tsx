@@ -47,7 +47,7 @@ export function MirrorBar({ mirror, composer }: { mirror: MirrorView; composer?:
 /**
  * The mirrored room's header menu. "Agents in this room…" opens the host agents' activity, our own agents here (with
  * Remove), Add my agent (with its picker), Done and Leave. [automapal-orcie-fe-4]
- * Owner #617: once the mirror has ended (we left, or the host ended it) the menu keeps one item, Archive (or Unarchive),
+ * Owner #617: once the mirror has ended (we left, or the host ended it) the ⋯ menu gives way to one header button, Archive (or Unarchive),
  * so the read-only copy can leave the sidebar like any room. [automapal-orcie-lead]
  */
 export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, onLeave, hiddenNote, archived = false, onArchive }: {
@@ -80,6 +80,16 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
     catch (e) { setErr(e instanceof ApiError && e.status === 409 && e.code === "agent_removed" ? tr("mirror.removedLine") : notShareableText(e, myAgents.find((a) => a.id === agentId)?.name) ?? fail); }
     finally { setBusy(false); }
   };
+  // Owner #617: an ended mirror has no ⋯ menu (nothing to add, remove or leave); one header button archives or unarchives it.
+  if (ended && onArchive) return (
+    <div className="room-controls mirror-room-controls">
+      <button type="button" className="hdr-btn" data-testid="room-archive" disabled={busy} title={archived ? undefined : tr("room.menu.archiveHint")}
+        onClick={() => void run(() => onArchive(!archived), tr("mirror.err.archive"))}>
+        {tr(archived ? "room.menu.unarchive" : "room.menu.archive")}
+      </button>
+      {err ? <p className="error" role="alert" data-testid="mirror-error">{err}</p> : null}
+    </div>
+  );
   return (
     <div className="room-controls mirror-room-controls">
       <div className="hdr-pop" ref={pop.box}>
@@ -91,16 +101,7 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
           }}><Icon name="more" /></button>
         {pop.open ? (
           <div className="pop mirror-pop" role="dialog" aria-label={view === "agents" ? tr("room.agents.dialog") : tr("mirror.controls")} data-testid="mirror-menu-panel">
-            {ended && onArchive ? (
-              <>
-                <button type="button" className={archived ? "pop-action" : "pop-action danger"} data-testid="room-archive" disabled={busy}
-                  onClick={() => void run(() => onArchive(!archived), tr("mirror.err.archive"), undefined, () => pop.setOpen(false))}>
-                  {tr(archived ? "room.menu.unarchive" : "room.menu.archive")}
-                </button>
-                {!archived ? <p className="pop-hint">{tr("room.menu.archiveHint")}</p> : null}
-                {err ? <p className="error" role="alert" data-testid="mirror-error">{err}</p> : null}
-              </>
-            ) : view === "menu" ? (
+            {view === "menu" ? (
               <button type="button" className="pop-action" data-testid="mirror-menu-agents" onClick={() => { setErr(undefined); setView("agents"); }}>{tr("mirror.menu.agents")}</button>
             ) : (
               <div className="mirror-controls" data-testid="mirror-controls">
