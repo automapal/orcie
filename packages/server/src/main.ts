@@ -18,7 +18,8 @@ import { createImageBuilder } from "./provider-image-builder.js";
 import type { ProviderImageBuilder } from "./domain/provider-setup.js";
 import { createDockerRuntime, enginePlan, loadEnvLabelKey } from "./adapters/docker-runtime.js";
 import { createVmHostBlock } from "./adapters/host-block-vm.js";
-import { homedir, cpus, totalmem } from "node:os";
+import { homedir, cpus, totalmem, networkInterfaces } from "node:os";
+import { defaultPeerHost, type Ifaces } from "./domain/lan-net.js";
 import { createAgentContainers } from "./domain/agent-containers.js";
 import { createProviderRegistry } from "./domain/provider-registry.js";
 import { startServer, type ProviderKeys } from "./adapters/http/server.js";
@@ -304,7 +305,7 @@ const server = await startServer({
   repoDir: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."),
   // External agents' listener (spec 07.5): loopback by default; a private-network address to reach it from other machines. "off" disables it.
   // Peer listener for direct pairing (C2, D44): same rules; "off" disables it. It opens only while a code waits or a pairing exists.
-  ...(env["ORCIE_PEER_HOST"] === "off" ? {} : { peer: { host: env["ORCIE_PEER_HOST"] ?? "127.0.0.1", port: Number(env["ORCIE_PEER_PORT"] ?? 7792) } }),
+  ...(env["ORCIE_PEER_HOST"] === "off" ? {} : { peer: { host: defaultPeerHost(env, networkInterfaces() as Ifaces), port: Number(env["ORCIE_PEER_PORT"] ?? 7792) } }),
   ...(env["ORCIE_INSTANCE_NAME"] ? { instanceName: env["ORCIE_INSTANCE_NAME"] } : {}),
   ...(env["ORCIE_EXTERNAL_HOST"] === "off" ? {} : { external: { host: env["ORCIE_EXTERNAL_HOST"] ?? "127.0.0.1", port: Number(env["ORCIE_EXTERNAL_PORT"] ?? 7790) } }),
 });

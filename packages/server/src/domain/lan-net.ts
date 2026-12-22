@@ -107,3 +107,11 @@ export function diffBinds(prev: readonly LanBind[], next: readonly LanBind[]): {
   const p = new Set(prev.map(key)), n = new Set(next.map(key));
   return { add: next.filter((b) => !p.has(key(b))), remove: prev.filter((b) => !n.has(key(b))) };
 }
+
+/** The peer listener's default bind (C2 pairing). An explicit ORCIE_PEER_HOST wins, even "127.0.0.1"; with `orcie lan on` saved (ORCIE_LAN_PORT) and no explicit host, the first private IPv4 LAN address, so a pairing code names an address the other machine can reach. No LAN interface: loopback. */
+export function defaultPeerHost(env: Readonly<Record<string, string | undefined>>, ifaces: Ifaces): string {
+  const set = env["ORCIE_PEER_HOST"];
+  if (set) return set;
+  const lanOn = Number.isInteger(Number(env["ORCIE_LAN_PORT"])) && !!env["ORCIE_LAN_PORT"];
+  return (lanOn ? selectBinds(ifaces).binds.find((b) => b.family === 4)?.address : undefined) ?? "127.0.0.1";
+}
