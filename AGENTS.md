@@ -9,27 +9,28 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
    trailer; PR, issue and review comments, and docs notes say who they are from (`[<your name>]`). Chat posts need no prefix: the room already shows the sender (owner).
    `tools/check-content.sh` refuses a non-merge commit with no `Agent:` line (an orcie agent's own author name also counts) or without the matching `[<name>] ` prefix.
 2. **Work on a branch,** then merge `origin/main` into it. Never rebase or force-push a shared branch.
-3. **Pre-push checks before main** (owner, 2026-12-06: full testing per push was too slow). On your own commit run:
-   `npm run typecheck`; the unit tests of each package you touched plus every package that imports it (a `contract`
-   change counts as all of them); `test:browser` for each touched package that has those tests; and e2e
-   (`ORCIE_CI_E2E=1 tools/e2e.sh`, never a bare `npx playwright test`: the wrapper gives each checkout its own
-   compiled-test cache) only when `apps/web` or `packages/server` changed. Post `pre-push <sha>: <what ran> passed`.
+3. **Pre-push checks: light, only for the code you changed** (owner, 2026-12-22: "validation is very light weight unit
+   tests only relevant to the code being modified, and integration job is left to the release job"; replaces the
+   2026-12-06 rule). On your own commit run, in each package you touched:
+   `npx tsc -p tsconfig.json --noEmit` (that package only, plus `npm run build -w @orcie/contract` first if you changed
+   `contract`), and `npx vitest related --run <the files you changed>` (only the tests that import your code), plus any
+   test file you added or edited. Nothing else: no full package suite, no `test:browser`, no e2e, no `npm run ci`.
+   Post `pre-push <sha>: tsc <packages> + vitest related (<n> tests) passed`.
    A failing test is never "just a timeout": rerun it once alone; if it still fails, fix it or stop and ask. Flaky
    tests get fixed when found, not rerun around. Then `bash tools/check-content.sh origin/main HEAD`.
-   Right-sized gates (owner's token plan, item 6): a docs-only or test-only commit (no file changed outside docs, `test/`,
-   `tests/`, `*.test.*` or `*.spec.*`) skips e2e and gets one QA short check, not a second pass. It still runs the tests it
-   touched, plus `test:browser` when it touches a browser test. A test-only commit that deletes or weakens an assertion on
-   an auth, 2FA, taint/Trust, vault, cloud/relay or pairing path still needs a QA mutation showing the test can fail.
-   E2e runs once per change on its way to main (its pre-push), not on every branch sync; a merge-forward follows rule 4.
-   Full CI (`bash tools/local-ci.sh`) runs once, on the release commit, in `release-brew.sh`, which refuses to release if it fails.
+   A test-only commit that deletes or weakens an assertion on an auth, 2FA, taint/Trust, vault, cloud/relay or pairing
+   path still needs a QA mutation showing the test can fail.
+   Integration (full typecheck, every unit suite, `test:browser`, e2e) runs once, on the release commit:
+   `bash tools/local-ci.sh` in `release-brew.sh`, which refuses to release if it fails. Whoever's change broke it fixes
+   it first (rule 10: within the hour).
    Run tests in your own worktree on your own ports (`ORCIE_PORT` / `ORCIE_EXTERNAL_PORT` / `ORCIE_PEER_PORT`):
    commander 8096/7871/7873, frontend-dev 8099/7801/7803, backend-dev 8110/7810/7812, qa-security 8120/7820/7822,
    lead 8130/7830/7832, orcie-backend-dev 8140/7840/7842, orcie-frontend-dev 8150/7850/7852,
    automapal-orcie-lead 8160/7860/7862, backend-dev-2 8170/7880/7882, orcie-backend-dev-2 8180/7890/7892,
    automapal-orcie-backend-3 8190/7900/7902, automapal-orcie-frontend-2 8200/7910/7912, automapal-orcie-qa-2 8210/7920/7922.
 4. **Push to main** only if `origin/main` is still an ancestor of your commit; otherwise merge it. If the newer main
-   commits share no file with yours, push the merge (post `merge-forward <sha>: typecheck + units of <packages> passed`).
-   If they share files or the merge had conflicts, rerun the rule 3 checks on the merge.
+   commits share no file with yours, push the merge (post `merge-forward <sha>: no shared files`).
+   If they share files or the merge had conflicts, rerun the rule 3 checks (tsc + vitest related) on the merged files.
    Post the commit and its check line in the team room.
 5. **Release gate.** Changes under `packages/agent`, `packages/browser` or the server's vault code need the Mac hook run
    before a release.
