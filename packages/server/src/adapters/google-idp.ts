@@ -1,6 +1,7 @@
 // Identity providers for Google sign-in (spec 04 section 1): the real Google endpoints, and a fake issuer for tests that runs
 // the same checks (PKCE, signature, issuer, audience, expiry, nonce, verified email) with its own key.
-import { createHash, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, sign, verify, type KeyObject } from "node:crypto";
+import { testRsaKey } from "./test-rsa.js";
 
 export interface IdClaims { sub: string; email: string; emailVerified: boolean; name: string }
 
@@ -83,7 +84,7 @@ export function createGoogleIdp(doFetch: typeof fetch = fetch): IdentityProvider
  * to the flow's client, redirect address, PKCE challenge and nonce. `exchange` then enforces all of them, once.
  */
 export function createFakeIdp(clock: { now(): Date }) {
-  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const { privateKey, publicKey } = testRsaKey("fake-idp");
   const kid = b64u(randomBytes(8));
   const codes = new Map<string, { clientId: string; redirectUri: string; challenge: string; nonce: string; claims: { sub: string; email: string; verified: boolean; name: string }; exp: number }>();
   const issuer = "https://issuer.test.invalid";
