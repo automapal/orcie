@@ -68,7 +68,17 @@ describe("D71: the agent container with and without sudo", () => {
     // the volumes are filled once by a root helper without network
     const fill = s.calls.find((c) => c[0] === "run" && c.includes("--rm"))!;
     expect(fill).toEqual(expect.arrayContaining(["--network", "none", "--user", "0"]));
+    // #176: the fill helper is a named, labelled one-shot [automapal-orcie-be-4]
+    expect(fill.slice(0, 6)).toEqual(["run", "--rm", "--name", expect.stringMatching(/^orcie-probe-[a-f0-9]{12}$/), "--label", "orcie.probe=1"]);
     expect(s.calls.find((c) => c[0] === "exec")!.at(-1)).toContain("rm -f /etc/ld.so.preload");
+  });
+  it("#176: a fill helper whose start fails is removed by name, and ensure fails with the cause [automapal-orcie-be-4]", async () => {
+    const s = docker();
+    const inner = s.exec;
+    const exec: Exec = async (argv, input, t) => (argv[0] === "run" && argv.includes("--rm") ? (s.calls.push([...argv]), { code: 125, stdout: "", stderr: "Error response from daemon: no space left on device" }) : inner(argv, input, t));
+    await expect(createDockerRuntime({ workspaceId: "default", exec }).ensure({ ...spec, sudo: true })).rejects.toThrow(/container runtime failed: run \(Error response from daemon: no space left/);
+    const fill = s.calls.find((c) => c[0] === "run" && c.includes("--rm"))!;
+    expect(s.calls).toContainEqual(["rm", "-f", fill[3]]);
   });
   it("D152: without sudo no read-only volume and no helper run", async () => {
     const s = docker();
