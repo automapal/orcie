@@ -30,7 +30,7 @@ Engine on Linux) and an AI account: Claude, ChatGPT or Gemini, or an OpenRouter 
 what is missing; it never installs anything itself.
 
 ```sh
-npm install -g orcie
+npm install -g @automapal/orcie
 orcie setup            # asks for a port, signs you in to your AI provider, builds the agent image, starts the server
 orcie setup --fake     # no Docker and no AI account: a scripted echo agent, to try it out
 ```
