@@ -14,7 +14,8 @@ const control = (method: string, route: string, body?: unknown) => raw(method, r
 const turns = async (): Promise<Turn[]> => (JSON.parse((await control("GET", "/api/test/turns")).body) as { turns: Turn[] }).turns;
 const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 const agents = async (r: APIRequestContext) => ((await (await r.get("/api/agents")).json()) as { agents: Agent[] }).agents;
-const groups = async (r: APIRequestContext) => ((await (await r.get("/api/models")).json()) as { providers: Group[] }).providers;
+// #558: "local" is listed with no models of its own; its models are the registered endpoints' (own spec: p558), so these cases skip it.
+const groups = async (r: APIRequestContext) => ((await (await r.get("/api/models")).json()) as { providers: Group[] }).providers.filter((g) => g.id !== "local");
 
 let csrf = "";
 const made: Agent[] = [];
@@ -35,7 +36,7 @@ test("GET /api/models: grouped by provider, each with signedIn and its own defau
   const body = (await r.json()) as { providers: Group[]; models?: string[] };
   expect(body.providers.length).toBeGreaterThan(0);
   const seen = new Set<string>();
-  for (const g of body.providers) {
+  for (const g of body.providers.filter((x) => x.id !== "local")) {
     expect(Object.keys(g).sort(), g.id).toEqual(["defaultModel", "id", "models", "name", "signedIn"]);
     expect(typeof g.signedIn).toBe("boolean");
     expect(g.models.length).toBeGreaterThan(0);
