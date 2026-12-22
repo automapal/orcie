@@ -19,11 +19,12 @@ beforeEach(() => {
 });
 afterEach(() => { store?.close(); store = undefined; rmSync(dir, { recursive: true, force: true }); });
 
-const outbox = (o: Partial<RoomOutboxDeps> = {}) => createRoomOutbox({
+// Both guests have acked before (a current guest), unless a test says otherwise: only those get a resend queue.
+const outbox = (o: Partial<RoomOutboxDeps> = {}, acking = ["pA", "pB"]) => { for (const p of acking) store!.markAcks(p); return createRoomOutbox({
   store: store!, now: () => new Date(t),
   send: (peerId, body) => { if (!online[peerId]) return false; sent.push({ peerId, roomId: body.roomId, roomSeq: body.roomSeq }); return true; },
   notDelivered: (r) => { lines.push(r); }, ...o,
-});
+}); };
 const body = (roomId: string, roomSeq: number, text = "hi") => ({ roomId, roomSeq, sender: { org: "Host", displayName: "Ann", kind: "person" }, text, wake: [] });
 const seqs = () => sent.map((s) => s.roomSeq);
 
@@ -107,6 +108,36 @@ describe("C4 test 9: the host resends room.msg frames to an offline guest", () =
   });
 });
 
+describe("an older guest that never sends room.ack", () => {
+  it("gets frames sent directly as before: no queue, a reconnect resends nothing, and the sweep posts no line", () => {
+    const ob = outbox({}, []);
+    ob.msg("pA", body("r1", 1)); ob.msg("pA", body("r1", 2));
+    online.pA = false; ob.msg("pA", body("r1", 3)); // lost, as before the queue
+    online.pA = true; ob.offline("pA"); ob.msg("pA", body("r1", 4)); // not held back either
+    expect(seqs()).toEqual([1, 2, 4]);
+    expect(store!.resendQueue("pA")).toEqual([]);
+    sent = []; ob.onSession("pA");
+    expect(sent).toEqual([]);
+    t += 25 * H; ob.sweep();
+    expect(lines).toEqual([]);
+  });
+
+  it("gets a queue from its first ack on, and loses the mark when the pairing is cut", () => {
+    const ob = outbox({}, []);
+    ob.msg("pA", body("r1", 1));
+    ob.acked({ peerId: "pA", roomId: "r1", upTo: 1 });
+    expect(store!.acks("pA")).toBe(true);
+    online.pA = false; ob.msg("pA", body("r1", 2));
+    expect(store!.resendQueue("pA").map((r) => r.roomSeq)).toEqual([2]);
+    online.pA = true; sent = []; ob.onSession("pA");
+    expect(seqs()).toEqual([2]);
+    ob.drop("pA");
+    expect(store!.acks("pA")).toBe(false);
+    ob.msg("pA", body("r1", 3));
+    expect(store!.resendQueue("pA")).toEqual([]);
+  });
+});
+
 describe("C4 test 17: at most 5 MB queued per peer", () => {
   it("drops the oldest frames over the limit and says they were not delivered; other peers keep theirs", () => {
     expect(RESEND_LIMITS.maxBytesPerPeer).toBe(5 * 1024 * 1024);
@@ -149,7 +180,9 @@ describe("the resend store", () => {
     const other = openSqliteNetRooms(dir, "w2");
     try {
       store!.queueResend({ peerId: "pA", roomId: "r1", roomSeq: 1, body: "{}", at: new Date(t) });
+      store!.markAcks("pA");
       expect(other.resendQueue("pA")).toEqual([]);
+      expect(other.acks("pA")).toBe(false);
       expect(other.expireResend(new Date(t + H))).toEqual([]);
       expect(store!.resendQueue("pA")).toHaveLength(1);
     } finally { other.close(); }
@@ -160,7 +193,9 @@ describe("the resend store", () => {
     store!.queueResend({ peerId: "pA", roomId: "r2", roomSeq: 1, body: "{}", at: new Date(t) });
     store!.leaveOrg("r1", "pA", new Date(t));
     expect(store!.resendQueue("pA").map((r) => r.roomId)).toEqual(["r2"]);
+    store!.markAcks("pA");
     store!.removePeer("pA");
     expect(store!.resendPeers()).toEqual([]);
+    expect(store!.acks("pA")).toBe(false);
   });
 });
