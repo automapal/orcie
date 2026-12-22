@@ -293,10 +293,16 @@ export function agentActivityOf(v: unknown): AgentActivityRow[] {
 }
 /** #393: one UTC day of an agent's usage (pricedTokens), oldest first; absent from an older server. */
 export interface UsageDay { readonly day: string; readonly pricedTokens: number }
+/** #454: one model that actually ran for an agent in the range, with its tokens (the server sorts by tokens). */
+export interface UsageModel { readonly model: string; readonly providerId?: string; readonly tokens: UsageTokens }
 export interface UsageLine extends UsageTokens {
   readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number;
   /** #474 slice 2 / #454: on an agent row, the provider, model and account the usage ran on; `ranDiffers` is the server's verdict against the agent's set model. */
   readonly ranModel?: string; readonly ranDiffers?: boolean; readonly ranProviderId?: string; readonly providerAccountId?: string;
+  /** #454: each model that actually ran in the range with its tokens; absent when no per-model rows exist or from an older server. */
+  readonly models?: readonly UsageModel[];
+  /** #454: the server's flag for a model mismatch within the last 24 hours (the Agents overview flag); absent from an older server. */
+  readonly ranMismatch24h?: boolean;
   readonly costUsd?: number | null; readonly included?: boolean; readonly daily?: readonly UsageDay[];
 }
 export interface UsagePair extends UsageTokens { readonly person: string; readonly agent: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
@@ -323,6 +329,22 @@ export function usageReportOf(v: unknown, range: UsageRange): UsageReport {
   const daily = (x: unknown): UsageDay[] | undefined => Array.isArray(x)
     ? x.slice(0, 31).flatMap((d): UsageDay[] => { const r = (d && typeof d === "object" ? d : {}) as Record<string, unknown>; const day = dayOf(r["day"]); return day ? [{ day, pricedTokens: count(r["pricedTokens"]) }] : []; })
     : undefined;
+  const modelRows = (x: unknown): UsageModel[] | undefined => {
+    if (!Array.isArray(x)) return undefined;
+    const out = x.slice(0, 50).flatMap((item): UsageModel[] => {
+      const m = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const t = m["tokens"];
+      if (typeof m["model"] !== "string" || !KEY.test(m["model"]) || !t || typeof t !== "object") return [];
+      const o = t as Record<string, unknown>;
+      const inputTokens = count(o["inputTokens"]), cacheWriteTokens = count(o["cacheWriteTokens"]), cacheReadTokens = count(o["cacheReadTokens"]), outputTokens = count(o["outputTokens"]);
+      const tokens: UsageTokens = { inputTokens, cacheWriteTokens, cacheReadTokens, outputTokens,
+        legacyTokens: whole(o["legacyTokens"]) ?? inputTokens + cacheWriteTokens + outputTokens,
+        pricedTokens: whole(o["pricedTokens"]) ?? inputTokens + outputTokens + Math.round(1.25 * cacheWriteTokens + 0.1 * cacheReadTokens) };
+      const providerId = typeof m["providerId"] === "string" && KEY.test(m["providerId"]) ? m["providerId"] : undefined;
+      return [{ model: m["model"], ...(providerId ? { providerId } : {}), tokens }];
+    });
+    return out.length > 0 ? out : undefined;
+  };
   // #474 slice 2: an agent row says which provider and account it ran on; a people row never does.
   const line = (r: Record<string, unknown>, agent: boolean): UsageLine[] => {
     const d = daily(r["daily"]);
@@ -330,8 +352,10 @@ export function usageReportOf(v: unknown, range: UsageRange): UsageReport {
     const ranProviderId = agent && typeof r["ranProviderId"] === "string" && KEY.test(r["ranProviderId"]) ? r["ranProviderId"] : undefined;
     const ranModel = agent && typeof r["ranModel"] === "string" && KEY.test(r["ranModel"]) ? r["ranModel"] : undefined;
     const ranDiffers = agent && r["ranDiffers"] === true ? true : undefined;
+    const models = agent ? modelRows(r["models"]) : undefined;
+    const ranMismatch24h = agent && typeof r["ranMismatch24h"] === "boolean" ? r["ranMismatch24h"] : undefined;
     const providerAccountId = agent && typeof r["providerAccountId"] === "string" && KEY.test(r["providerAccountId"]) ? r["providerAccountId"] : undefined;
-    return [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r), ...(ranModel ? { ranModel } : {}), ...(ranDiffers ? { ranDiffers } : {}), ...(ranProviderId ? { ranProviderId } : {}), ...(providerAccountId ? { providerAccountId } : {}), ...(d ? { daily: d } : {}) }];
+    return [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r), ...(ranModel ? { ranModel } : {}), ...(ranDiffers ? { ranDiffers } : {}), ...(ranProviderId ? { ranProviderId } : {}), ...(models ? { models } : {}), ...(ranMismatch24h !== undefined ? { ranMismatch24h } : {}), ...(providerAccountId ? { providerAccountId } : {}), ...(d ? { daily: d } : {}) }];
   };
   const pair = (r: Record<string, unknown>): UsagePair[] => typeof r["person"] === "string" && KEY.test(r["person"]) && typeof r["agent"] === "string" && KEY.test(r["agent"]) ? [{ person: r["person"], agent: r["agent"], ...nums(r), ...money(r) }] : [];
   const day = (x: unknown) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);
