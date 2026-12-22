@@ -6,10 +6,11 @@ import { Api, ApiError, SignedOutError } from "../api";
 import { BROWSER_LIMITS, type BrowserState, type BrowserView } from "../contract";
 import { Icon } from "../Icons";
 import { t, useT, type TKey } from "../i18n";
+import { DownloadsSection } from "./DownloadsSection";
 import { startLive, defaultLiveDeps, type LiveDeps, type LiveFallback, type LiveHandle, type LiveStatus } from "./live";
 
 export interface BrowserPanelProps {
-  api: Pick<Api, "browserView" | "browserTake" | "browserRelease" | "browserRestart" | "browserType"> & { readonly publicAddress?: boolean };
+  api: Pick<Api, "browserView" | "browserTake" | "browserRelease" | "browserRestart" | "browserType" | "browserDownloads" | "browserClearDownloads" | "setBrowserDownloadCap"> & { readonly publicAddress?: boolean };
   agentId: string;
   agentName: string;
   /** The latest state from the owner stream's `browser` event, if any. */
@@ -362,6 +363,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
               </div>
             )}
           </div>
+          <DownloadsSection api={api} agentId={agentId} agentName={agentName} onSignedOut={onSignedOut} />
         </>
       )}
     </section>

@@ -253,6 +253,9 @@ export interface PendingRoomRequest { readonly id: number; readonly kind: "invit
   /** Invites only: the host's org list for the room (the host's claim; this Orcie cannot verify it). */ readonly orgs?: readonly string[];
   /** A pairing with the sender already exists. `false` = accepting also pairs this Orcie with them. */ readonly paired?: boolean }
 
+export interface BrowserDownload { readonly name: string; readonly size: number; readonly savedAt: string }
+export interface BrowserDownloads { readonly files: BrowserDownload[]; readonly maxMb: number }
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
@@ -1909,6 +1912,21 @@ export class Api {
     return this.browserCall("POST", agentId, "/release", n ? { note: n } : {});
   }
   async browserRestart(agentId: string): Promise<BrowserView> { return this.browserCall("POST", agentId, "/restart", {}); }
+  /** #568: what the browser saved into the agent's downloads/ folder, and the per-file cap in MB (owner only). */
+  async browserDownloads(agentId: string): Promise<BrowserDownloads> {
+    const r = await this.call<{ files?: unknown; maxMb?: unknown }>("GET", `/api/agents/${Api.id(agentId)}/browser/downloads`);
+    const files = (Array.isArray(r.files) ? r.files : []).flatMap((f): BrowserDownload[] => {
+      const o = f as Record<string, unknown> | null;
+      return o && typeof o.name === "string" && typeof o.size === "number" && typeof o.savedAt === "string" ? [{ name: o.name, size: o.size, savedAt: o.savedAt }] : [];
+    });
+    return { files, maxMb: typeof r.maxMb === "number" ? r.maxMb : 100 };
+  }
+  /** Deletes the files and the list; this is the only thing that lifts the agent's untrusted-turn mark. */
+  async browserClearDownloads(agentId: string): Promise<void> { await this.call("POST", `/api/agents/${Api.id(agentId)}/browser/downloads/clear`, {}); }
+  async setBrowserDownloadCap(maxMb: number): Promise<number> {
+    const r = await this.call<{ maxMb?: unknown }>("PUT", "/api/browser/download-cap", { maxMb });
+    return typeof r.maxMb === "number" ? r.maxMb : maxMb;
+  }
   /** Types into the focused field of the agent's page (only while the owner holds control); `submit` presses Enter after. */
   async browserType(agentId: string, text: string, submit: boolean): Promise<void> {
     if (text.length === 0 || [...text].length > BROWSER_LIMITS.typeMax) throw new Error("invalid text");
