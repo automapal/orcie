@@ -216,7 +216,9 @@ describe("browser routes (B3)", () => {
     expect(r.status).toBe(200);
     expect((await r.json() as { running: boolean }).running).toBe(true);
     expect(sc.s.starts).toBe(1);
-    expect(sc.s.calls.filter((c) => c !== "downloads").slice(-3)).toEqual(["state", "restart", "state"]);
+    // #633: the start pushes the download cap once (on ready), before the restart is told.
+    expect(sc.s.calls.filter((c) => c === "download_limits")).toHaveLength(1);
+    expect(sc.s.calls.filter((c) => c !== "downloads" && c !== "download_limits").slice(-3)).toEqual(["state", "restart", "state"]);
     // Running: no new start.
     expect((await call("POST", "/api/agents/cy/browser/restart", {})).status).toBe(200);
     expect(sc.s.starts).toBe(1);
