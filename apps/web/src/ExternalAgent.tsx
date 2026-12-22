@@ -51,7 +51,7 @@ export function TokenPanel({ name, token, endpoint, onClose, returnFocusTo }: { 
         {base ? (
           <>
             <p>{tr(isLoopback(base) ? "ext.token.howLocal" : "ext.token.howRemote")}</p>
-            <pre className="ext-hint" data-testid="external-hint">{`export ORCIE_TOKEN=…   # paste the token\ncurl -H "Authorization: Bearer $ORCIE_TOKEN" ${base}/me`}</pre>
+            <pre className="ext-hint" data-testid="external-hint">{`export ORCIE_TOKEN=…   # ${tr("ext.token.pasteHere")}\ncurl -H "Authorization: Bearer $ORCIE_TOKEN" ${base}/me`}</pre>
             {isLoopback(base)
               ? <p className="muted" data-testid="external-loopback">{tr("ext.token.loopback", { env: "ORCIE_EXTERNAL_HOST" })}</p>
               : <p className="muted">{tr("ext.token.private")}</p>}

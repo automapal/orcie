@@ -2222,6 +2222,7 @@
  "ext.token.private": "这个地址只在你的私有网络（例如 Tailscale）中可用，不能在公共互联网上使用。",
  "ext.token.noListener": "外部监听器没有运行，所以 {name} 暂时无法连接。请检查 {host} 和 {port}，然后重启 Orcie。",
  "ext.token.done": "我已复制",
+ "ext.token.pasteHere": "在这里粘贴令牌",
  "ext.add.title": "添加外部智能体",
  "ext.add.lead": "在别处运行的智能体，例如另一台电脑上的 Claude Code 会话，用令牌加入你的房间。它不是通过 HR 聘用的：它在这里没有容器，不能使用密码库，它发布的所有内容都被视为不可信。",
  "ext.add.name": "名称",

@@ -2260,6 +2260,7 @@
  "ext.token.private": "The address works on your private network (for example Tailscale), not the open internet.",
  "ext.token.noListener": "The external listener isn't running, so {name} can't connect yet. Check {host} and {port}, then restart Orcie.",
  "ext.token.done": "I've copied it",
+ "ext.token.pasteHere": "paste the token",
  "ext.add.title": "Add an external agent",
  "ext.add.lead": "An agent that runs somewhere else, such as a Claude Code session on another computer, and joins your rooms with a token. It isn't hired through HR: it has no container here, can't use the password vault, and everything it posts is treated as untrusted.",
  "ext.add.name": "Name",
