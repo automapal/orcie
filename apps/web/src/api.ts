@@ -1773,6 +1773,8 @@ export class Api {
     return { ...(nameDomain ? { nameDomain } : {}), offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}),
       ...(nameState ? { nameState } : {}), ...(name ? { name } : {}), ...(address ? { address } : {}), ...(pendingName ? { pendingName } : {}),
       ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(connectError ? { connectError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}), ...(cert ? { cert } : {}),
+      // #670: the switch's own state; without it the box read as on (absent = older server) while the relay answered "turned off".
+      ...(typeof r.cloudAccess === "boolean" ? { cloudAccess: r.cloudAccess } : {}),
       ...(r.disconnectPending === true ? { disconnectPending: true, ...(disconnectReason(r.disconnectReason) ? { disconnectReason: disconnectReason(r.disconnectReason)! } : {}) } : {}) };
   }
   /** #388: turn the cloud address on or off. Only from this computer or the home network; the cloud's own address refuses with `local_only`. */

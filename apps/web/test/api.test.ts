@@ -32,6 +32,15 @@ describe("api client", () => {
     for (const _ of words) got.push((await api.cloudStatus()).tunnel);
     expect(got).toEqual(["on", "error", "error", "connecting", "off", "connecting"]);
   });
+  it("#670: keeps the server's cloud access switch, so Settings shows off when the relay serves the off page", async () => {
+    const { f } = fake([{ body: { offered: true, registered: true, cloudAccess: false } }, { body: { offered: true, registered: true, cloudAccess: true } },
+      { body: { offered: true, registered: true } }, { body: { offered: true, registered: true, cloudAccess: "false" } }]);
+    const api = new Api({ fetch: f });
+    expect((await api.cloudStatus()).cloudAccess).toBe(false);
+    expect((await api.cloudStatus()).cloudAccess).toBe(true);
+    expect((await api.cloudStatus()).cloudAccess).toBeUndefined();
+    expect((await api.cloudStatus()).cloudAccess).toBeUndefined();
+  });
   it("loads the session and keeps the csrf token", async () => {
     const { f, calls } = fake([{ body: session }]);
     const api = new Api({ fetch: f });
