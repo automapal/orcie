@@ -8,6 +8,11 @@ import { useT } from "./i18n";
 import { formatDate } from "./i18n/dates";
 
 type Note = (n: { ok: boolean; text: string } | undefined) => void;
+/** A refusal as shown: its words, and whether it is the OpenAI-only one that gets the bridge guide link (#562). */
+type LocalErr = { text: string; bridge: boolean };
+
+/** #562: the OpenAI bridge guide on GitHub (docs/local-models/openai-bridge.md). */
+export const OPENAI_BRIDGE_DOC = "https://github.com/automapal/orcie/blob/main/docs/local-models/openai-bridge.md";
 
 /** The server's refusals for add and check, in words the owner can act on. */
 export function localErrorKey(e: unknown): "local.err.badUrl" | "local.err.unreachable" | "local.err.notAnthropic" | "local.err.openaiOnly" | "settings.providers.accounts.labelTaken" | "local.err.generic" {
@@ -21,19 +26,29 @@ export function localErrorKey(e: unknown): "local.err.badUrl" | "local.err.unrea
   return "local.err.generic";
 }
 
+function LocalErrorText({ err, testId }: { err: LocalErr; testId: string }) {
+  const tr = useT();
+  return (
+    <p className="error" role="alert" data-testid={testId}>{err.text}
+      {err.bridge ? <>{" "}<a href={OPENAI_BRIDGE_DOC} target="_blank" rel="noopener noreferrer" data-testid={`${testId}-bridge`}>{tr("local.bridgeLink")}</a></> : null}</p>
+  );
+}
+
 export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api: Api; rev: number; onSignedOut: () => void; onChanged: () => void; note: Note }) {
   const tr = useT();
   const [list, setList] = useState<readonly LocalEndpoint[] | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<string | undefined>(undefined); // an endpoint id, or "add"
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
-  const [rowError, setRowError] = useState<{ id: string; text: string } | undefined>(undefined);
+  const [rowError, setRowError] = useState<{ id: string; err: LocalErr } | undefined>(undefined);
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState("");
   const [url, setUrl] = useState("");
   const [key, setKey] = useState("");
-  const [addError, setAddError] = useState<string | undefined>(undefined);
+  const [addError, setAddError] = useState<LocalErr | undefined>(undefined);
   const seq = useRef(0);
+  const plain = (text: string): LocalErr => ({ text, bridge: false });
+  const refusal = (e: unknown): LocalErr => { const k = localErrorKey(e); return { text: tr(k), bridge: k === "local.err.openaiOnly" }; };
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
@@ -44,27 +59,27 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
 
   async function add() {
     const name = normalizeAccountLabel(label);
-    if (name === undefined) { setAddError(tr("settings.providers.accounts.badLabel", { max: PROVIDER_ACCOUNT_LABEL_MAX })); return; }
-    if (list?.some((e) => e.label === name)) { setAddError(tr("settings.providers.accounts.labelTaken")); return; }
-    if (url.trim() === "") { setAddError(tr("local.err.badUrl")); return; }
+    if (name === undefined) { setAddError(plain(tr("settings.providers.accounts.badLabel", { max: PROVIDER_ACCOUNT_LABEL_MAX }))); return; }
+    if (list?.some((e) => e.label === name)) { setAddError(plain(tr("settings.providers.accounts.labelTaken"))); return; }
+    if (url.trim() === "") { setAddError(plain(tr("local.err.badUrl"))); return; }
     setBusy("add"); setAddError(undefined); note(undefined);
     try {
       await api.addLocalEndpoint({ label: name, baseUrl: url.trim(), ...(key !== "" ? { key } : {}) });
       setAdding(false); setLabel(""); setUrl(""); setKey("");
       note({ ok: true, text: tr("local.noteAdded", { label: name }) }); await load(); onChanged();
-    } catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setAddError(tr(localErrorKey(e))); }
+    } catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setAddError(refusal(e)); }
     finally { setBusy(undefined); }
   }
   async function check(e: LocalEndpoint) {
     setBusy(e.id); setRowError(undefined); note(undefined);
     try { await api.checkLocalEndpoint(e.id); note({ ok: true, text: tr("local.noteChecked", { label: e.label }) }); await load(); onChanged(); }
-    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else setRowError({ id: e.id, text: tr(localErrorKey(err)) }); }
+    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else setRowError({ id: e.id, err: refusal(err) }); }
     finally { setBusy(undefined); }
   }
   async function remove(e: LocalEndpoint) {
     setConfirming(undefined); setBusy(e.id); note(undefined);
     try { await api.signOutProviderAccount("local", e.id); note({ ok: true, text: tr("local.noteRemoved", { label: e.label }) }); await load(); onChanged(); }
-    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else setRowError({ id: e.id, text: tr("settings.providers.accounts.failed") }); }
+    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else setRowError({ id: e.id, err: plain(tr("settings.providers.accounts.failed")) }); }
     finally { setBusy(undefined); }
   }
   const stop = () => { setAdding(false); setAddError(undefined); setLabel(""); setUrl(""); setKey(""); };
@@ -92,7 +107,7 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
                     {busy === e.id ? tr("local.checking") : tr("local.check")}</button>
                   {confirming !== e.id ? <button type="button" disabled={busy !== undefined} data-testid={`local-remove-${e.id}`} aria-label={tr("local.removeAria", { label: e.label })} onClick={() => { note(undefined); setConfirming(e.id); }}>{tr("local.remove")}</button> : null}
                 </div>
-                {rowError?.id === e.id ? <p className="error" role="alert" data-testid={`local-error-${e.id}`}>{rowError.text}</p> : null}
+                {rowError?.id === e.id ? <LocalErrorText err={rowError.err} testId={`local-error-${e.id}`} /> : null}
                 {confirming === e.id ? (
                   <div className="provider-confirm" role="alertdialog" aria-label={tr("local.removeAsk", { label: e.label })} data-testid={`local-remove-ask-${e.id}`}>
                     <p><strong>{tr("local.removeAsk", { label: e.label })}</strong> {tr("local.removeWarn")}</p>
@@ -129,7 +144,7 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
           <p className="admin-sub">{tr("local.urlHint")}</p>
           <label>{tr("local.keyLabel")}
             <input value={key} type="password" autoComplete="off" data-testid="local-add-key" onChange={(ev) => setKey(ev.target.value)} /></label>
-          {addError ? <p className="error" role="alert" data-testid="local-add-error">{addError}</p> : null}
+          {addError ? <LocalErrorText err={addError} testId="local-add-error" /> : null}
           {busy === "add" ? <p className="admin-sub" role="status" data-testid="local-add-probing">{tr("local.probing")}</p> : null}
           <div className="row">
             <button type="submit" className="primary" disabled={busy !== undefined} data-testid="local-add-save">{tr("local.addSave")}</button>

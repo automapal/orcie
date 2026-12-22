@@ -2684,6 +2684,7 @@
  "local.err.unreachable": "Orcie 无法访问该地址。请确认服务器正在运行且可从这里访问。",
  "local.err.notAnthropic": "服务器有响应，但不支持 Anthropic API。",
  "local.err.openaiOnly": "该服务器只支持 OpenAI API。请在它前面放一个 LiteLLM 之类的桥接，然后登记桥接地址。",
+ "local.bridgeLink": "如何设置桥接",
  "local.err.generic": "操作失败，请重试。",
  "local.usage": "本地模型免费：按 0 计价。",
  "local.toolsWarn": "{model}（不支持工具调用）",
