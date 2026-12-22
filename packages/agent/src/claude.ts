@@ -4,6 +4,7 @@ import { rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connectorToolNames, connectorsNote, validConnectorTools, type ConnectorTools } from "./connectors.js";
 import { VAULT_FILL_ENABLED } from "./tools.js";
 
 /** One line of the agent service's turn stream (newline-delimited JSON). */
@@ -281,7 +282,7 @@ export interface HookAccess { port: number; token: string; onPid?: (pid: number)
 /** D46: where the CLI sends its model calls (the agent service's tunnel) and the per-turn key it uses there. Never a real key. */
 /** D46: the turn's model tunnel. `root` is http://127.0.0.1:<port>/model; each runner adds its provider (/anthropic, /openai). */
 export interface ModelAccess { root: string; key: string }
-export interface RunInput { prompt: string; model: string; /** D63: images of this turn, saved in the agent's storage. */ images?: readonly string[] | undefined; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined; modelAccess?: ModelAccess | undefined; /** C3/D81: a restricted turn runs with no built-in tools and the one platform tool `still_working`. */ restricted?: boolean | undefined; /** D102: the owner's relaxed mode is on for this turn (the server decides; the Codex runner widens its rule by it). */ relaxed?: boolean | undefined; /** D112: a turn on a model that is not Anthropic's (OpenRouter), run by this runner: no vault tools and no browser unless relaxed (D102), whatever the Claude rules say. */ limited?: boolean | undefined; /** #642: the names of the agent's skills in the SKILLS_DIR snapshot; none (or empty) loads no plugin and allows no Skill. */ skills?: readonly string[] | undefined }
+export interface RunInput { prompt: string; model: string; /** D63: images of this turn, saved in the agent's storage. */ images?: readonly string[] | undefined; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined; modelAccess?: ModelAccess | undefined; /** C3/D81: a restricted turn runs with no built-in tools and the one platform tool `still_working`. */ restricted?: boolean | undefined; /** D102: the owner's relaxed mode is on for this turn (the server decides; the Codex runner widens its rule by it). */ relaxed?: boolean | undefined; /** D112: a turn on a model that is not Anthropic's (OpenRouter), run by this runner: no vault tools and no browser unless relaxed (D102), whatever the Claude rules say. */ limited?: boolean | undefined; /** #642: the names of the agent's skills in the SKILLS_DIR snapshot; none (or empty) loads no plugin and allows no Skill. */ skills?: readonly string[] | undefined; /** #642 slice 2: the owner's ticked connector tools; each server gets a bridge entry (mcp.js), never on a restricted or held turn. */ connectorTools?: ConnectorTools | undefined }
 
 /** Whether the hook may allow this tool in a turn (the same list the CLI gets; D39 adds the holds-a-secret rules with V). */
 /** B4: asking the owner for help in the browser; a platform tool, only for an agent with its browser on (it does not taint). */
@@ -290,7 +291,7 @@ export const BROWSER_HELP_TOOL = "mcp__orcie__request_browser_help";
 export const BROWSER_HELP_MCP_NOTE = " With your browser on, request_browser_help is also the MCP tool mcp__orcie__request_browser_help: use that one after vault_get, when shell commands are refused.";
 /** D112: what a limited turn (see RunInput.limited) is refused unless relaxed: the vault tools, the browser tools and the browser help. */
 const limitedRefuses = (tool: string) => VAULT_TOOL_NAMES.includes(tool) || isBrowserTool(tool) || tool === BROWSER_HELP_TOOL;
-export const toolAllowed = (tool: string, web: boolean, browser = false, relaxed = false, limited = false, skills = false) => !(limited && !relaxed && limitedRefuses(tool)) && (ALLOWED_TOOLS.includes(tool) || (skills && tool === SKILL_TOOL) || (web && WEB_TOOLS.includes(tool)) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL)));
+export const toolAllowed = (tool: string, web: boolean, browser = false, relaxed = false, limited = false, skills = false, connectors?: ReadonlySet<string>) => !(limited && !relaxed && limitedRefuses(tool)) && (ALLOWED_TOOLS.includes(tool) || (connectors?.has(tool) === true && !(limited && !relaxed)) || (skills && tool === SKILL_TOOL) || (web && WEB_TOOLS.includes(tool)) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL)));
 
 /** The ids of tool_result blocks in one stream-json line (a "user" message), for in-flight tracking. */
 export function toolResultIds(line: string): string[] {
@@ -304,7 +305,7 @@ export function toolResultIds(line: string): string[] {
 export const SYSTEM_MAX = 8000;
 export const validSystem = (s: unknown): s is string => typeof s === "string" && s.length > 0 && s.length <= SYSTEM_MAX && !s.includes("\u0000");
 /** The hook's tool rule: whether a tool may run in a turn with this web and browser setting (and D102 relaxed mode). */
-export type Decide = (tool: string, web: boolean, browser: boolean, relaxed?: boolean, limited?: boolean, /** #642: the turn has skills (Claude only). */ skills?: boolean) => boolean;
+export type Decide = (tool: string, web: boolean, browser: boolean, relaxed?: boolean, limited?: boolean, /** #642: the turn has skills (Claude only). */ skills?: boolean, /** #642 slice 2: the turn's connector tools by full name (Claude only; other runners ignore it, so refuse them). */ connectors?: ReadonlySet<string>) => boolean;
 export type TurnFn = (input: RunInput, signal: AbortSignal) => AsyncIterable<TurnLine>;
 /**
  * A runner is its turn function and its own tool rule (lead on 9f58cc3): the service takes the rule from the runner it is
@@ -372,6 +373,7 @@ export const RESTRICTED_DENIED: readonly string[] = ["Bash", "Read", "Write", "E
 export function restrictedClaudeArgs(input: RunInput): string[] {
   if (!validModel(input.model)) throw new Error("invalid model");
   if (input.sessionId !== undefined) throw new Error("a restricted turn is never resumed");
+  if (input.connectorTools !== undefined && input.connectorTools.length > 0) throw new Error("a restricted turn has no connectors");
   // #642: no --plugin-dir ever, and --disable-slash-commands as a backstop, so no skill loads in a restricted turn.
   return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
     "--disallowedTools", RESTRICTED_DENIED.join(","), "--model", input.model,
@@ -395,6 +397,9 @@ export function claudeArgs(input: RunInput): string[] {
   if (input.skills !== undefined && !validSkills(input.skills)) throw new Error("invalid skills");
   const skills = input.skills ?? []; // #642: skills are text, so a limited turn keeps them
   const held = input.limited === true && input.relaxed !== true; // D112: a limited turn outside relaxed mode has no vault and no browser
+  if (input.connectorTools !== undefined && !validConnectorTools(input.connectorTools)) throw new Error("invalid connector tools");
+  // #642 slice 2 (§3): no connectors when held (as the server's rule) or without the tool route the bridge forwards through.
+  const connectors = input.tools && !held ? input.connectorTools ?? [] : [];
   const browser = input.web === true && input.browser === true && !held;
   const denied = [...(input.web === true ? [] : WEB_TOOLS), ...(browser ? BROWSER_DENIED : [BROWSER_SERVER]), ...(held ? VAULT_TOOL_NAMES : [])];
   // #372: the orcie MCP server now carries only the vault tools (D69); the rest are shell commands (orcie-tool) in the CLI's PATH.
@@ -406,16 +411,19 @@ export function claudeArgs(input: RunInput): string[] {
     ...(input.tools && !held ? { orcie: { command: NODE_BIN, args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token, ORCIE_TOOL_ALLOW: mcpAllow.join(",") } } } : {}),
     ...(browser ? { browser: { command: NODE_BIN, args: [BROWSER_PIPE_PATH] } } : {}),
   };
+  // One bridge per connector: the turn's tool token and the ticked names only. Schemas come from GET /connector/<server> (not
+  // argv, they can be large); the URL and the header stay on the server.
+  for (const c of connectors) servers[c.server] = { command: NODE_BIN, args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools!.url, ORCIE_TURN_TOKEN: input.tools!.token, ORCIE_CONNECTOR: c.server, ORCIE_TOOL_ALLOW: c.tools.map((t) => t.name).join(",") } };
   return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "",
     // Bound the re-sent cached transcript: only Anthropic's own models compact here (DeepSeek/OpenRouter, `limited`, keep their
     // own larger windows and default compaction). The CLI's minimum is 100k tokens.
     ...(input.limited !== true ? ["--autocompact", String(CLAUDE_AUTOCOMPACT_TOKENS)] : []),
-    "--allowedTools", [...CLAUDE_BUILTIN_TOOLS, ...(held ? [] : mcpTools), ...(input.web === true ? WEB_TOOLS : []), ...(browser ? BROWSER_TOOLS : []), ...(skills.length ? [SKILL_TOOL] : [])].join(","),
+    "--allowedTools", [...CLAUDE_BUILTIN_TOOLS, ...(held ? [] : mcpTools), ...(input.web === true ? WEB_TOOLS : []), ...(browser ? BROWSER_TOOLS : []), ...(skills.length ? [SKILL_TOOL] : []), ...connectorToolNames(connectors)].join(","),
     ...(skills.length ? ["--plugin-dir", SKILLS_DIR] : []),
     ...(denied.length ? ["--disallowedTools", denied.join(",")] : []), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : []),
     // Appended on every call, resumed ones too, so the current profile always applies. argv without a shell: no quoting issues.
-    ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.tools ? `${input.system}\n\n${CLI_TOOLS_NOTE}${browser ? BROWSER_HELP_MCP_NOTE : ""}${skills.length ? `\n${skillsNote(skills)}` : ""}` : input.system] : (() => { throw new Error("invalid system text"); })()) : []),
+    ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.tools ? `${input.system}\n\n${CLI_TOOLS_NOTE}${browser ? BROWSER_HELP_MCP_NOTE : ""}${skills.length ? `\n${skillsNote(skills)}` : ""}${connectors.length ? `\n${connectorsNote(connectors)}` : ""}` : input.system] : (() => { throw new Error("invalid system text"); })()) : []),
     ...(Object.keys(servers).length ? ["--mcp-config", JSON.stringify({ mcpServers: servers })] : [])];
 }
 

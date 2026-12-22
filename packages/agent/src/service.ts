@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import { DownloadRefused, clearDownloads, FETCH_MAX_BYTES, openShared, writeDownloadStream, decodeDownloadName, writeFetched } from "./files.js";
 import { SKILL_TOOL, skillCallAllowed, validModel, validSession, validSkills, validSystem, type Runner } from "./claude.js";
+import { connectorListing, connectorToolNames, validConnectorTools, type ConnectorTools } from "./connectors.js";
 import { createModelTunnel } from "./model-tunnel.js";
 import type { ProcId } from "./sweep.js";
 
@@ -113,13 +114,13 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
   const release = () => { active--; const next = queue.shift(); if (next) { active++; next(); } };
   // Tool calls: the MCP process in this container posts a call here with its per-turn token; the call goes out on that turn's
   // stream, the server runs it and posts the answer back to /toolresult (agent token). No listener on the host is needed.
-  const turns = new Map<string, { emit: (line: object) => void; pending: Set<string>; hookToken: string }>();
+  const turns = new Map<string, { emit: (line: object) => void; pending: Set<string>; hookToken: string; /** #642 slice 2: the turn's connector tools, for /connector and /tool. */ connectorTools: ConnectorTools; connectors: ReadonlySet<string> }>();
   const pending = new Map<string, { resolve: (r: { ok: boolean; result?: unknown; error?: string }) => void }>();
   // Hook calls (D39): per-turn hook token -> the turn's web switch and the tool calls the hook allowed that have not finished.
   // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
   // ask: set when the server decides this turn's calls (D37): the question goes out on the turn's own stream and the answer
   // comes back on /decideresult. Unset (an older caller, or the D39 hook test driving /turn itself): the local rule alone.
-  const hookTurns = new Map<string, { web: boolean; browser: boolean; relaxed: boolean; limited: boolean; skills: readonly string[]; inFlight: Set<string>; decide: Runner["decide"]; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string) => Promise<{ username: string; password: string } | undefined> }>();
+  const hookTurns = new Map<string, { web: boolean; browser: boolean; relaxed: boolean; limited: boolean; skills: readonly string[]; connectors: ReadonlySet<string>; inFlight: Set<string>; decide: Runner["decide"]; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string) => Promise<{ username: string; password: string } | undefined> }>();
   // D66: code-host credentials asked by git's credential helper, by request id, until /credentialresult or the turn ends.
   const credentials = new Map<string, (c: { username: string; password: string } | undefined) => void>();
   const decisions = new Map<string, (d: { allow: boolean; reason?: string }) => void>();
@@ -150,6 +151,15 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
     // D46: the CLI's model calls, with the turn's model key (checked inside); /modelbody and /modelresponse need the agent token.
     const mm = /^\/model\/([a-z]+)(\/.*)$/.exec(path ?? "");
     if (mm && opts.port !== undefined) return tunnel.request(req, res, mm[1]!, (req.url ?? "").slice(`/model/${mm[1]}`.length));
+    // #642 slice 2: a connector bridge (mcp.js with ORCIE_CONNECTOR) asks for its server's ticked tools and schemas, with the turn token.
+    const cm = /^\/connector\/([^/]{1,40})$/.exec(path ?? "");
+    if (req.method === "GET" && cm) {
+      const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
+      const turn = m ? turns.get(m[1]!) : undefined;
+      if (!turn) return json(401, { error: "unauthorized" });
+      const tools = connectorListing(turn.connectorTools, cm[1]!);
+      return tools ? json(200, { tools }) : json(404, { error: "no such connector in this turn" });
+    }
     if (req.method === "POST" && path === "/tool") {
       const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
       const turn = m ? turns.get(m[1]!) : undefined;
@@ -157,7 +167,9 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       const raw = await readBody(req, MAX_TOOL_BYTES);
       let b: Record<string, unknown> = {};
       try { b = JSON.parse(raw ?? "") as Record<string, unknown>; } catch { return json(400, { error: "bad json" }); }
-      if (typeof b["name"] !== "string" || !/^[a-z_]{1,40}$/.test(b["name"])) return json(400, { error: "bad request" });
+      // #642 slice 2: a connector bridge forwards `mcp__<server>__<tool>`, only for a tool the turn was given (the server checks the
+      // tick again). No platform tool starts with mcp__, so any other such name (unticked, or a held turn's) is refused here.
+      if (typeof b["name"] !== "string" || !(b["name"].startsWith("mcp__") ? turn.connectors.has(b["name"]) : /^[a-z_]{1,40}$/.test(b["name"]))) return json(400, { error: "bad request" });
       const id = randomBytes(12).toString("hex");
       const answer = new Promise<{ ok: boolean; result?: unknown; error?: string }>((resolve) => {
         const timer = setTimeout(() => resolve({ ok: false, error: "tool timed out" }), opts.toolTimeoutMs ?? TOOL_TIMEOUT_MS);
@@ -202,7 +214,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       recordStartup(m![1]!); // the first hook call of the turn comes before its first tool runs
       if (path === "/posttool") { if (id) ht.inFlight.delete(id); return json(200, { ok: true }); }
       if (typeof b["tool"] !== "string") return json(400, { error: "bad request" });
-      if (!ht.decide(b["tool"], ht.web, ht.browser, ht.relaxed, ht.limited, ht.skills.length > 0)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
+      if (!ht.decide(b["tool"], ht.web, ht.browser, ht.relaxed, ht.limited, ht.skills.length > 0, ht.connectors)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
       // #642: the CLI offers its own bundled skills too; only the turn's own (orcie-skills:<name>) may load.
       if (b["tool"] === SKILL_TOOL && !skillCallAllowed(b["input"], ht.skills)) return json(200, { allow: false, reason: "only the skills the owner gave this agent may be loaded" });
       if (ht.ask) {
@@ -301,7 +313,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return json(400, { error: "bad json" }); }
     const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean") || (b["serverDecides"] !== undefined && typeof b["serverDecides"] !== "boolean") || (b["restricted"] !== undefined && typeof b["restricted"] !== "boolean") || (b["relaxed"] !== undefined && typeof b["relaxed"] !== "boolean") || (b["limited"] !== undefined && typeof b["limited"] !== "boolean") || (b["skills"] !== undefined && !validSkills(b["skills"])) || (b["runtime"] !== undefined && (typeof b["runtime"] !== "string" || !/^[a-z][a-z0-9_-]{0,15}$/.test(b["runtime"]))) || (b["restricted"] === true && ((Array.isArray(b["skills"]) && b["skills"].length > 0) || b["relaxed"] === true || b["sessionId"] !== undefined || b["web"] === true || b["browser"] === true || (Array.isArray(b["images"]) && b["images"].length > 0)))) return json(400, { error: "bad request" });
+    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean") || (b["serverDecides"] !== undefined && typeof b["serverDecides"] !== "boolean") || (b["restricted"] !== undefined && typeof b["restricted"] !== "boolean") || (b["relaxed"] !== undefined && typeof b["relaxed"] !== "boolean") || (b["limited"] !== undefined && typeof b["limited"] !== "boolean") || (b["skills"] !== undefined && !validSkills(b["skills"])) || (b["connectorTools"] !== undefined && !validConnectorTools(b["connectorTools"])) || (b["runtime"] !== undefined && (typeof b["runtime"] !== "string" || !/^[a-z][a-z0-9_-]{0,15}$/.test(b["runtime"]))) || (b["restricted"] === true && ((Array.isArray(b["skills"]) && b["skills"].length > 0) || (Array.isArray(b["connectorTools"]) && b["connectorTools"].length > 0) || b["relaxed"] === true || b["sessionId"] !== undefined || b["web"] === true || b["browser"] === true || (Array.isArray(b["images"]) && b["images"].length > 0)))) return json(400, { error: "bad request" });
     // D150: the runtime named on the turn selects its runner (e.g. `dsh` for a DeepSeek agent); without one, the default runner.
     const runner = runnerFor(b["runtime"]);
     if (runner === undefined) return json(400, { error: "unknown runtime" });
@@ -330,7 +342,10 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
     } else active++;
     const turnToken = randomBytes(24).toString("hex");
     const hookToken = randomBytes(24).toString("hex"); // separate from the tool token: the hook can ask for decisions, not run tools
-    const mine = { emit: (line: object) => { if (!res.writableEnded) res.write(`${JSON.stringify(line)}\n`); }, pending: new Set<string>(), hookToken };
+    // #642 slice 2 (§3): a held turn (limited, not relaxed) gets no connectors, as the server's rule; nothing is listed or forwarded.
+    const connectorTools: ConnectorTools = b["limited"] === true && b["relaxed"] !== true ? [] : (b["connectorTools"] as ConnectorTools | undefined) ?? [];
+    const connectors: ReadonlySet<string> = new Set(connectorToolNames(connectorTools));
+    const mine = { emit: (line: object) => { if (!res.writableEnded) res.write(`${JSON.stringify(line)}\n`); }, pending: new Set<string>(), hookToken, connectorTools, connectors };
     turns.set(turnToken, mine);
     const asked = new Set<string>(); // this turn's open decisions, refused when the turn ends
     const ask = (tool: string, input: unknown) => new Promise<{ allow: boolean; reason?: string }>((resolve) => {
@@ -348,7 +363,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       askedCredentials.add(rid);
       mine.emit({ type: "credential", id: rid, host });
     });
-    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, relaxed: b["relaxed"] === true, limited: b["limited"] === true, skills: (b["skills"] as readonly string[] | undefined) ?? [], inFlight: new Set<string>(), decide: runner.decide, ...(b["serverDecides"] === true ? { ask, credential } : {}) };
+    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, relaxed: b["relaxed"] === true, limited: b["limited"] === true, skills: (b["skills"] as readonly string[] | undefined) ?? [], connectors, inFlight: new Set<string>(), decide: runner.decide, ...(b["serverDecides"] === true ? { ask, credential } : {}) };
     hookTurns.set(hookToken, ht);
     const modelKey = opts.port !== undefined ? tunnel.open(mine.emit) : undefined;
     const modelAccess = modelKey ? { root: `http://127.0.0.1:${opts.port}/model`, key: modelKey } : undefined;
@@ -356,7 +371,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
       const imagePaths = images.length > 0 ? saveImages(opts.filesDir ?? "/data/files", images) : [];
-      for await (const line of runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(b["restricted"] === true ? { restricted: true } : {}), ...(ht.relaxed ? { relaxed: true } : {}), ...(ht.limited ? { limited: true } : {}), ...(ht.skills.length ? { skills: ht.skills } : {}), ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) {
+      for await (const line of runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(b["restricted"] === true ? { restricted: true } : {}), ...(ht.relaxed ? { relaxed: true } : {}), ...(ht.limited ? { limited: true } : {}), ...(ht.skills.length ? { skills: ht.skills } : {}), ...(connectorTools.length ? { connectorTools } : {}), ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) {
         if (stoppedByVault.has(hookToken) && (line as { type?: unknown }).type === "error") break; // its CLI was killed: said below
         res.write(`${JSON.stringify(line)}\n`);
       }

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
+import { CONNECTOR_TOOL, connectorFullName, connectorServerOk, type ConnectorTool } from "./connectors.js";
 import { EXEC_TOOL, killAll, runExec } from "./exec.js";
 import { TOOLS } from "./tools.js";
 
@@ -21,7 +22,27 @@ const allowEnv = process.env["ORCIE_TOOL_ALLOW"];
 const allow = allowEnv === undefined ? undefined : new Set(allowEnv.split(",").filter((n) => n !== ""));
 const all = localExec ? [...TOOLS, EXEC_TOOL] : TOOLS;
 const permitted = (t: { name: string }) => (only === "" || t.name === only) && (allow === undefined || allow.has(t.name));
-const offered = all.filter(permitted);
+// #642 slice 2 [automapal-orcie-be-4]: a connector bridge (ORCIE_CONNECTOR=<server>) offers none of the platform's tools, only the
+// server's ticked tools (ORCIE_TOOL_ALLOW) with the schemas from GET /connector/<server>, and forwards each call as
+// `mcp__<server>__<tool>`. A bad server name, or no allow list, offers nothing.
+const connectorEnv = process.env["ORCIE_CONNECTOR"];
+const connector = connectorEnv === undefined ? undefined : connectorServerOk(connectorEnv) && allow !== undefined ? connectorEnv : "";
+const offered = connector !== undefined ? [] : all.filter(permitted);
+let bridged: Promise<ConnectorTool[]> | undefined;
+/** The bridge's tools: fetched once per process, narrowed to the allow list (a tool the server lists but did not tick is dropped). */
+function bridgeTools(): Promise<ConnectorTool[]> {
+  if (connector === undefined || connector === "") return Promise.resolve([]);
+  bridged ??= (async () => {
+    try {
+      const r = await fetch(`${new URL(url).origin}/connector/${connector}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+      const j = r.ok ? ((await r.json()) as { tools?: unknown }) : {};
+      const tools = Array.isArray(j.tools) ? (j.tools as ConnectorTool[]) : [];
+      return tools.filter((t) => typeof t === "object" && t !== null && typeof t.name === "string" && CONNECTOR_TOOL.test(t.name) && allow!.has(t.name) && typeof t.inputSchema === "object" && t.inputSchema !== null)
+        .map((t) => ({ name: t.name, ...(typeof t.description === "string" ? { description: t.description } : {}), inputSchema: t.inputSchema }));
+    } catch { bridged = undefined; return []; } // the service did not answer: list nothing now, ask again next time
+  })();
+  return bridged;
+}
 // The agent service's hook endpoint for this turn (port and per-turn hook token, passed by the Codex runner).
 const hookPort = process.env["AGENT_PORT"] ?? "";
 const hookToken = process.env["ORCIE_HOOK_TOKEN"] ?? "";
@@ -75,9 +96,14 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     case "initialize":
       return send({ id: m.id, result: { protocolVersion: (m.params?.["protocolVersion"] as string | undefined) ?? "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "orcie", version: "0.0.0" } } });
     case "tools/list":
-      return send({ id: m.id, result: { tools: offered } });
+      return send({ id: m.id, result: { tools: connector !== undefined ? await bridgeTools() : offered } });
     case "tools/call": {
       const name = String(m.params?.["name"] ?? "");
+      if (connector !== undefined) {
+        if (!(await bridgeTools()).some((t) => t.name === name)) return send({ id: m.id, error: { code: -32602, message: "unknown tool" } });
+        const r = await callTool(connectorFullName(connector, name), m.params?.["arguments"] ?? {});
+        return send({ id: m.id, result: { content: [{ type: "text", text: r.text }], isError: r.isError } });
+      }
       if (only !== "" && name !== only) return send({ id: m.id, error: { code: -32602, message: "unknown tool" } });
       if (localExec && name === EXEC_TOOL.name) {
         const id = `exec-${randomBytes(12).toString("hex")}`;
