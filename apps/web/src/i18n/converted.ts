@@ -42,6 +42,7 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/EditProfileForm.tsx": ["EditProfileForm"],
   "src/HireForm.tsx": ["HireForm"],
   "src/HostAgentsSection.tsx": ["HostAgentsSection"],
+  "src/ConnectedAgents.tsx": ["ConnectedAgentsSection", "ConnectorConsent", "ConnectorStatusChip", "UntrustedReplyMark"],
   "src/GrantsPicker.tsx": ["GrantsPicker"],
   "src/OrgTreeList.tsx": ["OrgToggle", "OrgTreeList"],
   "src/AccessRequests.tsx": ["AccessRequests", "AccessCard"],
