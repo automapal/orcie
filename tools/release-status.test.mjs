@@ -260,3 +260,33 @@ test("feature map detail (#576): a click shows the gap, who is on it, and what b
   assert.ok(!/\$\(n\.url \? "a"/.test(page), "boxes no longer link away");
   assert.match(page, /Open on GitHub/, "the GitHub link moved into the panel");
 });
+
+// [automapal-orcie-lead] owner #584: per-agent commit heatmap.
+import { commitHeat } from "./release-status.mjs";
+test("commitHeat buckets commits per agent by UTC day and hour, merges apart, board members with none shown quiet", () => {
+  const now = Date.parse("2026-12-22T10:30:00Z");
+  const log = [
+    { sha: "a1", author: "automapal inc", committer: "automapal inc", at: "2026-12-22T09:10:00Z", subject: "[automapal-orcie-be-4] fix", body: "Agent: automapal-orcie-be-4" },
+    { sha: "a2", author: "automapal inc", committer: "automapal-orcie-be-4", at: "2026-12-22T09:50:00+00:00", subject: "x", body: "Agent: automapal-orcie-be-4\n" },
+    { sha: "a2", author: "automapal inc", committer: "automapal-orcie-be-4", at: "2026-12-22T09:50:00Z", subject: "x", body: "Agent: automapal-orcie-be-4" },
+    { sha: "m1", author: "automapal inc", committer: "GitHub", at: "2026-12-21T23:05:00Z", subject: "[automapal-orcie-be-4] fix (#9)", body: "" },
+    { sha: "f1", author: "automapal-orcie-fe", committer: "automapal-orcie-fe", at: "2026-12-16T00:00:00Z", subject: "no tag", body: "" },
+    { sha: "old", author: "automapal inc", committer: "x", at: "2026-12-10T00:00:00Z", subject: "[automapal-orcie-fe] old", body: "" },
+    { sha: "anon", author: "someone", committer: "someone", at: "2026-12-22T01:00:00Z", subject: "untagged", body: "" },
+  ];
+  const h = commitHeat(log, { now, team: ["automapal-orcie-be-4", "automapal-orcie-fe-3"] });
+  assert.deepEqual(h.days, ["2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22"]);
+  const be4 = h.agents.find((a) => a.who === "be-4");
+  assert.equal(be4.grid[6][9], 2); assert.equal(be4.commits, 2); assert.equal(be4.commits24, 2);
+  assert.equal(be4.merges[5][23], 1); assert.equal(be4.merged, 1); assert.equal(be4.merged24, 1);
+  assert.equal(be4.last, "2026-12-22T09:50:00.000Z"); assert.equal(be4.quiet, false);
+  const fe3 = h.agents.find((a) => a.who === "fe-3");
+  assert.equal(fe3.commits, 0); assert.equal(fe3.quiet, true);
+  const fe = h.agents.find((a) => a.who === "fe");
+  assert.equal(fe.grid[0][0], 1); assert.equal(fe.commits, 1); assert.equal(fe.onBoard, false); assert.equal(fe.quiet, false);
+  assert.equal(h.agents.length, 3); assert.equal(h.max, 2);
+  assert.deepEqual(h.agents.map((a) => a.who), ["be-4", "fe-3", "fe"]);
+  const page = html({ at: new Date(now).toISOString(), heat: h, unreleased: [], releases: [], notes: [], gate: { state: "open" }, testServer: {} });
+  assert.match(page, /function heatmap\(app\)/); assert.match(page, /"be-4"/);
+  assert.match(text({ at: "x", heat: h, unreleased: [], releases: [], notes: [], gate: { state: "open" }, testServer: {} }), /fe-3 .* QUIET/);
+});

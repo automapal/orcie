@@ -125,7 +125,11 @@ async function getText(url, ms, headers = {}) {
 
 export async function collect({ fetchGit = true } = {}) {
   const notes = [];
-  if (fetchGit) { try { git("fetch", "-q", "origin", "main"); } catch { notes.push("git fetch failed; showing the last fetched main"); } }
+  if (fetchGit) {
+    // Every branch at most every 5 minutes (the commit heatmap counts work on pull request branches too), else just main.
+    const all = Date.now() - lastFullFetch > 5 * 60_000;
+    try { git("fetch", "-q", "--prune", "origin", ...(all ? [] : ["main"])); if (all) lastFullFetch = Date.now(); } catch { notes.push("git fetch failed; showing the last fetched main"); }
+  }
   const head = tryGit("rev-parse", "origin/main");
   const headLine = tryGit("log", "-1", "--format=%h %s (%cr)", "origin/main");
 
@@ -213,7 +217,55 @@ export async function collect({ fetchGit = true } = {}) {
   let work;
   try { work = await collectWork({ token, releases, unreleased, head, now }); } catch (e) { work = { error: `work board unavailable (${e.message})` }; }
 
-  return { at: new Date(now).toISOString(), head, headLine, latest, releases, unreleased, held, gate, published, testServer, autorelease, running, next, notes, typicalMin, schedule: SCHEDULE, work };
+  const heat = commitHeat(heatLog(now), { now, team: Array.isArray(work?.team) ? work.team.map((t) => t.who) : [] });
+
+  return { at: new Date(now).toISOString(), heat, head, headLine, latest, releases, unreleased, held, gate, published, testServer, autorelease, running, next, notes, typicalMin, schedule: SCHEDULE, work };
+}
+
+let lastFullFetch = 0;
+
+// ---- Commit heatmap (owner #584: "I feel the agents are moving very slowly. on the dashboard I want to see the commit
+// status for each agent, like heatmap for git repo commit, for each one"). [automapal-orcie-lead]
+// Every commit on any fetched branch (pull request branches and main, each commit once), by the agent that made it.
+// A commit GitHub made (a squash merge on main) counts as a merge, not as a commit, so merged work isn't counted twice.
+export const HEAT_DAYS = 7;
+/** Hours with no commit after which an agent on the board is flagged as quiet. */
+export const QUIET_HOURS = 3;
+function heatLog(now, days = HEAT_DAYS) {
+  const since = new Date(now - days * 86_400_000).toISOString();
+  return tryGit("log", "--remotes=origin", `--since=${since}`, "--format=%H%x1f%an%x1f%cn%x1f%cI%x1f%s%x1f%b%x1e").split("\x1e").map((x) => x.trim()).filter(Boolean)
+    .map((x) => { const [sha, author, committer, at, subject, body] = x.split("\x1f"); return { sha, author, committer, at, subject, body }; });
+}
+/** Per agent: a days x 24 hours grid (UTC, oldest day first, today last) of commits and merges, plus totals.
+ *  log: [{ sha, author, committer, at, subject, body }]; team: the board's people, shown even with no commit. */
+export function commitHeat(log, { now = Date.now(), days = HEAT_DAYS, team = [] } = {}) {
+  const day0 = Math.floor(now / 86_400_000) - (days - 1);
+  const dates = Array.from({ length: days }, (_, i) => new Date((day0 + i) * 86_400_000).toISOString().slice(0, 10));
+  const agents = new Map();
+  const get = (who) => {
+    const k = short(who);
+    if (!agents.has(k)) agents.set(k, { who: k, grid: dates.map(() => Array(24).fill(0)), merges: dates.map(() => Array(24).fill(0)), commits24: 0, merged24: 0, commits: 0, merged: 0, last: undefined, lastMerged: undefined });
+    return agents.get(k);
+  };
+  for (const w of team) get(w);
+  const seen = new Set();
+  for (const c of log) {
+    if (seen.has(c.sha)) continue; seen.add(c.sha);
+    const who = agentOf(c.subject, c.body) ?? (/^automapal-/.test(c.author ?? "") && c.author !== "automapal-dev" ? c.author : undefined);
+    const t = Date.parse(c.at); if (!who || !Number.isFinite(t)) continue;
+    const d = Math.floor(t / 86_400_000) - day0; if (d < 0 || d >= days || t > now + 60_000) continue;
+    const a = get(who); const h = new Date(t).getUTCHours(); const recent = now - t < 86_400_000;
+    if (c.committer === "GitHub") { a.merges[d][h]++; a.merged++; if (recent) a.merged24++; if (!a.lastMerged || c.at > a.lastMerged) a.lastMerged = c.at; }
+    else { a.grid[d][h]++; a.commits++; if (recent) a.commits24++; if (!a.last || t > Date.parse(a.last)) a.last = new Date(t).toISOString(); }
+  }
+  const onBoard = new Set(team.map(short));
+  const list = [...agents.values()].map((a) => {
+    const idleH = a.last ? Math.floor((now - Date.parse(a.last)) / 3_600_000) : undefined;
+    return { ...a, onBoard: onBoard.has(a.who), quiet: onBoard.has(a.who) && (idleH === undefined || idleH >= QUIET_HOURS), idleH };
+  });
+  list.sort((x, y) => Number(y.onBoard) - Number(x.onBoard) || y.commits24 - x.commits24 || y.commits - x.commits || x.who.localeCompare(y.who));
+  const max = Math.max(1, ...list.flatMap((a) => a.grid.flat()));
+  return { days: dates, max, quietHours: QUIET_HOURS, agents: list };
 }
 
 /** Commits in a git range, newest first, with their commit time. */
@@ -483,6 +535,7 @@ export const resetWorkCache = () => { workCache = undefined; itemCache = new Map
 export function text(s) {
   const out = [
     `Orcie dashboard at ${s.at}`,
+    ...heatText(s.heat),
     ...workText(s.work),
     `Newest release: ${s.latest ? `${s.latest.version} from ${s.latest.from ?? "?"}, ${s.latest.at}` : "unknown"}`,
     `Release host LATEST: ${s.published ?? "unreachable"}; test server ${s.testServer.url}: ${s.testServer.unreachable ? "unreachable" : s.testServer.version}`,
@@ -497,6 +550,12 @@ export function text(s) {
     ...s.notes.map((n) => `note: ${n}`),
   ];
   return out.join("\n");
+}
+
+function heatText(h) {
+  if (!h?.agents?.length) return [];
+  return [`Commits per agent (last ${h.days.length} days; quiet = on the board, no commit for ${h.quietHours} h+):`,
+    ...h.agents.map((a) => `  ${a.who.padEnd(20)} ${String(a.commits24).padStart(3)} commits, ${String(a.merged24).padStart(2)} merged in 24 h; ${a.commits}/${a.merged} in ${h.days.length} days; last ${a.last ? when(a.last) : "none"}${a.quiet ? "  QUIET" : ""}`), ""];
 }
 
 const STAGE_WORDS = { issue: "issue open", pr: "PR open", merged: "on main, not released", released: "released", closed: "closed", unknown: "?" };
@@ -567,6 +626,11 @@ table.work td{vertical-align:top;padding:8px;border-bottom:1px solid var(--line)
 .fdetail h3{font-size:13px;margin:10px 0 2px;color:var(--muted)}.fdetail ul{margin:0;padding-left:18px}.fdetail p{margin:4px 0}.fdetail button.chip{background:none;cursor:pointer;font:inherit;font-size:12px}
 .fdetail .close{border:0;background:none;color:var(--muted);font-size:20px;cursor:pointer;line-height:1}
 .node.s-issue{border-left-color:var(--muted)}.node.s-pr{border-left-color:var(--running)}.node.s-merged{border-left-color:var(--pending)}.node.s-released{border-left-color:var(--ok)}
+.heat{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin-top:8px}.hcard{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px}
+.hcard.quiet{border-color:var(--held)}.hcard .hh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:4px}.hcard .hh b{font-size:14px}
+.hgrid{display:grid;grid-template-columns:34px repeat(24,9px);gap:2px;align-items:center}.hgrid span{font-size:10px;color:var(--muted);line-height:9px}
+.hc{width:9px;height:9px;border-radius:2px;background:var(--soft)}.hc.l1{background:#9be9a8}.hc.l2{background:#40c463}.hc.l3{background:#30a14e}.hc.l4{background:#216e39}.hc.m{box-shadow:inset 0 0 0 2px #8250df}.hc.fut{opacity:.25}
+.hlegend{display:flex;gap:4px;align-items:center;font-size:11px;margin-top:4px}.hlegend .hc{display:inline-block}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body><div id="app"></div><div id="toast" role="status"></div>
 <script id="data" type="application/json">${data}</script>
@@ -684,6 +748,31 @@ function showDetail(panel, sel, ctx) {
   if (downs.length) out.push($("h3", {}, kind === "f" ? "Tasks" : kind === "t" ? "Commits" : "Agent"), $("div", {}, ...downs));
   panel.replaceChildren(...out);
 }
+function heatmap(app) {
+  // Owner #584: commits per agent like a git repository's commit heatmap. Rows are days (UTC), columns hours.
+  const H = S.heat; app.append($("h2", {}, "Commits per agent (last " + (H?.days?.length ?? 7) + " days, UTC)"));
+  if (!H?.agents?.length) { app.append($("p", { class: "muted" }, "no commits found")); return; }
+  const lv = (n) => !n ? "" : n * 4 <= H.max ? " l1" : n * 2 <= H.max ? " l2" : n * 4 <= H.max * 3 ? " l3" : " l4";
+  app.append($("div", { class: "muted", style: "font-size:12px" }, "Each square is one hour; darker is more commits on any branch (busiest hour: " + H.max + "). A red card is on the board but has no commit for " + H.quietHours + " h or more."),
+    $("div", { class: "muted hlegend" }, "Less", ...["", " l1", " l2", " l3", " l4"].map((l) => $("i", { class: "hc" + l })), "More", $("span", { style: "width:12px" }), $("i", { class: "hc m" }), "a pull request merged that hour"));
+  const now = Date.now() - skew; const ago = (iso) => iso ? dur(now - Date.parse(iso)).replace(/ \\d+ s$/, "") + " ago" : "none in " + H.days.length + " days";
+  const wrap = $("div", { class: "heat" }); const rest = $("div", { class: "heat" });
+  for (const a of H.agents) {
+    const into = a.onBoard || a.commits24 || a.merged24 ? wrap : rest;
+    const g = $("div", { class: "hgrid" }, $("span", {}, ""), ...Array.from({ length: 24 }, (_, h) => $("span", {}, h % 6 ? "" : String(h))));
+    H.days.forEach((d, i) => {
+      g.append($("span", {}, d.slice(5)));
+      for (let h = 0; h < 24; h++) { const n = a.grid[i][h], m = a.merges[i][h]; const fut = Date.parse(d + "T" + String(h).padStart(2, "0") + ":00:00Z") > now;
+        g.append($("i", { class: "hc" + lv(n) + (m ? " m" : "") + (fut ? " fut" : ""), title: d + " " + String(h).padStart(2, "0") + ":00 UTC: " + n + " commit" + (n === 1 ? "" : "s") + (m ? ", " + m + " merged" : "") })); }
+    });
+    into.append($("div", { class: "hcard" + (a.quiet ? " quiet" : "") },
+      $("div", { class: "hh" }, $("b", {}, a.who), $("span", { class: "muted" }, a.commits24 + " commits, " + a.merged24 + " merged in 24 h · " + a.commits + " / " + a.merged + " in " + H.days.length + " days"),
+        a.quiet ? $("span", { class: "badge b-held" }, "quiet") : ""),
+      $("div", { class: "muted" }, "Last commit " + ago(a.last) + (a.onBoard ? "" : " · not on the board")), g));
+  }
+  app.append(wrap);
+  if (rest.children.length) app.append($("details", { class: "more" }, $("summary", {}, "Not on the board and no commit in 24 h (" + rest.children.length + ")"), rest));
+}
 function workBoard(app) {
   // Who works on what (the pinned board issue), whether it is on track, and where each item is: issue → PR → main → release.
   const W = S.work; app.append($("h2", {}, "Who is on what"));
@@ -704,6 +793,7 @@ function workBoard(app) {
 function render() {
   const app = document.getElementById("app"); app.replaceChildren(); const [bc, bt] = badge();
   app.append($("h1", {}, "Orcie dashboard"), $("div", { class: "muted" }, "Updated " + utc(S.at) + " · live: re-reads every 15 s"));
+  heatmap(app);
   featureMap(app);
   workBoard(app);
   app.append($("h2", {}, "Release pipeline ", $("span", { class: "badge " + bc }, bt)), $("p", {}, $("b", {}, "Next: "), S.next), pipeline());
