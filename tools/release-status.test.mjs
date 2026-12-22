@@ -89,7 +89,7 @@ test("GitHub token: env first, else gh auth token, else none", async () => {
 });
 
 // ---- Work board [automapal-orcie-lead]
-import { branchesOf, collectWork, commitsNaming, dueAt, parseBoard, pullsFor, refsOf, resetWorkCache, stageOf, trackOf } from "./release-status.mjs";
+import { branchesOf, buildGraph, collectWork, commitInfo, commitsNaming, dueAt, parseBoard, pullsFor, refsOf, resetWorkCache, stageOf, trackOf } from "./release-status.mjs";
 
 const BOARD = `Pinned board.
 
@@ -191,10 +191,44 @@ test("the work board: rows, item stages, PRs and open issues nobody has; no toke
   assert.deepEqual(w.unowned.map((i) => i.number), [300]);
   assert.deepEqual(w.pulls.map((p) => [p.number, p.onBoard]), [[580, true], [24, false]]);
   assert.deepEqual(w.counts, { on: 1, risk: 1, off: 1 });
+  assert.ok(w.graph.features.some((f) => f.id === "f:562" && f.title === "OpenAI-only servers"), "board issues are the map's features");
+  assert.ok(w.graph.tasks.some((t) => t.id === "p:580" && t.features.includes("f:562")), "the board's PR is a task of its issue");
   const n = asked.length;
   await collectWork({ token: "t", releases: [], unreleased: [], head: "", now: now + 30_000, fetchImpl });
   assert.equal(asked.length, n, "asked at most once a minute");
   const page = html({ at: "2026-12-22T01:30:00Z", releases: [], unreleased: [], gate: { state: "ok" }, testServer: { url: "x" }, notes: [], next: "", work: { ...w, team: [{ ...w.team[0], now: "</script><b>x" }] } });
   assert.ok(!page.includes("</script><b>x"), "board text is escaped on the page");
   assert.match(text({ at: "x", releases: [], unreleased: [], gate: { state: "ok" }, testServer: { url: "x" }, notes: [], next: "", work: w }), /automapal-orcie-fe\s+AT RISK \(no push in 4h\)/);
+});
+
+test("feature map: a main commit's issues, agent and pull request", () => {
+  assert.deepEqual(commitInfo({ subject: "[automapal-orcie-be-4] #568: downloads (#571)", body: "" }), { refs: [568], by: "automapal-orcie-be-4", pr: 571 });
+  assert.deepEqual(commitInfo({ subject: "GAPS: tidy (#590)", body: "closes #12\n\nAgent: automapal-commander\n" }), { refs: [12], by: "automapal-commander", pr: 590 });
+  assert.deepEqual(commitInfo({ subject: "plain", body: "" }), { refs: [], by: undefined, pr: undefined });
+});
+
+test("feature map: features from the board, tasks from open and merged PRs, commits, agents; many-to-many and ordered", () => {
+  const rows = [{ who: "automapal-orcie-be", now: "#562 bridge (PR #580)", next: ["#455"] }, { who: "automapal-orcie-fe", now: "#568", next: [] }];
+  const pulls = [{ number: 580, title: "#562 #558: bridge", url: "u580", by: "automapal-orcie-be" }, { number: 24, title: "old", url: "u24" }];
+  const prCommits = new Map([[580, [{ sha: "a".repeat(40), message: "[automapal-orcie-be] first" }, { sha: "b".repeat(40), message: "second\n\nAgent: automapal-orcie-be-2" }]]]);
+  const log = [
+    { sha: "c".repeat(40), subject: "[automapal-orcie-fe] #568: panel (#578)", body: "" },
+    { sha: "d".repeat(40), subject: "[automapal-orcie-be] #568: storage (#571)", body: "" },
+    { sha: "e".repeat(40), subject: "[automapal-orcie-be] #999: unrelated (#9)", body: "" },
+  ];
+  const item = (n) => ({ number: n, title: `t${n}`, url: `u${n}`, stage: "issue", pr: n === 580 || n === 24 });
+  const g = buildGraph({ rows, pulls, prCommits, log, item, stageOfSha: (sha) => (sha.startsWith("d") ? { stage: "released", version: "0.1.2" } : { stage: "merged" }) });
+  assert.deepEqual(g.features.map((f) => f.id), ["f:568", "f:455", "f:558", "f:562"], "most-held-up first, then by number");
+  const t = Object.fromEntries(g.tasks.map((x) => [x.id, x]));
+  assert.deepEqual(t["p:580"].features.sort(), ["f:558", "f:562"], "one PR, two features");
+  assert.deepEqual([t["p:578"].stage, t["p:571"].stage, t["p:571"].version], ["merged", "released", "0.1.2"]);
+  assert.equal(t["plan:455:automapal-orcie-be"].stage, "issue", "a named issue with no PR is a planned task");
+  assert.ok(!t["p:24"] && !t["p:9"], "PRs and commits outside the board's features stay off the map");
+  assert.deepEqual(g.commits.filter((c) => c.tasks[0] === "p:580").map((c) => [c.label, c.agent]), [["bbbbbbbb", "a:automapal-orcie-be-2"], ["aaaaaaaa", "a:automapal-orcie-be"]], "newest first, the trailer names the agent");
+  assert.deepEqual(g.agents.find((a) => a.id === "a:automapal-orcie-be"), { id: "a:automapal-orcie-be", label: "be", commits: 2 }, "an agent makes many commits");
+  const idx = (id) => g.tasks.findIndex((x) => x.id === id);
+  assert.ok(idx("p:578") < idx("plan:455:automapal-orcie-be") && idx("plan:455:automapal-orcie-be") < idx("p:580"), "tasks sit under their features");
+  assert.equal(buildGraph({ rows, pulls, log, item, maxMerged: 1 }).tasks.filter((x) => x.features.includes("f:568") && x.stage !== "issue").length, 1, "newest merged PRs only");
+  const page = html({ at: "x", releases: [], unreleased: [], gate: { state: "ok" }, testServer: { url: "x" }, notes: [], next: "", work: { team: [], unowned: [], pulls: [], counts: {}, graph: { ...g, features: [{ ...g.features[0], title: "</script><b>x" }] } } });
+  assert.ok(!page.includes("</script><b>x"), "map text is escaped on the page");
 });
