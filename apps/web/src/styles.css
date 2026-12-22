@@ -1245,6 +1245,27 @@ input.switch:disabled { opacity: .55; cursor: default; }
 /* Profile form: two short sections; instructions folded away. */
 .profile-form .form-section { margin: 14px 0 2px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .profile-form details.instructions summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+/* Profile form aligned with Hire and Settings: same width, field, button and card styling. */
+.profile-form { max-width: 560px; gap: 14px; }
+.profile-form h1 { display: flex; align-items: center; font-size: 17px; }
+.profile-form > .hint { font-size: 13px; }
+.profile-form .profile-field { gap: 6px; }
+.profile-form .profile-field .label-row { font-weight: 600; }
+.profile-form input:not([type="checkbox"]), .profile-form textarea { padding: 6px 8px; border-radius: 6px; }
+.profile-form input:focus-visible, .profile-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.profile-form .form-section { margin: 10px 0 0; padding-top: 16px; border-top: 1px solid var(--line); }
+.profile-form > .form-section:first-of-type { border-top: 0; padding-top: 0; }
+.profile-form details.instructions { border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; }
+.profile-form details.instructions[open] { padding-bottom: 12px; }
+.profile-form details.instructions > summary { padding: 10px 0; font-size: 13px; }
+.profile-form details.instructions > summary .req { font-weight: 400; color: var(--muted); }
+.profile-form .check.web-toggle { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.profile-form .check.web-toggle:has(input:disabled) { opacity: .6; cursor: default; }
+.profile-form .profile-rooms ul { border: 1px solid var(--line); border-radius: 8px; gap: 0; }
+.profile-form .profile-rooms li { padding: 2px 12px; }
+.profile-form .profile-rooms li + li { border-top: 1px solid var(--line); }
+.profile-form .profile-actions { gap: 8px; flex-wrap: wrap; padding-top: 4px; }
+.profile-form .profile-actions button { height: 34px; padding: 0 14px; border-radius: 8px; font-weight: 600; }
 
 /* D58(d)/D62: why an agent's browser can't be used right now, under the header's status line. */
 .chat-status.browser-note { color: var(--warn-text); font-size: 12px; margin-top: 2px; }
