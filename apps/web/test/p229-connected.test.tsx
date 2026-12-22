@@ -45,6 +45,25 @@ describe("#229 connected agents (web)", () => {
     await waitFor(() => expect(cred.value).toBe(""));
     expect(document.body.textContent).not.toContain("sk-secret-123");
   });
+  it("the consent still names the agent and service while the sign-in is in flight", async () => {
+    const api = mk([]);
+    let finish: (v: AgentView) => void = () => {};
+    api.signInConnector.mockImplementationOnce(() => new Promise<AgentView>((r) => { finish = r; }));
+    render(<ConnectedAgentsSection api={api} onSignedOut={() => {}} />);
+    await screen.findByTestId("connect-form");
+    fill();
+    fireEvent.click(screen.getByTestId("connect-submit"));
+    fireEvent.click(screen.getByTestId("connector-consent-yes"));
+    await waitFor(() => expect(api.signInConnector).toHaveBeenCalled());
+    const text = screen.getByTestId("connector-consent").textContent ?? "";
+    expect(text).toContain("Acme");
+    expect(text).toContain("Acme Cloud");
+    finish(view("c9", "Acme", "connected"));
+    await screen.findByTestId("connect-note");
+    expect(screen.queryByTestId("connector-consent")).toBeNull();
+    expect((screen.getByTestId("connect-name") as HTMLInputElement).value).toBe("");
+    expect((screen.getByTestId("connect-service") as HTMLInputElement).value).toBe("");
+  });
   it("Cancel on the consent sends nothing and keeps the form", async () => {
     const api = mk([]);
     render(<ConnectedAgentsSection api={api} onSignedOut={() => {}} />);
