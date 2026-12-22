@@ -2099,6 +2099,19 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   background: color-mix(in srgb, var(--warn) 18%, var(--bg)); color: var(--text, inherit); border: 1px solid var(--warn); }
 @media (max-width: 640px) { .usage-who .ran-model { align-items: flex-end; text-align: right; } }
 
+/* #558: the Local model card on Settings → AI providers. Tokens only, so light and dark both follow; wraps at 390. */
+.local-card .account-row.local-endpoint { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
+.local-card .local-url { overflow-wrap: anywhere; word-break: break-all; }
+.local-card .account-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 200px; }
+.local-card .local-models { list-style: none; margin: 0; padding: 0; flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.local-card .local-models li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.local-card .local-models code { overflow-wrap: anywhere; }
+.local-card .account-add { display: grid; gap: 8px; max-width: 460px; }
+.local-card .account-add input { width: 100%; box-sizing: border-box; }
+.local-chip { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); white-space: nowrap; }
+.local-chip.ok { color: var(--ok-text); border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
+.local-chip.warn { color: var(--warn-text); border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+@media (max-width: 480px) { .local-card .account-actions { flex: 1 1 100%; } .local-card .account-actions button { min-height: 40px; } }
 /* #568: downloads in the browser panel */
 .bp-downloads { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); }
 .bp-downloads h3 { margin: 0; font-size: 13px; }

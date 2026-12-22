@@ -1,6 +1,7 @@
 // The hire wizard (lead, 2026-12-04): a guided form that writes the hire request into HR's DM. It hires nothing itself:
 // the owner reads the request in HR's message box and sends it, and HR does the hiring as always (no second way to hire).
 // Adapted under D38 from the earlier Orcie "Hire an agent" dialog (name, role, resources, web tools, notes): plain JSX.
+import { endpointOptions, pickEndpoint } from "./localModels";
 import { ModelSelect } from "./ModelSelect";
 import { orgOptions } from "./OrgTreeList";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -70,6 +71,7 @@ export function hirePrompt(d: HireDraft): string {
     line("Reports to", d.managerName),
     d.provider ? `AI provider: ${d.provider.name} (${d.provider.id})` : "",
     d.provider && d.model ? `Model: ${d.model}` : "",
+    d.provider?.id === "local" && d.providerAccount ? `Local endpoint: ${d.providerAccount.label}` : "",
     `Size: ${SIZES[d.size]}`,
     line("Skills", d.skills ?? ""),
     line("Starting memory", d.startingMemory ?? ""),
@@ -221,7 +223,7 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
   const accountPicker = showAccount ? (
     <label>{tr("hire.account")}
       <select data-testid="hire-account" value={d.providerAccount?.id ?? signedInAccounts[0]?.id ?? ""}
-        onChange={(e) => { const a = signedInAccounts.find((x) => x.id === e.target.value); setD((o) => ({ ...o, providerAccount: a ? { id: a.id, label: a.label } : undefined })); }}>
+        onChange={(e) => { const a = signedInAccounts.find((x) => x.id === e.target.value); const first = chosen?.byAccount?.[e.target.value]?.models[0]; setD((o) => ({ ...o, providerAccount: a ? { id: a.id, label: a.label } : undefined, ...(first !== undefined ? { model: first } : {}) })); }}>
         {signedInAccounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
       </select>
     </label>
@@ -232,6 +234,11 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
   const [hostError, setHostError] = useState<string | undefined>(undefined);
   const claude = known.find((p) => p.id === "claude" && p.models.length > 0);
   const chosen = providers?.find((p) => p.id === d.provider?.id);
+  const localId = chosen?.id === "local" ? pickEndpoint(chosen.byAccount, d.providerAccount?.id) : undefined;
+  const localEp = localId !== undefined ? chosen?.byAccount?.[localId] : undefined;
+  // The model must be one of the endpoint's own; when the endpoint (or its list) changes underneath, follow it.
+  const localModel = localEp !== undefined ? (d.model !== undefined && localEp.models.includes(d.model) ? d.model : localEp.models[0]) : undefined;
+  useEffect(() => { if (localModel !== undefined && localModel !== d.model) setD((o) => ({ ...o, model: localModel })); }, [localModel, d.model]);
   const noProvider = providers !== undefined && providers.length === 0;
   const name = d.name.trim();
   const nameBad = name !== "" && !AGENT_NAME_PATTERN.test(name);
@@ -366,10 +373,19 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
             <p className="hint" data-testid="hire-ai-signin">{rich(tr("hire.aiSignIn", { names: known.filter((p) => !p.signedIn && p.models.length > 0).map((p) => p.name).join(tr("hire.or")) }), { link: onOpenSettings
               ? <button type="button" className="link" data-testid="hire-settings-link" onClick={onOpenSettings}>{tr("hire.signInLinkLower")}</button> : tr("hire.signInLinkLower") })}</p>
           ) : null}
-          <ModelSelect className="hire-model-field" caption={tr("hire.model")} testId="hire-model" value={d.model ?? chosen.defaultModel}
-            onChange={(v) => set("model", chosen.models.includes(v) ? v : chosen.defaultModel)}
-            options={[...chosen.models.map((m) => ({ value: m, label: m === chosen.defaultModel ? tr("hire.recommended", { model: modelLabel(m) }) : modelLabel(m) })),
+          {chosen.id === "local" && chosen.byAccount !== undefined && Object.keys(chosen.byAccount).length >= 2 ? (
+            <label>{tr("local.endpoint")}
+              <select data-testid="hire-local-endpoint" value={localId ?? ""}
+                onChange={(e) => { const v = e.target.value; const e2 = chosen.byAccount?.[v]; setD((o) => ({ ...o, providerAccount: e2 ? { id: v, label: e2.label } : undefined, ...(e2?.models[0] !== undefined ? { model: e2.models[0] } : {}) })); }}>
+                {Object.entries(chosen.byAccount).map(([id, e2]) => <option key={id} value={id}>{e2.label}</option>)}
+              </select>
+            </label>
+          ) : null}
+          <ModelSelect className="hire-model-field" caption={tr("hire.model")} testId="hire-model" value={localModel ?? d.model ?? chosen.defaultModel}
+            onChange={(v) => set("model", (localEp ?? chosen).models.includes(v) ? v : (localEp ?? chosen).models[0] ?? chosen.defaultModel)}
+            options={localEp !== undefined ? endpointOptions(localEp, tr) : [...chosen.models.map((m) => ({ value: m, label: m === chosen.defaultModel ? tr("hire.recommended", { model: modelLabel(m) }) : modelLabel(m) })),
               ...(chosen.unsupported ?? []).map((m) => ({ value: m, label: tr("hire.notSupported", { model: modelLabel(m) }), disabled: true }))]} />
+          {localEp !== undefined ? <p className="hint" data-testid="hire-local-usage">{tr("local.usage")}</p> : null}
           <p className="hint" data-testid="hire-provider-note">{tr("hire.providerNote")}</p>
         </fieldset>
       ) : null}

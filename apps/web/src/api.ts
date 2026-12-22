@@ -553,7 +553,7 @@ export function providerSwitchOf(v: unknown): ProviderSwitchView | undefined {
   if (!v || typeof v !== "object") return undefined;
   const r = v as Record<string, unknown>;
   if (typeof r["providerId"] !== "string" || !isValidId(r["providerId"])) return undefined;
-  if (typeof r["model"] !== "string" || !MODEL_NAME.test(r["model"])) return undefined;
+  if (typeof r["model"] !== "string" || !LOCAL_MODEL_NAME.test(r["model"])) return undefined;
   if (r["stage"] !== "waiting" && r["stage"] !== "restarting") return undefined;
   const at = typeof r["startedAt"] === "string" && !Number.isNaN(Date.parse(r["startedAt"])) ? r["startedAt"] : "";
   return { providerId: r["providerId"], model: r["model"], startedAt: at, stage: r["stage"] };
@@ -912,14 +912,31 @@ export function normalizeProviderSetup(raw: unknown): ProviderSetupStatus {
     ? o.errorCode as ProviderSetupErrorCode : undefined;
   return { state, steps, step, percent, ...(error ? { error } : {}), ...(errorCode ? { errorCode } : {}) };
 }
+/** #558: a local endpoint as the card shows it; anything the server mis-shapes is dropped (the address is shown to the owner, so it is kept as text only). */
+export interface LocalEndpoint { readonly id: string; readonly label: string; readonly baseUrl: string; readonly hasKey: boolean; readonly models: readonly string[]; readonly toolsOk: Readonly<Record<string, boolean>>; readonly lastCheck: string }
+export function normalizeLocalEndpoint(raw: unknown): LocalEndpoint | undefined {
+  const a = raw as Record<string, unknown> | null;
+  if (!a || typeof a["id"] !== "string" || !isValidId(a["id"]) || typeof a["label"] !== "string") return undefined;
+  const toolsOk: Record<string, boolean> = {};
+  const t = a["toolsOk"];
+  if (t && typeof t === "object") for (const [k, v] of Object.entries(t)) if (typeof v === "boolean" && LOCAL_MODEL_NAME.test(k)) toolsOk[k] = v;
+  return { id: a["id"], label: a["label"], baseUrl: typeof a["baseUrl"] === "string" ? a["baseUrl"].slice(0, 300) : "", hasKey: a["hasKey"] === true,
+    models: modelList(a["models"], LOCAL_MODEL_NAME), toolsOk, lastCheck: typeof a["lastCheck"] === "string" ? a["lastCheck"] : "" };
+}
 /** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
 export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string;
   /** D123: models the account lists that Orcie can't drive yet; shown greyed, never picked, and never in `models`. */
-  readonly unsupported?: readonly string[] }
+  readonly unsupported?: readonly string[];
+  /** #558: a local provider's models per endpoint (account id): the picker shows an endpoint's own models; `models` is their union. */
+  readonly byAccount?: Readonly<Record<string, LocalEndpointModels>> }
+/** #558: one endpoint's models and, per model, whether the probe's tool-call round trip worked (a missing entry counts as OK). */
+export interface LocalEndpointModels { readonly label: string; readonly models: readonly string[]; readonly toolsOk: Readonly<Record<string, boolean>> }
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 /** An account can list every model it offers (dozens); a bad entry or a repeat is dropped, and 500 is plenty. */
 const MAX_MODELS = 500;
-const modelList = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((m): m is string => typeof m === "string" && MODEL_NAME.test(m)))].slice(0, MAX_MODELS) : []);
+/** #558: a local server names models as it likes (Ollama `qwen2.5-coder:7b`, LM Studio `org/model`); these never reach a CLI flag. */
+const LOCAL_MODEL_NAME = /^[a-z0-9][a-z0-9._:/-]{0,127}$/i;
+const modelList = (v: unknown, re: RegExp = MODEL_NAME): string[] => (Array.isArray(v) ? [...new Set(v.filter((m): m is string => typeof m === "string" && re.test(m)))].slice(0, MAX_MODELS) : []);
 export interface ThreadView { readonly parent: MessageView; readonly replies: readonly MessageView[] }
 export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
 
@@ -1442,6 +1459,25 @@ export class Api {
     }
     return out;
   }
+  /** #558, owner only: the local model endpoints with the models each lists. Rows the server mis-shapes are dropped. */
+  async localEndpoints(): Promise<readonly LocalEndpoint[]> {
+    const b = await this.call<{ accounts?: unknown }>("GET", "/api/providers/local/accounts");
+    return (Array.isArray(b?.accounts) ? b.accounts : []).flatMap((a) => { const e = normalizeLocalEndpoint(a); return e ? [e] : []; });
+  }
+  /** #558: register an endpoint; the server probes it first and keeps it only if the probe passes. 400 local_bad_url | bad_label, 409 label_taken, 502 local_unreachable | local_not_anthropic_api. */
+  async addLocalEndpoint(body: { label: string; baseUrl: string; key?: string }): Promise<LocalEndpoint> {
+    const r = await this.call<{ account?: unknown }>("POST", "/api/providers/local/accounts", { label: body.label, baseUrl: body.baseUrl, ...(body.key ? { key: body.key } : {}) });
+    const e = normalizeLocalEndpoint(r?.account);
+    if (!e) throw new Error("unexpected endpoint answer");
+    return e;
+  }
+  /** #558: probe an endpoint again; its models and tool marks are refreshed. Same refusals as adding. */
+  async checkLocalEndpoint(accountId: string): Promise<LocalEndpoint> {
+    const r = await this.call<{ account?: unknown }>("POST", `/api/providers/local/accounts/${Api.id(accountId)}/check`, {});
+    const e = normalizeLocalEndpoint(r?.account);
+    if (!e) throw new Error("unexpected endpoint answer");
+    return e;
+  }
   /** #474: rename one account. 409 label_taken, 400 bad_label, 404 account_unknown. */
   async renameProviderAccount(providerId: string, accountId: string, label: string): Promise<void> {
     await this.call("PATCH", `/api/providers/${Api.id(providerId)}/accounts/${Api.id(accountId)}`, { label });
@@ -1849,7 +1885,16 @@ export class Api {
       if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
       const listed = modelList(p.models);
       const no = new Set(modelList(p.unsupported).filter((m) => listed.includes(m)));
-      const models = listed.filter((m) => !no.has(m));
+      let models = listed.filter((m) => !no.has(m));
+      if (p.id === "local") {
+        // #558: no fixed list; the models are the endpoints'. Read them here so the picker can group by endpoint.
+        const byAccount: Record<string, LocalEndpointModels> = {};
+        for (const e of await this.localEndpoints().catch(() => [] as readonly LocalEndpoint[])) if (e.models.length > 0) byAccount[e.id] = { label: e.label, models: e.models, toolsOk: e.toolsOk };
+        const all = [...new Set(Object.values(byAccount).flatMap((e) => e.models))];
+        if (all.length === 0) continue;
+        out.push({ id: "local", name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : "local", signedIn: p.signedIn === true, models: all, defaultModel: all[0]!, byAccount });
+        continue;
+      }
       if (models.length === 0) continue;
       const def = typeof p.defaultModel === "string" && models.includes(p.defaultModel) ? p.defaultModel : models[0]!;
       out.push({ id: p.id, name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : p.id, signedIn: p.signedIn === true, models, defaultModel: def, ...(no.size > 0 ? { unsupported: [...no] } : {}) });
@@ -1867,7 +1912,7 @@ export class Api {
     }
     if (r.cpus !== undefined) { if (!Number.isInteger(r.cpus) || r.cpus < 1) throw new Error("invalid cpus"); body["cpus"] = r.cpus; }
     if (r.memoryMb !== undefined) { if (!Number.isInteger(r.memoryMb) || r.memoryMb % 1024 !== 0 || r.memoryMb < 1024) throw new Error("invalid memory"); body["memoryMb"] = r.memoryMb; }
-    if (r.model !== undefined) { if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(r.model)) throw new Error("invalid model"); body["model"] = r.model; }
+    if (r.model !== undefined) { if (!LOCAL_MODEL_NAME.test(r.model)) throw new Error("invalid model"); body["model"] = r.model; }
     // D100: another provider goes with one of its models, together.
     if (r.providerId !== undefined) {
       if (!isValidId(r.providerId)) throw new Error("invalid provider");
