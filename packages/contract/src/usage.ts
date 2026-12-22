@@ -65,8 +65,10 @@ export interface UsageDay { readonly day: string; readonly pricedTokens: number 
 /** An agent row; for the 7d and 30d ranges `daily` has one entry per UTC day, oldest first, gaps 0. */
 export interface UsageAgentView extends UsageLineView {
   readonly daily?: readonly UsageDay[];
-  /** #454: the agent's tokens in the range per model that ran them (the model the CLI reported; the agent's own model when it matched), most output first. Absent when no row says which provider ran. */
-  readonly byModel?: readonly UsageModelView[];
+  /** #454: the agent's tokens in the range per (model, provider) that ran them (the model the CLI reported; the agent's own model when it matched), most priced tokens first. Absent when no row says which provider ran. */
+  readonly models?: readonly UsageModelView[];
+  /** #454: true when a turn ran on a model other than the one the agent is set to in the last 24 hours (audited as `turn.model_mismatch`), not the range; absent otherwise. */
+  readonly ranMismatch24h?: boolean;
   /** #454: the model and provider the agent ran on in the range: those of its latest day with turns (the row with the most turns that day), not strictly the last turn; absent when nothing ran, or the rows predate the provider being kept; `ranModel` alone is absent when the model was "" (the provider's default). */
   readonly ranModel?: string;
   readonly ranProviderId?: string;
@@ -75,7 +77,7 @@ export interface UsageAgentView extends UsageLineView {
 }
 
 /** #454: one model's share of an agent's range. `turns` counts a turn once, under the model that wrote most of it (so a model that only helped can show tokens and 0 turns). `providerId` is absent for rows from before it was kept. */
-export interface UsageModelView { readonly model: string; readonly providerId?: string; readonly inputTokens: number; readonly outputTokens: number; readonly turns: number }
+export interface UsageModelView { readonly model: string; /** "" for rows from before it was kept. */ readonly providerId: string; readonly tokens: UsageTokens; readonly turns: number }
 
 /** A model's name for comparing: lower case, without a "vendor/" prefix, dots as dashes ("anthropic/claude-sonnet-4.5" is "claude-sonnet-4-5"). */
 export function usageModelKey(model: string): string {

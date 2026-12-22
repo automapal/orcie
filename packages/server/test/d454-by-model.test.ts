@@ -35,10 +35,11 @@ describe("#454 per-model usage", () => {
     const usage = await j(await call("GET", "/api/usage?range=today"));
     const row = usage.agents.find((a: any) => a.key === agent.id);
     expect(row.turns).toBe(2);
-    expect(row.byModel.map((m: any) => [m.model, m.inputTokens, m.outputTokens, m.turns])).toEqual([["claude-haiku-4-5", 24, 6, 2], ["sonnet", 10, 2, 0]]);
+    expect(row.models.map((m: any) => [m.model, m.tokens.inputTokens, m.tokens.outputTokens, m.turns])).toEqual([["claude-haiku-4-5", 24, 6, 2], ["sonnet", 10, 2, 0]]);
     const audit = (await j(await call("GET", "/api/audit?kind=turn.model_mismatch"))).entries as any[];
     expect(audit).toHaveLength(1);
     expect(JSON.parse(audit[0].detail)).toEqual({ set: "sonnet", ran: "claude-haiku-4-5" });
+    expect(row.ranMismatch24h).toBe(true);
     const act = (await j(await call("GET", "/api/agents/activity?range=today"))).agents.find((a: any) => a.agentId === agent.id);
     expect(act.modelMismatch).toMatchObject({ set: "sonnet", ran: "claude-haiku-4-5", lastAt: audit[0].at });
   });
@@ -46,7 +47,8 @@ describe("#454 per-model usage", () => {
     const { call, agent, say } = await boot([{ text: "a", ran: "claude-sonnet-4-5-20250929", usage: u(10, 2) }]);
     await say();
     const row = (await j(await call("GET", "/api/usage?range=today"))).agents.find((a: any) => a.key === agent.id);
-    expect(row.byModel).toEqual([expect.objectContaining({ model: "sonnet", inputTokens: 10, outputTokens: 2, turns: 1 })]);
+    expect(row.models).toEqual([expect.objectContaining({ model: "sonnet", tokens: expect.objectContaining({ inputTokens: 10, outputTokens: 2 }), turns: 1 })]);
+    expect(row).not.toHaveProperty("ranMismatch24h");
     expect((await j(await call("GET", "/api/audit?kind=turn.model_mismatch"))).entries).toEqual([]);
     const act = (await j(await call("GET", "/api/agents/activity?range=today"))).agents.find((a: any) => a.agentId === agent.id);
     expect(act).not.toHaveProperty("modelMismatch");
