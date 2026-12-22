@@ -1755,7 +1755,10 @@ export class Api {
     const label = (v: unknown) => (typeof v === "string" && checkName(v) !== "name_invalid" ? v : undefined);
     const code = (v: unknown) => (typeof v === "string" && /^[a-z0-9_]{1,40}$/.test(v) ? v : undefined);
     const nameState = (["none", "pending", "active", "refused"] as const).find((x) => x === r.nameState);
-    const tunnel = (["off", "connecting", "on", "error"] as const).find((x) => x === r.tunnel) ?? (typeof r.tunnel === "string" ? "connecting" : undefined);
+    // Owner #614: the server says ready / refused / offline (c1Tunnel_state), not on / error. Every unknown word used to read
+    // as "connecting", so a working tunnel showed "Opening the connection…" for ever and a refusal never showed its reason.
+    const TUNNEL: Record<string, CloudTunnel> = { off: "off", connecting: "connecting", on: "on", ready: "on", error: "error", refused: "error", offline: "error" };
+    const tunnel = typeof r.tunnel === "string" ? (Object.hasOwn(TUNNEL, r.tunnel) ? TUNNEL[r.tunnel] : "connecting") : undefined;
     const name = label(r.name), pendingName = label(r.pendingName), nameError = code(r.nameError), connectError = code(r.connectError);
     // The address is shown only when it is exactly the name under the cloud's domain: never a link the server didn't mean.
     const nameDomain = domainOf(r.nameDomain);
