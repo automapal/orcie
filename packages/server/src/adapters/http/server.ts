@@ -14,9 +14,9 @@ import { keepAlive } from "./keep-alive.js";
 import { isHashedAsset, pickEncoding, precompressed, staticCacheControl } from "./static-files.js";
 import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEqual, verify as edVerify, createPublicKey, randomUUID } from "node:crypto";
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
-import { extname, join, resolve, sep } from "node:path";
+import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { DoctorBody, ExportView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
+import type { AgentSkillsView, DoctorBody, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
@@ -154,6 +154,8 @@ import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteDownloads } from "../sqlite-downloads.js";
+import { openSqliteSkills } from "../sqlite-skills.js";
+import { buildSnapshot, claudeConfigDir, diffFiles, discoverSkills, pickFiles, pruneSnapshots, skillsRoot, SkillsRefused, snapshotDir, snapshotFiles, type FoundSkill } from "../../domain/skills.js";
 import { createDownloadPump, humanSize } from "../../domain/browser-downloads.js";
 import { REQUEST_LIMITS } from "@orcie/contract";
 import { openSqliteTasks } from "../sqlite-tasks.js";
@@ -220,6 +222,8 @@ export interface ServerOptions {
   readonly webDir?: string;
   /** Test-only fake sign-in as the owner. Refused in public mode and from non-local requests. */
   readonly testLogin?: boolean;
+  /** #642: the Claude Code config folder the owner's skills are read from (default CLAUDE_CONFIG_DIR, else ~/.claude). Tests set it. */
+  readonly skillsConfigDir?: string;
   /** The machine's size, for refusing a per-agent request the host cannot give. Defaults to this machine. */
   readonly hostResources?: HostResources;
   /** Creates the HR agent on this provider if it does not exist. The provider must be registered. */
@@ -639,6 +643,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     audit.record({ kind: "export.refused", detail: "two-step sign-in not set up or not passed" }, clock.now());
     return send(res, 403, { error: "export and import need two-step sign-in set up and passed", code: "2fa_setup_required" });
   };
+  // #642: a folder the owner names for skills is absolute, with no control characters; at most SKILL_FOLDERS_MAX are kept.
+  const SKILL_FOLDERS_MAX = 20;
+  // eslint-disable-next-line no-control-regex
+  const skillFolderOk = (f: string) => isAbsolute(f) && f.length <= 4096 && !/[\u0000-\u001f\u007f]/.test(f);
+  /** #642: each picked name's folder (the first pickable skill found by that name); a name not found or refused is refused. */
+  const skillPick = (found: readonly FoundSkill[], names: readonly string[]) => {
+    const ok: Array<{ name: string; dir: string }> = [], refused: Array<{ name: string; reason: string }> = [];
+    for (const n of names) {
+      const all = found.filter((s) => s.name === n), s = all.find((x) => !x.refused);
+      if (s) ok.push({ name: n, dir: s.dir }); else refused.push({ name: n.slice(0, 64), reason: all[0]?.refused ?? "not found" });
+    }
+    return { ok, refused };
+  };
   // D131 slice 3: uploaded bundles, their previews and the kept key, in memory; <data>/imports wiped at start.
   const imports = createImports({ dataDir: opts.dataDir, workspaceId, now: () => clock.now().getTime() });
   const importHost = async () => {
@@ -746,6 +763,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   opts.containers?.useAccount?.((id) => store.agent(id)?.providerAccountId);
   opts.containers?.useBrowser((id) => browserAvailable && store.agent(id)?.browser === true);
   opts.containers?.useSudo?.((id) => store.agent(id)?.sudo === true);
+  // #642: the owner's picked skills, as a read-only snapshot under <data>/skills/<agent>/<hash> (domain/skills.ts).
+  const skillStore = openSqliteSkills(opts.dataDir);
+  opts.containers?.useSkills?.((id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; });
   // D58(d), lead's decision on #96: an agent whose browser can't start safely still runs, with the browser off. The owner is told
   // once in the agent's DM (again only after a clean start), and every refusal is audited with fixed words, never sidecar output.
   if (opts.hrProviderId !== undefined) {
@@ -2162,7 +2182,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), skills: (a) => skillStore.get(a)?.names, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -5343,6 +5363,70 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           return send(res, 200, agentView(a));
         }
+        // #642 slice 1 (docs/design/agent-skills-mcp.md §4): the owner's skills picker. Owner only, with the second step passed, on
+        // the local address too: it reads the owner's ~/.claude. A skill's folder on the owner's box is never sent.
+        case "GET /api/local/skills": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const a = store.agent(url.searchParams.get("agentId") ?? "");
+          if (!a) return notFound(res);
+          const row = skillStore.get(a.id);
+          const asked = url.searchParams.getAll("folder");
+          if (asked.some((f) => !skillFolderOk(f))) return send(res, 400, { error: "a folder must be an absolute path", code: "bad_folder" });
+          const folders = [...new Set([...(row?.folders ?? []), ...asked])].slice(0, SKILL_FOLDERS_MAX);
+          const found = discoverSkills({ configDir: opts.skillsConfigDir ?? claudeConfigDir(), folders });
+          const names = url.searchParams.has("name") ? url.searchParams.getAll("name") : [...(row?.names ?? [])];
+          const pick = skillPick(found, names);
+          const diff = diffFiles(row ? snapshotFiles(snapshotDir(opts.dataDir, a.id, row.hash)) : new Map(), pickFiles(pick.ok));
+          const view: LocalSkillsView = { skills: found.map(({ dir: _dir, ...s }) => s), picked: [...(row?.names ?? [])], folders, ...(row ? { hash: row.hash } : {}), diff };
+          return send(res, 200, view);
+        }
+        // #642: the owner's pick for an agent. A new snapshot is made, the agent restarts with it, and the old one is deleted after.
+        case "PUT /api/agents/:id/skills": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          const strs = (v: unknown, max: number) => Array.isArray(v) && v.length <= max && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 4096);
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => k !== "names" && k !== "folders") || !strs(b["names"], 200)
+            || (b["folders"] !== undefined && !strs(b["folders"], SKILL_FOLDERS_MAX))) {
+            return send(res, 400, { error: "send {names: string[], folders?: string[]}", code: "bad_body" });
+          }
+          const folders = [...new Set((b["folders"] as string[] | undefined) ?? [])];
+          if (folders.some((f) => !skillFolderOk(f))) return send(res, 400, { error: "a folder must be an absolute path", code: "bad_folder" });
+          const a = store.agent(id ?? "");
+          if (!a) return notFound(res);
+          if (!hasContainer(a)) return send(res, 409, NO_CONTAINER(a));
+          const names = b["names"] as string[];
+          const before = skillStore.get(a.id);
+          const restart = (after: () => void) => {
+            if (!opts.containers) { after(); return; }
+            router.stop(a.id);
+            const p = opts.containers.ensure(a.id).then(after, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+            pending.add(p);
+          };
+          if (names.length === 0) {
+            if (skillStore.remove(a.id)) {
+              audit.record({ kind: "skills.snapshot", agentId: a.id, detail: "removed" }, clock.now());
+              restart(() => { pruneSnapshots(opts.dataDir, a.id, undefined); });
+            }
+            const view: AgentSkillsView = { names: [], folders: [], files: 0 };
+            return send(res, 200, view);
+          }
+          const pick = skillPick(discoverSkills({ configDir: opts.skillsConfigDir ?? claudeConfigDir(), folders }), names);
+          if (pick.refused.length) return send(res, 409, { error: "some skills can't be copied", code: "skills_refused", refused: pick.refused });
+          let snap;
+          try { snap = buildSnapshot(opts.dataDir, a.id, pick.ok); } catch (e) {
+            if (e instanceof SkillsRefused) return send(res, 409, { error: "some skills can't be copied", code: "skills_refused", refused: e.refused });
+            throw e;
+          }
+          const row = skillStore.set(a.id, snap.names, snap.hash, clock.now(), folders);
+          if (before?.hash !== snap.hash || before.names.join() !== snap.names.join()) {
+            audit.record({ kind: "skills.snapshot", agentId: a.id, detail: `${snap.hash.slice(0, 12)}, ${snap.names.length} skills, ${snap.files} files` }, clock.now());
+            restart(() => { pruneSnapshots(opts.dataDir, a.id, snap.hash); skillStore.clearPrev(a.id); });
+          }
+          const view: AgentSkillsView = { names: row.names, folders: row.folders, hash: row.hash, files: snap.files };
+          return send(res, 200, view);
+        }
         case "POST /api/agents/:id/pause":
         case "POST /api/agents/:id/resume": {
           const body = await readJson(req);
@@ -6309,6 +6393,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
             if (!store.retire(a.id)) return notFound(res);
             endAgentGrants({ agentId: a.id });
+            skillStore.remove(a.id); rmSync(skillsRoot(opts.dataDir, a.id), { recursive: true, force: true }); // #642: its skills snapshot goes with it
             downloads.clear(a.id); // #568: a retired agent has no downloads listed (its storage is archived or removed with it)
             if (notices.dismissDownloads(a.id) > 0) store.publishEvent({ type: "notices", open: notices.open().length }); // #636: nor an "Allow agent to read" notice
             control.clearReport(a.id); // D124: a retired agent's status would be stale (not audited, like setting one)
@@ -7546,7 +7631,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       memory.close();
       delivery.close();
       audit.close();
-      reminders.close(); tasks.close(); selfEditStore.close(); notices.close();
+      reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close();
       requests.close();
       control.close();
       activity.close();

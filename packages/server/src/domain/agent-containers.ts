@@ -28,6 +28,8 @@ export interface AgentContainers {
   useBrowser(browserFor: (agentId: string) => boolean): void;
   /** D71: whether the agent's container gets sudo (the owner's switch). */
   useSudo?(sudoFor: (agentId: string) => boolean): void;
+  /** #642: the agent's current skills snapshot (a folder Orcie wrote, and its SHA-256), asked at every start; mounted read-only for Claude Code agents. */
+  useSkills?(skillsFor: (agentId: string) => { readonly dir: string; readonly hash: string } | undefined): void;
   /** D152: whether the last start of this sudo agent's container found /etc/ld.so.preload non-empty (or could not read it); the vault is refused for the turn then. */
   tampered?(agentId: string): boolean;
   /** D102: whether relaxed mode is on, asked at every start: then a Codex agent can have its browser too (RELAXED_BROWSER_PROVIDERS). */
@@ -133,6 +135,7 @@ export function createAgentContainers(opts: {
   let limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined = () => undefined;
   let browserFor: (agentId: string) => boolean = () => false;
   let sudoFor: (agentId: string) => boolean = () => false;
+  let skillsFor: (agentId: string) => { readonly dir: string; readonly hash: string } | undefined = () => undefined;
   let relaxedOn: () => boolean = () => false;
   // D152: agents whose sudo container had a non-empty /etc/ld.so.preload at its last start (a root agent could preload a library into the hook's node).
   const tamperedIds = new Set<string>();
@@ -153,6 +156,7 @@ export function createAgentContainers(opts: {
     token,
     useLimits(fn) { limitsFor = fn; },
     useSudo(fn) { sudoFor = fn; },
+    useSkills(fn) { skillsFor = fn; },
     tampered: (agentId) => tamperedIds.has(agentId),
     useRelaxed(fn) { relaxedOn = fn; },
     useKnown(fn) { opts.knownAgents?.(fn); },
@@ -280,6 +284,7 @@ export function createAgentContainers(opts: {
           browser = undefined;
         }
       }
+      const skills = image === opts.image ? skillsFor(agentId) : undefined;
       const info = await opts.runtime.ensure({
         ...(browser ? { browser } : {}),
         agentId, image, storageDir, env: { AGENT_TOKEN: t, AGENT_PORT: "7000" },
@@ -287,6 +292,8 @@ export function createAgentContainers(opts: {
         ...(opts.user ? { user: opts.user } : {}),
         ...diskOf(dataGbOf(agentId)),
         ...(sudoFor(agentId) ? { sudo: true } : {}),
+        // #642 slice 1: skills load through Claude Code's --plugin-dir, so only agents on the Claude Code image get the snapshot.
+        ...(skills ? { skills } : {}),
       });
       // D152: root can write /etc/ld.so.preload (not an Orcie file, so not read-only); cleared at the start, checked at every start.
       // Exit 0 = absent or empty. Anything else, or a failed check, counts as tampered (fails closed).

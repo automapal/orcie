@@ -282,6 +282,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/agents/activity", access: "owner" }, // #393
   { method: "PUT", pattern: "/api/agents/:id/limits", access: "owner" },
   { method: "PUT", pattern: "/api/agents/:id/sudo", access: "owner" },
+  { method: "GET", pattern: "/api/local/skills", access: "owner" },
+  { method: "PUT", pattern: "/api/agents/:id/skills", access: "owner" },
   { method: "DELETE", pattern: "/api/agents/:id/report", access: "owner" }, // D124: clear the agent's report; 204, audited
   { method: "POST", pattern: "/api/agents/:id/pause", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/resume", access: "owner" },

@@ -423,6 +423,22 @@ export interface SetAgentSudoBody {
   readonly on: boolean;
 }
 
+/** #642: where a skill was found on the owner's box. A folder is one the owner named ("Add a folder"). */
+export type SkillSourceView = { readonly kind: "user" } | { readonly kind: "plugin"; readonly plugin: string } | { readonly kind: "folder"; readonly folder: string };
+/** #642: one skill in the owner's picker. Never the folder it was read from; `refused` says why it can't be picked. */
+export interface SkillView { readonly name: string; readonly source: SkillSourceView; readonly description: string; readonly files: number; readonly bytes: number; readonly refused?: string }
+/** #642: the files the pick would add, change and remove against the agent's snapshot (shown before the owner confirms). */
+export interface SkillsDiffView { readonly added: readonly string[]; readonly changed: readonly string[]; readonly removed: readonly string[] }
+/**
+ * #642: GET /api/local/skills?agentId=…&folder=… (owner, second step). Every skill found, the agent's current pick and folders,
+ * and the diff the current pick would make if confirmed now (Refresh).
+ */
+export interface LocalSkillsView { readonly skills: readonly SkillView[]; readonly picked: readonly string[]; readonly folders: readonly string[]; readonly hash?: string; readonly diff?: SkillsDiffView }
+/** #642: PUT /api/agents/:id/skills, owner only, second step, CSRF. Closed body. An empty `names` removes the agent's skills. */
+export interface SetAgentSkillsBody { readonly names: readonly string[]; readonly folders?: readonly string[] }
+/** #642: the answer to PUT /api/agents/:id/skills. `refused` (409) names each skill that could not be copied and why. */
+export interface AgentSkillsView { readonly names: readonly string[]; readonly folders: readonly string[]; readonly hash?: string; readonly files: number }
+
 /** #229: a connected agent's service sign-in as the owner sees it. Nothing else about the credential is ever shown. */
 export type ConnectorStatus = "connected" | "login expired";
 /** #229: the connector part of an agent view (kind "connected"): the neutral service tag and its status, never the host path or credential. */

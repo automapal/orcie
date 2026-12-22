@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import { DownloadRefused, clearDownloads, FETCH_MAX_BYTES, openShared, writeDownloadStream, decodeDownloadName, writeFetched } from "./files.js";
-import { validModel, validSession, validSystem, type Runner } from "./claude.js";
+import { SKILL_TOOL, skillCallAllowed, validModel, validSession, validSkills, validSystem, type Runner } from "./claude.js";
 import { createModelTunnel } from "./model-tunnel.js";
 import type { ProcId } from "./sweep.js";
 
@@ -119,7 +119,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
   // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
   // ask: set when the server decides this turn's calls (D37): the question goes out on the turn's own stream and the answer
   // comes back on /decideresult. Unset (an older caller, or the D39 hook test driving /turn itself): the local rule alone.
-  const hookTurns = new Map<string, { web: boolean; browser: boolean; relaxed: boolean; limited: boolean; inFlight: Set<string>; decide: Runner["decide"]; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string) => Promise<{ username: string; password: string } | undefined> }>();
+  const hookTurns = new Map<string, { web: boolean; browser: boolean; relaxed: boolean; limited: boolean; skills: readonly string[]; inFlight: Set<string>; decide: Runner["decide"]; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string) => Promise<{ username: string; password: string } | undefined> }>();
   // D66: code-host credentials asked by git's credential helper, by request id, until /credentialresult or the turn ends.
   const credentials = new Map<string, (c: { username: string; password: string } | undefined) => void>();
   const decisions = new Map<string, (d: { allow: boolean; reason?: string }) => void>();
@@ -202,7 +202,9 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       recordStartup(m![1]!); // the first hook call of the turn comes before its first tool runs
       if (path === "/posttool") { if (id) ht.inFlight.delete(id); return json(200, { ok: true }); }
       if (typeof b["tool"] !== "string") return json(400, { error: "bad request" });
-      if (!ht.decide(b["tool"], ht.web, ht.browser, ht.relaxed, ht.limited)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
+      if (!ht.decide(b["tool"], ht.web, ht.browser, ht.relaxed, ht.limited, ht.skills.length > 0)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
+      // #642: the CLI offers its own bundled skills too; only the turn's own (orcie-skills:<name>) may load.
+      if (b["tool"] === SKILL_TOOL && !skillCallAllowed(b["input"], ht.skills)) return json(200, { allow: false, reason: "only the skills the owner gave this agent may be loaded" });
       if (ht.ask) {
         const d = await ht.ask(b["tool"], decisionInput(b["tool"], b["input"]));
         if (!d.allow) return json(200, { allow: false, reason: (d.reason ?? "refused by the platform").slice(0, 300) });
@@ -299,7 +301,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return json(400, { error: "bad json" }); }
     const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean") || (b["serverDecides"] !== undefined && typeof b["serverDecides"] !== "boolean") || (b["restricted"] !== undefined && typeof b["restricted"] !== "boolean") || (b["relaxed"] !== undefined && typeof b["relaxed"] !== "boolean") || (b["limited"] !== undefined && typeof b["limited"] !== "boolean") || (b["runtime"] !== undefined && (typeof b["runtime"] !== "string" || !/^[a-z][a-z0-9_-]{0,15}$/.test(b["runtime"]))) || (b["restricted"] === true && (b["relaxed"] === true || b["sessionId"] !== undefined || b["web"] === true || b["browser"] === true || (Array.isArray(b["images"]) && b["images"].length > 0)))) return json(400, { error: "bad request" });
+    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean") || (b["serverDecides"] !== undefined && typeof b["serverDecides"] !== "boolean") || (b["restricted"] !== undefined && typeof b["restricted"] !== "boolean") || (b["relaxed"] !== undefined && typeof b["relaxed"] !== "boolean") || (b["limited"] !== undefined && typeof b["limited"] !== "boolean") || (b["skills"] !== undefined && !validSkills(b["skills"])) || (b["runtime"] !== undefined && (typeof b["runtime"] !== "string" || !/^[a-z][a-z0-9_-]{0,15}$/.test(b["runtime"]))) || (b["restricted"] === true && ((Array.isArray(b["skills"]) && b["skills"].length > 0) || b["relaxed"] === true || b["sessionId"] !== undefined || b["web"] === true || b["browser"] === true || (Array.isArray(b["images"]) && b["images"].length > 0)))) return json(400, { error: "bad request" });
     // D150: the runtime named on the turn selects its runner (e.g. `dsh` for a DeepSeek agent); without one, the default runner.
     const runner = runnerFor(b["runtime"]);
     if (runner === undefined) return json(400, { error: "unknown runtime" });
@@ -346,7 +348,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       askedCredentials.add(rid);
       mine.emit({ type: "credential", id: rid, host });
     });
-    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, relaxed: b["relaxed"] === true, limited: b["limited"] === true, inFlight: new Set<string>(), decide: runner.decide, ...(b["serverDecides"] === true ? { ask, credential } : {}) };
+    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, relaxed: b["relaxed"] === true, limited: b["limited"] === true, skills: (b["skills"] as readonly string[] | undefined) ?? [], inFlight: new Set<string>(), decide: runner.decide, ...(b["serverDecides"] === true ? { ask, credential } : {}) };
     hookTurns.set(hookToken, ht);
     const modelKey = opts.port !== undefined ? tunnel.open(mine.emit) : undefined;
     const modelAccess = modelKey ? { root: `http://127.0.0.1:${opts.port}/model`, key: modelKey } : undefined;
@@ -354,7 +356,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
       const imagePaths = images.length > 0 ? saveImages(opts.filesDir ?? "/data/files", images) : [];
-      for await (const line of runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(b["restricted"] === true ? { restricted: true } : {}), ...(ht.relaxed ? { relaxed: true } : {}), ...(ht.limited ? { limited: true } : {}), ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) {
+      for await (const line of runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(b["restricted"] === true ? { restricted: true } : {}), ...(ht.relaxed ? { relaxed: true } : {}), ...(ht.limited ? { limited: true } : {}), ...(ht.skills.length ? { skills: ht.skills } : {}), ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) {
         if (stoppedByVault.has(hookToken) && (line as { type?: unknown }).type === "error") break; // its CLI was killed: said below
         res.write(`${JSON.stringify(line)}\n`);
       }

@@ -429,6 +429,8 @@ export interface AiProvider {
     restricted?: boolean;
     /** D102: relaxed mode is on for this turn; a container provider tells the agent, whose runner may widen its tool rule by it. */
     relaxed?: boolean;
+    /** #642: the names of the skills in the agent's read-only snapshot, so its Skill tool may load them. Never on a restricted turn. */
+    skills?: readonly string[];
     /** D66: git's credential helper in the agent's container asks for a code-host credential for this https host; undefined refuses. Never a tool, never in the turn's text. */
     codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
@@ -517,6 +519,11 @@ export interface ContainerSpec {
    * seccomp profile, the limits and the network; never --privileged, never the Docker socket.
    */
   readonly sudo?: boolean;
+  /**
+   * #642: the agent's skills snapshot (`<dataDir>/skills/<agent>/<hash>`, written only by Orcie), bind-mounted read-only at
+   * /opt/orcie-skills. A change of `hash` recreates the container. Absent: nothing is mounted.
+   */
+  readonly skills?: { readonly dir: string; readonly hash: string };
 }
 
 /** A size-limited disk: its image folder (`<dataDir>/disks`) and its size in GB. */
