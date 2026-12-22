@@ -48,6 +48,7 @@ import { groupByReply } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
 import { PROVIDERS } from "./contract";
 import { SettingsPage } from "./SettingsPage";
+import { connectorOf } from "./ConnectedAgents";
 import { PasswordsPage, type PasswordAsk } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
 import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode, SetupTwoStepFirstScreen } from "./SignedOut";
@@ -1075,7 +1076,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   async function refreshConversations() {
     try { setConversations(await api.conversations()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); else throw e; }
   }
-  async function createRoom(body: CreateRoomBody) {
+  async function createRoom(body: CreateRoomBody & { readonly connectorConsent?: readonly string[] }) {
     try {
       const r = await api.createRoom(body);
       setConversations(await api.conversations());
@@ -1519,7 +1520,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   agents={sharedPick(selected).agents}
                   hiddenNote={sharedPick(selected).hiddenNote}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
-                  onAdd={async (id) => { await api.addRoomMember(selected.id, id); await refreshConversations(); }}
+                  onAdd={async (id, opts) => { await api.addRoomMember(selected.id, id, opts); await refreshConversations(); }}
+                  connectorService={(id) => connectorOf(allAgents.find((a) => a.id === id))?.service}
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}
                   onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }}
                   trusted={(selected as { trusted?: boolean }).trusted === true}
@@ -1557,6 +1559,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               } : undefined}
               agentName={(id) => allAgents.find((x) => x.id === id)?.name}
               agentAccount={(id) => agentAccounts[id]}
+              connectedSender={(id) => connectorOf(allAgents.find((a) => a.id === id)) !== undefined}
               emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : headerMembers && headerMembers.length === 0)
                 ? (selected.mirror ? tr("app.empty.mirror") : !isOwner ? tr("app.empty.member", { title: selected.title }) : tr("app.empty.owner", { title: selected.title }))
                 : tr("app.empty.room", { title: selected.title })) : tr("app.empty.dm", { name: openAgent?.name ?? selected.title })} />
@@ -1585,6 +1588,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           parent={messages.find((x) => x.seq === thread.seq)!}
           replies={messages.filter((x) => x.parentSeq === thread.seq)}
           isOwner={isOwner}
+          connectedSender={(id) => connectorOf(allAgents.find((a) => a.id === id)) !== undefined}
           pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === thread.seq)}
           error={thread.error}
           onReply={(t, ids) => void send(t, thread.seq, ids)}

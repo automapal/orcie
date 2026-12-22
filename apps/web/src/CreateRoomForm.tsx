@@ -4,10 +4,11 @@ import { SEQUENTIAL_ROOMS } from "./RoomControls";
 import { ROOM_TITLE_MAX, type AgentView, type CreateRoomBody } from "./contract";
 import { createErrorText } from "./formError";
 import { useT } from "./i18n";
+import { ConnectorConsent, connectorOf } from "./ConnectedAgents";
 
 // Create a room (U2), adapted under D38 from the earlier Orcie room dialog: name, the agents to add (none ticked), and how
 // replies work.
-export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonly AgentView[]; onCreate: (body: CreateRoomBody) => Promise<void>; onCancel: () => void }) {
+export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonly AgentView[]; onCreate: (body: CreateRoomBody & { readonly connectorConsent?: readonly string[] }) => Promise<void>; onCancel: () => void }) {
   const tr = useT();
   const [title, setTitle] = useState("");
   const [chosen, setChosen] = useState<readonly string[]>([]);
@@ -16,18 +17,29 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
   const [error, setError] = useState<string | undefined>(undefined);
   const valid = title.length >= 1 && title.length <= ROOM_TITLE_MAX && title.trim().length > 0;
 
-  async function submit(e?: FormEvent) {
+  // #229 slice 2: each ticked connected agent is asked about in turn (the room's messages go to its service); Cancel on any
+  // of them creates nothing and leaves the form as it was.
+  const connected = chosen.flatMap((id) => { const a = agents.find((x) => x.id === id); const c = connectorOf(a); return a && c ? [{ id, name: a.name, service: c.service }] : []; });
+  const [asking, setAsking] = useState<number | undefined>(undefined);
+  function submit(e?: FormEvent) {
     e?.preventDefault();
     if (!valid || busy) return;
+    if (connected.length > 0) { setError(undefined); setAsking(0); return; }
+    void create();
+  }
+  async function create() {
+    setAsking(undefined);
     setBusy(true);
     setError(undefined);
-    try { await onCreate({ title, agentIds: chosen, ...(mode === "sequential" ? { replyMode: mode } : {}) }); }
+    const consent = connected.length > 0 ? { connectorConsent: connected.map((c) => c.id) } : {};
+    try { await onCreate({ title, agentIds: chosen, ...(mode === "sequential" ? { replyMode: mode } : {}), ...consent }); }
     catch (err) { setError(createErrorText(err, "room")); }
     finally { setBusy(false); }
   }
+  const ask = asking !== undefined ? connected[asking] : undefined;
   const toggle = (id: string) => setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
   return (
-    <form className="create-form" onSubmit={(e) => void submit(e)} aria-label={tr("room.create.aria")}>
+    <form className="create-form" onSubmit={submit} aria-label={tr("room.create.aria")}>
       <h1>{tr("room.create.title")}</h1>
       <p className="hint">{tr("room.create.lead", { name: agents[0]?.name ?? tr("room.create.exampleName") })}</p>
       {/* #463: only ever opened by the owner, so focus goes straight to the name (by keyboard it was 10 Tabs away at 1280). */}
@@ -48,9 +60,12 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
       </label> : null}
       {error ? <p data-testid="form-error" role="alert" className="error">{error}</p> : null}
       <div className="actions">
-        <button type="button" data-testid="room-create" disabled={!valid || busy} onClick={() => void submit()}>{tr(busy ? "room.create.creating" : "room.create.submit")}</button>
+        <button type="button" data-testid="room-create" disabled={!valid || busy} onClick={() => submit()}>{tr(busy ? "room.create.creating" : "room.create.submit")}</button>
         <button type="button" data-testid="form-cancel" onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
+      {ask ? <ConnectorConsent key={ask.id} agentName={ask.name} service={ask.service} where={{ kind: "room", name: title.trim() }}
+        onCancel={() => setAsking(undefined)}
+        onConfirm={() => { if (asking! + 1 < connected.length) setAsking(asking! + 1); else void create(); }} /> : null}
       {!valid && !busy ? <p className="hint" data-testid="room-create-why">{title.length > ROOM_TITLE_MAX ? tr("room.create.tooLong", { max: ROOM_TITLE_MAX }) : tr("room.create.needName")}</p> : null}
     </form>
   );
