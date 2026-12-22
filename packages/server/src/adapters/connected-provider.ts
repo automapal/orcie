@@ -17,6 +17,24 @@ export interface ConnectedProviderDeps {
   memory?(agentId: string, conversationId: string): string;
   /** #229 slice 5: milliseconds, for the call's duration in `connector.call` (default Date.now). */
   now?(): number;
+  /** #229 slice 6: the per-agent request rate (default CONNECTOR_RATE). */
+  rate?: { readonly calls: number; readonly perMs: number };
+}
+
+/** #229 slice 6 (d229 Trust): at most `calls` requests to one agent's service in any `perMs` window, counted across all its
+ *  conversations. A turn over the rate sends nothing and fails as `rate_limited`; one call in flight per conversation is the router's. */
+export const CONNECTOR_RATE = { calls: 20, perMs: 60_000 } as const;
+
+/** A sliding window of call start times per agent. `take` records a call and returns true, or returns false and records nothing. */
+export function createRateWindow(rate: { readonly calls: number; readonly perMs: number }) {
+  const starts = new Map<string, number[]>();
+  return {
+    take(agentId: string, at: number): boolean {
+      const kept = (starts.get(agentId) ?? []).filter((t) => at - t < rate.perMs);
+      if (kept.length >= rate.calls) { starts.set(agentId, kept); return false; }
+      kept.push(at); starts.set(agentId, kept); return true;
+    },
+  };
 }
 
 /** #229 slice 5 (d229 Billing): the turn's tokens as the service counted them, else estimated from what was sent and received. */
@@ -27,6 +45,7 @@ export function connectorTurnTokens(sent: { prompt: string; memory: string }, re
 
 export function createConnectedProvider(d: ConnectedProviderDeps): AiProvider {
   const now = d.now ?? Date.now;
+  const window = createRateWindow(d.rate ?? CONNECTOR_RATE);
   return {
     id: CONNECTED_PROVIDER,
     defaultModel: "connected",
@@ -50,6 +69,10 @@ export function createConnectedProvider(d: ConnectedProviderDeps): AiProvider {
             throw new Error("no consent for this conversation");
           }
           if (row.status !== "connected") throw new ConnectorError("login_expired");
+          if (!window.take(input.agentId, now())) {
+            d.audit({ kind: "connector.refused", agentId: input.agentId, conversationId: cid, detail: `${row.service}: rate limited` });
+            throw new ConnectorError("rate_limited");
+          }
           const prior = d.store.session(input.agentId, cid);
           const turnInput = { ...(prior ? { sessionRef: prior } : {}), memory: d.memory?.(input.agentId, cid) ?? "", messages: [{ from: "conversation" as const, role: "user", text: input.prompt, tainted: true }] };
           let result: ConnectorTurnResult | undefined;
