@@ -11,7 +11,7 @@
 export const NOTICE_REASONS = [
   // Turns that could not run or failed
   "turn.provider_unavailable", "turn.provider_signed_out", "turn.no_provider_signed_in", "turn.model_not_supported", "turn.codex_model_not_supported",
-  "turn.container_down", "turn.provider_limit", "turn.host_folder_shared", "turn.host_not_claude", "turn.images_building", "turn.failed", "turn.no_answer",
+  "turn.container_down", "turn.provider_limit", "turn.local_unreachable", "turn.host_folder_shared", "turn.host_not_claude", "turn.images_building", "turn.failed", "turn.no_answer",
   "turn.stopped_vault", "turn.restart_gave_up", "turn.model_reset",
   // Limits and wakes
   "limit.daily_reached", "wake.cap_in_a_row", "wake.cap_today", "wake.missed_while_away",

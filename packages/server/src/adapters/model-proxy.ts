@@ -268,9 +268,28 @@ export const DEEPSEEK_KEY = /^sk-[A-Za-z0-9]{24,40}$/;
 /** D138: the rules for a DeepSeek agent: OpenRouter's, on DeepSeek's host, with the owner's DeepSeek key. */
 export function deepseekRules(base = DEEPSEEK_API): ModelRules { return bearerRules(base, DEEPSEEK_KEY, "the DeepSeek key is not usable; sign in again"); }
 
+/**
+ * #558: the rules for a local-model agent: OpenRouter's (POST /v1/messages only, the hired model only), at the endpoint's registered
+ * address, with the owner's optional key as the bearer. `credential` is the key, or NO_LOCAL_KEY ("-") when the endpoint has none (the proxy refuses an empty credential). The agent never sees the address or the key.
+ */
+export const NO_LOCAL_KEY = "-";
+export function localRules(base: string): ModelRules {
+  const r = bearerRules(base, /^.{0,500}$/, "the local model's key is not usable");
+  return { ...r, upstream: (path, client, credential) => {
+    const t = r.upstream(path, client, credential);
+    if ("refused" in t) return t;
+    if (credential === NO_LOCAL_KEY) delete t.headers["authorization"];
+    return t;
+  } };
+}
+
 export interface ModelCallLine { id: string; provider: string; method: string; path: string; headers?: unknown; length?: unknown }
 export interface ModelProxyDeps {
   fetch: typeof fetch;
+  /** #558: the fetch for the provider call only (a local endpoint's pinned one); the container's own calls use `fetch`. */
+  upstreamFetch?: typeof fetch;
+  /** #558: told when the provider call could not connect at all. */
+  onUnreachable?: () => void;
   /** The container's agent service and its token. */
   base: string; agentToken: string;
   /** Commander item 3b: told the provider's status for each answer that came back (the turn uses a 429 to name a usage limit). */
@@ -375,10 +394,11 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
     }
     let up: Response;
     try {
-      up = await d.fetch(target.url, { method: l.method, headers: target.headers, ...(body ? { body } : {}), redirect: "manual", signal });
+      up = await (d.upstreamFetch ?? d.fetch)(target.url, { method: l.method, headers: target.headers, ...(body ? { body } : {}), redirect: "manual", signal });
     } catch (e) {
       remember(0); note("failed", { status: 0 });
       if (signal.aborted) return;
+      d.onUnreachable?.();
       return refuse(502, "the provider could not be reached");
     }
     // A redirect would carry the real credential elsewhere: never followed, and its target is not passed on either.

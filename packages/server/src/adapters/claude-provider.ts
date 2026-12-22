@@ -137,6 +137,10 @@ export interface ContainerTurnDeps {
   /** The stored credential, per model call; may refresh it first (ChatGPT sign-in). */
   credential(): string | undefined | Promise<string | undefined>;
   rules: ModelRules;
+  /** #558: the model calls go here instead of `fetch` (a local endpoint, pinned to the address that was checked). */
+  upstreamFetch?: typeof fetch;
+  /** #558: set for a local agent: when its endpoint cannot be reached the turn fails with this label, and nothing else is tried. */
+  localLabel?: string;
   modelAudit?(agentId: string, detail: string): void;
   modelLog?(line: string): void;
   /** D61: how long the /turn stream may go without a byte (tests shorten it). */
@@ -174,6 +178,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
     // Stop: closing the request makes the agent service kill the CLI in the container, even mid-thought with no line coming.
     const onStop = () => abort.abort();
     if (input.signal?.aborted) abort.abort(); else input.signal?.addEventListener("abort", onStop, { once: true });
+    let unreachable = false; // #558: a model call could not connect to the local endpoint
     try {
       const info = await t.runtime.inspect(input.agentId);
       if (info.state !== "running") throw new ProviderTurnError("agent container is not running", "container_down", { cause: "not_running" });
@@ -219,6 +224,8 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           ...(t.modelLog ? { log: t.modelLog } : {}),
           ...(input.restricted === true ? { maxTokens: RESTRICTED_MAX_TOKENS } : {}),
           onUpstreamStatus: (status) => { lastUpstream = status; },
+          ...(t.upstreamFetch ? { upstreamFetch: t.upstreamFetch } : {}),
+          onUnreachable: () => { unreachable = true; },
         }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
           .catch(() => undefined).finally(() => modelCalls.delete(id));
       };
@@ -343,13 +350,15 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         reader.releaseLock();
       }
       if (buf.trim()) yield* handle(buf);
+      if (t.localLabel !== undefined && unreachable) throw new ProviderTurnError(`Local model ${t.localLabel} can't be reached`, "local_unreachable"); // the agent may end "normally" on its own error text; no fallback, the turn fails
       if (!sessionValue) throw new Error("turn ended without a session");
       resolveSession({ providerId: t.providerId, value: sessionValue });
     } catch (caught) {
       abort.abort();
       // Commander's 1280/390 check: a container that crashed mid-turn drops the stream ("terminated", or no session line). If the
       // container is no longer running, that is container_down (the owner gets Restart), not a plain failure. Not after a Stop.
-      const e = caught instanceof ProviderTurnError || input.signal?.aborted ? caught : await containerGone(t, input.agentId) ? new ProviderTurnError("the agent container stopped during the turn", "container_down") : caught;
+      const e = t.localLabel !== undefined && unreachable && !(caught instanceof ProviderTurnError) && !input.signal?.aborted ? new ProviderTurnError(`Local model ${t.localLabel} can't be reached`, "local_unreachable")
+        : caught instanceof ProviderTurnError || input.signal?.aborted ? caught : await containerGone(t, input.agentId) ? new ProviderTurnError("the agent container stopped during the turn", "container_down") : caught;
       rejectSession(e);
       throw e;
     } finally {

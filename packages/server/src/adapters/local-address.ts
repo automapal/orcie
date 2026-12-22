@@ -1,0 +1,69 @@
+// #558 local model provider: the address rules for an owner's own LLM server. Author: automapal-orcie-be.
+// https anywhere; plain http only to private, loopback or .local addresses; link-local and metadata addresses never.
+// The name is resolved once and the call is pinned to that IP, so DNS rebinding cannot move it.
+import { isIP } from "node:net";
+
+export type LocalAddress = { ok: true; url: string; host: string; ip: string; port: number; https: boolean } | { ok: false; code: "local_bad_url" };
+const BAD = { ok: false, code: "local_bad_url" } as const;
+
+const v4 = (ip: string): number[] | undefined => { const p = ip.split(".").map(Number); return p.length === 4 && p.every((n) => Number.isInteger(n) && n >= 0 && n < 256) ? p : undefined; };
+/** An IPv6 address as eight 16-bit groups (any spelling: ::, embedded dotted v4, leading zeros), or undefined if it is not one. */
+function groups(ip: string): number[] | undefined {
+  if (!isIP(ip) || ip.includes(".") && !ip.includes(":")) return undefined;
+  let s = ip.toLowerCase().replace(/%.*$/, "");
+  const d = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (d) { const q = v4(d[2]!); if (!q) return undefined; s = `${d[1]}${((q[0]! << 8) | q[1]!).toString(16)}:${((q[2]! << 8) | q[3]!).toString(16)}`; }
+  const [head, tail, extra] = s.split("::");
+  if (extra !== undefined) return undefined;
+  const h = head ? head.split(":") : [], t = tail ? tail.split(":") : [];
+  const fill = s.includes("::") ? 8 - h.length - t.length : 0;
+  if (fill < 0 || (!s.includes("::") && h.length !== 8)) return undefined;
+  const g = [...h, ...Array(fill).fill("0"), ...t].map((x) => parseInt(x, 16));
+  return g.length === 8 && g.every((n) => Number.isInteger(n) && n >= 0 && n <= 0xffff) ? g : undefined;
+}
+/** The IPv4 an IPv6 address carries (mapped, compatible, translated, NAT64, 6to4), if it carries one. */
+function embedded(g: number[]): string | undefined {
+  const q = (x: number, y: number) => `${x >> 8}.${x & 255}.${y >> 8}.${y & 255}`;
+  const z = (n: number) => g.slice(0, n).every((x) => x === 0);
+  if (z(5) && g[5] === 0xffff) return q(g[6]!, g[7]!); // ::ffff:a.b.c.d
+  if (z(4) && g[4] === 0xffff && g[5] === 0) return q(g[6]!, g[7]!); // ::ffff:0:a.b.c.d (translated)
+  if (z(6) && (g[6]! !== 0 || g[7]! > 1)) return q(g[6]!, g[7]!); // ::a.b.c.d (compatible)
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return q(g[6]!, g[7]!); // NAT64
+  if (g[0] === 0x2002) return q(g[1]!, g[2]!); // 6to4
+  return undefined;
+}
+/** Never reachable: link-local (incl. cloud metadata 169.254.169.254, fd00:ec2::254), unspecified, multicast, Alibaba metadata. */
+export function isForbiddenIp(ip: string): boolean {
+  const a = v4(ip);
+  if (a) return a[0] === 169 && a[1] === 254 || a[0] === 0 || a[0]! >= 224 || ip === "100.100.100.200";
+  const g = groups(ip);
+  if (!g) return true; // not an address we can read: never allowed
+  const e = embedded(g); if (e && isForbiddenIp(e)) return true;
+  return g.every((x) => x === 0) || (g[0]! & 0xffc0) === 0xfe80 || (g[0]! & 0xff00) === 0xff00 || (g[0] === 0xfd00 && g[1] === 0x0ec2);
+}
+/** Loopback or private (RFC 1918, CGNAT, ULA): where plain http is allowed. */
+export function isPrivateIp(ip: string): boolean {
+  const a = v4(ip);
+  if (a) return a[0] === 127 || a[0] === 10 || a[0] === 172 && a[1]! >= 16 && a[1]! <= 31 || a[0] === 192 && a[1] === 168 || a[0] === 100 && a[1]! >= 64 && a[1]! <= 127;
+  const g = groups(ip); if (!g) return false;
+  const e = embedded(g); if (e) return isPrivateIp(e);
+  return g.slice(0, 7).every((x) => x === 0) && g[7] === 1 || (g[0]! & 0xfe00) === 0xfc00;
+}
+
+/** Checks the address an owner registered, resolving the host once. `resolve` returns the addresses of a name (injected for tests). */
+export async function checkLocalAddress(baseUrl: string, resolve: (host: string) => Promise<string[]>): Promise<LocalAddress> {
+  let u: URL;
+  try { u = new URL(baseUrl); } catch { return BAD; }
+  if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password || u.search || u.hash) return BAD;
+  const https = u.protocol === "https:";
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!host) return BAD;
+  let ips: string[];
+  if (isIP(host)) ips = [host];
+  else { try { ips = await resolve(host); } catch { return BAD; } }
+  if (ips.length === 0 || ips.some((i) => !isIP(i) || isForbiddenIp(i))) return BAD; // every answer must be allowed: a mixed answer is a rebinding trick
+  const ip = ips[0]!;
+  if (!https && !ips.every(isPrivateIp)) return BAD;
+  const port = u.port ? Number(u.port) : https ? 443 : 80;
+  return { ok: true, url: `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, "")}`, host, ip, port, https };
+}

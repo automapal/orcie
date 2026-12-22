@@ -16,7 +16,7 @@ import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEq
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { DoctorBody, ExportView, ProviderAccount, VaultEntryView } from "@orcie/contract";
+import type { DoctorBody, ExportView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
@@ -73,7 +73,11 @@ import { hostModelCall, type HostTunnelDeps } from "../host-tunnel.js";
 import { hostHookDecide } from "../host-hook.js";
 import { hostMcpHandle } from "../host-mcp.js";
 import { createHostWiring } from "../host-wiring.js";
-import { MODEL_BODY_MAX } from "../model-proxy.js";
+import { MODEL_BODY_MAX, NO_LOCAL_KEY } from "../model-proxy.js";
+import { createLocalFetch } from "../local-fetch.js";
+import { probeLocal } from "../local-probe.js";
+import { checkLocalAddress } from "../local-address.js";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { Readable } from "node:stream";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
@@ -303,6 +307,10 @@ export interface ServerOptions {
    * lists them as `setup: "missing"`, so Settings says how to add them instead of leaving them out.
    */
   readonly notSetUp?: readonly string[];
+  /** #558: how a local endpoint's host name resolves (tests inject; default is the system resolver). */
+  readonly localResolve?: (host: string) => Promise<string[]>;
+  /** #558: builds the "local" provider once the store exists (main.ts supplies the runtime, credentials and agent token). */
+  readonly localProvider?: (d: { accountOf: (agentId: string) => string | undefined; endpointOf: (accountId: string) => { row: import("../../ports.js").LocalEndpointRow; label: string } | undefined; resolve: (host: string) => Promise<string[]>; allModels: () => string[] }) => import("../../ports.js").AiProvider;
   /** #385: builds a provider's agent image for POST /api/providers/:id/setup. Absent: the build fails at once with a plain note. */
   readonly buildProviderImage?: import("../../domain/provider-setup.js").ProviderImageBuilder;
   /** D114: the host agents' tmux sessions (main.ts, on a Mac with tmux). Turning the switch off stops each of them. */
@@ -1360,6 +1368,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** #474: an account is signed in when its credential is there; 'default' is the provider's own login. */
   const accountSignedIn = async (providerId: string, accountId: string) => accountId === DEFAULT_ACCOUNT_ID
     ? providerSignedIn(providerId)
+    : providerId === "local" ? store.localEndpoint(accountId) !== undefined // #558: the key is optional; an endpoint is the sign-in
     : (() => { try { return credentials.get("provider", accountCredentialName(providerId, accountId)) !== undefined; } catch { return false; } })();
   const accountsOf = async (pid: string): Promise<ProviderAccount[]> => {
     if (!hireableProviderIds().includes(pid)) return [];
@@ -1367,6 +1376,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (await providerSignedIn(pid)) store.ensureDefaultAccount(pid, oauth ? "oauth" : "key");
     return Promise.all(store.providerAccounts(pid).map(async (x) => ({ ...x, signedIn: await accountSignedIn(pid, x.id) })));
   };
+  /** #558: local endpoints. The address is fixed at registration; every call to it is re-checked and pinned (local-fetch). */
+  const localResolve = opts.localResolve ?? (async (h: string) => (await dnsLookup(h, { all: true })).map((a) => a.address));
+  const localFetch = createLocalFetch(localResolve);
+  if (opts.localProvider) providers.register(opts.localProvider({
+    accountOf: (id) => store.agent(id)?.providerAccountId,
+    endpointOf: (aid) => { const row = store.localEndpoint(aid), acct = store.providerAccount("local", aid); return row && acct ? { row, label: acct.label } : undefined; },
+    resolve: localResolve,
+    allModels: () => store.providerAccounts("local").flatMap((a) => store.localEndpoint(a.id)?.models ?? []),
+  }));
+  const localKeyOf = (aid: string) => { try { return credentials.get("provider", accountCredentialName("local", aid)) ?? undefined; } catch { return undefined; } };
+  const localView = (a: ProviderAccount): LocalEndpoint | undefined => {
+    const e = store.localEndpoint(a.id);
+    return e ? { ...a, signedIn: true, ...e } : undefined;
+  };
+  const localRefusal = (code: LocalEndpointRefusal) => code === "local_bad_url"
+    ? { status: 400, body: { error: "that address can't be used for a local model", code } }
+    : { status: 502, body: { error: code === "local_unreachable" ? "Orcie couldn't reach that address" : code === "local_openai_only" ? "that server only speaks the OpenAI API; put an Anthropic-API bridge such as LiteLLM in front of it and register the bridge's address" : "that address doesn't speak the Anthropic Messages API", code } };
   /** The refusal for an account pick on a provider (400), or undefined when it is one of the provider's own and signed in. */
   const checkAccountPick = async (pid: string, accountId: string) => {
     if (pid !== EXTERNAL_PROVIDER) await accountsOf(pid);
@@ -4737,9 +4763,44 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           return send(res, 405, { error: "method_not_allowed" });
         }
+        // #558: a local model endpoint. Registered only if the probe passes; the address is fixed here and never shown to an agent.
+        case "POST /api/providers/local/accounts": {
+          const body = await readJson(req);
+          const v = body.ok ? body.value as Record<string, unknown> | null : null;
+          const ks = v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).sort().join() : "";
+          if (!body.ok || !v || !["baseUrl,label", "baseUrl,key,label"].includes(ks) || typeof v["baseUrl"] !== "string" || (v["key"] !== undefined && (typeof v["key"] !== "string" || v["key"].length > 500)))
+            return send(res, 400, { error: "send {\"label\", \"baseUrl\", \"key\"?}", code: "bad_request" });
+          const label = typeof v["label"] === "string" ? normalizeAccountLabel(v["label"]) : undefined;
+          if (!label) return send(res, 400, { error: `the label is 1 to ${PROVIDER_ACCOUNT_LABEL_MAX} characters`, code: "bad_label" });
+          await accountsOf("local");
+          if (store.providerAccounts("local").some((x) => x.label.toLowerCase() === label.toLowerCase())) return send(res, 409, { error: "you already have an account with that label", code: "label_taken" });
+          const key = typeof v["key"] === "string" && v["key"] !== "" ? v["key"] : undefined;
+          const addr = await checkLocalAddress(v["baseUrl"], localResolve);
+          if (!addr.ok) { const r = localRefusal(addr.code); return send(res, r.status, r.body); }
+          const probe = await probeLocal(localFetch, addr.url, key);
+          if (!probe.ok) { const r = localRefusal(probe.code); return send(res, r.status, r.body); }
+          const a = await newAccount("local", label, "key");
+          if (!a.ok) return send(res, a.status, a.body);
+          credentials.put("provider", accountCredentialName("local", a.account.id), key ?? NO_LOCAL_KEY);
+          store.setLocalEndpoint(a.account.id, { baseUrl: addr.url, hasKey: key !== undefined, models: probe.models, toolsOk: probe.toolsOk, lastCheck: clock.now().toISOString() });
+          audit.record({ kind: "provider.local_added", detail: `local ${a.account.id} ${a.account.label}` }, clock.now());
+          return send(res, 200, { account: localView(a.account) });
+        }
+        case "POST /api/providers/local/accounts/:accountId/check": {
+          const aid = hit.params["accountId"] ?? "";
+          const acct = store.providerAccount("local", aid), e = acct ? store.localEndpoint(aid) : undefined;
+          if (!acct || !e) return send(res, 404, { error: "account_unknown", code: "account_unknown" });
+          const k = localKeyOf(aid);
+          const probe = await probeLocal(localFetch, e.baseUrl, k === undefined || k === NO_LOCAL_KEY ? undefined : k);
+          if (!probe.ok) { const r = localRefusal(probe.code); return send(res, r.status, r.body); }
+          store.setLocalEndpoint(aid, { ...e, models: probe.models, toolsOk: probe.toolsOk, lastCheck: clock.now().toISOString() });
+          audit.record({ kind: "provider.local_checked", detail: `local ${aid} ${acct.label}` }, clock.now());
+          return send(res, 200, { account: localView(acct) });
+        }
         // #474: a provider's accounts. Add is the sign-in or key flow with {label} (it never replaces one); rename and sign out are here.
         case "GET /api/providers/:id/accounts": {
           const pid = hit.params["id"] ?? "";
+          if (pid === "local") return send(res, 200, { accounts: store.providerAccounts("local").flatMap((x) => { const l = localView(x); return l ? [l] : []; }) });
           if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
           return send(res, 200, { accounts: await accountsOf(pid) });
         }
@@ -4758,6 +4819,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "DELETE /api/providers/:id/accounts/:accountId": {
           const pid = hit.params["id"] ?? "", aid = hit.params["accountId"] ?? "";
+          if (pid === "local") {
+            // #558: forgetting an endpoint drops its key and address; agents still on it fail their turns as unreachable, never move.
+            if (!store.providerAccount("local", aid)) return send(res, 404, { error: "account_unknown", code: "account_unknown" });
+            credentials.remove("provider", accountCredentialName("local", aid));
+            store.removeLocalEndpoint(aid); // always: an agent still on the account then fails as unreachable, never keeps calling the address
+            if (store.agentsOnAccount("local", aid).length === 0) store.removeProviderAccount("local", aid);
+            audit.record({ kind: "provider.account_removed", detail: `local ${aid}` }, clock.now());
+            res.writeHead(204).end(); return;
+          }
           if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
           await accountsOf(pid);
           if (!store.providerAccount(pid, aid)) return send(res, 404, { error: "account_unknown", code: "account_unknown" });
@@ -5540,6 +5610,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           let hireAccount = typeof pickedAccount === "string" ? pickedAccount : undefined;
           if (hireAccount !== undefined) { const bad = await checkAccountPick(parsed.value.providerId, hireAccount); if (bad) return send(res, 400, bad); }
           else hireAccount = (await accountsOf(parsed.value.providerId)).find((x) => x.signedIn)?.id;
+          if (parsed.value.providerId === "local" && hireAccount !== undefined && !(store.localEndpoint(hireAccount)?.models ?? []).includes(hireModel)) return send(res, 400, { error: `that endpoint doesn't serve ${hireModel}`, code: "model_not_for_provider" });
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
           // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);

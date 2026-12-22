@@ -243,6 +243,7 @@
  "notice.reason.turn.host_folder_shared": "{agent} could not answer: another tmux session runs Claude Code in the same folder as its session, so their replies can't be told apart. Nothing was sent. Close the other session or unlink the agent, then send the message again.",
  "notice.reason.turn.host_not_claude": "{agent} could not answer: its tmux session is not running Claude Code any more. Nothing was sent. Start claude in it or unlink the agent, then send the message again.",
  "notice.reason.turn.provider_limit": "{agent} could not answer: its AI provider's usage limit was reached. Try again later.",
+ "notice.reason.turn.local_unreachable": "{agent} could not answer: its local model can't be reached. Nothing was sent anywhere else. Check that it is running, then send the message again.",
  "notice.reason.turn.images_building": "{agent} could not answer yet: Orcie is still building its agent images after an update (a few minutes). Send the message again then.",
  "notice.reason.turn.failed": "{agent} could not answer. Send the message again or try later.",
  "notice.reason.turn.no_answer": "{agent} gave no answer. Send the message again or try later.",
