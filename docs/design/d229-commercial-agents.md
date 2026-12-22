@@ -95,5 +95,13 @@ room asks the same for that room's messages posted from then on. The confirmatio
 
 ## Decisions (lead, #147)
 
-- **First connector:** a generic HTTPS request/response connector. No vendor is named and there is no streaming; `turn` returns one complete reply. Streaming comes in a later slice.
+- **First connector:** a generic HTTPS request/response connector. No vendor is named and there is no streaming; `turn` returns one complete reply. Streaming comes in a later slice (done in slice 4, below).
+- **Streaming (slice 4, automapal-orcie-be):** the connector asks for `application/x-ndjson, application/json`. A service may answer with
+  NDJSON, one object per line: `{"delta":"..."}` for each piece, then `{"done":true,"session":"...","usage":{...}}`. An `{"error":...}`
+  line fails the turn as `service_error`. A stream that ends without `done`, an empty reply, a line that is not JSON and an unknown line
+  all fail it as `bad_reply`. A plain JSON reply is still accepted. The same egress rules apply: the recorded host only, a public pinned
+  address (#661 ranges included), no redirects, and the status checked before any body is read. The same 256 KiB cap covers the whole
+  body. While a reply streams, the timeout is 60 s idle between chunks and 300 s in total; a JSON reply keeps its 60 s total. Stop
+  closes the request at once. The router posts one whole reply per turn, so the deltas are joined and posted once, tainted. A cut-off
+  stream posts nothing, keeps no session and is audited as failed. There is no live typing view: no provider has one today.
 - **Text only in v1:** connected agents get message text only. There is no per-agent file option yet, and attachments are never sent.
