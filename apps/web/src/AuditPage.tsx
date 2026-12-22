@@ -66,6 +66,13 @@ const WORDS: Readonly<Record<string, TKey>> = {
   "agent.resume": "audit.kind.agent.resume",
   "agent.limits": "audit.kind.agent.limits",
   "agent.sudo": "audit.kind.agent.sudo",
+  "agent.self_edit": "audit.kind.agent.self_edit",
+  "agent.self_edit_held": "audit.kind.agent.self_edit_held",
+  "agent.proposal_approve": "audit.kind.agent.proposal_approve",
+  "agent.proposal_reject": "audit.kind.agent.proposal_reject",
+  "agent.profile_revert": "audit.kind.agent.profile_revert",
+  "agent.runbook_write": "audit.kind.agent.runbook_write",
+  "agent.runbook_delete": "audit.kind.agent.runbook_delete",
   "vault.refused": "audit.kind.vault.refused",
 };
 

@@ -194,3 +194,15 @@ describe("provider setup progress (#385)", () => {
     expect(s.providerSetup).toBeUndefined();
   });
 });
+
+// #576: an owner-only `proposal` event bumps a per-agent counter, so that agent's held list refetches.
+describe("proposal event", () => {
+  const prop = (id: number, agentId: unknown) => ({ id, type: "proposal", agentId, proposal: { id: "p1" } }) as unknown as StreamEvent;
+  it("bumps the counter of the agent it names, and ignores a malformed agent id", () => {
+    let s = applyEvent(initialState(), prop(1, "a1"));
+    s = applyEvent(s, prop(2, "a1"));
+    s = applyEvent(s, prop(3, "a2"));
+    expect(s.proposals).toEqual({ a1: 2, a2: 1 });
+    expect(applyEvent(s, prop(4, "bad id!")).proposals).toEqual({ a1: 2, a2: 1 });
+  });
+});

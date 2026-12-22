@@ -7,7 +7,7 @@ import { ApiError } from "./api";
 import type { ResourceHostView } from "./contract";
 import { ResourcesDialog, type AgentSize, type ResourcesLoad, type SizeChange } from "./ResourcesDialog";
 import { LimitsDialog } from "./LimitsDialog";
-import type { AgentLimitsView } from "./contract";
+import type { AgentLimitsView, AutonomyLevel } from "./contract";
 import { DenyDialog, LinkPanel, TokenPanel, externalErrorText, type DenyChoice } from "./ExternalAgent";
 import { NO_SHARED_TEXT, useNoSharedRooms } from "./NoSharedRooms";
 import { forbiddenText } from "./notEncrypted";
@@ -16,7 +16,7 @@ import { rich } from "./i18n/rich";
 import { Icon } from "./Icons";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
 
-export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | undefined; readonly providerId?: string | undefined; readonly providerAccountId?: string | undefined;
+export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: AutonomyLevel | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | undefined; readonly providerId?: string | undefined; readonly providerAccountId?: string | undefined;
   /** D100: set while a move to another provider runs. */
   readonly providerSwitch?: { readonly providerId: string; readonly stage: "waiting" | "restarting" } | undefined;
   /** Its web browser is on (D100: lost on a provider other than Claude). */
@@ -28,8 +28,8 @@ export interface AgentMenuActions {
   readonly onProfile?: (() => void) | undefined;
   /** Opens this agent's reminders and promises (U7). */
   readonly onReminders?: ((agentId: string) => void) | undefined;
-  /** Sets the agent's autonomy (U8). Autonomous is not available yet. */
-  readonly onAutonomy?: ((agentId: string, level: "off" | "supervised") => Promise<void>) | undefined;
+  /** Sets the agent's autonomy (U8). Autonomous asks for confirmation first (#576). */
+  readonly onAutonomy?: ((agentId: string, level: AutonomyLevel) => Promise<void>) | undefined;
   /** Changes the agent's CPU and memory (D33); with the machine's bounds for the dialog. */
   readonly onResources?: ((agentId: string, change: SizeChange) => Promise<{ warning?: string }>) | undefined;
   /** P0: the bounds, and the models of this agent's own provider only. */
@@ -133,12 +133,47 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone, returnFocusTo }
   );
 }
 
+/** #576: turning on autonomous mode changes what the agent may edit itself, so it asks first. */
+export function AutonomyDialog({ agent, onConfirm, onClose, returnFocusTo }: { agent: MenuAgent; onConfirm: () => Promise<void>; onClose: () => void; returnFocusTo?: ReturnFocusTo | undefined }) {
+  const tr = useT();
+  useReturnFocus({ fallback: () => returnFocusTo?.current });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => { cancel.current?.focus(); }, []);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [busy, onClose]);
+  async function go() {
+    setBusy(true); setError(undefined);
+    try { await onConfirm(); }
+    catch { setError(tr("agent.autonomy.failed")); setBusy(false); }
+  }
+  return (
+    <div className="modal-backdrop" data-testid="autonomy-dialog">
+      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="autonomy-dialog-title">
+        <h2 id="autonomy-dialog-title">{tr("agent.autonomy.confirmTitle", { name: agent.name })}</h2>
+        <p>{tr("agent.autonomy.confirmBody", { name: agent.name })}</p>
+        <p className="hint">{tr("agent.autonomy.confirmHint")}</p>
+        {error ? <p className="error" role="alert" data-testid="autonomy-error">{error}</p> : null}
+        <div className="modal-actions">
+          <button type="button" ref={cancel} data-testid="autonomy-cancel" onClick={onClose} disabled={busy}>{tr("common.cancel")}</button>
+          <button type="button" className="primary" data-testid="autonomy-confirm" onClick={() => void go()} disabled={busy}>{busy ? tr("agent.autonomy.confirming") : tr("agent.autonomy.confirm")}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** The "⋯" button with the menu. HR gets Profile and Restart only. */
 /** In a DM header the menu reads "Manage" with Restart beside it, as the earlier Orcie header (L2); on org chart cards it is a compact "⋯". */
 export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, compact = false }: { agent: MenuAgent; actions: AgentMenuActions; onLaidOff: (archive: string | undefined) => void; showRestart?: boolean; compact?: boolean }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
   const [layoff, setLayoff] = useState(false);
+  const [autoAsk, setAutoAsk] = useState(false);
   const [resources, setResources] = useState(false);
   const [limits, setLimits] = useState(false);
   const [note, setNote] = useState<{ text: string; error: boolean } | undefined>(undefined);
@@ -190,10 +225,24 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
     document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
   }, [open]);
-  async function autonomy(level: "off" | "supervised") {
+  const AUTONOMY_LEVELS = ["off", "supervised", "autonomous"] as const;
+  const AUTONOMY_KEY = { off: "agent.autonomy.off", supervised: "agent.autonomy.sup", autonomous: "agent.autonomy.auto" } as const;
+  async function setAutonomy(level: AutonomyLevel) {
     setOpen(false); setNote(undefined);
-    try { await actions.onAutonomy!(agent.id, level); setNote({ text: level === "off" ? t("agent.autonomy.offNote", { name: agent.name }) : t("agent.autonomy.supNote", { name: agent.name }), error: false }); }
+    try {
+      await actions.onAutonomy!(agent.id, level);
+      setNote({ text: t(level === "off" ? "agent.autonomy.offNote" : level === "supervised" ? "agent.autonomy.supNote" : "agent.autonomy.autoNote", { name: agent.name }), error: false });
+    }
     catch { setNote({ text: t("agent.autonomy.failed"), error: true }); }
+  }
+  function autonomy(level: AutonomyLevel) {
+    if (level === "autonomous") { setOpen(false); setNote(undefined); setAutoAsk(true); return; }
+    void setAutonomy(level);
+  }
+  async function confirmAutonomous() {
+    await actions.onAutonomy!(agent.id, "autonomous");
+    setAutoAsk(false);
+    setNote({ text: t("agent.autonomy.autoNote", { name: agent.name }), error: false });
   }
   async function rotate() {
     setOpen(false); setNote(undefined);
@@ -238,11 +287,10 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
           {actions.onAutonomy && !external ? (
             <div className="agent-menu-group" role="group" aria-label={tr("agent.autonomy")}>
               <span className="agent-menu-label">{tr("agent.autonomy")}</span>
-              {(["off", "supervised"] as const).map((l) => (
+              {AUTONOMY_LEVELS.map((l) => (
                 <button key={l} type="button" role="menuitemradio" aria-checked={(agent.autonomy ?? "off") === l} data-testid={`autonomy-${l}`}
-                  onClick={() => void autonomy(l)}>{(agent.autonomy ?? "off") === l ? "✓ " : ""}{l === "off" ? tr("agent.autonomy.off") : tr("agent.autonomy.sup")}</button>
+                  onClick={() => autonomy(l)}>{(agent.autonomy ?? "off") === l ? "✓ " : ""}{tr(AUTONOMY_KEY[l])}</button>
               ))}
-              <button type="button" role="menuitemradio" aria-checked={false} disabled data-testid="autonomy-autonomous">{tr("agent.autonomy.auto")}</button>
             </div>
           ) : null}
           {actions.onResources && actions.loadResources && agent.size && !external && agent.kind !== "host" ? (
@@ -293,6 +341,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       {link && actions.external?.issueLink && actions.external.linkStatus ? <LinkPanel name={agent.name} returnFocusTo={button} endpoint={link.endpoint} issue={() => actions.external!.issueLink!(agent.id)} status={() => actions.external!.linkStatus!(agent.id)} onClose={() => setLink(undefined)} /> : null}
       {shownToken ? <TokenPanel name={agent.name} returnFocusTo={button} token={shownToken.token} endpoint={shownToken.endpoint} onClose={() => setShownToken(undefined)} /> : null}
       {shared.dialog}
+      {autoAsk ? <AutonomyDialog agent={agent} returnFocusTo={button} onConfirm={confirmAutonomous} onClose={() => setAutoAsk(false)} /> : null}
       {layoff ? <LayoffDialog agent={agent} returnFocusTo={button} onLayoff={actions.onLayoff} onClose={() => setLayoff(false)} onDone={(a) => { setLayoff(false); onLaidOff(a); }} /> : null}
     </div>
   );
