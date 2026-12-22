@@ -207,7 +207,7 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
     expect(tun.serial).toBe("0A");
     const offline = await https(HOST); // no tunnel yet: the relay's own page, as today
     expect([offline.status, offline.serial]).toEqual([502, "0A"]);
-    expect(offline.body).toContain("instance_offline");
+    expect(offline.body).toContain("hasn&#39;t connected to the cloud yet"); // #644: the relay's offline page
     const unknown = await https(`zed.${DOMAIN}`);
     expect([unknown.status, unknown.serial]).toEqual([404, "0A"]);
     expect((await https(`a.b.${DOMAIN}`)).status).toBe(400); // a bad name: bad_host

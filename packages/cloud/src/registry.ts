@@ -102,6 +102,12 @@ export class Registry {
     this.touched.set(k, now);
   }
 
+  /** #644: when a tunnel was last reported open for this instance (epoch seconds), or null: never. */
+  tunnelSeen(instanceId: string): number | null {
+    const r = this.db.prepare("SELECT tunnel_seen FROM instance_status WHERE instance_id = ?").get(instanceId) as { tunnel_seen: number | null } | undefined;
+    return r?.tunnel_seen ?? null;
+  }
+
   /** #387: this account's active instances, oldest first. Only rows whose owner is exactly `owner`. */
   listOwned(owner: string): Array<{ instanceId: string; created: number; lastSeen: number | null; tunnelSeen: number | null; version: string }> {
     const rows = this.db.prepare(`SELECT i.instance_id, i.created, s.last_seen, s.tunnel_seen, s.version FROM instances i LEFT JOIN instance_status s ON s.instance_id = i.instance_id

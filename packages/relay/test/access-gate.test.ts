@@ -56,10 +56,10 @@ describe.skipIf(!hasOpenssl)("cloud access off: one plain page on every path", (
   });
   afterAll(() => { close?.(); relay?.close(); target?.close(); rmSync(dir, { recursive: true, force: true }); });
 
-  const get = (path: string, method = "GET") => new Promise<{ status?: number; body: string; type?: string }>((resolve, reject) => {
-    const q = httpsRequest({ host: "127.0.0.1", port: relayPort, path, method, servername: HOST, headers: { host: HOST }, ca, agent: false, checkServerIdentity: () => undefined }, (x) => {
-      let b = ""; x.on("data", (d) => { b += d; });
-      x.on("end", () => resolve({ status: x.statusCode, body: b, type: String(x.headers["content-type"]) }));
+  const get = (path: string, method = "GET", extra: Record<string, string> = {}) => new Promise<{ status?: number; body: string; type?: string; lang?: string }>((resolve, reject) => {
+    const q = httpsRequest({ host: "127.0.0.1", port: relayPort, path, method, servername: HOST, headers: { host: HOST, ...extra }, ca, agent: false, checkServerIdentity: () => undefined }, (x) => {
+      let b = ""; x.setEncoding("utf8"); x.on("data", (d) => { b += d; });
+      x.on("end", () => resolve({ status: x.statusCode, body: b, type: String(x.headers["content-type"]), lang: String(x.headers["content-language"]) }));
     });
     q.on("error", reject); q.end();
   });
@@ -74,6 +74,14 @@ describe.skipIf(!hasOpenssl)("cloud access off: one plain page on every path", (
       }
     }
     expect((await get("/api/anything", "POST")).status).toBe(503);
+    expect(hits).toBe(0);
+  });
+
+  it("#644 off: a zh-CN browser gets the page in Simplified Chinese, still with nothing reaching the listener", async () => {
+    const r = await get("/", "GET", { "accept-language": "zh-CN,zh;q=0.9,en;q=0.8" });
+    expect([r.status, r.lang]).toEqual([503, "zh-CN"]);
+    expect(r.body).toContain("云端访问已关闭");
+    expect((await get("/", "GET", { "accept-language": "zh-TW" })).lang).toBe("en");
     expect(hits).toBe(0);
   });
 

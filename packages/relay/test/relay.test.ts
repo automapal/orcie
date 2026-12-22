@@ -193,6 +193,30 @@ describe("C1 relay: routing by Host", () => {
     const r = await get(`ann.${DOMAIN}`);
     expect([r.status, r.headers["x-orcie-relay-error"]]).toEqual([503, "cloud_unreachable"]);
   });
+  it("#644: the offline page tells 'never connected' from 'connected before' (with the day last seen), in en or zh-CN", async () => {
+    const utf8 = (b: string) => Buffer.from(b, "latin1").toString("utf8");
+    claim("ann");
+    const never = await get(`ann.${DOMAIN}`);
+    expect([never.status, never.headers["x-orcie-relay-error"], never.headers["content-language"]]).toEqual([502, "instance_offline", "en"]);
+    expect(never.body).toContain("hasn&#39;t connected to the cloud yet");
+    expect(never.body).toContain("<code>sudo orcie setup --server</code>");
+    expect(never.body).not.toContain("Last seen");
+    expect(never.body).not.toMatch(/<script|<a |<form/i);
+    expect(never.headers["content-security-policy"]).toBe("default-src 'none'; style-src 'unsafe-inline'");
+    expect(never.headers["cache-control"]).toBe("no-store");
+    expect(Number(never.headers["content-length"])).toBe(Buffer.byteLength(utf8(never.body)));
+    c.names.set("bea", { kind: "ok", rec: { name: "bea", instanceId: "inst_2", publicKey: c.key.publicKey, revoked: false, tunnelSeenMs: Date.UTC(2026, 11, 21, 23, 59) } });
+    const seen = await get(`bea.${DOMAIN}`);
+    expect(seen.status).toBe(502);
+    expect(seen.body).toContain("isn&#39;t connected right now");
+    expect(seen.body).toContain("Last seen 21 December 2026.");
+    expect(seen.body).not.toContain("23:59");
+    const zh = await get(`bea.${DOMAIN}`, "/", { headers: { "accept-language": "zh-CN,zh;q=0.9,en;q=0.8" } });
+    expect([zh.status, zh.headers["content-language"]]).toEqual([502, "zh-CN"]);
+    expect(utf8(zh.body)).toContain("最近一次在线：2026年12月21日。");
+    const head = await get(`bea.${DOMAIN}`, "/", { method: "HEAD" });
+    expect([head.status, head.body]).toEqual([502, ""]);
+  });
 });
 
 describe("C1 relay: traffic without a session", () => {

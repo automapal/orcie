@@ -10,9 +10,13 @@ import { createServer as netServer, type Socket } from "node:net";
 import { Duplex } from "node:stream";
 import { checkName, NAME_DOMAIN } from "@orcie/contract";
 import { DATA_CHUNK, Decoder, encode, FRAME, json, type Frame } from "./frames.js";
-import { errorPage, hostCount, nameOfHost, originForm, type RelayError } from "./host.js";
+import { errorPage, hostCount, nameOfHost, originForm, RELAY_ERRORS, type RelayError } from "./host.js";
+import { offlineHeaders, offlinePage, pickLang } from "./offline-page.js";
 import { hashedAsset, type TrafficCap } from "./cap.js";
-import type { Lookups } from "./lookup.js";
+import type { Lookups, NameRecord } from "./lookup.js";
+
+/** Filled in by routeName when a linked name has no open tunnel. */
+type Offline = { rec?: NameRecord };
 import { rawOf, tunnelMessage, verifyWith } from "./proof.js";
 import { ALERT_UNRECOGNIZED_NAME, HELLO_MAX, parseClientHello } from "./sni.js";
 
@@ -132,6 +136,11 @@ export function createRelay(o: RelayOptions): Relay {
   const cloudOpen = new Map<string, number>();
   const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
   const drop = (m: Map<string, number>, k: string) => { const n = (m.get(k) ?? 0) - 1; if (n > 0) m.set(k, n); else m.delete(k); };
+  const offline = (res: ServerResponse, rec: NameRecord, acceptLanguage: unknown, head: boolean) => {
+    const body = offlinePage(rec.tunnelSeenMs === undefined ? "never" : "offline", pickLang(acceptLanguage), rec.tunnelSeenMs);
+    if (!res.headersSent) res.writeHead(RELAY_ERRORS.instance_offline.status, { ...offlineHeaders(body), "x-orcie-relay-error": "instance_offline" });
+    res.end(head ? undefined : body);
+  };
   const page = (res: ServerResponse, code: RelayError) => { const p = errorPage(code); if (!res.headersSent) res.writeHead(p.status, p.headers); res.end(p.body); };
   const rawPage = (sock: Duplex, code: RelayError) => {
     const p = errorPage(code);
@@ -152,12 +161,13 @@ export function createRelay(o: RelayOptions): Relay {
   };
 
   /** Where a request for `host` goes: the live tunnel of a name the cloud vouches for now, or a refusal. */
-  async function route(host: unknown, rawHeaders: string[], ip: string): Promise<{ t: Tunnel; name: string } | RelayError> {
+  async function route(host: unknown, rawHeaders: string[], ip: string, why?: Offline): Promise<{ t: Tunnel; name: string } | RelayError> {
     const name = hostCount(rawHeaders) === 1 ? nameOfHost(host, domain) : undefined;
     if (!name) return "bad_host";
-    return routeName(name, ip);
+    return routeName(name, ip, why);
   }
-  async function routeName(name: string, ip: string): Promise<{ t: Tunnel; name: string } | RelayError> {
+  /** `why`, when given, gets the name's record when the answer is "instance_offline" because no tunnel is open (#644). */
+  async function routeName(name: string, ip: string, why?: Offline): Promise<{ t: Tunnel; name: string } | RelayError> {
     // A name not in the cache costs a request to the cloud: each visitor gets only a few of those a minute.
     if (!o.lookups.cached(name) && !o.lookups.allowNew(ip)) return "rate_limited";
     const l = await o.lookups.get(name);
@@ -166,8 +176,8 @@ export function createRelay(o: RelayOptions): Relay {
     // The cap before the tunnel: reaching it closes the tunnel, and the visitor should see why.
     if (!o.cap.open(name)) return "cap_reached";
     const t = tunnels.get(name);
-    if (!t) return "instance_offline";
-    if (t.instanceId !== l.rec.instanceId || t.key !== rawOf(l.rec.publicKey)) { closeTunnel(name, "key_changed"); return "instance_offline"; }
+    if (!t) { if (why) why.rec = l.rec; return "instance_offline"; }
+    if (t.instanceId !== l.rec.instanceId || t.key !== rawOf(l.rec.publicKey)) { closeTunnel(name, "key_changed"); if (why) why.rec = l.rec; return "instance_offline"; }
     return { t, name };
   }
 
@@ -236,8 +246,14 @@ export function createRelay(o: RelayOptions): Relay {
     // Public entry: origin-form targets only. An absolute-form or `//host` target is refused as a bad host, never routed on.
     if (!originForm(req.url)) { stopReading(req, res); return page(res, "bad_host"); }
     if (o.api && hostCount(req.rawHeaders) === 1 && apiHostOf(req.headers.host) === o.api.host) return toCloud(req, res, ip, o.api);
-    const r = await route(req.headers.host, req.rawHeaders, ip);
-    if (typeof r === "string") { stopReading(req, res); return page(res, r); }
+    const off: Offline = {};
+    const r = await route(req.headers.host, req.rawHeaders, ip, off);
+    if (typeof r === "string") {
+      stopReading(req, res);
+      // #644: a linked name with no tunnel says whether it has ever connected, and since when it hasn't, and how to connect it.
+      if (r === "instance_offline" && off.rec) return offline(res, off.rec, req.headers["accept-language"], req.method === "HEAD");
+      return page(res, r);
+    }
     const { t } = r;
     const path = req.url ?? "/";
     // Parallel requests from one address, each sending a body before the instance has answered, would get past the per-address
