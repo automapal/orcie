@@ -56,14 +56,14 @@ export function usePopover() {
  * Owner controls in a room header (U2), adapted under D38 from the earlier Orcie room header: "Agents (N)" opens a checklist
  * of all agents (tick adds, untick removes, at once), and the room menu renames, sets how replies work, and archives.
  */
-export function RoomControls({ title, purpose, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote, connectorHost }: {
+export function RoomControls({ title, purpose, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote, connectorService }: {
   /** D119: why some agents aren't listed (set to "Don't add to shared rooms" while the room is shared). */
   hiddenNote?: string | undefined;
   /** C4: the Share control, shown next to Add (owner only). */
   sharing?: ReactNode;
   title: string; purpose?: string | undefined; memberIds: readonly string[]; agents: readonly RoomAgent[]; replyMode?: ReplyMode; archived?: boolean;
-  /** #229 slice 2: the host a connected agent sends to; adding one asks first, and `consent` says the owner allowed it. */
-  connectorHost?: ((agentId: string) => string | undefined) | undefined;
+  /** #229 slice 2: the service a connected agent sends to; adding one asks first, and `consent` says the owner allowed it. */
+  connectorService?: ((agentId: string) => string | undefined) | undefined;
   onAdd: (agentId: string, opts?: { consent?: true }) => Promise<void>; onRemove: (agentId: string) => Promise<void>;
   onUpdate: (change: { title?: string; purpose?: string; replyMode?: ReplyMode; archived?: boolean }) => Promise<void>;
   /** D93 Trust (#87, owner only): whether this room is trusted, and turning it on or off. */
@@ -82,7 +82,7 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
   // Shown at once while a change is on its way; dropped when it lands or fails.
   const [intent, setIntent] = useState<Readonly<Record<string, boolean>>>({});
   // #229 slice 2: the connected agent waiting on the owner's consent before it is added (nothing is sent until Allow).
-  const [asking, setAsking] = useState<{ id: string; host: string } | undefined>(undefined);
+  const [asking, setAsking] = useState<{ id: string; service: string } | undefined>(undefined);
   useEffect(() => { if (!people.open) setAsking(undefined); }, [people.open]);
   useEffect(() => setName(title), [title]);
   const [aim, setAim] = useState(purpose ?? "");
@@ -130,8 +130,8 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
             <AgentPicker agents={agents} checked={(id) => intent[id] ?? memberIds.includes(id)} disabled={busy !== undefined} testId="room-agent-toggle" idPrefix="room-agents"
               onToggle={(id) => {
                 const on = memberIds.includes(id);
-                const host = on ? undefined : connectorHost?.(id);
-                if (host) { setError(undefined); setAsking({ id, host }); return; }
+                const service = on ? undefined : connectorService?.(id);
+                if (service) { setError(undefined); setAsking({ id, service }); return; }
                 setIntent((m) => ({ ...m, [id]: !on }));
                 void run(id, () => (on ? onRemove(id) : onAdd(id))).finally(() => setIntent((m) => { const n = { ...m }; delete n[id]; return n; }));
               }} />
@@ -139,7 +139,7 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
           </div>
         ) : null}
         {/* Inside the popover's box, so a click in the dialog doesn't close the list behind it. */}
-        {people.open && asking ? <ConnectorConsent agentName={agents.find((a) => a.id === asking.id)?.name ?? ""} host={asking.host} where={{ kind: "room", name: title }}
+        {people.open && asking ? <ConnectorConsent agentName={agents.find((a) => a.id === asking.id)?.name ?? ""} service={asking.service} where={{ kind: "room", name: title }}
           onCancel={() => setAsking(undefined)}
           onConfirm={async () => { await onAdd(asking.id, { consent: true }); setAsking(undefined); }} /> : null}
       </div>

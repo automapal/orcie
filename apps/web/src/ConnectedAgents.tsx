@@ -1,6 +1,7 @@
-// #229 (design doc d229-commercial-agents.md): connected service agents. The owner adds a hosted agent by HTTPS endpoint and a
-// credential. The credential is write-only: it lives in this form's state until the submit, is cleared right after, and no view
-// ever shows it. The card shows only "connected" or "login expired". The API calls below are stubs until the server contract lands.
+// #229 (design doc d229-commercial-agents.md): connected service agents. The owner adds a hosted agent by its service name, an HTTPS
+// address and a credential. The credential is write-only: it lives in this form's state until it is sent to /signin, is cleared right
+// after, and no view ever shows it. A connected agent's view carries only its service tag and "connected" or "login expired".
+// [automapal-orcie-fe-3]
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { useT } from "./i18n";
@@ -8,22 +9,22 @@ import { tryAgainText } from "./notEncrypted";
 import { trapTab, useReturnFocus } from "./modalFocus";
 import type { AgentView } from "./contract";
 
-export type ConnectorStatus = "connected" | "login_expired";
-export interface ConnectorView { readonly id: string; readonly name: string; readonly host: string; readonly status: ConnectorStatus }
-/** #229 slice 2 (stub until the server lands): `consent.dm` records that the owner allowed the DM to go to the service. */
-export interface ConnectBody { readonly name: string; readonly endpoint: string; readonly credential: string; readonly consent: { readonly dm: true } }
-/** On an agent record: a connected agent's neutral service tag and the host its messages go to (stub field `connector`). */
-export interface ConnectorTag { readonly service: string; readonly host: string }
+export type ConnectorStatus = "connected" | "login expired";
+/** `POST /api/connectors`: `consent: true` records that the owner allowed the agent's DM to go to the service. */
+export interface ConnectBody { readonly name: string; readonly service: string; readonly url: string; readonly consent: true }
+/** On an agent record (kind "connected"): the neutral service tag and its sign-in status. Never the host or the credential. */
+export interface ConnectorTag { readonly service: string; readonly status: ConnectorStatus }
 
 /** The service a connected agent sends to, or undefined for any other agent. */
 export function connectorOf(a: AgentView | undefined): ConnectorTag | undefined {
-  const c = (a as { connector?: unknown } | undefined)?.connector as { service?: unknown; host?: unknown } | undefined;
-  if (!c || typeof c !== "object" || typeof c.host !== "string" || !/^[a-z0-9.-]{1,253}$/i.test(c.host)) return undefined;
-  return { service: typeof c.service === "string" ? c.service.slice(0, 80) : "", host: c.host.toLowerCase() };
+  const c = (a as { connector?: unknown } | undefined)?.connector as { service?: unknown; status?: unknown } | undefined;
+  if (!c || typeof c !== "object" || typeof c.service !== "string" || c.service.trim() === "") return undefined;
+  return { service: c.service.trim().slice(0, 40), status: c.status === "connected" ? "connected" : "login expired" };
 }
 export interface ConnectorApi {
-  connectors(): Promise<readonly ConnectorView[] | undefined>;
-  connectAgent(body: ConnectBody): Promise<ConnectorView>;
+  agents(): Promise<readonly AgentView[]>;
+  connectAgent(body: ConnectBody): Promise<AgentView>;
+  signInConnector(agentId: string, token: string): Promise<AgentView>;
 }
 type ConnectedApi = Pick<Api, never> & ConnectorApi;
 
@@ -49,7 +50,7 @@ export function UntrustedReplyMark() {
  * A modal: focus starts on Cancel (nothing is sent unless the owner picks Allow), Tab stays inside, and Escape or Cancel close
  * it with nothing changed and put focus back where it was. Allow waits for the server; a failure shows here and keeps it open.
  */
-export function ConnectorConsent({ agentName, host, where, onConfirm, onCancel }: { agentName: string; host: string; where: { kind: "dm" } | { kind: "room"; name: string }; onConfirm: () => void | Promise<void>; onCancel: () => void }) {
+export function ConnectorConsent({ agentName, service, where, onConfirm, onCancel }: { agentName: string; service: string; where: { kind: "dm" } | { kind: "room"; name: string }; onConfirm: () => void | Promise<void>; onCancel: () => void }) {
   const tr = useT();
   useReturnFocus();
   const [busy, setBusy] = useState(false);
@@ -71,7 +72,7 @@ export function ConnectorConsent({ agentName, host, where, onConfirm, onCancel }
       <div className="modal" role="alertdialog" aria-modal="true" onKeyDown={(e) => { if (!escape(e)) trapTab(e); }}
         aria-labelledby="connector-consent-title" aria-describedby="connector-consent-text" data-testid="connector-consent" data-where={where.kind}>
         <h2 id="connector-consent-title">{tr("connected.consent.title")}</h2>
-        <p id="connector-consent-text">{where.kind === "dm" ? tr("connected.consent.dm", { agent: agentName, host }) : tr("connected.consent.room", { agent: agentName, host, room: where.name })}</p>
+        <p id="connector-consent-text">{where.kind === "dm" ? tr("connected.consent.dm", { agent: agentName, service }) : tr("connected.consent.room", { agent: agentName, service, room: where.name })}</p>
         <p>{tr("connected.consent.hint")}</p>
         {error ? <p className="error" role="alert" data-testid="connector-consent-error">{error}</p> : null}
         <div className="modal-actions">
@@ -83,10 +84,37 @@ export function ConnectorConsent({ agentName, host, where, onConfirm, onCancel }
   );
 }
 
+interface Card { readonly id: string; readonly name: string; readonly tag: ConnectorTag }
+const cardsOf = (agents: readonly AgentView[]): Card[] => agents.flatMap((a) => { const tag = connectorOf(a); return tag ? [{ id: a.id, name: a.name, tag }] : []; });
+
+/** An expired card's sign-in: the token goes to /signin once and the field is cleared whatever the answer. */
+function SignInAgain({ api, card, onSigned, onSignedOut }: { api: ConnectedApi; card: Card; onSigned: (a: AgentView) => void; onSignedOut: () => void }) {
+  const tr = useT();
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (token === "" || busy) return;
+    setBusy(true); setError(undefined);
+    try { onSigned(await api.signInConnector(card.id, token)); }
+    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else setError(tryAgainText(err)); }
+    finally { setToken(""); setBusy(false); }
+  }
+  return (
+    <form className="connect-form" onSubmit={(e) => void submit(e)} data-testid="connector-signin" autoComplete="off">
+      <label className="vault-field">{tr("connected.credential.for", { name: card.name })}<input data-testid="connector-signin-token" type="password" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} disabled={busy} /></label>
+      <button type="submit" data-testid="connector-signin-submit" disabled={token === "" || busy}>{tr("connected.signin")}</button>
+      {error ? <p className="error" role="alert" data-testid="connector-signin-error">{error}</p> : null}
+    </form>
+  );
+}
+
 export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: { api: ConnectedApi; onSignedOut: () => void; readOnly?: boolean }) {
   const tr = useT();
-  const [list, setList] = useState<readonly ConnectorView[] | undefined | null>(null); // null: loading; undefined: not served
+  const [list, setList] = useState<readonly Card[] | undefined | null>(null); // null: loading; undefined: could not load
   const [name, setName] = useState("");
+  const [service, setService] = useState("");
   const [endpoint, setEndpoint] = useState("");
   const [credential, setCredential] = useState("");
   const [busy, setBusy] = useState(false);
@@ -94,14 +122,15 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
   const [asking, setAsking] = useState(false);
   useEffect(() => {
     let live = true;
-    Promise.resolve().then(() => api.connectors()).then((v) => { if (live) setList(v); },
+    Promise.resolve().then(() => api.agents()).then((v) => { if (live) setList(cardsOf(v)); },
       (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setList(undefined); });
     return () => { live = false; };
   }, [api, onSignedOut]);
   if (list === undefined) return null;
   const url = parseEndpoint(endpoint);
   const badUrl = endpoint.trim() !== "" && url === undefined;
-  const ready = name.trim() !== "" && url !== undefined && credential !== "";
+  const ready = name.trim() !== "" && service.trim() !== "" && url !== undefined && credential !== "";
+  const put = (a: AgentView) => setList((l) => { const c = cardsOf([a]); const rest = (l ?? []).filter((x) => x.id !== a.id); return [...rest, ...c]; });
   // Connect asks first (the DM goes to the service); Cancel there leaves the form as it was, credential included.
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -110,13 +139,16 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
   }
   async function connect() {
     setBusy(true);
+    let added: AgentView | undefined;
     try {
-      const v = await api.connectAgent({ name: name.trim(), endpoint: endpoint.trim(), credential, consent: { dm: true } });
-      setList((l) => [...(l ?? []), v]); setName(""); setEndpoint("");
-      setNote({ ok: true, text: tr("connected.added", { name: v.name }) });
+      added = await api.connectAgent({ name: name.trim(), service: service.trim(), url: endpoint.trim(), consent: true });
+      put(added); setName(""); setService(""); setEndpoint("");
+      put(await api.signInConnector(added.id, credential));
+      setNote({ ok: true, text: tr("connected.added", { name: added.name }) });
     } catch (err) {
       if (err instanceof SignedOutError) onSignedOut();
-      else setNote({ ok: false, text: err instanceof ApiError && err.code === "first_owner_only" ? tr("settings.host.firstOwner") : tryAgainText(err) });
+      else if (added) setNote({ ok: false, text: tr("connected.signinFailed", { name: added.name }) });
+      else setNote({ ok: false, text: err instanceof ApiError && err.code === "name_taken" ? tr("connected.nameTaken") : err instanceof ApiError && err.code === "first_owner_only" ? tr("settings.host.firstOwner") : tryAgainText(err) });
     } finally { setCredential(""); setBusy(false); setAsking(false); }
   }
   return (
@@ -126,23 +158,27 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
       {list === null ? <p>{tr("common.loading")}</p> : (
         <ul className="plain-list" data-testid="connector-list">
           {list.map((c) => (
-            <li key={c.id} data-testid="connector-card"><strong>{c.name}</strong> <span className="admin-sub">{c.host}</span> <ConnectorStatusChip status={c.status} />
-              {c.status === "login_expired" ? <p className="admin-sub" data-testid="connector-expired-hint">{tr("connected.expiredHint")}</p> : null}
+            <li key={c.id} data-testid="connector-card"><strong>{c.name}</strong> <span className="admin-sub">{c.tag.service}</span> <ConnectorStatusChip status={c.tag.status} />
+              {c.tag.status === "login expired" ? <>
+                <p className="admin-sub" data-testid="connector-expired-hint">{tr("connected.expiredHint")}</p>
+                {readOnly ? null : <SignInAgain api={api} card={c} onSigned={put} onSignedOut={onSignedOut} />}
+              </> : null}
             </li>
           ))}
         </ul>
       )}
       {readOnly ? <p className="admin-sub" data-testid="connected-first-owner">{tr("settings.host.firstOwner")}</p> : (
-        <form onSubmit={submit} data-testid="connect-form" autoComplete="off">
-          <label>{tr("connected.name")}<input data-testid="connect-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} disabled={busy} /></label>
-          <label>{tr("connected.endpoint")}<input data-testid="connect-endpoint" type="url" value={endpoint} placeholder={tr("connected.endpoint.placeholder")} onChange={(e) => setEndpoint(e.target.value)} disabled={busy} aria-invalid={badUrl} /></label>
-          {badUrl ? <p className="error" role="alert" data-testid="connect-endpoint-error">{tr("connected.endpoint.https")}</p> : null}
-          <label>{tr("connected.credential")}<input data-testid="connect-credential" type="password" autoComplete="new-password" value={credential} onChange={(e) => setCredential(e.target.value)} disabled={busy} /></label>
-          <p className="admin-sub">{tr("connected.credential.once")}</p>
+        <form className="connect-form" onSubmit={submit} data-testid="connect-form" autoComplete="off">
+          <label className="vault-field">{tr("connected.name")}<input data-testid="connect-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} disabled={busy} /></label>
+          <label className="vault-field">{tr("connected.service")}<input data-testid="connect-service" value={service} placeholder={tr("connected.service.placeholder")} onChange={(e) => setService(e.target.value)} maxLength={40} disabled={busy} /></label>
+          <label className="vault-field">{tr("connected.endpoint")}<input data-testid="connect-endpoint" type="url" value={endpoint} placeholder={tr("connected.endpoint.placeholder")} onChange={(e) => setEndpoint(e.target.value)} disabled={busy} aria-invalid={badUrl} aria-describedby={badUrl ? "connect-endpoint-error" : undefined} /></label>
+          {badUrl ? <p className="error" role="alert" id="connect-endpoint-error" data-testid="connect-endpoint-error">{tr("connected.endpoint.https")}</p> : null}
+          <label className="vault-field">{tr("connected.credential")}<input data-testid="connect-credential" type="password" autoComplete="new-password" value={credential} onChange={(e) => setCredential(e.target.value)} maxLength={4096} disabled={busy} aria-describedby="connect-credential-once" /></label>
+          <p className="admin-sub" id="connect-credential-once">{tr("connected.credential.once")}</p>
           <button type="submit" data-testid="connect-submit" disabled={!ready || busy}>{tr("connected.submit")}</button>
         </form>
       )}
-      {asking && url ? <ConnectorConsent agentName={name.trim()} host={url.hostname} where={{ kind: "dm" }} onConfirm={connect} onCancel={() => setAsking(false)} /> : null}
+      {asking ? <ConnectorConsent agentName={name.trim()} service={service.trim()} where={{ kind: "dm" }} onConfirm={connect} onCancel={() => setAsking(false)} /> : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="connect-note">{note.text}</p> : null}
     </div>
   );

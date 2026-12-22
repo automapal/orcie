@@ -1,53 +1,106 @@
+// #229 (web): the Connected agents section against be's slice 1 contract. Author: automapal-orcie-fe-3.
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { ConnectedAgentsSection, ConnectorConsent, UntrustedReplyMark, parseEndpoint, type ConnectorView } from "../src/ConnectedAgents";
+import { ConnectedAgentsSection, ConnectorConsent, UntrustedReplyMark, parseEndpoint, type ConnectBody } from "../src/ConnectedAgents";
+import { ApiError } from "../src/api";
 import { setLocale } from "../src/i18n";
+import type { AgentView } from "../src/contract";
 
-const card: ConnectorView = { id: "c1", name: "Acme", host: "agent.example.com", status: "connected" };
-const mk = (list: ConnectorView[] | undefined) => ({ connectors: vi.fn(async () => list), connectAgent: vi.fn(async (b: { name: string }) => ({ ...card, name: b.name })) });
+const view = (id: string, name: string, status: "connected" | "login expired", service = "Acme Cloud") =>
+  ({ id, name, kind: "connected", status: "idle", connector: { service, status } }) as unknown as AgentView;
+const plain = { id: "p1", name: "Scout", kind: "container", status: "idle" } as unknown as AgentView;
+const mk = (list: readonly AgentView[] | Error) => ({
+  agents: vi.fn(async () => { if (list instanceof Error) throw list; return list; }),
+  connectAgent: vi.fn(async (b: ConnectBody) => view("c9", b.name, "login expired", b.service)),
+  signInConnector: vi.fn(async (id: string, _token: string) => view(id, "Acme", "connected")),
+});
+function fill(name = "Acme") {
+  fireEvent.change(screen.getByTestId("connect-name"), { target: { value: name } });
+  fireEvent.change(screen.getByTestId("connect-service"), { target: { value: " Acme Cloud " } });
+  fireEvent.change(screen.getByTestId("connect-endpoint"), { target: { value: "https://agent.example.com/v1" } });
+  fireEvent.change(screen.getByTestId("connect-credential"), { target: { value: "sk-secret-123" } });
+}
 
 describe("#229 connected agents (web)", () => {
   it("accepts only plain https endpoints", () => {
     expect(parseEndpoint("https://a.example.com/v1")).toBeDefined();
     for (const bad of ["http://a.example.com", "https://u:p@a.example.com", "nope", ""]) expect(parseEndpoint(bad)).toBeUndefined();
   });
-  it("submits name, endpoint and credential, then clears the credential and never shows it", async () => {
-    const api = mk([]);
+  it("asks first, then adds with consent and signs in with the token, which is cleared and never shown", async () => {
+    const api = mk([plain]);
     render(<ConnectedAgentsSection api={api} onSignedOut={() => {}} />);
     await screen.findByTestId("connect-form");
-    fireEvent.change(screen.getByTestId("connect-name"), { target: { value: "Acme" } });
-    fireEvent.change(screen.getByTestId("connect-endpoint"), { target: { value: "https://agent.example.com/v1" } });
+    expect(screen.queryByTestId("connector-card")).toBeNull(); // a container agent is not a connector
+    fill();
     const cred = screen.getByTestId("connect-credential") as HTMLInputElement;
     expect(cred.type).toBe("password");
-    fireEvent.change(cred, { target: { value: "sk-secret-123" } });
     fireEvent.click(screen.getByTestId("connect-submit"));
-    expect(api.connectAgent).not.toHaveBeenCalled(); // slice 2: nothing is sent until the owner allows the DM
-    expect(screen.getByTestId("connector-consent").textContent).toContain("agent.example.com");
+    expect(api.connectAgent).not.toHaveBeenCalled(); // nothing is sent until the owner allows the DM
+    expect(screen.getByTestId("connector-consent").textContent).toContain("Acme Cloud");
     fireEvent.click(screen.getByTestId("connector-consent-yes"));
-    await screen.findByTestId("connector-card");
-    expect(api.connectAgent).toHaveBeenCalledWith({ name: "Acme", endpoint: "https://agent.example.com/v1", credential: "sk-secret-123", consent: { dm: true } });
+    await screen.findByTestId("connect-note");
+    expect(api.connectAgent).toHaveBeenCalledWith({ name: "Acme", service: "Acme Cloud", url: "https://agent.example.com/v1", consent: true });
+    expect(api.signInConnector).toHaveBeenCalledWith("c9", "sk-secret-123");
+    expect(screen.getByTestId("connector-status").textContent).toBe("connected");
     await waitFor(() => expect(cred.value).toBe(""));
     expect(document.body.textContent).not.toContain("sk-secret-123");
   });
-  it("blocks http and shows only connected / login expired", async () => {
-    const api = mk([card, { ...card, id: "c2", status: "login_expired" }]);
+  it("Cancel on the consent sends nothing and keeps the form", async () => {
+    const api = mk([]);
     render(<ConnectedAgentsSection api={api} onSignedOut={() => {}} />);
+    await screen.findByTestId("connect-form");
+    fill();
+    fireEvent.click(screen.getByTestId("connect-submit"));
+    fireEvent.click(screen.getByTestId("connector-consent-no"));
+    expect(api.connectAgent).not.toHaveBeenCalled();
+    expect((screen.getByTestId("connect-credential") as HTMLInputElement).value).toBe("sk-secret-123");
+  });
+  it("a failed sign-in keeps the added agent as login expired and lets the owner sign in again", async () => {
+    const api = mk([]);
+    api.signInConnector.mockRejectedValueOnce(new ApiError(400));
+    render(<ConnectedAgentsSection api={api} onSignedOut={() => {}} />);
+    await screen.findByTestId("connect-form");
+    fill();
+    fireEvent.click(screen.getByTestId("connect-submit"));
+    fireEvent.click(screen.getByTestId("connector-consent-yes"));
+    expect((await screen.findByTestId("connect-note")).textContent).toContain("Sign in again");
+    expect(screen.getByTestId("connector-status").textContent).toBe("login expired");
+    fireEvent.change(screen.getByTestId("connector-signin-token"), { target: { value: "sk-new" } });
+    fireEvent.click(screen.getByTestId("connector-signin-submit"));
+    await waitFor(() => expect(screen.getByTestId("connector-status").textContent).toBe("connected"));
+    expect(api.signInConnector).toHaveBeenLastCalledWith("c9", "sk-new");
+    expect(screen.queryByTestId("connector-signin")).toBeNull();
+  });
+  it("names a taken name plainly", async () => {
+    const api = mk([]);
+    api.connectAgent.mockRejectedValueOnce(new ApiError(409, "name_taken"));
+    render(<ConnectedAgentsSection api={api} onSignedOut={() => {}} />);
+    await screen.findByTestId("connect-form");
+    fill();
+    fireEvent.click(screen.getByTestId("connect-submit"));
+    fireEvent.click(screen.getByTestId("connector-consent-yes"));
+    expect((await screen.findByTestId("connect-note")).textContent).toContain("already exists");
+    expect(api.signInConnector).not.toHaveBeenCalled();
+  });
+  it("blocks http and shows only connected / login expired", async () => {
+    render(<ConnectedAgentsSection api={mk([view("c1", "Acme", "connected"), view("c2", "Beta", "login expired", "Beta Labs")])} onSignedOut={() => {}} />);
     await screen.findAllByTestId("connector-card");
     expect(screen.getAllByTestId("connector-status").map((e) => e.textContent)).toEqual(["connected", "login expired"]);
     fireEvent.change(screen.getByTestId("connect-endpoint"), { target: { value: "http://x.example.com" } });
-    expect(screen.getByTestId("connect-endpoint-error")).toBeTruthy();
+    const err = screen.getByTestId("connect-endpoint-error");
+    expect(screen.getByTestId("connect-endpoint")).toHaveAccessibleDescription(err.textContent!);
     expect((screen.getByTestId("connect-submit") as HTMLButtonElement).disabled).toBe(true);
   });
-  it("renders nothing when the server does not serve connectors", async () => {
-    const { container } = render(<ConnectedAgentsSection api={mk(undefined)} onSignedOut={() => {}} />);
+  it("renders nothing when the agents can't be loaded", async () => {
+    const { container } = render(<ConnectedAgentsSection api={mk(new Error("down"))} onSignedOut={() => {}} />);
     await waitFor(() => expect(container.innerHTML).toBe(""));
   });
-  it("consent names the host for a DM and for a room, and the reply mark is untrusted", () => {
+  it("consent names the service for a DM and for a room, and the reply mark is untrusted", () => {
     const yes = vi.fn();
-    const { rerender } = render(<ConnectorConsent agentName="Acme" host="agent.example.com" where={{ kind: "dm" }} onConfirm={yes} onCancel={() => {}} />);
-    expect(screen.getByTestId("connector-consent").textContent).toContain("agent.example.com");
+    const { rerender } = render(<ConnectorConsent agentName="Acme" service="Acme Cloud" where={{ kind: "dm" }} onConfirm={yes} onCancel={() => {}} />);
+    expect(screen.getByTestId("connector-consent").textContent).toContain("Acme Cloud");
     fireEvent.click(screen.getByTestId("connector-consent-yes")); expect(yes).toHaveBeenCalled();
-    rerender(<ConnectorConsent agentName="Acme" host="agent.example.com" where={{ kind: "room", name: "design" }} onConfirm={yes} onCancel={() => {}} />);
+    rerender(<ConnectorConsent agentName="Acme" service="Acme Cloud" where={{ kind: "room", name: "design" }} onConfirm={yes} onCancel={() => {}} />);
     expect(screen.getByTestId("connector-consent").textContent).toContain("design");
     rerender(<UntrustedReplyMark />);
     expect(screen.getByTestId("connected-untrusted").textContent).toBe("untrusted reply");
@@ -55,8 +108,9 @@ describe("#229 connected agents (web)", () => {
   it("speaks zh-CN", async () => {
     setLocale("zh-CN");
     try {
-      render(<ConnectedAgentsSection api={mk([card])} onSignedOut={() => {}} />);
+      render(<ConnectedAgentsSection api={mk([view("c1", "Acme", "connected")])} onSignedOut={() => {}} />);
       expect((await screen.findByTestId("connector-status")).textContent).toBe("已连接");
+      expect(screen.getByText("服务名称")).toBeTruthy();
     } finally { setLocale("en"); }
   });
 });

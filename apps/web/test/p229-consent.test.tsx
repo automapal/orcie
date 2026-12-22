@@ -14,24 +14,26 @@ afterEach(() => { act(() => setLocale("en")); });
 
 const agent = (id: string, name: string, connector?: unknown) =>
   ({ id, name, status: "idle", ...(connector ? { connector } : {}) }) as unknown as AgentView;
-const acme = agent("a1", "Acme", { service: "Acme Cloud", host: "Agent.Example.com" });
+const acme = agent("a1", "Acme", { service: "Acme Cloud", status: "connected" });
 const plain = agent("a2", "Scout");
-const beta = agent("a3", "Beta", { service: "Beta", host: "beta.example.net" });
+const beta = agent("a3", "Beta", { service: "Beta Labs", status: "login expired" });
 
 describe("#229 consent dialog", () => {
-  it("connectorOf accepts only a real host and lowercases it", () => {
-    expect(connectorOf(acme)).toEqual({ service: "Acme Cloud", host: "agent.example.com" });
+  it("connectorOf reads the service tag and status, nothing else", () => {
+    expect(connectorOf(acme)).toEqual({ service: "Acme Cloud", status: "connected" });
+    expect(connectorOf(beta)).toEqual({ service: "Beta Labs", status: "login expired" });
+    expect(connectorOf(agent("h", "H", { service: "S", status: "weird", host: "x.com" }))).toEqual({ service: "S", status: "login expired" });
     expect(connectorOf(plain)).toBeUndefined();
     expect(connectorOf(undefined)).toBeUndefined();
-    for (const host of ["", "a b.com", "x.com/evil", "<b>", 3]) expect(connectorOf(agent("z", "Z", { service: "S", host }))).toBeUndefined();
+    for (const service of ["", "  ", 3, null]) expect(connectorOf(agent("z", "Z", { service, status: "connected" }))).toBeUndefined();
   });
 
   it("is a labelled alert dialog, focuses Cancel, and Escape cancels without allowing", () => {
     const yes = vi.fn(); const no = vi.fn();
-    render(<ConnectorConsent agentName="Acme" host="agent.example.com" where={{ kind: "dm" }} onConfirm={yes} onCancel={no} />);
+    render(<ConnectorConsent agentName="Acme" service="Acme Cloud" where={{ kind: "dm" }} onConfirm={yes} onCancel={no} />);
     const dlg = screen.getByRole("alertdialog");
     expect(dlg).toHaveAccessibleName(screen.getByRole("heading").textContent!);
-    expect(dlg).toHaveAccessibleDescription(/agent\.example\.com/);
+    expect(dlg).toHaveAccessibleDescription(/Acme Cloud/);
     expect(dlg.getAttribute("aria-modal")).toBe("true");
     expect(document.activeElement).toBe(screen.getByTestId("connector-consent-no"));
     fireEvent.keyDown(dlg, { key: "Escape" });
@@ -40,7 +42,7 @@ describe("#229 consent dialog", () => {
 
   it("shows the error and stays open when allowing fails", async () => {
     const onCancel = vi.fn();
-    render(<ConnectorConsent agentName="Acme" host="agent.example.com" where={{ kind: "dm" }} onConfirm={async () => { throw new Error("boom"); }} onCancel={onCancel} />);
+    render(<ConnectorConsent agentName="Acme" service="Acme Cloud" where={{ kind: "dm" }} onConfirm={async () => { throw new Error("boom"); }} onCancel={onCancel} />);
     fireEvent.click(screen.getByTestId("connector-consent-yes"));
     expect(await screen.findByTestId("connector-consent-error")).toBeTruthy();
     expect((screen.getByTestId("connector-consent-yes") as HTMLButtonElement).disabled).toBe(false);
@@ -50,7 +52,7 @@ describe("#229 consent dialog", () => {
   it("room Agents list: a connected agent asks first; Cancel adds nothing, Allow adds with consent", async () => {
     const onAdd = vi.fn(async () => undefined);
     render(<RoomControls title="design" memberIds={[]} agents={[acme, plain]} onAdd={onAdd} onRemove={vi.fn()} onUpdate={vi.fn(async () => undefined)}
-      connectorHost={(id) => connectorOf([acme, plain].find((a) => a.id === id))?.host} />);
+      connectorService={(id) => connectorOf([acme, plain].find((a) => a.id === id))?.service} />);
     fireEvent.click(screen.getByTestId("room-agents"));
     const [ackme, scout] = screen.getAllByTestId("room-agent-toggle");
     fireEvent.click(scout!);
@@ -59,7 +61,7 @@ describe("#229 consent dialog", () => {
     fireEvent.click(ackme!);
     const dlg = screen.getByTestId("connector-consent");
     expect(dlg.dataset["where"]).toBe("room");
-    expect(dlg.textContent).toContain("agent.example.com"); expect(dlg.textContent).toContain("design");
+    expect(dlg.textContent).toContain("Acme Cloud"); expect(dlg.textContent).toContain("design");
     fireEvent.click(screen.getByTestId("connector-consent-no"));
     expect(screen.queryByTestId("connector-consent")).toBeNull();
     expect(screen.getByTestId("room-agents-menu")).toBeTruthy(); // the list behind stays open
@@ -76,12 +78,12 @@ describe("#229 consent dialog", () => {
     fireEvent.change(screen.getByTestId("room-title"), { target: { value: " launch " } });
     for (const box of screen.getAllByTestId("room-pick-agent")) fireEvent.click(box);
     fireEvent.click(screen.getByTestId("room-create"));
-    expect(screen.getByTestId("connector-consent").textContent).toContain("agent.example.com");
+    expect(screen.getByTestId("connector-consent").textContent).toContain("Acme Cloud");
     fireEvent.click(screen.getByTestId("connector-consent-no"));
     expect(onCreate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("room-create"));
     fireEvent.click(screen.getByTestId("connector-consent-yes"));
-    expect(screen.getByTestId("connector-consent").textContent).toContain("beta.example.net");
+    expect(screen.getByTestId("connector-consent").textContent).toContain("Beta Labs");
     expect(screen.getByTestId("connector-consent").textContent).toContain("launch");
     fireEvent.click(screen.getByTestId("connector-consent-yes"));
     await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1));
@@ -124,9 +126,9 @@ describe("#229 untrusted mark on a connected agent's posts", () => {
   });
   it("asks in zh-CN", () => {
     act(() => setLocale("zh-CN"));
-    render(<ConnectorConsent agentName="Acme" host="agent.example.com" where={{ kind: "room", name: "设计" }} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    render(<ConnectorConsent agentName="Acme" service="Acme Cloud" where={{ kind: "room", name: "设计" }} onConfirm={vi.fn()} onCancel={vi.fn()} />);
     const text = screen.getByTestId("connector-consent").textContent!;
-    expect(text).toContain("agent.example.com"); expect(text).toContain("设计");
+    expect(text).toContain("Acme Cloud"); expect(text).toContain("设计");
     expect(text).toContain("不可信");
     expect(text).not.toMatch(/Cancel|Allow|untrusted/);
   });
