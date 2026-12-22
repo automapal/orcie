@@ -47,6 +47,10 @@ describe("probeLocal (#558)", () => {
     const s = await stub((p) => (p === "/v1/models" ? { status: 200, json: { data: [{ id: "m" }] } } : { status: 404 }));
     expect(await probeLocal(createLocalFetch(noDns), s.url)).toEqual({ ok: false, code: "local_not_anthropic_api" });
   });
+  it("/v1/messages fails but /v1/chat/completions answers is local_openai_only", async () => {
+    const s = await stub((p) => (p === "/v1/models" ? { status: 200, json: { data: [{ id: "m" }] } } : p === "/v1/chat/completions" ? { status: 200, json: { choices: [{ message: { content: "hi" } }] } } : { status: 404 }));
+    expect(await probeLocal(createLocalFetch(noDns), s.url)).toEqual({ ok: false, code: "local_openai_only" });
+  });
   it("nothing listening is local_unreachable", async () => {
     const s = await stub(good); const dead = s.url; servers[0]!.close(); await new Promise((r) => setTimeout(r, 20));
     expect(await probeLocal(createLocalFetch(noDns), dead)).toEqual({ ok: false, code: "local_unreachable" });

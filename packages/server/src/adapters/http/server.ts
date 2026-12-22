@@ -1363,7 +1363,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const localRefusal = (code: LocalEndpointRefusal) => code === "local_bad_url"
     ? { status: 400, body: { error: "that address can't be used for a local model", code } }
-    : { status: 502, body: { error: code === "local_unreachable" ? "Orcie couldn't reach that address" : "that address doesn't speak the Anthropic Messages API", code } };
+    : { status: 502, body: { error: code === "local_unreachable" ? "Orcie couldn't reach that address" : code === "local_openai_only" ? "that server only speaks the OpenAI API; put an Anthropic-API bridge such as LiteLLM in front of it and register the bridge's address" : "that address doesn't speak the Anthropic Messages API", code } };
   /** The refusal for an account pick on a provider (400), or undefined when it is one of the provider's own and signed in. */
   const checkAccountPick = async (pid: string, accountId: string) => {
     if (pid !== EXTERNAL_PROVIDER) await accountsOf(pid);

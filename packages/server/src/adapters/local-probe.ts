@@ -3,7 +3,7 @@
 import type { LocalFetchInit } from "./local-fetch.js";
 
 export type LocalFetch = (url: string, init?: LocalFetchInit) => Promise<Response>;
-export type ProbeResult = { ok: true; models: string[]; toolsOk: Record<string, boolean> } | { ok: false; code: "local_unreachable" | "local_not_anthropic_api" | "local_bad_url" };
+export type ProbeResult = { ok: true; models: string[]; toolsOk: Record<string, boolean> } | { ok: false; code: "local_unreachable" | "local_not_anthropic_api" | "local_openai_only" | "local_bad_url" };
 
 const MAX_MODELS = 20;
 const TOOL = { name: "get_weather", description: "Weather for a city", input_schema: { type: "object", properties: { city: { type: "string" } }, required: ["city"] } };
@@ -35,7 +35,13 @@ export async function probeLocal(f: LocalFetch, baseUrl: string, key?: string, t
   const isMessage = (j: unknown) => typeof j === "object" && j !== null && (j as { type?: unknown }).type === "message" && Array.isArray((j as { content?: unknown }).content);
   const first = await call("/v1/messages", { model: models[0], max_tokens: 1, messages: [{ role: "user", content: "hi" }] });
   if (typeof first === "string") return fail(first);
-  if (first.status !== 200 || !isMessage(first.json)) return notApi;
+  if (first.status !== 200 || !isMessage(first.json)) {
+    // #562: /v1/messages fails; if /v1/chat/completions answers, it is an OpenAI-only server (NIM): say so, with the next step.
+    const chat = await call("/v1/chat/completions", { model: models[0], max_tokens: 1, messages: [{ role: "user", content: "hi" }] });
+    if (typeof chat === "string") return fail(chat);
+    const choices = (chat.json as { choices?: unknown } | undefined)?.choices;
+    return chat.status === 200 && Array.isArray(choices) ? ({ ok: false, code: "local_openai_only" } as const) : notApi;
+  }
 
   const toolsOk: Record<string, boolean> = {};
   for (const model of models) {
