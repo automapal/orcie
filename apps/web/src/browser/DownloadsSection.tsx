@@ -44,7 +44,7 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact
     const n = Number(cap);
     if (!Number.isInteger(n) || n < 1 || n > 10240) { setFailed(true); return; }
     setBusy(true); setFailed(false);
-    try { const m = await api.setBrowserDownloadCap(n); setData({ ...data, maxMb: m }); setCap(String(m)); }
+    try { const m = await api.setBrowserDownloadCap(n); setData({ ...data, maxMb: m }); setCap((c) => (c === cap ? String(m) : c)); }
     catch (err) { fail(err); } finally { setBusy(false); }
   };
   const present = data.files.length > 0;
