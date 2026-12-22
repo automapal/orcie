@@ -124,7 +124,7 @@ describe("docker runtime", () => {
     expect(calls).toContainEqual(["network", "connect", "--alias", "orcie-egress", `${base}-browser-net`, "automapal-orcie-default-browser-egress"]);
     const sc = runs.find((c) => c.includes("orcie-browser:1") && !c.includes("/app/src/egress.mjs"))!, agent = runs.find((c) => c.includes("orcie-agent:1"))!;
     for (const r of [eg, sc, agent]) expect(r.join(" ")).toContain(LOG_LIMIT.join(" ")); // every container we start has a capped log
-    expect(sc.filter((x, i) => sc[i - 1] === "--env")).toEqual(["ORCIE_EGRESS=orcie-egress:3128"]); // and nothing of the agent's
+    expect(sc.filter((x, i) => sc[i - 1] === "--env")).toEqual(["ORCIE_EGRESS=orcie-egress:3128", "ORCIE_DOWNLOAD_MAX_MB=100"]); // #568: the cap (default 100), and nothing of the agent's
     expect(sc).toEqual(expect.arrayContaining(["--security-opt", "apparmor=orcie-browser"])); // D58
     expect(sc).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "no-new-privileges", "seccomp=/opt/orcie/packages/browser/seccomp/chromium.json", "--read-only", "--network", `${base}-browser-net`, "--memory-swap", "2048m"]));
     expect(sc).not.toContain("--env-file");

@@ -144,6 +144,8 @@ import { codeHostGrant, createCodeHost } from "../../domain/code-host.js";
 import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
+import { openSqliteDownloads } from "../sqlite-downloads.js";
+import { createDownloadPump } from "../../domain/browser-downloads.js";
 import { openSqliteTasks } from "../sqlite-tasks.js";
 import { createTaskTools } from "../../domain/task-tools.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
@@ -778,6 +780,28 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const noSidecars = { startBrowser: async () => { throw new Error("no containers"); }, removeBrowser: async () => undefined, browserControl: async () => undefined, freeMemoryMb: async () => undefined };
   const sidecarPort = opts.containers ?? noSidecars;
+  // #568: files the browser saved are handed to the agent's downloads/ folder and listed here; while any are listed, the agent's file
+  // and shell turns are marked untrusted. Only the owner's Clear lifts that. The server never parses the bytes.
+  const downloads = openSqliteDownloads(opts.dataDir);
+  const agentCall = async (agentId: string, path: string, init: RequestInit): Promise<Response> => {
+    const c = opts.containers; const token = c?.token(agentId); const info = await c?.inspect?.(agentId);
+    if (!token || !info?.hostPort) throw new Error("the agent's service is not reachable");
+    return fetch(`http://127.0.0.1:${info.hostPort}${path}`, { ...init, headers: { authorization: `Bearer ${token}`, ...(init.headers as Record<string, string> | undefined) } });
+  };
+  const downloadPump = createDownloadPump({
+    control: (agentId, cmd, ms) => sidecarPort.browserControl(agentId, cmd, ms),
+    put: async (agentId, name, body, size, maxBytes) => {
+      const r = await agentCall(agentId, `/downloads/${encodeURIComponent(name)}?max=${maxBytes}`, { method: "PUT", body: Readable.toWeb(Readable.from(body)) as unknown as ReadableStream, duplex: "half", headers: { "content-length": String(size) }, signal: AbortSignal.timeout(30 * 60_000) } as RequestInit);
+      if (r.ok) return { ok: true };
+      const b = await r.json().catch(() => ({})) as { code?: unknown; error?: unknown };
+      if (r.status >= 500 && r.status !== 507) throw new Error(`the agent's service answered ${r.status}`); // not a refusal: the file stays for the next try
+      return { ok: false, code: typeof b.code === "string" ? b.code : String(r.status), error: typeof b.error === "string" ? b.error.slice(0, 200) : "refused" };
+    },
+    record: (agentId, f) => downloads.add(agentId, f, clock.now()),
+    audit: (kind, agentId, detail) => { audit.record({ kind, agentId, detail }, clock.now()); },
+    tell: (agentId, text) => { const a = store.agent(agentId); if (a) void router.post(agentId, a.dmId, text, false); },
+    maxBytes: () => downloads.maxMb() * 1024 * 1024,
+  });
   const sidecars = createBrowserSidecars({
     port: {
       startBrowser: (id) => { dropThumbs(id); return sidecarPort.startBrowser(id).finally(() => dropThumbs(id)); },
@@ -797,9 +821,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         text: `${a.name} is working without its browser for now: there's no room for another browser on this computer while the others are in use (no_capacity). It gets its browser again as soon as one is free.` });
     },
     onStatus: (agentId) => publishBrowserStatus(agentId),
+    onReady: (agentId) => { void downloadPump.run(agentId).catch(() => undefined); },
   });
   const sidecarSweep = setInterval(() => { void sidecars.sweep().catch(() => undefined); }, 30_000);
   sidecarSweep.unref();
+  opts.containers?.useDownloadMaxMb?.(() => downloads.maxMb());
   opts.containers?.useBrowserOff?.((agentId, off) => {
     dropThumbs(agentId);
     browserOffNotice(agentId, off);
@@ -2001,7 +2027,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!l.ok || await syncBrowserHold(agentId)) return l;
     l.release(); return { ok: false, release: () => undefined }; // D69: a sidecar that can't be told the hold stays closed; no browser
   } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false,
-    ...(opts.containers ? { browserCalls: async (agentId: string) => (await opts.containers!.browserControl(agentId, { cmd: "calls" }, BROWSER_CALLS_MS))?.["calls"] } : {}), relaxed: (cid, aid) => relaxedFor(cid, aid), turnCharged: (aid, cid, day, t, a) => { const pd = store.peerDmOf(cid); if (pd) sharedAgents.addPeerUsage(aid, pd.peerId, day, t, a); }, reminders, control, enforceDailyLimits: limitsOn, activity, turns, providerSignedOut,
+    ...(opts.containers ? { browserCalls: async (agentId: string) => (await opts.containers!.browserControl(agentId, { cmd: "calls" }, BROWSER_CALLS_MS))?.["calls"] } : {}), downloads: { has: (aid) => downloads.has(aid), pump: (aid) => downloadPump.run(aid) }, relaxed: (cid, aid) => relaxedFor(cid, aid), turnCharged: (aid, cid, day, t, a) => { const pd = store.peerDmOf(cid); if (pd) sharedAgents.addPeerUsage(aid, pd.peerId, day, t, a); }, reminders, control, enforceDailyLimits: limitsOn, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error"),
@@ -5569,6 +5595,43 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         // The owner's view of an agent's browser (agent-browser B3). Owner only (route policy), behind the 2FA gate when 2FA is on,
         // writes with CSRF; every write is audited. The sidecar's answers are untrusted and pass browserStateOf / screenshotOf.
+        // #568: the files the browser saved for the agent. Owner only (route policy). Clear deletes them and the list, and is the only
+        // thing that lifts the untrusted mark on the agent's file and shell turns; the agent deleting files does not.
+        case "GET /api/agents/:id/browser/downloads": {
+          const a = store.agent(id ?? "");
+          if (!a || a.providerId === EXTERNAL_PROVIDER) return notFound(res);
+          return send(res, 200, { files: downloads.list(a.id), maxMb: downloads.maxMb() });
+        }
+        case "POST /api/agents/:id/browser/downloads/clear": {
+          const a = store.agent(id ?? "");
+          if (!a || a.providerId === EXTERNAL_PROVIDER) return notFound(res);
+          const b = await readJson(req);
+          if (!b.ok) return send(res, b.status, { error: "bad_body", code: "bad_body" });
+          if (typeof b.value !== "object" || b.value === null || Array.isArray(b.value) || Object.keys(b.value).length > 0) return send(res, 400, { error: "the body must be {}", code: "bad_body" });
+          // The files go first, in the agent's own storage; if they can't be reached the list stays, and so does the mark.
+          let removed = 0;
+          if (opts.containers && downloads.has(a.id)) {
+            try {
+              await opts.containers.ensure(a.id);
+              const r = await agentCall(a.id, "/downloads", { method: "DELETE", signal: AbortSignal.timeout(30_000) });
+              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+              removed = Number(((await r.json()) as { removed?: unknown }).removed) || 0;
+            } catch { return send(res, 502, { error: "the agent's storage could not be reached; nothing was cleared", code: "agent_unreachable" }); }
+          }
+          const rows = downloads.clear(a.id);
+          audit.record({ kind: "browser.downloads_cleared", agentId: a.id, detail: `${rows} listed, ${removed} removed` }, clock.now());
+          return send(res, 200, { removed: Math.max(rows, removed) });
+        }
+        case "GET /api/browser/download-cap": return send(res, 200, { maxMb: downloads.maxMb() });
+        case "PUT /api/browser/download-cap": {
+          const b = await readJson(req);
+          if (!b.ok) return send(res, b.status, { error: "bad_body", code: "bad_body" });
+          const mb = typeof b.value === "object" && b.value !== null ? (b.value as { maxMb?: unknown }).maxMb : undefined;
+          if (typeof mb !== "number" || !Number.isInteger(mb) || mb < 1 || mb > 10_240) return send(res, 400, { error: "maxMb must be a whole number from 1 to 10240", code: "bad_cap" });
+          const before = downloads.maxMb(); downloads.setMaxMb(mb);
+          audit.record({ kind: "browser.download_cap", detail: `${before} -> ${mb} MB` }, clock.now());
+          return send(res, 200, { maxMb: mb });
+        }
         case "GET /api/agents/:id/browser/live": return send(res, 426, { error: "the live view is a WebSocket" });
         case "GET /api/agents/:id/browser":
         case "POST /api/agents/:id/browser/take":
@@ -5781,6 +5844,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
             if (!store.retire(a.id)) return notFound(res);
             endAgentGrants({ agentId: a.id });
+            downloads.clear(a.id); // #568: a retired agent has no downloads listed (its storage is archived or removed with it)
             control.clearReport(a.id); // D124: a retired agent's status would be stale (not audited, like setting one)
             if (a.providerId === EXTERNAL_PROVIDER) { external.revoke(a.id); await syncExternal().catch(() => undefined); } // its token stops at once
             else if (opts.containers) { try { await opts.containers.retire(a.id); } catch { /* the container is gone or will not start: it has no token now */ } }

@@ -59,6 +59,8 @@ export function createBrowserSidecars(d: {
   /** No room: told once per agent until its next successful start. */
   onNoCapacity?: (agentId: string) => void;
   onStatus?: (agentId: string) => void;
+  /** The sidecar has started and answered: files saved before a crash can be picked up now (#568). */
+  onReady?: (agentId: string) => void;
 }): BrowserSidecars {
   const max = d.max ?? BROWSER_MAX_DEFAULT, idleMs = d.idleMs ?? BROWSER_IDLE_MS_DEFAULT, readyMs = d.readyMs ?? BROWSER_READY_MS_DEFAULT;
   type S = { running: boolean; leases: number; lastUsed: number; starting?: Promise<boolean>; removing?: Promise<void>; off?: "wrong_profile" | "start_failed" | "no_capacity"; told?: boolean };
@@ -130,6 +132,7 @@ export function createBrowserSidecars(d: {
       }
       set(id, s, { running: true, off: undefined, told: false, lastUsed: d.clock.now().getTime() });
       d.onOff?.(id, undefined);
+      d.onReady?.(id);
       return true;
     })().finally(() => { s.starting = undefined; });
     return s.starting;

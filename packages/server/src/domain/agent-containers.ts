@@ -33,6 +33,8 @@ export interface AgentContainers {
   /** D102: whether relaxed mode is on, asked at every start: then a Codex agent can have its browser too (RELAXED_BROWSER_PROVIDERS). */
   useRelaxed?(relaxed: () => boolean): void;
   /** Told at each start whether the agent's browser had to stay off (D58(d)), so the server can audit it and say so once. */
+  /** #568: the owner's per-file download cap in MB, given to each sidecar at start (it reads it once). */
+  useDownloadMaxMb?(fn: () => number): void;
   useBrowserOff?(fn: (agentId: string, off: BrowserOff | undefined) => void): void;
   /** Stops the agent's browser only (pause): no live Chromium with logged-in sites while paused. The next turn's ensure starts it. */
   stopBrowser(agentId: string): Promise<void>;
@@ -135,6 +137,7 @@ export function createAgentContainers(opts: {
   // Claude always; in D102 relaxed mode also the providers whose runner can drive the browser.
   // D129: Codex (openai) has its browser in any mode, the guard after vault_get being the sidecar's; the others only relaxed (D102).
   const providerBrowser = (providerId: string) => BROWSER_PROVIDERS.includes(providerId) || (relaxedOn() && RELAXED_BROWSER_PROVIDERS.includes(providerId));
+  let downloadMaxMbFor: () => number = () => 100;
   let browserOffFor: ((agentId: string, off: BrowserOff | undefined) => void) | undefined;
   let providerFor: (agentId: string) => string | undefined = () => undefined;
   let accountFor: (agentId: string) => string | undefined = () => undefined;
@@ -191,6 +194,7 @@ export function createAgentContainers(opts: {
     },
     useBrowser(fn) { browserFor = fn; },
     useBrowserOff(fn) { browserOffFor = fn; },
+    useDownloadMaxMb(fn) { downloadMaxMbFor = fn; },
     useProvider(fn) { providerFor = fn; },
     useAccount(fn) { accountFor = fn; },
     accountOf: (agentId) => accountFor(agentId),
@@ -202,7 +206,7 @@ export function createAgentContainers(opts: {
       await requireBuild(opts.browser.image);
       const storageDir = join(opts.dataDir, "browser", agentId);
       mkdirSync(storageDir, { recursive: true, mode: 0o700 });
-      await opts.runtime.startBrowser({ agentId, image: opts.browser.image, seccompProfile: opts.browser.seccompProfile, storageDir, cpus: limitsFor(agentId)?.cpus ?? opts.cpus ?? 1, ...(opts.user ? { user: opts.user } : {}), ...diskOf(opts.disks?.browserGb ?? 0) });
+      await opts.runtime.startBrowser({ downloadMaxMb: downloadMaxMbFor(), agentId, image: opts.browser.image, seccompProfile: opts.browser.seccompProfile, storageDir, cpus: limitsFor(agentId)?.cpus ?? opts.cpus ?? 1, ...(opts.user ? { user: opts.user } : {}), ...diskOf(opts.disks?.browserGb ?? 0) });
     },
     async removeBrowser(agentId) { await opts.runtime.removeBrowser?.(agentId); },
     hasBrowser: (agentId) => !!opts.browser && providerBrowser(providerFor(agentId) ?? "claude"),
