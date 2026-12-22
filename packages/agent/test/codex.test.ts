@@ -66,6 +66,14 @@ describe("codexEnv", () => {
   });
 });
 
+describe("#454 codex ran model", () => {
+  it("emits the model a line names, and nothing when it names none or something unsafe", () => {
+    expect(parseCodexLine('{"type":"thread.started","thread_id":"019a1b2c-0000-7000-8000-000000000001","model":"gpt-5.5"}')[0]).toEqual({ type: "ran", model: "gpt-5.5" });
+    expect(parseCodexLine('{"type":"turn.completed","model":"gpt-5.5","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":1}}').map((l) => l.type)).toEqual(["ran", "usage"]);
+    expect(parseCodexLine('{"type":"turn.completed","model":"a b;rm","usage":{"input_tokens":1,"output_tokens":1}}').map((l) => l.type)).toEqual(["usage"]);
+  });
+});
+
 describe("parseCodexLine (codex exec --json, 0.174, as captured)", () => {
   it("maps session, text, MCP tool calls, file changes and usage; ignores the rest", () => {
     const lines = [

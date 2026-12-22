@@ -186,6 +186,13 @@ describe("D120: the view", () => {
     const old = usageView("7d", [{ ...changed[0]!, providerId: "", model: "" }], undefined, now, () => "Mia");
     expect(old.agents[0]).toMatchObject({ costUsd: 0.25 }); // deepseek, the agent's model now
   });
+  it("a local agent whose ran id differs from its set model gets no ranDiffers (#558: the CLI reports the alias); a claude one does", () => {
+    const row = (providerId: string): UsageRow => ({ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId, model: "qwen3-30b-a3b", turns: 1, inputTokens: 1, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 1, estTurns: 0 });
+    const view = (providerId: string) => usageView("7d", [row(providerId)], undefined, () => ({ name: "Ada", providerId, model: "qwen" }), () => "Mia").agents[0]!;
+    expect(view("local")).toMatchObject({ ranModel: "qwen3-30b-a3b" });
+    expect(view("local")).not.toHaveProperty("ranDiffers");
+    expect(view("claude")).toMatchObject({ ranDiffers: true });
+  });
   it("the range starts today, 6 days back, or 29 days back (UTC)", () => {
     const at = new Date("2026-12-14T23:59:00Z");
     expect(usageFromDay("today", at)).toBe("2026-12-14");

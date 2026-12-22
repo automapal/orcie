@@ -907,7 +907,7 @@ export function createRouter(d: RouterDeps): Router {
         const estimatedNow = !sawUsage || usageEstimated;
         // #454: a model that is not the one the agent is set to (aliases aside) is recorded under its own id and audited, once per agent per day.
         const recorded = (m: string) => (usageSameModel({ providerId: agent.providerId, model: m }, agent) ? agent.model : m);
-        const foreign = [...ranIds].find((m) => !usageSameModel({ providerId: agent.providerId, model: m }, agent));
+        const foreign = agent.providerId === "local" ? undefined : [...ranIds].find((m) => !usageSameModel({ providerId: agent.providerId, model: m }, agent));
         if (foreign !== undefined && d.usage) {
           const dayKey = `${agentId}|${day}`;
           if (!mismatchAudited.has(dayKey)) {
