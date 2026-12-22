@@ -27,7 +27,7 @@ export type ScriptedReply = string | { blocks: readonly string[] } | { text?: st
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
   login: LoginState = "ok";
-  readonly turns: Array<{ agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; images?: readonly unknown[]; sessionOut: string; onToolCall?: ToolHandler; toolResults: Array<{ name: string; ok: boolean; out: string }> }> = [];
+  readonly turns: Array<{ agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; skills?: readonly string[]; images?: readonly unknown[]; sessionOut: string; onToolCall?: ToolHandler; toolResults: Array<{ name: string; ok: boolean; out: string }> }> = [];
   /** Test control surface (served over HTTP only with the test flag): scripted replies and a gate for the next turn. */
   /** Replies in order; one with `forAgent` is taken only by that agent's turn (e2e: a stray turn of another agent must not eat it). */
   private scripted: Array<{ reply: ScriptedReply; forAgent?: string }> = [];

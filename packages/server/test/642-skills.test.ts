@@ -6,6 +6,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildSnapshot, diffFiles, discoverSkills, pickFiles, PLUGIN_JSON, pruneSnapshots, skillDescription, SKILL_LIMITS, SkillsRefused, snapshotFiles } from "../src/domain/skills.js";
 import { openSqliteSkills } from "../src/adapters/sqlite-skills.js";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { ownerSession } from "./browser-auth.js";
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "orcie-642-")); dirs.push(d); return d; };
@@ -119,14 +123,98 @@ describe("#642: the skills store", () => {
     const data = tmp(), s = openSqliteSkills(data), at = new Date("2026-12-22T10:00:00Z");
     const [h1, h2, h3] = ["1", "2", "3"].map((c) => c.repeat(64));
     expect(s.get("ag")).toBeUndefined();
-    expect(s.set("ag", ["pdf"], h1!, at)).toEqual({ names: ["pdf"], hash: h1, updatedAt: at.toISOString() });
+    expect(s.set("ag", ["pdf"], h1!, at)).toEqual({ names: ["pdf"], folders: [], hash: h1, updatedAt: at.toISOString() });
     expect(s.set("ag", ["pdf", "x"], h2!, at).prevHash).toBe(h1);
     expect(s.set("ag", ["y"], h3!, at).prevHash).toBe(h1);
+    expect(s.set("ag", ["y"], h3!, at, ["/home/o/proj"]).folders).toEqual(["/home/o/proj"]);
     s.clearPrev("ag");
     expect(s.get("ag")!.prevHash).toBeUndefined();
     expect(s.set("ag", ["y"], h3!, at).prevHash).toBeUndefined();
     expect(s.remove("ag")).toBe(true); expect(s.remove("ag")).toBe(false);
     s.close();
     const again = openSqliteSkills(data); expect(again.get("ag")).toBeUndefined(); again.close();
+  });
+});
+
+describe("#642: the owner's picker routes", () => {
+  let srv: RunningServer | undefined;
+  afterEach(async () => { await srv?.stop(); srv = undefined; });
+  async function stack(enroll = true) {
+    const dir = tmp(), keyDir = tmp(), cfg = tmp(), proj = tmp();
+    put(cfg, { "skills/pdf/SKILL.md": md("Read PDFs"), "skills/pdf/run.py": "print(1)", "skills/Bad_Name/SKILL.md": md("bad") });
+    put(proj, { ".claude/skills/review/SKILL.md": md("Review code") });
+    const providers = createProviderRegistry(); const fake = new FakeProvider("fake"); providers.register(fake);
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key"), skillsConfigDir: cfg });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, enroll);
+    const call = async (method: string, path: string, body?: unknown) => {
+      const r = await fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      return { status: r.status, body: await r.json() as any };
+    };
+    const agent = (await call("POST", "/api/agents", { name: "Skilly", providerId: "fake" })).body as { id: string; dmId: string };
+    return { dir, cfg, proj, fake, call, agent };
+  }
+
+  it("needs the second step passed", async () => {
+    const s = await stack(false);
+    expect((await s.call("GET", `/api/local/skills?agentId=${s.agent.id}`)).status).toBe(403);
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/skills`, { names: ["pdf"] })).status).toBe(403);
+  });
+
+  it("lists the owner's skills without their folders, refuses bad bodies, names and folders", async () => {
+    const s = await stack();
+    const q = `/api/local/skills?agentId=${s.agent.id}&folder=${encodeURIComponent(s.proj)}`;
+    const g = await s.call("GET", q);
+    expect(g.status).toBe(200);
+    expect(g.body.skills.map((x: any) => [x.name, x.source.kind, x.refused === undefined])).toEqual([["Bad_Name", "user", false], ["pdf", "user", true], ["review", "folder", true]]);
+    expect(JSON.stringify(g.body)).not.toContain(s.cfg);
+    expect(g.body.picked).toEqual([]);
+    expect(g.body.folders).toEqual([s.proj]);
+    expect((await s.call("GET", `${q}&name=pdf`)).body.diff).toEqual({ added: ["pdf/SKILL.md", "pdf/run.py"], changed: [], removed: [] });
+    expect((await s.call("GET", `/api/local/skills?agentId=${s.agent.id}&folder=rel`)).status).toBe(400);
+    expect((await s.call("GET", "/api/local/skills?agentId=nobody")).status).toBe(404);
+    for (const bad of [{}, { names: "pdf" }, { names: [1] }, { names: ["pdf"], extra: 1 }, { names: ["pdf"], folders: ["rel"] }]) {
+      expect((await s.call("PUT", `/api/agents/${s.agent.id}/skills`, bad)).status).toBe(400);
+    }
+    expect((await s.call("PUT", "/api/agents/nobody/skills", { names: ["pdf"] })).status).toBe(404);
+    const r = await s.call("PUT", `/api/agents/${s.agent.id}/skills`, { names: ["pdf", "Bad_Name", "nope"] });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("skills_refused");
+    expect(r.body.refused.map((x: any) => [x.name, x.reason])).toEqual([["Bad_Name", expect.stringMatching(/lower-case/)], ["nope", "not found"]]);
+    expect(existsSync(join(s.dir, "skills", s.agent.id))).toBe(false);
+  });
+
+  it("a pick makes a snapshot, audited; the agent's turns carry the names; Refresh shows the diff; none removes it; lay-off deletes it", async () => {
+    const s = await stack();
+    const r = await s.call("PUT", `/api/agents/${s.agent.id}/skills`, { names: ["review", "pdf"], folders: [s.proj] });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ names: ["pdf", "review"], folders: [s.proj], files: 3 });
+    const snap = join(s.dir, "skills", s.agent.id, r.body.hash);
+    expect(existsSync(join(snap, "skills", "pdf", "SKILL.md")) && existsSync(join(snap, "skills", "review", "SKILL.md"))).toBe(true);
+    const audits = async () => (await s.call("GET", "/api/audit?kind=skills.snapshot")).body.entries as Array<{ detail: string; agentId?: string }>;
+    expect((await audits()).map((e) => e.detail)).toEqual([`${r.body.hash.slice(0, 12)}, 2 skills, 3 files`]);
+    // the same pick again: no new audit
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/skills`, { names: ["pdf", "review"], folders: [s.proj] })).body.hash).toBe(r.body.hash);
+    expect(await audits()).toHaveLength(1);
+    // the stored folders and pick come back
+    put(s.cfg, { "skills/pdf/SKILL.md": md("Read PDFs v2") });
+    const g = (await s.call("GET", `/api/local/skills?agentId=${s.agent.id}`)).body;
+    expect(g).toMatchObject({ picked: ["pdf", "review"], folders: [s.proj], hash: r.body.hash, diff: { added: [], changed: ["pdf/SKILL.md"], removed: [] } });
+    // a turn carries the picked names
+    s.fake.script([{ text: "ok" }]);
+    expect((await s.call("POST", `/api/conversations/${s.agent.dmId}/messages`, { text: "hi", clientMessageId: "m-642" })).status).toBe(201);
+    await srv!.idle();
+    expect(s.fake.turns.at(-1)!.skills).toEqual(["pdf", "review"]);
+    // a new pick: the old snapshot is pruned (no containers here, so at once)
+    const r2 = await s.call("PUT", `/api/agents/${s.agent.id}/skills`, { names: ["pdf"] });
+    expect(r2.body.hash).not.toBe(r.body.hash);
+    expect(readdirSync(join(s.dir, "skills", s.agent.id))).toEqual([r2.body.hash]);
+    // none: removed, audited, the snapshot gone
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/skills`, { names: [] })).body).toEqual({ names: [], folders: [], files: 0 });
+    expect((await audits())[0]!.detail).toBe("removed");
+    expect(readdirSync(join(s.dir, "skills", s.agent.id))).toEqual([]);
+    // lay-off deletes the agent's skills folder
+    await s.call("PUT", `/api/agents/${s.agent.id}/skills`, { names: ["pdf"] });
+    expect((await s.call("POST", `/api/agents/${s.agent.id}/layoff`, { confirm: "Skilly" })).status).toBeLessThan(300);
+    expect(existsSync(join(s.dir, "skills", s.agent.id))).toBe(false);
   });
 });

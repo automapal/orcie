@@ -7,11 +7,11 @@ import { join } from "node:path";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-export interface AgentSkillsRow { readonly names: readonly string[]; readonly hash: string; readonly prevHash?: string; readonly updatedAt: string }
+export interface AgentSkillsRow { readonly names: readonly string[]; /** The owner's project folders (absolute) read for this agent's picker. */ readonly folders: readonly string[]; readonly hash: string; readonly prevHash?: string; readonly updatedAt: string }
 export interface SkillsStore {
   get(agentId: string): AgentSkillsRow | undefined;
   /** Sets the agent's pick; the hash in use until now becomes prevHash (unless it is the same). */
-  set(agentId: string, names: readonly string[], hash: string, at: Date): AgentSkillsRow;
+  set(agentId: string, names: readonly string[], hash: string, at: Date, folders?: readonly string[]): AgentSkillsRow;
   /** Forgets prevHash once the old snapshot is deleted. */
   clearPrev(agentId: string): void;
   /** Deletes the agent's row (no skills, or the agent is deleted); returns whether there was one. */
@@ -19,11 +19,12 @@ export interface SkillsStore {
   close(): void;
 }
 
-type Raw = { names: string; hash: string; prev_hash: string | null; updated_at: string };
+type Raw = { names: string; folders: string; hash: string; prev_hash: string | null; updated_at: string };
+const strings = (t: string): string[] => {
+  try { const j = JSON.parse(t) as unknown; return Array.isArray(j) ? j.filter((x): x is string => typeof x === "string") : []; } catch { return []; } // a bad row: none
+};
 const toRow = (r: Raw): AgentSkillsRow => {
-  let names: string[] = [];
-  try { const j = JSON.parse(r.names) as unknown; if (Array.isArray(j)) names = j.filter((x): x is string => typeof x === "string"); } catch { /* a bad row: no names */ }
-  return { names, hash: r.hash, ...(r.prev_hash ? { prevHash: r.prev_hash } : {}), updatedAt: r.updated_at };
+  return { names: strings(r.names), folders: strings(r.folders), hash: r.hash, ...(r.prev_hash ? { prevHash: r.prev_hash } : {}), updatedAt: r.updated_at };
 };
 
 export function openSqliteSkills(dataDir: string): SkillsStore {
@@ -32,19 +33,19 @@ export function openSqliteSkills(dataDir: string): SkillsStore {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
-    CREATE TABLE IF NOT EXISTS agent_skills (agent_id TEXT PRIMARY KEY, names TEXT NOT NULL, hash TEXT NOT NULL, prev_hash TEXT,
+    CREATE TABLE IF NOT EXISTS agent_skills (agent_id TEXT PRIMARY KEY, names TEXT NOT NULL, folders TEXT NOT NULL DEFAULT '[]', hash TEXT NOT NULL, prev_hash TEXT,
       updated_at TEXT NOT NULL);
   `);
-  const getQ = db.prepare("SELECT names, hash, prev_hash, updated_at FROM agent_skills WHERE agent_id=?");
+  const getQ = db.prepare("SELECT names, folders, hash, prev_hash, updated_at FROM agent_skills WHERE agent_id=?");
   const get = (a: string) => { const r = getQ.get(a) as Raw | undefined; return r ? toRow(r) : undefined; };
   return {
     get,
-    set: (a, names, hash, at) => {
+    set: (a, names, hash, at, folders = []) => {
       const old = get(a);
       // An older prevHash not yet deleted stays the one to keep: the agent may not have started since.
       const prev = old && old.hash !== hash ? (old.prevHash ?? old.hash) : old?.prevHash;
-      db.prepare("INSERT OR REPLACE INTO agent_skills (agent_id, names, hash, prev_hash, updated_at) VALUES (?,?,?,?,?)")
-        .run(a, JSON.stringify([...names]), hash, prev && prev !== hash ? prev : null, at.toISOString());
+      db.prepare("INSERT OR REPLACE INTO agent_skills (agent_id, names, folders, hash, prev_hash, updated_at) VALUES (?,?,?,?,?,?)")
+        .run(a, JSON.stringify([...names]), JSON.stringify([...folders]), hash, prev && prev !== hash ? prev : null, at.toISOString());
       return get(a)!;
     },
     clearPrev: (a) => { db.prepare("UPDATE agent_skills SET prev_hash=NULL WHERE agent_id=?").run(a); },
