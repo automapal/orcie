@@ -82,7 +82,7 @@ Facts on main that decide many rows:
 
 | Item | What the design says (≤12 words) | e2e test(s) | Status | Gap |
 |---|---|---|---|---|
-| 02.2 container agent | Isolated non-root container, token-checked service | containers.spec "<name>: not privileged, not root, read-only, no capabilities, own limits, loopback only"; "containers of different agents do not share a storage directory or a published port" | partly | Skips without Docker/running agents; suite runs fake runtime |
+| 02.2 container agent | Isolated non-root container, token-checked service | containers.spec "every labelled agent container: not privileged, not root, read-only (sudo: D71 set), no capabilities (sudo: D71 set), own limits, loopback only"; "containers of different agents do not share a storage directory or a published port" | partly | Skips without Docker/running agents; suite runs fake runtime |
 | 02.2 host session agent | Owner's terminal AI session linked as agent | none | not covered | NOT BUILT |
 | 02.2 external agent | Remote client polls inbox (see X) | external.spec, external-ui.spec | covered | See X rows |
 | 02.2 connected agent | Third-party agent via connector | none | not covered | NOT BUILT |
