@@ -1,10 +1,11 @@
 // #642 slice 1 (b): finding the owner's skills, the read-only snapshot, the Refresh diff, pruning, and the store.
 // Author: [automapal-orcie-be-4].
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildSnapshot, diffFiles, discoverSkills, pickFiles, PLUGIN_JSON, pruneSnapshots, skillDescription, SKILL_LIMITS, SkillsRefused, snapshotFiles } from "../src/domain/skills.js";
+import { buildSnapshot, diffFiles, readRegular, discoverSkills, pickFiles, PLUGIN_JSON, pruneSnapshots, skillDescription, SKILL_LIMITS, SkillsRefused, snapshotFiles } from "../src/domain/skills.js";
 import { openSqliteSkills } from "../src/adapters/sqlite-skills.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
@@ -101,6 +102,17 @@ describe("#642: the snapshot", () => {
     expect(tryPick(Array.from({ length: SKILL_LIMITS.skillsPerAgent + 1 }, (_, i) => ({ name: `s${i}`, dir: join(src, "ok") })))).toEqual(["*"]);
     expect(existsSync(join(data, "skills"))).toBe(false);
     expect(() => buildSnapshot(data, "../x", [])).toThrow("bad agent id");
+  });
+  it("reads a file only if it is still regular when opened: a swapped-in symlink or FIFO, or a file past the cap, gives nothing [automapal-orcie-be]", () => {
+    const src = tmp(), outside = tmp();
+    put(src, { "f": "hello" }); put(outside, { "secret": "s3cret" });
+    symlinkSync(join(outside, "secret"), join(src, "link"));
+    execFileSync("mkfifo", [join(src, "fifo")]); // a blocking open of a FIFO would hang here
+    expect(readRegular(join(src, "f"))?.toString()).toBe("hello");
+    expect(readRegular(join(src, "link"))).toBeUndefined();
+    expect(readRegular(join(src, "fifo"))).toBeUndefined();
+    expect(readRegular(join(src, "f"), 4)).toBeUndefined();
+    expect(readRegular(join(src, "gone"))).toBeUndefined();
   });
   it("the Refresh diff lists added, changed and removed files; pruning keeps only the snapshot in use", () => {
     const src = tmp(), data = tmp();

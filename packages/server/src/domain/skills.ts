@@ -6,7 +6,7 @@
 // read, so hooks/, .mcp.json, agents/, commands/, settings.json, LSP and output-style entries never reach an agent. A skill over a
 // limit is refused by name, never cut. No agent's /data/.claude is ever a source. Author: [automapal-orcie-be-4].
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, closeSync, constants as fsc, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -88,7 +88,7 @@ function readSkill(dir: string, name: string, source: SkillSource): FoundSkill |
   const w = walk(dir);
   const bytes = w.files.reduce((n, f) => n + f.size, 0);
   let description = "";
-  try { description = skillDescription(readFileSync(join(dir, "SKILL.md"), "utf8")); } catch { /* unreadable: no description */ }
+  try { description = skillDescription(readRegular(join(dir, "SKILL.md"))?.toString("utf8") ?? ""); } catch { /* unreadable: no description */ }
   const refused = !SKILL_NAME.test(name) ? "the name is not lower-case letters, digits and dashes (at most 64)" : w.over;
   return { ...base, description, files: w.files.length, bytes, ...(refused ? { refused } : {}) };
 }
@@ -148,6 +148,24 @@ export interface Snapshot { readonly hash: string; readonly dir: string; readonl
 
 export const PLUGIN_JSON = JSON.stringify({ name: "orcie-skills", description: "Skills the owner picked for this agent (a read-only copy made by Orcie).", version: "1.0.0" }, null, 2) + "\n";
 
+/**
+ * Reads a file the walk saw as regular, without trusting that it still is: O_NOFOLLOW refuses a symlink swapped in at the last
+ * path part, O_NONBLOCK keeps a swapped-in FIFO from hanging the open, and fstat on the open fd must say regular. At most max
+ * bytes are read; undefined when the file is gone, no longer regular, or past max. [automapal-orcie-be]
+ */
+export function readRegular(abs: string, max: number = SKILL_LIMITS.bytesPerSkill): Buffer | undefined {
+  let fd: number;
+  try { fd = openSync(abs, fsc.O_RDONLY | fsc.O_NOFOLLOW | fsc.O_NONBLOCK); } catch { return undefined; }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > max) return undefined;
+    const buf = Buffer.alloc(Math.min(max + 1, st.size + 1));
+    let n = 0;
+    for (let r; n < buf.length && (r = readSync(fd, buf, n, buf.length - n, null)) > 0; ) n += r;
+    return n > max ? undefined : buf.subarray(0, n);
+  } finally { closeSync(fd); }
+}
+
 export const skillsRoot = (dataDir: string, agentId: string) => join(dataDir, "skills", agentId);
 export const snapshotDir = (dataDir: string, agentId: string, hash: string) => join(skillsRoot(dataDir, agentId), hash);
 
@@ -179,12 +197,16 @@ export function buildSnapshot(dataDir: string, agentId: string, picked: Readonly
   const h = createHash("sha256");
   h.update(`.claude-plugin/plugin.json\0${PLUGIN_JSON.length}\0`).update(PLUGIN_JSON);
   const contents: Array<{ rel: string; data: Buffer }> = [];
-  for (const w of walks) for (const f of w.files) {
-    const data = readFileSync(f.abs);
-    if (data.length > SKILL_LIMITS.bytesPerSkill) throw new SkillsRefused([{ name: w.name, reason: "a file grew past the limit" }]);
-    const rel = `skills/${w.name}/${f.rel}`;
-    h.update(`\0${rel}\0${data.length}\0`).update(data);
-    contents.push({ rel, data });
+  for (const w of walks) {
+    let total = 0;
+    for (const f of w.files) {
+      const data = readRegular(f.abs, SKILL_LIMITS.bytesPerSkill - total);
+      if (!data) throw new SkillsRefused([{ name: w.name, reason: "a file changed while it was copied (swapped, no longer a regular file, or past the limit)" }]);
+      total += data.length;
+      const rel = `skills/${w.name}/${f.rel}`;
+      h.update(`\0${rel}\0${data.length}\0`).update(data);
+      contents.push({ rel, data });
+    }
   }
   const hash = h.digest("hex");
   const root = skillsRoot(dataDir, agentId), dir = join(root, hash);
@@ -222,7 +244,7 @@ export function snapshotFiles(dir: string): Map<string, string> {
     for (const e of readdirSync(d)) {
       const abs = join(d, e), st = lstatSync(abs);
       if (st.isDirectory()) stack.push(abs);
-      else if (st.isFile()) out.set(relative(skillsDir, abs).split(sep).join("/"), createHash("sha256").update(readFileSync(abs)).digest("hex"));
+      else if (st.isFile()) { const data = readRegular(abs, Infinity); if (data) out.set(relative(skillsDir, abs).split(sep).join("/"), createHash("sha256").update(data).digest("hex")); }
     }
   }
   return out;
@@ -235,7 +257,7 @@ export function pickFiles(picked: ReadonlyArray<{ readonly name: string; readonl
     if (!SKILL_NAME.test(p.name) || !lstatOrUndefined(p.dir)?.isDirectory()) continue;
     const w = walk(p.dir);
     if (w.over) continue;
-    for (const f of w.files) out.set(`${p.name}/${f.rel}`, createHash("sha256").update(readFileSync(f.abs)).digest("hex"));
+    for (const f of w.files) { const data = readRegular(f.abs); if (data) out.set(`${p.name}/${f.rel}`, createHash("sha256").update(data).digest("hex")); }
   }
   return out;
 }
