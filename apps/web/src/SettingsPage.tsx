@@ -17,7 +17,7 @@ import { UsageSection } from "./UsageSection";
 import { ExportImportSection } from "./ExportImportSection";
 import { cloudLine, maskAccount, signedInLine, type AccountView } from "./account";
 import { SETTINGS_SECTIONS, type SettingsSection } from "./routes";
-import { forbiddenText, notEncrypted, tryAgainText } from "./notEncrypted";
+import { forbiddenText, onLanListener, tryAgainText } from "./notEncrypted";
 import { LanSection } from "./LanSection";
 import { TailscaleSection } from "./TailscaleSection";
 import { LanguagePicker } from "./i18n/LanguagePicker";
@@ -157,7 +157,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     browser: () => <BrowserSettingsSection api={api} onSignedOut={onSignedOut} />,
     safety: () => <SafetySection api={api} onSignedOut={onSignedOut} />,
     connections: () => <>
-      <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} lan={api.lanListener || notEncrypted()} />
+      <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} lan={onLanListener(api.listener)} />
       <PairingSection api={api} invites={invites} invitesChanges={invitesChanges} onSignedOut={onSignedOut} sharedAgents={sharedAgents} {...(remoteDms ? { remoteDms } : {})} />
       <SharedNameSection api={api} onSignedOut={onSignedOut} />
       {lan ? <LanSection api={api} onSignedOut={onSignedOut} /> : null}
