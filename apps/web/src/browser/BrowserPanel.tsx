@@ -312,8 +312,11 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
           <Icon name={expanded ? "shrink" : "expand"} /></button>
         <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label={tr("browser.close")} title={tr("browser.closeKeeps", { name: agentName })}><Icon name="close" /></button>
       </header>
-      {(
-        <>
+      {/* Owner (#669): on a wide window the expanded view puts the controls (type, Press Enter, Type, the note, Hand back and
+         Downloads) in a column about 320px wide on the right, so the picture keeps the full height. bp-body and bp-main are
+         display: contents everywhere else, so the floating view and a phone keep the stacked layout. */}
+      <div className="bp-body">
+        <div className="bp-main">
           {state?.helpPending && !owner ? (
             <div className="bp-help" data-testid="browser-help" role="alert">
               <strong>{tr("browser.helpAsk", { name: agentName })}</strong>
@@ -336,6 +339,8 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
             <p className="bp-note" data-testid="browser-live-off"><span>{tr("browser.liveOff", { why: whyWords(live.why), seconds: BROWSER_LIMITS.screenshotEveryMs / 1000 })}</span>
               <button type="button" className="link" onClick={() => setAttempt((n) => n + 1)}>{tr("browser.reconnect")}</button></p>
           ) : null}
+        </div>
+        <div className="bp-side" data-testid="browser-side">
           {error ? <p className="bp-msg error" data-testid="browser-error" role="alert">{error}</p> : null}
           <div className="bp-controls">
             {owner ? (
@@ -368,8 +373,8 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
             )}
           </div>
           <DownloadsSection compact={!expanded} api={api} agentId={agentId} agentName={agentName} onSignedOut={onSignedOut} />
-        </>
-      )}
+        </div>
+      </div>
     </section>
   );
 }

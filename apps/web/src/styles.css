@@ -1029,7 +1029,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
    never cut off. Only the picture gives way: it is 16:10 of the view's width until the window is too short, then it shrinks
    (the picture is letterboxed inside it). */
 .browser-panel.pip { container-type: inline-size; }
-.browser-panel.pip > * { flex-shrink: 0; }
+.browser-panel.pip > *, .browser-panel.pip .bp-main > *, .browser-panel.pip .bp-side > * { flex-shrink: 0; }
 .browser-panel.pip .bp-screen { flex: 0 1 auto; aspect-ratio: auto; height: calc(100cqw / 1.6); min-height: 96px; }
 .browser-panel.pip .bp-page { display: none; } /* the page is in the picture; Expand shows its title */
 /* The status names the agent, so it can be long: it may shrink and wrap to a second line, but is never cut off, and it never
@@ -1052,6 +1052,19 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .bp-icon:hover { background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
 .bp-screen { position: relative; background: #111; aspect-ratio: 16 / 10; width: min(100%, calc(42vh * 1.6)); margin: 0 auto; display: flex; align-items: center; justify-content: center; }
 .browser-panel.max .bp-screen { flex: 1 1 auto; width: 100%; aspect-ratio: auto; }
+/* Owner (#669): bp-body and bp-main only group the panel for the wide expanded view below; everywhere else they add no box. */
+.bp-body, .bp-main, .bp-side { display: contents; }
+@media (min-width: 900px) {
+  /* The wide expanded view: the picture on the left at the full height, and the controls (type, the note, Hand back,
+     Downloads) in a column about 320px wide on the right that scrolls on its own if it is taller than the window. */
+  .browser-panel.max .bp-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; flex: 1 1 auto; min-height: 0; }
+  .browser-panel.max .bp-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .browser-panel.max .bp-side { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; border-left: 1px solid var(--line); }
+  .browser-panel.max .bp-side > :first-child { border-top: 0; }
+  .browser-panel.max .bp-side .bp-row input[type=text] { flex-basis: 100%; }
+  .browser-panel.max .bp-side .bp-row button { flex: 1 1 auto; }
+  .browser-panel.max .bp-side .bp-field { flex-basis: 100%; }
+}
 .bp-live, .bp-shot { width: 100%; height: 100%; }
 .bp-live[hidden] { display: none; }
 .bp-shot { object-fit: contain; display: block; }
