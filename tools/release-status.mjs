@@ -393,7 +393,7 @@ export async function collectWork({ token, releases, unreleased, head, now = Dat
   const base = releases[0]?.from;
   const inRelease = (sha) => Boolean(base) && isAncestor(sha, base);
   const openPrs = (n) => pulls.filter((p) => p.number !== n && refsOf(p.title).includes(n)).map((p) => p.number);
-  const item = (n) => { const it = byNum.get(n); const via = it && !it.pr && it.state === "open" ? openPrs(n) : []; return { number: n, title: it?.title ?? "", by: it?.by, pr: it?.pr ?? false, open: it?.state === "open", url: it?.url ?? `${REPO_WEB}/issues/${n}`, ...(via.length ? { stage: "pr", via } : stageOf(it, { shas: commitsNaming(n, log), releases, unreleased, inRelease })) }; };
+  const item = (n) => { const it = byNum.get(n); const via = it && !it.pr && it.state === "open" ? openPrs(n) : []; return { number: n, known: Boolean(it), title: it?.title ?? "", by: it?.by, pr: it?.pr ?? false, open: it?.state === "open", url: it?.url ?? `${REPO_WEB}/issues/${n}`, ...(via.length ? { stage: "pr", via } : stageOf(it, { shas: commitsNaming(n, log), releases, unreleased, inRelease })) }; };
   const team = rows.map((r) => {
     const prs = pullsFor(r.now, pulls);
     return { who: r.who, now: r.now, next: r.next, items: dedupe(refsOf(r.now).filter((n) => n !== BOARD_ISSUE).map(item), prs), nextItems: r.next.flatMap(refsOf).map(item), track: trackOf(r, { now, boardAt: board.updated_at, prs }) };
@@ -404,7 +404,10 @@ export async function collectWork({ token, releases, unreleased, head, now = Dat
     pulls: pulls.map((p) => ({ number: p.number, title: p.title, by: p.by, branch: p.branch, url: p.url, updatedAt: p.updatedAt, onBoard: rows.some((r) => pullsFor([r.now, ...r.next].join(" "), [p]).length > 0) })),
     counts: { on: team.filter((t) => t.track.state === "on").length, risk: team.filter((t) => t.track.state === "risk").length, off: team.filter((t) => t.track.state === "off").length } };
   const stageOfSha = (sha) => stageOf({ state: "closed" }, { shas: [sha], releases, unreleased, inRelease });
-  try { work.graph = await featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now, todo: unowned.map((i) => i.number) }); } catch (e) { work.graphError = `feature map unavailable (${e.message})`; }
+  // A squash-merged branch still has commits main lacks: recently closed pull requests' branches are done, not in progress.
+  let closed = []; try { closed = (await gh("/pulls?state=closed&sort=updated&direction=desc&per_page=100", token, fetchImpl)).map(itemOf); } catch { /* the map just shows more */ }
+  const branches = head ? branchWork({ pulls: [...pulls, ...closed], head, now }) : [];
+  try { work.graph = await featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now, todo: unowned.map((i) => i.number), branches }); } catch (e) { work.graphError = `feature map unavailable (${e.message})`; }
   workCache = { at: now, work };
   return work;
 }
@@ -441,8 +444,9 @@ const short = (who) => String(who ?? "").replace(/^automapal-(?:orcie-)?/, "");
  *  ordered so its boxes sit under the boxes they link to (fewer crossing lines).
  *  item(n): an issue or PR with its stage; prCommits: Map(PR number -> [{ sha, message }], oldest first);
  *  stageOfSha(sha) -> { stage: "merged" | "released", version? }. */
-export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item, stageOfSha = () => ({ stage: "merged" }), maxCommits = MAP_COMMITS, maxMerged = MAP_MERGED, now = Date.now(), hideReleased = true, todo = [] }) {
-  const isIssue = (n) => n !== BOARD_ISSUE && !pulls.some((p) => p.number === n) && !item(n).pr;
+export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item, stageOfSha = () => ({ stage: "merged" }), maxCommits = MAP_COMMITS, maxMerged = MAP_MERGED, now = Date.now(), hideReleased = true, todo = [], branches = [] }) {
+  // Owner #776: a number GitHub does not know (a room message like "#2781" in a board cell) is not a feature.
+  const isIssue = (n) => n !== BOARD_ISSUE && !pulls.some((p) => p.number === n) && !item(n).pr && item(n).known !== false;
   const features = new Set(); const tasks = new Map(); let commits = []; const named = new Set();
   const cells = rows.flatMap((r) => [r.now, ...r.next].filter(Boolean).map((cell) => ({ who: r.who, cell })));
   for (const { cell } of cells) for (const n of refsOf(cell)) if (isIssue(n)) { features.add(n); named.add(n); }
@@ -471,8 +475,20 @@ export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item,
     if (!tasks.has(id)) tasks.set(id, { id, label: info.pr ? `PR #${info.pr}` : "direct to main", title: String(c.subject).replace(/^\[[^\]]+\]\s*/, "").replace(/\s*\(#\d+\)\s*$/, ""), url: info.pr ? `${REPO_WEB}/pull/${info.pr}` : `${REPO_WEB}/commit/${c.sha}`, stage, ...(version ? { version } : {}), who: info.by, features: fs });
     commits.push({ id: c.sha, label: c.sha.slice(0, 8), title: String(c.subject).replace(/^\[[^\]]+\]\s*/, ""), url: `${REPO_WEB}/commit/${c.sha}`, stage, ...(version ? { version } : {}), by: info.by, task: id });
   }
-  // Planned: a feature a person's cell names that has no open pull request yet.
-  const open = new Set([...tasks.values()].filter((t) => t.stage === "pr").flatMap((t) => t.features));
+  // Owner #776: work pushed to a branch with no pull request yet ("be/568-local", ahead of main) is a task with its commits,
+  // so the map shows who is building what before the PR exists. The branch name's number (or a board cell naming the branch)
+  // ties it to a feature.
+  const perFeature = new Map(); // branches come newest first: the newest maxMerged per feature
+  for (const b of branches) {
+    const fs = [...new Set([...refsOf("#" + (/^[^/]+\/(\d{1,5})-/.exec(b.name)?.[1] ?? "")), ...cells.filter(({ cell }) => branchesOf(cell).includes(b.name)).flatMap(({ cell }) => refsOf(cell))])].filter((n) => features.has(n));
+    if (!fs.length || !b.commits.length || fs.every((n) => (perFeature.get(n) ?? 0) >= maxMerged)) continue;
+    for (const n of fs) perFeature.set(n, (perFeature.get(n) ?? 0) + 1);
+    const id = `b:${b.name}`; const who = agentOf(b.commits[0].subject, b.commits[0].body);
+    tasks.set(id, { id, label: b.name, title: String(b.commits[0].subject).replace(/^\[[^\]]+\]\s*/, ""), url: `${REPO_WEB}/tree/${b.name}`, stage: "branch", who, features: fs, ahead: b.ahead ?? b.commits.length });
+    for (const c of b.commits.slice(0, maxCommits)) commits.push({ id: c.sha, label: c.sha.slice(0, 8), title: String(c.subject).replace(/^\[[^\]]+\]\s*/, ""), url: `${REPO_WEB}/commit/${c.sha}`, stage: "branch", by: agentOf(c.subject, c.body), task: id });
+  }
+  // Planned: a feature a person's cell names that has no open pull request or pushed branch yet.
+  const open = new Set([...tasks.values()].filter((t) => t.stage === "pr" || t.stage === "branch").flatMap((t) => t.features));
   for (const { who, cell } of cells) for (const n of refsOf(cell).filter((n) => features.has(n) && !open.has(n))) {
     const id = `plan:${n}:${who}`;
     if (!tasks.has(id)) tasks.set(id, { id, label: `#${n} planned`, title: cell, url: item(n).url, stage: "issue", who, features: [n] });
@@ -510,13 +526,13 @@ export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item,
     for (const t of ts) if (t.who && t.stage === "pr" && !named.has(short(t.who))) { named.add(short(t.who)); out.push({ who: short(t.who), slot: "PR author", cell: "" }); }
     return out;
   };
-  const taskGap = (t) => t.stage === "pr" ? `${t.label} is open: waiting for review and merge` : t.stage === "merged" ? `${t.label} is on main: waiting for the next release`
+  const taskGap = (t) => t.stage === "pr" ? `${t.label} is open: waiting for review and merge` : t.stage === "branch" ? `${t.label}: ${t.ahead} commit${t.ahead === 1 ? "" : "s"} pushed, no pull request yet` : t.stage === "merged" ? `${t.label} is on main: waiting for the next release`
     : t.stage === "released" ? `${t.label} is released (${t.version ?? "?"})` : `no pull request yet (planned by ${short(t.who)})`;
-  const taskSlots = (t) => slots.filter((s) => (t.stage === "issue" ? s.who === t.who && t.features.some((n) => refsOf(s.cell).includes(n)) : pullOf(t) ? pullsFor(s.cell, [pullOf(t)]).length > 0 : refsOf(s.cell).includes(Number(t.id.slice(2)))));
+  const taskSlots = (t) => slots.filter((s) => (t.stage === "branch" ? branchesOf(s.cell).includes(t.label) || t.features.some((n) => refsOf(s.cell).includes(n)) && short(s.who) === short(t.who) : t.stage === "issue" ? s.who === t.who && t.features.some((n) => refsOf(s.cell).includes(n)) : pullOf(t) ? pullsFor(s.cell, [pullOf(t)]).length > 0 : refsOf(s.cell).includes(Number(t.id.slice(2)))));
   const featureDetail = (n) => {
     const it = item(n); const ts = T.filter((t) => t.features.includes(n));
     const ss = slots.filter((s) => refsOf(s.cell).includes(n) || ts.some((t) => pullOf(t) && pullsFor(s.cell, [pullOf(t)]).length));
-    const live = ts.filter((t) => t.stage === "pr" || t.stage === "merged" || (t.stage === "issue" && !ts.some((x) => x.stage === "pr")));
+    const live = ts.filter((t) => t.stage === "pr" || t.stage === "branch" || t.stage === "merged" || (t.stage === "issue" && !ts.some((x) => x.stage === "pr")));
     const gap = !it.open && !ts.some((t) => t.stage === "pr") ? [`done: the issue is closed${it.stage === "released" ? ` (released ${it.version})` : it.stage === "merged" ? "; its last change is on main, waiting for the next release" : ""}`]
       : live.length ? live.map((t) => (t.stage === "issue" && ts.some((x) => x.stage === "merged" || x.stage === "released") ? `more planned by ${short(t.who)}: no new pull request yet` : taskGap(t)))
       : ts.length ? ["everything merged for it is released, but the issue is still open: the rest of it is not built yet, or it only needs closing"]
@@ -537,16 +553,31 @@ export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item,
     agents: [...aPos.keys()].sort((a, b) => mean(aPos.get(a)) - mean(aPos.get(b))).map((a) => ({ id: `a:${a}`, label: short(a), commits: aPos.get(a).length })),
   };
 }
+/** Branches pushed in the last BRANCH_HOURS with commits main does not have and no open pull request: their newest commits.
+ *  Only names shaped "<who>/<N>-…" (the team's convention), newest first, at most BRANCH_MAX of them. */
+export const BRANCH_HOURS = 48; export const BRANCH_MAX = 30;
+export function branchWork({ pulls, head, now = Date.now() }) { // pulls: open and recently closed (their branches are skipped)
+  const withPr = new Set(pulls.map((p) => p.branch).filter(Boolean));
+  const since = Math.floor(now / 1000) - BRANCH_HOURS * 3600;
+  const refs = tryGit("for-each-ref", "--sort=-committerdate", "--format=%(refname:short)%1f%(committerdate:unix)", "refs/remotes/origin").split("\n")
+    .map((l) => l.split("\x1f")).filter(([r, t]) => r && Number(t) >= since).map(([r]) => r.replace(/^origin\//, ""))
+    .filter((name) => /^[\w.-]+\/\d{1,5}-/.test(name) && !withPr.has(name)).slice(0, BRANCH_MAX);
+  return refs.map((name) => {
+    const out = tryGit("log", "--no-merges", "--format=%H%x1f%s%x1f%b%x1e", `${head}..origin/${name}`);
+    const commits = out.split("\x1e").map((x) => x.trim()).filter(Boolean).map((x) => { const [sha, subject, body] = x.split("\x1f"); return { sha, subject, body }; });
+    return { name, ahead: commits.length, commits: commits.slice(0, MAP_COMMITS) };
+  }).filter((b) => b.commits.length);
+}
 const prCommitCache = new Map();
 /** Fetches the open pull requests' commits (cached per head commit) and builds the map. */
-async function featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now, todo }) {
+async function featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now, todo, branches }) {
   const prCommits = new Map();
   for (const p of pulls.slice(0, 40)) {
     const key = `${p.number}@${p.head}`;
     if (!prCommitCache.has(key)) { try { prCommitCache.set(key, (await gh(`/pulls/${p.number}/commits?per_page=100`, token, fetchImpl)).map((c) => ({ sha: c.sha, message: c.commit?.message ?? "" }))); } catch { prCommitCache.set(key, []); } }
     prCommits.set(p.number, prCommitCache.get(key));
   }
-  return buildGraph({ rows, pulls, prCommits, log, item, stageOfSha, now, todo });
+  return buildGraph({ rows, pulls, prCommits, log, item, stageOfSha, now, todo, branches });
 }
 /** For tests: forget the cached board. */
 export const resetWorkCache = () => { workCache = undefined; itemCache = new Map(); };
@@ -644,7 +675,7 @@ table.work td{vertical-align:top;padding:8px;border-bottom:1px solid var(--line)
 .fdetail{border:1px solid var(--line);border-radius:10px;margin-top:8px;padding:10px 14px;font-size:14px}.fdetail .dh{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.fdetail .dh b{flex:1;min-width:200px}
 .fdetail h3{font-size:13px;margin:10px 0 2px;color:var(--muted)}.fdetail ul{margin:0;padding-left:18px}.fdetail p{margin:4px 0}.fdetail button.chip{background:none;cursor:pointer;font:inherit;font-size:12px}
 .fdetail .close{border:0;background:none;color:var(--muted);font-size:20px;cursor:pointer;line-height:1}
-.node.s-issue{border-left-color:var(--muted)}.node.s-pr{border-left-color:var(--running)}.node.s-merged{border-left-color:var(--pending)}.node.s-released{border-left-color:var(--ok)}
+.node.s-issue{border-left-color:var(--muted)}.node.s-pr{border-left-color:var(--running)}.node.s-branch{border-left-color:var(--running);border-left-style:dashed}.node.s-merged{border-left-color:var(--pending)}.node.s-released{border-left-color:var(--ok)}
 .heat{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin-top:8px}.hcard{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px}
 .hcard.quiet{border-color:var(--held)}.hcard .hh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:4px}.hcard .hh b{font-size:14px}
 .hgrid{display:grid;grid-template-columns:34px repeat(24,9px);gap:2px;align-items:center}.hgrid span{font-size:10px;color:var(--muted);line-height:9px}
@@ -685,7 +716,7 @@ const stageText = (i) => (i.stage === "released" ? "released " + i.version : i.v
   + (i.shipped ? " (an earlier part " + (i.shipped === "released" ? "released " + (i.version || "") : "is on main") + ")" : "") + (i.unowned ? ", not on the board" : "");
 const chip = (i) => $("a", { class: "chip s-" + i.stage, href: i.url, target: "_blank", rel: "noopener", title: i.title || "" }, $("i", {}), "#" + i.number + " · " + stageText(i));
 const SVGNS = "http://www.w3.org/2000/svg";
-const CSTAGE = { issue: "planned, no PR yet", pr: "PR open", merged: "on main, not released", released: "released" };
+const CSTAGE = { issue: "planned, no PR yet", branch: "pushed to a branch, no PR yet", pr: "PR open", merged: "on main, not released", released: "released" };
 function featureMap(app) {
   // Owner #569: feature → tasks → commits → agents, each box linked to the boxes it belongs to (many-to-many).
   const G = S.work?.graph; app.append($("h2", {}, "Features → tasks → commits → agents"));

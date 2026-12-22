@@ -318,3 +318,22 @@ test("feature map (#621): an open issue whose earlier slices shipped stays as to
   assert.deepEqual(f["f:300"].detail.gap, ["nothing on the board works on it yet"]);
   assert.ok(g.tasks.some((t) => t.id === "plan:229:automapal-orcie-be"), "the board's slice-2 cell is a planned task");
 });
+
+test("feature map (#776): a number GitHub does not know is no feature; a pushed branch with no PR is a task with its commits", () => {
+  const rows = [{ who: "automapal-orcie-be", now: "#568 local (LAN plan #2781)", next: ["#455 on be/455-x"] }];
+  const item = (n) => ({ number: n, known: n !== 2781, title: `t${n}`, url: `u${n}`, stage: "issue", open: true, pr: false });
+  const log = [{ sha: "f".repeat(40), subject: "[automapal-orcie-lead] #2781: link plan", body: "" }];
+  const branches = [
+    { name: "be/568-local", ahead: 4, commits: [{ sha: "1".repeat(40), subject: "[automapal-orcie-be] #568: storage", body: "" }] },
+    { name: "be/455-x", ahead: 1, commits: [{ sha: "2".repeat(40), subject: "x", body: "Agent: automapal-orcie-be-2" }] },
+    { name: "be/999-off-board", ahead: 1, commits: [{ sha: "3".repeat(40), subject: "y", body: "" }] },
+  ];
+  const g = buildGraph({ rows, pulls: [], log, item, branches });
+  assert.deepEqual(g.features.map((f) => f.id).sort(), ["f:455", "f:568"], "#2781 (a room message) is not a feature");
+  const t = Object.fromEntries(g.tasks.map((x) => [x.id, x]));
+  assert.deepEqual([t["b:be/568-local"].stage, t["b:be/568-local"].who, t["b:be/568-local"].features], ["branch", "be", ["f:568"]]);
+  assert.ok(t["b:be/455-x"], "a board cell naming the branch ties it too");
+  assert.ok(!t["b:be/999-off-board"] && !t["plan:568:automapal-orcie-be"], "off-board branches stay off; a pushed branch replaces the planned box");
+  assert.match(t["b:be/568-local"].detail.gap[0], /4 commits pushed, no pull request yet/);
+  assert.deepEqual(g.commits.map((c) => [c.label, c.agent]).sort(), [["11111111", "a:automapal-orcie-be"], ["22222222", "a:automapal-orcie-be-2"]]);
+});
