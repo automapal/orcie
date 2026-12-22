@@ -54,6 +54,7 @@ describe("#358 an owner is shown by name in shared rooms", () => {
     const { aToB } = await pair(a, b);
     const rid = await room(a);
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
+    { const G = b; await until(async () => ((await G.get("/api/peers/rooms/pending")).pending as any[]).length === 1); expect((await G.call("POST", `/api/peers/rooms/pending/${((await G.get("/api/peers/rooms/pending")).pending as any[])[0].id}/answer`, { accept: true })).status).toBe(200); }
     await until(async () => (await mirrorsOf(b)).length === 1);
     const mid = (await mirrorsOf(b))[0].id as string;
     // Host owner posts in the shared room: stored here as "Owner", forwarded as the owner's own name.
@@ -82,6 +83,7 @@ describe("#358 an owner is shown by name in shared rooms", () => {
     const { aToB } = await pair(a, b);
     const rid = await room(a);
     expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
+    { const G = b; await until(async () => ((await G.get("/api/peers/rooms/pending")).pending as any[]).length === 1); expect((await G.call("POST", `/api/peers/rooms/pending/${((await G.get("/api/peers/rooms/pending")).pending as any[])[0].id}/answer`, { accept: true })).status).toBe(200); }
     await until(async () => (await mirrorsOf(b)).length === 1);
     const mid = (await mirrorsOf(b))[0].id as string;
     await a.call("POST", `/api/conversations/${rid}/messages`, { text: "no name here", clientMessageId: "h1" });

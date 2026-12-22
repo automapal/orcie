@@ -19,6 +19,8 @@ type Script = { tools: Array<[string, unknown]>; text: string };
 let dir: string; let store: Store; let router: Router; let audit: AuditLog & { close(): void };
 let handles: Array<{ close(): void }>; let script: (agentId: string) => Script | string; let results: Array<{ agentId: string; name: string; ok: boolean; out: string }>;
 let started: string[]; let n = 0;
+let acctFirst: string | undefined;
+const acctBad: Record<string, { code: string; error: string }> = {};
 const clock = { now: () => new Date(Date.UTC(2026, 11, 3, 12, 0, n++)) };
 const HOST = { cpus: 8, memoryMb: 16384 };
 
@@ -49,7 +51,7 @@ beforeEach(() => {
     },
   };
   const providers = createProviderRegistry(); providers.register(provider);
-  const hiring = createHiring({ store, providerIds: () => providers.ids(), signedIn: async () => true, host: HOST, audit, clock, started: (id) => started.push(id) });
+  const hiring = createHiring({ store, providerIds: () => providers.ids(), signedIn: async () => true, accounts: { check: async (_p, a) => acctBad[a], first: async () => acctFirst }, host: HOST, audit, clock, started: (id) => started.push(id) });
   const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint), hiring);
   router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
 });
@@ -73,6 +75,24 @@ describe("HR hiring", () => {
     expect(store.conversation("dm-researcher")?.kind).toBe("owner-dm");
     expect(started).toEqual(["researcher"]);
     expect(audit.recent(10).some((e) => e.kind === "hr.hired" && e.agentId === "hr")).toBe(true);
+  });
+
+  it("#474: a hire can pick a provider account; a bad pick is refused with its code; with no pick it uses the first signed-in account", async () => {
+    const hr = store.ensureHr("fake");
+    acctBad["ghost"] = { code: "account_not_for_provider", error: "no such account" };
+    script = hire({ name: "Ghosty", providerAccountId: "ghost" });
+    say(hr.dmId, "hire ghosty"); await router.idle();
+    expect(results.at(-1)).toMatchObject({ ok: false, out: expect.stringContaining("account_not_for_provider") });
+    expect(store.agent("ghosty")).toBeUndefined();
+    script = hire({ name: "Bad", providerAccountId: "a b" });
+    say(hr.dmId, "hire bad"); await router.idle();
+    expect(results.at(-1)).toMatchObject({ ok: false, out: expect.stringContaining("account_not_for_provider") });
+    script = hire({ name: "Picky", providerAccountId: "work" });
+    say(hr.dmId, "hire picky"); await router.idle();
+    expect(store.agent("picky")?.providerAccountId).toBe("work");
+    acctFirst = "second"; script = hire({ name: "Plain" });
+    say(hr.dmId, "hire plain"); await router.idle();
+    expect(store.agent("plain")?.providerAccountId).toBe("second");
   });
 
   it("audits hires and created rooms by name, never by raw id", async () => {
@@ -301,19 +321,12 @@ describe("hiring caps (spec 02.3: 40 agents in total, 10 hires an hour, both con
   });
 });
 
-describe("per-turn hire cap", () => {
-  it("allows at most 3 hires in one turn; the 4th is refused and audited, and creates nothing", async () => {
+describe("no per-turn hire cap (owner #495)", () => {
+  it("hires five agents in one turn", async () => {
     const hr = store.ensureHr("fake");
-    script = () => ({ tools: [1, 2, 3, 4].map((i) => ["hire_agent", { name: `T${i}` }] as [string, unknown]), text: "ok" });
-    say(hr.dmId, "hire four"); await router.idle();
-    expect(results.map((r) => r.ok)).toEqual([true, true, true, false]);
-    expect(store.agent("t4")).toBeUndefined();
-    expect(refusals().some((e) => /turn/.test(e.detail))).toBe(true);
-  });
-  it("starts counting again in the next turn", async () => {
-    const hr = store.ensureHr("fake");
-    script = () => ({ tools: [["hire_agent", { name: `N${n}` }]], text: "ok" });
-    for (let i = 0; i < 4; i++) { say(hr.dmId, `hire ${i}`); await router.idle(); }
-    expect(results.filter((r) => r.ok)).toHaveLength(4);
+    script = () => ({ tools: [1, 2, 3, 4, 5].map((i) => ["hire_agent", { name: `T${i}` }] as [string, unknown]), text: "ok" });
+    say(hr.dmId, "hire five"); await router.idle();
+    expect(results.map((r) => r.ok)).toEqual([true, true, true, true, true]);
+    expect(store.agent("t5")).toBeDefined();
   });
 });

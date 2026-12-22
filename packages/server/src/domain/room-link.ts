@@ -2,7 +2,7 @@
 // `room.leave` travels both ways: a leave for a room hosted here is a guest leaving (the receiver), a leave for a mirror here is the host
 // removing an agent or this Orcie (the guest hook). Everything a frame says about who sent it is ignored: the pairing it arrived on is the
 // sender and the org label is that pairing's own record.
-import { labelKey, parseRoomFrame, type RoomFrame, type RoomPostResult, type RoomRosterEntry, type RoomSender } from "@orcie/contract";
+import { labelKey, parseRoomFrame, ROOM_LIMITS, type RoomFileRef, type RoomFrame, type RoomPostResult, type RoomRosterEntry, type RoomSender } from "@orcie/contract";
 import type { PeerFrameContext, PeerLink } from "../adapters/peer-link.js";
 import type { NetRoomStore } from "../adapters/sqlite-netrooms.js";
 import { createRoomReceiver, type RoomReceiver, type RoomReceiverDeps } from "./room-receiver.js";
@@ -13,7 +13,7 @@ export interface GuestHooks {
   /** The host shared a room: create the mirror and the notice. Nothing runs. */
   invited(r: { peerId: string; org: string; roomId: string; roomName: string; orgs: readonly string[] }): void | Promise<void>;
   /** A room message from the host (already refused if the room is not a mirror here or the sender claims this Orcie's own org). */
-  msg(r: { peerId: string; org: string; roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[] }): void | Promise<void>;
+  msg(r: { peerId: string; org: string; roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[]; files?: readonly RoomFileRef[] }): void | Promise<void>;
   /** The host removed one agent (agentId) or this whole Orcie from the room. */
   ended(r: { peerId: string; org: string; roomId: string; agentId?: string; ended?: true }): void | Promise<void>;
   /** D105: the host's answer to our owner's room.post (already refused if the room is not a mirror of this pairing). */
@@ -43,8 +43,10 @@ export interface RoomLinkDeps {
   isMirror(roomId: string, peerId: string): boolean;
   host: NonNullable<RoomReceiverDeps["hooks"]>;
   guest: GuestHooks;
+  /** #484: the file frames (host serving, guest fetching); absent while the feature is not wired. */
+  files?: { get(peerId: string, f: { roomId: string; fileId: string }): Promise<void>; onFile(peerId: string, f: { roomId: string; fileId: string; result: "ok" | "not_found" | "too_large" | "rate"; size?: number; chunks?: number }): void; onChunk(peerId: string, f: { roomId: string; fileId: string; n: number; data: string }): void };
   /** Release 2 (2a): an application or an answer from an active pairing. Absent while the feature is not wired. */
-  pending?: { apply(peerId: string, roomId: string): void; answer(peerId: string, roomId: string, accept: boolean): void };
+  pending?: { peerCut?(peerId: string): void; dropInvite?(peerId: string, roomId: string): boolean; holdUpdate?(peerId: string, roomId: string, patch: { orgs?: readonly string[]; roster?: readonly unknown[] }): boolean; apply(peerId: string, roomId: string): void; answer(peerId: string, roomId: string, accept: boolean): void; invited?(peerId: string, inv: { org: string; roomId: string; roomName: string; orgs: readonly string[] }): "adopt" | "held" | "refused" };
 }
 
 export interface RoomLink {
@@ -58,7 +60,7 @@ export interface RoomLink {
   sendApply(peerId: string, roomId: string): boolean;
   sendAnswer(peerId: string, roomId: string, accept: boolean): boolean;
   sendReply(peerId: string, r: { roomId: string; agentId: string; text: string; inReplyTo: number; parentSeq?: number }): boolean;
-  sendMsg(peerId: string, r: { roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[] }): boolean;
+  sendMsg(peerId: string, r: { roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[]; files?: readonly RoomFileRef[] }): boolean;
   sendActivity(peerId: string, r: { roomId: string; agentId: string; state: "working" | "browsing" | "idle"; tool?: string; displayName?: string }): boolean;
   /** A pairing was cut: the host side forgets its memberships and shares; the guest side marks every mirror ended (the caller does that). */
   peerCut(peerId: string): void;
@@ -97,12 +99,14 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
   });
   d.peers.register("room.agents", receiver.handlers["room.agents"]);
   d.peers.register("room.ack", receiver.handlers["room.ack"]);
+  d.peers.register("room.slow", receiver.handlers["room.slow"]);
   d.peers.register("room.leave", async (ctx) => {
     const got = take(ctx, "room.leave"); if (!got) return;
     if (d.isMirror(got.frame.roomId, ctx.peerId)) {
       await d.guest.ended({ peerId: ctx.peerId, org: got.org, roomId: got.frame.roomId, ...(got.frame.agentId !== undefined ? { agentId: got.frame.agentId } : {}), ...(got.frame.ended ? { ended: true as const } : {}) });
       return;
     }
+    if (d.pending?.dropInvite?.(ctx.peerId, got.frame.roomId)) return;
     await receiver.handlers["room.leave"](ctx);
   });
   d.peers.register("room.invite", async (ctx) => {
@@ -110,7 +114,11 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     const f = got.frame;
     // A room already known here (hosted or mirrored) is never created again from a frame.
     if (d.isMirror(f.roomId, ctx.peerId)) return refuse(ctx, "room.invite", "already_known");
-    await d.guest.invited({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomName: f.roomName, orgs: f.orgs });
+    const inv = { peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomName: f.roomName, orgs: f.orgs };
+    // Design §3.1: an invite nobody asked for creates nothing until the owner accepts; one we applied for is the answer to that.
+    if (!d.pending?.invited) return refuse(ctx, "room.invite", "not_offered");
+    const verdict = d.pending.invited(ctx.peerId, inv);
+    if (verdict === "adopt") await d.guest.invited(inv);
   });
   d.peers.register("room.apply", (ctx) => {
     const got = take(ctx, "room.apply"); if (!got) return;
@@ -124,12 +132,12 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
   });
   d.peers.register("room.orgs", async (ctx) => {
     const got = take(ctx, "room.orgs"); if (!got) return;
-    if (!d.isMirror(got.frame.roomId, ctx.peerId)) return refuse(ctx, "room.orgs", "not_a_mirror");
+    if (!d.isMirror(got.frame.roomId, ctx.peerId)) { if (d.pending?.holdUpdate?.(ctx.peerId, got.frame.roomId, { orgs: got.frame.orgs })) return; return refuse(ctx, "room.orgs", "not_a_mirror"); }
     await d.guest.orgs({ peerId: ctx.peerId, org: got.org, roomId: got.frame.roomId, orgs: got.frame.orgs });
   });
   d.peers.register("room.roster", async (ctx) => {
     const got = take(ctx, "room.roster"); if (!got) return;
-    if (!d.isMirror(got.frame.roomId, ctx.peerId)) return refuse(ctx, "room.roster", "not_a_mirror");
+    if (!d.isMirror(got.frame.roomId, ctx.peerId)) { if (d.pending?.holdUpdate?.(ctx.peerId, got.frame.roomId, { roster: got.frame.roster })) return; return refuse(ctx, "room.roster", "not_a_mirror"); }
     await d.guest.roster({ peerId: ctx.peerId, org: got.org, roomId: got.frame.roomId, roster: got.frame.roster });
   });
   d.peers.register("room.msg", async (ctx) => {
@@ -138,7 +146,25 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     if (!d.isMirror(f.roomId, ctx.peerId)) return refuse(ctx, "room.msg", "not_a_mirror");
     // The host never echoes this Orcie's own posts back, and a sender claiming this Orcie's own org is a spoof (design test 15).
     if (labelKey(f.sender.org) === labelKey(d.selfOrg())) return refuse(ctx, "room.msg", "own_org");
-    await d.guest.msg({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}), wake: f.wake });
+    await d.guest.msg({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}), wake: f.wake, ...(f.files ? { files: f.files } : {}) });
+  });
+  // #484: a guest asks the host for a file; the host answers and streams it. The reverse frames are accepted only for a mirror of this pairing.
+  d.peers.register("room.file_get", async (ctx) => {
+    const got = take(ctx, "room.file_get"); if (!got) return;
+    if (d.isMirror(got.frame.roomId, ctx.peerId) || !d.files) return refuse(ctx, "room.file_get", "not_a_host_room");
+    await d.files.get(ctx.peerId, { roomId: got.frame.roomId, fileId: got.frame.fileId });
+  });
+  d.peers.register("room.file", async (ctx) => {
+    const got = take(ctx, "room.file"); if (!got) return;
+    const f = got.frame;
+    if (!d.isMirror(f.roomId, ctx.peerId) || !d.files) return refuse(ctx, "room.file", "not_a_mirror");
+    d.files.onFile(ctx.peerId, { roomId: f.roomId, fileId: f.fileId, result: f.result, ...(f.size !== undefined ? { size: f.size } : {}), ...(f.chunks !== undefined ? { chunks: f.chunks } : {}) });
+  });
+  d.peers.register("room.file_chunk", async (ctx) => {
+    const got = take(ctx, "room.file_chunk"); if (!got) return;
+    const f = got.frame;
+    if (!d.isMirror(f.roomId, ctx.peerId) || !d.files) return refuse(ctx, "room.file_chunk", "not_a_mirror");
+    d.files.onChunk(ctx.peerId, { roomId: f.roomId, fileId: f.fileId, n: f.n, data: f.data });
   });
   // `room.activity` travels both ways like `room.leave`: for a mirror here it is the host's own agents (the guest hook), for a
   // room hosted here it is the guest's agents (the receiver).
@@ -162,8 +188,8 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     sendApply: (peerId, roomId) => send(peerId, "room.apply", { roomId }),
     sendAnswer: (peerId, roomId, accept) => send(peerId, "room.answer", { roomId, accept }),
     sendReply: (peerId, r) => send(peerId, "room.reply", { ...r }),
-    sendMsg: (peerId, r) => send(peerId, "room.msg", { roomId: r.roomId, roomSeq: r.roomSeq, sender: { org: roomLabel(r.sender.org, "Orcie"), displayName: roomLabel(r.sender.displayName), kind: r.sender.kind }, text: roomText(r.text) || "(empty)", wake: [...r.wake], ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) }),
+    sendMsg: (peerId, r) => send(peerId, "room.msg", { roomId: r.roomId, roomSeq: r.roomSeq, sender: { org: roomLabel(r.sender.org, "Orcie"), displayName: roomLabel(r.sender.displayName), kind: r.sender.kind }, text: roomText(r.text) || "(empty)", wake: [...r.wake], ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}), ...(r.files && r.files.length > 0 ? { files: r.files.slice(0, ROOM_LIMITS.filesPerMsg).map((x) => ({ fileId: x.fileId, name: roomLabel(x.name, "file").slice(0, 120), size: x.size, contentType: x.contentType })) } : {}) }),
     sendActivity: (peerId, r) => send(peerId, "room.activity", { roomId: r.roomId, agentId: r.agentId, state: r.state, ...(r.tool !== undefined ? { tool: r.tool } : {}), ...(r.displayName !== undefined ? { displayName: roomLabel(r.displayName) } : {}) }),
-    peerCut: (peerId) => receiver.peerCut(peerId),
+    peerCut: (peerId) => { receiver.peerCut(peerId); d.pending?.peerCut?.(peerId); },
   };
 }

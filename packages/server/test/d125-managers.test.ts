@@ -13,7 +13,7 @@ let dir = "", keyDir = "", srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, keyDir]) if (d) rmSync(d, { recursive: true, force: true }); dir = keyDir = ""; });
 
 type S = { cookie: string; csrf: string };
-async function boot(peer = false, hireCaps?: { maxAgents: number; perHour: number; perTurn: number }) {
+async function boot(peer = false, hireCaps?: { maxAgents: number; perHour: number }) {
   dir = mkdtempSync(join(tmpdir(), "orcie-d125-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-d125k-"));
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key"), ...(hireCaps ? { hireCaps } : {}), ...(peer ? { instanceName: "Alpha", peerTimers: false, peer: { host: "127.0.0.1", port: 0 } } : {}) });
   const owner = await ownerSession(srv.url, dir, false);
@@ -604,7 +604,7 @@ describe("D125 slice 4: a manager hires into their own chain", () => {
     return [201, "", 11] as const;
   };
   it("counts against the owner's hire limit per hour, one budget with the owner's own hires", async () => {
-    const { owner, call, person, agent, setManager, audit } = await boot(false, { maxAgents: 50, perHour: 6, perTurn: 3 });
+    const { owner, call, person, agent, setManager, audit } = await boot(false, { maxAgents: 50, perHour: 6 });
     const p = await person("mia@example.test");
     const a = await agent("Atlas");
     await setManager(a, p.id);
@@ -616,7 +616,7 @@ describe("D125 slice 4: a manager hires into their own chain", () => {
     expect((await call(owner, "POST", "/api/agents", { name: "Own", providerId: "fake" })).status).toBe(429); // the owner's hire too
   });
   it("counts against the owner's total agent limit", async () => {
-    const { owner, call, person, agent, setManager } = await boot(false, { maxAgents: 6, perHour: 50, perTurn: 3 });
+    const { owner, call, person, agent, setManager } = await boot(false, { maxAgents: 6, perHour: 50 });
     const p = await person("mia@example.test");
     const a = await agent("Atlas");
     await setManager(a, p.id);
@@ -640,7 +640,7 @@ describe("D125 hire limits (lead on a40637dc): read-only members, and 5 active h
   });
 
   it("6 hires fired at once: exactly 5 succeed (QA on c4ab06ff)", async () => {
-    const { owner, call, person, agent, setManager } = await boot(false, { maxAgents: 50, perHour: 50, perTurn: 3 });
+    const { owner, call, person, agent, setManager } = await boot(false, { maxAgents: 50, perHour: 50 });
     const p = await person("mia@example.test");
     const a = await agent("Atlas");
     await setManager(a, p.id);
@@ -651,7 +651,7 @@ describe("D125 hire limits (lead on a40637dc): read-only members, and 5 active h
   });
 
   it("at most 5 active hires per manager; a lay-off frees a place; another manager's hires don't count", async () => {
-    const { owner, call, person, agent, setManager, audit } = await boot(false, { maxAgents: 50, perHour: 50, perTurn: 3 });
+    const { owner, call, person, agent, setManager, audit } = await boot(false, { maxAgents: 50, perHour: 50 });
     const p = await person("mia@example.test"), q = await person("quinn@example.test");
     const a = await agent("Atlas"), b = await agent("Bo");
     await setManager(a, p.id); await setManager(b, q.id);

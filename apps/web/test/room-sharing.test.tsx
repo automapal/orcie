@@ -31,6 +31,14 @@ describe("C4: sharing a room with another Orcie (host owner)", () => {
     fireEvent.click(within(rows[0]!).getByTestId("share-remove-agent"));
     await waitFor(() => expect(onRemoveAgent).toHaveBeenCalledWith("p-acme", "r1"));
     fireEvent.click(screen.getByTestId("share-remove-org"));
+    // Asked first, with Cancel focused; Cancel sends nothing.
+    expect(document.activeElement).toBe(screen.getByTestId("share-remove-cancel"));
+    fireEvent.click(screen.getByTestId("share-remove-cancel"));
+    expect(onUnshare).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("share-remove-ask")).toBeNull();
+    fireEvent.click(screen.getByTestId("share-remove-org"));
+    expect(screen.getByTestId("share-remove-ask").textContent).toContain("Remove Acme from this room?");
+    fireEvent.click(screen.getByTestId("share-remove-confirm"));
     await waitFor(() => expect(onUnshare).toHaveBeenCalledWith("p-acme"));
   });
 
@@ -56,8 +64,8 @@ describe("C4: sharing a room with another Orcie (host owner)", () => {
 
   it("reads only well-formed sharing fields from a room view", () => {
     expect(sharingOf({ sharedWith: [{ peerId: "p", org: "Acme" }, { peerId: 3 }], remoteMembers: [{ peerId: "p", agentId: "r", name: "S", org: "Acme" }, { name: "x" }] }))
-      .toEqual({ sharedWith: [{ peerId: "p", org: "Acme" }], remoteMembers: [{ peerId: "p", agentId: "r", name: "S", org: "Acme" }] });
-    expect(sharingOf({})).toEqual({ sharedWith: [], remoteMembers: [] });
+      .toEqual({ sharedWith: [{ peerId: "p", org: "Acme" }], remoteMembers: [{ peerId: "p", agentId: "r", name: "S", org: "Acme" }], invitesPending: [] });
+    expect(sharingOf({})).toEqual({ sharedWith: [], remoteMembers: [], invitesPending: [] });
   });
 
   // C3 #359: a remote agent's live state and the tool label only (never arguments); absent reads as idle.

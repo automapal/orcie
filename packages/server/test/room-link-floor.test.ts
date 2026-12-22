@@ -53,7 +53,7 @@ describe("C4 floor: a mirror answers only to its own host", () => {
     await call("room.leave", "pB", fr("room.leave", { roomId: "r1" }));
     await call("room.leave", "pB", fr("room.leave", { roomId: "r1", agentId: "ag1" }));
     expect(guest).toEqual([]);
-    expect(refusals().length).toBe(2);
+    expect(refusals().length).toBe(1); // the same refusal twice in a minute is one row (throttled)
     await call("room.leave", "pA", fr("room.leave", { roomId: "r1" })); // the host ending it does
     expect(guest).toEqual([["ended", { peerId: "pA", org: "Alpha Org", roomId: "r1" }]]);
   });

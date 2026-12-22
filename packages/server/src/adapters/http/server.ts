@@ -16,7 +16,7 @@ import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEq
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { DoctorBody, ExportView, VaultEntryView } from "@orcie/contract";
+import type { DoctorBody, ExportView, ProviderAccount, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
@@ -26,7 +26,8 @@ import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type Doc
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { BUNDLE_MAX_BYTES, USAGE_RANGES, type UsageRange } from "@orcie/contract";
+import { BUNDLE_MAX_BYTES, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
+import { pairingFingerprint } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
@@ -43,6 +44,7 @@ import { hashInviteToken, openSqliteInvites, type InviteGrants } from "../sqlite
 import { dummyHash, hashPassword, passwordRefusal, verifyPassword } from "../password-hash.js";
 import { normalizeLogin, openSqlitePasswords, RESET_TOKEN_SHAPE } from "../sqlite-passwords.js";
 import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteInviteLinks, TOKEN_SHAPE } from "../sqlite-invite-links.js";
+import { DEFAULT_ACCOUNT_ID, accountCredentialName, accountCredentials } from "../../domain/provider-accounts.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
@@ -59,7 +61,7 @@ import { revealsEmail, sanitizeDisplayName } from "../../domain/display-name.js"
 import type { RosterEntry } from "../../domain/turns.js";
 import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js";
 import { createHirePlans } from "../../domain/hire-plan.js";
-import { cleanFileName, contentDisposition, detectType, isInlineImage, ORPHAN_BYTES_MIN_AGE_MS, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
+import { isFileId, cleanFileName, contentDisposition, detectType, isInlineImage, ORPHAN_BYTES_MIN_AGE_MS, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
 import { DiskTooSmall } from "../agent-disks.js";
@@ -82,7 +84,7 @@ import { openSqlitePairing } from "../sqlite-pairing.js";
 import { cloudClockMs } from "../cloud-time.js";
 import { createPairingStore } from "../pairing-store.js";
 import { createInviteClient } from "../invite-client.js";
-import { createNameStatement } from "../name-statement.js";
+import { createNameStatement, nameHeldBy } from "../name-statement.js";
 import { loadPeerIdentity, instanceIdOf } from "../peer-identity.js";
 import { CLOUD_URL, createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
 import { InstanceLimits, openTunnel } from "@orcie/relay";
@@ -99,6 +101,7 @@ import { openSqliteSharedAgents } from "../sqlite-shared-agents.js";
 import { createSharedAgentLink, type SharedAgentLink } from "../../domain/shared-agent-link.js";
 import { createPeerDmDesk, type PeerDmDesk } from "../../domain/shared-agent-dm.js";
 import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link.js";
+import { createRoomFiles } from "../../domain/room-files.js";
 import { createOwnActivity, createRoomActivity } from "../../domain/room-activity.js";
 import { isWebTool } from "../../domain/activity.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
@@ -110,7 +113,7 @@ import { createIdpChecker, IDP_PROJECT, isIdpToken, type IdpChecker } from "../i
 import { localCloudCerts, type LocalCloud } from "../local-cloud.js";
 import type { CloudProfile } from "../cloud-profile.js";
 import { GOOGLE_CLIENT_ID } from "../../domain/google-idtoken.js";
-import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, PROVIDER_ORDER, defaultModel, modelSupported, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH, parseOrcieIdentifier, parseApplyBody, parseRoomAnswerBody } from "@orcie/contract";
+import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, PROVIDER_ORDER, defaultModel, modelSupported, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH, parseOrcieIdentifier, parseApplyBody, parseRoomAnswerBody, parseInviteByIdentifierBody } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
 const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
@@ -120,6 +123,7 @@ const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
 };
 import { PROVIDER_VIA_RESOURCES, checkModelFor, crossProviderModels, listsWith, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
 import { hrFollowTarget } from "../../domain/hr-provider.js";
+import { createProviderSetup } from "../../domain/provider-setup.js";
 import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type AgentBrowserStatus, type BrowserHolder, type BrowserState } from "@orcie/contract";
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
@@ -165,12 +169,12 @@ import { connectErrorText, isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeav
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
 export interface ProviderKeys {
   /** D49: the device-code sign-ins (OpenAI, ChatGPT account), made once by the server with its audit. */
-  deviceSignIns?(onEvent: (kind: "provider.signin_started" | "provider.signed_in" | "provider.signin_expired" | "provider.signin_denied") => void): DeviceSignIns;
+  deviceSignIns?(onEvent: (kind: "provider.signin_started" | "provider.signed_in" | "provider.signin_expired" | "provider.signin_denied") => void, credentials?: CredentialStore): DeviceSignIns;
   /** Deletes the stored credential; whether there was one. */
   remove(): boolean;
   kind(): "chatgpt" | "google" | undefined;
   /** D103: the paste-a-code sign-in (Gemini). */
-  codeSignIns?(): { start(sessionKey: string): { url: string }; complete(sessionKey: string, code: string): Promise<{ ok: true } | { ok: false; code: string }>; cancel(sessionKey: string): boolean };
+  codeSignIns?(credentials?: CredentialStore): { start(sessionKey: string): { url: string }; complete(sessionKey: string, code: string): Promise<{ ok: true } | { ok: false; code: string }>; cancel(sessionKey: string): boolean };
   /** D59: stores a pasted token that already passed the provider's check (Claude). Absent: PUT is refused. */
   paste?(token: string): void;
   /** D59: the provider's own check of a pasted token; the cleaned token, or undefined. Required with `paste`. */
@@ -295,6 +299,8 @@ export interface ServerOptions {
    * lists them as `setup: "missing"`, so Settings says how to add them instead of leaving them out.
    */
   readonly notSetUp?: readonly string[];
+  /** #385: builds a provider's agent image for POST /api/providers/:id/setup. Absent: the build fails at once with a plain note. */
+  readonly buildProviderImage?: import("../../domain/provider-setup.js").ProviderImageBuilder;
   /** D114: the host agents' tmux sessions (main.ts, on a Mac with tmux). Turning the switch off stops each of them. */
   readonly hostSessions?: import("../../domain/host-agents.js").HostSessions;
   /** #195: lists the owner's tmux sessions (tests inject a fake; main.ts uses the host wiring's). */
@@ -316,6 +322,8 @@ export interface ServerOptions {
   readonly peer?: { readonly host: string; readonly port: number };
   /** D98: the Orcie-to-Orcie invite record (orcie-backend-dev). Absent: GET answers 501 and the other invite routes 503, both `invites_unavailable`. */
   readonly pairing?: PairingStore;
+  /** Tests: stands in for the cloud name-statement recheck used by the host invite by identifier. */
+  readonly nameHeld?: (name: string, peerKey: Uint8Array) => Promise<boolean>;
   /** Tests only (ORCIE_TEST_PAIRING_POLL_MS, test login): how often the mailbox is polled, in ms. Default 5000. */
   readonly pairingPollMs?: number;
   /** Tests only (ORCIE_TEST_ROOM_POST_DELAY_MS, test login): the host holds each room.post_result this long. */
@@ -328,6 +336,10 @@ export interface ServerOptions {
   readonly instanceName?: string;
   /** Background dialing and pings for peer links (default on). */
   readonly peerTimers?: boolean;
+  /** Tests: how often kept applications and invites are retried for an active pairing (default 30 s). */
+  readonly pendingSweepMs?: number;
+  /** How long an add-account sign-in may stay pending before its account is dropped (default 20 minutes; tests shorten it). */
+  readonly accountFlowTtlMs?: number;
   /** External agents' listener (spec 07.5): loopback or a private-network address only; absent means none runs. */
   readonly external?: { readonly host: string; readonly port: number };
   /** Whether agents may have a browser (B2). Defaults to BROWSER_AVAILABLE in browser-flag.ts (on); tests pass it to turn it off or on. */
@@ -399,7 +411,7 @@ const MIME: Record<string, string> = {
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
 // `browser` shows what the agent really has: false while the browser is held (browser-flag.ts), whatever is stored.
-const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org, ...(a.profileBy ? { profileBy: a.profileBy } : {}) });
+const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, ...(a.providerAccountId && a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER ? { providerAccountId: a.providerAccountId } : {}), model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org, ...(a.profileBy ? { profileBy: a.profileBy } : {}) });
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -701,6 +713,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const browserAvailable = opts.browserAvailable ?? BROWSER_AVAILABLE;
   // While the browser is held (browser-flag.ts) no sidecar starts, whatever an agent's stored switch says.
   opts.containers?.useProvider((id) => store.agent(id)?.providerId);
+  opts.containers?.useAccount?.((id) => store.agent(id)?.providerAccountId);
   opts.containers?.useBrowser((id) => browserAvailable && store.agent(id)?.browser === true);
   opts.containers?.useSudo?.((id) => store.agent(id)?.sudo === true);
   // D58(d), lead's decision on #96: an agent whose browser can't start safely still runs, with the browser off. The owner is told
@@ -724,6 +737,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
+  // #385: image setup for providers this install lists as not set up. The build's own failure text is turned into plain words.
+  const providerSetup = createProviderSetup({
+    buildable: () => (opts.notSetUp ?? []).filter((pid) => !providers.ids().includes(pid)),
+    ready: (pid) => providers.ids().includes(pid) && pid !== HOST_PROVIDER,
+    build: opts.buildProviderImage ?? (async () => { throw new Error("This install can't build agent images from the page. Run setup on the computer that runs Orcie."); }),
+    publish: (providerId, status) => store.publishEvent({ type: "provider-setup", providerId, ...status }),
+    audit: (kind, providerId, detail) => audit.record({ kind, detail: detail ? `${providerId}: ${detail}` : providerId }, clock.now()),
+  });
   // D58(d): why the browser was kept off at the agent's last start, for browserStatus (cleared by a clean start).
   const browserKeptOff = new Map<string, "wrong_profile" | "start_failed">();
   /** Whether the sidecar last reported itself running (from its `state` answer). */
@@ -834,11 +855,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const roomChanged = (conversationId: string) => store.publishEvent({ type: "room_changed", conversationId });
   const roomHost = createRoomHost({
     changed: roomChanged, store: netRooms, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), activity: roomActivity,
+    shared: (cid, pid) => roomPending.closeApply(cid, pid), // an open application for this room is answered by the invite
     room: (cid) => { const c = store.conversation(cid); return c && c.kind === "room" && !mirrors.byConversation(cid) ? { name: c.title, archived: c.archived === true } : undefined; },
   });
   const lastRetry = new Map<string, number>(); // D128: when each failed post was last retried (conversation + seq), at most one Retry every few seconds
   /** D128: the id of one room.post, derived from the owner's client message id (so a Retry and every resend are the same post). */
   const mirrorPostId = (conversationId: string, clientMessageId: string) => `p${createHash("sha256").update(`${conversationId}\u0000${clientMessageId}`).digest("base64url").slice(0, 32)}`;
+  // #484: files on a post in a shared room: the host serves them to the pairing the room is shared with, the guest stores what it fetched as files of the mirror.
+  const roomFiles = createRoomFiles({
+    peer: c4Peer, audit: c4Audit, now: () => clock.now(), send: c4Send,
+    sharedWith: (roomId) => (mirrors.byConversation(roomId) ? [] : netRooms.sharedWith(roomId, clock.now())),
+    file: (id) => store.file(id), disk: fileDisk, store: { addFile: (f) => store.addFile(f), setFileState: (id, st, ready) => store.setFileState?.(id, st, ready?.size, ready?.contentType) },
+    newId: () => `f_${randomBytes(16).toString("base64url")}`, budget: () => uploads.start(), changed: roomChanged,
+  });
   const roomGuest = createRoomGuest({
     changed: roomChanged, store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), activity: roomActivity, ...(opts.roomPostTimeoutMs ? { postTimeoutMs: opts.roomPostTimeoutMs } : {}), ...(opts.roomPostResendMs ? { resendAfterMs: opts.roomPostResendMs } : {}),
     // D128: the stored delivery state of the owner's posts; a missing line is a deleted one.
@@ -851,9 +880,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const r = requests.ask("platform", conversationId, { kind: "fyi", title: `Shared room from ${hostOrg}`, urgency: "normal", conversationId }, true, clock.now());
       if ("request" in r && r.request) publishRequest(r.request);
     },
-    show: ({ conversationId, peerId, sender, text }) => {
-      store.append({ conversationId, senderId: "remote", senderName: cleanPeerName(sender.displayName).slice(0, 60), senderRole: sender.kind === "agent" ? "agent" : "member",
-        senderOrg: cleanPeerName(sender.org).slice(0, 60), senderPeer: peerId, text, tainted: true });
+    show: ({ conversationId, peerId, sender, text, roomId, files }) => {
+      // #484: each file named on the post is a placeholder row ("fetching") attached to the mirrored post; the bytes follow. The post is
+      // tainted, so its files are too (file-tools reads the origin from the post).
+      const prep = files && files.length > 0 && roomId ? roomFiles.prepare({ peerId, roomId, conversationId, files }) : undefined;
+      try {
+        store.append({ conversationId, senderId: "remote", senderName: cleanPeerName(sender.displayName).slice(0, 60), senderRole: sender.kind === "agent" ? "agent" : "member",
+          senderOrg: cleanPeerName(sender.org).slice(0, 60), senderPeer: peerId, text, tainted: true, ...(prep ? { attachmentIds: prep.ids } : {}) });
+      } catch (e) { if (prep) for (const id of prep.ids) store.deleteFile(id); throw e; }
+      prep?.go();
     },
     // The notice names the host's org (and, for step 33, an org of the host's choosing): stored tainted, like any peer text.
     notice: (conversationId, text, reason) => roomLine(conversationId, text, reason, true),
@@ -900,7 +935,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const h = roomHost.view(c.id);
     const of = delivery.ownerFacing?.(c.id);
     const t = { ...(delivery.trusted(c.id) ? { trusted: true as const } : {}), ...(of !== undefined ? { ownerFacing: of } : {}) };
-    return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers, ...selfOrgView() } : { ...c, ...t };
+    const ip = roomPending.invitesPending(c.id);
+    const inv = ip.length ? { invitesPending: ip } : {};
+    return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, ...inv, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers, ...selfOrgView() } : { ...c, ...t, ...inv, ...(ip.length ? selfOrgView() : {}) };
   };
   let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
   let externalApi: ExternalApi | undefined;
@@ -998,6 +1035,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // the rest of the cloud code (the local test cloud's when set). Not built with an injected cloud client or the in-process test cloud:
   // neither has the invite mailbox, and `opts.pairing` is the injection point for tests of the routes.
   const pairingRecord = !opts.pairing && (wiring.root === "pinned" || wiring.root === "local" || wiring.root === "profile") ? openSqlitePairing(opts.dataDir, workspaceId) : undefined;
+  let nameStatementOf: ReturnType<typeof createNameStatement> | undefined; // D98's checked name statement, for a paired name's recheck (room applications)
   const pairingStore: PairingStore | undefined = opts.pairing ?? (pairingRecord ? (() => {
     const base = localCloud ? localCloud.base : profile ? profile.cloud : CLOUD_URL;
     const root = localCloud ? localCloud.root : profile ? profile.root : pinnedCloudRoot();
@@ -1010,7 +1048,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       myKey: () => peerId.publicKey,
       sign: (m) => edSign(null, m, key),
       verify: (k, m, sg) => { try { return edVerify(null, m, createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(k).toString("base64url") }, format: "jwk" }), sg); } catch { return false; } },
-      statement: createNameStatement({ base, fetch, root, ...(profile ? { issuer: profile.cloud } : {}), keyList: () => cloudStore.keyList(), refreshKeys: () => cloud.refreshKeys(), nowS }),
+      statement: (nameStatementOf = createNameStatement({ base, fetch, root, ...(profile ? { issuer: profile.cloud } : {}), keyList: () => cloudStore.keyList(), refreshKeys: () => cloud.refreshKeys(), nowS })),
       now: () => clock.now().getTime(),
       random: (n) => randomBytes(n),
       newId: () => randomBytes(12).toString("base64url"),
@@ -1021,7 +1059,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       onPinned: (peer) => {
         if (!addPairedPeer(peerStore, peer, clock.now())) return;
         audit.record({ kind: "peer.paired", detail: `pairing by invite with ${cleanPeerName(peer.name)}; active` }, clock.now());
-        void peers?.reconnectNow().catch(() => undefined);
+        void peers?.reconnectNow().then(() => roomPending.paired(peer.name)).catch(() => undefined);
       },
     });
     void p.sweepOnStart().finally(() => p.run(opts.pairingPollMs ?? 5000));
@@ -1290,6 +1328,46 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // fallback to another provider's image (lead, before OpenAI joined PROVIDERS).
   const providerSignedIn = async (providerId: string) => providerId === EXTERNAL_PROVIDER
     || ((opts.containers?.canRun?.(providerId) ?? true) && (await providers.resolve(providerId).catch(() => ({ ok: false as const }))).ok);
+  /** #474: an account is signed in when its credential is there; 'default' is the provider's own login. */
+  const accountSignedIn = async (providerId: string, accountId: string) => accountId === DEFAULT_ACCOUNT_ID
+    ? providerSignedIn(providerId)
+    : (() => { try { return credentials.get("provider", accountCredentialName(providerId, accountId)) !== undefined; } catch { return false; } })();
+  const accountsOf = async (pid: string): Promise<ProviderAccount[]> => {
+    if (!hireableProviderIds().includes(pid)) return [];
+    const oauth = opts.providerKeys?.[pid]?.kind() !== undefined || deviceSignIns.has(pid) || codeSignIns.has(pid);
+    if (await providerSignedIn(pid)) store.ensureDefaultAccount(pid, oauth ? "oauth" : "key");
+    return Promise.all(store.providerAccounts(pid).map(async (x) => ({ ...x, signedIn: await accountSignedIn(pid, x.id) })));
+  };
+  /** The refusal for an account pick on a provider (400), or undefined when it is one of the provider's own and signed in. */
+  const checkAccountPick = async (pid: string, accountId: string) => {
+    if (pid !== EXTERNAL_PROVIDER) await accountsOf(pid);
+    if (!store.providerAccount(pid, accountId)) return { error: "that account belongs to another provider, or doesn't exist", code: "account_not_for_provider" };
+    if (!(await accountSignedIn(pid, accountId))) return providerNotSignedIn(pid);
+    return undefined;
+  };
+  /** #474: a new account for a sign-in or key flow that carries {label}. Never replaces one: a taken label is 409, a bad one 400. */
+  const newAccount = async (pid: string, raw: unknown, kind: "oauth" | "key") => {
+    const label = typeof raw === "string" ? normalizeAccountLabel(raw) : undefined;
+    if (!label) return { ok: false as const, status: 400, body: { error: `the label is 1 to ${PROVIDER_ACCOUNT_LABEL_MAX} characters`, code: "bad_label" } };
+    await accountsOf(pid); // the Default row exists first, so its label is taken too
+    const r = store.addProviderAccount(pid, label, kind);
+    if (!r.ok) return { ok: false as const, status: 409, body: { error: "you already have an account with that label", code: "label_taken" } };
+    return { ok: true as const, account: r.account };
+  };
+  const accountAdded = (pid: string, a: ProviderAccount) => audit.record({ kind: "provider.account_added", detail: `${pid} ${a.id} ${a.label}` }, clock.now());
+  /** Add-account sign-ins in flight: one scoped manager per pending account, so its tokens land in that account's own credential. */
+  const accountFlows = new Map<string, { pid: string; sk: string; device?: DeviceSignIns; code?: NonNullable<ReturnType<NonNullable<ProviderKeys["codeSignIns"]>>>; account: ProviderAccount; done: boolean }>();
+  const dropPending = (id: string) => { const fl = accountFlows.get(id); if (!fl) return; accountFlows.delete(id); clearTimeout((fl as { ttl?: ReturnType<typeof setTimeout> }).ttl); fl.device?.close(); if (!fl.done) store.removeProviderAccount(fl.pid, id); };
+  /** A sign-in nobody finishes ends by itself: its account goes with it. */
+  const armFlowTtl = (id: string) => { const fl = accountFlows.get(id) as { ttl?: ReturnType<typeof setTimeout> } | undefined; if (!fl) return; const t = setTimeout(() => dropPending(id), opts.accountFlowTtlMs ?? 20 * 60_000); t.unref(); fl.ttl = t; };
+  /** Non-default accounts with no credential and no agents are leftovers of a sign-in that never finished. */
+  const sweepCredentialless = () => {
+    for (const pid of hireableProviderIds()) for (const a of store.providerAccounts(pid)) {
+      if (a.id === DEFAULT_ACCOUNT_ID || accountFlows.has(a.id) || store.agentsOnAccount(pid, a.id).length > 0) continue;
+      let has = false; try { has = credentials.get("provider", accountCredentialName(pid, a.id)) !== undefined; } catch { has = true; }
+      if (!has) store.removeProviderAccount(pid, a.id);
+    }
+  };
   /**
    * D100: the owner switches an agent's provider, with its model, from PUT /api/agents/:id/resources. Checked at once, then 202
    * {agent} with `providerSwitch` while it runs in the background (a request through the tunnel can't wait minutes): running turns
@@ -1336,7 +1414,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return out;
   };
   const NO_CONTAINER = (a: AgentRow) => ({ error: a.providerId === HOST_PROVIDER ? "an agent on this Mac has no container" : "an external agent has no container", code: "no_container" });
-  const switchProvider = async (res: ServerResponse, a: AgentRow, body: Record<string, unknown>) => {
+  const switchProvider = async (res: ServerResponse, a: AgentRow, body: Record<string, unknown>, accountId?: string) => {
     const to = body["providerId"], model = body["model"];
     if (typeof to !== "string" || typeof model !== "string" || Object.keys(body).some((k) => k !== "providerId" && k !== "model")) {
       return send(res, 400, { error: "a provider switch is {providerId, model}, on its own", code: "bad_resources" });
@@ -1345,11 +1423,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!(await providerSignedIn(to))) return send(res, 400, providerNotSignedIn(to));
     const wrong = checkModelFor(to, model, listsWith(to, await providers.models(to)));
     if (wrong) return send(res, 400, wrong);
-    if (!runProviderSwitch(a, to, model)) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "provider_switch_running" });
+    // #474: another provider without a pick runs on its first signed-in account; a pick is checked against that provider.
+    let account = accountId;
+    if (account !== undefined) { const bad = await checkAccountPick(to, account); if (bad) return send(res, 400, bad); }
+    else account = (await accountsOf(to)).find((x) => x.signedIn)?.id;
+    if (!runProviderSwitch(a, to, model, account)) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "provider_switch_running" });
     return send(res, 202, { agent: agentView(a) });
   };
   /** D100's background part, for the owner's switch above and HR following a sign-in (D148): false when one is already running. */
-  const runProviderSwitch = (a: AgentRow, to: string, model: string): boolean => {
+  const runProviderSwitch = (a: AgentRow, to: string, model: string, accountId?: string): boolean => {
     const drained = providerSwitches.has(a.id) ? undefined : router.beginSwitch(a.id);
     if (!drained) return false;
     const startedAt = clock.now().toISOString();
@@ -1361,9 +1443,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         publishAgent(a.id);
         const now = store.agent(a.id);
         if (!now) return; // laid off meanwhile: nothing to switch
-        const from = { providerId: now.providerId, model: now.model };
+        const from = { providerId: now.providerId, model: now.model, accountId: now.providerAccountId ?? DEFAULT_ACCOUNT_ID };
         const moved = store.setProvider(a.id, to, model);
         if (!moved) return;
+        if (accountId) store.setProviderAccount(a.id, accountId);
         if (opts.containers) {
           try { await opts.containers.recreate(a.id); } catch (firstError) {
             console.error("provider switch failed:", startupError(firstError, a.id));
@@ -1373,6 +1456,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               console.error("provider switch retry failed:", startupError(retryError, a.id));
               if (await providerSignedIn(from.providerId)) {
                 store.setProvider(a.id, from.providerId, from.model);
+                store.setProviderAccount(a.id, from.accountId);
                 try { await opts.containers.recreate(a.id); } catch { /* it starts again before its next turn */ }
                 store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
                   ...reasonFields(["agent.switch_failed", { agent: moved.name, provider: to, from: from.providerId, model: from.model, error }]),
@@ -1393,6 +1477,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // (a vault_fill, the live view) can reach a browser the agent no longer has. Its profile folder and logins stay for Claude.
         if (opts.containers?.hasBrowser?.(a.id) === false) await sidecars.remove(a.id).catch(() => undefined);
         audit.record({ kind: "agent.provider_changed", agentId: a.id, detail: `${from.providerId} ${from.model} -> ${to} ${model}` }, clock.now());
+        if (accountId && accountId !== from.accountId) audit.record({ kind: "agent.account_changed", agentId: a.id, detail: `${from.providerId} ${from.accountId} -> ${to} ${accountId}` }, clock.now());
         store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
           ...reasonFields(["agent.switched_provider", { agent: moved.name, provider: to, model }]),
           text: `${moved.name} now runs on ${providerName(to)} (${model}). Its memory, notes, promises, reminders and work carry over.` });
@@ -1460,7 +1545,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const hiring = createHiring({
     plans: hirePlans,
     setOrg: (id, org) => hrSetOrg(id, org),
-    store, providerIds: hireableProviderIds, signedIn: providerSignedIn, models: (pid) => providers.models(pid), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
+    ownerNames: () => people.list().filter((o) => o.role === "owner").flatMap((o) => [o.id, o.displayName, ownerLabel(o)]),
+    store, providerIds: hireableProviderIds, signedIn: providerSignedIn, accounts: { check: (pid, aid) => checkAccountPick(pid, aid), first: async (pid) => (await accountsOf(pid)).find((x) => x.signedIn)?.id }, models: (pid) => providers.models(pid), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
       const p = opts.containers.ensure(id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
@@ -1779,7 +1865,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const base0 = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
     const hostFolder = a.providerId === HOST_PROVIDER ? control.hostFolder?.(a.id) : undefined;
     // D114: a host agent shows its folder and session; greyed out (off) while the switch is off.
-    const view0: AgentView = a.providerId === HOST_PROVIDER ? { ...base0, host: { folder: hostFolder ?? "", ...(control.hostLink?.(a.id) ? { tmuxSession: control.hostLink(a.id)!, noHook: true as const, ...(hostSessions?.attention?.(a.id) ? { attention: "not_claude" as const } : {}) } : {}), state: hostSessions?.state(a.id) ?? "stopped", ...(control.hostAgentsSince?.() ? {} : { off: true as const }) } } : base0;
+    const view0: AgentView = a.providerId === HOST_PROVIDER ? { ...base0, host: { folder: hostFolder ?? "", ...(control.hostLink?.(a.id) ? { tmuxSession: control.hostLink(a.id)!, noHook: true as const, ...(hostSessions?.attention?.(a.id) ? { attention: hostSessions.attention(a.id)! } : {}) } : {}), state: hostSessions?.state(a.id) ?? "stopped", ...(control.hostAgentsSince?.() ? {} : { off: true as const }) } } : base0;
     // D115: a co-owner's request sees their own direct message with the agent, not the first owner's.
     const actor = auditActor.getStore();
     const view = actor ? { ...view0, dmId: store.ensureCoOwnerDm(a.id, actor.id) ?? view0.dmId } : view0;
@@ -1807,7 +1893,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // P0 (lead's ruling): providers that aren't signed in on this server, kept current by checkProviders. Each change publishes
   // the status of every agent on that provider, so the owner sees provider_signed_out appear and clear without a reload.
   const signedOut = new Set<string>();
-  const providerSignedOut = (agentId: string) => { const a = store.agent(agentId); return !!a && a.providerId !== EXTERNAL_PROVIDER && signedOut.has(a.providerId); };
+  // #474: a non-default account an agent uses that is signed out; the agent stays on it (never reassigned), its turns are refused.
+  const accountsOut = new Set<string>();
+  const accountKey = (a: { providerId: string; providerAccountId?: string }) => `${a.providerId}\u0000${a.providerAccountId ?? DEFAULT_ACCOUNT_ID}`;
+  const providerSignedOut = (agentId: string) => { const a = store.agent(agentId); return !!a && a.providerId !== EXTERNAL_PROVIDER && (signedOut.has(a.providerId) || accountsOut.has(accountKey(a))); };
   let checking: Promise<void> | undefined;
   const checkProviders = (): Promise<void> => (checking ??= (async () => {
     const ids = [...new Set(store.agents().map((a) => a.providerId).filter((p) => p !== EXTERNAL_PROVIDER))];
@@ -1816,6 +1905,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (out === signedOut.has(pid)) continue;
       if (out) signedOut.add(pid); else signedOut.delete(pid);
       for (const a of store.agents()) if (a.providerId === pid) router.publishStatus(a.id);
+    }
+    for (const a of store.agents()) {
+      if (a.providerId === EXTERNAL_PROVIDER || !a.providerAccountId || a.providerAccountId === DEFAULT_ACCOUNT_ID) continue;
+      const k = accountKey(a), out = !(await accountSignedIn(a.providerId, a.providerAccountId));
+      if (out === accountsOut.has(k)) continue;
+      if (out) accountsOut.add(k); else accountsOut.delete(k);
+      for (const b of store.agents()) if (accountKey(b) === k) router.publishStatus(b.id);
     }
     await hrFollow();
   })().catch((e: unknown) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
@@ -1935,6 +2031,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // The operator's CLI token (spec 04 section 4): a file in the data folder, mode 600, new at every start.
   mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
   const serviceToken = randomBytes(32).toString("base64url");
+  let drainSkip = false; // #453: the owner pressed "Update now"; the CLI's wait sees skip:true and restarts at once
   let drainTimer: ReturnType<typeof setTimeout> | undefined; // #453: a drain that nobody ends still ends by itself
   writeFileSync(join(opts.dataDir, "service-token"), serviceToken + "\n", { mode: 0o600 });
   chmodSync(join(opts.dataDir, "service-token"), 0o600); // writeFileSync keeps the mode of an existing file
@@ -4019,7 +4116,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
-            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore, exports: isOwner, ...(isOwner && sharedAgentsOn ? { [SHARED_AGENTS_FEATURE]: true } : {}), ...(isOwner && lanManager ? { lan: true } : {}), ...(isOwner && tsName ? { tailscale: true } : {}) }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
+            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore, exports: isOwner, ...(isOwner ? { drain: true } : {}), ...(isOwner && sharedAgentsOn ? { [SHARED_AGENTS_FEATURE]: true } : {}), ...(isOwner && lanManager ? { lan: true } : {}), ...(isOwner && tsName ? { tailscale: true } : {}) }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
             publicAddress: isPub(req),
             via: viaOf(req),
@@ -4233,23 +4330,35 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const auth = req.headers.authorization ?? "";
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) { req.resume(); return send(res, 401); }
-          const state = () => { const s = router.drainState(); return { draining: s.draining, running: s.running.map((r) => ({ agentId: r.agentId, name: store.agent(r.agentId)?.name ?? r.agentId, conversationId: r.conversationId })) }; };
+          const state = () => { const s = router.drainState(); return { draining: s.draining, skip: s.draining && drainSkip, running: s.running.map((r) => ({ agentId: r.agentId, name: store.agent(r.agentId)?.name ?? r.agentId, conversationId: r.conversationId })) }; };
           if (method === "GET") { req.resume(); return send(res, 200, state()); }
           const body = await readJson(req);
           const b = body.ok && typeof body.value === "object" && body.value !== null && !Array.isArray(body.value) ? (body.value as Record<string, unknown>) : undefined;
           if (!b || typeof b["on"] !== "boolean" || (b["cut"] !== undefined && (typeof b["cut"] !== "number" || !Number.isInteger(b["cut"]) || b["cut"] < 0)) || (b["ttlMs"] !== undefined && (typeof b["ttlMs"] !== "number" || !Number.isInteger(b["ttlMs"]) || b["ttlMs"] < 1 || b["ttlMs"] > 86_400_000))) return send(res, 400, { error: "send {on: true or false}", code: "bad_request" });
           const before = state();
+          if (!b["on"] || !before.draining) drainSkip = false; // a new drain or the end of one starts without a skip
           router.setDraining(b["on"]);
           if (drainTimer) { clearTimeout(drainTimer); drainTimer = undefined; }
           if (b["on"]) { // expires by itself (default 11 min: the CLI's 10 min cap plus a minute), so a CLI that died leaves nothing stuck
             const ttl = typeof b["ttlMs"] === "number" ? b["ttlMs"] : 11 * 60_000;
-            drainTimer = setTimeout(() => { drainTimer = undefined; router.setDraining(false); audit.record({ kind: "server.drain", detail: "drain expired; waiting messages are answered" }, clock.now()); }, ttl);
+            drainTimer = setTimeout(() => { drainTimer = undefined; drainSkip = false; router.setDraining(false); audit.record({ kind: "server.drain", detail: "drain expired; waiting messages are answered" }, clock.now()); }, ttl);
             drainTimer.unref();
           }
           if (b["on"] && b["cut"] === undefined && !before.draining) audit.record({ kind: "server.drain", detail: `waiting for ${before.running.length} running turn${before.running.length === 1 ? "" : "s"}${before.running.length ? `: ${before.running.map((r) => r.name).join(", ")}` : ""}` }, clock.now());
           else if (b["on"] && typeof b["cut"] === "number") audit.record({ kind: "server.drain", detail: `${b["cut"]} turn${b["cut"] === 1 ? "" : "s"} still running were cut${before.running.length ? `: ${before.running.map((r) => r.name).join(", ")}` : ""}` }, clock.now());
           else if (!b["on"]) audit.record({ kind: "server.drain", detail: "drain ended; waiting messages are answered" }, clock.now());
           return send(res, 200, state());
+        }
+        case "GET /api/drain":
+        case "POST /api/drain/skip": {
+          // #453 item 3: the owner's page shows the drain ("waiting for N running turns") and can skip the wait. Same body as the server-drain event.
+          req.resume();
+          const s = router.drainState();
+          if (method === "POST") {
+            if (!s.draining) return send(res, 409, { error: "Orcie is not updating", code: "not_draining" });
+            if (!drainSkip) { drainSkip = true; audit.record({ kind: "server.drain", detail: `the owner skipped the wait${s.running.length ? ` with ${s.running.length} turn${s.running.length === 1 ? "" : "s"} running` : ""}` }, clock.now()); }
+          }
+          return send(res, 200, { draining: s.draining, running: s.running.map((r) => ({ agentId: r.agentId, name: store.agent(r.agentId)?.name ?? r.agentId })) });
         }
         case "POST /api/2fa/reset": {
           // `orcie 2fa-reset` (lost phone): a local request with the service token. Signs the owner out everywhere.
@@ -4416,6 +4525,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const v = reqViewer();
           return t && deliveryVisible(t.parent.delivery, session!.person.role === "owner" ? "owner" : "other") ? send(res, 200, { parent: messageForViewer(v, t.parent), replies: t.replies.filter((m) => deliveryVisible(m.delivery, session!.person.role === "owner" ? "owner" : "other")).map((m) => messageForViewer(v, m)) }) : notFound(res);
         }
+        case "POST /api/providers/:id/setup":
+        case "GET /api/providers/:id/setup": {
+          // #385: owner only (registry). 404 for a provider this install doesn't list or run; one build at a time per provider.
+          const pid = hit.params["id"] ?? "";
+          const st = req.method === "POST" ? providerSetup.start(pid) : providerSetup.status(pid);
+          if (!st) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          return send(res, req.method === "POST" && st.state !== "ready" ? 202 : 200, st);
+        }
         case "GET /api/providers": {
           // Only the id, whether it can run a turn, and how it is signed in; never why a login failed, never the credential.
           const list = await Promise.all(providers.ids().filter((pid) => pid !== HOST_PROVIDER).map(async (pid) => {
@@ -4440,15 +4557,32 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (byCode || req.method === "PUT") {
             if (!byCode) return send(res, 400, { error: "this provider signs in another way", code: "sign_in_not_here" });
             const sk = hash(cookieToken(req) ?? "");
-            if (req.method === "POST") { audit.record({ kind: "provider.signin_started", detail: `${pid} google` }, clock.now()); return send(res, 200, byCode.start(sk)); }
-            if (req.method === "DELETE") { if (!byCode.cancel(sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return; }
+            const mine = [...accountFlows.values()].find((x) => x.pid === pid && x.sk === sk && x.code);
+            if (req.method === "POST") {
+              const body = await readCapped(req, 4096);
+              let lb: unknown; try { lb = body.ok && body.text.trim() ? JSON.parse(body.text) : undefined; } catch { return send(res, 400, { error: "bad json", code: "bad_request" }); }
+              const label = lb && typeof lb === "object" && !Array.isArray(lb) ? (lb as { label?: unknown }).label : undefined;
+              if (label === undefined) { audit.record({ kind: "provider.signin_started", detail: `${pid} google` }, clock.now()); return send(res, 200, byCode.start(sk)); }
+              if (mine) dropPending(mine.account.id);
+              const a = await newAccount(pid, label, "oauth");
+              if (!a.ok) return send(res, a.status, a.body);
+              const code = opts.providerKeys![pid]!.codeSignIns!(accountCredentials(credentials, a.account.id));
+              accountFlows.set(a.account.id, { pid, sk, code, account: a.account, done: false }); armFlowTtl(a.account.id);
+              audit.record({ kind: "provider.signin_started", detail: `${pid} google` }, clock.now());
+              return send(res, 200, { ...code.start(sk), accountId: a.account.id });
+            }
+            if (req.method === "DELETE") {
+              if (mine) { mine.code!.cancel(sk); dropPending(mine.account.id); res.writeHead(204).end(); return; }
+              if (!byCode.cancel(sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return;
+            }
             if (req.method === "PUT") {
               const body = await readCapped(req, 4096);
               let v: unknown; try { v = body.ok ? JSON.parse(body.text) : undefined; } catch { v = undefined; }
               if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "code" || typeof (v as { code: unknown }).code !== "string") return send(res, 400, { error: "send exactly {\"code\": \"...\"}", code: "bad_request" });
-              const r = await byCode.complete(sk, (v as { code: string }).code);
-              if (!r.ok) { audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now()); return send(res, 400, { error: "the code was not accepted; start the sign-in again", code: r.code }); }
+              const r = await (mine?.code ?? byCode).complete(sk, (v as { code: string }).code);
+              if (!r.ok) { audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now()); if (mine) dropPending(mine.account.id); return send(res, 400, { error: "the code was not accepted; start the sign-in again", code: r.code }); }
               audit.record({ kind: "provider.signed_in", detail: `${pid} google` }, clock.now());
+              if (mine) { mine.done = true; accountFlows.delete(mine.account.id); accountAdded(pid, mine.account); }
               noteSignIn();
               try { await checkProviders(); } catch { console.error(`provider check after sign-in failed: ${pid}`); }
               res.writeHead(204).end(); return;
@@ -4459,17 +4593,49 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!signIns) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
           const sk = hash(cookieToken(req) ?? "");
           if (req.method === "POST") {
-            const r = await signIns.start(sk);
+            const body = await readCapped(req, 4096);
+            let lb: unknown; try { lb = body.ok && body.text.trim() ? JSON.parse(body.text) : undefined; } catch { return send(res, 400, { error: "bad json", code: "bad_request" }); }
+            const label = lb && typeof lb === "object" && !Array.isArray(lb) ? (lb as { label?: unknown }).label : undefined;
+            let scoped: typeof signIns = signIns, acct: ProviderAccount | undefined;
+            if (label !== undefined) {
+              const stale = [...accountFlows.values()].find((x) => x.pid === pid && x.sk === sk && x.device);
+              if (stale) dropPending(stale.account.id);
+              const a = await newAccount(pid, label, "oauth");
+              if (!a.ok) return send(res, a.status, a.body);
+              acct = a.account;
+              const fl = { pid, sk, account: a.account, done: false } as { pid: string; sk: string; device?: DeviceSignIns; account: ProviderAccount; done: boolean };
+              fl.device = opts.providerKeys![pid]!.deviceSignIns!((kind) => {
+                audit.record({ kind, detail: `${pid} chatgpt` }, clock.now());
+                if (kind === "provider.signed_in") { fl.done = true; accountAdded(pid, a.account); noteSignIn(); void checkProviders().catch(() => undefined); }
+                else if (kind !== "provider.signin_started") setTimeout(() => dropPending(a.account.id), 0);
+              }, accountCredentials(credentials, a.account.id));
+              accountFlows.set(a.account.id, fl as never); armFlowTtl(a.account.id);
+              scoped = fl.device;
+            }
+            const r = await scoped.start(sk);
+            if (!r.ok && acct) dropPending(acct.id);
+            if (r.ok && acct) return send(res, 200, { ...r.value, accountId: acct.id });
             if (!r.ok) return send(res, r.code === "signin_in_progress" ? 409 : r.code === "device_code_unavailable" ? 503 : 502, {
               error: r.code === "signin_in_progress" ? "a sign-in is already running; cancel it first" : r.code === "device_code_unavailable" ? "OpenAI has turned off sign-in by code; run `orcie provider signin openai --browser` on the computer running Orcie" : "OpenAI could not be reached; try again",
               code: r.code });
             return send(res, 200, r.value);
           }
           // A reloaded page lost its flow id: it may cancel its own session's waiting flow without it (frontend), never another's.
-          if (req.method === "DELETE" && hit.params["flow"] === undefined) { if (!signIns.cancelMine(sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return; }
+          const pending = [...accountFlows.values()].filter((x) => x.pid === pid && x.device);
+          if (req.method === "DELETE" && hit.params["flow"] === undefined) {
+            const hitP = pending.find((x) => x.device!.cancelMine(sk));
+            if (hitP) { dropPending(hitP.account.id); res.writeHead(204).end(); return; }
+            if (!signIns.cancelMine(sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return;
+          }
           const fid = hit.params["flow"] ?? "";
-          if (req.method === "DELETE") { if (!signIns.cancel(fid, sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return; }
-          const st = signIns.status(fid, sk);
+          if (req.method === "DELETE") {
+            const hitP = pending.find((x) => x.device!.cancel(fid, sk));
+            if (hitP) { dropPending(hitP.account.id); res.writeHead(204).end(); return; }
+            if (!signIns.cancel(fid, sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return;
+          }
+          const owner = pending.find((x) => x.device!.status(fid, sk));
+          const st = owner ? owner.device!.status(fid, sk) : signIns.status(fid, sk);
+          if (owner && st === "done") accountFlows.delete(owner.account.id);
           return st ? send(res, 200, { status: st }) : send(res, 404, { error: "not_found" });
         }
         case "PUT /api/providers/:id":
@@ -4486,11 +4652,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const bad = () => send(res, 400, { error: "send exactly {\"token\": \"...\"}", code: "bad_request" });
             if (!body.ok) { if (body.tooLarge) res.setHeader("Connection", "close"); return bad(); }
             let v: unknown; try { v = JSON.parse(body.text); } catch { return bad(); }
-            if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "token" || typeof (v as { token: unknown }).token !== "string") return bad();
+            const ks = v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).sort().join() : "";
+            if (ks !== "token" && ks !== "label,token") return bad();
+            if (typeof (v as { token: unknown }).token !== "string") return bad();
             const token = keys.check?.((v as { token: string }).token);
             if (!token) {
               audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now());
               return send(res, 400, { error: keys.hint ?? CLAUDE_TOKEN_HINT, code: "token_invalid" });
+            }
+            if (ks === "label,token") {
+              // #474: with a label it is a NEW account: its own credential, the Default one untouched.
+              const a = await newAccount(pid, (v as { label: unknown }).label, "key");
+              if (!a.ok) return send(res, a.status, a.body);
+              credentials.put("provider", accountCredentialName(pid, a.account.id), token);
+              accountAdded(pid, a.account);
+              audit.record({ kind: "provider.signed_in", detail: `${pid} ${a.account.id}` }, clock.now());
+              noteSignIn();
+              try { await checkProviders(); } catch { console.error(`provider check after sign-in failed: ${pid}`); }
+              return send(res, 200, { accountId: a.account.id });
             }
             keys.paste!(token);
             audit.record({ kind: "provider.signed_in", detail: pid }, clock.now());
@@ -4507,6 +4686,39 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             res.writeHead(204).end(); return;
           }
           return send(res, 405, { error: "method_not_allowed" });
+        }
+        // #474: a provider's accounts. Add is the sign-in or key flow with {label} (it never replaces one); rename and sign out are here.
+        case "GET /api/providers/:id/accounts": {
+          const pid = hit.params["id"] ?? "";
+          if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          return send(res, 200, { accounts: await accountsOf(pid) });
+        }
+        case "PATCH /api/providers/:id/accounts/:accountId": {
+          const pid = hit.params["id"] ?? "", aid = hit.params["accountId"] ?? "";
+          if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          const body = await readJson(req);
+          const v = body.ok ? body.value as Record<string, unknown> | null : null;
+          if (!body.ok || !v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "label" || typeof v["label"] !== "string") return send(res, 400, { error: "send exactly {\"label\": \"...\"}", code: "bad_label" });
+          const label = normalizeAccountLabel(v["label"]);
+          if (!label) return send(res, 400, { error: `the label is 1 to ${PROVIDER_ACCOUNT_LABEL_MAX} characters`, code: "bad_label" });
+          await accountsOf(pid);
+          const r = store.renameProviderAccount(pid, aid, label);
+          if (!r.ok) return r.code === "account_unknown" ? send(res, 404, { error: "account_unknown", code: "account_unknown" }) : send(res, 409, { error: "this provider already has an account with that label", code: "label_taken" });
+          return send(res, 200, { ...r.account, signedIn: await accountSignedIn(pid, aid) });
+        }
+        case "DELETE /api/providers/:id/accounts/:accountId": {
+          const pid = hit.params["id"] ?? "", aid = hit.params["accountId"] ?? "";
+          if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          await accountsOf(pid);
+          if (!store.providerAccount(pid, aid)) return send(res, 404, { error: "account_unknown", code: "account_unknown" });
+          // The login goes; agents on the account keep pointing at it (their turns are refused as for a signed-out provider, never reassigned),
+          // so an account in use stays listed as signed out. One nobody uses is forgotten.
+          if (aid === DEFAULT_ACCOUNT_ID) opts.providerKeys?.[pid]?.remove();
+          else credentials.remove("provider", accountCredentialName(pid, aid));
+          if (store.agentsOnAccount(pid, aid).length === 0 && aid !== DEFAULT_ACCOUNT_ID) store.removeProviderAccount(pid, aid);
+          audit.record({ kind: "provider.account_removed", detail: `${pid} ${aid}` }, clock.now());
+          try { await checkProviders(); } catch { console.error(`provider check after sign-out failed: ${pid}`); }
+          res.writeHead(204).end(); return;
         }
         case "GET /api/agents": {
           const inc = url.searchParams.get("include");
@@ -4809,7 +5021,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "GET /api/peers/listener": return send(res, 200, { listener: peers!.listener() });
         // C4 release 2 (2a, contract #1263): applications to join a room by Orcie identifier. Owner only; no probing (design §3).
-        case "GET /api/peers/rooms/pending": return send(res, 200, { pending: roomPending.list() });
+        case "GET /api/peers/rooms/pending": { await warmPeerFingerprints(); return send(res, 200, { pending: roomPending.list() }); }
         case "POST /api/peers/rooms/apply":
         case "POST /api/peers/rooms/pending/:id/answer": {
           const body = await readJson(req);
@@ -5044,6 +5256,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (external.revoke(a.id)) audit.record({ kind: "external.token_revoked", agentId: a.id, detail: "token revoked" }, clock.now());
           return send(res, 204);
         }
+        case "POST /api/agents/:id/link-code":
+        case "GET /api/agents/:id/link-code": {
+          const post = key.startsWith("POST");
+          const body = post ? await readJson(req) : { ok: true as const, value: {} };
+          if (!body.ok || !body.value || typeof body.value !== "object" || Array.isArray(body.value) || Object.keys(body.value).length > 0) return send(res, 400, { error: "the body must be {}" });
+          const a = store.agents().find((x) => x.id === id);
+          if (!a) return notFound(res);
+          if (a.providerId !== EXTERNAL_PROVIDER) return send(res, 409, { error: "only external agents can be linked", code: "not_external" });
+          if (post) {
+            const c = external.issueLinkCode(a.id, clock.now(), EXTERNAL_LIMITS.linkCodeTtlMs);
+            audit.record({ kind: "external.link_code", agentId: a.id, detail: "pairing code made; valid 10 minutes, single use" }, clock.now());
+            return send(res, 200, { ...c, endpoint: externalUrlOf() });
+          }
+          const expiresAt = external.pendingLink(a.id, clock.now()), lastSeenAt = external.lastSeen(a.id);
+          return send(res, 200, { pending: !!expiresAt, ...(expiresAt ? { expiresAt } : {}), linked: !!lastSeenAt, ...(external.linkedAt(a.id) ? { linkedAt: external.linkedAt(a.id) } : {}), ...(lastSeenAt ? { lastSeenAt } : {}) });
+        }
         case "GET /api/agents/:id/deny": {
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
@@ -5083,10 +5311,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
           if (!hasContainer(a)) return send(res, 409, NO_CONTAINER(a));
+          // #474: {providerAccountId} picks the account. Another account (with or without another provider) is a D100 switch: turns
+          // finish, then the container restarts. The account is checked against the provider the agent will be on.
+          let pickAccount: string | undefined;
+          if (body.value && typeof body.value === "object" && !Array.isArray(body.value) && "providerAccountId" in body.value) {
+            const { providerAccountId, ...rest } = body.value as Record<string, unknown>;
+            if (typeof providerAccountId !== "string" || !isValidId(providerAccountId)) return send(res, 400, { error: "providerAccountId is not a valid id", code: "account_not_for_provider" });
+            pickAccount = providerAccountId; body.value = rest;
+            const target = typeof rest["providerId"] === "string" ? rest["providerId"] : a.providerId;
+            if (target === a.providerId && providerAccountId !== (a.providerAccountId ?? DEFAULT_ACCOUNT_ID)) {
+              const bad = await checkAccountPick(a.providerId, providerAccountId); if (bad) return send(res, 400, bad);
+              if (Object.keys(rest).some((k) => k !== "providerId" && k !== "model")) return send(res, 400, { error: "an account switch is {providerAccountId} (with a model), on its own", code: "bad_resources" });
+              return switchProvider(res, a, { providerId: a.providerId, model: typeof rest["model"] === "string" ? rest["model"] : a.model }, providerAccountId);
+            }
+          }
           if (touchesProvider(body.value)) {
             // D100: another provider is a switch; the agent's own is no change (dropped, the rest is checked as usual).
             const { providerId, ...rest } = body.value as Record<string, unknown>;
-            if (providerId !== a.providerId) return switchProvider(res, a, body.value as Record<string, unknown>);
+            if (providerId !== a.providerId) return switchProvider(res, a, body.value as Record<string, unknown>, pickAccount);
             body.value = rest;
           }
           // P0: the model must be one of the agent's own provider's (a test provider without a built-in list keeps Claude's).
@@ -5167,6 +5409,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/agents": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          // #474: {providerAccountId} is checked here; the rest of the body is parsed as before.
+          let pickedAccount: unknown;
+          if (body.value && typeof body.value === "object" && !Array.isArray(body.value) && "providerAccountId" in body.value) {
+            const { providerAccountId, ...rest } = body.value as Record<string, unknown>;
+            pickedAccount = providerAccountId; body.value = rest;
+            if (typeof pickedAccount !== "string" || !isValidId(pickedAccount)) return send(res, 400, { error: "providerAccountId is not a valid id", code: "account_not_for_provider" });
+          }
           const parsed = parseCreateAgent(body.value, hireableProviderIds(), hostSize, { allowHost: true });
           if (!parsed.ok) return send(res, 400, refusal(parsed));
           if (parsed.value.host) return hireHostAgent(res, { ...parsed.value, host: parsed.value.host });
@@ -5177,11 +5426,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const wrongModel = checkModelFor(parsed.value.providerId, hireModel, listsWith(parsed.value.providerId, offered));
           if (wrongModel) return send(res, 400, wrongModel);
           if (!(await providerSignedIn(parsed.value.providerId))) return send(res, 400, providerNotSignedIn(parsed.value.providerId));
+          // Without a pick, the provider's first signed-in account (the oldest: Default for an existing install).
+          let hireAccount = typeof pickedAccount === "string" ? pickedAccount : undefined;
+          if (hireAccount !== undefined) { const bad = await checkAccountPick(parsed.value.providerId, hireAccount); if (bad) return send(res, 400, bad); }
+          else hireAccount = (await accountsOf(parsed.value.providerId)).find((x) => x.signedIn)?.id;
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
           // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);
           if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
-          const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: hireModel, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}), ...(parsed.value.browser !== undefined && parsed.value.providerId !== EXTERNAL_PROVIDER ? { browser: parsed.value.browser } : {}) });
+          const created = store.createAgent({ ...(hireAccount ? { providerAccountId: hireAccount } : {}), name: parsed.value.name, providerId: parsed.value.providerId, model: hireModel, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}), ...(parsed.value.browser !== undefined && parsed.value.providerId !== EXTERNAL_PROVIDER ? { browser: parsed.value.browser } : {}) });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {
             const p = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
@@ -5652,7 +5905,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // C4 release 1 (room-views.ts): share a room with a paired Orcie, take it or one of its agents out (host); add one of your
         // agents to a room shared with you, take it out, or leave (guest). Owner only, 2FA, CSRF; anything not yours is the same 404.
         case "POST /api/conversations/:id/peers":
+        case "POST /api/conversations/:id/orcies":
         case "DELETE /api/conversations/:id/peers/:peerId":
+        case "DELETE /api/conversations/:id/orcies/:peerId":
         case "DELETE /api/conversations/:id/remote-members/:peerId/:agentId":
         case "POST /api/conversations/:id/mirror/agents":
         case "DELETE /api/conversations/:id/mirror/agents/:agentId":
@@ -5664,18 +5919,47 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (req.method === "DELETE") {
             req.resume();
             r = key.startsWith("DELETE /api/conversations/:id/peers/") ? roomHost.removePeer(id!, peerId!)
+              : key.startsWith("DELETE /api/conversations/:id/orcies/") ? roomHost.removePeer(id!, peerId!)
               : key.includes("/remote-members/") ? roomHost.removeAgent(id!, peerId!, agentId!)
               : roomGuest.removeAgent(id!, agentId!);
           } else {
             const body = await readJson(req);
             if (!body.ok) return send(res, body.status, { error: "bad_body" });
-            if (key.endsWith("/peers")) {
-              const b = parseSharePeerBody(body.value); if (!b) return send(res, 400, { error: "send {peerId}", code: "bad_body" });
+            if (key.endsWith("/peers") || key.endsWith("/orcies")) {
+              let sharePeerId: string;
+              if (key.endsWith("/orcies")) {
+                // C4 r2: invite by identifier. A paired Orcie is invited now, after the name statement is rechecked (design §3); an unpaired one starts the pairing and is invited once it is active. net_applied is keyed by identifier and room (not kind), so an invite and an apply for the same room id would replace each other; room ids are random.
+                const ident = body.value && typeof body.value === "object" ? (body.value as Record<string, unknown>)["identifier"] : undefined;
+                if (typeof ident === "string" && parseOrcieIdentifier(ident) === undefined) return send(res, 400, { error: "bad_identifier", code: "bad_identifier" });
+                const ib = parseInviteByIdentifierBody(body.value); if (!ib) return send(res, 400, { error: "send {identifier}", code: "bad_body" });
+                const target = peerStore.peers().find((p) => p.state === "active" && p.name.toLowerCase() === ib.name);
+                const own0 = store.conversation(id!);
+                if (!own0 || own0.kind !== "room" || mirrors.byConversation(id!)) return notFound(res);
+                if (!target) {
+                  // #198: not paired yet. The invite starts the pairing (D98, like an unpaired apply); room.invite goes out once it is active.
+                  if (own0.archived) return send(res, 409, { error: "archived", code: "archived" });
+                  const scu = shareable(own0.memberIds);
+                  if (!scu.ok) return send(res, 409, NOT_SHAREABLE(scu.agent));
+                  const u = roomPending.inviteUnpaired(ib.identifier, ib.name, id!);
+                  if (!u.ok) return send(res, u.status, { error: u.code, code: u.code });
+                  return send(res, 202, { status: "pairing", identifier: ib.identifier });
+                }
+                const nameCheck = opts.nameHeld ?? (nameStatementOf ? (n: string, k: Uint8Array) => nameHeldBy(nameStatementOf!, n, k) : undefined);
+                {
+                  let held: boolean;
+                  try { if (!nameCheck) throw new Error("no cloud"); held = await nameCheck(ib.name, target.key); } catch { held = false; c4Audit("room.refused", `invite to ${ib.identifier} refused: name not checked`); return send(res, 409, { error: "name_unchecked", code: "name_unchecked" }); }
+                  if (!held) { c4Audit("room.refused", `invite to ${ib.identifier} refused: this name now belongs to a different Orcie`); return send(res, 409, { error: "name_changed", code: "name_changed" }); }
+                }
+                sharePeerId = target.id;
+              } else {
+                const b = parseSharePeerBody(body.value); if (!b) return send(res, 400, { error: "send {peerId}", code: "bad_body" });
+                sharePeerId = b.peerId;
+              }
               // D119: a room with an agent set to "Don't add to shared rooms" isn't shared until it's out or switched back.
               const own = store.conversation(id!);
               const sc = own?.kind === "room" && !mirrors.byConversation(id!) ? shareable(own.memberIds) : undefined;
               if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
-              r = roomHost.share(id!, b.peerId);
+              r = roomHost.share(id!, sharePeerId);
               if (r.ok) { recordSensitive(session!, "peer_added", { roomId: id! }); pushRoster(id!); }
             } else if (key.endsWith("/mirror/agents")) {
               const b = parseMirrorAddAgentBody(body.value); if (!b) return send(res, 400, { error: "send {agentId}", code: "bad_body" });
@@ -5688,7 +5972,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
           }
           if (!r.ok) return r.status === 404 ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
-          if (key.startsWith("DELETE /api/conversations/:id/peers/")) pushRoster(id!);
+          if (key.startsWith("DELETE /api/conversations/:id/peers/") || key.startsWith("DELETE /api/conversations/:id/orcies/")) pushRoster(id!);
           const c = store.conversation(id!);
           return c ? send(res, 200, withC4(c)) : send(res, 204);
         }
@@ -5919,7 +6203,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/files/:id": {
           const f = store.file(id!);
           const v = reqViewer();
-          if (!f || (v.role !== "owner" ? !v.canSeeConversation(f.conversationId) : !!v.hides?.(f.conversationId))) return notFound(res);
+          if (!f || f.state !== undefined || (v.role !== "owner" ? !v.canSeeConversation(f.conversationId) : !!v.hides?.(f.conversationId))) return notFound(res);
           const body = fileDisk.open(f.id);
           if (!body) return notFound(res);
           res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
@@ -6042,6 +6326,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   server.on("upgrade", upgrade);
 
+  sweepCredentialless();
   await checkProviders(); // the first agent view already shows provider_signed_out
   keepAlive(server);
   await new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(opts.port, host, ok); });
@@ -6392,7 +6677,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
     ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth, nameDomain) } } : {}),
-    onCut: (id) => { const cutRooms = netRooms.roomIdsOfPeer(id); roomLink?.peerCut(id); for (const rid of cutRooms) roomChanged(rid); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); for (const cid of peerDms?.drop(id) ?? []) { const aid = store.peerDmOf(cid)?.agentId; if (aid) cancelPeerTurn(aid, cid, `pairing ${id} cut`); } for (const m of remoteDms.endPending(id, clock.now().toISOString())) store.publishEvent({ type: REMOTE_DM_EVENT, peerId: id, ref: m.ref, dmId: m.dmId }); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
+    onCut: (id) => { const cutRooms = netRooms.roomIdsOfPeer(id); roomLink?.peerCut(id); roomFiles.peerCut(id); for (const rid of cutRooms) roomChanged(rid); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); for (const cid of peerDms?.drop(id) ?? []) { const aid = store.peerDmOf(cid)?.agentId; if (aid) cancelPeerTurn(aid, cid, `pairing ${id} cut`); } for (const m of remoteDms.endPending(id, clock.now().toISOString())) store.publishEvent({ type: REMOTE_DM_EVENT, peerId: id, ref: m.ref, dmId: m.dmId }); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
   // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
@@ -6448,11 +6733,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   if (sharedAgentsOn) peers!.register("agent.reply", remoteAnswer("agent.reply"));
   if (sharedAgentsOn) peers!.register("agent.refused", remoteAnswer("agent.refused"));
   roomLink = createRoomLink({
-    pending: { apply: (p, r) => roomPending.inboundApply(p, r), answer: (p, r, a) => roomPending.inboundAnswer(p, r, a) },
+    pending: { peerCut: (p) => roomPending.peerCut(p), apply: (p, r) => roomPending.inboundApply(p, r), answer: (p, r, a) => roomPending.inboundAnswer(p, r, a), invited: (p, r) => roomPending.inboundInvite(p, r), holdUpdate: (p, r, u) => roomPending.holdUpdate(p, r, u), dropInvite: (p, r) => roomPending.dropInvite(p, r) },
     ...(opts.roomPostAnswerDelayMs ? { answerDelayMs: opts.roomPostAnswerDelayMs } : {}),
     peers: peers, store: netRooms, activity: roomActivity, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now(), selfOrg: () => selfOrgLabel(),
     isMirror: (roomId, peerId) => guestTap.isMirror(roomId, peerId),
+    files: roomFiles,
     host: { joined: (j) => {
       audit.record({ kind: "room.agent_joined", detail: `pairing ${j.peerId}: an agent joined a shared room` }, clock.now());
       // A system line on the host (labels are already cleaned by the strict parse); it is a system message, so it is never forwarded back.
@@ -6465,6 +6751,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // The guest's first add is its acceptance: the share no longer lapses with the invite's 7 days, so later adds are not refused.
       netRooms.addInvite({ roomId: j.roomId, peerId: j.peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + 365 * 86_400_000).toISOString() });
       roomLink!.sendRoster(j.peerId, { roomId: j.roomId, roster: roomRosterOf(j.roomId) }); // #357: on join/accept
+    }, slow: (s) => {
+      audit.record({ kind: "room.slow", detail: `pairing ${s.peerId}: asked the host to slow down` }, clock.now());
+      roomLine(s.roomId, `${cleanPeerName(s.org).slice(0, 60)} asks to slow down.`, ["room.guest_slow", { org: cleanPeerName(s.org).slice(0, 60) }], true);
     }, left: (l) => {
       audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now());
       roomChanged(l.roomId);
@@ -6545,29 +6834,71 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
   });
   // C4 release 2 (2a): applications by identifier; the page refetches GET /api/peers/rooms/pending on `room_pending`.
+  const peerFingerprints = new Map<string, string>(); // filled by warmPeerFingerprints (the fingerprint is async)
+  const warmPeerFingerprints = async () => { let mine: Uint8Array; try { mine = loadPeerIdentity(opts.dataDir).publicKey; } catch { return; } for (const p of peerStore.peers()) if (!peerFingerprints.has(p.id)) { try { peerFingerprints.set(p.id, await pairingFingerprint(mine, p.key)); } catch { /* shown as null */ } } };
   const roomPending = createRoomPending({
     store: netRooms, now: () => clock.now(),
     peerByName: (name) => peerStore.peers().find((p) => p.state === "active" && p.name.toLowerCase() === name)?.id,
     nameOf: (peerId) => { const p = peerStore.peer(peerId); return p && p.state === "active" ? p.name : undefined; },
     hosted: (roomId) => { const c = store.conversation(roomId); return c !== undefined && c.kind === "room" && !c.archived && !mirrors.byConversation(roomId); },
+    startPairing: async (name) => {
+      const ps = pairingStore; if (!ps) return false;
+      if (ps.list().some((v) => v.direction === "out" && v.name.toLowerCase() === name && ["waiting", "code", "confirming"].includes(v.state))) return true;
+      try { await ps.start(name); return true; } catch { return false; }
+    },
+    nameHolds: async (name, peerId) => {
+      const p = peerStore.peer(peerId); if (!p) return false;
+      if (opts.nameHeld) return opts.nameHeld(name, p.key); // test seam, the same one the POST check uses
+      if (!nameStatementOf) return true;
+      return nameHeldBy(nameStatementOf, name, p.key); // the key alone binds name to peer (see nameHeldBy)
+    },
+    inviteOut: (roomId, peerId) => {
+      const own = store.conversation(roomId);
+      if (!own || own.kind !== "room" || own.archived || mirrors.byConversation(roomId)) return "refused";
+      const sc = shareable(own.memberIds); if (!sc.ok) return "refused";
+      const r = roomHost.share(roomId, peerId);
+      if (r.ok) { pushRoster(roomId); return "sent"; }
+      return r.code === "peer_unreachable" ? "retry" : "refused";
+    },
     sendApply: (peerId, roomId) => roomLink!.sendApply(peerId, roomId),
     sendAnswer: (peerId, roomId, accept) => roomLink!.sendAnswer(peerId, roomId, accept),
+    sendLeave: (peerId, roomId) => roomLink!.sendLeave(peerId, roomId),
+    adoptBlock: (peerId, roomId) => roomGuest.blocked(peerId, roomId),
+    adopt: (peerId, inv) => {
+      const { roster, ...rest } = inv;
+      void Promise.resolve(guestTap.invited({ peerId, ...rest })).then(() => roster ? guestTap.roster({ peerId, org: inv.org, roomId: inv.roomId, roster: roster as any }) : undefined)
+        .catch(() => audit.record({ kind: "room.refused", detail: `pairing ${peerId}: adopting invite ${inv.roomId} failed` }, clock.now()));
+    },
     share: (roomId, peerId) => { const r = roomHost.share(roomId, peerId); if (r.ok) pushRoster(roomId); return r.ok; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()),
     changed: (waiting) => store.publishEvent({ type: "room_pending", waiting }),
+    roomChanged: (roomId) => roomChanged(roomId),
     notify: (item) => {
-      const r = requests.ask("platform", item.roomId, { kind: "fyi", title: `${item.identifier} asks to join this room`, urgency: "normal", conversationId: item.roomId, detail: { kind: "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } } as never, true, clock.now());
+      const inv = item.kind === "invite";
+      const r = requests.ask("platform", item.roomId, { kind: "fyi", title: inv ? `${item.identifier} wants to share the room "${item.title ?? "a room"}" with you` : `${item.identifier} asks to join this room`, urgency: "normal", ...(inv ? {} : { conversationId: item.roomId }), detail: { kind: inv ? "room_invite" : "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } } as never, true, clock.now());
       if ("request" in r && r.request) { publishRequest(r.request); return String(r.request.id); }
       return undefined;
     },
     settle: (h) => { const done = requests.dismiss(Number(h)); if (typeof done === "object" && done.changed) publishRequest(done.request); },
+    // 2b: the fields come from the pairing's pinned record (matched by name among active pairings, whose key and instance were pinned at
+    // pairing), never from a frame. A guest sees the sender org only if it is the host's own or listed in the room's orgs.
+    describe: (kind, name, roomId) => {
+      const p = peerStore.peers().find((x) => x.state === "active" && x.name.toLowerCase() === name);
+      if (!p) return { title: null, org: null, fingerprint: null };
+      const org = cleanPeerName(p.name).slice(0, 60) || null;
+      const m = kind === "invite" ? mirrors.byConversation(roomId) : undefined;
+      const shown = kind === "apply" || kind === "invite" || (m !== undefined && m.peerId === p.id) || (org !== null && mirrors.orgs(roomId).some((o) => o.toLowerCase() === org.toLowerCase()));
+      return { title: store.conversation(roomId)?.title ?? null, org: shown ? org : null, fingerprint: peerFingerprints.get(p.id) ?? null };
+    },
   });
+  // 2b: an application kept for a pairing that came up before the link was live goes out on the next sweep.
+  const appliedSweep = setInterval(() => { try { roomPending.sweepInvites(); for (const p of peerStore.peers()) if (p.state === "active") roomPending.paired(p.name, p.id); } catch { /* closing */ } }, opts.pendingSweepMs ?? 30_000); appliedSweep.unref();
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
   const offInvites = pairingStore?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(pairingStore.list()) })) ?? (() => undefined);
   const offRoomEvents = store.onEvent((_id, json) => {
     // A message in a room shared with other Orcies goes to each of them. System notices stay here; a message sent from a tainted turn goes as it is
     // (the other side treats every host text as untrusted).
-    let ev: { type?: string; message?: { conversationId: string; seq: number; senderId: string; senderName: string; senderRole: string; text: string; senderOrg?: string; parentSeq?: number } };
+    let ev: { type?: string; message?: { conversationId: string; seq: number; senderId: string; senderName: string; senderRole: string; text: string; senderOrg?: string; parentSeq?: number; attachments?: { url: string; name: string; size: number; contentType: string; state?: string }[] } };
     try { ev = JSON.parse(json); } catch { return; }
     const m = ev.type === "message" ? ev.message : undefined;
     if (!m || m.senderRole === "system") return;
@@ -6579,13 +6910,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const c = store.conversation(m.conversationId);
     if (!c || c.kind !== "room") return;
     const fromPeer = appendingFromPeer;
+    // #484: the files of the post go as metadata only (the host's own files; one fetched from another Orcie is never passed on).
+    const files = (m.attachments ?? []).flatMap((a) => { const id = a.url.split("/").pop() ?? ""; return a.state === undefined && isFileId(id) ? [{ fileId: id, name: a.name, size: a.size, contentType: a.contentType }] : []; }).slice(0, ROOM_LIMITS.filesPerMsg);
     for (const peerId of netRooms.sharedWith(m.conversationId, clock.now())) {
       if (peerId === fromPeer) continue; // never echoed back to the Orcie that sent it
       // D111: a plain @name here means our agent, so a guest agent of the same name wakes only for @name@<its orcie>. Our agent's
       // post wakes only the guest agents it names (lead's call after the two-Orcie check: no unasked agent-to-agent hop).
       const org = peerStore.peer(peerId)?.name ?? "";
       const wake = fromPeer !== undefined ? [] : guestWake(m.text, netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => ({ id: x.agentRef, name: x.name })), localAgentsOf(m.conversationId).map((x) => x.name), cleanPeerName(org).slice(0, 60), m.senderRole === "agent" ? "agent" : "person");
-      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: ownerRoomDisplay(m), kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
+      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: ownerRoomDisplay(m), kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}), ...(files.length > 0 ? { files } : {}) });
     }
   });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
@@ -6611,12 +6944,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // D114: `orcie down` ends every host agent's tmux session (`up` starts them fresh on their next turn).
       if (hostWiring) for (const id of hostWiring.sessions.known()) await hostWiring.sessions.stop(id).catch(() => undefined);
       for (const d of deviceSignIns.values()) d.close();
+      for (const id of [...accountFlows.keys()]) dropPending(id);
+      sweepCredentialless();
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
-      clearInterval(reminderTimer); clearInterval(fileSweep);
+      clearInterval(reminderTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
       await peers?.stop();
-      offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
+      roomFiles.close(); offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
       peerStore.close();
       await externalSync.catch(() => undefined);
       await externalApi?.stop();

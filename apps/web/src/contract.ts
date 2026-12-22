@@ -25,7 +25,7 @@ export { FILE_LIMITS, INLINE_IMAGE_TYPES, FILE_NAME_HEADER, SEARCH_LIMITS } from
 export type { ResourceHostView, ResourcePreset } from "@orcie/contract";
 export { AGENT_MODELS, AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS } from "@orcie/contract";
 export type { AgentLimitsView } from "@orcie/contract";
-export { EXTERNAL_BASE } from "@orcie/contract";
+export { EXTERNAL_BASE, EXTERNAL_LIMITS } from "@orcie/contract";
 export type { PeerView, PeerState, PeersView, PendingCodeView, CodeStateView, PairingCodeCreated, PeerRefusal, PairingCodeBody } from "@orcie/contract";
 export { PEER_LIMITS, decodePairingCode, parseRelayAddress } from "@orcie/contract";
 // C3 (D82): the owner's share screen for a peer and an agent's total peer budget.
@@ -36,6 +36,8 @@ export type { ProviderRefusal, ProviderCredentialRefusal, ProviderModelsView } f
 export type { BrowserState, BrowserView, BrowserHolder, BrowserRefusal } from "@orcie/contract";
 export { BROWSER_LIMITS, BROWSER_LIVE_REPLACED } from "@orcie/contract";
 
+export type { ProviderSetupErrorCode, ProviderSetupState, ProviderSetupStatus, ProviderSetupStepId } from "@orcie/contract";
+export { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS } from "@orcie/contract";
 export { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
 export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, CODE_HOST_DEFAULT_ACCOUNT, codeHostSecretOk, isAgentPrefix, isCodeHost } from "@orcie/contract";
 export type { CodeHostAccess, VaultEntryView, VaultRefusal } from "@orcie/contract";
@@ -56,3 +58,7 @@ export { USAGE_RANGES, type UsageRange } from "@orcie/contract"; // D120
 // D131 export and import (backend-dev's shapes).
 export type { ExportScope, ExportRequest, ExportView, ExportState, ImportPreview, ImportFailure, ImportResult } from "@orcie/contract";
 export { BUNDLE_MAX_BYTES, PASSPHRASE_MIN, PASSPHRASE_MAX } from "@orcie/contract";
+
+// #474: several accounts per provider.
+export type { ProviderAccount, ProviderAccountKind } from "@orcie/contract";
+export { PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel } from "@orcie/contract";

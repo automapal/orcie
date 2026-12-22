@@ -3,8 +3,9 @@
 // #375: both token totals are shown (Legacy-style and Priced) and each open detail row shows the four buckets (uncached input,
 // cache write, cache read, output). Counts only: the server keeps no text for this. Phones show the tables as cards.
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { modelLabel } from "./ResourcesDialog";
 import { SignedOutError, type Api, type UsageLine, type UsagePair, type UsageReport } from "./api";
-import { USAGE_RANGES, type UsageRange } from "./contract";
+import { USAGE_RANGES, type ProviderAccount, type UsageRange } from "./contract";
 import { t, useT } from "./i18n";
 
 // D140: every word is read from the catalogs when asked, so it follows the chosen language.
@@ -30,7 +31,25 @@ export const USAGE_TEXT = {
   get output() { return t("settings.usage.output"); },
   buckets: (name: string) => t("settings.usage.buckets", { name }),
   get cost() { return t("settings.usage.cost"); },
+  account: (account: string) => t("settings.usage.account", { account }),
 };
+
+/** #454: the model that ran, and whether it is not the set one: the server's verdict (`ranDiffers`, aliases normalised); no flag without a set model to name. */
+export function ranModelOf(l: { ranModel?: string | undefined; ranDiffers?: boolean | undefined } | undefined, set: string | undefined): { ran: string; differs: boolean } | undefined {
+  return l?.ranModel ? { ran: l.ranModel, differs: l.ranDiffers === true && !!set } : undefined;
+}
+/** #454: "Ran X" and, when it is not the set model, a flag naming the set one. */
+export function RanModel({ line, set, testId }: { line: { ranModel?: string | undefined; ranDiffers?: boolean | undefined } | undefined; set: string | undefined; testId: string }) {
+  const tr = useT();
+  const r = ranModelOf(line, set);
+  if (!r) return null;
+  return (
+    <span className="ran-model" data-testid={testId}>
+      <span className="ran-model-name">{tr("usage.ran", { model: modelLabel(r.ran) })}</span>
+      {r.differs ? <span className="tag ran-differs" role="note" data-testid={`${testId}-differs`}>{tr("usage.ranDiffers", { set: modelLabel(set!) })}</span> : null}
+    </span>
+  );
+}
 
 /** 1234 → "1.2k", 2_500_000 → "2.5M". */
 export function compact(n: number): string {
@@ -50,11 +69,12 @@ export function costText(l: { costUsd?: number | null; included?: boolean; estTu
   return money ?? (l.included ? t("settings.usage.included") : "—");
 }
 
-export function UsageSection({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
+export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSignedOut: () => void; /** #454: each agent's set model by id, to flag a turn that ran on another. */ setModels?: ReadonlyMap<string, string> | undefined }) {
   const tr = useT();
   const [range, setRange] = useState<UsageRange>("today");
   const [report, setReport] = useState<UsageReport | undefined | null>(null); // null: loading; undefined: failed
   const [open, setOpen] = useState<string | undefined>(undefined);
+  const [accountLabels, setAccountLabels] = useState<Readonly<Record<string, string>>>({});
   const load = useCallback((r: UsageRange) => {
     let live = true;
     setReport(null);
@@ -63,6 +83,31 @@ export function UsageSection({ api, onSignedOut }: { api: Api; onSignedOut: () =
   }, [api, onSignedOut]);
   useEffect(() => load(range), [load, range]);
 
+  // #474 slice 2: an agent usage row carries the provider account id; read the provider's account labels (one request per
+  // provider) so the row names the account in words. A failed or absent accounts route leaves the id / Default. [automapal-orcie-fe-4]
+  useEffect(() => {
+    const rows = report?.agents.filter((a) => a.providerAccountId && a.ranProviderId) ?? [];
+    const loadAccounts = (api as { providerAccounts?: (providerId: string) => Promise<readonly ProviderAccount[]> }).providerAccounts;
+    if (rows.length === 0 || typeof loadAccounts !== "function") { setAccountLabels((cur) => (Object.keys(cur).length === 0 ? cur : {})); return; }
+    const pids = [...new Set(rows.map((a) => a.ranProviderId!))];
+    let live = true;
+    Promise.all(pids.map(async (pid) => [pid, await loadAccounts.call(api, pid).catch((e: unknown) => {
+      if (live && e instanceof SignedOutError) onSignedOut();
+      return [] as readonly ProviderAccount[];
+    })] as const)).then((entries) => {
+      if (!live) return;
+      const map: Record<string, string> = {};
+      for (const [pid, accounts] of entries) for (const a of accounts) map[`${pid}\u0000${a.id}`] = a.label;
+      setAccountLabels(map);
+    });
+    return () => { live = false; };
+  }, [api, onSignedOut, report]);
+
+  const accountLabel = (r: UsageLine): string | undefined => {
+    if (!r.providerAccountId) return undefined;
+    const label = r.ranProviderId ? accountLabels[`${r.ranProviderId}\u0000${r.providerAccountId}`] : undefined;
+    return label ?? (r.providerAccountId === "default" ? tr("settings.usage.defaultAccount") : r.providerAccountId);
+  };
   const names = (rows: readonly UsageLine[]) => new Map(rows.map((r) => [r.key, r.name]));
   return (
     <section className="usage-section" data-testid="usage-section" aria-labelledby="usage-title">
@@ -83,8 +128,8 @@ export function UsageSection({ api, onSignedOut }: { api: Api; onSignedOut: () =
                 <p className="admin-sub usage-formula" id="usage-formulas" data-testid="usage-formulas">{USAGE_TEXT.formula}</p>
                 <UsageTable title={tr("settings.usage.byPerson")} testId="usage-people" first={USAGE_TEXT.person} rows={report.people} open={open} prefix="p:" setOpen={setOpen}
                   detail={(key) => report.pairs.filter((x) => x.person === key)} detailName={(p) => names(report.agents).get(p.agent) ?? p.agent} />
-                <UsageTable title={tr("settings.usage.byAgent")} testId="usage-agents" first={USAGE_TEXT.agent} rows={report.agents} open={open} prefix="a:" setOpen={setOpen}
-                  detail={(key) => report.pairs.filter((x) => x.agent === key)} detailName={(p) => names(report.people).get(p.person) ?? p.person} />
+                <UsageTable title={tr("settings.usage.byAgent")} testId="usage-agents" first={USAGE_TEXT.agent} rows={report.agents} open={open} prefix="a:" setOpen={setOpen} setModels={setModels}
+                  detail={(key) => report.pairs.filter((x) => x.agent === key)} detailName={(p) => names(report.people).get(p.person) ?? p.person} accountLabel={accountLabel} />
               </>
             )}
             <p className="admin-sub" data-testid="usage-note">{USAGE_TEXT.note(report.pricesDate)}</p>
@@ -94,9 +139,10 @@ export function UsageSection({ api, onSignedOut }: { api: Api; onSignedOut: () =
   );
 }
 
-function UsageTable({ title, testId, first, rows, open, prefix, setOpen, detail, detailName }: {
+function UsageTable({ title, testId, first, rows, open, prefix, setOpen, detail, detailName, accountLabel, setModels }: {
   title: string; testId: string; first: string; rows: readonly UsageLine[]; open: string | undefined; prefix: string;
   setOpen: (k: string | undefined) => void; detail: (key: string) => readonly UsagePair[]; detailName: (p: UsagePair) => string;
+  accountLabel?: ((r: UsageLine) => string | undefined) | undefined; setModels?: ReadonlyMap<string, string> | undefined;
 }) {
   return (
     <div className="usage-block">
@@ -115,7 +161,11 @@ function UsageTable({ title, testId, first, rows, open, prefix, setOpen, detail,
               <Fragment key={r.key}>
                 <tr data-testid={`${testId}-row`}>
                   <th scope="row" data-label={first}>
-                    <button type="button" className="link usage-open" aria-expanded={isOpen} data-testid={`${testId}-open`} onClick={() => setOpen(isOpen ? undefined : id)}>{r.name}</button>
+                    <div className="usage-who">
+                      <button type="button" className="link usage-open" aria-expanded={isOpen} data-testid={`${testId}-open`} onClick={() => setOpen(isOpen ? undefined : id)}>{r.name}</button>
+                      {(() => { const acct = accountLabel?.(r); return acct ? <span className="usage-account" data-testid="usage-account">{USAGE_TEXT.account(acct)}</span> : null; })()}
+                      {setModels ? <RanModel line={r} set={setModels.get(r.key)} testId={`${testId}-ran`} /> : null}
+                    </div>
                   </th>
                   <td data-label={USAGE_TEXT.turns}>{r.turns}</td>
                   <td data-label={USAGE_TEXT.legacy}>{totalTokensText(r.legacyTokens, r.estTurns)}</td>

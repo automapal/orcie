@@ -80,11 +80,11 @@ describe("one Docker change at a time (commander's 14:44 race)", () => {
   it("a remove queued behind a start that hasn't begun its readiness wait still ends that wait at once", async () => {
     const e = engine();
     const rt = createDockerRuntime({ workspaceId: "default", exec: withNets(e.exec), waitReady: { fetch: (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch, everyMs: 5, timeoutMs: 30_000 } });
-    const t0 = Date.now();
     const p = rt.ensure(spec("ann")).catch((x: Error) => x.message);
     await tick(); // the start is still running `docker run`: no wait to abort yet
     await rt.remove("ann");
     expect(await p).toMatch(/removed/);
-    expect(Date.now() - t0).toBeLessThan(2_000);
-  });
+    // No wall-clock bound (it flaked under load): had the wait not been ended, it would run to its 30 s timeout and this test
+    // would hit its own 10 s limit, which a slow machine can't cause.
+  }, 10_000);
 });

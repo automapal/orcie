@@ -4,6 +4,7 @@
 
 import { createModelLimiter, DEEPSEEK_KEY, deepseekRules } from "./model-proxy.js";
 import { runContainerTurn } from "./claude-provider.js";
+import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
 import type { AiProvider, ContainerRuntime, CredentialStore, LoginState } from "../ports.js";
 
 export const DEEPSEEK_PROVIDER_ID = "deepseek";
@@ -15,6 +16,8 @@ export const cleanDeepSeekKey = (raw: string): string | undefined => { const k =
 export interface DeepSeekProviderOptions {
   runtime: ContainerRuntime;
   credentials: CredentialStore;
+  /** #474: the account an agent uses. */
+  accountOf?: AccountOf;
   agentToken(agentId: string): string | undefined;
   fetch?: typeof fetch;
   modelAudit?(agentId: string, detail: string): void;
@@ -32,7 +35,7 @@ export function createDeepSeekProvider(opts: DeepSeekProviderOptions): AiProvide
     async signIn() { throw new Error("add your DeepSeek key in Settings → AI providers, or with `orcie provider signin deepseek`"); },
     async checkLogin(): Promise<LoginState> { return opts.credentials.get("provider", DEEPSEEK_PROVIDER_ID) ? "ok" : "missing"; },
     runTurn: (input) => runContainerTurn({ providerId: DEEPSEEK_PROVIDER_ID, agentRuntime: "dsh", runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
-      credential: () => opts.credentials.get("provider", DEEPSEEK_PROVIDER_ID), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
+      credential: () => accountCredentials(opts.credentials, opts.accountOf?.(input.agentId)).get("provider", DEEPSEEK_PROVIDER_ID), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }
 

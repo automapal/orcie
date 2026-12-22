@@ -87,6 +87,17 @@ describe("C4 guest: a shared room", () => {
     expect(refusals()).toContain("pairing pH: room.msg refused: not_added");
   });
 
+  it("D81 r2: a sender org that is neither the host's nor in the room's orgs is shown without an org; listed ones keep it", async () => {
+    const g = guest();
+    await g.hooks.invited({ ...invite(), orgs: ["Acme"] });
+    const as = (org: string) => ({ ...msg([]), sender: { org, displayName: "Ann", kind: "person" as const } });
+    await g.hooks.msg(as("Host Org")); await g.hooks.msg(as("acme")); await g.hooks.msg(as("Mallory"));
+    expect(shown.map((x) => x.sender.org)).toEqual(["Host Org", "acme", ""]);
+    expect(audits.filter((a) => a.kind === "room.sender_org")).toHaveLength(1);
+    await g.hooks.msg(as("Mallory")); await g.hooks.msg(as(""));
+    expect(audits.filter((a) => a.kind === "room.sender_org")).toHaveLength(1);
+  });
+
   it("today's wiring has no turn: an added agent's wake shows the message and runs nothing", async () => {
     const g = createRoomGuest({ ...deps(), store: mirrors!, ownAgent: (id) => own[id], createMirrorConversation: () => `conv_${++convN}`,
       notify: (r) => { notified.push(r); }, show: (r) => { shown.push(r); }, notice: () => undefined, selfOrg: () => "Home Org", notifyOrgAdded: () => undefined });
@@ -164,6 +175,15 @@ describe("C4 guest: a shared room", () => {
     for (let i = 0; i < 21; i++) await g.hooks.msg(msg(["me1"]));
     expect(turns).toHaveLength(20);
     expect(refusals()).toEqual(["pairing pH: room.msg refused: rate"]);
+  });
+
+  it("test 12: past the turn limit the host is told once, with room.slow, however many more it sends within the minute", async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    g.addAgent("conv_1", "me1");
+    for (let i = 0; i < 25; i++) await g.hooks.msg(msg(["me1"]));
+    expect(turns).toHaveLength(20);
+    expect(sent.filter((s) => s.type === "room.slow")).toEqual([{ peerId: "pH", type: "room.slow", body: { roomId: expect.any(String) } }]);
   });
 
   it("Add my agent: only the owner's own agents, sent to the host as room.agents add; nothing changes if the host can't be told", async () => {
@@ -294,6 +314,15 @@ describe("C4 host: share and remove", () => {
       { peerId: "pH", type: "room.leave", body: { roomId: "r1", agentId: "g1" } },
       { peerId: "pH", type: "room.leave", body: { roomId: "r1" } },
     ]);
+  });
+
+  it("#198: removing an Orcie sends a plain room.leave, is final, and a second removal is 404", () => {
+    const h = host();
+    h.share("r1", "pH");
+    expect(h.removePeer("r1", "pH")).toEqual({ ok: true });
+    expect(sent.slice(1)).toEqual([{ peerId: "pH", type: "room.leave", body: { roomId: "r1" } }]);
+    expect(h.removePeer("r1", "pH")).toMatchObject({ ok: false, status: 404 });
+    expect(h.share("r1", "pH")).toEqual({ ok: false, status: 409, code: "already_shared" });
   });
 
   it("an answered share no longer lapses after the 7-day invite TTL", () => {

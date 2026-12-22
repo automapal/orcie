@@ -5,7 +5,7 @@ import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Api, ApiError, SignedOutError, relaxedChatOf, type AppVersion, type ProviderSwitchView } from "./api";
-import type { SessionBody } from "./contract";
+import type { SessionBody, ProviderAccount } from "./contract";
 import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
@@ -13,7 +13,7 @@ import { ActivityRow } from "./ActivityRow";
 import { DetailLoader, RelaxedHere } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
-import { MirrorBar, type MirrorView } from "./MirrorBar";
+import { MirrorBar, MirrorControls, type MirrorView } from "./MirrorBar";
 import { mirrorHostAgents } from "./roomActivity";
 import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
@@ -25,6 +25,8 @@ import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
 import { RemindersPage } from "./RemindersPage";
 import { PauseBanner, PauseButton } from "./PauseControls";
+import { DrainBanner } from "./DrainBanner";
+import type { ServerDrain } from "./drain";
 import { VmHomeBanner } from "./VmSection";
 import { DoctorHomeBanner } from "./Doctor";
 import { useFirstChatStage } from "./firstChat";
@@ -32,7 +34,7 @@ import { grantableAgents } from "./GrantsPicker";
 import { RelaxedChatBar } from "./RelaxedChat";
 import { HostAgentBar } from "./HostAgent";
 import { memberDmOwnersLine } from "./Sidebar";
-import { HireForm, type HostHire } from "./HireForm";
+import { HireForm, type HostHire, type HostLinkHire } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
 import { AgentsOverview } from "./AgentsOverview";
@@ -49,7 +51,7 @@ import { SettingsPage } from "./SettingsPage";
 import { PasswordsPage, type PasswordAsk } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
 import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode, SetupTwoStepFirstScreen } from "./SignedOut";
-import { RoomSharing, sharingOf, withRemoteActivity, type RemoteMember, type SharedOrg } from "./RoomSharing";
+import { RoomSharing, sharingOf, withRemoteActivity, type PendingInvite, type RemoteMember, type SharedOrg } from "./RoomSharing";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls, roomPurpose } from "./RoomControls";
 import { agentReport } from "./reportStatus";
@@ -342,6 +344,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
 
   // U8: Pause all. Read once at load and after a resync; the owner-only `pause` event keeps it current.
   const [pause, setPause] = useState<{ paused: boolean; since?: string }>({ paused: false });
+  // #453: upgrade drain state (owner only), read at load and after a resync; the owner-only `server-drain` event keeps it live.
+  const [drain, setDrain] = useState<ServerDrain | undefined>(undefined);
+  // #453: GET /api/drain is an optional route; call it only when GET /api/session says features.drain (no 404 console errors on older servers).
+  const drainOk = useRef(false);
+  const drainKnown = useRef(false);
   // U4: a short note on the home screen after a lay-off.
   const [flash, setFlash] = useState<string | undefined>(undefined);
   const outbox = useRef(new Outbox());
@@ -351,6 +358,46 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const refusedToPost = useRef(false); // the server said this member may not post; cleared by Try again or when the session says canSend again
   useEffect(() => { if (canSend === true || isOwner) refusedToPost.current = false; }, [canSend, isOwner]);
   const goSignedOut = useCallback(() => { outbox.current.freeze(); dispatch({ type: "reset" }); setConversations([]); setSignedOut(true); }, []);
+
+  // #474 slice 2: the account label of each agent that has one, so a signed-out-account notice can name the account.
+  // Parameters are the #474 accounts route (ProviderAccounts) and the agent's providerAccountId; a missing route or a
+  // failed read just leaves the notice's generic sentence. [automapal-orcie-fe-4]
+  const [agentAccounts, setAgentAccounts] = useState<Readonly<Record<string, string>>>({});
+  // Keyed on which agents have a signed-out notice (a sorted id string), not on state.messages, so a new message does not reload accounts.
+  const signedOutKey = useMemo(() => {
+    const ids = new Set<string>();
+    for (const list of Object.values(state.messages)) for (const m of list) {
+      const mm = m as { noticeCode?: unknown; noticeReason?: unknown; noticeAgentId?: unknown };
+      if ((mm.noticeCode === "provider_signed_out" || mm.noticeReason === "turn.provider_signed_out") && typeof mm.noticeAgentId === "string") ids.add(mm.noticeAgentId);
+    }
+    return [...ids].sort().join("\n");
+  }, [state.messages]);
+  useEffect(() => {
+    if (!isOwner) { setAgentAccounts((cur) => (Object.keys(cur).length === 0 ? cur : {})); return; }
+    // Only fetch accounts for agents that actually have a signed-out-account notice: every agent now carries a default
+    // providerAccountId, so fetching for all of them would call the accounts route for providers (e.g. fake) needlessly.
+    const noticeIds = new Set<string>(signedOutKey ? signedOutKey.split("\n") : []);
+    const list = allAgents.filter((a) => noticeIds.has(a.id) && a.providerId && typeof (a as { providerAccountId?: unknown }).providerAccountId === "string");
+    const loadAccounts = (api as { providerAccounts?: (providerId: string) => Promise<readonly ProviderAccount[]> }).providerAccounts;
+    if (list.length === 0 || typeof loadAccounts !== "function") { setAgentAccounts((cur) => (Object.keys(cur).length === 0 ? cur : {})); return; }
+    const pids = [...new Set(list.map((a) => a.providerId))];
+    let live = true;
+    Promise.all(pids.map(async (pid) => [pid, await loadAccounts.call(api, pid).catch((e: unknown) => {
+      if (live && e instanceof SignedOutError) goSignedOut();
+      return [] as readonly ProviderAccount[];
+    })] as const)).then((entries) => {
+      if (!live) return;
+      const byProvider = new Map(entries.map(([pid, accounts]) => [pid, new Map(accounts.map((x) => [x.id, x.label]))]));
+      const next: Record<string, string> = {};
+      for (const a of list) {
+        const id = (a as { providerAccountId?: string }).providerAccountId;
+        const label = id ? byProvider.get(a.providerId)?.get(id) : undefined;
+        if (label) next[a.id] = label;
+      }
+      setAgentAccounts(next);
+    });
+    return () => { live = false; };
+  }, [allAgents, api, goSignedOut, isOwner, signedOutKey]);
 
   const selectedId = location.kind === "conversation" ? location.id : undefined;
   const selected = conversations.find((c) => c.id === selectedId);
@@ -399,10 +446,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
-        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan); setTailscaleOk(features.tailscale); setSharedAgentsOk(features.sharedAgents);
+        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan); setTailscaleOk(features.tailscale); setSharedAgentsOk(features.sharedAgents); drainOk.current = features.drain;
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) takeProviders(ps); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
+        if (isOwner && features.drain) { Promise.resolve().then(() => api.drainStatus()).then((d) => { if (live && !drainEventSeen.current) setDrain(d); }).catch(() => undefined); }
         setSignedOut(false); noteSignedIn();
         setReady(true);
       } catch (e) {
@@ -421,6 +469,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const pauseEventSeen = useRef(false);
   useEffect(() => { if (state.pause) { pauseEventSeen.current = true; setPause(state.pause); } }, [state.pause]);
   useEffect(() => { if (state.needsResync && isOwner) { pauseEventSeen.current = false; Promise.resolve().then(() => api.pauseState()).then((p) => { if (!pauseEventSeen.current) setPause(p); }).catch(() => undefined); } }, [state.needsResync]); // eslint-disable-line react-hooks/exhaustive-deps
+  const drainEventSeen = useRef(false);
+  useEffect(() => { if (state.serverDrain) { drainEventSeen.current = true; drainKnown.current = true; setDrain(state.serverDrain); } }, [state.serverDrain]);
+  useEffect(() => { if (state.needsResync && isOwner && (drainOk.current || drainKnown.current)) { drainEventSeen.current = false; Promise.resolve().then(() => api.drainStatus()).then((d) => { if (!drainEventSeen.current) setDrain(d); }).catch(() => undefined); } }, [state.needsResync]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live stream. A revoke ends everything; a resync means refetch.
   useEffect(() => {
@@ -431,6 +482,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       // had and take current status from the server.
       if (wasDown.current) {
         wasDown.current = false; dispatch({ type: "clear-live" }); void loadAgentsRef.current();
+        // #453: the drain banner is current state, not replayed; read it again after a reconnect when the server serves the route.
+        if (drainOk.current || drainKnown.current) {
+          drainEventSeen.current = false;
+          void Promise.resolve().then(() => api.drainStatus()).then((d) => { if (!drainEventSeen.current) setDrain(d); }).catch(() => undefined);
+        }
       }
       // The initial list read happens before this stream opens, and the server does not replay events before it: read the
       // conversations on every open (a first open too) so a reply in that gap still shows its unread count and preview.
@@ -602,12 +658,6 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     for (const id of missing) retiredAsked.current.add(id);
     void (api.retiredAgents?.() ?? Promise.resolve([])).then((l) => setRetiredNames((m) => ({ ...m, ...Object.fromEntries(l.map((x) => [x.id, x.name])) }))).catch(() => undefined);
   }, [isOwner, agentsLoaded, selected, allAgents, api]);
-  const mentionHere = useMemo(() => {
-    if (!selected || selected.kind !== "room" || selected.mirror) return mentionAll;
-    const ids = (selected as { memberIds?: readonly string[] }).memberIds ?? [];
-    const named = (selected as { agents?: readonly { name: string }[] }).agents ?? [];
-    return ["user", ...new Set([...ids.map((id) => agentNames[id]).filter((n): n is string => !!n), ...named.map((a) => a.name)])];
-  }, [selected, mentionAll, agentNames]);
   // Agents with their live status from the stream, and the conversations where an agent is working.
   // Set during render, not in an effect: an event that arrives after the lists are on screen but before effects have run
   // must already see them, or a just-hired agent's event is taken as known-empty and never refetched (QA, flaky "HR just hired").
@@ -688,8 +738,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // state fetched with the room view. Only the state and tool label travel; never a call's arguments or output.
   // The live map is kept by stream-state once the #359 contract is on main; read through a local shape so this branch also
   // builds against the contract copy on main today.
-  const roomSharing = useMemo((): { sharedWith: readonly SharedOrg[]; remoteMembers: readonly RemoteMember[] } => {
-    if (!selected || selected.kind !== "room" || !isOwner || selected.mirror) return { sharedWith: [], remoteMembers: [] };
+  const roomSharing = useMemo((): { sharedWith: readonly SharedOrg[]; remoteMembers: readonly RemoteMember[]; invitesPending: readonly PendingInvite[] } => {
+    if (!selected || selected.kind !== "room" || !isOwner || selected.mirror) return { sharedWith: [], remoteMembers: [], invitesPending: [] };
     const s = sharingOf(selected);
     const live = (state as { roomActivity?: Readonly<Record<string, Readonly<Record<string, { readonly state: "idle" | "working" | "browsing"; readonly tool?: string }>>>> }).roomActivity?.[selected.id];
     return { ...s, remoteMembers: withRemoteActivity(s.remoteMembers, live) };
@@ -837,6 +887,27 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     return [...selected.mirror.agents.map((a) => ({ id: a.agentId, name: a.name, role: tr("mention.yours") })),
       ...dup.remote.map((r) => remoteMentionable(r.id, r.name, r.org, dup.clash))];
   }, [selected, dup, locale]);
+  // Names shown as @mention chips in the open room's message text. In a shared room both sides chip the other Orcie's
+  // agents too, using the same names and hueOf(name): the host from remoteMembers, the guest from the mirror roster
+  // (and a live host agent the roster doesn't name yet). A removed agent's name is still plain text.
+  const mentionHere = useMemo(() => {
+    if (!selected || selected.kind !== "room") return mentionAll;
+    if (selected.mirror) {
+      return ["user", ...new Set([
+        ...selected.mirror.agents.map((a) => a.name),
+        ...(selected.mirror.roster ?? []).filter((r) => r.kind === "agent").map((r) => r.name),
+        ...mirrorHost.map((h) => h.name).filter((n): n is string => !!n),
+        ...dup.remote.map((r) => r.name),
+      ])];
+    }
+    const ids = (selected as { memberIds?: readonly string[] }).memberIds ?? [];
+    const named = (selected as { agents?: readonly { name: string }[] }).agents ?? [];
+    return ["user", ...new Set([
+      ...ids.map((id) => agentNames[id]).filter((n): n is string => !!n),
+      ...named.map((a) => a.name),
+      ...sharingOf(selected).remoteMembers.map((m) => m.name),
+    ])];
+  }, [selected, mentionAll, agentNames, mirrorHost, dup]);
   const ownOrg = useMemo(() => (dup.clash.size > 0 && dup.selfOrg ? (m: MessageView) => ownOrgOf(m, dup.selfOrg, dup.clash) : undefined), [dup]);
   // The "New" divider: counting back from the last message at open, skip the owner's own messages
   // (they never count as unread) and anything that arrived after opening, so it stays put.
@@ -932,7 +1003,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }, [panel, isOwner, api]);
   // The owner hires a host agent directly (HR's hire tool never makes one), then its org place, then opens its DM.
   async function hireHost(h: HostHire) {
-    const made = await api.createAgent({ name: h.name, providerId: "claude", ...(h.model ? { model: h.model } : {}), host: { folder: h.folder },
+    const made = await api.createAgent({ name: h.name, providerId: "claude", ...(h.model ? { model: h.model } : {}), ...(h.providerAccountId ? { providerAccountId: h.providerAccountId } : {}), host: { folder: h.folder },
       profile: { role: h.role, ...(h.skills ? { skills: h.skills } : {}), ...(h.startingMemory ? { startingMemory: h.startingMemory } : {}) } });
     const manager = h.managerName ? allAgents.find((a) => a.name === h.managerName)?.id : undefined;
     if (h.team || h.purpose || manager) {
@@ -941,6 +1012,22 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       catch (e) { if (e instanceof SignedOutError) { goSignedOut(); return; } }
     }
     // Its DM is new: read the agents and the conversations again before opening it, or it opens as "not found".
+    await Promise.all([loadAgentsRef.current(), refreshConversations()]);
+    setPanel("none");
+    openById(made.dmId);
+  }
+  // #195: link a new host agent to a tmux session already running on the Mac. The session is untouched (Orcie never
+  // starts, restarts or stops it); optional profile/org fields are applied after the link, then its DM opens. [automapal-orcie-fe-4]
+  async function linkHost(h: HostLinkHire) {
+    const made = await api.linkHostAgent({ name: h.name, session: h.session, ...(h.model ? { model: h.model } : {}) });
+    const profile = { ...(h.role ? { role: h.role } : {}), ...(h.skills ? { skills: h.skills } : {}), ...(h.startingMemory ? { startingMemory: h.startingMemory } : {}) };
+    const manager = h.managerName ? allAgents.find((a) => a.name === h.managerName)?.id : undefined;
+    const org = h.team || h.purpose || manager ? { ...(h.team ? { team: h.team } : {}), ...(manager ? { manager } : {}), ...(h.purpose ? { responsibilities: h.purpose } : {}) } : undefined;
+    if (Object.keys(profile).length > 0 || org) {
+      // The agent exists by now: a refused profile/org change mustn't read as a failed link, so it is left for Profile.
+      try { await api.updateAgent(made.id, { ...(Object.keys(profile).length > 0 ? { profile } : {}), ...(org ? { org } : {}) }); }
+      catch (e) { if (e instanceof SignedOutError) { goSignedOut(); return; } }
+    }
     await Promise.all([loadAgentsRef.current(), refreshConversations()]);
     setPanel("none");
     openById(made.dmId);
@@ -1169,10 +1256,27 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   async function resumeAll() {
     try { setPause(await api.resumeAll()); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
+  // #453: Update now skips the wait; on success the server is about to restart, so the banner goes. A 409 `not_draining`
+  // means the drain ended before the click: that is no drain, not a failure; clear the banner and read GET /api/drain again
+  // (a newer server-drain event still wins while the read is in flight).
+  async function skipDrain() {
+    try { await api.skipDrain(); setDrain({ draining: false, running: [] }); }
+    catch (e) {
+      if (e instanceof SignedOutError) { goSignedOut(); throw e; }
+      if (e instanceof ApiError && e.status === 409 && e.code === "not_draining") {
+        drainEventSeen.current = false;
+        setDrain({ draining: false, running: [] });
+        try { const next = await api.drainStatus(); if (!drainEventSeen.current) setDrain(next); }
+        catch (err) { if (err instanceof SignedOutError) goSignedOut(); }
+        return;
+      }
+      throw e;
+    }
+  }
   async function setAutonomy(agentId: string, level: "off" | "supervised") {
     try { await api.setAutonomy(agentId, level); await loadAgents(); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
-  async function setResources(agentId: string, change: { cpus?: number; memoryMb?: number; model?: string; providerId?: string } | { diskGb: number }) {
+  async function setResources(agentId: string, change: { cpus?: number; memoryMb?: number; model?: string; providerId?: string; providerAccountId?: string } | { diskGb: number }) {
     try { const r = await api.setResources(agentId, change); await loadAgents(); return r.warning ? { warning: r.warning } : {}; }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
@@ -1182,8 +1286,15 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     const [host, providers] = await Promise.all([api.resourceHost().catch((e: unknown) => { if (e instanceof SignedOutError) throw e; return undefined; }), api.modelsByProvider()]);
     const own = providerId ?? "claude";
     const p = providers.find((x) => x.id === own);
-    return { host, models: p ? [...p.models] : [], unsupported: p?.unsupported, providerName: p?.name, providerId: own, providers };
+    // #474: the accounts of each signed-in provider, for the account picker (a failed read just means no picker).
+    const accounts: Record<string, readonly ProviderAccount[]> = {};
+    await Promise.all(providers.filter((x) => x.signedIn).map(async (x) => { accounts[x.id] = await api.providerAccounts(x.id).catch((e: unknown) => { if (e instanceof SignedOutError) throw e; return []; }); }));
+    return { host, models: p ? [...p.models] : [], unsupported: p?.unsupported, providerName: p?.name, providerId: own, providers, accounts };
   };
+  // #474: the chosen provider's accounts for the Hire form's account picker; a failure leaves it unset (the default account). [automapal-orcie-fe-4]
+  const listAccounts = async (providerId: string) => api.providerAccounts(providerId);
+  // #195: the tmux sessions already running on the Mac, for Hire's "Link an existing tmux session".
+  const loadTmuxSessions = async () => api.hostTmuxSessions();
   const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => {
     const r = resourcesOf(a as AgentView);
     return r && a.model ? { cpus: r.cpus, memoryMb: r.memoryMb, model: a.model, diskGb: r.diskGb, diskUsedGb: r.diskUsedGb, browserDiskGb: r.browserDiskGb } : undefined;
@@ -1195,6 +1306,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       rotate: (id: string) => api.rotateExternalToken(id),
       revoke: (id: string) => api.revokeExternalToken(id),
       endpoint: () => api.externalEndpoint(),
+      issueLink: (id: string) => api.issueLinkCode(id),
+      linkStatus: (id: string) => api.linkStatus(id),
       loadDeny: (id: string) => api.externalDeny(id),
       saveDeny: (id: string, ids: readonly string[]) => api.setExternalDeny(id, ids),
       others: (id: string) => allAgents.filter((a) => a.id !== id).map((a) => ({ id: a.id, name: a.name })),
@@ -1256,6 +1369,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const bannerStuck = stuck.filter((a) => providerOf(a) === bannerProvider);
   const bannerLabel = bannerProvider === "claude" ? "Claude" : realProviders.find((p) => p.id === bannerProvider)?.label ?? bannerProvider ?? "";
   const showClaudeBanner = isOwner && bannerProvider !== undefined && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
+  // The skip link's #message-box target exists only while the main composer is on screen and focusable (not in a page panel,
+  // not an ended mirror, not a read-only member view, not an archived room).
+  const showSkipToComposer = selected !== undefined && (panel === "none" || panel === "hire")
+    && (selected.mirror
+      ? (selected.mirror as MirrorView).state !== "ended"
+      : (isOwner || !(canSend === false || (canSend !== true && refusedToPost.current))) && (selected as { archived?: boolean }).archived !== true);
   const claudeBanner = (testId: string) => (
     <p className="notice claude-banner" role="status" data-testid={testId} data-provider={bannerProvider}>
       <span>{bannerStuck.length === 0 || bannerStuck.length === onReal.length ? t("banner.provider.all", { provider: bannerLabel })
@@ -1266,21 +1385,28 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // D134: relaxed mode in effect for the open chat hides the outside-content warnings (the server says so; unknown is not relaxed).
   const relaxedHere = selected ? relaxedChatOf(selected)?.effective === true : false;
   const reloadClaude = () => { void api.providers().then(takeProviders).catch(() => undefined); };
+  const mirrorMine = allAgents.filter((a) => a.sharedRooms !== false).map((a) => ({ id: a.id, name: a.name, status: a.status }));
+  const mirrorHidden = selected?.mirror
+    ? (() => { const m = selected.mirror as MirrorView; const n = allAgents.filter((a) => a.sharedRooms === false && !m.agents.some((x) => x.agentId === a.id)).length; return n ? NO_SHARED_TEXT.pickerHidden(n) : undefined; })()
+    : undefined;
   return (
     <DetailLoader.Provider value={detailLoader}>
     <MentionNames.Provider value={mentionHere}>
     <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || agentsOpen || needsOpen ? " has-selection" : ""}`}>
       {/* #463: the first Tab stop on a chat; shown only on focus. By keyboard the message box was ~29 Tabs in at 1280. */}
-      {selected ? <a className="skip-link" href="#message-box" data-testid="skip-to-composer" onClick={(e) => {
-        e.preventDefault();
-        document.querySelector<HTMLTextAreaElement>("main .mbox-input:not(:disabled)")?.focus();
-      }}>{tr("app.skipToComposer")}</a> : null}
+      {showSkipToComposer ? <nav className="skip-link-nav" aria-label={tr("app.skipToComposer")}>
+        <a className="skip-link" href="#message-box" data-testid="skip-to-composer" onClick={(e) => {
+          e.preventDefault();
+          document.querySelector<HTMLTextAreaElement>("main .mbox-input:not(:disabled)")?.focus();
+        }}>{tr("app.skipToComposer")}</a>
+      </nav> : null}
       <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && ownerPages ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined}
-        phoneNotice={showClaudeBanner ? claudeBanner("claude-banner-phone")
+        phoneNotice={isOwner && drain?.draining ? <DrainBanner state={drain} onSkip={skipDrain} testId="drain-banner-phone" />
+          : showClaudeBanner ? claudeBanner("claude-banner-phone")
           : memberGone ? <p className="notice" role="status" data-testid="member-notice">{tr("app.memberGone")} <button type="button" className="link" data-testid="member-notice-dismiss" onClick={() => setGoneSeen(location.kind === "conversation" ? location.id : "")}>{tr("app.dismiss")}</button></p> : undefined}
         getStarted={isOwner ? { ...getStartedProgress(getStarted), onOpen: () => { goHome(); setHomeOnPhone(true); } } : undefined} />
       <RelaxedHere.Provider value={relaxedHere}>
@@ -1309,6 +1435,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
+        {isOwner ? <DrainBanner state={drain} onSkip={skipDrain} /> : null}
         <BrowserHelpNotice asks={helpAsks.filter((h) => h.id !== browserFor)} onOpen={openHelp} />
         {stale ? (
           <p className="notice update-notice" role="status" data-testid="update-available">
@@ -1321,7 +1448,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && location.kind === "home" && isOwner && vmOk ? <VmHomeBanner api={api} onOpenSettings={ownerPages ? () => openPage("settings") : undefined} /> : null}
         {panel === "none" && location.kind === "home" && !isOwner && ready ? (
           <section className="member-landing" data-testid="member-landing">
-            <p>{tr(conversations.length > 0 ? "app.member.pick" : "app.member.none")}</p>
+            <h1>{tr(conversations.length > 0 ? "app.member.pick" : "app.member.none")}</h1>
           </section>
         ) : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? () => openDm(firstChat.dm!.id) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
@@ -1340,24 +1467,24 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} people={isOwner ? orgPeople : undefined} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
-          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser, noSharedRooms: (a as { sharedRooms?: boolean }).sharedRooms === false }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
+          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerAccountId: (a as { providerAccountId?: string }).providerAccountId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser, noSharedRooms: (a as { sharedRooms?: boolean }).sharedRooms === false }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
           agents={grantableAgents(allAgents)} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords}
           section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)}
-          exports={exportsOk} lan={lanOk} tailscale={tailscaleOk} sharedAgents={sharedAgentsOk} remoteDms={state.remoteDms} providerSetup={state.providerSetup} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
+          exports={exportsOk} lan={lanOk} tailscale={tailscaleOk} sharedAgents={sharedAgentsOk} remoteDms={state.remoteDms} providerSetup={state.providerSetup} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} setModels={new Map(allAgents.flatMap((a) => (a.model ? [[a.id, a.model] as const] : [])))} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
         {panel === "none" && unknown ? (
           <section className="admin unknown-page" aria-label={tr("app.unknown.label")}>
             <div className="admin-note unknown-card">
               {isOwner ? (<>
-                <p data-testid="unknown-conversation">{tr("app.unknown.title")}</p>
+                <h1 data-testid="unknown-conversation">{tr("app.unknown.title")}</h1>
                 <p className="admin-sub">{tr("app.unknown.why")}</p>
                 <button type="button" className="primary" data-testid="unknown-home" onClick={goHome}>{tr("app.unknown.home")}</button>
               </>) : (<>
-                <p data-testid="unknown-conversation">{tr("app.memberGone")}</p>
+                <h1 data-testid="unknown-conversation">{tr("app.memberGone")}</h1>
                 {firstMemberRoom ? <button type="button" className="primary" data-testid="unknown-first-room" onClick={() => open(firstMemberRoom)}>{tr("app.openRoom", { title: firstMemberRoom.title })}</button> : null}
               </>)}
             </div>
@@ -1378,7 +1505,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onEditProfile={openAgent ? () => editProfile(openAgent.id) : undefined}
               onEditMemberProfile={editProfile}
               browserButton={browserButton}
-              roomControls={selected.kind === "room" && isOwner && !selected.mirror ? (
+              roomControls={selected.kind === "room" && isOwner ? (
+                selected.mirror ? (
+                  <MirrorControls mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={mirrorMine} hiddenNote={mirrorHidden}
+                    onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }}
+                    onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }}
+                    onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }} />
+                ) : (
                 <RoomControls title={selected.title} purpose={roomPurpose(selected)} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
                   agents={sharedPick(selected).agents}
                   hiddenNote={sharedPick(selected).hiddenNote}
@@ -1391,15 +1524,18 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   sharing={<RoomSharing {...roomSharing} loadPaired={loadPaired}
                     notShareable={allAgents.find((a) => a.sharedRooms === false && ((selected as { memberIds?: readonly string[] }).memberIds ?? []).includes(a.id))?.name}
                     onShare={async (peerId) => { await api.shareRoom(selected.id, peerId); await refreshConversations(); }}
+                    onInvite={async (identifier) => { const state = await api.inviteOrcie(selected.id, identifier); await refreshConversations(); return state; }}
                     onUnshare={async (peerId) => { await api.unshareRoom(selected.id, peerId); await refreshConversations(); }}
                     onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
+                )
               ) : undefined}
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
-              agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: openAgent.browser, noSharedRooms: openAgent.sharedRooms === false }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
+              agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerAccountId: openAgent.providerAccountId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: openAgent.browser, noSharedRooms: openAgent.sharedRooms === false }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
               onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
             {isOwner && openAgent?.host ? <HostAgentBar key={`host-${openAgent.id}`} host={openAgent.host} onSignedOut={goSignedOut}
-              onRestart={async () => { await api.restartAgent(openAgent.id); await loadAgentsRef.current(); }} /> : null}
+              onRestart={async () => { await api.restartAgent(openAgent.id); await loadAgentsRef.current(); }}
+              onUnlink={async () => { await api.unlinkHostAgent(openAgent.id); await loadAgentsRef.current(); }} /> : null}
             {isOwner && selected.kind !== "member-dm" && relaxedChatOf(selected) ? <RelaxedChatBar key={`relaxed-${selected.id}`} relaxed={relaxedChatOf(selected)!} canChange={isOwner}
               onSet={async (mode) => { await api.setConversationRelaxed(selected.id, mode); await refreshConversations(); }} onSignedOut={goSignedOut} /> : null}
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
@@ -1410,13 +1546,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
               onDeliveryRetry={isOwner ? retryDelivery : undefined} onDeliveryDelete={isOwner ? deleteDelivery : undefined}
-              callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg}
+              callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg} hostOrg={selected.mirror?.hostOrg}
               onNoticeAction={isOwner ? (a) => {
-                if (a.kind === "settings") { openPage("settings"); return; }
+                if (a.kind === "settings") { openPage("settings", "providers"); return; }
                 if (a.kind === "restart") { const n = allAgents.find((x) => x.id === a.agentId)?.name; void restartAgent(a.agentId).then(() => setFlash(n ? t("app.restarting", { name: n }) : t("app.restarting.anon")), () => setFlash(n ? t("app.restartFailed", { name: n }) : t("app.restartFailed.anon"))); return; }
                 const ag = allAgents.find((x) => x.id === a.agentId); if (ag?.dmId) openDm(ag.dmId); else setFlash(ag ? t("app.noDm", { name: ag.name }) : t("app.agentGone"));
               } : undefined}
               agentName={(id) => allAgents.find((x) => x.id === id)?.name}
+              agentAccount={(id) => agentAccounts[id]}
               emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : headerMembers && headerMembers.length === 0)
                 ? (selected.mirror ? tr("app.empty.mirror") : !isOwner ? tr("app.empty.member", { title: selected.title }) : tr("app.empty.owner", { title: selected.title }))
                 : tr("app.empty.room", { title: selected.title })) : tr("app.empty.dm", { name: openAgent?.name ?? selected.title })} />
@@ -1425,14 +1562,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>{tr("app.plan.show")}</button></div>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
-            {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={allAgents.filter((a) => a.sharedRooms !== false).map((a) => ({ id: a.id, name: a.name, status: a.status }))}
-              hiddenNote={(() => { const n = allAgents.filter((a) => a.sharedRooms === false && !(selected.mirror as MirrorView).agents.some((m) => m.agentId === a.id)).length; return n ? NO_SHARED_TEXT.pickerHidden(n) : undefined; })()}
-              onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }}
-              composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" mentionables={mirrorMentionables}
+            {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView}
+              composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" composerId="message-box" mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
               ? <p className="read-only-note" role="status" data-testid="read-only-note">{tr("app.readOnly")}{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>{tr("app.readOnlyRetry")}</button></> : null}</p>
-              : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
+              : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)} composerId="message-box"
               onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? t("composer.archived") : composerPlaceholder(selected.kind, selected.title)} />}
           </>
         ) : null}
@@ -1440,8 +1575,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       </RelaxedHere.Provider>
       {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label={t("hire.titleSide")} hidden={planHidden}>
         <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ {t("hire.backToChat")}</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
-          loadProviders={() => api.modelsByProvider()} onOpenSettings={openProviders}
-          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} focusKey={hireFocus} /></aside> : null}
+          loadProviders={() => api.modelsByProvider()} loadAccounts={listAccounts} loadTmuxSessions={hostOn ? loadTmuxSessions : undefined} onOpenSettings={openProviders}
+          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onLinkHost={hostOn ? linkHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} focusKey={hireFocus} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
         <RelaxedHere.Provider value={relaxedHere}><ThreadPanel
           parent={messages.find((x) => x.seq === thread.seq)!}

@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
+import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ProviderAccount, ProviderAccountKind, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -58,6 +58,10 @@ export interface StoredFile {
   readonly createdAt: string;
   /** The message it is attached to, once posted. */
   readonly messageSeq: number | null;
+  /** #484: a file fetched from another Orcie's post: absent = ready; otherwise its bytes are not (all) here. */
+  readonly state?: "fetching" | "unavailable" | "failed";
+  /** #484: the host's id for it, the handle `room.file_get` used. */
+  readonly remoteId?: string;
 }
 
 export type EventInput =
@@ -68,6 +72,8 @@ export interface AgentRow {
   readonly id: string;
   readonly name: string;
   readonly providerId: string;
+  /** #474: the provider account this agent runs on ("default" until the owner picks another). */
+  readonly providerAccountId?: string;
   readonly model: string;
   readonly dmId: string;
   readonly role: "hr" | "worker";
@@ -100,7 +106,7 @@ export interface Store {
   agent(id: string): AgentRow | undefined;
   agentForDm(conversationId: string): AgentRow | undefined;
   /** Derives a unique id from the name and creates the owner DM. */
-  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean; browser?: boolean; hiredBy?: string }): AgentRow;
+  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean; browser?: boolean; hiredBy?: string; providerAccountId?: string }): AgentRow;
   /** Sets the given profile fields, web and browser; the others stay. Undefined for an unknown or retired agent. */
   /** D125: `by` is a member manager's person id; every profile field (and org.team) given is then theirs. Without it, the owner's. */
   updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean, org?: Partial<AgentOrg>, browser?: boolean, by?: string): AgentRow | undefined;
@@ -116,6 +122,19 @@ export interface Store {
   setResources(agentId: string, r: { cpus: number; memoryMb: number; model: string }): AgentRow | undefined;
   /** D100: the owner's provider switch, provider and model together (checked by the caller). Undefined for an unknown or retired agent. */
   setProvider(agentId: string, providerId: string, model: string): AgentRow | undefined;
+  /** #474: the agent's provider account (checked by the caller). Undefined for an unknown or retired agent. */
+  setProviderAccount(agentId: string, accountId: string): AgentRow | undefined;
+  /** #474: the provider's accounts, oldest first. The migration made 'default' for every provider an agent already ran on. */
+  providerAccounts(providerId: string): ProviderAccount[];
+  providerAccount(providerId: string, accountId: string): ProviderAccount | undefined;
+  /** Makes the 'Default' account if the provider has none yet; the existing login is that account. */
+  ensureDefaultAccount(providerId: string, kind: ProviderAccountKind): ProviderAccount;
+  /** A new account; label is already normalized. `label_taken` when the provider has that label (case-insensitive). */
+  addProviderAccount(providerId: string, label: string, kind: ProviderAccountKind): { ok: true; account: ProviderAccount } | { ok: false; code: "label_taken" };
+  renameProviderAccount(providerId: string, accountId: string, label: string): { ok: true; account: ProviderAccount } | { ok: false; code: "account_unknown" | "label_taken" };
+  removeProviderAccount(providerId: string, accountId: string): boolean;
+  /** The active agents that run on this account. */
+  agentsOnAccount(providerId: string, accountId: string): AgentRow[];
   /** The disk limit: the owner's size for /data. Undefined for an unknown or retired agent. */
   setDiskGb(agentId: string, gb: number): AgentRow | undefined;
   /** Lay-off (spec 02.4): the agent is a member of nothing and is woken nowhere; its rows and history stay. False if unknown or already retired. */
@@ -183,6 +202,8 @@ export interface Store {
   messageBySeq?(conversationId: string, seq: number): MessageView | undefined;
   /** G5 files: the row only; the caller has already written the bytes. */
   addFile(f: Omit<StoredFile, "messageSeq">): void;
+  /** #484: a fetched file's state; "ready" clears it and sets the stored byte count. */
+  setFileState?(id: string, state: "ready" | "fetching" | "unavailable" | "failed", size?: number, contentType?: string): void;
   file(id: string): StoredFile | undefined;
   /** Uploads never attached, created before `before`: the 24-hour sweep. */
   unattachedFiles(before: Date): string[];
@@ -203,7 +224,7 @@ export interface Store {
   onEvent(listener: (id: number, json: string) => void): () => void;
   /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
   /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
-  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "room_activity" | "room_changed" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites" | "room_pending" | "resync" | "remotedm.updated"; [k: string]: unknown }): void;
+  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "room_activity" | "room_changed" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites" | "room_pending" | "provider-setup" | "resync" | "remotedm.updated" | "server-drain"; [k: string]: unknown }): void;
   close(): void;
 }
 
@@ -318,7 +339,7 @@ export type ContainerDownReason = { cause: "not_running" | "no_port" } | { cause
 
 /** A turn the provider ended with its own structured error code (P0b); any other failure is a plain Error. */
 export class ProviderTurnError extends Error {
-  constructor(message: string, readonly code: "model_not_found" | "stopped_vault" | "container_down" | "provider_limit", /** For container_down: why the server couldn't reach the container (the doctor row's causes), as a code with its numbers. */ readonly reason?: ContainerDownReason) { super(message); }
+  constructor(message: string, readonly code: "model_not_found" | "stopped_vault" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude", /** For container_down: why the server couldn't reach the container (the doctor row's causes), as a code with its numbers. */ readonly reason?: ContainerDownReason) { super(message); }
 }
 
 export type TurnEvent =
@@ -604,7 +625,8 @@ export interface MemoryStore {
    * D106: the rooms of `conversationIds` (same per-turn scope), oldest first, each with its title and the names of the agents in it
    * (laid-off agents left out). The agent itself is in each. Empty for an unknown agent.
    */
-  rooms(agentId: string, turnConversationId?: string): Array<{ id: string; title: string; purpose?: string; agents: string[] }>;
+  rooms(agentId: string, turnConversationId?: string): Array<{ id: string; title: string; purpose?: string; agents: string[]; sharedFrom?: string }>;
+  // #505: `sharedFrom` (the host's org) marks a mirror of another Orcie's room the agent was added to: listed and readable, never written to or searched.
   /** #gpt-issues: the agent's chats with other agents (agent-pair) in the same per-turn scope, oldest first, each with the other agent's name (laid-off agents left out). */
   chats(agentId: string, turnConversationId?: string): Array<{ id: string; with: string }>;
   /** The agent's own DM with the owner, by its id (not by list position); undefined for an unknown agent. */

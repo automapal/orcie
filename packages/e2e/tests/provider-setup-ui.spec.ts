@@ -1,21 +1,23 @@
 import { expect, test, type Page } from "@playwright/test";
-import { signInAsOwner } from "./helpers";
+import { CSRF, signInAsOwner } from "./helpers";
 
 // #385 (owner #419 item 5): adding a provider in Settings → AI providers builds its image on this Orcie and shows a clear
-// progress bar (steps, current step, percent, an estimate), then failure with Retry per stable error code, and sign-in once
-// ready. The /api/providers/:id/setup routes and the owner-only `provider-setup` SSE events are stubbed with page.route in
-// the agreed #385 shape; en + zh-CN at 390px and 1280px. [automapal-orcie-fe-4]
+// progress bar (steps, current step, percent, a long-step hint), then a failure with Retry (a translated errorCode line, or
+// the generic "Setup did not finish. Try again." with the server's plain words under it), and sign-in once ready. The
+// contract shape is ProviderSetupStatus {state: idle|building|ready|failed, steps, step, percent, error?, errorCode?} on
+// POST/GET /api/providers/:id/setup and the owner-only `provider-setup` event {id, providerId, ...status}. The UI
+// flow stubs those routes and the SSE stream in that exact shape; one test hits the server's real setup routes. en + zh-CN
+// at 390px and 1280px. [automapal-orcie-fe-4]
 const STEPS = ["pull", "build", "bootstrap", "verify"] as const;
 type SetupState = "idle" | "building" | "ready" | "failed";
-interface SetupProgress { state: SetupState; steps: readonly string[]; step: number; percent: number; error?: string; etaSeconds?: number }
+interface SetupProgress { state: SetupState; steps: readonly string[]; step: number; percent: number; error?: string; errorCode?: string }
 const progress = (over: Partial<SetupProgress> & Pick<SetupProgress, "state" | "step" | "percent">): SetupProgress => ({
   steps: [...STEPS], ...over,
   ...(over.error !== undefined ? { error: over.error } : {}),
-  ...(over.etaSeconds !== undefined ? { etaSeconds: over.etaSeconds } : {}),
 });
 const IDLE = progress({ state: "idle", step: 0, percent: 0 });
 const PULL = progress({ state: "building", step: 0, percent: 5 });
-const BUILD = progress({ state: "building", step: 1, percent: 45, etaSeconds: 120 });
+const BUILD = progress({ state: "building", step: 1, percent: 45 });
 const BOOTSTRAP = progress({ state: "building", step: 2, percent: 70 });
 const VERIFY = progress({ state: "building", step: 3, percent: 90 });
 const READY = progress({ state: "ready", step: 3, percent: 100 });
@@ -27,22 +29,22 @@ async function mockSetup(page: Page) {
   let state: SetupProgress = IDLE;
   let closed = false;
   let eventId = 0;
-  const queue: Record<string, unknown>[] = [];
-  const waiters: Array<(v: Record<string, unknown> | undefined) => void> = [];
-  const deliver = (payload: Record<string, unknown>) => {
+  const queue: SetupProgress[] = [];
+  const waiters: Array<(v: SetupProgress | undefined) => void> = [];
+  const deliver = (payload: SetupProgress) => {
     const w = waiters.shift();
     if (w) w(payload); else queue.push(payload);
   };
   const push = (next: SetupProgress) => {
     state = next;
     if (next.state === "ready") ready = true;
-    deliver({ id: "openai", type: "provider-setup", ...next });
+    deliver(next);
   };
 
-  // SSE: hold each connection until an event is pushed, send one event with a numeric envelope id, then let EventSource
-  // reconnect (retry: 40ms) for the next one.
+  // SSE: hold each connection until an event is pushed, send one event with its numeric id in both the SSE envelope and the
+  // JSON body (as the server's stream does), then let EventSource reconnect (retry: 40ms) for the next one.
   await page.route("**/api/events", async (route) => {
-    const payload = await new Promise<Record<string, unknown> | undefined>((resolve) => {
+    const payload = await new Promise<SetupProgress | undefined>((resolve) => {
       if (closed) return resolve(undefined);
       const queued = queue.shift();
       if (queued) return resolve(queued);
@@ -52,8 +54,9 @@ async function mockSetup(page: Page) {
       if (closed || !payload) return await route.abort();
       const id = ++eventId;
       seen.events++;
+      const event = { id, type: "provider-setup", providerId: "openai", ...payload };
       await route.fulfill({ status: 200, headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
-        body: `retry: 40\n\nid: ${id}\ndata: ${JSON.stringify(payload)}\n\n` });
+        body: `retry: 40\n\nid: ${id}\ndata: ${JSON.stringify(event)}\n\n` });
     } catch { /* the page closed while a connection was pending */ }
   });
 
@@ -98,16 +101,16 @@ async function expectStepStates(page: Page, states: readonly string[], currentIn
 
 for (const [lang, words] of [
   ["en", {
-    notSetUp: "Not set up", add: "Add OpenAI", hint: "Add OpenAI to build its agent image on this Orcie. This can take a few minutes.",
+    notSetUp: "Not set up", settingUp: "Setting up…", setupFailed: "Setup failed", add: "Add OpenAI", hint: "Add OpenAI to build its agent image on this Orcie. This can take a few minutes.",
     step0: "Step 1 of 4: Pulling the base image · 5% done", long: "Pulling and building the image can take a few minutes.",
-    step1: "Step 2 of 4: Building the OpenAI image · 45% done", eta: "About 2 min left",
+    step1: "Step 2 of 4: Building the OpenAI image · 45% done",
     step2: "Step 3 of 4: Preparing OpenAI · 70% done", step3: "Step 4 of 4: Checking OpenAI · 90% done",
     readyNote: "OpenAI is ready. Sign in to use it.", signIn: "Sign in with ChatGPT",
   }],
   ["zh-CN", {
-    notSetUp: "尚未设置", add: "添加 OpenAI", hint: "添加 OpenAI 后，Orcie 会在这台电脑上构建它的智能体镜像。这可能需要几分钟。",
+    notSetUp: "尚未设置", settingUp: "正在设置…", setupFailed: "设置失败", add: "添加 OpenAI", hint: "添加 OpenAI 后，Orcie 会在这台电脑上构建它的智能体镜像。这可能需要几分钟。",
     step0: "第 1/4 步：拉取基础镜像 · 已完成 5%", long: "拉取并构建镜像可能需要几分钟。",
-    step1: "第 2/4 步：构建 OpenAI 镜像 · 已完成 45%", eta: "大约还需 2 分钟",
+    step1: "第 2/4 步：构建 OpenAI 镜像 · 已完成 45%",
     step2: "第 3/4 步：准备 OpenAI · 已完成 70%", step3: "第 4/4 步：检查 OpenAI · 已完成 90%",
     readyNote: "OpenAI 已就绪，请登录后使用。", signIn: "用 ChatGPT 登录",
   }],
@@ -130,29 +133,30 @@ for (const [lang, words] of [
         expect(mock.seen.starts).toBe(0);
         expect(await noSideways()).toBe(true);
 
-        // Add: POST 202 building at pull (step 1/4, 5%) with the long-step estimate.
+        // Add: POST 202 building at pull (step 1/4, 5%) with the long-step hint.
         await page.getByTestId("provider-add-openai").click();
         await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+        await expect(page.getByTestId("provider-state-openai")).toHaveText(words.settingUp);
         await expect(page.getByTestId("provider-setup-current-openai")).toHaveText(words.step0);
         await expect(page.getByTestId("provider-setup-step-openai")).toHaveCount(4);
         await expectStepStates(page, ["active", "pending", "pending", "pending"], 0);
-        await expect(page.getByTestId("provider-setup-eta-openai")).toHaveText(words.long);
+        await expect(page.getByTestId("provider-setup-hint-openai")).toHaveText(words.long);
         expect(await noSideways()).toBe(true);
 
-        // SSE event: build (2/4, 45%) with an eta estimate.
+        // SSE event: build (2/4, 45%); the hint stays on build.
         mock.push(BUILD);
         await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "45");
         await expect(page.getByTestId("provider-setup-current-openai")).toHaveText(words.step1);
         await expectStepStates(page, ["done", "active", "pending", "pending"], 1);
-        await expect(page.getByTestId("provider-setup-eta-openai")).toHaveText(words.eta);
+        await expect(page.getByTestId("provider-setup-hint-openai")).toHaveText(words.long);
         await page.getByTestId("provider-setup-openai").screenshot({ path: info.outputPath(`provider-setup-build-${lang}-${w}.png`) });
 
-        // SSE event: bootstrap (3/4, 70%).
+        // SSE event: bootstrap (3/4, 70%); the long-step hint is gone.
         mock.push(BOOTSTRAP);
         await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "70");
         await expect(page.getByTestId("provider-setup-current-openai")).toHaveText(words.step2);
         await expectStepStates(page, ["done", "done", "active", "pending"], 2);
-        await expect(page.getByTestId("provider-setup-eta-openai")).toHaveCount(0);
+        await expect(page.getByTestId("provider-setup-hint-openai")).toHaveCount(0);
 
         // SSE event: verify (4/4, 90%), then ready (100%): setup goes away and sign-in is offered.
         mock.push(VERIFY);
@@ -172,20 +176,15 @@ for (const [lang, words] of [
   }
 }
 
-// One failed case per agreed #385 error code, driven by a `provider-setup` SSE event.
-const ERRORS: ReadonlyArray<{ code: string; step: number; percent: number; words: string }> = [
-  { code: "no_docker", step: 1, percent: 20, words: "Docker isn't answering. Start Docker and try again." },
-  { code: "disk_full", step: 1, percent: 40, words: "There isn't enough disk space to build the OpenAI image. Free some space and try again." },
-  { code: "network", step: 0, percent: 15, words: "Couldn't reach the network to build the OpenAI image. Check your connection and try again." },
-  { code: "pull_failed", step: 0, percent: 30, words: "The base image could not be pulled. Check your connection and try again." },
-  { code: "build_failed", step: 1, percent: 45, words: "The OpenAI image could not be built. Check Docker and try again." },
-  { code: "bootstrap_failed", step: 2, percent: 70, words: "OpenAI could not be prepared. Try again." },
-  { code: "verify_failed", step: 3, percent: 90, words: "The OpenAI setup check failed. Try again." },
-  { code: "timeout", step: 2, percent: 60, words: "Setting up OpenAI took too long. Try again." },
-  { code: "unknown", step: 1, percent: 50, words: "Setting up OpenAI failed. Try again." },
+// Failures carry the server's plain words (contract ProviderSetupStatus.error), never a code; one failed state per reason.
+const ERRORS: ReadonlyArray<{ error: string; step: number; percent: number }> = [
+  { error: "This install can't build agent images from the page. Run setup on the computer that runs Orcie.", step: 0, percent: 0 },
+  { error: "no space left on device", step: 1, percent: 40 },
+  { error: "the image build failed: no network", step: 1, percent: 45 },
+  { error: "The build did not finish. Try again; if it keeps failing, check the computer's internet connection and free disk space.", step: 2, percent: 70 },
 ];
-for (const { code, step, percent, words } of ERRORS) {
-  test(`provider setup failure: ${code}`, async ({ page }) => {
+for (const { error, step, percent } of ERRORS) {
+  test(`provider setup failure in plain words: ${error.slice(0, 40)}`, async ({ page }) => {
     await signInAsOwner(page.request);
     const mock = await mockSetup(page);
     const noSideways = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -195,14 +194,17 @@ for (const { code, step, percent, words } of ERRORS) {
       await page.getByTestId("provider-add-openai").click();
       await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
 
-      mock.push(progress({ state: "failed", step, percent, error: code }));
+      mock.push(progress({ state: "failed", step, percent, error }));
       const failure = page.getByTestId("provider-setup-error-openai");
+      await expect(page.getByTestId("provider-state-openai")).toHaveText("Setup failed");
       await expect(failure).toHaveAttribute("role", "alert");
-      await expect(failure).toContainText(words);
+      await expect(failure).toContainText("Setup did not finish. Try again.");
+      await expect(failure).toContainText(error);
       await expect(page.getByTestId("provider-setup-retry-openai")).toHaveText("Retry");
       await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", String(percent));
       const states = STEPS.map((_, i) => i < step ? "done" : i === step ? "error" : "pending");
       await expectStepStates(page, states, step);
+      await expect(page.getByTestId("provider-setup-hint-openai")).toHaveCount(0);
       await expect.poll(() => mock.seen.events).toBe(1);
       expect(await noSideways()).toBe(true);
     } finally { await mock.close(); }
@@ -221,8 +223,10 @@ test("provider setup failure in Chinese at 390 with Retry, then ready", async ({
     await page.getByTestId("provider-add-openai").click();
     await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
 
-    mock.push(progress({ state: "failed", step: 2, percent: 70, error: "bootstrap_failed" }));
-    await expect(page.getByTestId("provider-setup-error-openai")).toContainText("无法准备 OpenAI，请重试。");
+    // A failure without a code or a server reason shows the translated generic line only.
+    mock.push(progress({ state: "failed", step: 2, percent: 70 }));
+    await expect(page.getByTestId("provider-state-openai")).toHaveText("设置失败");
+    await expect(page.getByTestId("provider-setup-error-openai")).toContainText("设置未完成，请重试。");
     await expect(page.getByTestId("provider-setup-retry-openai")).toHaveText("重试");
     expect(await noSideways()).toBe(true);
     await page.getByTestId("provider-setup-openai").screenshot({ path: info.outputPath("provider-setup-failed-zh-CN-390.png") });
@@ -231,6 +235,7 @@ test("provider setup failure in Chinese at 390 with Retry, then ready", async ({
     await page.getByTestId("provider-setup-retry-openai").click();
     await expect(page.getByTestId("provider-setup-error-openai")).toHaveCount(0);
     await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+    await expect(page.getByTestId("provider-state-openai")).toHaveText("正在设置…");
     expect(mock.seen.starts).toBe(2);
     mock.push(READY);
     await expect(page.getByTestId("provider-signin-openai")).toHaveText("用 ChatGPT 登录");
@@ -238,4 +243,60 @@ test("provider setup failure in Chinese at 390 with Retry, then ready", async ({
     await expect(page.getByTestId("providers-note")).toHaveText("OpenAI 已就绪，请登录后使用。");
     expect(await noSideways()).toBe(true);
   } finally { await mock.close(); }
+});
+
+// #385 errorCode: known codes use en/zh keys; `unknown` or a missing code shows the translated generic line over the server words.
+for (const [lang, words] of [
+  ["en", { build: "The OpenAI image could not be built. Check Docker and try again.", verify: "The OpenAI setup check failed. Try again.", interrupted: "Setting up OpenAI was interrupted. Try again.", unfinished: "Setup did not finish. Try again.", retry: "Retry" }],
+  ["zh-CN", { build: "无法构建 OpenAI 镜像。请检查 Docker 后重试。", verify: "OpenAI 设置检查失败，请重试。", interrupted: "设置 OpenAI 被中断，请重试。", unfinished: "设置未完成，请重试。", retry: "重试" }],
+] as const) {
+  test(`provider setup translates errorCode and falls back to server words (${lang})`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    if (lang !== "en") await page.addInitScript((l) => { try { localStorage.setItem("orcie.locale", l); } catch { /* none */ } }, lang);
+    const mock = await mockSetup(page);
+    const error = page.getByTestId("provider-setup-error-openai");
+    try {
+      await page.goto("/settings/providers");
+      await page.getByTestId("provider-add-openai").click();
+      await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+      for (const [code, expected] of [["build_failed", words.build], ["verify_failed", words.verify], ["interrupted", words.interrupted]] as const) {
+        mock.push(progress({ state: "failed", step: 1, percent: 40, error: "server plain words", errorCode: code }));
+        await expect(error).toContainText(expected);
+        await expect(error).not.toContainText("server plain words");
+        await expect(page.getByTestId("provider-setup-retry-openai")).toHaveText(words.retry);
+        await page.getByTestId("provider-setup-retry-openai").click();
+        await expect(error).toHaveCount(0);
+        await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+      }
+      mock.push(progress({ state: "failed", step: 1, percent: 40, error: "Other server words", errorCode: "unknown" }));
+      await expect(error).toContainText(words.unfinished);
+      await expect(error).toContainText("Other server words");
+      await page.getByTestId("provider-setup-retry-openai").click();
+      await expect(error).toHaveCount(0);
+      await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+      mock.push(progress({ state: "failed", step: 1, percent: 40, error: "Unmapped server words", errorCode: "future_code" }));
+      await expect(error).toContainText(words.unfinished);
+      await expect(error).toContainText("Unmapped server words");
+      await page.getByTestId("provider-setup-retry-openai").click();
+      await expect(error).toHaveCount(0);
+      await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+      mock.push(progress({ state: "failed", step: 1, percent: 40, error: "Plain server words" }));
+      await expect(error).toContainText(words.unfinished);
+      await expect(error).toContainText("Plain server words");
+    } finally { await mock.close(); }
+  });
+}
+
+// The server's real #385 routes (no route stubs): a registered provider is ready, an unknown one is 404 provider_unknown.
+test("provider setup: the server's real setup routes answer in the contract shape", async ({ page }) => {
+  const session = await signInAsOwner(page.request);
+  const status = await page.request.get("/api/providers/claude/setup");
+  expect(status.status()).toBe(200);
+  expect(await status.json()).toEqual({ state: "ready", steps: [...STEPS], step: 3, percent: 100 });
+  const start = await page.request.post("/api/providers/claude/setup", { data: {}, headers: { [CSRF]: session.csrfToken } });
+  expect(start.status()).toBe(200);
+  expect(await start.json()).toEqual({ state: "ready", steps: [...STEPS], step: 3, percent: 100 });
+  const unknown = await page.request.get("/api/providers/no-such-provider/setup");
+  expect(unknown.status()).toBe(404);
+  expect(await unknown.json()).toMatchObject({ code: "provider_unknown" });
 });

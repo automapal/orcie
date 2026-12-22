@@ -20,7 +20,9 @@ async function instance(name: string) {
   const call = (method: string, path: string, body?: unknown) => fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const get = async (path: string) => j(await call("GET", path));
   const audit = async (kind: string) => ((await get(`/api/audit?kind=${kind}`)).entries as any[]).map((e) => e.detail as string);
-  return { srv, call, get, audit };
+  const upload = async (conversationId: string, bytes: Buffer, name: string) => j(await fetch(`${srv.url}/api/files?conversationId=${conversationId}`, { method: "POST", headers: { cookie, "x-csrf-token": csrf, "x-orcie-file-name": name, "content-type": "application/octet-stream" }, body: new Uint8Array(bytes) }));
+  const raw = (path: string) => fetch(`${srv.url}${path}`, { headers: { cookie } });
+  return { srv, call, get, audit, upload, raw };
 }
 type I = Awaited<ReturnType<typeof instance>>;
 beforeEach(() => { dirs = []; servers = []; });
@@ -151,5 +153,50 @@ describe("C4 rooms over a real link", () => {
     await until(async () => (await a.audit("room.refused")).length >= 3);
     expect((await a.audit("room.refused")).sort()).toEqual([`pairing ${aToB}: room.agents refused: bad_frame`, `pairing ${aToB}: room.reply refused: bad_frame`, `pairing ${aToB}: room.reply refused: not_in_room`].sort());
     expect(a.srv.roomsForTest!.members(shared)).toEqual([]);
+  });
+
+  it("#198: an unsolicited invite waits; decline leaves no mirror and the host's share ends", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB } = await pair(a, b);
+    const rid = await room(a);
+    expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
+    await until(async () => ((await b.get("/api/peers/rooms/pending")).pending as any[]).length === 1);
+    const pend = ((await b.get("/api/peers/rooms/pending")).pending as any[])[0];
+    expect((await b.call("POST", `/api/peers/rooms/pending/${pend.id}/answer`, { accept: false })).status).toBe(200);
+    expect((((await b.get("/api/conversations")).conversations as any[]).some((c) => c.mirror))).toBe(false);
+    expect(((await b.get("/api/peers/rooms/pending")).pending as any[])).toEqual([]);
+    expect((await b.audit("room.pending_answered")).some((d: string) => d.includes("declined"))).toBe(true);
+  });
+
+  it("#484: a file on a post in a shared room reaches the guest: fetching (404, not served), then ready and served", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB } = await pair(a, b);
+    const rid = await room(a);
+    expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
+    const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    // #198: the invite waits for Beta's owner; accepting it makes the mirror.
+    await until(async () => ((await b.get("/api/peers/rooms/pending")).pending as any[]).length === 1);
+    expect(await mirrorOf()).toBeUndefined();
+    const pend = ((await b.get("/api/peers/rooms/pending")).pending as any[])[0];
+    expect(pend).toMatchObject({ kind: "invite", roomId: rid });
+    expect((await b.call("POST", `/api/peers/rooms/pending/${pend.id}/answer`, { accept: true })).status).toBe(200);
+    await until(async () => !!(await mirrorOf()));
+    const mid = (await mirrorOf()).id as string;
+    // Hold the guest's "ready" for a moment so the fetching window can be looked at.
+    const store = b.srv.store as any; const orig = store.setFileState.bind(store);
+    store.setFileState = (id: string, st: string, ...rest: unknown[]) => { if (st === "ready") setTimeout(() => orig(id, st, ...rest), 400); else orig(id, st, ...rest); };
+    const bytes = Buffer.from("%PDF-1.4\nhello from alpha\n", "latin1");
+    const up = await a.upload(rid, bytes, "plan.pdf");
+    expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "see file", clientMessageId: "f1", attachmentIds: [up.id] })).status).toBe(201);
+    const att = async () => { const m = ((await b.get(`/api/conversations/${mid}/messages`)).messages as any[]).find((x) => x.text === "see file"); return m?.attachments?.[0]; };
+    await until(async () => !!(await att()));
+    const first = await att();
+    expect(first).toMatchObject({ name: "plan.pdf", state: "fetching", url: "" });
+    expect((await b.raw(`/api/files/${first.id}`)).status).toBe(404); // not served while fetching
+    await until(async () => { const x = await att(); return !!x && (x.state ?? "ready") === "ready" && x.url !== ""; });
+    const ready = await att();
+    const res = await b.raw(ready.url);
+    expect(res.status).toBe(200);
+    expect(Buffer.from(await res.arrayBuffer()).equals(bytes)).toBe(true);
   });
 });

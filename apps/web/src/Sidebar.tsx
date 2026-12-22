@@ -28,6 +28,25 @@ export interface SidebarAgent {
   readonly host?: HostAgentView | undefined;
 }
 
+/** #198 a11y: at phone width the sidebar is the Home screen (`.app:not(.has-selection) .chat` is hidden), so it must be
+ * the main landmark and carry the page's h1; at wider widths it stays the navigation landmark beside the chat main. */
+function narrowScreen(): boolean {
+  try { return window.matchMedia?.("(max-width: 640px)").matches === true; } catch { return false; }
+}
+function useNarrowScreen(): boolean {
+  const [narrow, setNarrow] = useState(narrowScreen);
+  useEffect(() => {
+    let mq: MediaQueryList | undefined;
+    try { mq = window.matchMedia?.("(max-width: 640px)"); } catch { return; }
+    if (!mq) return;
+    const on = () => setNarrow(mq!.matches);
+    on();
+    mq.addEventListener?.("change", on);
+    return () => mq?.removeEventListener?.("change", on);
+  }, []);
+  return narrow;
+}
+
 const COLLAPSE_KEY = "orcie.sidebar.collapsed";
 function readCollapsed(): Record<string, boolean> {
   try { const v = JSON.parse(window.localStorage.getItem(COLLAPSE_KEY) ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
@@ -173,6 +192,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   agentsLoaded?: boolean;
 }) {
   const tr = useT();
+  const narrow = useNarrowScreen();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
@@ -245,7 +265,8 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
     ...(former.length > 0 ? [["section-former", tr("side.former"), former, undefined] as [string, string, readonly ConversationView[], undefined]] : []),
   ];
   return (
-    <nav className="sidebar" data-testid="conversation-list" aria-label={tr("side.aria")}>
+    <div className="sidebar" data-testid="conversation-list" role={narrow ? "main" : "navigation"} aria-label={narrow ? tr("side.home") : tr("side.aria")}>
+      {narrow ? <h1 className="sr-only">{tr("side.home")}</h1> : null}
       <div className="sidebar-head">
         <div className="workspace-row">
           <p className="workspace"><Logo />Orcie{version ? <span className="workspace-version" data-testid="top-version" title={versionText(version)}>{version.version === "dev" ? `dev ${version.build ?? ""}`.trim() : version.version}</span> : null}</p>
@@ -299,7 +320,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
         {pauseControl ?? <span />}
         <AccountMenu onSignOut={onSignOut} version={version} me={me} switcher={switcher} onChangePassword={onChangePassword} />
       </div>
-    </nav>
+    </div>
   );
 }
 

@@ -7,6 +7,7 @@ import type { AgentBrowserStatus, HirePlanView } from "./agents.js";
 import type { UploadResponse } from "./index.js";
 import type { REMOTE_DM_EVENT, RemoteDmUpdated } from "./shared-agents.js";
 import type { RoomActivityState } from "./room-frames.js";
+import type { ProviderSetupStatus } from "./providers.js";
 
 // Push stream (SSE). Spec 08 section 1 and 04 section 1. Every event carries an integer id that
 // only grows, also across server restarts: the server keeps a durable high-water mark and starts
@@ -75,13 +76,27 @@ export interface MessageView {
    * checked against the grant of this message's conversation. Clients choose inline image or
    * download from contentType.
    */
-  readonly attachments: readonly UploadResponse[];
+  readonly attachments: readonly MessageAttachment[];
   /** Top-level message number when this is a thread reply (a reply to a reply uses the same one). */
   readonly parentSeq?: number;
   /** Top-level messages only: replies so far and the time of the latest. */
   readonly replyCount?: number;
   readonly lastReplyAt?: string | null;
 }
+
+/**
+ * #484: where a file of a mirrored post stands on the guest Orcie. `ready`: stored here, `url` is its /api/files path.
+ * `fetching`: asked of the host, not here yet. `unavailable`: the host would not serve it (gone, no longer in the room, over the
+ * limit). `failed`: the pairing or the transfer failed; it is final: nothing retries it, and the host must post the file again. Only a mirror's post has a state other than ready.
+ */
+export type AttachmentState = "ready" | "fetching" | "unavailable" | "failed";
+/**
+ * One file on a message. A message of this Orcie's own rooms has `url`, `contentType`, `name` and `size` only (no `id`, no
+ * `state`; read as ready). A mirrored post's file also has `id` (the guest-side file id once stored, otherwise the host's handle)
+ * and `state`; while it is not `ready`, `url` is "" and the client shows a card without a link. `name` and `contentType` are
+ * untrusted display text from the other Orcie.
+ */
+export type MessageAttachment = UploadResponse & { readonly id?: string; readonly state?: AttachmentState };
 
 export interface WorkLogEntry {
   readonly kind: "narration" | "tool";
@@ -198,6 +213,10 @@ export type StreamEvent =
    * room on the host, the mirror on the guest. The open room page and the guest's mirror refetch; nothing else travels. Owner only, live only.
    */
   | (Base & { readonly type: "room_changed"; readonly conversationId: string })
+  /** #453: the server is draining for an upgrade (owner only). `running` are the turns still going. */
+  | (Base & { readonly type: "server-drain"; readonly draining: boolean; readonly running: ReadonlyArray<{ readonly agentId: string; readonly name: string }> })
+  /** #385: a provider's image setup changed (same body as GET /api/providers/:id/setup, plus the provider). Owner only, live only. */
+  | (Base & { readonly type: "provider-setup"; readonly providerId: string } & ProviderSetupStatus)
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
@@ -241,7 +260,7 @@ export interface ActivityUpdate {
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
-export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "room_pending", "remotedm.updated", "room_activity", "room_changed"];
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "room_pending", "remotedm.updated", "room_activity", "room_changed", "server-drain", "provider-setup"];
 
 /**
  * `provider_signed_out` (P0, lead's ruling): the agent's AI provider isn't signed in on this server, so it can't answer. Set when

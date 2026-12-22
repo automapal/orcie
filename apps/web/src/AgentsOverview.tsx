@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { SignedOutError, type Api, type ProviderModels, type UsageLine, type UsageReport } from "./api";
 import { USAGE_RANGES, type AgentActivityRow, type UsageRange } from "./contract";
 import { modelLabel, ownThenSignedIn, resourcesErrorText, type SizeChange } from "./ResourcesDialog";
-import { compact, totalTokensText, USAGE_TEXT } from "./UsageSection";
+import { compact, RanModel, totalTokensText, USAGE_TEXT } from "./UsageSection";
 import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
 
@@ -153,6 +153,7 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
                     : <span className="tag" data-testid={`overview-state-${r.key}`}>{tr("overview.retired")}</span>}
                   {a ? <ModelSwitch agent={a} providers={providers} onSet={onSet} onSignedOut={onSignedOut} /> : null}
                 </div>
+                {r.lines["7d"]?.ranModel || r.lines["30d"]?.ranModel || r.lines.today?.ranModel ? <div className="ov-ran"><RanModel line={r.lines.today?.ranModel ? r.lines.today : r.lines["7d"]?.ranModel ? r.lines["7d"] : r.lines["30d"]} set={a?.model} testId={`overview-ran-${r.key}`} /></div> : null}
                 <dl className="ov-usage" data-testid={`overview-usage-${r.key}`}>
                   {USAGE_RANGES.map((x) => {
                     const l = r.lines[x];

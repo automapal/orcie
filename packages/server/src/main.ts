@@ -13,6 +13,8 @@ import { createOpenRouterProvider, openrouterProviderKeys } from "./adapters/ope
 import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
 import { FakeRuntime } from "./adapters/fake-runtime.js";
 import { openFileCredentials } from "./adapters/file-credentials.js";
+import { createImageBuilder } from "./provider-image-builder.js";
+import type { ProviderImageBuilder } from "./domain/provider-setup.js";
 import { createDockerRuntime, enginePlan, loadEnvLabelKey } from "./adapters/docker-runtime.js";
 import { createVmHostBlock } from "./adapters/host-block-vm.js";
 import { homedir, cpus, totalmem } from "node:os";
@@ -72,7 +74,7 @@ const openaiIssuer = testOpenAIIssuer(env);
 const issuerOpt = openaiIssuer ? { issuer: openaiIssuer } : {};
 /** A disk size in whole GB from the environment (1 to 2000); anything else keeps the default. */
 const diskGb = (v: string | undefined, dflt: number) => (v !== undefined && /^[0-9]{1,4}$/.test(v) && Number(v) >= 1 && Number(v) <= 2000 ? Number(v) : dflt);
-let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys> } | undefined;
+let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -120,8 +122,10 @@ if (image) {
   const codexImage = env["ORCIE_CODEX_IMAGE"];
   // D103: the same for Gemini: without ORCIE_GEMINI_IMAGE (set by setup once it has built the Gemini image) it is not registered.
   const geminiImage = env["ORCIE_GEMINI_IMAGE"];
+  // Read at each start, so a provider whose image the page builds (#385) is added here without a restart.
+  const images: Record<string, string> = { ...(codexImage ? { openai: codexImage } : {}), ...(geminiImage ? { gemini: geminiImage } : {}) };
   const containers = createAgentContainers({
-    runtime, credentials, image, dataDir, ...(codexImage || geminiImage ? { images: { ...(codexImage ? { openai: codexImage } : {}), ...(geminiImage ? { gemini: geminiImage } : {}) } } : {}),
+    runtime, credentials, image, dataDir, images,
     // The browser sidecar (agent-browser B2): its image is built by setup next to the agent's; the seccomp profile ships here.
     browser: { image: env["ORCIE_BROWSER_IMAGE"] ?? "orcie-browser:1", seccompProfile: fileURLToPath(new URL("../../browser/seccomp/chromium.json", import.meta.url)) },
     ...(uid !== undefined && gid !== undefined ? { user: `${uid}:${gid}` } : {}),
@@ -136,28 +140,35 @@ if (image) {
   const modelAudit = openSqliteAudit(dataDir, workspaceId);
   const audited = (agentId: string, detail: string) => modelAudit.record({ kind: "model.call", agentId, detail }, new Date());
   diskAudit = (e) => modelAudit.record({ kind: e.kind, agentId: e.agentId, detail: "" }, new Date());
-  providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
+  providers.register(createClaudeProvider({ runtime, credentials, accountOf: (id) => containers.accountOf?.(id), agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
   // D59: the page's pasted-token sign-in for Claude (owner, CSRF and two-step gated in the server).
   const providerKeys: Record<string, ProviderKeys> = { claude: claudeProviderKeys(credentials) };
   // D112: OpenRouter agents run Claude Code in the Claude image, so it needs no image of its own; the owner's key is the sign-in.
-  providers.register(createOpenRouterProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
+  providers.register(createOpenRouterProvider({ runtime, credentials, accountOf: (id) => containers.accountOf?.(id), agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
   providerKeys["openrouter"] = openrouterProviderKeys(credentials);
   // D138: DeepSeek, the same way (the owner's own key, Claude Code in the Claude image).
-  providers.register(createDeepSeekProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
+  providers.register(createDeepSeekProvider({ runtime, credentials, accountOf: (id) => containers.accountOf?.(id), agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
   providerKeys["deepseek"] = deepseekProviderKeys(credentials);
-  if (codexImage) {
+  const addOpenAI = () => {
     // ChatGPT sign-in only, no API key (owner, request #7).
-    providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line), ...(openaiIssuer ? { modelUpstream: issuerOpt } : {}) }));
+    providers.register(createOpenAIProvider({ runtime, credentials, accountOf: (id) => containers.accountOf?.(id), agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line), ...(openaiIssuer ? { modelUpstream: issuerOpt } : {}) }));
     providerKeys["openai"] = openaiProviderKeys(credentials, issuerOpt);
-  }
-  if (geminiImage) {
+  };
+  const addGemini = () => {
     // Google account sign-in only, no API key (owner, D103).
-    providers.register(createGeminiProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
+    providers.register(createGeminiProvider({ runtime, credentials, accountOf: (id) => containers.accountOf?.(id), agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
     providerKeys["gemini"] = geminiProviderKeys(credentials);
-  }
+  };
+  if (codexImage) addOpenAI();
+  if (geminiImage) addGemini();
   // An install set up before Gemini (or with a failed Codex build) has no image for it: Settings says how to add it.
   const notSetUp = [...(codexImage ? [] : ["openai"]), ...(geminiImage ? [] : ["gemini"])];
-  real = { providers, containers, providerKeys, ...(notSetUp.length ? { notSetUp } : {}) };
+  // #385: the page builds a missing provider's image; when it is built the provider is registered and its image added, live.
+  const buildProviderImage = createImageBuilder({
+    root: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), dataDir, ...(env["ORCIE_BUILD"] ? { buildId: env["ORCIE_BUILD"] } : {}),
+    onBuilt: (pid, img) => { if (providers.ids().includes(pid)) return; images[pid] = img; if (pid === "openai") addOpenAI(); else if (pid === "gemini") addGemini(); },
+  });
+  real = { providers, containers, providerKeys, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
 }
 // Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
 // end to end. Its turns never run there (no containers); only sign-in, refresh and sign-out are exercised.

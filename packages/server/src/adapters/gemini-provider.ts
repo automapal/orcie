@@ -6,6 +6,7 @@ import { createModelLimiter } from "./model-proxy.js";
 import { runContainerTurn } from "./claude-provider.js";
 import { createGeminiSignIns, freshGoogleCredential, GEMINI_PROVIDER_ID, type GeminiLoginOptions } from "./gemini-login.js";
 import { geminiRules, parseGoogleCredential } from "./gemini-rules.js";
+import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
 import type { AiProvider, ContainerRuntime, CredentialStore, LoginState } from "../ports.js";
 
 export { GEMINI_PROVIDER_ID };
@@ -19,6 +20,8 @@ export function geminiAccount(credentials: CredentialStore): string | undefined 
 export interface GeminiProviderOptions {
   runtime: ContainerRuntime;
   credentials: CredentialStore;
+  /** #474: the account an agent uses. */
+  accountOf?: AccountOf;
   agentToken(agentId: string): string | undefined;
   fetch?: typeof fetch;
   modelAudit?(agentId: string, detail: string): void;
@@ -31,21 +34,21 @@ export function createGeminiProvider(opts: GeminiProviderOptions): AiProvider {
   const doFetch = opts.fetch ?? fetch;
   const limiter = createModelLimiter();
   const rules = geminiRules(opts.hosts?.codeAssist ? { base: opts.hosts.codeAssist } : {});
-  const fresh = () => freshGoogleCredential(opts.credentials, { fetch: doFetch, ...(opts.hosts ? { hosts: opts.hosts } : {}) });
+  const freshOf = (c: CredentialStore) => () => freshGoogleCredential(c, { fetch: doFetch, ...(opts.hosts ? { hosts: opts.hosts } : {}) });
   return {
     id: GEMINI_PROVIDER_ID,
     async signIn() { throw new Error("sign in with your Google account in Settings → AI providers, or with `orcie provider signin gemini`"); },
-    async checkLogin(): Promise<LoginState> { return (await fresh()) === undefined ? "missing" : "ok"; },
+    async checkLogin(): Promise<LoginState> { return (await freshOf(opts.credentials)()) === undefined ? "missing" : "ok"; },
     runTurn: (input) => runContainerTurn({ providerId: GEMINI_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
       // Refreshed before each model call that needs it; the tokens never leave the server.
-      credential: fresh, rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
+      credential: freshOf(accountCredentials(opts.credentials, opts.accountOf?.(input.agentId))), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }
 
 /** The web sign-in for Gemini (D103): POST /api/providers/gemini/signin gives the link, PUT …/signin {code} finishes; DELETE …/signin cancels the flow; DELETE /api/providers/gemini signs out. */
 export function geminiProviderKeys(credentials: CredentialStore, o: Omit<GeminiLoginOptions, "credentials"> = {}) {
   return {
-    codeSignIns: () => createGeminiSignIns({ credentials, ...o }),
+    codeSignIns: (scoped?: CredentialStore) => createGeminiSignIns({ credentials: scoped ?? credentials, ...o }),
     remove: () => credentials.remove("provider", GEMINI_PROVIDER_ID),
     kind: () => (credentials.get("provider", GEMINI_PROVIDER_ID) === undefined ? undefined : ("google" as const)),
     account: () => geminiAccount(credentials),

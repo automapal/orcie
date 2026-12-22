@@ -2,7 +2,7 @@
 // A turn starts the session if needed, writes the per-turn --settings file fresh, types the batch in once the session is idle,
 // and posts the reply read from the transcript. A restricted turn (C3/C4: tainted, or a guest turn in another Orcie's room) is
 // refused before anything runs: outside a container there is no way to take the agent's tools away, so it never falls back.
-import type { AiProvider, LoginState, SessionRef, TurnEvent } from "../ports.js";
+import { ProviderTurnError, type AiProvider, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
 import { RESTRICTED_UNSUPPORTED } from "../domain/turns.js";
 import { runHostTurn, sessionName, type HostSessions, type HostTurnDeps } from "../domain/host-agents.js";
 import type { HostTurns } from "./host-hook.js";
@@ -52,7 +52,8 @@ export function createHostProvider(d: HostProviderDeps): AiProvider {
             input.signal?.addEventListener("abort", onAbort, { once: true });
             const r = await runHostTurn(d.turn, input.agentId, input.prompt, d.turnMs ?? 30 * 60_000);
             if (!r.ok) {
-              if (r.reason === "not_claude") { d.sessions.flagAttention?.(input.agentId); throw new Error("this agent's tmux session is not running Claude Code any more; nothing was sent to it. Start claude in it, or unlink the agent"); }
+              if (r.reason === "not_claude") { d.sessions.flagAttention?.(input.agentId); throw new ProviderTurnError("this agent's tmux session is not running Claude Code any more; nothing was sent to it. Start claude in it, or unlink the agent", "host_not_claude"); }
+              if (r.reason === "folder_shared") { d.sessions.flagAttention?.(input.agentId, "folder_shared"); throw new ProviderTurnError("another tmux session runs Claude Code in the same folder as this agent's session, so their transcripts can't be told apart; nothing was sent. Stop the other one, or unlink the agent", "host_folder_shared"); }
               if (r.reason === "busy") throw new Error(HOST_BUSY);
               if (r.reason === "no_reply") return;
               throw new Error(`the host session did not answer (${r.reason})`);

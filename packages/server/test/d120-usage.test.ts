@@ -78,7 +78,7 @@ describe("D120: the counter", () => {
     u.count({ agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", payer: "p_mia", inputTokens: 100, cacheWriteTokens: 4, cacheReadTokens: 20, outputTokens: 20, estimated: false, turn: true });
     u.count({ agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", payer: "p_mia", inputTokens: 10, outputTokens: 5, estimated: true, turn: true });
     u.count({ agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", payer: "p_mia", inputTokens: 1, outputTokens: 1, estimated: false, turn: false });
-    expect(store.rows("2026-12-14")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", turns: 2, inputTokens: 111, cacheWriteTokens: 4, cacheReadTokens: 20, outputTokens: 26, estTurns: 1 }]);
+    expect(store.rows("2026-12-14")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", turns: 2, inputTokens: 111, cacheWriteTokens: 4, cacheReadTokens: 20, outputTokens: 26, estTurns: 1, providerAccountId: "default" }]);
     expect(store.names().get("p_mia")).toBe("Mia (member)");
     expect(store.firstDay()).toBe("2026-12-14");
   });
@@ -114,7 +114,7 @@ describe("D120: the counter", () => {
       INSERT INTO usage_by_person VALUES ('w1', '2026-12-14', 'p_mia', 'ada', 2, 30, 4, 1);`);
     db.close();
     const store = openSqliteUsage(dir, "w1");
-    expect(store.rows("2000-01-01")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "", model: "", turns: 2, inputTokens: 30, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 4, estTurns: 1 }]);
+    expect(store.rows("2000-01-01")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "", model: "", turns: 2, inputTokens: 30, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 4, estTurns: 1, providerAccountId: "default" }]);
     store.add({ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "claude", model: "sonnet", turns: 1, inputTokens: 1, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 1, estTurns: 0 });
     expect(store.rows("2000-01-01")).toHaveLength(2);
     store.close();
@@ -132,7 +132,7 @@ describe("D120: the counter", () => {
       INSERT INTO usage_by_person VALUES ('w1', '2026-12-14', 'p_mia', 'ada', 'claude', 'sonnet', 2, 30, 4, 1);`);
     db.close();
     const store = openSqliteUsage(dir, "w1");
-    expect(store.rows("2000-01-01")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "claude", model: "sonnet", turns: 2, inputTokens: 30, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 4, estTurns: 1 }]);
+    expect(store.rows("2000-01-01")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "claude", model: "sonnet", turns: 2, inputTokens: 30, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 4, estTurns: 1, providerAccountId: "default" }]);
     store.add({ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "claude", model: "sonnet", turns: 1, inputTokens: 10, cacheWriteTokens: 2, cacheReadTokens: 5, outputTokens: 1, estTurns: 0 });
     expect(store.rows("2000-01-01")[0]).toMatchObject({ turns: 3, inputTokens: 40, cacheWriteTokens: 2, cacheReadTokens: 5, outputTokens: 5, estTurns: 1 });
     store.close();
@@ -142,7 +142,7 @@ describe("D120: the counter", () => {
     store.close();
     const db = new DatabaseSync(join(dir, "orcie.db"));
     const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map((c) => c.name).sort();
-    expect(cols("usage_by_person")).toEqual(["agent_id", "cache_read_tokens", "cache_write_tokens", "day", "est_turns", "input_tokens", "model", "output_tokens", "person_key", "provider_id", "turns", "workspace_id"]);
+    expect(cols("usage_by_person")).toEqual(["agent_id", "cache_read_tokens", "cache_write_tokens", "day", "est_turns", "input_tokens", "model", "output_tokens", "person_key", "provider_account_id", "provider_id", "turns", "workspace_id"]);
     expect(cols("usage_names")).toEqual(["name", "person_key", "workspace_id"]);
     db.close();
   });
@@ -288,5 +288,18 @@ describe("#454: agents[].ranModel, ranProviderId and ranDiffers", () => {
     const v = view([row({ providerId: "", model: "" })], { providerId: "claude", model: "opus" });
     expect(v).not.toHaveProperty("ranModel"); expect(v).not.toHaveProperty("ranDiffers");
     expect(view([row({ turns: 0 })], { providerId: "claude", model: "opus" })).not.toHaveProperty("ranModel");
+  });
+});
+
+describe("#474: usage rows carry the provider account", () => {
+  it("counts per account (Default when none), and a table from before the column keeps its rows as Default", () => {
+    now = new Date("2026-12-14T10:00:00Z");
+    const { store, u } = setup();
+    const base = { agentId: "ada", providerId: "claude", model: "opus", payer: "p_owner", inputTokens: 1, outputTokens: 1, estimated: false, turn: true };
+    u.count({ ...base });
+    u.count({ ...base, providerAccountId: "a1" });
+    u.count({ ...base, providerAccountId: "a1" });
+    const rows = store.rows("2026-12-01");
+    expect(rows.map((r) => [r.providerAccountId, r.turns]).sort()).toEqual([["a1", 2], ["default", 1]]);
   });
 });

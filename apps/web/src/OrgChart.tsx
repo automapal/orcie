@@ -176,7 +176,7 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
 
 type MenuFor = (a: OrgChartAgent) => ReactNode;
 
-function Node({ node, onOpen, onEdit, menuFor }: { node: OrgNode<OrgChartAgent>; onOpen: (dmId: string) => void; onEdit?: ((id: string) => void) | undefined; menuFor?: MenuFor | undefined }) {
+function Node({ node, onOpen, onEdit, menuFor, parentTeam }: { node: OrgNode<OrgChartAgent>; parentTeam?: string | undefined; onOpen: (dmId: string) => void; onEdit?: ((id: string) => void) | undefined; menuFor?: MenuFor | undefined }) {
   const tr = useT();
   const a = node.agent;
   if (a.person) {
@@ -191,12 +191,14 @@ function Node({ node, onOpen, onEdit, menuFor }: { node: OrgNode<OrgChartAgent>;
             <span className="onode-text"><b>{a.name}</b><small>{tr("org.person.manages", { count: all })}</small></span>
           </span>
         </span>
-        {node.children.length > 0 ? <ul>{node.children.map((c) => <Node key={c.agent.id} node={c} onOpen={onOpen} onEdit={onEdit} menuFor={menuFor} />)}</ul> : null}
+        {node.children.length > 0 ? <ul>{node.children.map((c) => <Node key={c.agent.id} node={c} onOpen={onOpen} onEdit={onEdit} menuFor={menuFor} parentTeam={parentTeam} />)}</ul> : null}
       </li>
     );
   }
   const status = a.workingIn && a.workingIn.length > 0 ? "working" : uiStatus(a.status);
-  const sub = [a.profile?.role, node.team ? tr("org.teamOf", { team: node.team }) : undefined].filter(Boolean).join(" · ");
+  // Owner #498: the team shows once, on the first card of it; reports in the same team don't repeat it under every name.
+  const showTeam = node.team && node.team !== parentTeam;
+  const sub = [a.profile?.role, showTeam ? tr("org.teamOf", { team: node.team }) : undefined].filter(Boolean).join(" · ");
   const resp = str(a.org?.responsibilities);
   return (
     <li>
@@ -218,7 +220,7 @@ function Node({ node, onOpen, onEdit, menuFor }: { node: OrgNode<OrgChartAgent>;
         ) : null}
       </span>
       {node.children.length > 0 ? (
-        <ul>{node.children.map((c) => <Node key={c.agent.id} node={c} onOpen={onOpen} onEdit={onEdit} menuFor={menuFor} />)}</ul>
+        <ul>{node.children.map((c) => <Node key={c.agent.id} node={c} onOpen={onOpen} onEdit={onEdit} menuFor={menuFor} parentTeam={node.team} />)}</ul>
       ) : null}
     </li>
   );

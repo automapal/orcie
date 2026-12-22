@@ -5,7 +5,7 @@
 // Who sent a frame is the pairing it came on; the host's org label is the pairing record's name, never a name from a frame. A frame
 // for a room this Orcie has no active mirror of is refused and audited, with the type and reason only (never the text or ids).
 import type { NoticeReasonOf } from "../ports.js";
-import { ROOM_LIMITS, DELIVERY_LIMITS, nextDelivery, acceptedEffect, type DeliveryEvent, type DeliveryState, type RoomRouteRefusal, type MirrorInfo, type RoomPostResult, type RoomRosterEntry } from "@orcie/contract";
+import { ROOM_LIMITS, DELIVERY_LIMITS, nextDelivery, acceptedEffect, type DeliveryEvent, type DeliveryState, type RoomRouteRefusal, type MirrorInfo, type RoomPostResult, type RoomRosterEntry, type RoomFileRef } from "@orcie/contract";
 import { cleanPeerName } from "../adapters/peer-link.js";
 import { roomLabel, type GuestHooks } from "./room-link.js";
 import type { MirrorStore } from "../adapters/sqlite-mirrors.js";
@@ -22,7 +22,7 @@ export interface RoomGuestDeps {
   /** The Needs-you item: a platform `fyi` request "Shared room from <org>", pointing at the mirror. */
   notify(r: { conversationId: string; hostOrg: string; roomName: string }): void;
   /** Shows a host message in the mirror (stored tainted: it is another Orcie's text). */
-  show(r: { conversationId: string; peerId: string; roomSeq: number; sender: { org: string; displayName: string; kind: "person" | "agent" }; text: string; parentSeq?: number }): void;
+  show(r: { conversationId: string; peerId: string; roomSeq: number; sender: { org: string; displayName: string; kind: "person" | "agent" }; text: string; parentSeq?: number; roomId?: string; files?: readonly RoomFileRef[] }): void;
   /** Starts the guest turn for these of the owner's own agents (the gated, tainted turn). Left out until it ships: then nothing runs. */
   turn?(r: { conversationId: string; peerId: string; roomId: string; agentIds: readonly string[]; text: string; hostOrg: string; roomSeq: number; parentSeq?: number }): void;
   /** Step 33: the Needs-you notice that the host shared the room with one more org (Leave is on the mirror). */
@@ -52,6 +52,8 @@ export interface RoomGuestDeps {
 export type GuestResult = { ok: true } | { ok: false; status: 404 | 409; code: "not_found" | RoomRouteRefusal };
 
 export interface RoomGuest {
+  /** Whether a share of `roomId` from the pairing would be refused now (a mirror exists, or the pairing is at its room limit). */
+  blocked(peerId: string, roomId: string): "room_exists" | "room_limit" | undefined;
   /** room-link.ts's guest hooks: they only get frames that passed the strict parse on an active pairing, with the org from it. */
   readonly hooks: GuestHooks;
   /** For room-link.ts: this (room, pairing) is a mirror here, active or ended, so its frames are the guest's to judge. */
@@ -92,6 +94,7 @@ const NOT_FOUND: GuestResult = { ok: false, status: 404, code: "not_found" };
 const refusal = (code: RoomRouteRefusal): GuestResult => ({ ok: false, status: 409, code });
 
 export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
+  const orgAudited = new Set<string>(); // one sender_org audit per peer and room
   const refuse = (peerId: string, type: string, reason: string) => d.audit("room.refused", `pairing ${peerId}: ${type} refused: ${reason}`);
   // Turns a host may start here, per pairing per minute: past it the message is still shown, but nobody is woken.
   const turns = new Map<string, number[]>();
@@ -102,6 +105,14 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
     for (let i = 0; i < n; i++) list.push(t);
     turns.set(peerId, list);
     return true;
+  };
+  // The host is told once a minute per room that it is going too fast (room.slow); a notice only.
+  const slowAt = new Map<string, number>();
+  const askSlow = (peerId: string, roomId: string): void => {
+    const k = `${peerId}/${roomId}`, t = d.now().getTime();
+    if (t - (slowAt.get(k) ?? -Infinity) < 60_000) return;
+    slowAt.set(k, t);
+    d.send(peerId, "room.slow", { roomId });
   };
   // D105: the owner's posts waiting for the host's answer, by post id.
   const pending = new Map<string, { peerId: string; roomId: string; done: (r: RoomPostResult | "timeout") => void }>();
@@ -168,6 +179,11 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
   };
   const endPosts = (conversationId: string): void => { for (const o of [...outs.values()]) if (o.conversationId === conversationId) onPostEvent(o, { kind: "mirror_ended" }); };
   return {
+    /** Whether a share of `roomId` from the pairing would be refused now. */
+    blocked(peerId: string, roomId: string): "room_exists" | "room_limit" | undefined {
+      if (d.store.byRoom(peerId, roomId)) return "room_exists";
+      return d.store.count(peerId) >= ROOM_LIMITS.roomsPerPeer ? "room_limit" : undefined;
+    },
     hooks: {
       invited(f) {
         // One mirror per room, ever: a share after Leave or a removal is refused (final), and so is a second share.
@@ -188,9 +204,13 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         const added = new Set(d.store.agents(m.conversationId));
         if (f.wake.some((a) => !added.has(a))) return refuse(f.peerId, "room.msg", "not_added");
         lastSeq.set(m.conversationId, Math.max(lastSeq.get(m.conversationId) ?? 0, f.roomSeq));
-        d.show({ conversationId: m.conversationId, peerId: f.peerId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+        // D81 release 2: a sender org is shown only if it is the host's own or one the host listed for this room; any other is blanked.
+        const so = cleanPeerName(f.sender.org).toLowerCase();
+        const listed = so === "" || so === m.hostOrg.toLowerCase() || d.store.orgs(m.conversationId).some((o) => cleanPeerName(o).toLowerCase() === so);
+        if (!listed && so !== "" && !orgAudited.has(`${f.peerId}|${f.roomId}`)) { orgAudited.add(`${f.peerId}|${f.roomId}`); d.audit("room.sender_org", `pairing ${f.peerId}: room.msg sender org not listed for room ${f.roomId}; shown without an org`); }
+        d.show({ conversationId: m.conversationId, peerId: f.peerId, roomSeq: f.roomSeq, sender: listed ? f.sender : { ...f.sender, org: "" }, text: f.text, roomId: f.roomId, ...(f.files ? { files: f.files } : {}), ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
         if (f.wake.length === 0 || !d.turn) return;
-        if (!turnOk(f.peerId, f.wake.length)) return refuse(f.peerId, "room.msg", "rate");
+        if (!turnOk(f.peerId, f.wake.length)) { askSlow(f.peerId, f.roomId); return refuse(f.peerId, "room.msg", "rate"); }
         for (const a of new Set(f.wake)) wokenBy.set(wkey(m.conversationId, a), { roomSeq: f.roomSeq, gen: ++gen, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
         d.turn({ conversationId: m.conversationId, peerId: f.peerId, roomId: f.roomId, agentIds: [...new Set(f.wake)], text: f.text, hostOrg: m.hostOrg, roomSeq: f.roomSeq, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
       },

@@ -11,6 +11,7 @@ import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { agentPairResolver, createToolHandlers } from "../src/domain/agent-tools.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
+import { openSqliteMirrors } from "../src/adapters/sqlite-mirrors.js";
 import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
@@ -2215,6 +2216,22 @@ describe("D93: full context everywhere; taint, not hiding, protects (owner 2026-
     owner(ada.dmId, "ping"); await router.idle();
     expect(calls.find((c) => c.agentId === "ada")!.prompt).not.toContain("RECALLPEER-ocelot");
     expect(orgsOf(ada.dmId, "RECALLPEER-REPLY")).toBe(JSON.stringify(["peer-acme"]));
+  });
+  it("#505: a read_room of a mirror (shared from another Orcie) that shows the host's line taints the turn and puts the host org in taint_orgs (mutation: no pulledIn for mirrors)", async () => {
+    const { ada } = world();
+    const m = store.createRoom({ title: "Hosted", agentIds: [] }); if (m === "no-agent") throw new Error("room");
+    const mirrors = openSqliteMirrors(dir, "w");
+    try {
+      mirrors.create({ conversationId: m.id, peerId: "peer-acme", roomId: "r1", roomName: "Hosted", hostOrg: "Acme (theirs)", createdAt: "2026-12-03T00:00:00Z" });
+      mirrors.addAgent(m.id, ada.id);
+    } finally { mirrors.close(); }
+    peerLine(m.id, "MIRRORPULL-ocelot plan");
+    script = ({ agentId }) => (agentId === "ada" ? { text: "MIRRORPULL-REPLY", tools: [["read_room", { room: "#hosted" }], ["remember", { text: "after the mirror read" }]] } : "NO_REPLY");
+    calls.length = 0;
+    owner(ada.dmId, "read the shared room"); await router.idle();
+    expect(calls.find((c) => c.agentId === "ada")!.prompt).not.toContain("MIRRORPULL-ocelot"); // not in the block: only the tool result shows it
+    const mem = openSqliteMemory(dir, "w"); expect(mem.notes(ada.id)).not.toContain("after the mirror read"); mem.close(); // tainted: the gated remember was refused
+    expect(orgsOf(ada.dmId, "MIRRORPULL-REPLY")).toBe(JSON.stringify(["peer-acme"]));
   });
   it("QA: an unreviewed line that reaches the block only as 'Possibly related' taints the turn (mutation: only the meanwhile lines count as sources)", async () => {
     const { ada, room } = world();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import { createTestCloud } from "../src/adapters/test-cloud.js";
-import { createNameStatement } from "../src/adapters/name-statement.js";
+import { createNameStatement, nameHeldBy } from "../src/adapters/name-statement.js";
 
 const T = 1_800_000_000;
 function setup(over: { keyBytes?: number; tamperName?: string; list?: "none" | "stale"; status?: number } = {}) {
@@ -18,6 +18,25 @@ function setup(over: { keyBytes?: number; tamperName?: string; list?: "none" | "
   const get = createNameStatement({ base: "http://127.0.0.1:9/", fetch: f, root: tc.rootPublic, keyList: () => held, refreshKeys: async () => { refreshed++; held = { token: list.token }; }, nowS: () => T });
   return { get, key, refreshed: () => refreshed, fetched: () => fetched };
 }
+
+describe("2b nameHeldBy with a real, checked name statement", () => {
+  const T2 = 1_800_000_000;
+  const lookup = (key: string) => {
+    const tc = createTestCloud(() => T2);
+    const list = tc.keyList({ version: 1 });
+    // the cloud's instance id ("inst_..") is not derived from the key, so it can never equal a pinned peer's key-derived hex
+    const f = (async (url: string) => new Response(tc.statement({ name: /names\/([^/]+)\/statement/.exec(url)![1]!, instanceId: "inst_4f5b0c", publicKey: key }), { status: 200 })) as unknown as typeof fetch;
+    return createNameStatement({ base: "http://127.0.0.1:9/", fetch: f, root: tc.rootPublic, keyList: () => ({ token: list.token }), refreshKeys: async () => undefined, nowS: () => T2 });
+  };
+  it("holds when the statement's key is the pinned key, whatever the instance ids look like", async () => {
+    const key = randomBytes(32);
+    expect(await nameHeldBy(lookup(key.toString("base64url")), "beta", key)).toBe(true);
+  });
+  it("does not hold when the name now belongs to another key, or has no statement", async () => {
+    expect(await nameHeldBy(lookup(randomBytes(32).toString("base64url")), "beta", randomBytes(32))).toBe(false);
+    expect(await nameHeldBy(async () => undefined, "beta", randomBytes(32))).toBe(false);
+  });
+});
 
 describe("D98 name statement check", () => {
   it("returns the checked name, instance id and 32-byte key", async () => {

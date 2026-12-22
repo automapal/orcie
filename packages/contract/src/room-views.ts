@@ -4,13 +4,14 @@
 // Host (the Orcie whose room it is), owner only, 2FA + CSRF like every owner write:
 //   POST   /api/conversations/:id/peers                        {peerId}  share the room with a paired Orcie: sends room.invite
 //   DELETE /api/conversations/:id/peers/:peerId                          take that Orcie out of this room: room.leave (no agentId)
+//   DELETE /api/conversations/:id/orcies/:peerId                         the same, final: the guest sees "Removed by" (c4-rooms §1, §8)
 //   DELETE /api/conversations/:id/remote-members/:peerId/:agentId        take one of its agents out: room.leave {agentId}; final
 // Guest (the Orcie it was shared with), owner only, 2FA + CSRF:
 //   POST   /api/peers/rooms/apply                              {identifier, roomId}  C4 r2: ask the host of a room to let this Orcie in: room.apply
 //        -> 200 {ok:true}, also for an unknown or not-offered room (design §3: no probing). 400 bad_identifier (before any fetch),
 //        429 rate_limited (6th in a day per identifier), 429 pending_full (51st pending). Errors are {error, code}, the same value in both.
 //   GET    /api/peers/rooms/pending                            -> {pending: RoomPendingItem[]}  expired left out; null fields are filled in 2b
-//   POST   /api/peers/rooms/pending/:id/answer                 {accept:boolean} -> 200 {ok:true}; 404 pending_not_found; 400 bad_body
+//   POST   /api/peers/rooms/pending/:id/answer                 {accept:boolean} -> 200 {ok:true}; 404 pending_not_found; 409 room_exists | room_limit (accepting an invite makes no room; the item stays); 400 bad_body
 //   POST   /api/conversations/:id/mirror/agents                {agentId} add one of the guest's own agents: room.agents {add}
 //   DELETE /api/conversations/:id/mirror/agents/:agentId                 take it out again: room.agents {remove}
 //   POST   /api/conversations/:id/mirror/leave                 {}        leave the room: room.leave (no agentId); final
@@ -64,6 +65,15 @@ export interface MirrorInfo {
   readonly hostActivity?: readonly RoomAgentActivity[];
 }
 
+/** An invite of ours to an Orcie we are not paired with yet: waiting for the pairing, then it goes out (host owner's view only). */
+export interface InvitePendingView {
+  /** `<name>.user.orcie.automapal.com`. */
+  readonly identifier: string;
+  readonly name: string;
+  /** ISO time the invite was made. It is dropped 7 days later, or when the name no longer belongs to that Orcie. */
+  readonly since: string;
+}
+
 /** On the host owner's view of a room it has shared. Members and viewers never get it (they see remote agents only as message senders). */
 export interface SharedWithView {
   readonly peerId: string;
@@ -110,6 +120,12 @@ export type RoomRouteRefusal =
   | "room_post_rate"
   /** D105: the host refused the post: the room is no longer shared with this Orcie. Nothing was stored here. */
   | "not_shared"
+  /** C4 r2, POST …/orcies: no active pairing holds that identifier (pair first). */
+  | "not_paired"
+  /** C4 r2, POST …/orcies: the name now belongs to a different Orcie than the pairing's pinned key; nothing was sent. */
+  | "name_changed"
+  /** C4 r2, POST …/orcies: the name statement could not be checked right now; nothing was sent, the pairing is unchanged. */
+  | "name_unchecked"
   /** D119: the agent is set to "Don't add to shared rooms" (or, for POST …/peers, one of the room's agents is); see AgentNotShareable. */
   | "agent_not_shareable";
 
@@ -120,6 +136,13 @@ const exactly = (v: Record<string, unknown>, keys: readonly string[]) => Object.
 /** Strict body checks: exactly these keys, ids in the contract's id alphabet. Anything else is a 400. */
 export function parseSharePeerBody(v: unknown): SharePeerBody | undefined {
   return isObj(v) && exactly(v, ["peerId"]) && typeof v["peerId"] === "string" && ID.test(v["peerId"]) ? { peerId: v["peerId"] } : undefined;
+}
+/** C4 r2: `POST /api/conversations/:id/orcies`, the host invites a paired Orcie by identifier. `name` is the identifier's label, already checked. */
+export interface InviteByIdentifierBody { identifier: string; name: string }
+export function parseInviteByIdentifierBody(v: unknown): InviteByIdentifierBody | undefined {
+  if (!isObj(v) || !exactly(v, ["identifier"])) return undefined;
+  const name = parseOrcieIdentifier(v["identifier"]);
+  return name === undefined ? undefined : { identifier: v["identifier"] as string, name };
 }
 /** C4 r2: `POST /api/peers/rooms/apply`. `name` is the identifier's label, already checked (400 `bad_identifier` otherwise, before any fetch). */
 export interface ApplyBody { identifier: string; name: string; roomId: string }
@@ -136,7 +159,7 @@ export function parseMirrorLeaveBody(v: unknown): MirrorLeaveBody | undefined {
 }
 
 /** C4 r2: the refusal codes of POST /api/peers/rooms/apply and of the answer route. */
-export const ROOM_PENDING_ERRORS = ["bad_identifier", "rate_limited", "pending_full", "pending_not_found", "bad_body"] as const;
+export const ROOM_PENDING_ERRORS = ["bad_identifier", "rate_limited", "pending_full", "pending_not_found", "bad_body", "room_exists", "room_limit"] as const;
 export type RoomPendingError = (typeof ROOM_PENDING_ERRORS)[number];
 /** C4 r2: one open application or invite, oldest first. title, org and fingerprint are null until slice 2b fills them. */
 export interface RoomPendingItem {
@@ -147,6 +170,10 @@ export interface RoomPendingItem {
   title: string | null;
   org: string | null;
   fingerprint: string | null;
+  /** Invites: the orgs the host listed for the room (c4-rooms §3 consent text). Absent for applications and when none were sent. */
+  orgs?: string[];
+  /** Whether a pairing with the sender's identifier already exists; false means accepting also pairs ("This also pairs your Orcie with <org>"). */
+  paired?: boolean;
   createdAt: string;
   expiresAt: string;
 }

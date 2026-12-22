@@ -5,7 +5,7 @@ const str = (description: string, max = 2000) => ({ type: "string", description,
 /** #206: an agent's place in the org chart, as HR gives it (hire_agent, set_agent_org). */
 const ORG_ARG = { type: "object", description: "Where the agent sits in the org chart.", properties: {
   team: str("Team, up to 60 characters.", 60),
-  manager: str("The name of the agent it reports to; empty for the owner.", 40),
+  manager: str("The name of the agent it reports to; empty or \"owner\" for the owner.", 40),
   responsibilities: str("What it is responsible for, up to 1000 characters.", 1000),
 }, additionalProperties: false } as const;
 
@@ -76,6 +76,7 @@ const ALL_TOOLS: readonly ToolDef[] = [
     inputSchema: { type: "object", properties: {
       name: str("The new agent's name: 1 to 40 letters, digits, spaces, _ or -.", 40),
       providerId: str("AI provider id; defaults to your own.", 40),
+      providerAccountId: str("Optional account of that provider to run on (an id from the owner's account list); refused if it isn't that provider's or isn't signed in.", 64),
       model: str("Model name; defaults to your own.", 80),
       resources: { type: "object", properties: { cpus: { type: "number", minimum: 0.25 }, memoryMb: { type: "integer", minimum: 256 } }, required: ["cpus", "memoryMb"], additionalProperties: false },
       profile: { type: "object", description: "What the new agent is for, from the owner's request. It becomes the agent's standing brief.", properties: {

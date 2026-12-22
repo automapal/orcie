@@ -38,11 +38,11 @@ function fakeApi(features: unknown) {
 
 describe("session features", () => {
   it("reads only a literal true as on", () => {
-    expect(Api.features(undefined as never)).toEqual({ requests: false, files: false, browser: false, vault: false, vm: false, invites: false, exports: false, lan: false, tailscale: false, sharedAgents: false });
-    expect(Api.features({ ...base, features: { requests: "true", files: 1, browser: "yes", vault: "on", vm: "on", invites: "true", exports: "true", lan: "true", tailscale: "true", sharedAgents: "true" } } as never)).toEqual({ requests: false, files: false, browser: false, vault: false, vm: false, invites: false, exports: false, lan: false, tailscale: false, sharedAgents: false });
+    expect(Api.features(undefined as never)).toEqual({ requests: false, files: false, browser: false, vault: false, vm: false, invites: false, exports: false, lan: false, tailscale: false, sharedAgents: false, drain: false });
+    expect(Api.features({ ...base, features: { requests: "true", files: 1, browser: "yes", vault: "on", vm: "on", invites: "true", exports: "true", lan: "true", tailscale: "true", sharedAgents: "true", drain: "true" } } as never)).toEqual({ requests: false, files: false, browser: false, vault: false, vm: false, invites: false, exports: false, lan: false, tailscale: false, sharedAgents: false, drain: false });
     expect(Api.features({ ...base, features: { exports: 1 } } as never).exports).toBe(false);
     expect(Api.features({ ...base, features: { lan: 1 } } as never).lan).toBe(false);
-    expect(Api.features({ ...base, features: { requests: true, files: true, browser: true, vault: true, vm: true, invites: true, exports: true, lan: true, tailscale: true, sharedAgents: true } } as never)).toEqual({ requests: true, files: true, browser: true, vault: true, vm: true, invites: true, exports: true, lan: true, tailscale: true, sharedAgents: true });
+    expect(Api.features({ ...base, features: { requests: true, files: true, browser: true, vault: true, vm: true, invites: true, exports: true, lan: true, tailscale: true, sharedAgents: true, drain: true } } as never)).toEqual({ requests: true, files: true, browser: true, vault: true, vm: true, invites: true, exports: true, lan: true, tailscale: true, sharedAgents: true, drain: true });
   });
   it.each([["missing", undefined], ["off", { requests: false, files: false }]])("never calls /api/requests when the field is %s, and shows no bell", async (_n, f) => {
     const api = fakeApi(f);

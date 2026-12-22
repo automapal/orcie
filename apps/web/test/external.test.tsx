@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Api, ApiError, isExternalToken, safeEndpoint } from "../src/api";
-import { AddExternalDialog, TokenPanel } from "../src/ExternalAgent";
+import { AddExternalDialog, LinkPanel, TokenPanel } from "../src/ExternalAgent";
 import { AgentMenu, LayoffDialog, type AgentMenuActions } from "../src/AgentMenu";
 
 const TOKEN = "xt_" + "A".repeat(43);
@@ -140,5 +140,100 @@ describe("presence and listener wording (X review)", () => {
     unmount();
     render(<TokenPanel name="laptop" token={TOKEN} endpoint="http://100.101.1.2:7790/x/v1" onClose={() => undefined} />);
     expect(screen.queryByTestId("external-loopback")).toBeNull();
+  });
+});
+
+// BYO slice 2: a pairing code for an existing agent. One command, the code, a countdown, and waiting / linked / last seen.
+describe("link code (BYO slice 2)", () => {
+  const json2 = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+  it("api: posts an empty body, reads the status, and drops a malformed code", async () => {
+    const calls: [string, string | undefined][] = [];
+    const f = vi.fn(async (u: RequestInfo | URL, i?: RequestInit) => {
+      calls.push([`${i?.method ?? "GET"} ${String(u)}`, i?.body as string | undefined]);
+      if (String(u) === "/api/session") return json2({ csrfToken: "t" });
+      if (i?.method === "POST") return json2(calls.length > 3 ? { code: "<b>x</b>", expiresAt: "2030-01-01T00:00:00.000Z" } : { code: "K7QM-2XPD", expiresAt: "2030-01-01T00:00:00.000Z" });
+      return json2({ pending: true, expiresAt: "2030-01-01T00:00:00.000Z", linked: true, lastSeenAt: "2029-12-31T23:59:00.000Z" });
+    });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    expect(await api.issueLinkCode("a_1")).toEqual({ code: "K7QM-2XPD", expiresAt: "2030-01-01T00:00:00.000Z" });
+    expect(calls.at(-1)).toEqual(["POST /api/agents/a_1/link-code", "{}"]);
+    expect(await api.linkStatus("a_1")).toEqual({ pending: true, expiresAt: "2030-01-01T00:00:00.000Z", linked: true, lastSeenAt: "2029-12-31T23:59:00.000Z" });
+    await api.linkStatus("a_1");
+    await expect(api.issueLinkCode("a_1")).rejects.toThrow();
+  });
+  const mk = (over: Partial<{ issue: () => Promise<{ code: string; expiresAt: string }>; status: () => Promise<{ pending: boolean; expiresAt?: string; linked: boolean; linkedAt?: string; lastSeenAt?: string }> }> = {}) => {
+    const t0 = Date.now();
+    return {
+      issue: vi.fn(over.issue ?? (async () => ({ code: "K7QM-2XPD", expiresAt: new Date(t0 + 600_000).toISOString() }))),
+      status: vi.fn(over.status ?? (async () => ({ pending: true, expiresAt: new Date(t0 + 600_000).toISOString(), linked: false }))),
+    };
+  };
+  it("shows one command with the code, a countdown and 'waiting'; never a token", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    try {
+      const m = mk();
+      render(<LinkPanel name="laptop" endpoint="http://10.0.0.2:7790/x/v1" issue={m.issue} status={m.status} onClose={() => undefined} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(m.issue).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("link-command")).toHaveTextContent("orcie-external link --cli claude --code K7QM-2XPD --url http://10.0.0.2:7790/x/v1");
+      expect(screen.getByTestId("link-countdown")).toHaveTextContent("10:00");
+      expect(screen.getByTestId("link-status")).toHaveTextContent(/waiting/i);
+      await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+      expect(screen.getByTestId("link-countdown")).toHaveTextContent("8:5");
+      expect(document.body.textContent).not.toMatch(/orx_/);
+      expect(screen.getByTestId("link-mcp-command")).toHaveTextContent(/^orcie-external mcp$/);
+      expect(screen.getByTestId("link-mcp-copy")).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+  it("switches to linked with last seen when the code is spent, and says so when it ran out", async () => {
+    vi.useFakeTimers();
+    try {
+      const t0 = Date.now();
+      let linked = false;
+      const m = mk({ status: async () => linked ? { pending: false, linked: true, linkedAt: new Date(t0 + 1000).toISOString(), lastSeenAt: new Date(t0).toISOString() } : { pending: true, expiresAt: new Date(t0 + 600_000).toISOString(), linked: false } });
+      render(<LinkPanel name="laptop" endpoint="http://10.0.0.2:7790/x/v1" issue={m.issue} status={m.status} onClose={() => undefined} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      linked = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(screen.getByTestId("link-status")).toHaveTextContent(/linked/i);
+      expect(screen.getByTestId("link-last-seen")).toBeInTheDocument();
+      expect(screen.queryByTestId("link-command")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+  it("does not say linked from a last-seen that is older than this code", async () => {
+    vi.useFakeTimers();
+    try {
+      const t0 = Date.now();
+      const m = mk({ status: async () => ({ pending: false, linked: true, linkedAt: new Date(t0 - 3_600_000).toISOString(), lastSeenAt: new Date(t0 - 60_000).toISOString() }) });
+      render(<LinkPanel name="laptop" endpoint="http://10.0.0.2:7790/x/v1" issue={m.issue} status={m.status} onClose={() => undefined} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(screen.getByTestId("link-status")).not.toHaveTextContent(/^linked/i);
+      expect(screen.queryByTestId("link-last-seen")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+  it("expires after 10 minutes and offers a new code", async () => {
+    vi.useFakeTimers();
+    try {
+      const m = mk({ status: async () => ({ pending: false, linked: false }) });
+      render(<LinkPanel name="laptop" endpoint="http://10.0.0.2:7790/x/v1" issue={m.issue} status={m.status} onClose={() => undefined} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(601_000); });
+      expect(screen.getByTestId("link-status")).toHaveTextContent(/expired/i);
+      await act(async () => { fireEvent.click(screen.getByTestId("link-new")); });
+      expect(m.issue).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+  it("explains when the listener isn't running, and a failed issue says so in its own words", async () => {
+    const m = mk({ issue: async () => { throw new ApiError(404, "not_found"); } });
+    render(<LinkPanel name="laptop" endpoint={null} issue={m.issue} status={m.status} onClose={() => undefined} />);
+    await waitFor(() => expect(screen.getByTestId("link-error")).toHaveTextContent("not found"));
+  });
+  it("is reached from the agent menu for an external agent", async () => {
+    const m = mk();
+    const actions = { external: { rotate: async () => TOKEN, revoke: async () => undefined, endpoint: async () => "http://10.0.0.2:7790/x/v1", loadDeny: async () => [], saveDeny: async () => [], others: () => [], issueLink: m.issue, linkStatus: m.status } } as unknown as AgentMenuActions;
+    render(<AgentMenu agent={{ id: "a_ext1", name: "laptop", kind: "external" }} actions={actions} onLaidOff={() => undefined} />);
+    fireEvent.click(screen.getByTestId("agent-menu"));
+    await act(async () => { fireEvent.click(screen.getByTestId("external-link-code")); });
+    await waitFor(() => expect(screen.getByTestId("link-command")).toHaveTextContent("K7QM-2XPD"));
   });
 });

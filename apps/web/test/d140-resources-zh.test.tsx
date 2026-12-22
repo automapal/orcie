@@ -15,7 +15,7 @@ describe("D140 Resources and model in zh-CN", () => {
       load={async () => ({ host, models: ["sonnet", "opus"] })} />);
     expect(await screen.findByTestId("resources-host")).toHaveTextContent("Docker 有 8 核 CPU 和 16 GB 内存。单个智能体最多可用 12 GB");
     expect(screen.getByRole("dialog")).toHaveTextContent("资源和模型：Ada");
-    expect(screen.getByTestId("resources-preset")).toHaveTextContent("Small：1 核 CPU，2 GB");
+    expect(screen.getByTestId("resources-preset")).toHaveTextContent("小：1 核 CPU，2 GB");
     expect(screen.getByTestId("resources-model")).toHaveTextContent("Sonnet 5.5：均衡（当前）");
     expect(screen.getByTestId("resources-disk-used")).toHaveTextContent("已用 3 / 10 GB");
     expect(screen.getByTestId("resources-disk")).toHaveTextContent("文件磁盘");
@@ -31,7 +31,7 @@ describe("D140 Resources and model in zh-CN", () => {
   });
   it("every refusal and model name is Chinese", () => {
     act(() => setLocale("zh-CN"));
-    const codes = ["limits_failed", "model_not_supported", "model_not_for_provider", "provider_via_resources", "provider_switch_running", "provider_not_signed_in", "disk_too_small",
+    const codes = ["limits_failed", "model_not_supported", "model_not_for_provider", "provider_via_resources", "provider_switch_running", "provider_not_signed_in", "account_not_for_provider", "disk_too_small",
       "disk_shrink_needs_stop", "disk_resize_running", "disk_resize_failed", "no_disk", "bad_resources"];
     const texts = codes.map((c) => resourcesErrorText(new ApiError(400, c)));
     expect(new Set(texts).size).toBe(codes.length);

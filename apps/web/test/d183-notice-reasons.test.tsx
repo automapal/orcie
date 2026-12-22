@@ -14,7 +14,7 @@ const A = { agent: "Ada" };
 const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = {
   "turn.provider_unavailable": { ...A, provider: "claude" }, "turn.provider_signed_out": { ...A, provider: "claude" }, "turn.no_provider_signed_in": {},
   "turn.model_not_supported": { ...A, provider: "openai", model: "gpt-x" }, "turn.codex_model_not_supported": { ...A, model: "gpt-x" },
-  "turn.container_down": A, "turn.provider_limit": A, "turn.images_building": A, "turn.failed": A, "turn.no_answer": A,
+  "turn.container_down": A, "turn.provider_limit": A, "turn.host_folder_shared": A, "turn.host_not_claude": A, "turn.images_building": A, "turn.failed": A, "turn.no_answer": A,
   "turn.stopped_vault": A, "turn.restart_gave_up": { ...A, count: 3 }, "turn.model_reset": { ...A, model: "m2" },
   "limit.daily_reached": { ...A, kind: "tokens", limit: 1000000, day: "2026-12-18" }, "wake.cap_in_a_row": { ...A, count: 5 },
   "wake.cap_today": A, "wake.missed_while_away": A, "guest.tools_refused": A,
@@ -28,7 +28,7 @@ const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = 
   "member.dm_limit": {}, "member.dm_limit_owner": { name: "Kim", limit: 20, agent: "Ada" },
   "room.agent_joined": A, "room.agent_left": A, "room.name_clash": { name: "Ada", org: "Acme" }, "room.shared_from": { org: "Acme" },
   "room.shared_with_org": { host: "Acme", org: "Beta" }, "room.removed_by_host": { host: "Acme" }, "room.agent_removed_by_host": { host: "Acme", agent: "Ada" },
-  "room.pairing_cut": {}, "room.ended_by_host": { host: "Acme" }, "room.guest_joined": { name: "Kim", org: "Acme" }, "room.guest_left": { name: "Kim", org: "Acme" },
+  "room.pairing_cut": {}, "room.ended_by_host": { host: "Acme" }, "room.guest_joined": { name: "Kim", org: "Acme" }, "room.guest_left": { name: "Kim", org: "Acme" }, "room.guest_slow": { org: "Acme" },
   "guest.cannot_answer": A, "guest.owner_cannot_answer": { ...A, room: "design" },
 };
 const SERVER = "The server's English.";

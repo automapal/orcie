@@ -4,7 +4,8 @@ import { callOutcome, endReason, errorSummaryText } from "./activity-reason";
 import { normalizePauseEvent } from "./pause-state";
 import { normalizeBrowserState } from "./browser/state";
 import { normalizeHirePlan } from "./hire-plan";
-import { normalizeProviderSetup, type ProviderSetupProgress } from "./api";
+import { normalizeProviderSetup, type ProviderSetupStatus } from "./api";
+import { normalizeServerDrain, type ServerDrain } from "./drain";
 import type { HirePlanView } from "./contract";
 import type { BrowserState } from "./contract";
 import { assertNever, isValidId, type ActivityEndReason, type AgentStatus, type MessageView, type StreamEvent, type ThreadSummary } from "./contract";
@@ -49,7 +50,9 @@ export interface StreamState {
   /** C4 #359: remote agents' live state per conversation (`room_activity`, owner only, live only) over the fetched room view. */
   readonly roomActivity?: Readonly<Record<string, Readonly<Record<string, RemoteActivity>>>> | undefined;
   /** #385: providers' image build/bootstrap progress from the owner-only `provider-setup` event. */
-  readonly providerSetup?: Readonly<Record<string, ProviderSetupProgress>> | undefined;
+  readonly providerSetup?: Readonly<Record<string, ProviderSetupStatus>> | undefined;
+  /** #453: upgrade drain state from the owner-only `server-drain` event (control state, kept across reconnects like pause). */
+  readonly serverDrain?: ServerDrain | undefined;
 }
 
 /** C4 #359: what another Orcie's agent is doing in a shared room (or a host agent in a mirror), display only. */
@@ -64,8 +67,7 @@ const isRemoteActivityState = (v: unknown): v is RemoteActivity["state"] => v ==
 const ROOM_ACTIVITY_TOOL = /^[A-Za-z0-9_.-]{1,40}$/;
 /** The contract's `room_activity` stream event; spelled locally so this file also builds against an older contract copy. */
 type RoomActivityStreamEvent = { readonly id: number; readonly type: "room_activity"; readonly conversationId: unknown; readonly agentId: unknown; readonly state: unknown; readonly tool?: unknown; readonly name?: unknown };
-type ProviderSetupStreamEvent = { readonly id: number; readonly type: "provider-setup"; readonly providerId?: unknown; readonly state?: unknown; readonly steps?: unknown; readonly step?: unknown; readonly percent?: unknown; readonly error?: unknown };
-type WebStreamEvent = StreamEvent | RoomActivityStreamEvent | ProviderSetupStreamEvent;
+type WebStreamEvent = StreamEvent | RoomActivityStreamEvent;
 
 export interface ActivityCall {
   readonly id: string; readonly tool: string; readonly summary: string; readonly startedAt: string;
@@ -242,14 +244,17 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       return base;
     case "room_pending":
       return { ...base, roomPending: { waiting: typeof ev.waiting === "number" && Number.isSafeInteger(ev.waiting) && ev.waiting >= 0 ? ev.waiting : (state.roomPending?.waiting ?? 0), changes: (state.roomPending?.changes ?? 0) + 1 } };
+    case "server-drain": {
+      // #453: an upgrade started or finished draining, or the set of running turns changed. A malformed event is ignored.
+      const drain = normalizeServerDrain(ev);
+      if (!drain) return base;
+      return { ...base, serverDrain: drain };
+    }
     case "provider-setup": {
-      // #385: a provider's build/bootstrap progress changed. The provider id is validated; a malformed event is dropped.
-      const raw = ev as unknown as { providerId?: unknown; id?: unknown; state?: unknown; steps?: unknown; step?: unknown; percent?: unknown; error?: unknown };
-      const pid = typeof raw.providerId === "string" && isValidId(raw.providerId) ? raw.providerId
-        : typeof raw.id === "string" && isValidId(raw.id) ? raw.id : undefined;
-      if (!pid) return base;
-      const progress = normalizeProviderSetup(raw);
-      return { ...base, providerSetup: { ...(state.providerSetup ?? {}), [pid]: progress } };
+      // #385: a provider's build progress changed (contract ProviderSetupStatus). The provider id is validated; a malformed event is dropped.
+      const raw = ev as unknown as { providerId?: unknown };
+      if (typeof raw.providerId !== "string" || !isValidId(raw.providerId)) return base;
+      return { ...base, providerSetup: { ...(state.providerSetup ?? {}), [raw.providerId]: normalizeProviderSetup(ev) } };
     }
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.

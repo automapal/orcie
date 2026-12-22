@@ -11,7 +11,7 @@
 export const NOTICE_REASONS = [
   // Turns that could not run or failed
   "turn.provider_unavailable", "turn.provider_signed_out", "turn.no_provider_signed_in", "turn.model_not_supported", "turn.codex_model_not_supported",
-  "turn.container_down", "turn.provider_limit", "turn.images_building", "turn.failed", "turn.no_answer",
+  "turn.container_down", "turn.provider_limit", "turn.host_folder_shared", "turn.host_not_claude", "turn.images_building", "turn.failed", "turn.no_answer",
   "turn.stopped_vault", "turn.restart_gave_up", "turn.model_reset",
   // Limits and wakes
   "limit.daily_reached", "wake.cap_in_a_row", "wake.cap_today", "wake.missed_while_away",
@@ -24,7 +24,7 @@ export const NOTICE_REASONS = [
   "member.dm_limit", "member.dm_limit_owner",
   // Rooms, shared rooms (mirrors) and guests
   "room.agent_joined", "room.agent_left", "room.name_clash", "room.shared_from", "room.shared_with_org", "room.removed_by_host",
-  "room.agent_removed_by_host", "room.pairing_cut", "room.ended_by_host", "room.guest_joined", "room.guest_left",
+  "room.agent_removed_by_host", "room.pairing_cut", "room.ended_by_host", "room.guest_joined", "room.guest_left", "room.guest_slow",
   "guest.cannot_answer", "guest.owner_cannot_answer",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];

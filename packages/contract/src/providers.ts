@@ -98,7 +98,7 @@ export interface ProviderModelsView {
   readonly unsupported?: readonly string[];
 }
 
-export type ProviderRefusal = "model_not_for_provider" | "provider_via_resources" | "provider_not_signed_in" | "model_not_supported";
+export type ProviderRefusal = "account_not_for_provider" | "model_not_for_provider" | "provider_via_resources" | "provider_not_signed_in" | "model_not_supported";
 
 /**
  * Signing in to a provider from the web (P1, Settings → AI providers), D49. OpenAI signs in only with the owner's ChatGPT
@@ -135,7 +135,7 @@ export type ProviderRefusal = "model_not_for_provider" | "provider_via_resources
  *                                 computer running Orcie. The server never falls back to another flow by itself.
  *   provider_unreachable     502  OpenAI could not be reached, or answered with something unusable (a link off its host included).
  */
-export interface DeviceSignInStart { readonly id: string; readonly verificationUrl: string; readonly userCode: string; readonly expiresAt: string }
+export interface DeviceSignInStart { readonly accountId?: string; readonly id: string; readonly verificationUrl: string; readonly userCode: string; readonly expiresAt: string }
 export type DeviceSignInStatus = "waiting" | "done" | "expired" | "denied";
 export type ProviderCredentialRefusal = "provider_unknown" | "sign_in_not_here" | "sign_in_with_chatgpt" | "2fa_required" | "signin_in_progress" | "device_code_unavailable" | "provider_unreachable" | "token_invalid" | "bad_request";
 
@@ -167,3 +167,70 @@ export const isClaudeToken = (cleaned: string): boolean => cleaned.length <= CLA
 
 /** The fixed text for `token_invalid`: says what's expected, never what was sent. */
 export const CLAUDE_TOKEN_HINT = "Paste the token that `claude setup-token` printed (it starts with sk-ant-oat).";
+
+/**
+ * #385: building a provider's agent image from the web (Settings → AI providers). Owner only, two-step passed.
+ * POST /api/providers/:id/setup -> 202 ProviderSetupStatus. Starts the build, or retries one that failed. A second POST while a
+ *   build runs starts nothing and returns the current state (still 202). A provider that is already ready returns 200 `ready`.
+ * GET /api/providers/:id/setup -> 200 ProviderSetupStatus.
+ * Both: 404 `provider_unknown` for a provider this install doesn't know; only providers the install lists as set-up-able build.
+ * Each change is also sent on the owner's stream as a `provider-setup` event with this body plus `providerId`.
+ * `error` is plain words (never a stack trace). Audited: provider.setup_started, provider.setup_done, provider.setup_failed.
+ */
+export type ProviderSetupState = "idle" | "building" | "ready" | "failed";
+export const PROVIDER_SETUP_STEPS = ["pull", "build", "bootstrap", "verify"] as const;
+export type ProviderSetupStepId = (typeof PROVIDER_SETUP_STEPS)[number];
+/** Why a setup failed, for the page to word in the owner's language. `error` keeps the plain English text. */
+export const PROVIDER_SETUP_ERROR_CODES = ["build_failed", "verify_failed", "interrupted", "unknown"] as const;
+export type ProviderSetupErrorCode = (typeof PROVIDER_SETUP_ERROR_CODES)[number];
+export interface ProviderSetupStatus {
+  readonly state: ProviderSetupState;
+  readonly steps: readonly ProviderSetupStepId[];
+  /** 0-based index of the step being worked on (the last one when ready). */
+  readonly step: number;
+  /** 0..100 over the whole setup. */
+  readonly percent: number;
+  readonly error?: string;
+  /** Present with `error` when state is failed. build_failed: Docker or the image build failed; verify_failed: built but not usable;
+   *  interrupted: the build was stopped (timed out or killed); unknown: anything else. */
+  readonly errorCode?: ProviderSetupErrorCode;
+}
+
+/**
+ * #474: several accounts (or API keys) per provider; each agent picks the one it uses. Owner only, CSRF, two-step passed.
+ * GET /api/providers/:id/accounts -> 200 ProviderAccountsView { accounts }, oldest first. 404 `provider_unknown`.
+ * Add: the existing sign-in / key flow with `label` in its body (POST /api/providers/:id/signin, PUT /api/providers/gemini/signin,
+ *   PUT /api/providers/:id with a key). A `label` makes a NEW account and never replaces one; the flow's own answers carry the new
+ *   account's `accountId` (DeviceSignInStart.accountId; the done status and the 204 stay as they are; a key pasted with a label answers 200 {accountId}).
+ *   Without `label` the flow acts on the account labelled "Default" (made if none), as before.
+ * PATCH /api/providers/:id/accounts/:accountId {label} -> 200 {account}: rename. 404 `account_unknown`.
+ * DELETE /api/providers/:id/accounts/:accountId -> 204: signs that account out. Agents using it keep their records and
+ *   their turns are refused as for a signed-out provider (status `provider_signed_out`, shown in Needs-you each); they are
+ *   never moved to another account. DELETE /api/providers/:id signs out every account of the provider.
+ * `label`: 1 to PROVIDER_ACCOUNT_LABEL_MAX characters after trimming, unique per provider (409 `label_taken`); 400 `bad_label`.
+ * Migration: each provider's existing login is the account "Default"; every existing agent points at it.
+ * Agents: AgentView.providerAccountId; CreateAgentBody.providerAccountId and SetResourcesBody.providerAccountId choose it
+ *   (absent on hire: the provider's first signed-in account). 400 `account_not_for_provider` (not that provider's, or unknown),
+ *   400 `provider_not_signed_in` (that account is signed out). Changing the account of an agent is a provider switch (D100):
+ *   turns finish, then the container restarts. Usage rows carry providerAccountId.
+ * Audited (provider id and account id and label only, never a credential): provider.account_added, provider.account_removed,
+ *   agent.account_changed (from -> to).
+ */
+export const PROVIDER_ACCOUNT_LABEL_MAX = 60;
+export type ProviderAccountKind = "oauth" | "key";
+export interface ProviderAccount {
+  readonly id: string;
+  readonly providerId: string;
+  readonly label: string;
+  readonly signedIn: boolean;
+  readonly kind: ProviderAccountKind;
+  readonly addedAt: string;
+}
+export interface ProviderAccountsView { readonly accounts: readonly ProviderAccount[] }
+export interface RenameProviderAccountBody { readonly label: string }
+export type ProviderAccountRefusal = "account_unknown" | "label_taken" | "bad_label";
+/** Trimmed label, or undefined when it is empty or too long. */
+export const normalizeAccountLabel = (s: string): string | undefined => {
+  const t = s.trim();
+  return t.length >= 1 && [...t].length <= PROVIDER_ACCOUNT_LABEL_MAX ? t : undefined;
+};

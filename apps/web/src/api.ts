@@ -5,10 +5,11 @@ import { purposeProblem } from "./roomPurpose";
 import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
-import { USAGE_RANGES, type UsageRange } from "./contract";
-import { isClaudeToken, normalizeClaudeToken, parseRelayAddress } from "./contract";
+import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
+import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
+export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
 import { callOutcome, endReason, errorSummaryText } from "./activity-reason";
@@ -23,6 +24,7 @@ import {
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
+import { normalizeServerDrain, type ServerDrain } from "./drain";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
 import { normalizeBrowserView } from "./browser/state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
@@ -222,8 +224,34 @@ function hostAgentsOf(v: unknown): HostAgentsState {
   const since = typeof o?.since === "string" && !Number.isNaN(Date.parse(o.since)) ? o.since : undefined;
   return o?.on === true ? { on: true, ...(since ? { since } : {}) } : { on: false };
 }
+/** #195: one tmux session running on the owner's Mac, as GET /api/host/tmux-sessions lists it. [automapal-orcie-fe-4] */
+export interface HostTmuxSession {
+  readonly name: string;
+  readonly windows: number;
+  readonly attached: boolean;
+  readonly folder: string;
+  readonly command: string;
+  /** Set when another host agent is linked to this session already. */
+  readonly linkedTo?: string;
+}
+function tmuxSessionsOf(v: unknown): readonly HostTmuxSession[] {
+  const list = (v as { sessions?: unknown } | null | undefined)?.sessions;
+  if (!Array.isArray(list)) throw new Error("bad tmux sessions answer");
+  return list.flatMap((x) => {
+    const o = x as Record<string, unknown>;
+    if (typeof o?.["name"] !== "string" || o["name"] === "" || typeof o["folder"] !== "string") return [];
+    const linkedTo = typeof o["linkedTo"] === "string" && o["linkedTo"] !== "" ? o["linkedTo"] : undefined;
+    return [{ name: o["name"], windows: typeof o["windows"] === "number" && Number.isFinite(o["windows"]) && o["windows"] >= 0 ? Math.trunc(o["windows"]) : 0,
+      attached: o["attached"] === true, folder: o["folder"], command: typeof o["command"] === "string" ? o["command"] : "", ...(linkedTo ? { linkedTo } : {}) }];
+  });
+}
+/** #195: POST /api/host/links body; the server answers 201 with the agent (409 tmux_session_linked | tmux_session_gone). */
+export interface HostLinkBody { readonly name: string; readonly session: string; readonly model?: string }
+
 /** C4 r2: one waiting invite (they offer a room) or application (they ask to join ours). */
-export interface PendingRoomRequest { readonly id: number; readonly kind: "invite" | "apply"; readonly identifier: string; readonly org: string | null; readonly fingerprint: string | null; readonly roomId: string; readonly title: string | null; readonly createdAt: string | number; readonly expiresAt: string | number }
+export interface PendingRoomRequest { readonly id: number; readonly kind: "invite" | "apply"; readonly identifier: string; readonly org: string | null; readonly fingerprint: string | null; readonly roomId: string; readonly title: string | null; readonly createdAt: string | number; readonly expiresAt: string | number;
+  /** Invites only: the host's org list for the room (the host's claim; this Orcie cannot verify it). */ readonly orgs?: readonly string[];
+  /** A pairing with the sender already exists. `false` = accepting also pairs this Orcie with them. */ readonly paired?: boolean }
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
@@ -265,7 +293,12 @@ export function agentActivityOf(v: unknown): AgentActivityRow[] {
 }
 /** #393: one UTC day of an agent's usage (pricedTokens), oldest first; absent from an older server. */
 export interface UsageDay { readonly day: string; readonly pricedTokens: number }
-export interface UsageLine extends UsageTokens { readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean; readonly daily?: readonly UsageDay[] }
+export interface UsageLine extends UsageTokens {
+  readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number;
+  /** #474 slice 2 / #454: on an agent row, the provider, model and account the usage ran on; `ranDiffers` is the server's verdict against the agent's set model. */
+  readonly ranModel?: string; readonly ranDiffers?: boolean; readonly ranProviderId?: string; readonly providerAccountId?: string;
+  readonly costUsd?: number | null; readonly included?: boolean; readonly daily?: readonly UsageDay[];
+}
 export interface UsagePair extends UsageTokens { readonly person: string; readonly agent: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
 export interface UsageReport { readonly range: UsageRange; readonly since?: string; readonly people: readonly UsageLine[]; readonly agents: readonly UsageLine[]; readonly pairs: readonly UsagePair[]; readonly pricesDate: string }
 const KEY = /^[^\u0000-\u001f<>]{1,120}$/; // person ids, `system`, `guest:<org>` (an org's name may be any text), agent ids
@@ -290,11 +323,20 @@ export function usageReportOf(v: unknown, range: UsageRange): UsageReport {
   const daily = (x: unknown): UsageDay[] | undefined => Array.isArray(x)
     ? x.slice(0, 31).flatMap((d): UsageDay[] => { const r = (d && typeof d === "object" ? d : {}) as Record<string, unknown>; const day = dayOf(r["day"]); return day ? [{ day, pricedTokens: count(r["pricedTokens"]) }] : []; })
     : undefined;
-  const line = (r: Record<string, unknown>): UsageLine[] => { const d = daily(r["daily"]); return typeof r["key"] === "string" && KEY.test(r["key"]) && typeof r["name"] === "string" ? [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r), ...(d ? { daily: d } : {}) }] : []; };
+  // #474 slice 2: an agent row says which provider and account it ran on; a people row never does.
+  const line = (r: Record<string, unknown>, agent: boolean): UsageLine[] => {
+    const d = daily(r["daily"]);
+    if (!(typeof r["key"] === "string" && KEY.test(r["key"]) && typeof r["name"] === "string")) return [];
+    const ranProviderId = agent && typeof r["ranProviderId"] === "string" && KEY.test(r["ranProviderId"]) ? r["ranProviderId"] : undefined;
+    const ranModel = agent && typeof r["ranModel"] === "string" && KEY.test(r["ranModel"]) ? r["ranModel"] : undefined;
+    const ranDiffers = agent && r["ranDiffers"] === true ? true : undefined;
+    const providerAccountId = agent && typeof r["providerAccountId"] === "string" && KEY.test(r["providerAccountId"]) ? r["providerAccountId"] : undefined;
+    return [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r), ...(ranModel ? { ranModel } : {}), ...(ranDiffers ? { ranDiffers } : {}), ...(ranProviderId ? { ranProviderId } : {}), ...(providerAccountId ? { providerAccountId } : {}), ...(d ? { daily: d } : {}) }];
+  };
   const pair = (r: Record<string, unknown>): UsagePair[] => typeof r["person"] === "string" && KEY.test(r["person"]) && typeof r["agent"] === "string" && KEY.test(r["agent"]) ? [{ person: r["person"], agent: r["agent"], ...nums(r), ...money(r) }] : [];
   const day = (x: unknown) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);
   const since = day(o["since"]);
-  return { range, ...(since ? { since } : {}), people: list(o["people"]).flatMap(line), agents: list(o["agents"]).flatMap(line), pairs: list(o["pairs"]).flatMap(pair), pricesDate: day(o["pricesDate"]) ?? "" };
+  return { range, ...(since ? { since } : {}), people: list(o["people"]).flatMap((r) => line(r, false)), agents: list(o["agents"]).flatMap((r) => line(r, true)), pairs: list(o["pairs"]).flatMap(pair), pricesDate: day(o["pricesDate"]) ?? "" };
 }
 
 /** D119: a shared room the agent is in, from 409 `agent_in_shared_rooms`. */
@@ -500,10 +542,14 @@ export function relaxedOf(v: unknown): RelaxedView {
 
 /** D114: a host agent's session as the page may trust it; undefined for a container agent or a bad answer. */
 export function hostOf(v: unknown): HostAgentView | undefined {
-  const o = v as { folder?: unknown; state?: unknown; off?: unknown } | null | undefined;
+  const o = v as { folder?: unknown; state?: unknown; off?: unknown; tmuxSession?: unknown; noHook?: unknown; attention?: unknown } | null | undefined;
   if (!o || typeof o !== "object" || typeof o.folder !== "string" || o.folder === "") return undefined;
   const state = o.state === "running" || o.state === "crashed" ? o.state : "stopped";
-  return { folder: o.folder, state, ...(o.off === true ? { off: true as const } : {}) };
+  // #195: keep the tmux link fields (tmuxSession / noHook / attention) alongside the folder and state. [automapal-orcie-fe-4]
+  const tmuxSession = typeof o.tmuxSession === "string" && o.tmuxSession !== "" ? o.tmuxSession : undefined;
+  const attention = o.attention === "not_claude" || o.attention === "folder_shared" ? o.attention : undefined;
+  return { folder: o.folder, state, ...(tmuxSession ? { tmuxSession, ...(o.noHook === true ? { noHook: true as const } : {}), ...(attention ? { attention } : {}) } : {}),
+    ...(o.off === true ? { off: true as const } : {}) };
 }
 
 /** D108: a conversation's own relaxed setting as the page may trust it; undefined when not sent (members, an older server). */
@@ -820,101 +866,24 @@ export function isOpenAISignInUrl(u: unknown): u is string {
   catch { return false; }
 }
 export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "chatgpt" | "google"; /** No agent image on this install yet: it can't be signed in to or hired until setup adds it. */ readonly notSetUp?: true; /** #385: a provider whose setup is running or failed in the UI; a ready provider has no setup field. */ readonly setup?: "missing" | "building" | "failed" }
-/** #385: one step of a provider's first-time image build and bootstrap, as the server reports it. */
-export type ProviderSetupState = "idle" | "building" | "done" | "error";
-export type ProviderSetupStepState = "pending" | "active" | "done" | "error";
-export interface ProviderSetupStep { readonly id: string; readonly label?: string; readonly state: ProviderSetupStepState }
-export interface ProviderSetupProgress {
-  readonly state: ProviderSetupState;
-  readonly steps: readonly ProviderSetupStep[];
-  /** The id of the step being worked on (or the next one before the first status arrives). */
-  readonly currentStep?: string;
-  readonly percent: number;
-  /** A stable code for a failed setup, and optional server text kept only as a fallback. */
-  readonly errorCode?: string;
-  readonly errorMessage?: string;
-  readonly etaSeconds?: number;
-}
-const SETUP_STEP_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/i;
-function setupStateOf(v: unknown): ProviderSetupState | undefined {
-  if (typeof v !== "string") return undefined;
-  const s = v.toLowerCase();
-  if (["building", "running", "queued", "starting", "started", "in_progress", "working"].includes(s)) return "building";
-  if (["done", "ready", "complete", "completed", "succeeded", "ok"].includes(s)) return "done";
-  if (["error", "failed", "failure"].includes(s)) return "error";
-  if (["idle", "none", "missing", "not_setup", "not_set_up"].includes(s)) return "idle";
-  return undefined;
-}
-function setupStepStateOf(v: unknown): ProviderSetupStepState | undefined {
-  if (typeof v !== "string") return undefined;
-  const s = v.toLowerCase();
-  if (["done", "complete", "completed", "ok", "succeeded", "ready"].includes(s)) return "done";
-  if (["active", "running", "current", "working", "in_progress"].includes(s)) return "active";
-  if (["error", "failed", "failure"].includes(s)) return "error";
-  if (["pending", "waiting", "queued", "todo", "idle"].includes(s)) return "pending";
-  return undefined;
-}
-/** #385: read the server's provider-setup progress defensively (unknown shapes read as idle; percents are 0..100). */
-export function normalizeProviderSetup(raw: unknown): ProviderSetupProgress {
+/** #385: the server's provider-setup status (contract ProviderSetupStatus), as GET/POST /api/providers/:id/setup and the
+ * owner-only `provider-setup` event carry it. */
+const SETUP_STATES: readonly ProviderSetupState[] = ["idle", "building", "ready", "failed"];
+/** #385: read the server's provider-setup status defensively: unknown states read as idle, percents are clamped to 0..100. */
+export function normalizeProviderSetup(raw: unknown): ProviderSetupStatus {
   const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-  const rawProgress = o.progress && typeof o.progress === "object" && !Array.isArray(o.progress) ? o.progress as Record<string, unknown> : undefined;
-  let state = setupStateOf(o.state) ?? setupStateOf(o.status) ?? setupStateOf(rawProgress?.state) ?? "idle";
-  const rawError = o.error ?? rawProgress?.error;
-  let errorCode: string | undefined;
-  let errorMessage: string | undefined;
-  const readError = (e: unknown) => {
-    if (typeof e === "string") {
-      if (e.length > 0 && e.length <= 64 && /^[a-z0-9][a-z0-9_-]*$/i.test(e)) errorCode ??= e;
-      else if (e.trim().length > 0) errorMessage ??= e.slice(0, 200);
-    } else if (e && typeof e === "object" && !Array.isArray(e)) {
-      const x = e as Record<string, unknown>;
-      if (typeof x.code === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(x.code)) errorCode ??= x.code;
-      else if (typeof x.error === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(x.error)) errorCode ??= x.error;
-      if (typeof x.message === "string" && x.message.trim().length > 0) errorMessage ??= x.message.slice(0, 200);
-    }
-  };
-  readError(rawError);
-  if (typeof o.errorCode === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(o.errorCode)) errorCode ??= o.errorCode;
-  if (typeof o.errorMessage === "string" && o.errorMessage.trim().length > 0) errorMessage ??= o.errorMessage.slice(0, 200);
-  if (errorCode || errorMessage) state = "error";
-  const rawSteps = Array.isArray(o.steps) ? o.steps : Array.isArray(rawProgress?.steps) ? rawProgress.steps : [];
-  const steps: Array<{ id: string; label?: string; state?: ProviderSetupStepState }> = [];
-  for (const item of rawSteps) {
-    if (typeof item === "string" && SETUP_STEP_ID.test(item)) steps.push({ id: item });
-    else if (item && typeof item === "object" && !Array.isArray(item)) {
-      const x = item as Record<string, unknown>;
-      const id = [x.id, x.key, x.name, x.step].find((v): v is string => typeof v === "string" && SETUP_STEP_ID.test(v));
-      if (!id) continue;
-      const label = typeof x.label === "string" && x.label.trim().length > 0 ? x.label.slice(0, 80) : undefined;
-      const st = setupStepStateOf(x.state ?? x.status);
-      steps.push({ id, ...(label ? { label } : {}), ...(st ? { state: st } : {}) });
-    }
-  }
-  const rawCurrent = o.currentStep ?? o.stepId ?? o.step ?? rawProgress?.currentStep ?? rawProgress?.step;
-  let currentStep: string | undefined;
-  if (typeof rawCurrent === "string" && SETUP_STEP_ID.test(rawCurrent)) currentStep = rawCurrent;
-  else if (typeof rawCurrent === "number" && Number.isInteger(rawCurrent) && steps.length > 0) {
-    // #385: `step` is a 0-based index into the steps list.
-    const i = Math.max(0, Math.min(steps.length - 1, rawCurrent));
-    currentStep = steps[i]!.id;
-  }
-  if (!currentStep) currentStep = steps.find((s) => s.state === "active")?.id ?? (state === "done" ? steps.at(-1)?.id : undefined);
-  const activeIndex = currentStep ? steps.findIndex((s) => s.id === currentStep) : steps.findIndex((s) => s.state === "active");
-  const doneIndex = state === "done" ? steps.length : activeIndex >= 0 ? activeIndex : steps.filter((s) => s.state === "done").length;
-  const normalizedSteps: ProviderSetupStep[] = steps.map((s, i) => {
-    const st = s.state ?? (i < doneIndex ? "done" : i === activeIndex && state !== "done" ? (state === "error" ? "error" : "active") : "pending");
-    return { id: s.id, ...(s.label ? { label: s.label } : {}), state: st };
-  });
-  if (!currentStep && normalizedSteps.length > 0) currentStep = normalizedSteps.find((s) => s.state === "active" || s.state === "error")?.id ?? normalizedSteps[0]!.id;
-  const rawPct = [o.percent, o.pct, rawProgress?.percent, rawProgress?.pct].find((v) => typeof v === "number" && Number.isFinite(v)) as number | undefined;
-  let percent: number;
-  if (rawPct !== undefined) percent = Math.round(Math.max(0, Math.min(100, rawPct)));
-  else if (state === "done") percent = 100;
-  else if (normalizedSteps.length > 0) percent = Math.round((normalizedSteps.filter((s) => s.state === "done").length / normalizedSteps.length) * 100);
-  else percent = 0;
-  const rawEta = [o.etaSeconds, o.estimateSeconds, rawProgress?.etaSeconds, rawProgress?.estimateSeconds].find((v) => typeof v === "number" && Number.isFinite(v) && v >= 0) as number | undefined;
-  return { state, steps: normalizedSteps, ...(currentStep ? { currentStep } : {}), percent,
-    ...(errorCode ? { errorCode } : {}), ...(errorMessage ? { errorMessage } : {}), ...(rawEta !== undefined ? { etaSeconds: rawEta } : {}) };
+  const state: ProviderSetupState = typeof o.state === "string" && (SETUP_STATES as readonly string[]).includes(o.state) ? o.state as ProviderSetupState : "idle";
+  const steps: ProviderSetupStepId[] = Array.isArray(o.steps)
+    ? o.steps.filter((s): s is ProviderSetupStepId => typeof s === "string" && (PROVIDER_SETUP_STEPS as readonly string[]).includes(s))
+    : [];
+  const rawStep = typeof o.step === "number" && Number.isFinite(o.step) ? Math.trunc(o.step) : 0;
+  const step = Math.max(0, Math.min(Math.max(0, steps.length - 1), rawStep));
+  const rawPct = typeof o.percent === "number" && Number.isFinite(o.percent) ? o.percent : state === "ready" ? 100 : 0;
+  const percent = Math.round(Math.max(0, Math.min(100, rawPct)));
+  const error = typeof o.error === "string" && o.error.trim().length > 0 ? o.error.trim().slice(0, 200) : undefined;
+  const errorCode = typeof o.errorCode === "string" && (PROVIDER_SETUP_ERROR_CODES as readonly string[]).includes(o.errorCode)
+    ? o.errorCode as ProviderSetupErrorCode : undefined;
+  return { state, steps, step, percent, ...(error ? { error } : {}), ...(errorCode ? { errorCode } : {}) };
 }
 /** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
 export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string;
@@ -932,6 +901,9 @@ export const DM_CAP_DEFAULT = 50;
 export const DM_CAP_MAX = 1000;
 /** D116: the cap on a people row, if the server sends one. */
 export const dmCapOf = (p: unknown): number | undefined => { const v = (p as { dmCap?: unknown } | null)?.dmCap; return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= DM_CAP_MAX ? v : undefined; };
+
+/** C4 r2: whether the invite went out now (`sent`) or waits for the D98 pairing to be accepted (`pairing`). */
+export type InviteOrcieState = "sent" | "pairing";
 
 export class Api {
   private readonly doFetch: typeof fetch;
@@ -984,8 +956,8 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; lan: boolean; tailscale: boolean; sharedAgents: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown; lan?: unknown; tailscale?: unknown; sharedAgents?: unknown } } | undefined)?.features;
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; lan: boolean; tailscale: boolean; sharedAgents: boolean; drain: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown; lan?: unknown; tailscale?: unknown; sharedAgents?: unknown; drain?: unknown } } | undefined)?.features;
     // D98: `invites` is on only when the pairing record is wired; off, the page never calls /api/peers/invites (it would answer 501).
     return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true, invites: f?.invites === true,
       // D131: Settings → Export and import shows only once the server serves /api/exports and /api/imports.
@@ -995,7 +967,9 @@ export class Api {
       // D107: Settings → Connections reads GET /api/tailscale only once the server serves it.
       tailscale: f?.tailscale === true,
       // C3 (D82): the share screen and the peer budget call their routes only once the server serves them.
-      sharedAgents: f?.sharedAgents === true };
+      sharedAgents: f?.sharedAgents === true,
+      // #453: GET /api/drain (and Update now) are called only once the server serves them; an older server logs no 404.
+      drain: f?.drain === true };
   }
   /**
    * Which Orcie this is (owner's request: the UI shows the version). GET /api/version: owner-only, and unlike /api/status it
@@ -1307,19 +1281,18 @@ export class Api {
    * #385: starts building/bootstrapping a provider's image (or retries after a failure). The server answers 202 and is
    * idempotent while it builds; progress is read with providerSetupStatus (or the progress in the answer when sent).
    */
-  async startProviderSetup(providerId: string): Promise<ProviderSetupProgress> {
+  async startProviderSetup(providerId: string): Promise<ProviderSetupStatus> {
     let raw: unknown;
     try { raw = await this.call<unknown>("POST", `/api/providers/${Api.id(providerId)}/setup`, {}); }
     catch (e) {
-      // #385: the server may answer 202 with an empty body; that still means the build started.
-      if (e instanceof SyntaxError) return { state: "building", steps: [], percent: 0 };
+      // #385: an empty 202 body still means the build started; read the status instead.
+      if (e instanceof SyntaxError) return this.providerSetupStatus(providerId);
       throw e;
     }
-    const p = normalizeProviderSetup(raw);
-    return p.state === "idle" && p.steps.length === 0 ? { state: "building", steps: [], percent: 0 } : p;
+    return normalizeProviderSetup(raw);
   }
-  /** #385: where a provider's image build/bootstrap stands; polled while building. */
-  async providerSetupStatus(providerId: string): Promise<ProviderSetupProgress> {
+  /** #385: where a provider's image build stands; polled while building. */
+  async providerSetupStatus(providerId: string): Promise<ProviderSetupStatus> {
     return normalizeProviderSetup(await this.call<unknown>("GET", `/api/providers/${Api.id(providerId)}/setup`));
   }
   async providers(): Promise<readonly ProviderInfo[]> {
@@ -1342,8 +1315,8 @@ export class Api {
    * Fails closed: a link that isn't https on auth.openai.com, or a malformed answer, is refused as provider_unreachable and
    * never shown. `userCode` is in this answer only; the caller keeps it in memory and drops it when the flow ends.
    */
-  async startProviderSignIn(providerId: string): Promise<DeviceSignIn> {
-    const b = await this.call<{ id?: unknown; verificationUrl?: unknown; userCode?: unknown; expiresAt?: unknown }>("POST", `/api/providers/${Api.id(providerId)}/signin`, {});
+  async startProviderSignIn(providerId: string, label?: string): Promise<DeviceSignIn> {
+    const b = await this.call<{ id?: unknown; verificationUrl?: unknown; userCode?: unknown; expiresAt?: unknown }>("POST", `/api/providers/${Api.id(providerId)}/signin`, label === undefined ? {} : { label });
     const expires = typeof b.expiresAt === "string" ? Date.parse(b.expiresAt) : NaN;
     if (typeof b.id !== "string" || !isValidId(b.id) || !isOpenAISignInUrl(b.verificationUrl) || typeof b.userCode !== "string"
       || !/^[A-Za-z0-9-]{4,32}$/.test(b.userCode) || !Number.isFinite(expires)) {
@@ -1363,18 +1336,18 @@ export class Api {
     await this.call("DELETE", `/api/providers/${Api.id(providerId)}/signin${flow === undefined ? "" : `/${Api.id(flow)}`}`);
   }
   /** D138b: the owner's own key for a provider that signs in with one (DeepSeek). Sent once, whitespace trimmed; the server checks its shape (400 token_invalid) and refuses plain http (403 needs_encrypted_connection). */
-  async saveProviderKey(providerId: string, pasted: string): Promise<void> {
-    await this.call("PUT", `/api/providers/${encodeURIComponent(providerId)}`, { token: pasted.trim() });
+  async saveProviderKey(providerId: string, pasted: string, label?: string): Promise<void> {
+    await this.call("PUT", `/api/providers/${encodeURIComponent(providerId)}`, label === undefined ? { token: pasted.trim() } : { token: pasted.trim(), label });
   }
   /**
    * Owner only, D59 step 1: store a token made with `claude setup-token`. The page cleans and checks it the same way the server
    * does (normalizeClaudeToken, then the contract pattern) and sends only the cleaned value; the server answers 204 and never
    * returns any of it. A token that fails the check is refused here as `token_invalid` without a request.
    */
-  async saveClaudeToken(pasted: string): Promise<void> {
+  async saveClaudeToken(pasted: string, label?: string): Promise<void> {
     const token = normalizeClaudeToken(pasted);
     if (!isClaudeToken(token)) throw new ApiError(400, "token_invalid");
-    await this.call("PUT", "/api/providers/claude", { token });
+    await this.call("PUT", "/api/providers/claude", label === undefined ? { token } : { token, label });
   }
   // The owner's password vault (spec 07.2, D37, contract vault.ts). No route ever returns a secret; the page sends one
   // only when adding an entry or replacing its secret.
@@ -1419,17 +1392,36 @@ export class Api {
   }
   /** Owner only: sign out of a provider. Its agents then show provider_signed_out. */
   /** D103: start the owner's Google sign-in for Gemini. The answer's URL is only ever Google's own sign-in page. */
-  async geminiSignInStart(): Promise<string> {
-    const r = await this.call<{ url?: unknown }>("POST", "/api/providers/gemini/signin", {});
+  async geminiSignInStart(label?: string): Promise<string> {
+    const r = await this.call<{ url?: unknown }>("POST", "/api/providers/gemini/signin", label === undefined ? {} : { label });
     if (!isGoogleSignInUrl(r?.url)) throw new Error("not a Google sign-in address");
     return r.url;
   }
   /** D103: finish with the code Google showed. 204 once signed in; 400 no_flow | bad_code | exchange_failed | no_project. */
-  async geminiSignInFinish(code: string): Promise<void> { await this.call("PUT", "/api/providers/gemini/signin", { code: String(code).trim() }); }
+  async geminiSignInFinish(code: string, label?: string): Promise<void> { await this.call("PUT", "/api/providers/gemini/signin", label === undefined ? { code: String(code).trim() } : { code: String(code).trim(), label }); }
   /** D103: cancel this session's waiting sign-in (404 when there is none, which is fine). */
   async geminiSignInCancel(): Promise<void> { try { await this.call("DELETE", "/api/providers/gemini/signin"); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; } }
   async signOutProvider(providerId: string): Promise<void> {
     await this.call("DELETE", `/api/providers/${Api.id(providerId)}`);
+  }
+  /** #474, owner only: the provider's accounts, oldest first. Rows the server mis-shapes are dropped. */
+  async providerAccounts(providerId: string): Promise<readonly ProviderAccount[]> {
+    const b = await this.call<{ accounts?: unknown }>("GET", `/api/providers/${Api.id(providerId)}/accounts`);
+    const out: ProviderAccount[] = [];
+    for (const a of Array.isArray(b?.accounts) ? b.accounts as Array<Record<string, unknown>> : []) {
+      if (typeof a?.["id"] === "string" && isValidId(a["id"]) && typeof a["label"] === "string" && typeof a["signedIn"] === "boolean") {
+        out.push({ id: a["id"], providerId, label: a["label"], signedIn: a["signedIn"], kind: a["kind"] === "key" ? "key" : "oauth", addedAt: typeof a["addedAt"] === "string" ? a["addedAt"] : "" });
+      }
+    }
+    return out;
+  }
+  /** #474: rename one account. 409 label_taken, 400 bad_label, 404 account_unknown. */
+  async renameProviderAccount(providerId: string, accountId: string, label: string): Promise<void> {
+    await this.call("PATCH", `/api/providers/${Api.id(providerId)}/accounts/${Api.id(accountId)}`, { label });
+  }
+  /** #474: sign one account out; the provider's other accounts stay signed in. */
+  async signOutProviderAccount(providerId: string, accountId: string): Promise<void> {
+    await this.call("DELETE", `/api/providers/${Api.id(providerId)}/accounts/${Api.id(accountId)}`);
   }
   /** A top-level message and its replies. No grant on the conversation means 404, like the conversation. */
   async thread(conversationId: string, seq: number): Promise<ThreadView> {
@@ -1453,6 +1445,7 @@ export class Api {
   async createAgent(body: CreateAgentBody): Promise<AgentView> {
     if (!AGENT_NAME_PATTERN.test(body.name)) throw new Error("invalid agent name");
     const closed: Record<string, unknown> = { name: body.name, providerId: body.providerId };
+    if (body.providerAccountId !== undefined) closed["providerAccountId"] = Api.id(body.providerAccountId);
     if (body.model !== undefined) closed["model"] = body.model;
     if (body.resources !== undefined) {
       const { cpus, memoryMb } = body.resources;
@@ -1520,9 +1513,18 @@ export class Api {
   async shareRoom(roomId: string, peerId: string): Promise<void> {
     await this.call("POST", `/api/conversations/${Api.id(roomId)}/peers`, { peerId });
   }
-  /** C4, owner only: stop sharing a room with that Orcie; its agents leave the room. */
+  /**
+   * C4 r2, owner only: invite another Orcie by its identifier. A paired Orcie is invited now (200, `sent`); an unpaired one
+   * starts the D98 pairing (202 `{status:"pairing", identifier}`) and gets the invite once its owner accepts (`pairing`).
+   * Refusals: 400 `bad_identifier`, 409 `archived` | `name_changed` | `name_unchecked`, 429 `rate_limited` | `pending_full`.
+   */
+  async inviteOrcie(roomId: string, identifier: string): Promise<InviteOrcieState> {
+    const r = await this.call<{ status?: unknown }>("POST", `/api/conversations/${Api.id(roomId)}/orcies`, { identifier });
+    return r?.status === "pairing" ? "pairing" : "sent";
+  }
+  /** C4, owner only: remove that Orcie (and its agents) from a room (DELETE …/orcies/:peerId, #198). */
   async unshareRoom(roomId: string, peerId: string): Promise<void> {
-    await this.call("DELETE", `/api/conversations/${Api.id(roomId)}/peers/${Api.id(peerId)}`);
+    await this.call("DELETE", `/api/conversations/${Api.id(roomId)}/orcies/${Api.id(peerId)}`);
   }
   /** C4, owner only: take one of the other Orcie's agents out of a room. */
   async removeRemoteAgent(roomId: string, peerId: string, agentId: string): Promise<void> {
@@ -1684,6 +1686,13 @@ export class Api {
     catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
   }
   async pauseState(): Promise<PauseState> { return normalizePause(await this.call("GET", "/api/pause")); }
+  /** #453: the upgrade drain state (owner only); an older server without the route means no drain. */
+  async drainStatus(): Promise<ServerDrain | undefined> {
+    try { return normalizeServerDrain(await this.call<unknown>("GET", "/api/drain")); }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** #453: skip waiting for running turns so the update can proceed (owner only). */
+  async skipDrain(): Promise<void> { await this.call<unknown>("POST", "/api/drain/skip", {}); }
   /** Owner only (U8): the emergency stop. One click, no code. */
   async pauseAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/pause", {})); }
   /** Owner only (U8): resume; agents with unseen messages are woken once. */
@@ -1722,6 +1731,25 @@ export class Api {
   /** D114: first owner only (co-owner: 403 first_owner_only); on needs two-step set up and passed (403 2fa_setup_required). Off ends every host session. */
   async setHostAgents(on: boolean): Promise<HostAgentsState> {
     return hostAgentsOf(await this.call<unknown>("PUT", "/api/safety/host-agents", { on: on === true }));
+  }
+  /** #195: the tmux sessions already running on the owner's Mac (owner only; 409 host_agents_off while the switch is off). [automapal-orcie-fe-4] */
+  async hostTmuxSessions(): Promise<readonly HostTmuxSession[]> {
+    return tmuxSessionsOf(await this.call<unknown>("GET", "/api/host/tmux-sessions"));
+  }
+  /** #195: link a new host agent to one of those sessions; posts only {name, session, model?}. [automapal-orcie-fe-4] */
+  async linkHostAgent(body: HostLinkBody): Promise<AgentView> {
+    const name = body.name.trim(), session = body.session;
+    if (name === "" || name.length > 64 || /[\0\n\r]/.test(name)) throw new Error("invalid agent name");
+    if (typeof session !== "string" || session === "" || session.length > 128 || /[\0\n\r]/.test(session)) throw new Error("invalid tmux session");
+    const closed: Record<string, unknown> = { name, session };
+    if (body.model !== undefined) closed["model"] = body.model;
+    return normalizeAgent(await this.call<AgentView>("POST", "/api/host/links", closed));
+  }
+  /** #195: let a linked agent go; its tmux session is left running. Body {}; 409 not_linked. [automapal-orcie-fe-4] */
+  async unlinkHostAgent(agentId: string): Promise<{ unlinked: true; session?: string }> {
+    const r = await this.call<{ unlinked?: unknown; session?: unknown }>("POST", `/api/agents/${Api.id(agentId)}/host-unlink`, {});
+    if (r?.unlinked !== true) throw new Error("bad unlink answer");
+    return { unlinked: true, ...(typeof r.session === "string" && r.session !== "" ? { session: r.session } : {}) };
   }
   /** Item 4 (commander): the `orcie doctor` checks for the web, owner only. `undefined` when the server doesn't serve it yet. */
   async doctor(): Promise<DoctorCheck[] | undefined> {
@@ -1802,12 +1830,12 @@ export class Api {
     return out;
   }
   /** Owner only (R): changes CPU, memory or model; CPU and memory apply to the container at once. */
-  async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string; diskGb?: number; providerId?: string }): Promise<{ agent: AgentView; warning?: string }> {
+  async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string; diskGb?: number; providerId?: string; providerAccountId?: string }): Promise<{ agent: AgentView; warning?: string }> {
     const body: Record<string, unknown> = {};
     // The disk size goes on its own (the server refuses it with anything else), one of the sizes it offers.
     if (r.diskGb !== undefined) {
       if (!(DISK_SIZES_GB as readonly number[]).includes(r.diskGb)) throw new Error("invalid disk size");
-      if (r.cpus !== undefined || r.memoryMb !== undefined || r.model !== undefined || r.providerId !== undefined) throw new Error("the disk size goes on its own");
+      if (r.cpus !== undefined || r.memoryMb !== undefined || r.model !== undefined || r.providerId !== undefined || r.providerAccountId !== undefined) throw new Error("the disk size goes on its own");
       body["diskGb"] = r.diskGb;
     }
     if (r.cpus !== undefined) { if (!Number.isInteger(r.cpus) || r.cpus < 1) throw new Error("invalid cpus"); body["cpus"] = r.cpus; }
@@ -1819,6 +1847,8 @@ export class Api {
       if (r.model === undefined) throw new Error("a new provider needs a model");
       body["providerId"] = r.providerId;
     }
+    // #474: the account the agent uses; on its own it switches account on the same provider (a D100 switch).
+    if (r.providerAccountId !== undefined) { if (!isValidId(r.providerAccountId)) throw new Error("invalid account"); body["providerAccountId"] = r.providerAccountId; }
     if (Object.keys(body).length === 0) throw new Error("nothing to change");
     const res = await this.call<{ agent?: AgentView; warning?: unknown }>("PUT", `/api/agents/${Api.id(agentId)}/resources`, body);
     if (!res?.agent) throw new Error("bad response");
@@ -2097,18 +2127,43 @@ export class Api {
   }
   /** C4 r2: ask another Orcie (by its identifier) to join one of its rooms. 200 `{ok:true}`; refusals carry a `code`. */
   async applyToRoom(identifier: string, roomId: string): Promise<void> { await this.call("POST", "/api/peers/rooms/apply", { identifier, roomId }); }
-  /** C4 r2: invites and applications waiting for this owner's answer, oldest first. `undefined` = no such route on this server. */
+  /**
+   * C4 r2: invites and applications waiting for this owner's answer, oldest first. `undefined` = no such route on this server.
+   * #198: a guest's unsolicited room.invite arrives here as kind "invite" (title = host's room name, org, fingerprint, expiresAt).
+   * Every row is checked field by field; a malformed row is dropped rather than guessed at. [automapal-orcie-fe-4]
+   */
   async pendingRoomRequests(): Promise<readonly PendingRoomRequest[] | undefined> {
     try {
       const r = await this.call<{ pending?: unknown }>("GET", "/api/peers/rooms/pending");
-      return (Array.isArray(r?.pending) ? r.pending : []).filter((x): x is PendingRoomRequest => !!x && typeof x === "object" && typeof (x as PendingRoomRequest).id === "number"
-        && ((x as PendingRoomRequest).kind === "invite" || (x as PendingRoomRequest).kind === "apply"));
+      const out: PendingRoomRequest[] = [];
+      for (const x of Array.isArray(r?.pending) ? r.pending : []) {
+        if (!x || typeof x !== "object") continue;
+        const o = x as Record<string, unknown>;
+        const id = o["id"], kind = o["kind"], identifier = o["identifier"], roomId = o["roomId"];
+        const createdAt = o["createdAt"], expiresAt = o["expiresAt"];
+        const time = (v: unknown): v is string | number => typeof v === "number" ? Number.isFinite(v) : ISO(v);
+        const textOrNull = (v: unknown): string | null => v === null || typeof v === "string" ? v : null;
+        if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) continue;
+        if (kind !== "invite" && kind !== "apply") continue;
+        if (typeof identifier !== "string" || identifier === "" || typeof roomId !== "string" || roomId === "") continue;
+        if (!time(createdAt) || !time(expiresAt)) continue;
+        // #198: carry an invite's org list (strings only) and paired flag (boolean only); fe's consentText reads them.
+        const orgs = Array.isArray(o["orgs"]) ? o["orgs"].filter((v): v is string => typeof v === "string" && v !== "") : undefined;
+        const paired = typeof o["paired"] === "boolean" ? o["paired"] : undefined;
+        out.push({ id, kind, identifier, roomId, title: textOrNull(o["title"]), org: textOrNull(o["org"]), fingerprint: textOrNull(o["fingerprint"]), createdAt, expiresAt,
+          ...(orgs !== undefined ? { orgs } : {}), ...(paired !== undefined ? { paired } : {}) });
+      }
+      return out;
     } catch (e) {
       if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined;
       throw e;
     }
   }
-  async answerRoomRequest(id: number, accept: boolean): Promise<void> { await this.call("POST", `/api/peers/rooms/pending/${Math.trunc(id)}/answer`, { accept }); }
+  /** C4 r2/#198: answer a pending invite (accept makes the mirror; decline sends room.leave) or application. [automapal-orcie-fe-4] */
+  async answerRoomRequest(id: number, accept: boolean): Promise<void> {
+    if (!Number.isSafeInteger(id) || id < 1 || typeof accept !== "boolean") throw new Error("invalid pending room answer");
+    await this.call("POST", `/api/peers/rooms/pending/${id}/answer`, { accept });
+  }
   async acceptInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/accept`, {}); }
   async declineInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/decline`, {}); }
   /** Sender only: cancel an open invite (the route answers 404 `invite_ended` for an incoming id). */
@@ -2122,6 +2177,19 @@ export class Api {
     const l = r?.listener;
     if (!l || typeof l.host !== "string" || !/^[0-9A-Fa-f.:]{2,45}$/.test(l.host) || typeof l.port !== "number" || !Number.isInteger(l.port) || l.port < 1 || l.port > 65535) return null;
     return `http://${l.host.includes(":") ? `[${l.host}]` : l.host}:${l.port}${EXTERNAL_BASE}`;
+  }
+  /** Owner only: a single-use pairing code for an external agent (10 minutes). `orcie link` trades it for the token, so the page never sees one. */
+  async issueLinkCode(agentId: string): Promise<{ code: string; expiresAt: string }> {
+    const r = await this.call<{ code?: unknown; expiresAt?: unknown }>("POST", `/api/agents/${Api.id(agentId)}/link-code`, {});
+    if (typeof r?.code !== "string" || !/^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(r.code) || typeof r.expiresAt !== "string" || Number.isNaN(Date.parse(r.expiresAt))) throw new Error("bad response");
+    return { code: r.code, expiresAt: r.expiresAt };
+  }
+  /** Owner only: is a code waiting, has the agent linked, and when was it last seen. */
+  async linkStatus(agentId: string): Promise<{ pending: boolean; expiresAt?: string; linked: boolean; linkedAt?: string; lastSeenAt?: string }> {
+    const r = await this.call<{ pending?: unknown; expiresAt?: unknown; linked?: unknown; linkedAt?: unknown; lastSeenAt?: unknown }>("GET", `/api/agents/${Api.id(agentId)}/link-code`);
+    const date = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined);
+    const expiresAt = date(r?.expiresAt), lastSeenAt = date(r?.lastSeenAt), linkedAt = date(r?.linkedAt);
+    return { pending: r?.pending === true, ...(expiresAt ? { expiresAt } : {}), linked: r?.linked === true, ...(linkedAt ? { linkedAt } : {}), ...(lastSeenAt ? { lastSeenAt } : {}) };
   }
   /** Owner only: revoke an external agent's token; it can't connect until a new one is issued. */
   async revokeExternalToken(agentId: string): Promise<void> {

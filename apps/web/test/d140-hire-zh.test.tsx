@@ -46,7 +46,7 @@ describe("D140 Hire in zh-CN", () => {
   it("every host refusal has its own Chinese sentence", () => {
     act(() => setLocale("zh-CN"));
     const codes = ["folder_not_absolute", "folder_missing", "folder_outside_home", "folder_is_home", "folder_in_data", "folder_unsafe", "host_agents_unavailable",
-      "host_agents_off", "first_owner_only", "host_claude_only", "host_no_container_options", "name_taken", "provider_not_signed_in"];
+      "host_agents_off", "first_owner_only", "host_claude_only", "host_no_container_options", "name_taken", "provider_not_signed_in", "account_not_for_provider"];
     const texts = codes.map((c) => hostHireErrorText(new ApiError(400, c)));
     expect(new Set(texts).size).toBe(codes.length);
     const dflt = hostHireErrorText(new ApiError(400, "zzz"));

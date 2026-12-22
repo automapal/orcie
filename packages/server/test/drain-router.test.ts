@@ -58,6 +58,23 @@ describe("#453 drain", () => {
     expect(w.fake.turns.at(-1)!.prompt).toContain("second, during the drain");
     expect(agentReplies(w, a.dmId)).toHaveLength(2);
   });
+  it("#453 item 3: every drain change is published as server-drain, including a running turn finishing", async () => {
+    const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
+    const seen: unknown[] = [];
+    const orig = w.store.publishEvent.bind(w.store);
+    w.store.publishEvent = (e) => { if (e.type === "server-drain") seen.push({ draining: e.draining, running: e.running }); orig(e); };
+    w.fake.blockNext();
+    post(w, a.dmId, "first");
+    await new Promise((r) => setTimeout(r, 30));
+    w.router.setDraining(true);
+    w.fake.release(); await w.router.idle();
+    w.router.setDraining(false);
+    expect(seen).toEqual([
+      { draining: true, running: [{ agentId: a.id, name: "Shopper" }] },
+      { draining: true, running: [] },
+      { draining: false, running: [] },
+    ]);
+  });
   it("ending the drain in the same process answers what waited", async () => {
     const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
     w.router.setDraining(true);

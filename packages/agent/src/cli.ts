@@ -167,11 +167,11 @@ const COMMANDS: readonly Command[] = [
   { name: "share_file", usage: `share_file <path> ["caption"]`, run: (p) => { need(p, 1, `share_file <path> ["caption"]`); const o: Record<string, unknown> = { path: p.pos[0] }; const caption = note(p, 1) || one(p, "caption"); put(o, "caption", caption); return o; } },
   { name: "request_browser_help", usage: `request_browser_help "<what you need the owner to do in the browser>"`, run: (p) => { need(p, 1, `request_browser_help "<reason>"`); return { reason: note(p, 0) }; } },
   {
-    name: "hire_agent", usage: `hire_agent <name> [--providerId P] [--model M] [--cpus N --memoryMb N] [--role R] [--description D] [--instructions I] [--skills S] [--startingMemory M] [--team T] [--manager A] [--responsibilities R]`,
+    name: "hire_agent", usage: `hire_agent <name> [--providerId P] [--providerAccountId A] [--model M] [--cpus N --memoryMb N] [--role R] [--description D] [--instructions I] [--skills S] [--startingMemory M] [--team T] [--manager A] [--responsibilities R]`,
     run: (p) => {
       need(p, 1, `hire_agent <name> [options]`);
       const o: Record<string, unknown> = { name: p.pos[0] };
-      put(o, "providerId", one(p, "providerId")); put(o, "model", one(p, "model"));
+      put(o, "providerId", one(p, "providerId")); put(o, "providerAccountId", one(p, "providerAccountId")); put(o, "model", one(p, "model"));
       const cpus = one(p, "cpus"), mem = one(p, "memoryMb");
       if (cpus !== undefined || mem !== undefined) {
         if (cpus === undefined || mem === undefined) throw new UsageError("hire_agent: --cpus and --memoryMb go together");

@@ -7,6 +7,7 @@ import { runContainerTurn } from "./claude-provider.js";
 import { createDeviceSignIns, freshChatGPTCredential, startChatGPTLogin, type DeviceSignInOptions } from "./chatgpt-login.js";
 import { accountModelsReader } from "./openai-models.js";
 import { openaiRules, parseOpenAICredential, type OpenAICredential } from "./openai-rules.js";
+import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
 import type { AiProvider, ContainerRuntime, CredentialStore, LoginState } from "../ports.js";
 
 export const OPENAI_PROVIDER_ID = "openai";
@@ -20,6 +21,8 @@ export function openaiKind(credentials: CredentialStore): OpenAICredential["kind
 export interface OpenAIProviderOptions {
   runtime: ContainerRuntime;
   credentials: CredentialStore;
+  /** #474: the account an agent uses. */
+  accountOf?: AccountOf;
   agentToken(agentId: string): string | undefined;
   fetch?: typeof fetch;
   /** Setup's sign-in on this machine: shows the owner the ChatGPT sign-in link and waits for it. */
@@ -53,14 +56,14 @@ export function createOpenAIProvider(opts: OpenAIProviderOptions): AiProvider {
     accountModels,
     runTurn: (input) => runContainerTurn({ providerId: OPENAI_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
       // Refreshed before each model call that needs it; the tokens never leave the server.
-      credential: () => freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer }), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
+      credential: () => freshChatGPTCredential(accountCredentials(opts.credentials, opts.accountOf?.(input.agentId)), { fetch: doFetch, ...issuer }), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }
 
 /** The web sign-in for OpenAI (D49): device code (POST/GET/DELETE /api/providers/openai/signin…); DELETE /api/providers/openai signs out. */
 export function openaiProviderKeys(credentials: CredentialStore, o: Omit<DeviceSignInOptions, "credentials" | "onEvent"> = {}) {
   return {
-    deviceSignIns: (onEvent: NonNullable<DeviceSignInOptions["onEvent"]>) => createDeviceSignIns({ credentials, ...o, onEvent }),
+    deviceSignIns: (onEvent: NonNullable<DeviceSignInOptions["onEvent"]>, scoped?: CredentialStore) => createDeviceSignIns({ credentials: scoped ?? credentials, ...o, onEvent }),
     remove: () => credentials.remove("provider", OPENAI_PROVIDER_ID),
     kind: () => openaiKind(credentials),
   };

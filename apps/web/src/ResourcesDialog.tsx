@@ -4,12 +4,14 @@
 import { ModelSelect } from "./ModelSelect";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
-import { DISK_HEADROOM_GB, DISK_SIZES_GB, type ResourceHostView } from "./contract";
+import { DISK_HEADROOM_GB, DISK_SIZES_GB, type ProviderAccount, type ResourceHostView } from "./contract";
 import { forbiddenText } from "./notEncrypted";
 import { rich } from "./i18n/rich";
 import { signedInFirst } from "./providerOrder";
 import { t, useT, type TKey } from "./i18n";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
+
+const PRESET_NAMES = new Set(["Small", "Medium", "Large"]);
 
 export interface AgentSize {
   readonly cpus: number; readonly memoryMb: number; readonly model: string;
@@ -17,7 +19,7 @@ export interface AgentSize {
   readonly diskGb?: number | undefined; readonly diskUsedGb?: number | undefined; readonly browserDiskGb?: number | undefined;
 }
 /** CPU, memory and model go together; the disk size always goes on its own. */
-export type SizeChange = { cpus?: number; memoryMb?: number; model?: string; providerId?: string } | { diskGb: number };
+export type SizeChange = { cpus?: number; memoryMb?: number; model?: string; providerId?: string; providerAccountId?: string } | { diskGb: number };
 /** A provider the agent can move to (D100); only signed-in ones can be picked. */
 export interface ProviderChoice { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string; readonly unsupported?: readonly string[] }
 /** What the dialog reads when it opens. `models` are the agent's own provider's; `providers` (D100) every provider this Orcie knows. */
@@ -26,10 +28,12 @@ export interface ResourcesLoad {
   readonly providerId?: string | undefined; readonly providers?: readonly ProviderChoice[] | undefined;
   /** D123: the own provider's models it lists but Orcie can't drive yet (greyed, never picked). */
   readonly unsupported?: readonly string[] | undefined;
+  /** #474: each signed-in provider's accounts; the picker shows when the chosen provider has two or more signed in. */
+  readonly accounts?: Readonly<Record<string, readonly ProviderAccount[]>> | undefined;
 }
 
 const RES_CODES = ["limits_failed", "model_not_supported", "model_not_for_provider", "provider_via_resources", "provider_switch_running", "provider_not_signed_in",
-  "disk_too_small", "disk_shrink_needs_stop", "disk_resize_running", "disk_resize_failed", "no_disk", "bad_resources"] as const;
+  "account_not_for_provider", "disk_too_small", "disk_shrink_needs_stop", "disk_resize_running", "disk_resize_failed", "no_disk", "bad_resources"] as const;
 export function resourcesErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     const code = (RES_CODES as readonly string[]).find((c) => c === e.code);
@@ -48,7 +52,9 @@ export const modelLabel = (m: string): string => (Object.prototype.hasOwnPropert
 /** The agent's own provider first, then the signed-in ones, then the rest (owner: "no need to default to claude"). */
 export const ownThenSignedIn = <T extends { readonly id: string; readonly signedIn: boolean }>(all: readonly T[], own: string | undefined): T[] =>
   [...all.filter((p) => p.id === own), ...signedInFirst(all.filter((p) => p.id !== own))];
-export function ResourcesDialog({ name, current, load, onSave, onClose, switching, browser = false, onOpenProviders, returnFocusTo }: {
+export function ResourcesDialog({ name, current, load, onSave, onClose, switching, browser = false, onOpenProviders, returnFocusTo, currentAccountId }: {
+  /** #474: the account the agent uses now. */
+  currentAccountId?: string | undefined;
   name: string;
   /** Put focus here when it closes and the control that opened it is gone (the agent menu's item). */
   returnFocusTo?: ReturnFocusTo | undefined;
@@ -78,6 +84,8 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   const [cpus, setCpus] = useState(Math.max(1, Math.round(current.cpus)));
   const [gb, setGb] = useState(Math.max(1, Math.round(current.memoryMb / 1024)));
   const [model, setModel] = useState(current.model);
+  const [accounts, setAccounts] = useState<Readonly<Record<string, readonly ProviderAccount[]>>>({});
+  const [account, setAccount] = useState<string | undefined>(currentAccountId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const first = useRef<HTMLSelectElement>(null);
@@ -90,6 +98,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
     let live = true;
     load().then((r) => {
       if (!live) return;
+      setAccounts(r.accounts ?? {});
       setModels(r.models); setOwnUnsupported(r.unsupported ?? []); setProviderName(r.providerName);
       if (r.providers && r.providerId && r.providers.some((p) => p.id === r.providerId)) { setProviders(ownThenSignedIn(r.providers, r.providerId)); setOwnProvider(r.providerId); setProvider(r.providerId); }
       setLoaded(true);
@@ -120,15 +129,22 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   const offClaude = ownProvider !== undefined && (moving ? provider : ownProvider) !== "claude";
   const shownModels: readonly string[] = moving ? (target?.models ?? []) : models;
   // The server takes a switch as exactly {providerId, model}, on its own; CPU and memory wait for another Save.
+  // #474: the picker shows when the provider the agent will be on has two or more signed-in accounts. A new account on the
+  // same provider is a switch too (the server restarts the agent), so it goes on its own like a provider move.
+  const accountChoices = (accounts[(moving ? provider : ownProvider) ?? ""] ?? []).filter((a) => a.signedIn);
+  const showAccount = accountChoices.length >= 2;
+  const chosenAccount = accountChoices.some((a) => a.id === account) ? account : accountChoices[0]?.id;
+  const accountMoving = !moving && showAccount && chosenAccount !== undefined && currentAccountId !== undefined && chosenAccount !== currentAccountId;
   const change: SizeChange = moving
-    ? (target?.signedIn && target.models.includes(model) ? { providerId: target.id, model } : {})
+    ? (target?.signedIn && target.models.includes(model) ? { providerId: target.id, model, ...(showAccount && chosenAccount ? { providerAccountId: chosenAccount } : {}) } : {})
+    : accountMoving ? { providerAccountId: chosenAccount }
     : {
       ...(host && cpus !== current.cpus ? { cpus } : {}),
       ...(host && gb * 1024 !== current.memoryMb ? { memoryMb: gb * 1024 } : {}),
       ...(model !== current.model && models.includes(model) ? { model } : {}),
     };
   function pickProvider(id: string) {
-    setProvider(id); setError(undefined);
+    setProvider(id); setError(undefined); setAccount(id === ownProvider ? currentAccountId : undefined);
     if (id === ownProvider) { setModel(current.model); return; }
     setCpus(Math.max(1, Math.round(current.cpus))); setGb(Math.max(1, Math.round(current.memoryMb / 1024)));
     const p = providers.find((x) => x.id === id);
@@ -174,6 +190,15 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
                 </select>
               </label>
             ) : null}
+            {showAccount ? (
+              <label className="res-row">
+                <span className="res-label">{tr("res.accountLabel")}</span>
+                <select data-testid="resources-account-pick" value={chosenAccount} onChange={(e) => { setAccount(e.target.value); setError(undefined); }} disabled={busy}>
+                  {accountChoices.map((a) => <option key={a.id} value={a.id}>{a.label}{a.id === currentAccountId ? tr("res.now") : ""}</option>)}
+                </select>
+              </label>
+            ) : null}
+            {accountMoving ? <p className="res-note" data-testid="resources-account-move">{tr("res.accountMove", { name })}</p> : null}
             {canMove && providers.some((p) => !p.signedIn && p.id !== ownProvider) ? (
               <p className="res-note" data-testid="resources-provider-signin">{rich(tr("res.signInFirst", { names: providers.filter((p) => !p.signedIn && p.id !== ownProvider).map((p) => p.name).join(tr("hire.or")) }),
                 { link: onOpenProviders ? <button type="button" className="link" data-testid="resources-provider-settings" onClick={() => { onClose(); onOpenProviders(); }}>{tr("res.signInLink")}</button> : tr("res.signInLink") })}</p>
@@ -191,7 +216,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
               <div className="res-presets" role="group" aria-label={tr("res.sizes")}>
                 {host.presets.map((p) => (
                   <button key={p.label} type="button" className="chip" data-testid="resources-preset" aria-pressed={cpus === p.cpus && gb * 1024 === p.memoryMb} disabled={busy || moving}
-                    onClick={() => { setCpus(p.cpus); setGb(p.memoryMb / 1024); }}>{tr("res.preset", { label: p.label, cpus: p.cpus, gb: p.memoryMb / 1024 })}</button>
+                    onClick={() => { setCpus(p.cpus); setGb(p.memoryMb / 1024); }}>{tr("res.preset", { label: PRESET_NAMES.has(p.label) ? tr(`res.presetName.${p.label}` as TKey) : p.label, cpus: p.cpus, gb: p.memoryMb / 1024 })}</button>
                 ))}
               </div>
             ) : null}

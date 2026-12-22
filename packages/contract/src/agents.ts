@@ -38,7 +38,7 @@ export const AGENT_MODELS = ["sonnet", "opus", "haiku"] as const;
  * from -> to); a repeat is not. 400 bad_resources with the reason, 404 for an unknown or laid-off agent.
  * Returns {agent, warning?}: the warning (not a refusal) when web access is on and memory is under 4 GB.
  */
-export interface SetResourcesBody { readonly cpus?: number; readonly memoryMb?: number; readonly model?: string; readonly diskGb?: number }
+export interface SetResourcesBody { readonly cpus?: number; readonly memoryMb?: number; readonly model?: string; readonly diskGb?: number; /** #474: switch account (a D100 provider switch). */ readonly providerAccountId?: string }
 /**
  * `diskGb` (the disk limit), one of DISK_SIZES_GB and sent on its own (with any other field: 400 bad_resources), so a refusal
  * leaves everything as it was. Growing applies at once, live. Shrinking: 400 disk_too_small {usedGb} when what is in use plus
@@ -105,6 +105,8 @@ export interface AgentView {
   readonly name: string;
   readonly kind: AgentKind;
   readonly providerId: string;
+  /** #474: the provider account this agent uses (providers.ts). Optional until the server slice makes it required. */
+  readonly providerAccountId?: string;
   readonly model: string;
   readonly status: AgentStatus;
   /** Conversations where a turn of this agent is running now, sorted; [] when not working. Live state, never replayed. */
@@ -241,6 +243,8 @@ export interface CreateAgentBody {
   /** 1 to 40 characters; letters, digits, space, underscore and hyphen. */
   readonly name: string;
   readonly providerId: string;
+  /** #474: defaults to the provider's first signed-in account. */
+  readonly providerAccountId?: string;
   readonly model?: string;
   /** Defaults to 1 CPU and 2 GB. Refused above what the host can give. */
   readonly resources?: AgentResources;
@@ -274,8 +278,8 @@ export interface HostAgentView {
   readonly tmuxSession?: string;
   /** #195: set on a linked agent. Its session runs without Orcie's PreToolUse hook, so autonomy levels and approvals don't apply to it. */
   readonly noHook?: true;
-  /** #195: "not_claude": the linked pane is not running Claude Code any more; the last turn was refused and nothing was sent. */
-  readonly attention?: "not_claude";
+  /** #195: "not_claude": the linked pane is not running Claude Code any more; the last turn was refused and nothing was sent. "folder_shared": another tmux session runs Claude Code in the same folder (checked at each turn); the turn was refused. */
+  readonly attention?: "not_claude" | "folder_shared";
   readonly state: HostSessionState;
   /** True while the Settings switch is off: the agent is listed, greyed out, and takes no turns. */
   readonly off?: true;

@@ -284,10 +284,12 @@ describe("D98 owner API: invites", () => {
     const { owner } = await world();
     const feats = async (x: S) => (await json(await fetch(`${srv!.url}/api/session`, { headers: { cookie: x.cookie } }))).features;
     expect((await feats(owner)).invites).toBe(true);
+    expect((await feats(owner)).drain).toBe(true); // #453: the update banner reads GET /api/drain only with this
     const mia = await login({ as: "person", email: "mia@example.com" });
     expect((await call(owner, "PATCH", `/api/people/${mia.id}`, { state: "approved" })).status).toBe(200);
     expect((await call(owner, "PUT", `/api/people/${mia.id}/access`, { role: "member", canSend: true, rooms: [], agents: [] })).status).toBe(200);
     expect((await feats(mia)).invites).toBe(false);
+    expect((await feats(mia)).drain).toBeUndefined();
   });
 
   it("with no invite record wired, GET answers 501 (the page hides the section) and the four writes 503, both invites_unavailable", async () => {

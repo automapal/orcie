@@ -62,6 +62,10 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     const peerB = (await peers(A))[0]!;
     const share = await post(A, `/api/conversations/${roomId}/peers`, { peerId: peerB.id });
     expect(share.status(), await share.text()).toBeLessThan(300);
+    // #198: the invite waits for B's owner.
+    await expect.poll(async () => ((await (await B.request.get("/api/peers/rooms/pending")).json()) as { pending: { kind: string; roomId: string }[] }).pending.some((p) => p.kind === "invite" && p.roomId === roomId), { timeout: 30_000 }).toBe(true);
+    const invId = ((await (await B.request.get("/api/peers/rooms/pending")).json()) as { pending: { id: number; kind: string; roomId: string }[] }).pending.find((p) => p.kind === "invite" && p.roomId === roomId)!.id;
+    expect((await post(B, `/api/peers/rooms/pending/${invId}/answer`, { accept: true })).status()).toBeLessThan(300);
     let mirror = "";
     await expect.poll(async () => {
       const cs = ((await (await B.request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string; title?: string }[] }).conversations;
@@ -182,8 +186,10 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
       const text = `Hello from the guest owner at ${w}`;
       await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
       await page.goto(`${b.base()}/c/${mirror}`);
-      // B has Bella in the room, so the bar is folded to one line (commander's 390 finding) and the box sits under it.
-      await expect(page.getByTestId("mirror-line")).toHaveText("Your agents here: Bella");
+      // The mirror bar is a compact one-line notice, with the box under it and the controls in the room-header menu.
+      await expect(page.getByTestId("mirror-line")).toContainText("Shared room from");
+      await expect(page.getByTestId("mirror-add")).toHaveCount(0);
+      await expect(page.getByTestId("mirror-menu")).toBeVisible();
       const box = page.getByTestId("mirror-composer-input");
       await expect(box).toBeVisible();
       await expect(page.getByTestId("mirror-composer-attach")).toHaveCount(0);
@@ -281,6 +287,10 @@ test.describe("D128 walk: a slow host", () => {
     roomId = ((await room.json()) as { id: string }).id;
     await expect.poll(async () => ((await (await A.request.get("/api/peers")).json()) as { peers: { connected?: boolean }[] }).peers[0]?.connected, { timeout: 40_000 }).toBe(true);
     expect((await post(A, `/api/conversations/${roomId}/peers`, { peerId: (await peers(A))[0]!.id })).status()).toBeLessThan(300);
+    // #198: the invite waits for B's owner.
+    await expect.poll(async () => ((await (await B.request.get("/api/peers/rooms/pending")).json()) as { pending: { kind: string; roomId: string }[] }).pending.some((p) => p.kind === "invite" && p.roomId === roomId), { timeout: 30_000 }).toBe(true);
+    const invId = ((await (await B.request.get("/api/peers/rooms/pending")).json()) as { pending: { id: number; kind: string; roomId: string }[] }).pending.find((p) => p.kind === "invite" && p.roomId === roomId)!.id;
+    expect((await post(B, `/api/peers/rooms/pending/${invId}/answer`, { accept: true })).status()).toBeLessThan(300);
     await expect.poll(async () => {
       const cs = ((await (await B.request.get("/api/conversations")).json()) as { conversations: { id: string; title?: string }[] }).conversations;
       mirror = cs.find((c) => c.title === "D128 walk")?.id ?? ""; return mirror;

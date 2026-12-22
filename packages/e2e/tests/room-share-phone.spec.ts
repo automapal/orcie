@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signInAsOwner } from "./helpers";
+import { CSRF, signInAsOwner } from "./helpers";
 
 // C4 release 1, host side, at phone size. The page is a real one on the e2e server; the C4 routes aren't built yet, so /api/peers,
 // the room's sharing fields and the share/remove calls are answered here. The server half has its own tests.
@@ -11,20 +11,22 @@ const PEER = { id: "peeracme01", instanceId: "0".repeat(32), name: "Acme", finge
   confirmedByMe: true, confirmedByPeer: true, connected: true, via: "direct", address: "", createdAt: "2026-12-07T00:00:00Z" };
 
 test("the owner shares a room with a paired Orcie, sees its agent with an org tag, and removes it, with 44px targets", async ({ page }) => {
-  await signInAsOwner(page.request);
-  const list = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string }[] };
-  const room = list.conversations.find((c) => c.kind === "room");
-  test.skip(!room, "this server has no room");
+  const session = await signInAsOwner(page.request);
+  // Make our own room so the test does not depend on which room another spec left first (or whether it is archived). [automapal-orcie-fe-4]
+  const made = await page.request.post("/api/rooms", { data: { title: LONG, agentIds: [] }, headers: { [CSRF]: session.csrfToken } });
+  const madeBody = await made.text();
+  expect(made.ok(), madeBody).toBe(true);
+  const room = JSON.parse(madeBody) as { id: string };
   let shared = false;
   let agentIn = false;
   const calls: string[] = [];
   await page.route("**/api/peers", async (r) => { await r.fulfill({ json: { peers: [PEER], codes: [] } }); });
-  await page.route(`**/api/conversations/${room!.id}/peers`, async (r) => {
+  await page.route(`**/api/conversations/${room.id}/peers`, async (r) => {
     calls.push(`${r.request().method()} ${JSON.stringify(r.request().postDataJSON())}`);
     shared = true; agentIn = true;
     await r.fulfill({ status: 204, body: "" });
   });
-  await page.route(`**/api/conversations/${room!.id}/remote-members/${PEER.id}/scout1`, async (r) => {
+  await page.route(`**/api/conversations/${room.id}/remote-members/${PEER.id}/scout1`, async (r) => {
     calls.push(`${r.request().method()} remote-member`);
     agentIn = false;
     await r.fulfill({ status: 204, body: "" });
@@ -32,10 +34,10 @@ test("the owner shares a room with a paired Orcie, sees its agent with an org ta
   await page.route("**/api/conversations", async (r) => {
     const res = await r.fetch();
     const body = await res.json() as { conversations: { id: string }[] };
-    const conversations = body.conversations.map((c) => c.id !== room!.id ? c : !shared ? { ...c, title: LONG } : { ...c, title: LONG, sharedWith: [{ peerId: PEER.id, org: "Acme" }], remoteMembers: agentIn ? [{ peerId: PEER.id, agentId: "scout1", name: "Scout", org: "Acme" }] : [] });
+    const conversations = body.conversations.map((c) => c.id !== room.id ? c : !shared ? { ...c, title: LONG } : { ...c, title: LONG, sharedWith: [{ peerId: PEER.id, org: "Acme" }], remoteMembers: agentIn ? [{ peerId: PEER.id, agentId: "scout1", name: "Scout", org: "Acme" }] : [] });
     await r.fulfill({ response: res, json: { ...body, conversations } });
   });
-  await page.goto(`/c/${room!.id}`);
+  await page.goto(`/c/${room.id}`);
   const share = page.getByTestId("room-share");
   await expect(share).toBeVisible();
   expect((await share.boundingBox())!.height).toBeGreaterThanOrEqual(44);

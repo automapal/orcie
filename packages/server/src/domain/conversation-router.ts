@@ -491,6 +491,12 @@ export function createRouter(d: RouterDeps): Router {
       notice(conversationId, [found.reason === "unknown-provider" ? "turn.provider_unavailable" : "turn.provider_signed_out", { agent: agent.name, provider: agent.providerId }], `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`, "provider_signed_out", false, agent.id);
       return;
     }
+    // #474: an agent's own account signed out: refused like a signed-out provider, never moved to another account.
+    if (d.providerSignedOut?.(agent.id)) {
+      if (retry) putPending(retry);
+      notice(conversationId, ["turn.provider_signed_out", { agent: agent.name, provider: agent.providerId }], `${agent.name} cannot answer: its AI provider account is signed out.`, "provider_signed_out", false, agent.id);
+      return;
+    }
     // D123: an agent on a model openai-rules.ts hasn't checked (set before D123, or by a restore) gets a clear reply before
     // any turn runs, never a mid-turn failure. Hire and switch already refuse such a model (checkModelFor).
     if (!modelSupported(agent.providerId, agent.model)) {
@@ -882,7 +888,7 @@ export function createRouter(d: RouterDeps): Router {
         // A batch counts once, as agent_usage charges it (backend on d43bb5eb): max(earlier attempts, this one). A retry only follows a
         // kill, and a killed attempt never reached this line, so the batch's turn and the tokens it charged are counted here, once.
         const counted = fitUsageBuckets(usage, Math.max(priorT, usagePriced));
-        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, payer, ...counted, estimated: !sawUsage || usageEstimated, turn: true });
+        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, providerAccountId: agent.providerAccountId, payer, ...counted, estimated: !sawUsage || usageEstimated, turn: true });
         d.usage?.ended(agentId, conversationId);
         if (lateCounted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.
@@ -984,6 +990,9 @@ export function createRouter(d: RouterDeps): Router {
     // Commander item 3b: the cause, as a code the owner's client acts on (Restart for a container that is down), with the agent.
     if (e instanceof ProviderTurnError && e.code === "container_down") { const r = e.reason ?? { cause: "not_running" as const }; const why = r.cause === "no_port" ? "Docker published no port the server can call" : r.cause === "no_connect" ? `the server couldn't connect to it on 127.0.0.1:${r.port}` : r.cause === "http" ? `the agent answered the server with HTTP ${r.status}` : "its container isn't running"; return notice(conversationId, ["turn.container_down", { agent: agent.name, ...r }], `${agent.name} could not answer: ${why}. Restart it, then send the message again. If it keeps happening, run \`orcie doctor\`.`, "agent-container-down", true, agent.id); }
     if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, ["turn.provider_limit", { agent: agent.name }], `${agent.name} could not answer: its AI provider's usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
+    // #195: a linked tmux session the turn can't safely use; the owner is told which and what to do (the agent view shows the same as attention).
+    if (e instanceof ProviderTurnError && e.code === "host_folder_shared") return notice(conversationId, ["turn.host_folder_shared", { agent: agent.name }], `${agent.name} could not answer: another tmux session runs Claude Code in the same folder as its session, so their replies can't be told apart. Nothing was sent. Close the other session or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);
+    if (e instanceof ProviderTurnError && e.code === "host_not_claude") return notice(conversationId, ["turn.host_not_claude", { agent: agent.name }], `${agent.name} could not answer: its tmux session is not running Claude Code any more. Nothing was sent. Start claude in it or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);
     // #210: a turn that fails while the images are rebuilt is queued, not dropped. Its messages are still unseen (only a successful
     // turn claims them), so tick() wakes the agent there again once the build ends; nobody has to send anything again.
     if (d.imagesBuilding?.()) {
@@ -993,6 +1002,10 @@ export function createRouter(d: RouterDeps): Router {
     }
     const why = failureReason(e);
     notice(conversationId, why ? [why.reason, { agent: agent.name, ...why.params }] : ["turn.failed", { agent: agent.name }], why ? `${agent.name} could not answer: ${why.text}` : `${agent.name} could not answer. Send the message again or try later.`, "agent-failed", true, agent.id);
+  }, () => {
+    // #453 item 3: every drain change (on/off, a running turn finished) reaches the owner's page as `server-drain`.
+    const running = scheduler.running().map((r) => ({ agentId: r.agentId, name: d.store.agent(r.agentId)?.name ?? r.agentId }));
+    d.store.publishEvent({ type: "server-drain", draining: scheduler.draining(), running });
   });
 
   function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false, parentSeq?: number, attachmentIds?: readonly string[], turnOrgs: Iterable<string> = [], taintLocal = false): boolean {

@@ -72,8 +72,8 @@ async function enroll() {
 describe("GET /api/session features (frontend's start-up calls)", () => {
   it("each flag is on exactly when its routes are served: off means the route answers 501", async () => {
     const c = await login();
-    const all = (await c.session()).features as { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean };
-    expect(Object.keys(all).sort()).toEqual(["browser", "exports", "files", "invites", "requests", "vault", "vm"]);
+    const all = (await c.session()).features as { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; drain: boolean };
+    expect(Object.keys(all).sort()).toEqual(["browser", "drain", "exports", "files", "invites", "requests", "vault", "vm"]);
     expect(all.exports).toBe(true); // D131: an owner's session (the routes also need two-step: 403 before it, never 501)
     expect(all.vm).toBe(false); // no VM engine wired (D79: only Orcie's own Colima profile); system-vm.test covers it on
     expect(all.vault).toBe(true); // VAULT_ENABLED is on: agents can use their granted vault entries
@@ -82,7 +82,7 @@ describe("GET /api/session features (frontend's start-up calls)", () => {
     const off = await c.req("GET", "/api/agents/brw/browser");
     expect([off.status, off.json.code]).toEqual([409, "browser_off"]); // off: browser_off, never 501
     const { browser: _b, vault: _v, vm: _vm, ...f } = all;
-    const probes = { requests: "/api/requests?state=open", files: "/api/files/f_0000000000000000000000", invites: "/api/peers/invites", exports: "/api/exports" } as const; // D98: no record wired here
+    const probes = { requests: "/api/requests?state=open", files: "/api/files/f_0000000000000000000000", invites: "/api/peers/invites", exports: "/api/exports", drain: "/api/drain" } as const; // D98: no record wired here
     for (const [k, path] of Object.entries(probes)) {
       const st = (await c.req("GET", path)).status;
       expect({ k, served: st !== 501 }).toEqual({ k, served: f[k as keyof typeof f] });

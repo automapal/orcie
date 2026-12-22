@@ -64,7 +64,7 @@ describe("C4 r2 pending routes", () => {
     expect((await b.call("POST", "/api/peers/rooms/apply", { identifier: ALPHA, roomId: rid })).status).toBe(200);
     await until(async () => ((await a.get("/api/peers/rooms/pending")).pending as any[]).length === 1);
     const item = (await a.get("/api/peers/rooms/pending")).pending[0];
-    expect(item).toMatchObject({ kind: "apply", identifier: "beta.user.orcie.automapal.com", roomId: rid, title: null, org: null, fingerprint: null });
+    expect(item).toMatchObject({ kind: "apply", identifier: "beta.user.orcie.automapal.com", roomId: rid, title: "Design", org: "Beta", fingerprint: expect.stringMatching(/^[0-9a-f]{4}( [0-9a-f]{4}){5}$/) });
     expect((await a.call("POST", `/api/peers/rooms/pending/${item.id}/answer`, { accept: true })).status).toBe(200);
     expect((await a.get("/api/peers/rooms/pending")).pending).toEqual([]);
     await until(async () => (await mirrors(b)).length === 1);
@@ -80,5 +80,18 @@ describe("C4 r2 pending routes", () => {
     expect((await a.call("POST", `/api/peers/rooms/pending/${id}/answer`, { accept: false })).status).toBe(200);
     await new Promise((res) => setTimeout(res, 300));
     expect(await mirrors(b)).toEqual([]);
+  });
+  it("the host sharing the room directly closes the open apply: the list, the count and the card go at once; no answer frame, a later answer is 404", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    await pair(a, b);
+    const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [] }))).id as string;
+    await b.call("POST", "/api/peers/rooms/apply", { identifier: ALPHA, roomId: rid });
+    await until(async () => ((await a.get("/api/peers/rooms/pending")).pending as any[]).length === 1);
+    const id = (await a.get("/api/peers/rooms/pending")).pending[0].id;
+    const peer = (await peersOf(a))[0];
+    expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: peer.id })).status).toBeLessThan(300);
+    expect((await a.get("/api/peers/rooms/pending")).pending).toEqual([]);
+    await until(async () => (await mirrors(b)).length === 1);
+    expect((await a.call("POST", `/api/peers/rooms/pending/${id}/answer`, { accept: true })).status).toBe(404);
   });
 });

@@ -104,6 +104,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** #453: `orcie up`/upgrade drains first: no new turns start, running ones finish. GET shows who is still working. Local request with the service token. */
   { method: "POST", pattern: "/api/local/drain", access: "local" },
   { method: "GET", pattern: "/api/local/drain", access: "local" },
+  /** #453: the owner's page reads the drain state and can skip the wait ("Update now"): the CLI then restarts at once. */
+  { method: "GET", pattern: "/api/drain", access: "owner" },
+  { method: "POST", pattern: "/api/drain/skip", access: "owner" },
   /** D85: `orcie 2fa setup-code` (service token): a single-use code, valid for 10 minutes, that first-time two-step setup on the public address needs. */
   { method: "POST", pattern: "/api/2fa/setup-code", access: "local" },
   /** D141: `orcie 2fa enroll` at the machine (service token): starts two-step enrolment and returns the secret for the terminal. Never from a browser, never over the network. */
@@ -142,11 +145,17 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/providers", access: "owner" },
   /** P1: save or delete a provider's API key (providers.ts). Never returns the key. */
   { method: "PUT", pattern: "/api/providers/:id", access: "owner" },
+  /** #385: build a provider's agent image (POST starts or retries, GET reads progress). */
+  { method: "POST", pattern: "/api/providers/:id/setup", access: "owner" },
+  { method: "GET", pattern: "/api/providers/:id/setup", access: "owner" },
   { method: "POST", pattern: "/api/providers/:id/signin", access: "owner" },
   { method: "GET", pattern: "/api/providers/:id/signin/:flow", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id/signin/:flow", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id/signin", access: "owner" },
   { method: "PUT", pattern: "/api/providers/:id/signin", access: "owner" },
+  { method: "GET", pattern: "/api/providers/:id/accounts", access: "owner" }, // #474
+  { method: "PATCH", pattern: "/api/providers/:id/accounts/:accountId", access: "owner" },
+  { method: "DELETE", pattern: "/api/providers/:id/accounts/:accountId", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id", access: "owner" },
   { method: "GET", pattern: "/api/agents", access: "owner" },
   { method: "POST", pattern: "/api/agents", access: "owner" },
@@ -214,6 +223,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** C4 release 1 (room-views.ts): owner only; the handler also needs 2FA turned on. */
   { method: "POST", pattern: "/api/conversations/:id/peers", access: "owner" },
   { method: "DELETE", pattern: "/api/conversations/:id/peers/:peerId", access: "owner" },
+  { method: "DELETE", pattern: "/api/conversations/:id/orcies/:peerId", access: "owner" },
+  { method: "POST", pattern: "/api/conversations/:id/orcies", access: "owner" },
   { method: "DELETE", pattern: "/api/conversations/:id/remote-members/:peerId/:agentId", access: "owner" },
   { method: "POST", pattern: "/api/conversations/:id/mirror/agents", access: "owner" },
   { method: "DELETE", pattern: "/api/conversations/:id/mirror/agents/:agentId", access: "owner" },
@@ -233,6 +244,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** External agents (spec 07.5, milestone X). */
   { method: "POST", pattern: "/api/agents/external", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/token", access: "owner" },
+  { method: "POST", pattern: "/api/agents/:id/link-code", access: "owner" },
+  { method: "GET", pattern: "/api/agents/:id/link-code", access: "owner" },
   { method: "DELETE", pattern: "/api/agents/:id/token", access: "owner" },
   { method: "GET", pattern: "/api/agents/:id/deny", access: "owner" },
   { method: "PUT", pattern: "/api/agents/:id/deny", access: "owner" },

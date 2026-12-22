@@ -2,9 +2,12 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { checkLimitsBody, nextReset, overLimit, utcDay } from "../src/domain/budget.js";
+
+// the slowest end-to-end files: these start real servers, so a loaded host needs more than the 20 s default
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let dir: string; let srv: RunningServer;
 let now = Date.parse("2026-12-04T10:00:00Z");

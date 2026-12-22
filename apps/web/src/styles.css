@@ -254,6 +254,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .chat-relaxed-pick input[type="radio"] { width: 20px; height: 20px; flex: none; }
 .chat-relaxed .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .member-landing { padding: 24px 16px; color: var(--muted); }
+.member-landing h1 { margin: 1em 0; font: inherit; }
 
 .mbox { display: flex; align-items: flex-end; gap: 8px; margin: 0 16px 16px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 .mbox:focus-within { border-color: var(--accent); }
@@ -444,9 +445,9 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .org ul { list-style: none; margin: 0; padding: 0; }
 .org ul ul { margin-left: 16px; padding-left: 20px; }
 .org li { position: relative; padding: 4px 0; }
-.org ul ul > li::before { content: ""; position: absolute; left: -20px; top: 22px; width: 18px; border-top: 1px solid var(--line); }
+.org ul ul > li::before { content: ""; position: absolute; left: -20px; top: 34px; width: 18px; border-top: 1px solid var(--line); }
 .org ul ul > li::after { content: ""; position: absolute; left: -20px; top: 0; bottom: 0; border-left: 1px solid var(--line); }
-.org ul ul > li:last-child::after { bottom: auto; height: 22px; }
+.org ul ul > li:last-child::after { bottom: auto; height: 34px; }
 .onode { display: inline-flex; align-items: center; gap: 8px; min-width: 180px; max-width: 360px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); text-align: left; cursor: pointer; font: inherit; }
 .onode:hover, .onode:focus-visible { border-color: var(--accent); outline: none; }
 .onode-you { cursor: default; border-style: dashed; }
@@ -456,7 +457,7 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .onode-text small { color: var(--muted); font-size: 12px; line-height: 1.3; }
 .onode-tag { align-self: flex-start; margin-top: 2px; padding: 0 6px; border: 1px solid var(--line); border-radius: 99px; font-size: 11px; color: var(--muted); }
 /* The card is one unit: its border holds the agent button and, inside its right edge, Edit and ⋯ (both outlined alike). */
-.onode-card { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 8px 4px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.onode-card { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; min-height: 60px; box-sizing: border-box; padding: 4px 8px 4px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .onode-card > .onode { flex: 1 1 auto; min-width: 0; }
 /* Edit and ⋯ wrap as one unit, under the name when the card is narrow, lined up with the name rather than the card's edge. */
 .onode-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
@@ -464,9 +465,11 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .org ul ul ul ul ul > li::before { left: -12px; width: 10px; }
 .org ul ul ul ul ul > li::after { left: -12px; }
 .onode-card:hover, .onode-card:focus-within { border-color: var(--accent); }
-/* Every card is one width, so a row of siblings lines up whatever its names and roles (lead: the cards were ragged). Wider than
-   most names with Edit and ⋯; a deep level narrower than that shrinks every card in its row alike. */
-.onode-card, .onode-you { width: 400px; max-width: 100%; box-sizing: border-box; }
+/* Owner #498: every card ends at the same right edge, whatever its depth, so the chart reads as one column; Edit and ⋯ stay
+   at the right of the name (a long role wraps beside them, never cut) instead of dropping under it on a desktop. */
+.org > ul { width: 560px; max-width: 100%; }
+.onode-card, .onode-you { width: 100%; max-width: 100%; box-sizing: border-box; }
+.onode-you { display: flex; min-height: 60px; }
 .onode-card > .onode { border-color: transparent; }
 .onode-card > .onode:hover, .onode-card > .onode:focus-visible { border-color: transparent; }
 .onode-card > .onode:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
@@ -600,6 +603,20 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .pause-error { color: var(--bad); font-size: 13px; }
 .pause-resume { font: inherit; font-weight: 600; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
 .sidebar-tool.pause-all { border-color: color-mix(in srgb, #e74c3c 60%, transparent); }
+/* #453 upgrade drain banner (owner only): shown while Orcie waits for running turns before an update. */
+.drain-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0; padding: 10px 16px; background: color-mix(in srgb, var(--accent) 12%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); flex: none; }
+.drain-text { flex: 1 1 200px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.drain-text b { font-weight: 600; overflow-wrap: anywhere; }
+.drain-text small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.drain-error { color: var(--bad); font-size: 13px; overflow-wrap: anywhere; }
+.drain-skip { flex: none; font: inherit; font-weight: 600; padding: 6px 14px; min-height: 32px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
+.drain-skip:disabled { opacity: .65; cursor: default; }
+@media (max-width: 640px) {
+  .drain-skip { min-height: 44px; }
+  .phone-notice .drain-banner { margin: 0 0 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn, #e0a800) 55%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--warn, #e0a800) 15%, transparent); color: var(--side-title, #fff); }
+  .phone-notice .drain-text small { color: var(--side-muted, #d8d8d8); }
+  .phone-notice .drain-error { color: #ffb4a8; }
+}
 .sidebar-tool.pause-on { cursor: default; background: var(--warn); color: #000; border-color: var(--warn); }
 .sidebar-error { color: #ffb4a8; font-size: 12px; }
 .agent-menu-group { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 4px; }
@@ -610,7 +627,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
    to the whole history before, pushing the composer and the sidebar footer below the window). Banners above keep their size. */
 @media (min-width: 641px) { .app { grid-template-rows: minmax(0, 1fr); } }
 .app > .sidebar, .app > .chat { min-height: 0; }
-.chat > .pause-banner, .chat > .notice { flex: none; }
+.chat > .pause-banner, .chat > .drain-banner, .chat > .notice { flex: none; }
 
 /* Tool calls (U11 activity) */
 .audit-tabs { display: flex; gap: 6px; margin: 4px 0 10px; }
@@ -943,9 +960,15 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .remote-dm-form textarea { width: 100%; box-sizing: border-box; }
 .pair-section .muted { color: var(--muted); }
 /* Settings → AI providers (P1): same look as the pairing section. */
-.provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+@media (max-width: 700px) { .provider-list { grid-template-columns: minmax(0, 1fr); } }
 .provider-row { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-.provider-head { margin: 0 0 8px; }
+.provider-row { min-width: 0; }
+.provider-head { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; min-height: 44px; }
+.provider-title { display: grid; gap: 2px; min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.provider-icon { flex: none; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); background: color-mix(in srgb, var(--fg) 6%, var(--bg)); color: var(--fg); }
+.provider-icon .ic { width: 22px; height: 22px; }
+.provider-letter { font-weight: 700; font-size: 17px; line-height: 1; }
 .provider-state { font-size: 13px; }
 .provider-state.on { color: #1a7f37; }
 /* D102: relaxed mode on is a warning, not a good state (commander's nit on 1f86a8a2). */
@@ -1092,15 +1115,17 @@ input.switch:disabled { opacity: .55; cursor: default; }
   .back { display: inline-flex; align-items: center; justify-content: center; margin-left: -10px; padding: 0 0 3px; font-size: 28px; }
   .org-title { display: flex; align-items: center; gap: 2px; }
   .edit-profile { display: inline-flex; align-items: center; justify-content: center; }
-  /* Org chart on a phone: the card takes its row; name and role get the card's full width, and Edit and ⋯ sit on a second
-     line under them, so nothing is cut or squeezed to a word per line. Each level indents less than on a desktop. */
-  .onode-card { display: flex; flex-wrap: wrap; width: auto; max-width: 100%; min-width: 0; padding: 4px 8px 8px 0; }
-  .onode-you { display: flex; width: auto; }
-  .onode { flex: 1 1 100%; min-width: 0; max-width: none; }
-  .onode-card > .onode-actions { margin-left: 44px; }
-  .org ul ul { margin-left: 8px; padding-left: 14px; }
-  .org ul ul > li::before { left: -14px; width: 12px; }
-  .org ul ul > li::after { left: -14px; }
+  /* Org chart on a phone: Edit and ⋯ stay on the name row at every width (both 36px, so the name keeps the room) and end at the
+     card's right edge; name and role wrap beside them, never cut. Each level indents 12px. */
+  .onode-card { display: flex; flex-wrap: nowrap; width: 100%; max-width: 100%; min-width: 0; padding: 4px 6px 4px 0; }
+  .onode-you { display: flex; width: 100%; }
+  .onode { flex: 1 1 auto; min-width: 0; max-width: none; }
+  .onode-card > .onode-actions { margin-left: auto; gap: 4px; align-self: flex-start; margin-top: 8px; }
+  .onode-actions button { min-width: 36px; min-height: 36px; padding-left: 8px; padding-right: 8px; }
+  .org ul ul { margin-left: 0; padding-left: 12px; }
+  .org ul ul > li::before { left: -12px; width: 10px; }
+  .org ul ul > li::after { left: -12px; }
+  .org ul ul ul ul ul { margin-left: 0; }
 }
 
 /* Files: drag and drop onto the message box (G5). */
@@ -1240,7 +1265,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
 @media (max-width: 640px) { .phone-notice { display: block; } }
 
 /* Provider sign-out: a small secondary button, then an inline confirm (it stops that provider's agents). */
-.provider-head .provider-signout { font: inherit; font-size: 13px; margin-left: 8px; padding: 4px 10px; min-height: 32px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.provider-head .provider-signout { font: inherit; font-size: 13px; flex: none; padding: 4px 10px; min-height: 32px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .provider-confirm { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--bad); border-radius: 8px; background: color-mix(in srgb, var(--bad) 6%, transparent); }
 .provider-confirm p { margin: 0 0 8px; }
 .provider-confirm .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -1472,7 +1497,7 @@ select:disabled { opacity: .55; cursor: default; }
 .unknown-page { padding: 24px; }
 .unknown-card { max-width: 520px; display: grid; gap: 8px; justify-items: start; padding: 20px; }
 .unknown-card p { margin: 0; }
-.unknown-card p:first-child { color: var(--fg); font-weight: 600; font-style: normal; }
+.unknown-card h1 { margin: 0; color: var(--fg); font: inherit; font-weight: 600; font-style: normal; }
 /* A text-link button inside small muted text (Settings → Passwords, "Open passwords") is still a full tap target on a phone. */
 @media (max-width: 700px) { .admin-sub button.link { display: inline-flex; align-items: center; min-height: 44px; } }
 .cloud-key { font-size: 1.05em; letter-spacing: .04em; white-space: nowrap; }
@@ -1542,14 +1567,22 @@ select:disabled { opacity: .55; cursor: default; }
 .share-tool { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9em; }
 .share-with { display: block; width: 100%; text-align: left; min-height: 36px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 .share-with:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.share-invite { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-top: 1px solid var(--line); font-size: 13px; }
+.share-invite-row { display: flex; gap: 6px; }
+.share-invite-row input { flex: 1; min-width: 0; font-size: 16px; }
+.share-invite .pop-hint { overflow-wrap: anywhere; }
+.share-pending { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.share-pending .pop-hint { margin: 0; overflow-wrap: anywhere; }
 .link.danger { color: var(--bad); }
-@media (max-width: 640px) { .chat-header .hdr-btn[data-testid="room-share"] { height: 44px; } .share-row, .share-with { min-height: 44px; } .share-row .link { min-height: 44px; padding: 0 8px; } }
+@media (max-width: 640px) { .chat-header .hdr-btn[data-testid="room-share"] { height: 44px; } .share-row, .share-with { min-height: 44px; } .share-row .link { min-height: 44px; padding: 0 8px; } .share-invite-row input, .share-invite-row button { min-height: 44px; } }
 /* C4 guest mirror: the only controls on a shared room mirrored from another Orcie. */
-.mirror-bar { padding: 10px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
+.mirror-bar { padding: 8px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
 .mirror-bar p { margin: 0; overflow-wrap: anywhere; }
-.mirror-fold { display: flex; align-items: center; gap: 8px; }
-.mirror-fold .mirror-line { flex: 1; min-width: 0; color: var(--muted, inherit); }
-.mirror-more { min-height: 44px; min-width: 44px; font-size: 1.2em; line-height: 1; }
+.mirror-bar .mirror-line { color: var(--muted, inherit); font-size: 12px; }
+.mirror-bar .mirror-sub { display: block; }
+.mirror-pop { min-width: 280px; }
+.mirror-controls { display: flex; flex-direction: column; gap: 8px; }
+.mirror-controls-title { margin: 0; }
 .mirror-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .mirror-actions button { min-height: 44px; min-width: 44px; }
 .mirror-added { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -1562,12 +1595,13 @@ select:disabled { opacity: .55; cursor: default; }
 .mirror-host .dot { flex: none; }
 .mirror-host-name { font-weight: 600; overflow-wrap: anywhere; }
 .mirror-host-tool { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9em; }
+@media (max-width: 640px) { .mirror-pop button { min-height: 44px; } }
 
 /* D88a: the room's cap, told to the sender only, under the message box. */
 /* Phones: the room's Add and Share become icons (44 px, named by aria-label, tooltip on desktop) so the room's name keeps its room. */
 .chat-header .hdr-icon { display: none; vertical-align: -3px; }
 @media (max-width: 640px) {
-  .chat-header [data-testid="room-agents"], .chat-header [data-testid="room-share"], .chat-header [data-testid="room-menu"] { height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
+  .chat-header [data-testid="room-agents"], .chat-header [data-testid="room-share"], .chat-header [data-testid="room-menu"], .chat-header [data-testid="mirror-menu"] { height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
   .chat-header [data-testid="room-agents"] .hdr-word, .chat-header [data-testid="room-share"] .hdr-word { display: none; }
   .chat-header [data-testid="room-agents"] .hdr-plus { font-size: 20px; line-height: 1; }
   .chat-header [data-testid="room-share"] .hdr-icon { display: inline-block; }
@@ -1695,6 +1729,8 @@ select:disabled { opacity: .55; cursor: default; }
 .usage-open { text-align: left; font-weight: 600; overflow-wrap: anywhere; background: none; border: 0; padding: 0; }
 /* The global button hover (line 6) would paint a grey box behind the name, and a phone tap leaves :hover stuck (commander on d43bb5eb). */
 .usage-open:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
+.usage-who { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.usage-account { font-size: 12px; color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .usage-range button { min-height: 44px; padding: 0 14px; }
   .usage-table thead { display: none; }
@@ -1707,6 +1743,7 @@ select:disabled { opacity: .55; cursor: default; }
   .usage-table .usage-buckets td { display: block; padding: 4px 0; text-align: left; }
   .usage-table .usage-buckets td::before { content: none; }
   .usage-open { min-height: 44px; text-align: right; }
+  .usage-who { align-items: flex-end; }
 }
 
 /* D122: Settings with a left sub-nav; on a phone the list is one screen and each section another. */
@@ -1884,6 +1921,7 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   .header-banner-close { min-width: 44px; min-height: 44px; margin: -12px -12px -12px 0; }
 }
 /* #463: "Skip to message box", the first Tab stop on a chat. Off screen until it has focus. */
+.skip-link-nav { position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 1000; }
 .skip-link { position: fixed; top: 8px; left: 8px; z-index: 1000; display: inline-flex; align-items: center; box-sizing: border-box; min-height: 44px; padding: 8px 14px; border-radius: 6px; background: var(--bg); color: var(--fg);
   border: 2px solid var(--accent); font-weight: 600; text-decoration: none; transform: translateY(-200%); }
 .skip-link:focus { transform: none; outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1929,8 +1967,10 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .provider-setup-steps li[data-state="done"] { color: #1a7f37; }
 .provider-setup-steps li[data-state="error"] { color: var(--bad); font-weight: 600; }
 .provider-setup-mark { flex: 0 0 1.1em; text-align: center; }
-.provider-setup-eta { font-size: 13px; }
-.provider-setup-failed .error { margin: 0 0 6px; font-size: 13px; }
+.provider-setup-hint { font-size: 13px; }
+.provider-setup-failed { display: grid; gap: 8px; justify-items: start; }
+.provider-setup-detail { font-size: 13px; }
+.provider-setup-failed .error { margin: 0; font-size: 13px; }
 .provider-setup button { font: inherit; justify-self: start; min-height: 36px; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .provider-setup button.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .provider-setup button:disabled { opacity: .5; cursor: default; }
@@ -2005,3 +2045,29 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   .mbox-input { min-height: 40px; padding: 8px 12px 2px; }
   .mbox-bar { padding: 0 4px 2px; }
 }
+
+/* #474: accounts on a provider card. */
+.provider-accounts { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); min-width: 0; }
+.provider-accounts h3 { font-size: 14px; margin: 0 0 8px; }
+.account-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.account-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.account-main { display: grid; min-width: 0; flex: 1 1 160px; }
+.account-label { overflow-wrap: anywhere; }
+.account-meta { font-size: 13px; color: var(--muted); }
+.account-actions, .account-rename, .account-add .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.account-rename { flex: 1 1 100%; }
+.account-rename label, .account-add label { display: grid; gap: 4px; font-size: 13px; flex: 1 1 200px; min-width: 0; }
+.account-rename input, .account-add input { font: inherit; min-height: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); min-width: 0; }
+.account-rename input[aria-invalid="true"], .account-add input[aria-invalid="true"] { border-color: var(--bad); }
+.provider-accounts button { font: inherit; min-height: 36px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.provider-accounts button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+.account-row .provider-confirm { flex: 1 1 100%; }
+.account-add { margin-top: 8px; }
+@media (max-width: 700px) { .provider-accounts button, .account-rename input, .account-add input { min-height: 44px; } }
+.post-file-size[data-state="unavailable"], .post-file-size[data-state="failed"] { color: var(--danger, #b3261e); }
+/* #454: the model that actually ran, and the flag when it is not the set one */
+.ran-model { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.ov-ran { min-width: 0; }
+.ran-differs { display: inline-block; padding: 2px 6px; border-radius: 4px; font-weight: 600; white-space: normal;
+  background: color-mix(in srgb, var(--warn) 18%, var(--bg)); color: var(--text, inherit); border: 1px solid var(--warn); }
+@media (max-width: 640px) { .usage-who .ran-model { align-items: flex-end; text-align: right; } }

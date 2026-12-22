@@ -1,0 +1,42 @@
+// #453: the owner's banner while an upgrade waits for running turns. It lists who is still working and offers
+// "Update now" (POST /api/drain/skip). Like PauseBanner, it catches its own refusal so the banner stays useful.
+import { useState } from "react";
+import { ApiError } from "./api";
+import type { ServerDrain } from "./drain";
+import { forbiddenText } from "./notEncrypted";
+import { t, useT } from "./i18n";
+
+export function drainErrorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.status === 403 || e.status === 401) return forbiddenText(e);
+    if (e.status === 501) return t("drain.err.unsupported");
+  }
+  return t("drain.err");
+}
+
+
+export function DrainBanner({ state, onSkip, testId = "drain-banner" }: { state: ServerDrain | undefined; onSkip: () => Promise<void>; testId?: string }) {
+  const tr = useT();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  if (!state?.draining) return null;
+  async function skip() {
+    setBusy(true);
+    setError(undefined);
+    try { await onSkip(); } catch (e) { setError(drainErrorText(e)); } finally { setBusy(false); }
+  }
+  const count = state.running.length;
+  const names = state.running.map((r) => r.name).join(tr("status.listSep"));
+  return (
+    <div className="drain-banner" role="status" data-testid={testId}>
+      <span className="drain-text">
+        <b>{tr("drain.banner", { count })}</b>
+        {names ? <small data-testid={`${testId}-running`}>{tr("drain.running", { names })}</small> : null}
+      </span>
+      {error ? <span className="drain-error" role="alert" data-testid={`${testId}-error`}>{error}</span> : null}
+      <button type="button" className="drain-skip" data-testid={`${testId}-skip`} disabled={busy} onClick={() => void skip()}>
+        {busy ? tr("drain.skipping") : tr("drain.skip")}
+      </button>
+    </div>
+  );
+}
