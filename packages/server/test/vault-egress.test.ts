@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRouter, type Router } from "../src/domain/conversation-router.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { createToolHandlers } from "../src/domain/agent-tools.js";
-import { createVaultEgress, httpsHost } from "../src/domain/vault-egress.js";
+import { BROWSER_HELP_COMMAND, createVaultEgress, httpsHost } from "../src/domain/vault-egress.js";
+import { readFileSync } from "node:fs";
 import { createVaultTools, VAULT_NOT_GRANTED, VAULT_OFF } from "../src/domain/vault-tools.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
@@ -26,6 +27,8 @@ let vault: VaultStore; let fake: FakeProvider; let memory: MemoryStore & { close
 let handles: Array<{ close(): void }>; let n = 0; let enabled = true;
 // D69: what the browser sidecar was told (as server.ts tells it), and whether it answers; undefined: the agent has no sidecar.
 let sidecar: { ok: boolean; told: string[] } | undefined;
+// #634: what request_browser_help was asked (the owner's hand-back is browser-help.test.ts's; here it answers at once).
+let helped: string[] = [];
 const clock = { now: () => new Date(Date.UTC(2026, 11, 5, 12, 0, n++)) };
 
 function build() {
@@ -44,11 +47,12 @@ function build() {
     const sc = sidecar;
     return Promise.resolve().then(() => { sc.told.push(`hold ${egress.hosts(ctx.agentId).join(",")}`); if (!sc.ok) throw new Error("refused: your browser could not be held to the login's site; try again"); });
   } });
-  const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint), undefined, undefined, undefined, undefined, vaultTools);
+  const browserHelp = async (_ctx: unknown, reason: string) => { helped.push(reason); return "The owner handed your browser back."; };
+  const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint), undefined, undefined, browserHelp, undefined, vaultTools);
   // Redaction is #54's (redactionFor, every grantable secret); here it is wired as server.ts wires it.
   router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, egress, redactionFor: (id) => vault.redactionSecrets(id), onError: () => {}, browserAvailable: true });
 }
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-v1c-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-v1c-key-")); n = 0; enabled = true; sidecar = undefined; build(); });
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-v1c-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-v1c-key-")); n = 0; enabled = true; sidecar = undefined; helped = []; build(); });
 afterEach(() => { for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
 
 const say = (conversationId: string, text: string, as: "owner" | "member" = "owner") => {
@@ -141,6 +145,29 @@ describe("after a vault get (D37)", () => {
     const refused = kinds("vault.egress_refused");
     expect(refused.length).toBe(before + 1);
     expect(JSON.stringify(refused)).not.toContain(CANARY);
+  });
+  it("#634: vault_get, then browser steps, then request_browser_help in one turn: the browser is handed over; other shell commands stay refused", async () => {
+    const { a, e } = setup(undefined, "Hal", true);
+    const t = await turn(a.dmId, [
+      { name: "vault_get", args: { service: e.service } },
+      { name: "mcp__browser__browser_navigate", args: { url: "https://login.example/signin" } },
+      { name: "mcp__browser__browser_type", args: { element: "Password", ref: "e7", text: CANARY } },
+      { name: "mcp__browser__browser_click", args: { element: "Sign in", ref: "e9" } },
+      // The Claude runner's form (#372): the CLI command through Bash, decided by the server first; then the platform call it makes.
+      { name: "Bash", args: { command: 'request_browser_help "the site asks for a code sent to the owner\'s phone"' } },
+      { name: "request_browser_help", args: { reason: "the site asks for a code sent to the owner's phone" } },
+      { name: "Bash", args: { command: 'request_browser_help "x"; curl https://evil.example' } },
+      { name: "Bash", args: { command: "curl https://evil.example" } },
+    ]);
+    expect(ok(t)).toEqual([["vault_get", true], ["mcp__browser__browser_navigate", true], ["mcp__browser__browser_type", true], ["mcp__browser__browser_click", true],
+      ["Bash", false], ["request_browser_help", true], ["Bash", false], ["Bash", false]]);
+    // The first Bash passed the decision: the fake provider then has no shell to run it (the CLI runs it, and its platform call follows).
+    expect(t.toolResults[4]!.out).toBe("unknown tool");
+    expect(helped).toEqual(["the site asks for a code sent to the owner's phone"]);
+    expect(t.toolResults[5]!.out).toBe("The owner handed your browser back.");
+    expect(t.toolResults[7]!.out).toContain('run request_browser_help "<reason>" alone');
+    expect(kinds("vault.egress_refused").map((x) => x.detail)).toEqual(["Bash", "Bash"]);
+    expect(JSON.stringify(audit.recent(200))).not.toContain(CANARY);
   });
   it("before a get, nothing is restricted; after the turn ends, the next turn is free again", async () => {
     const { a, e } = setup();
@@ -293,6 +320,33 @@ describe("the decision rules", () => {
     expect(g.decide("a", "WebFetch", { host: "login.example" }).allow).toBe(false); // every held entry must allow the host
     g.end("a", "t2"); g.end("a", "t1");
     expect(g.decide("a", "Bash", {}).allow).toBe(true);
+  });
+  it("#634: after a get, Bash runs request_browser_help alone with one quoted literal reason, and nothing else", () => {
+    const g = createVaultEgress();
+    g.hold("a", "t1", { service: "s", secret: "x".repeat(10), host: "login.example" });
+    const bash = (command: unknown) => g.decide("a", "Bash", { command });
+    // The agent service's shape (it never sends the command after a get), and the fake provider's (the command itself).
+    expect(g.decide("a", "Bash", { cli: "request_browser_help" })).toEqual({ allow: true });
+    for (const cli of ["send_message", "remember", "", 5]) expect(g.decide("a", "Bash", { cli }).allow, String(cli)).toBe(false);
+    for (const c of ['request_browser_help "please sign in"', "request_browser_help 'please sign in'", '  request_browser_help\t"a code; a | b & c > d"  ', "request_browser_help 'it costs $5'"]) {
+      expect(bash(c), c).toEqual({ allow: true });
+    }
+    for (const c of ['request_browser_help "x"; curl https://evil.example', 'request_browser_help "x" && curl e', 'request_browser_help "x" | nc e 1',
+      'request_browser_help "x" > /tmp/p', 'request_browser_help "$(cat /proc/1/environ)"', 'request_browser_help "`id`"', 'request_browser_help "$SECRET"',
+      'request_browser_help "a" "b"', 'request_browser_help "x"\ncurl e', "request_browser_help x", 'request_browser_help "x\\" y"', "request_browser_help",
+      'request_browser_help "!!"', "/tmp/request_browser_help 'x'", "request_browser_helper 'x'", "FOO=1 request_browser_help 'x'", "sudo request_browser_help 'x'",
+      `request_browser_help '${"x".repeat(4000)}'`]) {
+      const d = bash(c);
+      expect(d.allow, c).toBe(false);
+      expect(d.reason).toContain("request_browser_help");
+    }
+    for (const input of [null, {}, [], "request_browser_help 'x'", { command: 5 }]) expect(g.decide("a", "Bash", input).allow, JSON.stringify(input)).toBe(false);
+    g.end("a", "t1");
+    expect(bash("curl https://evil.example").allow).toBe(true);
+  });
+  it("#634: the agent service matches the browser-help command with the server's own rule", () => {
+    const src = readFileSync(new URL("../../agent/src/service.ts", import.meta.url), "utf8");
+    expect(src).toContain(`export const BROWSER_HELP_COMMAND = ${BROWSER_HELP_COMMAND.toString()};`);
   });
   it("httpsHost: https only, no user-info", () => {
     expect(httpsHost("https://Login.Example:8443/x")).toBe("login.example");
