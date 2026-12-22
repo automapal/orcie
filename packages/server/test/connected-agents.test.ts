@@ -10,10 +10,10 @@ import { connectorMemoryBlock, CONNECTOR_NOTES_MAX_CHARS } from "../src/domain/c
 const SECRET = "tok_SECRET_do_not_leak_123";
 let dir: string; let srv: RunningServer;
 let calls: Array<{ ip: string; url: string; auth: string | undefined; body: any }> = [];
-let tokens = 3; let status = 200; let dnsAnswer = ["93.184.216.34"]; let hang = false; let aborted = 0; let streamBody: string | undefined;
+let tokens = 3; let status = 200; let dnsAnswer = ["93.184.216.34"]; let hang = false; let aborted = 0; let streamBody: string | undefined; let noUsage = false;
 const j = (r: Response) => r.json() as Promise<any>;
 beforeEach(async () => {
-  calls = []; tokens = 3; status = 200; dnsAnswer = ["93.184.216.34"]; hang = false; aborted = 0; streamBody = undefined;
+  calls = []; tokens = 3; status = 200; dnsAnswer = ["93.184.216.34"]; hang = false; aborted = 0; streamBody = undefined; noUsage = false;
   dir = mkdtempSync(join(tmpdir(), "orcie-conn-"));
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, enforceDailyLimits: true,
     connectorResolve: async () => dnsAnswer,
@@ -26,7 +26,7 @@ beforeEach(async () => {
       }
       if (r.url.pathname.endsWith("/probe") || r.url.pathname.endsWith("/end")) return { status: 200, body: "{}" };
       if (streamBody !== undefined) return { status: 200, contentType: "application/x-ndjson", body: (async function* () { for (const l of streamBody!.split(/(?<=\n)/)) yield l; })() };
-      return { status: 200, body: JSON.stringify({ reply: "hello from the service", session: "sess-1", usage: { inTokens: tokens, outTokens: 4 } }) };
+      return { status: 200, body: JSON.stringify({ reply: "hello from the service", session: "sess-1", ...(noUsage ? {} : { usage: { inTokens: tokens, outTokens: 4 } }) }) };
     } });
 });
 afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
@@ -141,6 +141,28 @@ describe("connected agents (#229 slice 1)", () => {
     await say(s, a.dmId, "third");
     expect(turnCalls().length).toBe(first); // over the daily limit: nothing more is sent
     expect(first).toBeLessThanOrEqual(1);
+  });
+
+  it("#229 s5: each turn is charged to the daily budget and the D120 usage view, by estimate when the service sends no counts", async () => {
+    const s = await login();
+    const a = await addSignedIn(s);
+    tokens = 50;
+    await say(s, a.dmId, "metered one");
+    let lim = await get(s, `/api/agents/${a.id}/limits`);
+    expect(lim.usedTokens).toBe(54); // the service's own count: 50 in + 4 out
+    noUsage = true;
+    await say(s, a.dmId, "metered two");
+    lim = await get(s, `/api/agents/${a.id}/limits`);
+    expect(lim.usedTokens).toBeGreaterThan(54); // no counts: estimated, never zero
+    const v = await get(s, "/api/usage?range=today");
+    const line = v.agents.find((x: any) => x.key === a.id);
+    expect(line).toMatchObject({ turns: 2, estTurns: 1, included: true, ranProviderId: "connected" });
+    expect(line.inputTokens + line.outputTokens).toBe(lim.usedTokens);
+    const al = (await get(s, "/api/audit?kind=connector.call")).entries.map((e: any) => e.detail).filter((d: string) => d.includes(": ok"));
+    expect(al.length).toBe(2);
+    expect(al[1]).toMatch(/^Example: ok, 50 in, 4 out, \d+ ms$/);
+    expect(al[0]).toMatch(/^Example: ok, \d+ in, \d+ out \(estimated\), \d+ ms$/);
+    expect(JSON.stringify(al)).not.toContain("metered");
   });
 
   it("a room needs consent for each room, gets no history from before it joined, and removal withdraws consent", async () => {
