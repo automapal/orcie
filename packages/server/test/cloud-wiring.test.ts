@@ -76,6 +76,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   peerTimers: "default on",
   pendingSweepMs: "test-only: retry sweep period (default 30 s)",
   accountFlowTtlMs: "#474: default 20 minutes; tests shorten it to exercise the pending sign-in drop",
+  localResolve: "#558: test injection; production resolves the local endpoint host with the system resolver (and pins the answer)",
   pairing: "test injection; production builds the real store inside startServer (sqlite record, signed mailbox client)",
   nameHeld: "test injection; production rechecks the cloud name statement inside startServer",
   hostSessions: "D114: tests only; the server builds the sessions itself from hostAgents",
