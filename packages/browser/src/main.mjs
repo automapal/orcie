@@ -427,7 +427,9 @@ async function command(c) {
     case "release": Object.assign(control, { holder: "agent", since: Date.now(), pending: false, note: String(c.note ?? "").slice(0, 1000) || null }); settle(); return view();
     case "hold": { const h = holdHosts(c.hosts); if (!h) return { error: "bad hosts" }; hold.hosts = h; await cacheHold.on(); return { held: true }; }
     // #568 hand-off: the server lists, reads in chunks and drops finished downloads (it has no mount of /browser).
-    case "downloads": { const refused = refusedDownloads.splice(0); return { files: listSaved(SAVED), refused, maxBytes: DOWNLOAD_MAX_BYTES }; }
+    case "downloads": { const refused = refusedDownloads.splice(0); return { files: listSaved(SAVED).map((f) => { const url = downloads.urlOf(f.name); return url ? { ...f, url } : f; }), refused, maxBytes: downloads.maxBytes }; }
+    // #633: the server's per-file cap and the URLs the owner allowed past it (one file each), sent whenever either changes.
+    case "download_limits": return downloads.limits(c.maxBytes, c.allow);
     case "download_read": return readSaved(SAVED, c.name, c.offset, c.len);
     case "download_drop": { const r = dropSaved(SAVED, c.name); if (r.ok) downloads.released(c.name); return r; }
     case "calls": return { calls: browserCalls.n }; // D129: read by the server before gated tools and at turn end

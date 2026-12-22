@@ -24,7 +24,7 @@ async function boot(agentUp: boolean) {
   }
   const containers = { useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
     token: () => "tok", inspect: async () => (agentUp ? { hostPort: port } : undefined), inspectBrowser: async () => ({ state: "exited" }), removeBrowser: async () => undefined,
-    freeMemoryMb: async () => undefined, egressHold: async () => true, browserControl: async () => undefined } as unknown as AgentContainers;
+    freeMemoryMb: async () => undefined, egressHold: async () => true, browserControl: async () => undefined, downloadLimitMb: () => 16384 } as unknown as AgentContainers;
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, containers, browserAvailable: true, serverKeyPath: keyPath() });
   const { cookie, csrf } = await ownerSession(srv.url, dir, true);
   const call = (method: string, path: string, body?: unknown) =>
@@ -76,9 +76,13 @@ describe("browser downloads routes (#568)", () => {
   it("the cap: default, set, validated, audited; unknown agent is 404", async () => {
     const { call } = await boot(false);
     expect(((await (await call("GET", "/api/browser/download-cap")).json()) as { maxMb: number }).maxMb).toBe(100);
-    for (const bad of [0, -1, 1.5, 20000, "9", null]) expect((await call("PUT", "/api/browser/download-cap", { maxMb: bad })).status).toBe(400);
+    for (const bad of [0, -1, 1.5, 16385, "9", null]) expect((await call("PUT", "/api/browser/download-cap", { maxMb: bad })).status).toBe(400);
+    const over = await call("PUT", "/api/browser/download-cap", { maxMb: 20000 });
+    expect(await over.json()).toEqual({ error: "maxMb must be a whole number from 1 to 16384 (the browser disk)", code: "bad_cap", limitMb: 16384 });
     expect((await call("PUT", "/api/browser/download-cap", { maxMb: 250 })).status).toBe(200);
-    expect(((await (await call("GET", "/api/browser/download-cap")).json()) as { maxMb: number }).maxMb).toBe(250);
+    expect(await (await call("GET", "/api/browser/download-cap")).json()).toEqual({ maxMb: 250, limitMb: 16384 });
+    // #633: a 15 GB file fits under a browser disk of 16 GB
+    expect(await (await call("PUT", "/api/browser/download-cap", { maxMb: 15360 })).json()).toEqual({ maxMb: 15360, limitMb: 16384 });
     expect(JSON.stringify(await (await call("GET", "/api/audit")).json())).toContain("browser.download_cap");
     expect((await call("GET", "/api/agents/nobody/browser/downloads")).status).toBe(404);
   });

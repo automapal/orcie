@@ -36,7 +36,15 @@ describe("download manifest", () => {
     expect(s.maxMb()).toBe(100);
     s.setMaxMb(250); s.close(); s = openSqliteDownloads(dir);
     expect(s.maxMb()).toBe(250);
-    for (const bad of [0, -1, Number.NaN, 20_000]) expect(() => s.setMaxMb(bad)).toThrow();
+    for (const bad of [0, -1, Number.NaN, 1.5, Number.MAX_VALUE]) expect(() => s.setMaxMb(bad)).toThrow();
     expect(s.maxMb()).toBe(250);
+    s.setMaxMb(20_000); expect(s.maxMb()).toBe(20_000); // #633: the server bounds it by the browser disk, not the store
+  });
+  it("#633: download asks are kept per agent by request id until dropped", () => {
+    s.addAsk(7, "a1", { url: "https://ex.test/b", name: "b.iso", size: 5 }); s.addAsk(3, "a1", { url: "https://ex.test/a", name: "a.iso", size: 4 }); s.addAsk(9, "a2", { url: "https://x", name: "x", size: 1 });
+    expect(s.asksFor("a1").map((a) => a.requestId)).toEqual([3, 7]);
+    expect(s.ask(7)).toEqual({ requestId: 7, agentId: "a1", url: "https://ex.test/b", name: "b.iso", size: 5 });
+    s.dropAsk(7); expect(s.ask(7)).toBeUndefined(); expect(s.asksFor("a1")).toHaveLength(1);
+    s.close(); s = openSqliteDownloads(dir); expect(s.asksFor("a2")).toHaveLength(1);
   });
 });

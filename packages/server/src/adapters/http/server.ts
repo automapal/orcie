@@ -154,7 +154,8 @@ import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteDownloads } from "../sqlite-downloads.js";
-import { createDownloadPump } from "../../domain/browser-downloads.js";
+import { createDownloadPump, humanSize } from "../../domain/browser-downloads.js";
+import { REQUEST_LIMITS } from "@orcie/contract";
 import { openSqliteTasks } from "../sqlite-tasks.js";
 import { createTaskTools } from "../../domain/task-tools.js";
 import { openSqliteSelfEdit } from "../sqlite-self-edit.js";
@@ -821,15 +822,44 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #568: files the browser saved are handed to the agent's downloads/ folder and listed here; while any are listed, the agent's file
   // and shell turns are marked untrusted. Only the owner's Clear lifts that. The server never parses the bytes.
   const downloads = openSqliteDownloads(opts.dataDir);
+  const DEFAULT_DOWNLOAD_LIMIT_MB = 2048;
   const agentCall = async (agentId: string, path: string, init: RequestInit): Promise<Response> => {
     const c = opts.containers; const token = c?.token(agentId); const info = await c?.inspect?.(agentId);
     if (!token || !info?.hostPort) throw new Error("the agent's service is not reachable");
     return fetch(`http://127.0.0.1:${info.hostPort}${path}`, { ...init, headers: { authorization: `Bearer ${token}`, ...(init.headers as Record<string, string> | undefined) } });
   };
+  // #633: the most the per-file cap can be: the browser disk (a download is written there first) when the disk limit is on, else
+  // the data volume's free space. The agent's own quota still stops every write.
+  const downloadLimitMb = (): number => {
+    const d = opts.containers?.downloadLimitMb?.();
+    if (d !== undefined && Number.isSafeInteger(d) && d >= 1) return d;
+    try { const f = statfsSync(opts.dataDir); return Math.max(1, Math.floor((Number(f.bavail) * Number(f.bsize)) / (1024 * 1024))); } catch { return DEFAULT_DOWNLOAD_LIMIT_MB; }
+  };
+  // #633: a refused download the owner may let through, one file from one URL, bound to an approval with this exact action.
+  const downloadAction = (url: string) => `download ${url}`;
+  /** The agent's download asks still worth keeping, with whether each is approved and unused; the others are dropped. */
+  const downloadAsks = (agentId: string) => {
+    const now = clock.now().getTime(); const out: Array<{ requestId: number; url: string; granted: boolean }> = [];
+    for (const a of downloads.asksFor(agentId)) {
+      const r = requests.get(a.requestId);
+      const granted = r?.state === "answered" && r.grant !== undefined && !r.grant.used && Date.parse(r.grant.expiresAt) > now;
+      if (granted || r?.state === "open" || r?.state === "snoozed") out.push({ requestId: a.requestId, url: a.url, granted });
+      else downloads.dropAsk(a.requestId);
+    }
+    return out;
+  };
+  /** Sends the cap and the approved one-file allowances to the agent's sidecar, if it runs (it starts with them too, on ready). */
+  const pushDownloadLimits = (agentId: string) => {
+    const limit = downloadLimitMb() * 1024 * 1024;
+    const allow = downloadAsks(agentId).filter((a) => a.granted).map((a) => ({ url: a.url, maxBytes: limit }));
+    return sidecarPort.browserControl(agentId, { cmd: "download_limits", maxBytes: downloads.maxMb() * 1024 * 1024, allow }, 5_000).catch(() => undefined);
+  };
   const downloadPump = createDownloadPump({
     control: (agentId, cmd, ms) => sidecarPort.browserControl(agentId, cmd, ms),
     put: async (agentId, name, body, size, maxBytes) => {
-      const r = await agentCall(agentId, `/downloads/${encodeURIComponent(name)}?max=${maxBytes}`, { method: "PUT", body: Readable.toWeb(Readable.from(body)) as unknown as ReadableStream, duplex: "half", headers: { "content-length": String(size) }, signal: AbortSignal.timeout(30 * 60_000) } as RequestInit);
+      // #633: a large file gets time for at least 1 MB/s, never less than the 30 minutes a small one gets.
+      const ms = Math.max(30 * 60_000, Math.ceil(size / (1024 * 1024)) * 1000);
+      const r = await agentCall(agentId, `/downloads/${encodeURIComponent(name)}?max=${maxBytes}`, { method: "PUT", body: Readable.toWeb(Readable.from(body)) as unknown as ReadableStream, duplex: "half", headers: { "content-length": String(size) }, signal: AbortSignal.timeout(ms) } as RequestInit);
       if (r.ok) return { ok: true };
       const b = await r.json().catch(() => ({})) as { code?: unknown; error?: unknown };
       if (r.status >= 500 && r.status !== 507) throw new Error(`the agent's service answered ${r.status}`); // not a refusal: the file stays for the next try
@@ -845,6 +875,36 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     audit: (kind, agentId, detail) => { audit.record({ kind, agentId, detail }, clock.now()); },
     tell: (agentId, text) => { const a = store.agent(agentId); if (a) void router.post(agentId, a.dmId, text, false); },
     maxBytes: () => downloads.maxMb() * 1024 * 1024,
+    limitBytes: () => downloadLimitMb() * 1024 * 1024,
+    allowance: (agentId, url) => {
+      const a = downloadAsks(agentId).find((x) => x.granted && x.url === url);
+      return a ? { id: a.requestId, maxBytes: downloadLimitMb() * 1024 * 1024 } : undefined;
+    },
+    allowed: (agentId, id) => {
+      const a = downloads.ask(id); const now = clock.now();
+      const used = a && a.agentId === agentId ? requests.redeem(agentId, id, downloadAction(a.url), now) : "not_yours";
+      downloads.dropAsk(id);
+      audit.record({ kind: "browser.download_allowance_used", agentId, detail: `#${id} ${used}` }, now);
+      const r = requests.get(id); if (r) publishRequest(r);
+    },
+    ask: (agentId, f) => {
+      const agent = store.agent(agentId); if (!agent) return false;
+      const action = downloadAction(f.url);
+      if (action.length > REQUEST_LIMITS.actionMax || /[\u0000-\u001f\u007f\u2028\u2029\s]/.test(f.url)) return false;
+      let host: string; try { host = new URL(f.url).host; } catch { return false; }
+      const clean = f.name.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, "_");
+      const name = clean.length > 48 ? `${clean.slice(0, 47)}…` : clean;
+      const size = f.size > 0 ? humanSize(f.size) : "size unknown";
+      const title = `Allow ${name} (${size}) from ${host}?`.slice(0, REQUEST_LIMITS.titleMax);
+      const body = `${agent.name}'s browser downloaded a file over the ${downloads.maxMb()} MB per-file cap. Approve to let this one file from ${f.url.slice(0, 1500)} through, up to ${downloadLimitMb()} MB (the browser disk); it still counts against the agent's storage quota. The file name and address come from the web page.`;
+      const r = requests.ask(agentId, agent.dmId, { kind: "approval", title, body, urgency: "normal", action }, true, clock.now());
+      if (!("request" in r) || !r.request) return false;
+      if (!r.existing) downloads.addAsk(r.request.id, agentId, { url: f.url, name: clean, size: f.size });
+      else if (!downloads.ask(r.request.id)) return false; // same title, but not a download ask of ours
+      if (!r.existing || r.marked) publishRequest(r.request);
+      if (!r.existing) audit.record({ kind: "browser.download_asked", agentId, detail: `#${r.request.id} ${f.size} bytes from ${host}` }, clock.now());
+      return true;
+    },
   });
   const sidecars = createBrowserSidecars({
     port: {
@@ -865,7 +925,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         text: `${a.name} is working without its browser for now: there's no room for another browser on this computer while the others are in use (no_capacity). It gets its browser again as soon as one is free.` });
     },
     onStatus: (agentId) => publishBrowserStatus(agentId),
-    onReady: (agentId) => { void downloadPump.run(agentId).catch(() => undefined); },
+    onReady: (agentId) => { void pushDownloadLimits(agentId).then(() => downloadPump.run(agentId)).catch(() => undefined); },
   });
   const sidecarSweep = setInterval(() => { void sidecars.sweep().catch(() => undefined); }, 30_000);
   sidecarSweep.unref();
@@ -4993,6 +5053,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               router.wakeAgent(r.agentId);
             }
             audit.record({ kind: "request.answered", agentId: r.agentId, detail: `#${rid} ${r.kind}${r.kind === "approval" && "option" in a ? (a.option === 0 ? " approved" : " denied") : ""}` }, now);
+            // #633: an approved download ask lets that one URL's file past the cap: the sidecar is told now, and the agent to retry.
+            const dl = r.kind === "approval" && "option" in a ? downloads.ask(rid) : undefined;
+            if (dl && dl.agentId === r.agentId) {
+              if ("option" in a && a.option === 0) {
+                audit.record({ kind: "browser.download_allowed", agentId: r.agentId, detail: `#${rid} ${dl.size} bytes from ${(() => { try { return new URL(dl.url).host; } catch { return "?"; } })()}, up to ${downloadLimitMb()} MB` }, now);
+                if (sidecars.running().includes(r.agentId)) void pushDownloadLimits(r.agentId);
+                if (agent) void router.post(r.agentId, agent.dmId, `request #${rid} lets one download past the per-file cap: download it again from the same URL within ${REQUEST_LIMITS.approvalHours} hours.`, false);
+              } else downloads.dropAsk(rid);
+            }
             publishRequest(done);
             return send(res, 200, done);
           }
@@ -5934,15 +6003,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "browser.downloads_cleared", agentId: a.id, detail: `${rows} listed, ${removed} removed` }, clock.now());
           return send(res, 200, { removed: Math.max(rows, removed) });
         }
-        case "GET /api/browser/download-cap": return send(res, 200, { maxMb: downloads.maxMb() });
+        case "GET /api/browser/download-cap": return send(res, 200, { maxMb: downloads.maxMb(), limitMb: downloadLimitMb() });
         case "PUT /api/browser/download-cap": {
           const b = await readJson(req);
           if (!b.ok) return send(res, b.status, { error: "bad_body", code: "bad_body" });
           const mb = typeof b.value === "object" && b.value !== null ? (b.value as { maxMb?: unknown }).maxMb : undefined;
-          if (typeof mb !== "number" || !Number.isInteger(mb) || mb < 1 || mb > 10_240) return send(res, 400, { error: "maxMb must be a whole number from 1 to 10240", code: "bad_cap" });
+          const limitMb = downloadLimitMb(); // #633: bounded by the browser disk, not a fixed 10240
+          if (typeof mb !== "number" || !Number.isSafeInteger(mb) || mb < 1 || mb > limitMb) return send(res, 400, { error: `maxMb must be a whole number from 1 to ${limitMb} (the browser disk)`, code: "bad_cap", limitMb });
           const before = downloads.maxMb(); downloads.setMaxMb(mb);
           audit.record({ kind: "browser.download_cap", detail: `${before} -> ${mb} MB` }, clock.now());
-          return send(res, 200, { maxMb: mb });
+          for (const id of sidecars.running()) void pushDownloadLimits(id); // running sidecars take the new cap now, not at their next start
+          return send(res, 200, { maxMb: mb, limitMb });
         }
         case "GET /api/agents/:id/browser/live": return send(res, 426, { error: "the live view is a WebSocket" });
         case "GET /api/agents/:id/browser":
