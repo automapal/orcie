@@ -24,6 +24,10 @@ else
   rm -f "$out/build.log"
   [ -n "$commit" ] && printf '%s\n%s\n' "$version" "$commit" > "$pkg/RELEASE"
 fi
+# Owner #539: npm ships no source maps. The server's maps embed the full TypeScript sources (bundle-server.mjs: sourcesContent),
+# so they stay in the brew/Linux release only. The `//# sourceMappingURL` comments left behind are inert (nothing runs Node
+# with --enable-source-maps). check-npm-matches-release.sh compares the release minus its *.map files.
+find "$pkg" -name '*.map' -type f -delete
 node - "$pkg" "$version" <<'JS'
 const [dir, version] = process.argv.slice(2);
 const fs = require("fs"), path = require("path");
