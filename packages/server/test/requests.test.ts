@@ -40,8 +40,9 @@ describe("parsing what an agent asks (contract: ask_owner)", () => {
     expect([parseSnooze({ minutes: 5 }), parseSnooze({ minutes: 10080 }), parseSnooze({ minutes: 4 }), parseSnooze({ minutes: 10081 }), parseSnooze({ minutes: 5, x: 1 })])
       .toEqual([5, 10080, undefined, undefined, undefined]);
   });
-  it("tags the answer with the id and the option only: no agent text in the owner's message", () => {
-    expect(answerMessage({ id: 3, kind: "decision" }, { option: 1 })).toBe("[Answer to request #3: option 1]");
+  it("tags the answer with the id and the 1-based option only: no agent text in the owner's message (D55, #645)", () => {
+    expect(answerMessage({ id: 3, kind: "decision" }, { option: 1 })).toBe("[Answer to request #3: option 2]");
+    expect(answerMessage({ id: 3, kind: "decision" }, { option: 0 })).toBe("[Answer to request #3: option 1]");
     expect(answerMessage({ id: 4, kind: "approval" }, { option: 0 })).toBe("[Answer to request #4: approved]");
     expect(answerMessage({ id: 4, kind: "approval" }, { option: 1 })).toBe("[Answer to request #4: denied]");
     expect(answerMessage({ id: 5, kind: "input" }, { text: "Ada\nLovelace" })).toBe("[Answer to request #5]\nAda\nLovelace");
@@ -247,9 +248,9 @@ describe("Needs you end to end (spec 05)", () => {
     expect(await j(ans)).toMatchObject({ state: "answered", answer: { option: 1 } });
     await srv.idle();
     const msgs = (await get(s, "/api/conversations/dm-echo/messages")).messages;
-    expect(msgs.filter((m: any) => m.text.startsWith("[Answer to request #1")).map((m: any) => [m.senderRole, m.text])).toEqual([["owner", "[Answer to request #1: option 1]"]]);
+    expect(msgs.filter((m: any) => m.text.startsWith("[Answer to request #1")).map((m: any) => [m.senderRole, m.text])).toEqual([["owner", "[Answer to request #1: option 2]"]]);
     expect((await turns()).length).toBe(before + 1); // the agent was woken with it
-    expect((await turns()).at(-1).prompt).toContain("[Answer to request #1: option 1]");
+    expect((await turns()).at(-1).prompt).toContain("[Answer to request #1: option 2]");
 
     expect((await post(s, "/api/requests/1/answer", { option: 0 })).status).toBe(409);
     await srv.idle();

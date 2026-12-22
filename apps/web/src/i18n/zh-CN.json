@@ -761,6 +761,7 @@
  "needs.answer.approved": "你已批准",
  "needs.answer.denied": "你已拒绝",
  "needs.answer.chose": "你选择了：{option}",
+ "needs.answer.optionNumber": "第 {n} 项",
  "needs.answer.answered": "已回答",
  "needs.empty.else": "智能体没有其他请求。",
  "needs.empty.none": "目前没有需要你处理的事。",

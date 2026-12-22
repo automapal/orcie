@@ -21,7 +21,7 @@ request body naming any of them is rejected. A request's text never changes afte
 - **Answer:** choose an option or type free text (max 2000), exactly one; approvals accept a choice only; a second answer is refused (409); a snoozed request can be answered.
 - **Snooze:** 5 minutes to 7 days; returns to open with its urgency. **Dismiss:** any state including fyi.
 - A chat message never answers a request.
-- The answer is delivered as one message into the request's conversation (else the owner's DM with the agent), from the owner, with a tag built by the server naming the request id and the chosen option (approved or denied, or the option's index), never the agent's title or labels (G1 ruling, 2026-12-05); free text goes in raw. If the request was tainted, the answer message is tainted too. Dismiss and expiry post a one-line system notice to the agent.
+- The answer is delivered as one message into the request's conversation (else the owner's DM with the agent), from the owner, with a tag built by the server naming the request id and the chosen option (approved or denied, or the option's 1-based number, #645), never the agent's title or labels (G1 ruling, 2026-12-05); free text goes in raw. If the request was tainted, the answer message is tainted too. Dismiss and expiry post a one-line system notice to the agent.
 
 ## 4. Approvals for hard stops
 **The hard-stop list (single source, referenced from 06):** spending money; deleting data, repositories or accounts; changes to access, permissions, billing or secrets; messages to people outside the team; and, for supervised agents, any action outside their own repositories.

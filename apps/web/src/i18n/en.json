@@ -774,6 +774,7 @@
  "needs.answer.approved": "You approved",
  "needs.answer.denied": "You denied",
  "needs.answer.chose": "You chose: {option}",
+ "needs.answer.optionNumber": "option {n}",
  "needs.answer.answered": "Answered",
  "needs.empty.else": "Nothing else from your agents.",
  "needs.empty.none": "Nothing needs you right now.",
