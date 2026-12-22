@@ -113,7 +113,10 @@ test.describe("B2 sidecar: container, listeners and egress (real Docker)", () =>
       const mounts = (j.Mounts as Array<{ Destination: string }>).map((m) => m.Destination).sort();
       expect(mounts.length, JSON.stringify(mounts)).toBeLessThanOrEqual(2);
       const env = (j.Config.Env as string[]).filter((e) => !/^(PATH|HOME|HOSTNAME|TERM|NODE_VERSION|YARN_VERSION|LANG|DISPLAY)=/.test(e));
-      expect(env.map((e) => e.split("=")[0])).toEqual(["ORCIE_EGRESS"]);
+      // ORCIE_DOWNLOAD_MAX_MB is the sidecar's download cap (#568).
+      expect(env.map((e) => e.split("=")[0]).sort()).toEqual(["ORCIE_DOWNLOAD_MAX_MB", "ORCIE_EGRESS"]);
+      const cap = env.find((e) => e.startsWith("ORCIE_DOWNLOAD_MAX_MB="))!.split("=")[1]!;
+      expect(cap).toMatch(/^[1-9]\d*$/);
       expect(JSON.stringify(j.Config.Env)).not.toMatch(/ANTHROPIC|ORCIE_TOKEN|orx_|sk-|Bearer/i);
       const nets = Object.keys(j.NetworkSettings.Networks);
       expect(nets.length).toBe(1);
