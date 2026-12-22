@@ -19,7 +19,7 @@ export const defaultEcho = (text: string): string => /^\s*echo\s*:/i.test(text) 
  * A scripted call with `hold: true` runs as the provider's own tool (like the CLI's Bash): it shows in the stream as running
  * until POST /api/test/release, then ends ok. It does not reach the platform's tool handler.
  */
-export type ScriptedUsage = { readonly inputTokens?: number; readonly cacheWriteTokens?: number; readonly cacheReadTokens?: number; readonly outputTokens?: number; readonly estimated?: boolean };
+export type ScriptedUsage = { readonly inputTokens?: number; readonly cacheWriteTokens?: number; readonly cacheReadTokens?: number; readonly outputTokens?: number; readonly estimated?: boolean; /** #454: the model the runner says it started on */ readonly ran?: string; /** #454: the split per model */ readonly byModel?: ReadonlyArray<{ model: string; inputTokens?: number; cacheWriteTokens?: number; cacheReadTokens?: number; outputTokens?: number }> };
 export type ScriptedReply = string | { blocks: readonly string[] } | { text?: string; tools?: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error"; input?: string; output?: string; exitCode?: number; signal?: string; errorSummary?: string }>; usage?: ScriptedUsage | null }
   /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
   | { fail: "model_not_found" | "transient" | "stopped_vault" | "restricted_unsupported" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude" };
@@ -75,8 +75,9 @@ export class FakeProvider implements AiProvider {
       const blocks = typeof next === "object" && next !== null && "blocks" in next ? next.blocks : [reply];
       const u = typeof next === "object" && next !== null && "usage" in next ? next.usage : undefined;
       const events: TurnEvent[] = [
+        ...(typeof u?.ran === "string" ? [{ type: "model" as const, model: u.ran }] : []),
         ...blocks.map((text) => ({ type: "text" as const, text })),
-        ...(u === null ? [] : [{ type: "usage" as const, inputTokens: u?.inputTokens ?? input.prompt.length, cacheWriteTokens: u?.cacheWriteTokens ?? 0, cacheReadTokens: u?.cacheReadTokens ?? 0, outputTokens: u?.outputTokens ?? input.prompt.length + 6, ...(u?.estimated === true ? { estimated: true } : {}) }]),
+        ...(u === null ? [] : [{ type: "usage" as const, inputTokens: u?.inputTokens ?? input.prompt.length, cacheWriteTokens: u?.cacheWriteTokens ?? 0, cacheReadTokens: u?.cacheReadTokens ?? 0, outputTokens: u?.outputTokens ?? input.prompt.length + 6, ...(u?.estimated === true ? { estimated: true } : {}), ...(u?.byModel ? { byModel: u.byModel.map((m) => ({ model: m.model, inputTokens: m.inputTokens ?? 0, cacheWriteTokens: m.cacheWriteTokens ?? 0, cacheReadTokens: m.cacheReadTokens ?? 0, outputTokens: m.outputTokens ?? 0 })) } : {}) }]),
       ];
       return { fail, calls, events };
     };

@@ -1,4 +1,4 @@
-import { modelNotSupportedText, modelSupported, PROVIDERS, usagePricedTokens, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type NoticeParams, type NoticeReason, type ReminderView } from "@orcie/contract";
+import { modelNotSupportedText, modelSupported, PROVIDERS, usagePricedTokens, usageSameModel, type UsageBuckets, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type NoticeParams, type NoticeReason, type ReminderView } from "@orcie/contract";
 import { scrubTokens } from "./scrub-tokens.js";
 import { roomLines } from "./agent-tools.js";
 import type { VaultEgress } from "./vault-egress.js";
@@ -263,6 +263,7 @@ export function createRouter(d: RouterDeps): Router {
   };
   // Tainted turns in flight per agent (D30): while any is running, that agent's gated tools are refused in every turn.
   const taintedInFlight = new Map<string, number>();
+  const mismatchDay = new Map<string, string>(); // #454: agentId -> UTC day it was last audited for a model mismatch
   const running = new Map<string, Map<string, number>>(); // agent -> conversation -> turns running there now
   const workingIn = (agentId: string) => [...(running.get(agentId)?.keys() ?? [])].sort();
   const statusOf = (agentId: string): "idle" | "working" | "provider_signed_out" =>
@@ -641,6 +642,8 @@ export function createRouter(d: RouterDeps): Router {
       const day = utcDay(d.clock.now());
       let sawUsage = false;
       let usageEstimated = false;
+      const ranBy = new Map<string, UsageBuckets>(); // #454: per model that ran, from the runner's split
+      let ranInit: string | undefined; // #454: the model the runner said it started on
       // D120: who this turn counts to, and its four token buckets as the provider reports them.
       const payer = d.usage?.payer(conversationId, unseen) ?? "system";
       d.usage?.started(agentId, conversationId, payer);
@@ -819,7 +822,7 @@ export function createRouter(d: RouterDeps): Router {
             }
             continue;
           }
-          if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
+          if (ev.type !== "usage" && ev.type !== "model") { endItem(streamItem, true); streamItem = undefined; }
           if (ev.type === "text") { const piece = replyStream.push(ev.text); blocks.push(piece); text += piece; }
           else if (ev.type === "thinking") {
             // DSH: the model's reasoning for this step, shown to the owner as a Think row (first line as its summary; the whole
@@ -832,8 +835,13 @@ export function createRouter(d: RouterDeps): Router {
               streamItem = id;
             }
           }
+          else if (ev.type === "model") ranInit ??= ev.model;
           else if (ev.type === "usage") {
             sawUsage = true;
+            for (const m of ev.byModel ?? []) {
+              const b = ranBy.get(m.model) ?? { inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
+              ranBy.set(m.model, { inputTokens: b.inputTokens + countTokens(m.inputTokens), cacheWriteTokens: b.cacheWriteTokens + countTokens(m.cacheWriteTokens), cacheReadTokens: b.cacheReadTokens + countTokens(m.cacheReadTokens), outputTokens: b.outputTokens + countTokens(m.outputTokens) });
+            }
             if (ev.estimated === true) usageEstimated = true;
             usage.inputTokens += countTokens(ev.inputTokens);
             usage.cacheWriteTokens += countTokens(ev.cacheWriteTokens);
@@ -888,7 +896,19 @@ export function createRouter(d: RouterDeps): Router {
         // A batch counts once, as agent_usage charges it (backend on d43bb5eb): max(earlier attempts, this one). A retry only follows a
         // kill, and a killed attempt never reached this line, so the batch's turn and the tokens it charged are counted here, once.
         const counted = fitUsageBuckets(usage, Math.max(priorT, usagePriced));
-        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, providerAccountId: agent.providerAccountId, payer, ...counted, estimated: !sawUsage || usageEstimated, turn: true });
+        // #454: the model that actually ran. A split from the runner is counted per model (the turn once, on the one with most tokens);
+        // otherwise the model the runner said it started on; a runner that says nothing keeps the configured model.
+        const split = [...ranBy].sort((x, y) => usagePricedTokens(y[1]) - usagePricedTokens(x[1]));
+        const ranMain = split[0]?.[0] ?? ranInit;
+        if (split.length > 0) {
+          const others = split.slice(1).reduce((s, [, b]) => s + usagePricedTokens(b), 0);
+          split.forEach(([model, b], i) => d.usage?.count({ agentId, providerId: agent.providerId, model, providerAccountId: agent.providerAccountId, payer, ...(i === 0 ? fitUsageBuckets(b, Math.max(0, Math.max(priorT, usagePriced) - others)) : b), estimated: usageEstimated, turn: i === 0 }));
+        } else d.usage?.count({ agentId, providerId: agent.providerId, model: ranInit ?? agent.model, providerAccountId: agent.providerAccountId, payer, ...counted, estimated: !sawUsage || usageEstimated, turn: true });
+        // #454: set to one model, ran another: audited once per agent per day.
+        if (ranMain && !usageSameModel({ providerId: agent.providerId, model: ranMain }, { providerId: agent.providerId, model: agent.model })) {
+          const day = d.clock.now().toISOString().slice(0, 10);
+          if (mismatchDay.get(agentId) !== day) { mismatchDay.set(agentId, day); d.audit.record({ kind: "turn.model_mismatch", agentId, conversationId, detail: `set to ${agent.model}, ran ${ranMain}`.slice(0, 200) }, d.clock.now()); }
+        }
         d.usage?.ended(agentId, conversationId);
         if (lateCounted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.

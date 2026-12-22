@@ -354,7 +354,11 @@ export type TurnEvent =
    *  `errorSummary` is the first line of a failed call's result text (never for a refusal). */
   | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; output?: string; exitCode?: number; signal?: string; errorSummary?: string }
   /** #374: four token buckets (uncached input, cache write, cache read, output); `estimated` marks a fallback count. */
-  | { type: "usage"; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; estimated?: boolean };
+  | { type: "usage"; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; estimated?: boolean;
+      /** #454: the split per model that actually ran (a runner that reports it), model ids as the provider spells them. */
+      byModel?: ReadonlyArray<{ model: string; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number }> }
+  /** #454: the model the provider says it is running. */
+  | { type: "model"; model: string };
 
 /** Runs one tool call an agent made during a turn, in the context of that turn. Throws to refuse; the message reaches the agent. */
 /**

@@ -29,7 +29,9 @@ export type TurnLine =
    */
   | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; output?: string; exitCode?: number; signal?: string; errorSummary?: string }
   /** #374: raw token buckets: uncached input, cache write, cache read and output. */
-  | { type: "usage"; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; estimated?: boolean }
+  | { type: "usage"; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; estimated?: boolean; byModel?: ModelUsage[] }
+  /** #454: the model the CLI says it is running (system/init and each assistant message), as the CLI spells it. */
+  | { type: "model"; model: string }
   /** `code` only from the provider's own structured error field, never from message text (P0b). */
   | { type: "error"; message: string; code?: "model_not_found" };
 
@@ -125,17 +127,27 @@ const resultContent = (c: unknown): string =>
 const resultText = (c: unknown): string => resultContent(c).slice(0, 2000);
 const isRefusal = (t: string): boolean => REFUSED.test(t.replace(/^\s*<tool_use_error>\s*/, "").replace(/^PreToolUse:\S+ hook (?:error|blocking error)[^:\n]*:\s*/, ""));
 
+/** #454: one model's share of a turn (`result.modelUsage`, keyed by model id). */
+export interface ModelUsage { model: string; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number }
+const modelId = (v: unknown): string | undefined => (typeof v === "string" && /^[\w./:@-]{1,120}$/.test(v) && v !== "<synthetic>" ? v : undefined);
+
 /** Maps one line of the Claude CLI's stream-json output to turn lines. Unknown shapes give nothing. */
 export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {}): TurnLine[] {
   let j: unknown;
   try { j = JSON.parse(line); } catch { return []; }
   if (!isObj(j)) return [];
   const out: TurnLine[] = [];
-  if (j["type"] === "system" && j["subtype"] === "init" && validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
+  if (j["type"] === "system" && j["subtype"] === "init") {
+    if (validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
+    const m = modelId(j["model"]);
+    if (m) out.push({ type: "model", model: m });
+  }
   // The CLI marks a model the API doesn't know with `"error": "model_not_found"` on a synthetic assistant message (seen with
   // claude 2.x: api_error_status 404, terminal_reason api_error). That field, not the text, is what we read (P0b).
   else if (j["type"] === "assistant" && j["error"] === "model_not_found") out.push({ type: "error", message: "the provider reports that this model doesn't exist", code: "model_not_found" });
   else if (j["type"] === "assistant" && isObj(j["message"]) && Array.isArray(j["message"]["content"])) {
+    const am = modelId(j["message"]["model"]);
+    if (am) out.push({ type: "model", model: am });
     for (const b of j["message"]["content"] as unknown[]) {
       if (!isObj(b)) continue;
       if (b["type"] === "text" && typeof b["text"] === "string" && b["text"] !== "") out.push({ type: "text", text: b["text"] });
@@ -174,7 +186,12 @@ export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {})
       // #374: report the four buckets as the CLI gives them (Anthropic reports cache tokens apart from `input_tokens`); pricing
       // and legacy totals are derived once on the server, not folded into inputTokens here.
       const u = j["usage"];
-      out.push({ type: "usage", inputTokens: num(u["input_tokens"]), cacheWriteTokens: num(u["cache_creation_input_tokens"]), cacheReadTokens: num(u["cache_read_input_tokens"]), outputTokens: num(u["output_tokens"]) });
+      const byModel: ModelUsage[] = [];
+      if (isObj(j["modelUsage"])) for (const [k, v] of Object.entries(j["modelUsage"])) {
+        const id = modelId(k);
+        if (id && isObj(v)) byModel.push({ model: id, inputTokens: num(v["inputTokens"]), cacheWriteTokens: num(v["cacheCreationInputTokens"]), cacheReadTokens: num(v["cacheReadInputTokens"]), outputTokens: num(v["outputTokens"]) });
+      }
+      out.push({ type: "usage", inputTokens: num(u["input_tokens"]), cacheWriteTokens: num(u["cache_creation_input_tokens"]), cacheReadTokens: num(u["cache_read_input_tokens"]), outputTokens: num(u["output_tokens"]), ...(byModel.length ? { byModel } : {}) });
     }
     if (j["is_error"] === true) out.push({ type: "error", message: typeof j["result"] === "string" ? j["result"].slice(0, 500) : "turn failed" });
   }

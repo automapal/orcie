@@ -315,3 +315,23 @@ describe("tool details for the owner's activity line", () => {
     for (const n of ["WebFetch", "WebSearch", "mcp__browser__browser_navigate", "mcp__orcie__remember", "mcp__orcie__vault_get"]) expect(ioDetailTool(n), n).toBe(false);
   });
 });
+
+describe("#454 ran model from the stream", () => {
+  it("system/init and assistant lines name the model", () => {
+    expect(parseClaudeLine(JSON.stringify({ type: "system", subtype: "init", session_id: "abc-123", model: "claude-opus-4-7" })))
+      .toEqual([{ type: "session", id: "abc-123" }, { type: "model", model: "claude-opus-4-7" }]);
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { model: "claude-haiku-4-5", content: [{ type: "text", text: "hi" }] } })))
+      .toContainEqual({ type: "model", model: "claude-haiku-4-5" });
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { model: "<synthetic>", content: [] } }))).not.toContainEqual(expect.objectContaining({ type: "model" }));
+    expect(parseClaudeLine(JSON.stringify({ type: "system", subtype: "init", model: "bad model;rm" }))).toEqual([]);
+  });
+  it("result.modelUsage splits sonnet and haiku", () => {
+    const out = parseClaudeLine(JSON.stringify({ type: "result", usage: { input_tokens: 150, output_tokens: 60 }, modelUsage: {
+      "claude-sonnet-4-6": { inputTokens: 100, outputTokens: 50, cacheReadInputTokens: 7, cacheCreationInputTokens: 3 },
+      "claude-haiku-4-5": { inputTokens: 50, outputTokens: 10 } } }));
+    const u = out.find((l) => l.type === "usage") as Extract<TurnLine, { type: "usage" }>;
+    expect(u.byModel).toEqual([
+      { model: "claude-sonnet-4-6", inputTokens: 100, cacheWriteTokens: 3, cacheReadTokens: 7, outputTokens: 50 },
+      { model: "claude-haiku-4-5", inputTokens: 50, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 10 }]);
+  });
+});

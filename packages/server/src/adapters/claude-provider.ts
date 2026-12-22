@@ -162,6 +162,7 @@ async function containerGone(t: Pick<ContainerTurnDeps, "runtime">, agentId: str
 }
 export const CONTAINER_SETTLE_MS = 750;
 
+const MODEL_ID = /^[\w./:@-]{1,120}$/;
 /** One turn: POST /turn to the agent's service, then its NDJSON lines (text, tools, usage, tool calls, D46 model calls). */
 export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): ReturnType<AiProvider["runTurn"]> {
   let resolveSession!: (s: SessionRef) => void; let rejectSession!: (e: unknown) => void;
@@ -289,8 +290,13 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         else if (l.type === "usage") {
           // #374: read the four buckets (older images send only input/output; missing buckets are 0) and keep an estimated flag.
           const n = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
-          yield { type: "usage", inputTokens: n(l["inputTokens"]), cacheWriteTokens: n(l["cacheWriteTokens"]), cacheReadTokens: n(l["cacheReadTokens"]), outputTokens: n(l["outputTokens"]), ...(l["estimated"] === true ? { estimated: true } : {}) };
+          const byModel = Array.isArray(l["byModel"]) ? (l["byModel"] as unknown[]).slice(0, 16).flatMap((x) => {
+            const o = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+            return typeof o["model"] === "string" && MODEL_ID.test(o["model"]) ? [{ model: o["model"], inputTokens: n(o["inputTokens"]), cacheWriteTokens: n(o["cacheWriteTokens"]), cacheReadTokens: n(o["cacheReadTokens"]), outputTokens: n(o["outputTokens"]) }] : [];
+          }) : [];
+          yield { type: "usage", inputTokens: n(l["inputTokens"]), cacheWriteTokens: n(l["cacheWriteTokens"]), cacheReadTokens: n(l["cacheReadTokens"]), outputTokens: n(l["outputTokens"]), ...(l["estimated"] === true ? { estimated: true } : {}), ...(byModel.length ? { byModel } : {}) };
         }
+        else if (l.type === "model" && typeof l["model"] === "string" && MODEL_ID.test(l["model"])) yield { type: "model", model: l["model"] };
         else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);
         else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();
         else if (l.type === "decide" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["tool"] === "string" && l["tool"].length <= 200) answerDecision(l["id"], l["tool"], l["input"]);
