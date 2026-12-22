@@ -76,3 +76,4 @@ export * from "./member-access.js";
 export * from "./doctor.js";
 export * from "./notice-reasons.js";
 export * from "./export-bundle.js";
+export * from "./self-edit.js";
