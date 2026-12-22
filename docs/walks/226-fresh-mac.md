@@ -23,6 +23,11 @@ Signing in to an AI provider happens on the page, not in the terminal. `setup` d
   also capture the screen and run `orcie status`, `orcie doctor` and `orcie logs -n 60`.
 - **Captures:** save terminal text/screenshots and browser screenshots as `226-s<step>-<what>-<1280|390>.png` (for example
   `226-s04-home-1280.png`). Include both widths on every page step. Attach them to #226 and the release record.
+- **Helper script:** `scripts/walk-226-macos.sh` runs this walk with you [automapal-orcie-fe-2]. Copy it to the new user
+  (it needs only macOS's bash and Homebrew) and run `bash walk-226-macos.sh`. It checks steps 1–3 itself, prompts you
+  through steps 4–8, takes the screenshots with these names, masks every capture and writes the `226 step N` lines to
+  `226-results.txt` (default `~/Desktop/orcie-226-<date>/`). It posts nothing; step 9 stays with you. `--terminal-only`
+  stops after step 3. Its own tests: `tools/test-walk-226.sh`.
 
 ## Numbered walk
 
