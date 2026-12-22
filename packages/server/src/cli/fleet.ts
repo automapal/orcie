@@ -6,6 +6,7 @@ import { checkPrerequisites, down, engineIo, imageBuild, imagesFor, logFile, rea
 import { currentVm, GATEWAY_COMMENT, readConsent, readVmHardening } from "./vm-harden.js";
 import { COLIMA_PROFILE } from "./engine.js";
 import { isDockerDesktop, sidecarStatusOk } from "../adapters/docker-runtime.js";
+import { runOneShot } from "../adapters/one-shot.js";
 
 /** D121 head 4: what doctor and Settings say about the browser's isolation on Windows. */
 export const DOCKER_DESKTOP_ISOLATION_NOTE = "With Docker Desktop the agent's browser runs in its own locked-down container. Orcie's own VM (Colima) adds one more system security layer (AppArmor) that Docker Desktop doesn't have.";
@@ -211,12 +212,12 @@ export async function doctor(d: Deps): Promise<number> {
           // D121 head 4: Docker Desktop's WSL 2 engine has no AppArmor, so the sidecar is held to the other checks (seccomp 2,
           // NoNewPrivs 1, CapEff 0, read-only root; docker-runtime.ts). Doctor runs the same kind of container and reads what
           // the kernel says about it, so a Docker that ignores those options shows here.
-          const probe = await d.run("docker", ["run", "--rm", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "none", "--entrypoint", "cat", img.browser, "/proc/self/status"]).catch(() => ({ code: 1, stdout: "", stderr: "" }));
+          const probe = await runOneShot((a) => d.run("docker", a), ["--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "none", "--entrypoint", "cat", img.browser, "/proc/self/status"]).catch(() => ({ code: 1, stdout: "", stderr: "" }));
           add(probe.code === 0 && sidecarStatusOk(probe.stdout)
             ? { name: "Browser sandbox", level: "ok", detail: os === "win32" ? WINDOWS_ISOLATION_NOTE : DOCKER_DESKTOP_ISOLATION_NOTE }
             : { name: "Browser sandbox", level: "warn", detail: "Docker didn't confine a test container (seccomp, no-new-privileges, no capabilities), so the agent's browser stays off", fix: os === "win32" ? "Update Docker Desktop and check it uses the WSL 2 engine; then run `orcie doctor` again." : "Update Docker Desktop, then run `orcie doctor` again." });
         } else if (browserBuilt) {
-        const probe = await d.run("docker", ["run", "--rm", "--security-opt", "apparmor=orcie-browser", "--entrypoint", "cat", img.browser, "/proc/self/attr/current"]).catch(() => ({ code: 1, stdout: "", stderr: "" }));
+        const probe = await runOneShot((a) => d.run("docker", a), ["--security-opt", "apparmor=orcie-browser", "--entrypoint", "cat", img.browser, "/proc/self/attr/current"]).catch(() => ({ code: 1, stdout: "", stderr: "" }));
         const attr = probe.stdout.trim();
         add(probe.code === 0 && attr === "orcie-browser (enforce)"
           ? { name: "Browser sandbox", level: "ok", detail: "orcie-browser AppArmor profile in enforce" }

@@ -265,7 +265,9 @@ describe("orcie doctor", () => {
     w.deps.credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
     expect(await doctor(w.deps)).toBe(0);
     expect(w.out.join("\n")).toMatch(/ok {4}Browser sandbox: orcie-browser AppArmor profile in enforce/);
-    expect(probes).toEqual(["run --rm --security-opt apparmor=orcie-browser --entrypoint cat orcie-browser:0.0.71-bbb /proc/self/attr/current"]);
+    // #176: the probe is named and labelled, so one stuck in Created can be found and removed.
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).toMatch(/^run --rm --name orcie-probe-[a-f0-9]{16} --label orcie\.probe=1 --security-opt apparmor=orcie-browser --entrypoint cat orcie-browser:0\.0\.71-bbb \/proc\/self\/attr\/current$/);
     const w2 = mk(false);
     await doctor(w2.deps);
     expect(probes).toHaveLength(1);
@@ -393,6 +395,27 @@ describe("orcie doctor", () => {
     expect(t).toMatch(/warn {2}Browser sandbox: the orcie-browser AppArmor profile is not loaded/); // the browser image exists (stale)
     expect(t).toMatch(/FAIL {2}Disk: 1\.0 GB free/);
     expect(t).toMatch(/3 problems to fix, 3 warnings\./);
+  });
+  it("#176: a probe whose start fails is removed by its name, so it can't stay in Created", async () => {
+    settings("docker");
+    const calls: string[][] = [];
+    const w = world({
+      buildId: "0.0.71+bbb", statuses: [["idle"]],
+      run: async (cmd, args) => {
+        if (cmd === "docker") calls.push([...args]);
+        if (cmd === "docker" && args[0] === "image") return { code: 0, stdout: "0.0.71+bbb\n", stderr: "" };
+        if (cmd === "docker" && args[0] === "run") return { code: 125, stdout: "", stderr: "apparmor profile not found" };
+        if (cmd === "df") return { code: 0, stdout: "F\n/dev/x 1 1 52428800\n", stderr: "" };
+        return { code: 0, stdout: "1.0\n", stderr: "" };
+      },
+    });
+    w.deps = { ...w.deps, os: "linux" };
+    await doctor(w.deps);
+    const run = calls.find((c) => c[0] === "run")!;
+    const name = run[run.indexOf("--name") + 1]!;
+    expect(name).toMatch(/^orcie-probe-[a-f0-9]{16}$/);
+    expect(run).toContain("orcie.probe=1");
+    expect(calls.slice(calls.indexOf(run) + 1)[0]).toEqual(["rm", "-f", name]);
   });
   it("a Linux server with no AppArmor profile loaded: the hint names apparmor_parser, not Colima", async () => {
     settings("docker");

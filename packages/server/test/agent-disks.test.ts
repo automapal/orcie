@@ -108,6 +108,22 @@ describe("disk limit wiring (scripted Docker)", () => {
     await expect(createDockerRuntime({ workspaceId: "default", exec: bad.exec }).ensure(spec())).rejects.toThrow(/manual check/);
     expect(bad.calls.some((c) => c.includes("--show"))).toBe(false);
   });
+  it("#176: every one-shot helper is named and labelled orcie.probe=1, and one that fails is removed by its name", async () => {
+    const e = engine();
+    await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure(spec());
+    const shots = e.calls.filter((c) => c[0] === "run" && !c.includes("--detach") && c.includes("--entrypoint"));
+    expect(shots.length).toBeGreaterThan(3); // mkfs, losetup -j, e2fsck, losetup -f
+    for (const c of shots) {
+      expect(c.slice(0, 6)).toEqual(["run", "--rm", "--name", expect.stringMatching(/^orcie-probe-[a-f0-9]{16}$/), "--label", "orcie.probe=1"]);
+      expect(c).toContain(`${WORKSPACE_LABEL}=default`); // the workspace label stays
+    }
+    expect(new Set(shots.map((c) => c[3])).size).toBe(shots.length);
+    expect(e.calls.some((c) => c[0] === "rm")).toBe(false); // nothing to clean up when every run succeeds
+    const bad = engine({ fsckCode: 4 });
+    await expect(createDockerRuntime({ workspaceId: "default", exec: bad.exec }).ensure(spec())).rejects.toThrow(/manual check/);
+    const i = bad.calls.findIndex((c) => c[0] === "run" && c.includes("e2fsck"));
+    expect(bad.calls[i + 1]).toEqual(["rm", "-f", bad.calls[i]![3]]);
+  });
   it("a volume of the same name that isn't ours is refused; one on an old device is replaced", async () => {
     const e = engine({ volume: { device: "/dev/loop7", owner: "someone-else" } });
     await expect(createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure(spec())).rejects.toThrow(/not ours/);

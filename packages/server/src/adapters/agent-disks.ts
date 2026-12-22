@@ -14,6 +14,7 @@ import { closeSync, existsSync, ftruncateSync, mkdirSync, openSync, rmSync, stat
 import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
 import type { Exec } from "./docker-runtime.js";
+import { runOneShot } from "./one-shot.js";
 
 export type DiskKind = "data" | "browser";
 export const DISK_DEFAULT_GB: Readonly<Record<DiskKind, number>> = { data: 20, browser: 2 };
@@ -79,11 +80,14 @@ export function createDisks(opts: {
   const fileName = (agentId: string, kind: DiskKind) => `${id(agentId)}-${kind}.disk`;
   const file = (agentId: string, kind: DiskKind, dir: string) => join(dirOk(dir), fileName(agentId, kind));
   const volume = (agentId: string, kind: DiskKind) => `${opts.containerName(id(agentId))}-${kind}-disk`;
-  const must = async (argv: string[], what: string) => {
-    const r = await exec(argv, undefined, 600_000);
+  const check = (r: Awaited<ReturnType<Exec>>, what: string) => {
     if (r.code !== 0) throw new Error(`${what} failed (${r.stderr.trim().split("\n").pop()?.slice(0, 200) ?? ""})`);
     return r;
   };
+  const must = async (argv: string[], what: string) => check(await exec(argv, undefined, 600_000), what);
+  /** #176: every helper container below is one-shot: named, labelled orcie.probe=1, and removed if its run fails. */
+  const oneShot = (args: string[], timeoutMs: number) => runOneShot(exec, args, undefined, timeoutMs);
+  const mustRun = async (args: string[], what: string) => check(await oneShot(args, 600_000), what);
   const imageId = async (image: string) => {
     const r = await exec(["image", "inspect", "--format", "{{.Id}}", image]);
     const v = r.stdout.trim();
@@ -91,14 +95,14 @@ export function createDisks(opts: {
     return v;
   };
   /** The privileged helper: one verb, argv only, `disks/` at /disks and the engine's /dev. */
-  const helper = (img: string, dir: string, argv: string[]) => exec([
-    "run", "--rm", "--privileged", "--user", "0:0", "--network", "none", "--label", opts.label,
+  const helper = (img: string, dir: string, argv: string[]) => oneShot([
+    "--privileged", "--user", "0:0", "--network", "none", "--label", opts.label,
     "--mount", `type=bind,src=${dirOk(dir)},dst=/disks`, "--mount", "type=bind,src=/dev,dst=/dev",
     "--entrypoint", argv[0]!, "--", img, ...argv.slice(1),
-  ], undefined, 600_000);
-  /** An unprivileged one-shot container: no network, no capabilities, the given user. */
+  ], 600_000);
+  /** An unprivileged one-shot container's arguments (for `oneShot`): no network, no capabilities, the given user. */
   const plain = (img: string, user: string, mounts: string[], argv: string[]) => [
-    "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", user, "--label", opts.label,
+    "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", user, "--label", opts.label,
     ...mounts.flatMap((m) => ["--mount", m]), "--entrypoint", argv[0]!, "--", img, ...argv.slice(1),
   ];
   const loopOf = async (img: string, dir: string, name: string): Promise<string | undefined> => {
@@ -128,7 +132,7 @@ export function createDisks(opts: {
         const fd = openSync(path, "wx", 0o600);
         try { ftruncateSync(fd, bytes); } finally { closeSync(fd); }
         const [uid, gid] = s.user.split(":");
-        const r = await exec(plain(img, s.user, [`type=bind,src=${s.dir},dst=/disks`], ["mkfs.ext4", "-q", "-m", "0", "-E", `root_owner=${uid}:${gid}`, "-L", `orcie-${s.kind}`, "-F", `/disks/${name}`]), undefined, 600_000);
+        const r = await oneShot(plain(img, s.user, [`type=bind,src=${s.dir},dst=/disks`], ["mkfs.ext4", "-q", "-m", "0", "-E", `root_owner=${uid}:${gid}`, "-L", `orcie-${s.kind}`, "-F", `/disks/${name}`]), 600_000);
         if (r.code !== 0) { rmSync(path, { force: true }); throw new Error("formatting the disk failed"); }
       }
       let dev = await loopOf(img, s.dir, name);
@@ -148,7 +152,7 @@ export function createDisks(opts: {
       if (!fresh && statSync(path).size < bytes) {
         // Truncated from inside the engine (unprivileged, as the file's owner): the engine's view of a host file can lag a
         // change made on the host (virtiofs caches its size), and losetup -c reads the engine's view.
-        const t = await exec(plain(img, s.user, [`type=bind,src=${s.dir},dst=/disks`], ["truncate", "-s", String(bytes), `/disks/${name}`]), undefined, 120_000);
+        const t = await oneShot(plain(img, s.user, [`type=bind,src=${s.dir},dst=/disks`], ["truncate", "-s", String(bytes), `/disks/${name}`]), 120_000);
         if (t.code !== 0) throw new Error("growing the agent's disk failed: the file could not be resized");
         const c = await helper(img, s.dir, ["losetup", "-c", dev]);
         const using = await exec(["ps", "--quiet", "--filter", `volume=${volume(s.agentId, s.kind)}`, "--filter", "status=running"]);
@@ -176,8 +180,8 @@ export function createDisks(opts: {
       if (existsSync(pending) && s.migrateFrom && existsSync(s.migrateFrom)) {
         dirOk(s.migrateFrom);
         const mounts = [`type=bind,src=${s.migrateFrom},dst=/from,readonly`, `type=volume,src=${vol},dst=/to`];
-        await must(plain(img, s.user, mounts, ["cp", "-a", "--no-dereference", "/from/.", "/to/"]), "copying the agent's files onto its disk");
-        const manifest = async (d: string) => (await must(plain(img, s.user, mounts, // files by size, everything else by type only (folder sizes differ between filesystems)
+        await mustRun(plain(img, s.user, mounts, ["cp", "-a", "--no-dereference", "/from/.", "/to/"]), "copying the agent's files onto its disk");
+        const manifest = async (d: string) => (await mustRun(plain(img, s.user, mounts, // files by size, everything else by type only (folder sizes differ between filesystems)
           ["find", d, "-mindepth", "1", "-path", `${d}/lost+found`, "-prune", "-o", "-type", "f", "-printf", "f %s %P\\n", "-o", "-printf", "%y %P\\n"]), "checking the copy")).stdout.split("\n").filter(Boolean).sort().join("\n");
         if (await manifest("/from") !== await manifest("/to")) throw new Error("the copy onto the agent's disk did not match; the old folder is untouched");
         rmSync(pending, { force: true });
@@ -215,7 +219,7 @@ export function createDisks(opts: {
       // The filesystem now ends within `bytes`: detach, then shorten the file (in the engine, as its owner; see growth above).
       const d = await helper(img, s.dir, ["losetup", "-d", dev]);
       if (d.code !== 0) throw new Error("detaching the agent's disk failed");
-      const t = await exec(plain(img, s.user, [`type=bind,src=${s.dir},dst=/disks`], ["truncate", "-s", String(bytes), `/disks/${name}`]), undefined, 120_000);
+      const t = await oneShot(plain(img, s.user, [`type=bind,src=${s.dir},dst=/disks`], ["truncate", "-s", String(bytes), `/disks/${name}`]), 120_000);
       if (t.code !== 0) throw new Error("shrinking the agent's disk failed: the file could not be resized");
       opts.onEvent?.({ kind: "disk.resize", agentId: s.agentId });
     },
@@ -234,7 +238,7 @@ export function createDisks(opts: {
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.tar\.gz$/.test(outName)) throw new Error("invalid archive name");
       dirOk(outDir);
       const img = await imageId(image);
-      await must(plain(img, user, [`type=volume,src=${volume(agentId, kind)},dst=/from,readonly`, `type=bind,src=${outDir},dst=/out`],
+      await mustRun(plain(img, user, [`type=volume,src=${volume(agentId, kind)},dst=/from,readonly`, `type=bind,src=${outDir},dst=/out`],
         ["tar", "-czf", `/out/${outName}`, "--exclude=./lost+found", "-C", "/from", "."]), "packing the agent's disk");
     },
   };
