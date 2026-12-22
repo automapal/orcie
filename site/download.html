@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<!-- #643 part 2: the download page. Static: the site's CSP allows no scripts. Author: automapal-orcie-fe-3. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Orcie</title>
+<meta name="description" content="Install Orcie on macOS or Linux with one command, or with npm or Homebrew. Every download is checked against its sha256.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f5bd3'/><circle cx='16' cy='16' r='6' fill='white'/></svg>">
+<style>
+  :root {
+    --bg: #fbfbfd; --fg: #15171c; --muted: #5b6270; --card: #ffffff; --line: #e4e6ec; --code-bg: #f2f4f8;
+    --accent: #2f5bd3; --accent-soft: #e9eefc; --radius: 14px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --fg: #eceef3; --muted: #9aa1ae; --card: #171a21; --line: #262a33; --code-bg: #0b0d11; --accent: #7c9cff; --accent-soft: #1c2436; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); line-height: 1.55; -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); }
+  a:focus-visible, pre:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  .skip { position: absolute; left: 12px; top: -60px; background: var(--card); color: var(--fg); padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); z-index: 1; }
+  .skip:focus { top: 12px; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; font-size: 19px; letter-spacing: -0.01em; color: var(--fg); text-decoration: none; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); box-shadow: inset 0 0 0 6px var(--accent), inset 0 0 0 11px #fff; }
+  nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; color: var(--muted); text-decoration: none; margin-left: 12px; font-size: 15px; }
+  nav a:hover { color: var(--fg); }
+  h1 { font-size: clamp(32px, 5vw, 48px); line-height: 1.1; letter-spacing: -0.03em; margin: 32px 0 12px; }
+  .lead { color: var(--muted); font-size: 18px; margin: 0 0 8px; max-width: 640px; }
+  section { padding: 28px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: clamp(22px, 3vw, 28px); letter-spacing: -0.02em; margin: 0 0 8px; }
+  h3 { font-size: 17px; margin: 22px 0 6px; }
+  p { margin: 0 0 12px; }
+  .muted { color: var(--muted); }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 0 0 14px; overflow-x: auto; }
+  pre code { white-space: pre; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; margin: 0 0 12px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  .fp { overflow-wrap: anywhere; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--muted); font-size: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  footer a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; }
+  @media (max-width: 820px) {
+    .wrap { padding: 0 16px; }
+    h1 { margin-top: 16px; }
+    th, td { padding: 8px 4px; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the download steps</a>
+<div class="wrap">
+  <header>
+    <a class="brand" href="/"><span class="dot" aria-hidden="true"></span>Orcie</a>
+    <nav aria-label="Site"><a href="/">Home</a><a href="#check">Check a download</a></nav>
+  </header>
+
+  <main id="main">
+    <h1>Download Orcie</h1>
+    <p class="lead">Orcie runs on your own Mac or Linux machine. One command installs it, and checks the download against its sha256 before anything is written.</p>
+
+    <section aria-labelledby="install">
+      <h2 id="install">Install with one command</h2>
+      <p>On macOS or Linux, in a terminal:</p>
+      <pre tabindex="0" aria-label="Install command"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sh</code></pre>
+      <p>Then start it the first time:</p>
+      <pre tabindex="0" aria-label="First run"><code>orcie setup</code></pre>
+      <p class="muted">The installer picks the single binary for your machine when the release has one (it needs no Node.js), and otherwise the package, with Node.js 22.13 or newer kept in Orcie's own folder. It installs into your home folder and never changes the system.</p>
+
+      <h3>On a Linux server</h3>
+      <p>Run as root, it installs system-wide (<code>/opt/orcie</code>, with the command in <code>/usr/local/bin</code>):</p>
+      <pre tabindex="0" aria-label="Server install command"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh
+sudo orcie setup --name=&lt;name&gt; --port=&lt;port&gt;</code></pre>
+
+      <h3>Where GitHub can't be reached</h3>
+      <p>The installer falls back to the Orcie mirror by itself. To use the mirror from the start:</p>
+      <pre tabindex="0" aria-label="Mirror install command"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | ORCIE_MIRROR=automapal sh</code></pre>
+      <p class="muted">From the mirror it installs only what the release's checksum list names, and only if that list is signed by the Orcie release key (below).</p>
+    </section>
+
+    <section aria-labelledby="other">
+      <h2 id="other">Other ways to install</h2>
+      <h3>npm (macOS, Linux, Windows)</h3>
+      <pre tabindex="0" aria-label="npm install command"><code>npm install -g @automapal/orcie
+orcie setup</code></pre>
+      <h3>Homebrew (macOS)</h3>
+      <pre tabindex="0" aria-label="Homebrew install command"><code>brew install --cask automapal/tap/orcie
+orcie setup</code></pre>
+      <p class="muted">You need a container engine running for real agents (Docker Desktop, Docker Engine, Colima or OrbStack), and a Claude, ChatGPT or Gemini account, or an OpenRouter key.</p>
+    </section>
+
+    <section aria-labelledby="files">
+      <h2 id="files">Release files</h2>
+      <p>Every release is on <a href="https://github.com/automapal/orcie-releases/releases">GitHub (orcie-releases)</a>. Each file has a <code>.sha256</code> beside it.</p>
+      <table>
+        <caption class="muted" style="text-align:left;padding-bottom:6px;">Files in release X.Y.Z. A release may not have a single binary for every machine yet; the installer then uses the package.</caption>
+        <thead><tr><th scope="col">Machine</th><th scope="col">File</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Mac, Apple silicon</th><td><code>orcie-X.Y.Z-darwin-arm64</code></td></tr>
+          <tr><th scope="row">Mac, Intel</th><td><code>orcie-X.Y.Z-darwin-x64</code></td></tr>
+          <tr><th scope="row">Linux, x86_64</th><td><code>orcie-X.Y.Z-linux-x64</code></td></tr>
+          <tr><th scope="row">Linux, arm64</th><td><code>orcie-X.Y.Z-linux-arm64</code></td></tr>
+          <tr><th scope="row">Any (needs Node.js 22.13+)</th><td><code>orcie-X.Y.Z.tar.gz</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section aria-labelledby="check">
+      <h2 id="check">Check a download yourself</h2>
+      <p>To check the release before anything runs, download it, check its sha256, and run the <code>install.sh</code> inside it:</p>
+      <pre tabindex="0" aria-label="Manual check commands"><code>rel=https://github.com/automapal/orcie-releases/releases
+v=$(curl -fsSL $rel/latest/download/LATEST)
+cd "$(mktemp -d)"
+curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz
+curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz.sha256
+sha256sum -c orcie-$v.tar.gz.sha256        # must say: OK
+tar -xzf orcie-$v.tar.gz
+sh orcie-$v/install.sh --version $v</code></pre>
+      <p class="muted">On a Mac, use <code>shasum -a 256 -c</code> in place of <code>sha256sum -c</code>.</p>
+      <div class="card">
+        <h3 style="margin-top:0">The Orcie release key</h3>
+        <p>The installer's first line names the key it pins. It must be this one:</p>
+        <p class="fp"><code>SHA256:vYbibmD9o+3NTl1ZX0Hpi2PJNlYHL7R/XyOGpYx3mj0</code> (ed25519)</p>
+        <p class="muted" style="margin:0">An installer fetched from the mirror can't vouch for itself: compare this fingerprint, which you read here, with what it prints.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>© 2026 Automapal Inc.</span>
+    <span><a href="/privacy.html">Privacy</a> · Orcie</span>
+  </footer>
+</div>
+</body>
+</html>
