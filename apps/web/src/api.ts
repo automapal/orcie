@@ -550,7 +550,7 @@ export function providerSwitchOf(v: unknown): ProviderSwitchView | undefined {
   if (!v || typeof v !== "object") return undefined;
   const r = v as Record<string, unknown>;
   if (typeof r["providerId"] !== "string" || !isValidId(r["providerId"])) return undefined;
-  if (typeof r["model"] !== "string" || !MODEL_NAME.test(r["model"])) return undefined;
+  if (typeof r["model"] !== "string" || !LOCAL_MODEL_NAME.test(r["model"])) return undefined;
   if (r["stage"] !== "waiting" && r["stage"] !== "restarting") return undefined;
   const at = typeof r["startedAt"] === "string" && !Number.isNaN(Date.parse(r["startedAt"])) ? r["startedAt"] : "";
   return { providerId: r["providerId"], model: r["model"], startedAt: at, stage: r["stage"] };
@@ -1909,7 +1909,7 @@ export class Api {
     }
     if (r.cpus !== undefined) { if (!Number.isInteger(r.cpus) || r.cpus < 1) throw new Error("invalid cpus"); body["cpus"] = r.cpus; }
     if (r.memoryMb !== undefined) { if (!Number.isInteger(r.memoryMb) || r.memoryMb % 1024 !== 0 || r.memoryMb < 1024) throw new Error("invalid memory"); body["memoryMb"] = r.memoryMb; }
-    if (r.model !== undefined) { if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(r.model)) throw new Error("invalid model"); body["model"] = r.model; }
+    if (r.model !== undefined) { if (!LOCAL_MODEL_NAME.test(r.model)) throw new Error("invalid model"); body["model"] = r.model; }
     // D100: another provider goes with one of its models, together.
     if (r.providerId !== undefined) {
       if (!isValidId(r.providerId)) throw new Error("invalid provider");

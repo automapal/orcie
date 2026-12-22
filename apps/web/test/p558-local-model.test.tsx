@@ -1,7 +1,7 @@
 // #558 slice 2: the Local model card (endpoints, check again, tools chip) and local models in the hire picker. [automapal-orcie-fe-2]
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, normalizeLocalEndpoint, type Api, type LocalEndpoint, type ProviderModels } from "../src/api";
+import { Api, ApiError, normalizeLocalEndpoint, type LocalEndpoint, type ProviderModels } from "../src/api";
 import { HireForm } from "../src/HireForm";
 import { LocalModelCard, localErrorKey } from "../src/LocalModelCard";
 import { setLocale } from "../src/i18n";
@@ -87,5 +87,23 @@ describe("#558 hire picker", () => {
     fireEvent.change(await screen.findByTestId("hire-local-endpoint"), { target: { value: "acct_b" } });
     await waitFor(() => expect(Array.from((screen.getByTestId("hire-model") as HTMLSelectElement).options).map((o) => o.value)).toEqual(["llama"]));
     expect((screen.getByTestId("hire-model") as HTMLSelectElement).value).toBe("llama");
+  });
+});
+
+describe("#558 setResources model names", () => {
+  it("lets a local model name with ':' or '/' through and still refuses junk", async () => {
+    const sent: unknown[] = [];
+    const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
+    const f = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/session") return json({ personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "tok_1" });
+      sent.push(JSON.parse(String(init?.body)));
+      return json({ agent: { id: "a_x", name: "Ada" } });
+    });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    await api.setResources("a_x", { model: "qwen2.5-coder:7b" });
+    await api.setResources("a_x", { model: "org/model" });
+    expect(sent).toEqual([{ model: "qwen2.5-coder:7b" }, { model: "org/model" }]);
+    await expect(api.setResources("a_x", { model: "a b" })).rejects.toThrow("invalid model");
   });
 });
