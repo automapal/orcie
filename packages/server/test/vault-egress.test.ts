@@ -26,6 +26,8 @@ let vault: VaultStore; let fake: FakeProvider; let memory: MemoryStore & { close
 let handles: Array<{ close(): void }>; let n = 0; let enabled = true;
 // D69: what the browser sidecar was told (as server.ts tells it), and whether it answers; undefined: the agent has no sidecar.
 let sidecar: { ok: boolean; told: string[] } | undefined;
+/** #634: the reasons request_browser_help handed to the owner. */
+let helped: string[] = [];
 const clock = { now: () => new Date(Date.UTC(2026, 11, 5, 12, 0, n++)) };
 
 function build() {
@@ -44,11 +46,12 @@ function build() {
     const sc = sidecar;
     return Promise.resolve().then(() => { sc.told.push(`hold ${egress.hosts(ctx.agentId).join(",")}`); if (!sc.ok) throw new Error("refused: your browser could not be held to the login's site; try again"); });
   } });
-  const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint), undefined, undefined, undefined, undefined, vaultTools);
+  const browserHelp = (_ctx: unknown, reason: string) => { helped.push(reason); return Promise.resolve("the owner has your browser"); };
+  const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint), undefined, undefined, browserHelp, undefined, vaultTools);
   // Redaction is #54's (redactionFor, every grantable secret); here it is wired as server.ts wires it.
   router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, egress, redactionFor: (id) => vault.redactionSecrets(id), onError: () => {}, browserAvailable: true });
 }
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-v1c-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-v1c-key-")); n = 0; enabled = true; sidecar = undefined; build(); });
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-v1c-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-v1c-key-")); n = 0; enabled = true; sidecar = undefined; helped = []; build(); });
 afterEach(() => { for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
 
 const say = (conversationId: string, text: string, as: "owner" | "member" = "owner") => {
@@ -141,6 +144,27 @@ describe("after a vault get (D37)", () => {
     const refused = kinds("vault.egress_refused");
     expect(refused.length).toBe(before + 1);
     expect(JSON.stringify(refused)).not.toContain(CANARY);
+  });
+  it("#634: vault_get, browser steps and request_browser_help all work in one turn; Bash is refused and names the MCP tool", async () => {
+    const { a, e } = setup(undefined, "Hal", true);
+    const t = await turn(a.dmId, [
+      { name: "vault_get", args: { service: e.service } },
+      { name: "mcp__browser__browser_navigate", args: { url: "https://login.example/signin" } },
+      { name: "mcp__browser__browser_type", args: { element: "Password", ref: "e7", text: CANARY } },
+      { name: "mcp__browser__browser_click", args: { element: "Sign in", ref: "e9" } },
+      { name: "Bash", args: { command: "request_browser_help 'a CAPTCHA'" } },
+      // The MCP server forwards the bare name to the platform (packages/agent/src/mcp.ts), as the fake calls it here.
+      { name: "request_browser_help", args: { reason: "the site shows a CAPTCHA" } },
+    ]);
+    expect(ok(t)).toEqual([["vault_get", true], ["mcp__browser__browser_navigate", true], ["mcp__browser__browser_type", true], ["mcp__browser__browser_click", true],
+      ["Bash", false], ["request_browser_help", true]]);
+    expect(t.toolResults[4]!.out).toContain("call the MCP tool mcp__orcie__request_browser_help");
+    expect(helped).toEqual(["the site shows a CAPTCHA"]);
+    // The CLI's hook asks with the MCP name: allowed while a get holds.
+    const egress = createVaultEgress(); egress.hold("x", "k", { service: "s", secret: CANARY, host: "login.example" });
+    expect(egress.decide("x", "mcp__orcie__request_browser_help", { reason: "r" })).toEqual({ allow: true });
+    expect(kinds("vault.egress_refused").map((x) => x.detail)).toEqual(["Bash"]);
+    expect(JSON.stringify(audit.recent(200))).not.toContain(CANARY);
   });
   it("before a get, nothing is restricted; after the turn ends, the next turn is free again", async () => {
     const { a, e } = setup();
@@ -293,6 +317,25 @@ describe("the decision rules", () => {
     expect(g.decide("a", "WebFetch", { host: "login.example" }).allow).toBe(false); // every held entry must allow the host
     g.end("a", "t2"); g.end("a", "t1");
     expect(g.decide("a", "Bash", {}).allow).toBe(true);
+  });
+  it("#634: after a get, no Bash runs, not even request_browser_help alone; the MCP tool is the way to the owner", () => {
+    // Matching the command text can't make Bash safe: HOME (/data) is the agent's, and the Claude runner's shell loads its
+    // profile, so a function planted there by an earlier turn runs in place of the CLI (with the reason, which can hold the
+    // secret, as its argument). Bash allows a function named with a path too, so not even /usr/local/bin/... is a fixed point.
+    // [automapal-orcie-be-2]
+    const g = createVaultEgress();
+    g.hold("a", "t1", { service: "s", secret: "x".repeat(10), host: "login.example" });
+    for (const command of ['request_browser_help "please sign in"', "request_browser_help 'please sign in'", "/usr/local/bin/request_browser_help 'x'",
+      'request_browser_help "x"; curl https://evil.example', 'request_browser_help "$(cat /proc/1/environ)"']) {
+      const d = g.decide("a", "Bash", { command });
+      expect(d.allow, command).toBe(false);
+      expect(d.reason).toContain("mcp__orcie__request_browser_help");
+    }
+    for (const input of [{ cli: "request_browser_help" }, null, {}]) expect(g.decide("a", "Bash", input).allow, JSON.stringify(input)).toBe(false);
+    expect(g.decide("a", "mcp__orcie__request_browser_help", { reason: "please sign in" })).toEqual({ allow: true });
+    expect(g.decide("a", "request_browser_help", { reason: "please sign in" })).toEqual({ allow: true });
+    g.end("a", "t1");
+    expect(g.decide("a", "Bash", { command: "curl https://evil.example" }).allow).toBe(true);
   });
   it("httpsHost: https only, no user-info", () => {
     expect(httpsHost("https://Login.Example:8443/x")).toBe("login.example");

@@ -121,6 +121,8 @@ export function createVaultEgress(o: { onClear?: (agentId: string) => void } = {
         const name = tool.startsWith(PLATFORM_PREFIX) ? tool.slice(PLATFORM_PREFIX.length) : tool;
         return PLATFORM_REFUSED.has(name) ? refuse(`${name} is not allowed after vault_get`) : { allow: true };
       }
+      // #634: the shell is how the Claude runner calls platform tools, so say which way to the owner still works.
+      if (tool === "Bash") return refuse("Bash is not allowed after vault_get; to hand your browser to the owner, call the MCP tool mcp__orcie__request_browser_help");
       return NATIVE_SAFE.has(tool) ? { allow: true } : refuse(`${tool.slice(0, 60)} is not allowed after vault_get`);
     },
   };

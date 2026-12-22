@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { ALLOWED_TOOLS, CLAUDE_BUILTIN_TOOLS, CLAUDE_MCP_TOOLS, CLI_TOOLS_NOTE, claudeArgs, toolAllowed, claudeEnv, ioDetailTool, parseClaudeLine, programName, TOOL_DETAIL_MAX, toolDetail, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
+import { ALLOWED_TOOLS, BROWSER_HELP_MCP_NOTE, BROWSER_HELP_TOOL, CLAUDE_BUILTIN_TOOLS, CLAUDE_MCP_TOOLS, CLI_TOOLS_NOTE, claudeArgs, toolAllowed, claudeEnv, ioDetailTool, parseClaudeLine, programName, TOOL_DETAIL_MAX, toolDetail, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
 import { TOOLS, VAULT_FILL_ENABLED } from "../src/tools.js";
 import { createAgentService, tokenMatches } from "../src/service.js";
 
@@ -69,6 +69,25 @@ describe("claude invocation", () => {
     expect([...CLAUDE_BUILTIN_TOOLS, ...CLAUDE_MCP_TOOLS]).toEqual(ALLOWED_TOOLS.filter((t) => !t.startsWith("mcp__orcie__") || t.includes("vault_")));
     expect(args.join(" ")).not.toMatch(/bypass|skip-permissions|acceptEdits|permission-mode/i);
   });
+  it("#634: with the browser on, request_browser_help is also on MCP (allowed, offered and noted), so it works after vault_get refuses Bash", () => {
+    const tools = { url: "http://127.0.0.1:7000/tool", token: "t" };
+    const parts = (args: string[]) => ({
+      allowed: args[args.indexOf("--allowedTools") + 1]!.split(","),
+      allow: JSON.parse(args[args.indexOf("--mcp-config") + 1]!).mcpServers.orcie.env.ORCIE_TOOL_ALLOW as string,
+      sys: args[args.indexOf("--append-system-prompt") + 1]!,
+    });
+    const on = parts(claudeArgs({ prompt: "p", model: "sonnet", tools, system: "base", web: true, browser: true }));
+    expect(on.allow).toBe("vault_list,vault_get,vault_request,request_browser_help");
+    expect(on.allowed).toContain(BROWSER_HELP_TOOL);
+    expect(on.sys).toContain(BROWSER_HELP_MCP_NOTE);
+    expect(toolAllowed(BROWSER_HELP_TOOL, true, true)).toBe(true);
+    for (const off of [claudeArgs({ prompt: "p", model: "sonnet", tools, system: "base", web: true }), claudeArgs({ prompt: "p", model: "sonnet", tools, system: "base", browser: true })]) {
+      const p = parts(off);
+      expect(p.allow).toBe("vault_list,vault_get,vault_request");
+      expect(p.allowed).not.toContain(BROWSER_HELP_TOOL);
+      expect(p.sys).not.toContain(BROWSER_HELP_MCP_NOTE);
+    }
+  });
   it("#372: with platform tools the Claude CLI gets only the vault tools on MCP and a one-line CLI note in its system prompt", () => {
     const tools = { url: "http://127.0.0.1:7000/tool", token: "t" };
     const args = claudeArgs({ prompt: "p", model: "sonnet", tools, system: "base rules" });
@@ -109,8 +128,9 @@ describe("claude invocation", () => {
     expect(allowed(br)).not.toContain("mcp__browser__browser_run_code_unsafe");
     expect(br[br.indexOf("--disallowedTools") + 1]!.split(",")).toEqual(["mcp__browser__browser_run_code_unsafe", "mcp__browser__browser_file_upload", "mcp__browser__browser_drop"]);
     expect(JSON.parse(br[br.indexOf("--mcp-config") + 1]!).mcpServers.browser).toEqual({ command: process.execPath, args: ["/app/dist/browser-pipe.js"] });
-    // B4: asking the owner for help is a CLI command now (request_browser_help), listed in the CLI note, not an MCP tool.
-    expect(allowed(br)).not.toContain("mcp__orcie__request_browser_help");
+    // B4: asking the owner for help is a CLI command (request_browser_help), listed in the CLI note; #634: with the browser on
+    // it is an MCP tool too, the one that still works after vault_get refuses Bash.
+    expect(allowed(br)).toContain("mcp__orcie__request_browser_help");
     expect(toolAllowed("mcp__orcie__request_browser_help", true, true)).toBe(true);
     expect(toolAllowed("mcp__orcie__request_browser_help", true, false)).toBe(false);
     expect(toolAllowed("mcp__orcie__request_browser_help", false, true)).toBe(false);
