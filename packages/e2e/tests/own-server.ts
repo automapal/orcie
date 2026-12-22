@@ -71,7 +71,7 @@ export function ownServer(workspace: string, extraEnv: Record<string, string> = 
       s.port = ui;
       const child = spawn(process.execPath, ["--no-warnings", "packages/server/dist/main.js"], {
         cwd: ROOT, stdio: ["ignore", "ignore", "pipe"],
-        env: { PATH: process.env.PATH, HOME: s.home, XDG_CONFIG_HOME: path.join(s.home, ".config"), ORCIE_TEST_LOGIN: "1", ORCIE_DATA_DIR: s.dir, ORCIE_PORT: String(s.port),
+        env: { PATH: process.env.PATH, HOME: s.home, XDG_CONFIG_HOME: path.join(s.home, ".config"), ORCIE_TEST_LOGIN: "1", ORCIE_TEST_HIRES_PER_HOUR: "1000", ORCIE_DATA_DIR: s.dir, ORCIE_PORT: String(s.port),
           ORCIE_HOST: "127.0.0.1", ORCIE_WEB_DIR: "apps/web/dist", ORCIE_WORKSPACE: workspace, ORCIE_EXTERNAL_PORT: String(external), ORCIE_PEER_PORT: String(peer), ...extraEnv },
       });
       // A start that never answers shows why (QA on 9eb94fb7): the child's exit code and the tail of its stderr, so a crash and a
