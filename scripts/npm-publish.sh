@@ -29,7 +29,12 @@ export HOME="$tmp" NPM_CONFIG_USERCONFIG="$tmp/npmrc" npm_config_cache="$tmp/cac
 # npm's own output can echo the registry URL but not the token; it is still kept out of the release log except on failure, and
 # then with the token replaced.
 if ! out="$(npm publish "$tgz" --access public --registry "$reg" 2>&1)"; then
-  echo "npm publish FAILED for $name@$ver: $(printf '%s' "${out//$token/***}" | tail -3 | tr '\n' ' ')" >&2; exit 1
+  # Show npm's own error lines (E403, E401, the 2FA/OTP ask): the last lines are only the update notice and the debug-log path,
+  # and that log goes with $tmp. Output without "npm error" lines (an older npm, a stub) falls back to its last lines.
+  out="${out//$token/***}"
+  why="$(grep -v -e 'A complete log of this run' -e '^npm notice' <<<"$out" | grep -E '^npm (error|ERR!)' | head -8 || true)"
+  [ -n "$why" ] || why="$(grep -v '^npm notice' <<<"$out" | tail -3 || true)"
+  echo "npm publish FAILED for $name@$ver: $(tr '\n' ' ' <<<"$why")" >&2; exit 1
 fi
 want="sha512-$(openssl dgst -sha512 -binary "$tgz" | openssl base64 -A)"
 # The registry can lag a few seconds behind a publish: read it back for up to ORCIE_NPM_VIEW_WAIT seconds (default 30) and say
