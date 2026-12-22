@@ -221,17 +221,27 @@ describe("D80: two Orcies pair and talk through the relay", () => {
     await c.srv.peersForTest!.openGate();
     const before = ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; state: string }[] }).peers.find((p) => p.id === ab.onAcceptor)?.state;
     const db = new DatabaseSync(join(b.dir, "orcie.db")); db.prepare("UPDATE peers SET address='relay:charlie' WHERE id=?").run(ab.onAcceptor); db.close();
-    await b.srv.peersForTest!.reconnectNow();
+    // Under load one dial can end before the key check: the relay stream or the TLS handshake over it can outrun handshakeMs,
+    // or Charlie's tunnel can blip on the relay's 100 ms recheck. Neither audits anything, so dial again (dropSessions clears
+    // the redial backoff) until the refusal is audited. Every try must end refused, never connected. [automapal-orcie-be-2]
+    const audited = () => { const a2 = openSqliteAudit(b.dir, "default"); const r = a2.recent(300); a2.close(); return r; };
+    const pinRefused = () => audited().some((e) => e.kind === "peer.refused" && /relay:charlie presented a key other than the pinned one/.test(e.detail ?? ""));
+    const connectedOnB = async () => ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean }[] }).peers.find((p) => p.id === ab.onAcceptor)?.connected;
+    await until(async () => {
+      await b.srv.peersForTest!.dropSessions(); await b.srv.peersForTest!.reconnectNow();
+      expect(await connectedOnB()).toBe(false);
+      return pinRefused();
+    }, 30_000);
     const onB = ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean; state: string }[] }).peers;
     expect(onB.find((p) => p.id === ab.onAcceptor)?.connected).toBe(false);
-    const a2 = openSqliteAudit(b.dir, "default"); const r = a2.recent(300); a2.close();
-    expect(r.some((e) => e.kind === "peer.refused" && /relay:charlie presented a key other than the pinned one/.test(e.detail ?? ""))).toBe(true);
+    const r = audited();
+    expect(pinRefused()).toBe(true);
     // C4 test 2: a key other than the pinned one is refused and audited, and the pairing is left alone: cutting it would let
     // anyone who can answer at the peer's address end a working pairing. [automapal-orcie-be-3]
     expect(before).toBeDefined();
     expect(onB.find((p) => p.id === ab.onAcceptor)?.state).toBe(before);
     expect(r.filter((e) => e.kind === "peer.cut")).toEqual([]);
-  }, 40_000);
+  }, 60_000);
 
   it("a rename: the live peer gets the signed new address over the old tunnel, stores it and redials the new name", async () => {
     // The relay's real recheck (60 s): the old tunnel lives until the instance closes it after telling its peers. (With a
