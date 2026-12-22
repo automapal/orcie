@@ -29,7 +29,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REL_API = "https://api.github.com/repos/automapal/orcie-releases/releases?per_page=10";
 const LATEST_URL = "https://orcie.automapal.com/releases/LATEST";
 
-const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+// 64 MiB: the 7-day heatmap log passed the 1 MiB default on 12-22 and git silently returned nothing (all-zero heatmap).
+const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).trim();
 const tryGit = (...args) => { try { return git(...args); } catch { return ""; } };
 
 /** The pathspecs of release-brew.sh's `dep="$(git log -1 --format=%H "$sha" -- …)"` line: what a Mac hook run must cover. */
