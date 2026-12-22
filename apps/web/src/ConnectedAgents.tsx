@@ -16,7 +16,7 @@ export interface ConnectBody { readonly name: string; readonly service: string; 
 export interface ConnectorTag { readonly service: string; readonly status: ConnectorStatus }
 
 /** The service a connected agent sends to, or undefined for any other agent. */
-export function connectorOf(a: AgentView | undefined): ConnectorTag | undefined {
+export function connectorOf(a: AgentView | { readonly connector?: unknown } | undefined): ConnectorTag | undefined {
   const c = (a as { connector?: unknown } | undefined)?.connector as { service?: unknown; status?: unknown } | undefined;
   if (!c || typeof c !== "object" || typeof c.service !== "string" || c.service.trim() === "") return undefined;
   return { service: c.service.trim().slice(0, 40), status: c.status === "connected" ? "connected" : "login expired" };

@@ -55,6 +55,13 @@ describe("the page", () => {
     expect(within(screen.getByTestId("overview-row-a1")).getAllByTestId("overview-spark")).toHaveLength(1);
     expect(within(screen.getByTestId("overview-row-a2")).queryByTestId("overview-spark")).toBeNull();
   });
+  it("#229: a connected agent whose sign-in lapsed shows login expired on its card; a signed-in one and other agents show nothing", async () => {
+    setup(undefined, [{ ...AGENTS[0]!, connector: { service: "Acme", status: "login expired" } }, { ...AGENTS[1]!, connector: { service: "Acme", status: "connected" } }]);
+    const ada = await screen.findByTestId("overview-row-a1");
+    expect(within(ada).getByTestId("connector-status")).toHaveTextContent("login expired");
+    expect(within(screen.getByTestId("overview-row-a2")).queryByTestId("connector-status")).toBeNull();
+    expect(within(screen.getByTestId("overview-row-gone")).queryByTestId("connector-status")).toBeNull();
+  });
   it("Work done: the 7-day counts per agent, a dash for no PR link, zeros for no activity, unavailable when the server has none", async () => {
     const { api } = setup();
     await screen.findByTestId("overview-row-a1");
