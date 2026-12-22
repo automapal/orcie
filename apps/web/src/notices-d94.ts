@@ -13,6 +13,15 @@ export interface NoticeView { id: number; action: string; room?: string; roomId?
 const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 const SESSION_ID = /^[A-Za-z0-9_-]{16,64}$/;
 const ACTION = /^[a-z_]{1,40}$/;
+const FILE_MAX = 2000; // POST .../browser/downloads/clear {name} takes up to 2000 characters
+
+/** #636: a download's name for its card: up to `max` characters, keeping the start and the end (so the extension shows). */
+export function shortFileName(file: string, max = 80): string {
+  const chars = Array.from(file); // by code point, so a surrogate pair is never split
+  if (chars.length <= max) return file;
+  const tail = Math.min(20, Math.floor((max - 1) / 3));
+  return `${chars.slice(0, max - 1 - tail).join("")}\u2026${chars.slice(chars.length - tail).join("")}`;
+}
 
 function plain(v: unknown, max: number): string | undefined {
   if (typeof v !== "string") return undefined;
@@ -28,8 +37,9 @@ function one(v: unknown): NoticeView | undefined {
   if (o["type"] === "browser.download") {
     const createdAt = typeof o["createdAt"] === "string" && !Number.isNaN(Date.parse(o["createdAt"])) ? o["createdAt"] : undefined;
     const agentId = typeof o["agentId"] === "string" && isValidId(o["agentId"]) ? o["agentId"] : undefined;
-    // The name is sent back as-is to allow that file, so one with hidden characters or over the cap is dropped, not changed.
-    const file = typeof o["file"] === "string" && o["file"].length <= 200 && plain(o["file"], 200) === o["file"] ? o["file"] : undefined;
+    // The name is sent back as-is to allow that file, so one with hidden characters or over the server's cap (2000) is
+    // dropped, not changed. A long one is cut down only where it is shown (shortFileName).
+    const file = typeof o["file"] === "string" && o["file"].length <= FILE_MAX && plain(o["file"], FILE_MAX) === o["file"] ? o["file"] : undefined;
     if (!createdAt || !agentId || !file) return undefined;
     return { id, action: "browser_download", device: "", createdAt, download: { agentId, file } };
   }

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { unusualDeviceText } from "./account";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { NoticeView } from "./notices-d94";
+import { shortFileName } from "./notices-d94";
 import { ago } from "./relativeTime";
 import { t } from "./i18n";
 
@@ -123,7 +124,7 @@ function DownloadCard({ n, d, agent, api, onSignedOut, reload }: {
   }
   return (
     <li className="req-card notice-card" data-testid="notice" data-id={n.id}>
-      <p className="req-title" data-testid="notice-text">{NOTICE_TEXT.download(agent, d.file)}</p>
+      <p className="req-title" data-testid="notice-text" title={d.file}>{NOTICE_TEXT.download(agent, shortFileName(d.file))}</p>
       <p className="req-meta">{ago(n.createdAt)}</p>
       <div className="req-tools">
         <button type="button" data-testid="notice-allow" disabled={busy} onClick={() => void allow()}>{NOTICE_TEXT.allow}</button>

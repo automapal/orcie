@@ -6154,6 +6154,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!store.retire(a.id)) return notFound(res);
             endAgentGrants({ agentId: a.id });
             downloads.clear(a.id); // #568: a retired agent has no downloads listed (its storage is archived or removed with it)
+            if (notices.dismissDownloads(a.id) > 0) store.publishEvent({ type: "notices", open: notices.open().length }); // #636: nor an "Allow agent to read" notice
             control.clearReport(a.id); // D124: a retired agent's status would be stale (not audited, like setting one)
             if (a.providerId === CONNECTED_PROVIDER) { for (const x of connectors.sessions(a.id)) void connectorFor(a.id)?.end(x.ref).catch(() => undefined); connectors.remove(a.id); }
             if (a.providerId === EXTERNAL_PROVIDER) { external.revoke(a.id); await syncExternal().catch(() => undefined); } // its token stops at once

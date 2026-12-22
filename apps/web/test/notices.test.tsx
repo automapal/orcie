@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Api, ApiError } from "../src/api";
-import { parseNotices, type NoticeView } from "../src/notices-d94";
+import { parseNotices, shortFileName, type NoticeView } from "../src/notices-d94";
 import { NOTICE_TEXT, SecurityNotices } from "../src/SecurityNotices";
 import { applyEvent, initialState } from "../src/stream-state";
 
@@ -166,7 +166,7 @@ describe("#636 download notices", () => {
       { id: 20, type: "browser.download", agentId: "ada", file: "report.pdf", createdAt: at },
       { id: 21, type: "browser.download", agentId: "../x", file: "a.pdf", createdAt: at },
       { id: 22, type: "browser.download", agentId: "ada", file: "a\u202e.pdf", createdAt: at },
-      { id: 23, type: "browser.download", agentId: "ada", file: "x".repeat(201), createdAt: at },
+      { id: 23, type: "browser.download", agentId: "ada", file: "x".repeat(2001), createdAt: at },
       { id: 24, type: "browser.download", agentId: "ada", file: 5, createdAt: at },
       { id: 25, type: "browser.download", agentId: "ada", file: "b.pdf", createdAt: "soon" },
     ] });
@@ -183,6 +183,19 @@ describe("#636 download notices", () => {
     expect(api.dismissNotice).not.toHaveBeenCalled();
     expect(onCount).toHaveBeenLastCalledWith(1);
     expect(screen.getByRole("heading")).toHaveTextContent("New devices");
+  });
+  it("a long name gets a card with a cut-down name; Allow sends the full name", async () => {
+    const long = `${"a".repeat(1500)}.pdf`;
+    expect(parseNotices({ notices: [{ id: 26, type: "browser.download", agentId: "ada", file: long, createdAt: at }] })[0]?.download?.file).toBe(long);
+    expect(shortFileName("short.pdf")).toBe("short.pdf");
+    const cut = shortFileName(long);
+    expect(Array.from(cut)).toHaveLength(80); expect(cut.endsWith("aaaa.pdf")).toBe(true); expect(cut).toContain("\u2026");
+    expect(Array.from(shortFileName(`${"\u{1F600}".repeat(100)}.pdf`))).toHaveLength(80);
+    const { api } = mount([{ ...dl, download: { agentId: "ada", file: long } }]);
+    const text = await screen.findByTestId("notice-text");
+    expect(text).toHaveTextContent(cut); expect(text.textContent!.length).toBeLessThan(200); expect(text).toHaveAttribute("title", long);
+    fireEvent.click(screen.getByRole("button", { name: "Allow agent to read" }));
+    await waitFor(() => expect(api.browserClearDownloads).toHaveBeenCalledWith("ada", long));
   });
   it("a file no longer listed (404) dismisses the notice; another failure says try again", async () => {
     const { api } = mount([dl], { browserClearDownloads: vi.fn(async () => { throw new ApiError(404); }) });
