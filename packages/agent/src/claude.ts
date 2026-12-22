@@ -262,6 +262,8 @@ export interface RunInput { prompt: string; model: string; /** D63: images of th
 /** Whether the hook may allow this tool in a turn (the same list the CLI gets; D39 adds the holds-a-secret rules with V). */
 /** B4: asking the owner for help in the browser; a platform tool, only for an agent with its browser on (it does not taint). */
 export const BROWSER_HELP_TOOL = "mcp__orcie__request_browser_help";
+/** #634: appended to CLI_TOOLS_NOTE when the browser is on (the MCP twin of the request_browser_help command). */
+export const BROWSER_HELP_MCP_NOTE = " With your browser on, request_browser_help is also the MCP tool mcp__orcie__request_browser_help: use that one after vault_get, when shell commands are refused.";
 /** D112: what a limited turn (see RunInput.limited) is refused unless relaxed: the vault tools, the browser tools and the browser help. */
 const limitedRefuses = (tool: string) => VAULT_TOOL_NAMES.includes(tool) || isBrowserTool(tool) || tool === BROWSER_HELP_TOOL;
 export const toolAllowed = (tool: string, web: boolean, browser = false, relaxed = false, limited = false) => !(limited && !relaxed && limitedRefuses(tool)) && (ALLOWED_TOOLS.includes(tool) || (web && WEB_TOOLS.includes(tool)) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL)));
@@ -369,7 +371,10 @@ export function claudeArgs(input: RunInput): string[] {
   const browser = input.web === true && input.browser === true && !held;
   const denied = [...(input.web === true ? [] : WEB_TOOLS), ...(browser ? BROWSER_DENIED : [BROWSER_SERVER]), ...(held ? VAULT_TOOL_NAMES : [])];
   // #372: the orcie MCP server now carries only the vault tools (D69); the rest are shell commands (orcie-tool) in the CLI's PATH.
-  const mcpAllow = CLAUDE_MCP_TOOLS.map((t) => t.slice("mcp__orcie__".length));
+  // #634: with the browser on, request_browser_help is an MCP tool too. Bash (its shell command) is refused after vault_get, and a
+  // sign-in that stalls after vault_get is exactly when the agent needs the owner; the MCP call is decided as a platform tool.
+  const mcpTools = [...CLAUDE_MCP_TOOLS, ...(browser ? [BROWSER_HELP_TOOL] : [])];
+  const mcpAllow = mcpTools.map((t) => t.slice("mcp__orcie__".length));
   const servers: Record<string, unknown> = {
     ...(input.tools && !held ? { orcie: { command: NODE_BIN, args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token, ORCIE_TOOL_ALLOW: mcpAllow.join(",") } } } : {}),
     ...(browser ? { browser: { command: NODE_BIN, args: [BROWSER_PIPE_PATH] } } : {}),
@@ -378,11 +383,11 @@ export function claudeArgs(input: RunInput): string[] {
     // Bound the re-sent cached transcript: only Anthropic's own models compact here (DeepSeek/OpenRouter, `limited`, keep their
     // own larger windows and default compaction). The CLI's minimum is 100k tokens.
     ...(input.limited !== true ? ["--autocompact", String(CLAUDE_AUTOCOMPACT_TOKENS)] : []),
-    "--allowedTools", [...CLAUDE_BUILTIN_TOOLS, ...(held ? [] : CLAUDE_MCP_TOOLS), ...(input.web === true ? WEB_TOOLS : []), ...(browser ? BROWSER_TOOLS : [])].join(","),
+    "--allowedTools", [...CLAUDE_BUILTIN_TOOLS, ...(held ? [] : mcpTools), ...(input.web === true ? WEB_TOOLS : []), ...(browser ? BROWSER_TOOLS : [])].join(","),
     ...(denied.length ? ["--disallowedTools", denied.join(",")] : []), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : []),
     // Appended on every call, resumed ones too, so the current profile always applies. argv without a shell: no quoting issues.
-    ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.tools ? `${input.system}\n\n${CLI_TOOLS_NOTE}` : input.system] : (() => { throw new Error("invalid system text"); })()) : []),
+    ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.tools ? `${input.system}\n\n${CLI_TOOLS_NOTE}${browser ? BROWSER_HELP_MCP_NOTE : ""}` : input.system] : (() => { throw new Error("invalid system text"); })()) : []),
     ...(Object.keys(servers).length ? ["--mcp-config", JSON.stringify({ mcpServers: servers })] : [])];
 }
 

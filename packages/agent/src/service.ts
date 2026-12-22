@@ -14,15 +14,9 @@ const DECIDE_TIMEOUT_MS = 4000;
 /**
  * What the server is told about a call: for a web or browser call, only the https host it would reach (no URL: a URL never
  * leaves the container in a turn line, its path and query can hold anything); for every other tool, nothing but its name, so
- * file contents never travel either. #634: a Bash call that only runs request_browser_help with one quoted literal reason is
- * told as `{cli: "request_browser_help"}` (never the command), so the server can allow it after a vault_get.
+ * file contents never travel either.
  */
-export const BROWSER_HELP_COMMAND = /^[ \t]*request_browser_help[ \t]+(?:"[^"$`\\!\r\n]*"|'[^'\r\n]*')[ \t]*$/; // the server's own (vault-egress.ts)
-export function decisionInput(tool: string, input: unknown): Record<string, unknown> | null {
-  if (tool === "Bash") {
-    const c = typeof input === "object" && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>)["command"] : undefined;
-    return typeof c === "string" && c.length <= 4000 && BROWSER_HELP_COMMAND.test(c) ? { cli: "request_browser_help" } : null;
-  }
+function decisionInput(tool: string, input: unknown): Record<string, unknown> | null {
   if (tool !== "WebFetch" && !tool.startsWith("mcp__browser__")) return null;
   const o = typeof input === "object" && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
   const raw = o["url"] ?? o["uri"] ?? o["href"];
