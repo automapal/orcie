@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VAULT_FILL_ENABLED } from "./tools.js";
@@ -482,7 +483,8 @@ export const RESTRICTED_TOTAL_MS = 35_000, RESTRICTED_IDLE_MS = 30_000, RESTRICT
 export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[]; /** Diagnostics only (the real-CLI script's --save-raw): every raw stdout line and stderr chunk of the CLI. Never set by main.ts. */ onRaw?: (stream: "stdout" | "stderr", text: string) => void; /** Limits of a restricted turn (tests shorten them). */ restrictedLimits?: { totalMs?: number; idleMs?: number; killGraceMs?: number } } = {}): Runner {
   return withDecide(async function* (input, signal) {
     // A restricted turn runs in a fresh empty folder: no CLAUDE.md, .mcp.json or notes of the agent's workspace can reach it.
-    const emptyDir = input.restricted === true ? mkdtempSync(join(tmpdir(), "orcie-restricted-")) : undefined;
+    // Async: on a loaded disk a sync mkdtemp held the event loop (and every other turn's timers) for seconds. [automapal-orcie-be-2]
+    const emptyDir = input.restricted === true ? await mkdtemp(join(tmpdir(), "orcie-restricted-")) : undefined;
     const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: emptyDir ?? opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess, input.limited === true ? input.model : undefined, input.tools), stdio: ["pipe", "pipe", "pipe"] });
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     // SIGTERM, then SIGKILL after a short grace if the CLI hasn't closed: a stop from the caller (the service aborts when the
