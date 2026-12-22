@@ -29,7 +29,8 @@ async function boot() {
   const call = (s: S | undefined, method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", ...(s ? { cookie: s.cookie, "x-csrf-token": s.csrf } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const agent = async (name: string) => { const r = await call(owner, "POST", "/api/agents", { name, providerId: "fake" }); expect(r.status).toBe(201); return (await r.json()) as { id: string; dmId: string }; };
   const ready = async (id: string) => {
-    for (let i = 0; i < 200; i++) { const v = (await (await call(owner, "GET", `/api/exports/${id}`)).json()) as { state: string }; if (v.state !== "running") return v; await new Promise((r) => setTimeout(r, 25)); }
+    // A deadline, not a count of polls: the passphrase key derivation takes seconds on a loaded host (a fixed 5 s of polls failed there).
+    for (const end = Date.now() + 45_000; Date.now() < end;) { const v = (await (await call(owner, "GET", `/api/exports/${id}`)).json()) as { state: string }; if (v.state !== "running") return v; await new Promise((r) => setTimeout(r, 25)); }
     throw new Error("export never finished");
   };
   return { owner, call, agent, ready, unenrolled };
@@ -132,7 +133,7 @@ describe("D131 slice 2: POST /api/exports", () => {
     expect((await call(owner, "GET", "/api/exports/nope")).status).toBe(404);
   });
 
-  it("lists exports latest first; deletes a ready one 24 h on (GET, /file and DELETE 404, the file gone); the session says exports is on", { timeout: 60_000 }, async () => {
+  it("lists exports latest first; deletes a ready one 24 h on (GET, /file and DELETE 404, the file gone); the session says exports is on", { timeout: 120_000 }, async () => {
     const { owner, call, agent, ready } = await boot();
     const ada = await agent("Ada");
     const session = (await (await call(owner, "GET", "/api/session")).json()) as { features?: Record<string, unknown> };
