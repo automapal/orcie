@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { renameWithRetry } from "../adapters/platform.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cacheFile, validVersion, type UpdateCache } from "./update.js";
+import { cacheFile, NPM_NAME, validVersion, type UpdateCache } from "./update.js";
 
 export function npmCommand(execPath = process.execPath, platform = process.platform, exists = existsSync): { cmd: string; shell: boolean } {
   if (platform === "win32") {
@@ -19,7 +19,7 @@ export function npmCommand(execPath = process.execPath, platform = process.platf
 export function npmLatest(timeoutMs = 15_000): Promise<string | undefined> {
   const { cmd, shell } = npmCommand();
   return new Promise((done) => {
-    execFile(cmd, ["view", "orcie@latest", "version", "--json"], { shell, timeout: timeoutMs, maxBuffer: 64 * 1024, windowsHide: true }, (err, stdout) => {
+    execFile(cmd, ["view", `${NPM_NAME}@latest`, "version", "--json"], { shell, timeout: timeoutMs, maxBuffer: 64 * 1024, windowsHide: true }, (err, stdout) => {
       if (err) return done(undefined);
       try { const v = JSON.parse(String(stdout)) as unknown; done(validVersion(v) ? v : undefined); } catch { done(undefined); }
     });
@@ -30,7 +30,7 @@ export function npmInstall(prefix: string, version: string): Promise<number> {
   if (!validVersion(version)) return Promise.resolve(2);
   const { cmd, shell } = npmCommand();
   if (shell && /["%&|<>^!\r\n]/.test(prefix)) return Promise.resolve(2); // cmd.exe would read these; our own install path never has them
-  const args = ["install", "--global", "--prefix", shell ? `"${prefix}"` : prefix, `orcie@${version}`, "--no-audit", "--no-fund"];
+  const args = ["install", "--global", "--prefix", shell ? `"${prefix}"` : prefix, `${NPM_NAME}@${version}`, "--no-audit", "--no-fund"];
   return new Promise((done) => {
     const p = spawn(cmd, args, { shell, stdio: "inherit", windowsHide: true });
     p.on("error", () => done(1));

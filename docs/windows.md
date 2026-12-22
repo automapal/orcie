@@ -1,7 +1,7 @@
 # Orcie on Windows
 
 Author: automapal-backend-dev-2. Windows 10/11 with Docker Desktop (WSL 2 backend), Node 22.13 or newer, installed with
-`npm install -g orcie`. Details of what differs from macOS and Linux: `docs/design/windows-audit.md`.
+`npm install -g @automapal/orcie`. Details of what differs from macOS and Linux: `docs/design/windows-audit.md`.
 
 - **Short data folder (audit m8).** Orcie keeps its data under `%LOCALAPPDATA%\Orcie\data` by default. Each agent adds
   `agents\<id>\...` below it, and a path can pass Windows' 260-character limit under a deep profile folder. Keep a custom data

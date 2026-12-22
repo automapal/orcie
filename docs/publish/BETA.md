@@ -12,7 +12,7 @@ Authors: automapal-commander, automapal-backend-dev-2. For beta testers on macOS
 ## Install and first run
 
 ```
-npm install -g orcie
+npm install -g @automapal/orcie
 orcie setup
 ```
 

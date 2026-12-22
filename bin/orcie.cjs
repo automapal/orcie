@@ -47,7 +47,7 @@ function planWindows(argv, env, root, nodeVersion) {
     out.ORCIE_DATA_DIR = path.win32.join(local, "Orcie", "data");
   }
   const dist = path.join(root, "packages", "server", "dist", "cli");
-  if (!fs.existsSync(path.join(dist, "orcie.js"))) return { exit: 1, err: "orcie: this package has no built server; reinstall it with 'npm i -g orcie'.\n" };
+  if (!fs.existsSync(path.join(dist, "orcie.js"))) return { exit: 1, err: "orcie: this package has no built server; reinstall it with 'npm i -g @automapal/orcie'.\n" };
   if (cmd === "signin") return { script: path.join(dist, "signin.js"), args: [], env: out, mkdir: true };
   if (cmd === "2fa") {
     if (argv[1] === "enroll") return { script: path.join(dist, "twofa-enroll.js"), args: [], env: out, mkdir: true };

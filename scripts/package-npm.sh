@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# D121: the npm package `orcie`, made from the release package (scripts/package-release.sh), so npm ships exactly what brew and
+# D121: the npm package `@automapal/orcie` (command `orcie`), made from the release package (scripts/package-release.sh), so npm ships exactly what brew and
 # the Linux installer ship. Prints the tarball's path.
 #   scripts/package-npm.sh <version> <out-dir> [<source commit>]
 #   scripts/package-npm.sh --from <release-dir> <version> <out-dir>   (release-brew.sh: the brew release's own build, as it is)
@@ -37,7 +37,7 @@ const files = ["orcie", "bin/orcie.cjs", "RELEASE", "LICENSE", "NOTICE", "THIRD_
   "apps/web/dist", "packages/server", "packages/agent", "packages/browser", "tools"];
 for (const f of files) if (!fs.existsSync(path.join(dir, f))) { console.error(`the release has no ${f}`); process.exit(1); }
 const pkg = {
-  name: "orcie", version,
+  name: "@automapal/orcie", version,
   description: "Orcie: a team chat where AI agents work alongside people, run on your own machine.",
   license: "Apache-2.0",
   author: "Automapal Inc.",
@@ -53,7 +53,7 @@ const pkg = {
 fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
 fs.writeFileSync(path.join(dir, "README.md"), [
   "# orcie", "",
-  "Install: `npm i -g orcie`, then `orcie setup`.",
+  "Install: `npm i -g @automapal/orcie`, then `orcie setup`.",
   "Update: `orcie update` (Orcie also tells you once a day when a newer version is out; `ORCIE_NO_UPDATE_CHECK=1` turns that off).",
   "Your data is kept outside the package, so updating or reinstalling never touches it.", "",
   "Needs Node.js 22.13 or newer and a container runtime (Docker Desktop on Windows and macOS).", "",
