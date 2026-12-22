@@ -7,6 +7,11 @@ import { requireEnv } from "./helpers";
 // isolation and resource rules (spec 02.4, 09; D31, D33). Skipped, not failed, anywhere else.
 
 const LABEL = "com.automapal.orcie.workspace";
+// D71: "1" on a container made with sudo (the owner's switch; acceptance's answerer has it on). Same names and set as
+// SUDO_LABEL / SUDO_CAPS in packages/server/src/adapters/docker-runtime.ts, repeated here so the spec states the rule itself.
+const SUDO_LABEL = "com.automapal.orcie.sudo";
+const SUDO_CAPS = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL"];
+const capName = (c: string): string => c.replace(/^CAP_/, "").toUpperCase();
 const docker = (...args: string[]): string => execFileSync("docker", args, { encoding: "utf8", timeout: 20_000 });
 // Ours only by label (D34), never by name: other platforms may run orcie-* containers on the same machine.
 let names: string[] = [];
@@ -17,7 +22,7 @@ try {
 }
 
 interface Inspect {
-  Config: { User: string; Env: string[] };
+  Config: { User: string; Env: string[]; Labels?: Record<string, string> | null };
   HostConfig: {
     Privileged: boolean; ReadonlyRootfs: boolean; CapDrop: string[] | null; CapAdd: string[] | null; SecurityOpt: string[] | null;
     NanoCpus: number; Memory: number; MemorySwap: number; PidsLimit: number | null; NetworkMode: string;
@@ -41,16 +46,23 @@ test.describe("agent containers", () => {
   // One test over the containers running when it runs, not one test per name found at load time: since D62 browser sidecars
   // come and go (per turn, 10-minute idle stop) on every stack sharing the engine, so a name collected by the runner can be
   // gone in the worker ("Test not found in the worker process"), and a container can vanish between ps and inspect.
-  test("every labelled agent container: not privileged, not root, read-only, no capabilities, own limits, loopback only", () => {
+  test("every labelled agent container: not privileged, not root, read-only and no capabilities (sudo ones: the D71 set), own limits, loopback only", () => {
     const now = live();
     expect(now.length, "labelled containers running").toBeGreaterThan(0);
     for (const { name, i } of now) {
       const h = i.HostConfig;
       expect(h.Privileged, `${name}: privileged`).toBe(false);
-      expect(h.ReadonlyRootfs, `${name}: read-only root filesystem`).toBe(true);
       expect(h.CapDrop ?? [], `${name}: capabilities dropped`).toContain("ALL");
-      expect(h.CapAdd ?? [], `${name}: no capability added`).toEqual([]);
-      expect((h.SecurityOpt ?? []).join(" "), `${name}: no-new-privileges`).toContain("no-new-privileges");
+      if (i.Config.Labels?.[SUDO_LABEL] === "1") {
+        // D71 sudo rules: a writable root and exactly the capabilities passwordless sudo and package installs need; no-new-privileges
+        // is off (sudo is setuid). NET_ADMIN, NET_RAW and everything else stay dropped; all the other checks below still apply.
+        expect([...(h.CapAdd ?? [])].map(capName).sort(), `${name}: sudo container's added capabilities`).toEqual([...SUDO_CAPS].sort());
+        expect((h.SecurityOpt ?? []).join(" "), `${name}: sudo container has no-new-privileges off`).not.toContain("no-new-privileges");
+      } else {
+        expect(h.ReadonlyRootfs, `${name}: read-only root filesystem`).toBe(true);
+        expect(h.CapAdd ?? [], `${name}: no capability added`).toEqual([]);
+        expect((h.SecurityOpt ?? []).join(" "), `${name}: no-new-privileges`).toContain("no-new-privileges");
+      }
       expect(["host", "container"].some((m) => h.NetworkMode.startsWith(m)), `${name}: not on the host or another container's network`).toBe(false);
       expect(h.PidMode, `${name}: own PID namespace`).toBe("");
       expect(h.IpcMode === "host" || h.IpcMode === "container", `${name}: own IPC namespace`).toBe(false);
