@@ -12,6 +12,7 @@ import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { failureReason } from "../src/domain/conversation-router.js";
 import { ConnectorError } from "../src/adapters/https-connector.js";
+import { CONNECTOR_RATE } from "../src/adapters/connected-provider.js";
 import { guestRestricted } from "../src/domain/guest-restricted.js";
 import { createBrowserOffNotice } from "../src/domain/browser-off.js";
 import { ownerSession } from "./browser-auth.js";
@@ -93,7 +94,7 @@ describe("#183 the reason helpers and ports", () => {
   });
   it("#229 failureReason: each connector error code has its own reason in fixed words; Stop and look-alikes have none", () => {
     const want = {
-      rate_limited: "its service allows 20 calls a minute; try again shortly",
+      rate_limited: "its service allows only so many calls a minute; try again shortly",
       login_expired: "sign in to its service again in Settings → Safety",
       bad_reply: "could not read", timeout: "took too long", egress_refused: "not one Orcie may send to",
       unreachable: "could not be reached", service_error: "answered with an error", redirect: "somewhere else",
@@ -104,6 +105,12 @@ describe("#183 the reason helpers and ports", () => {
       expect(got!.text).not.toContain("502");
       expect(NOTICE_REASONS).toContain(got!.reason);
     }
+    // #229 follow-up: the rate the call was over is the number in the notice, from CONNECTOR_RATE or a configured rate.
+    expect(failureReason(new ConnectorError("rate_limited", undefined, CONNECTOR_RATE))).toEqual({
+      reason: "turn.connector_rate_limited", params: { calls: CONNECTOR_RATE.calls }, text: `its service allows ${CONNECTOR_RATE.calls} calls a minute; try again shortly.`,
+    });
+    expect(failureReason(new ConnectorError("rate_limited", undefined, { calls: 5, perMs: 30_000 }))!.params).toEqual({ calls: 10 });
+    expect(failureReason(new ConnectorError("rate_limited", undefined, { calls: 0, perMs: 60_000 }))!.params).toEqual({});
     expect(failureReason(new ConnectorError("stopped"))).toBeUndefined();
     expect(failureReason(Object.assign(new Error("boom"), { code: "rate_limited" }))).toBeUndefined();
     expect(failureReason(Object.assign(new Error("connector x"), { code: "toString" }))).toBeUndefined();

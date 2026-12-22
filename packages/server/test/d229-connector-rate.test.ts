@@ -23,7 +23,7 @@ describe("#229 slice 6 rate limit [automapal-orcie-be]", () => {
     const s = setup({ calls: 2, perMs: 60_000 });
     await s.run("a1", "dm-a1");
     await s.run("a1", "room-1"); // the rate is per agent, across conversations
-    await expect(s.run("a1", "dm-a1")).rejects.toMatchObject({ code: "rate_limited" });
+    await expect(s.run("a1", "dm-a1")).rejects.toMatchObject({ code: "rate_limited", rate: { calls: 2, perMs: 60_000 } }); // the notice says this rate
     expect(s.calls()).toBe(2);
     const refused = s.audits.filter((e) => e.kind === "connector.refused");
     expect(refused.map((e) => [e.agentId, e.conversationId, e.detail])).toEqual([["a1", "dm-a1", "Example: rate limited"]]);

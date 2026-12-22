@@ -45,7 +45,8 @@ export function connectorTurnTokens(sent: { prompt: string; memory: string }, re
 
 export function createConnectedProvider(d: ConnectedProviderDeps): AiProvider {
   const now = d.now ?? Date.now;
-  const window = createRateWindow(d.rate ?? CONNECTOR_RATE);
+  const rate = d.rate ?? CONNECTOR_RATE;
+  const window = createRateWindow(rate);
   return {
     id: CONNECTED_PROVIDER,
     defaultModel: "connected",
@@ -71,7 +72,7 @@ export function createConnectedProvider(d: ConnectedProviderDeps): AiProvider {
           if (row.status !== "connected") throw new ConnectorError("login_expired");
           if (!window.take(input.agentId, now())) {
             d.audit({ kind: "connector.refused", agentId: input.agentId, conversationId: cid, detail: `${row.service}: rate limited` });
-            throw new ConnectorError("rate_limited");
+            throw new ConnectorError("rate_limited", undefined, rate);
           }
           const prior = d.store.session(input.agentId, cid);
           const turnInput = { ...(prior ? { sessionRef: prior } : {}), memory: d.memory?.(input.agentId, cid) ?? "", messages: [{ from: "conversation" as const, role: "user", text: input.prompt, tainted: true }] };

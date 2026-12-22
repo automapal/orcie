@@ -237,13 +237,18 @@ export function failureReason(e: unknown): { reason: NoticeReason; params: Notic
   const m = /The '([A-Za-z0-9._:-]{1,60})' model is not supported when using Codex with a ChatGPT account/.exec(msg);
   if (m) return { reason: "turn.codex_model_not_supported", params: { model: m[1]! }, text: `the '${m[1]}' model is not supported when using Codex with a ChatGPT account. Choose another model in its Resources, then send the message again.` };
   const c = connectorCode(e);
+  if (c === "rate_limited") {
+    const calls = perMinute((e as { rate?: unknown }).rate);
+    if (calls !== undefined) return { reason: "turn.connector_rate_limited", params: { calls }, text: `its service allows ${calls} calls a minute; try again shortly.` };
+  }
   if (c) { const [reason, text] = CONNECTOR_FAILURE[c]; return { reason, params: {}, text }; }
   return undefined;
 }
 
 /** #229: what a connected agent's failed call tells the owner, per connector error code. Fixed words: nothing from the service. */
 const CONNECTOR_FAILURE = {
-  rate_limited: ["turn.connector_rate_limited", "its service allows 20 calls a minute; try again shortly."],
+  // Without the rate on the error (it is always set by connected-provider.ts), no number: the web keeps this English.
+  rate_limited: ["turn.connector_rate_limited", "its service allows only so many calls a minute; try again shortly."],
   login_expired: ["turn.connector_login_expired", "sign in to its service again in Settings → Safety."],
   bad_reply: ["turn.connector_bad_reply", "its service sent a reply Orcie could not read. Send the message again; if it keeps happening, check the service."],
   timeout: ["turn.connector_timeout", "its service took too long to answer. Send the message again or try later."],
@@ -253,6 +258,15 @@ const CONNECTOR_FAILURE = {
   redirect: ["turn.connector_redirect", "its service tried to send the request somewhere else, so nothing was sent on. Check the address in Settings → Safety."],
 } as const satisfies Record<string, readonly [NoticeReason, string]>;
 type ConnectorFailureCode = keyof typeof CONNECTOR_FAILURE;
+
+/** #229 follow-up: a ConnectorError's `rate` ({calls, perMs}, CONNECTOR_RATE unless configured) as whole calls a minute. */
+function perMinute(rate: unknown): number | undefined {
+  if (!rate || typeof rate !== "object") return undefined;
+  const { calls, perMs } = rate as { calls?: unknown; perMs?: unknown };
+  if (typeof calls !== "number" || typeof perMs !== "number" || !(calls > 0) || !(perMs > 0)) return undefined;
+  const n = Math.floor(calls * 60_000 / perMs);
+  return Number.isFinite(n) && n >= 1 ? n : undefined;
+}
 
 /** A ConnectorError (adapters/https-connector.ts) by shape, so the domain does not import an adapter. `stopped` is the owner's Stop. */
 function connectorCode(e: unknown): ConnectorFailureCode | undefined {
