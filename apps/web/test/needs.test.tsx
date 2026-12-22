@@ -72,6 +72,8 @@ describe("Needs you (U6)", () => {
   it("answer words and the stream count", () => {
     expect(answerWords(normalizeRequests([req({ state: "answered", answer: { option: 0 } })])[0]!)).toBe("You chose: Postgres");
     expect(answerWords(normalizeRequests([req({ kind: "approval", state: "answered", answer: { option: 1 } })])[0]!)).toBe("You denied");
+    // #645: with no label to show, the option is its 1-based number, never the 0-based index.
+    expect(answerWords({ ...normalizeRequests([req({ state: "answered", answer: { option: 1 } })])[0]!, options: undefined })).toBe("You chose: option 2");
     let s = applyEvent(initialState(), { id: 1, type: "request", request: req(), openCount: 3 } as never);
     expect(s.needs).toEqual({ openCount: 3, changes: 1 });
     s = applyEvent(s, { id: 2, type: "request", request: req(), openCount: -5 } as never);
