@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 // Release status for local development (owner, 2026-12-18: "how do we see release status? ... build it for local development").
 // [automapal-orcie-lead]
+// Since 2026-12-22 it is the Orcie dashboard: a team work board on top (who works on what, from the pinned board issue #232,
+// whether each person is on track, and where each item is: issue, PR, on main, released), the release pipeline below.
 //
-//   npm run release:status                 a live page on http://127.0.0.1:7795: each waiting commit moves through
+//   npm run dashboard (or release:status)  a live page on http://127.0.0.1:7795: each waiting commit moves through
 //                                          the pipeline with a countdown, and each release lists the commits it brought
 //   npm run release:status -- --once       the same, once, as text in the terminal
 //   options: --port=N (default 7795; 7790 is Orcie's external-agent port), --no-fetch (don't `git fetch` first), --json (with --once)
 //   env: ORCIE_TEST_SSH (e.g. steven@10.0.0.46: the test server's version is read with `ssh … orcie version`; it listens on
 //        127.0.0.1 only, so HTTP can't reach it), ORCIE_TEST_SERVER (HTTP fallback when ORCIE_TEST_SSH is unset, default
 //        http://10.0.0.46:8088), ORCIE_AUTORELEASE_LOG (the autorelease log; its last lines are shown), GH_TOKEN or GITHUB_TOKEN
-//        (optional, raises GitHub's rate limit; without them `gh auth token` is used when gh is signed in)
+//        (needed for the work board, since the repo is private; also raises GitHub's rate limit; without them `gh auth token`
+//        is used when gh is signed in)
 //
 // It answers: what is the newest release, which commits on main are not released yet, would the next autorelease run ship
 // them or hold them (a "do not release" line, or the Mac hook-run gate of scripts/release-brew.sh), what the release host and
@@ -207,7 +210,10 @@ export async function collect({ fetchGit = true } = {}) {
   const gateHeld = Boolean(held) || gate.state === "held";
   for (const c of unreleased) c.plan = planFor(c.committedAt, { now, typicalMin, held: gateHeld, running });
 
-  return { at: new Date(now).toISOString(), head, headLine, latest, releases, unreleased, held, gate, published, testServer, autorelease, running, next, notes, typicalMin, schedule: SCHEDULE };
+  let work;
+  try { work = await collectWork({ token, releases, unreleased, head, now }); } catch (e) { work = { error: `work board unavailable (${e.message})` }; }
+
+  return { at: new Date(now).toISOString(), head, headLine, latest, releases, unreleased, held, gate, published, testServer, autorelease, running, next, notes, typicalMin, schedule: SCHEDULE, work };
 }
 
 /** Commits in a git range, newest first, with their commit time. */
@@ -220,9 +226,142 @@ function isAncestor(a, b) {
   try { execFileSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: ROOT, stdio: "ignore" }); return true; } catch { return false; }
 }
 
+// ---- Work board (owner, 2026-12-22: "a task tracking board ... integrate it in the same dashboard, so we know every
+// feature/task we're working on, who's working on that, and the commit pipeline + release status"). [automapal-orcie-lead]
+// The source of truth for who does what is the pinned team board issue (#232): its | Who | Now | Next 1 | Next 2 | table.
+// Each #N a row names is followed through the pipeline: issue → pull request → merged to main → released (version).
+const REPO_API = "https://api.github.com/repos/automapal/orcie";
+const REPO_WEB = "https://github.com/automapal/orcie";
+export const BOARD_ISSUE = 232;
+/** A pull request with no update for this long, while a row's Now points at it, is flagged as stale. */
+export const STALE_HOURS = 4;
+
+const cellsOf = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+const empty = (c) => !c || /^[—–-]+$/.test(c.trim());
+
+/** The board table: one row per person, with Now and the Next cells (empty ones dropped). */
+export function parseBoard(body) {
+  const lines = String(body ?? "").split("\n");
+  const start = lines.findIndex((l) => /^\s*\|\s*Who\s*\|/i.test(l));
+  if (start < 0) return [];
+  const rows = [];
+  for (let i = start + 2; i < lines.length && lines[i].trim().startsWith("|"); i++) {
+    const [who = "", now = "", ...next] = cellsOf(lines[i]);
+    if (!who) continue;
+    rows.push({ who, now: empty(now) ? "" : now, next: next.filter((c) => !empty(c)) });
+  }
+  return rows;
+}
+
+/** The issue and pull request numbers a cell names: "#558 slice 1 … #569" -> [558, 569]. */
+export const refsOf = (s) => [...new Set((String(s ?? "").match(/(?<![\w/])#(\d{1,5})\b/g) ?? []).map((x) => Number(x.slice(1))))];
+/** Branch names a cell names ("be/558-local", "fe/568-downloads-web"). */
+export const branchesOf = (s) => [...new Set(String(s ?? "").match(/\b(?:be|fe|frontend|lead|qa)\/[\w.-]+/g) ?? [])].map((b) => b.replace(/[.,;:]+$/, ""));
+
+/** "due 01:55" in a cell: the first such time at or after the board's last edit (so 01:55 written at 23:00 is the next day). */
+export function dueAt(cell, boardAt) {
+  const m = /\bdue (\d{1,2}):(\d\d)\b/i.exec(String(cell ?? ""));
+  if (!m || !boardAt) return undefined;
+  const base = new Date(boardAt); const d = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate(), Number(m[1]), Number(m[2])));
+  if (d.getTime() < base.getTime() - 60_000) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString();
+}
+
+/** Whether a person's work is on track: off track (no Now, or past a due time), at risk (blocked, waiting, parked, or its
+ *  pull request has not moved for STALE_HOURS), else on track. The reason is shown next to the badge. */
+export function trackOf(row, { now, boardAt, prs = [] }) {
+  if (!row.now) return { state: "off", why: "nothing in Now" };
+  const due = dueAt(row.now, boardAt);
+  if (due && now > Date.parse(due)) return { state: "off", why: `past its due time (${due.slice(11, 16)} UTC)` };
+  const block = /\b(blocked|waiting|parked|on hold|can'?t reproduce|no reply|no push(?: in \d+ ?h)?|silent)\b/i.exec(row.now);
+  if (block) return { state: "risk", why: block[0].toLowerCase() };
+  const stale = prs.find((p) => p.state === "open" && now - Date.parse(p.updatedAt) > STALE_HOURS * 3_600_000);
+  if (stale) return { state: "risk", why: `#${stale.number} has not moved for ${Math.floor((now - Date.parse(stale.updatedAt)) / 3_600_000)} h` };
+  return { state: "on", why: due ? `due ${due.slice(11, 16)} UTC` : "" };
+}
+
+/** Main's commits that name #N: "(#N)" in the subject (a squash merge) or "closes/fixes/resolves/for #N" in the message. */
+export function commitsNaming(n, log) {
+  const re = new RegExp(`\\(#${n}\\)|\\b(?:closes|fixes|resolves|for|part of)\\s+#${n}\\b|^\\S*\\s*#${n}\\b`, "im");
+  return log.filter((c) => re.test(c.subject) || re.test(c.body ?? "")).map((c) => c.sha);
+}
+
+/** Where #N is in the pipeline: "issue" (open, no PR), "pr" (an open pull request), "merged" (on main, not released yet),
+ *  "released" (with the version), or "closed" (closed without a commit on main). */
+export function stageOf(item, { shas, releases, unreleased, inRelease }) {
+  if (item?.pr && item.state === "open") return { stage: "pr" };
+  if (shas.length) {
+    const newest = shas[0];
+    if (unreleased.some((c) => newest.startsWith(c.sha) || c.sha.startsWith(newest))) return { stage: "merged", sha: newest };
+    const rel = releases.find((r) => r.commits?.some((c) => newest.startsWith(c.sha) || c.sha.startsWith(newest)));
+    if (rel) return { stage: "released", version: rel.version, sha: newest };
+    if (inRelease(newest)) return { stage: "released", version: `≤ ${releases[0]?.version ?? "?"}`, sha: newest };
+    return { stage: "merged", sha: newest };
+  }
+  if (item?.state === "open") return { stage: "issue" };
+  return { stage: item ? "closed" : "unknown" };
+}
+
+let workCache; let itemCache = new Map();
+async function gh(path, token, fetchImpl = fetch) {
+  const r = await fetchImpl(REPO_API + path, { signal: AbortSignal.timeout(8000), headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}` } });
+  if (!r.ok) { await r.body?.cancel(); throw new Error(r.status === 403 || r.status === 429 ? `GitHub rate limit (HTTP ${r.status})` : `HTTP ${r.status}`); }
+  return r.json();
+}
+const itemOf = (x) => ({ number: x.number, title: String(x.title ?? "").replace(/^\[[^\]]+\]\s*/, ""), by: /^\[([^\]]+)\]/.exec(x.title ?? "")?.[1],
+  state: x.state, pr: Boolean(x.pull_request || x.head), updatedAt: x.updated_at, url: x.html_url, branch: x.head?.ref });
+/** Pull requests that belong to a board cell: named by number, by branch, or naming one of the cell's issues in their title. */
+export function pullsFor(cell, pulls) {
+  const refs = refsOf(cell); const branches = branchesOf(cell);
+  return pulls.filter((p) => refs.includes(p.number) || branches.includes(p.branch) || refsOf(p.title).some((n) => refs.includes(n)));
+}
+
+/** The work board: the team table from #232, each named item's pipeline stage, open work nobody has, and the open PRs.
+ *  Asked at most once a minute; closed items are cached for the life of the process (they rarely change). */
+export async function collectWork({ token, releases, unreleased, head, now = Date.now(), fetchImpl = fetch }) {
+  if (!token) return { error: "the work board needs GitHub access (the repo is private): set GH_TOKEN or run gh auth login" };
+  if (workCache && now - workCache.at < 60_000) return workCache.work;
+  const board = await gh(`/issues/${BOARD_ISSUE}`, token, fetchImpl);
+  const open = (await gh("/issues?state=open&per_page=100&sort=updated", token, fetchImpl)).map(itemOf);
+  const pulls = (await gh("/pulls?state=open&per_page=100", token, fetchImpl)).map(itemOf);
+  const byNum = new Map(open.map((i) => [i.number, i]));
+  for (const p of pulls) byNum.set(p.number, { ...byNum.get(p.number), ...p, pr: true });
+  const rows = parseBoard(board.body);
+  const named = [...new Set(rows.flatMap((r) => [...refsOf(r.now), ...r.next.flatMap(refsOf)]))].filter((n) => n !== BOARD_ISSUE);
+  for (const n of named.filter((n) => !byNum.has(n)).slice(0, 40)) {
+    if (!itemCache.has(n)) { try { itemCache.set(n, itemOf(await gh(`/issues/${n}`, token, fetchImpl))); } catch { itemCache.set(n, undefined); } }
+    if (itemCache.get(n)) byNum.set(n, itemCache.get(n));
+  }
+  const log = head ? tryGit("log", "--format=%h%x1f%s%x1f%b%x1e", "-n", "800", head).split("\x1e").map((x) => x.trim()).filter(Boolean)
+    .map((x) => { const [sha, subject, body] = x.split("\x1f"); return { sha, subject, body }; }) : [];
+  const base = releases[0]?.from;
+  const inRelease = (sha) => Boolean(base) && isAncestor(sha, base);
+  const openPrs = (n) => pulls.filter((p) => p.number !== n && refsOf(p.title).includes(n)).map((p) => p.number);
+  const item = (n) => { const it = byNum.get(n); const via = it && !it.pr && it.state === "open" ? openPrs(n) : []; return { number: n, title: it?.title ?? "", by: it?.by, pr: it?.pr ?? false, open: it?.state === "open", url: it?.url ?? `${REPO_WEB}/issues/${n}`, ...(via.length ? { stage: "pr", via } : stageOf(it, { shas: commitsNaming(n, log), releases, unreleased, inRelease })) }; };
+  const team = rows.map((r) => {
+    const prs = pullsFor(r.now, pulls);
+    return { who: r.who, now: r.now, next: r.next, items: dedupe(refsOf(r.now).filter((n) => n !== BOARD_ISSUE).map(item), prs), nextItems: r.next.flatMap(refsOf).map(item), track: trackOf(r, { now, boardAt: board.updated_at, prs }) };
+  });
+  const onBoard = new Set(named);
+  const unowned = open.filter((i) => !i.pr && i.number !== BOARD_ISSUE && !onBoard.has(i.number)).map((i) => ({ number: i.number, title: i.title, url: i.url, updatedAt: i.updatedAt }));
+  const work = { boardUrl: `${REPO_WEB}/issues/${BOARD_ISSUE}`, boardAt: board.updated_at, team, unowned,
+    pulls: pulls.map((p) => ({ number: p.number, title: p.title, by: p.by, branch: p.branch, url: p.url, updatedAt: p.updatedAt, onBoard: rows.some((r) => pullsFor([r.now, ...r.next].join(" "), [p]).length > 0) })),
+    counts: { on: team.filter((t) => t.track.state === "on").length, risk: team.filter((t) => t.track.state === "risk").length, off: team.filter((t) => t.track.state === "off").length } };
+  workCache = { at: now, work };
+  return work;
+}
+/** A row's items plus its pull requests that no item already shows (as an issue's PR). */
+function dedupe(items, prs) {
+  const shown = new Set(items.flatMap((i) => [i.number, ...(i.via ?? [])]));
+  return [...items, ...prs.filter((p) => !shown.has(p.number)).map((p) => ({ number: p.number, title: p.title, by: p.by, pr: true, open: true, url: p.url, stage: "pr" }))];
+}
+/** For tests: forget the cached board. */
+export const resetWorkCache = () => { workCache = undefined; itemCache = new Map(); };
+
 export function text(s) {
   const out = [
-    `Release status at ${s.at}`,
+    `Orcie dashboard at ${s.at}`,
+    ...workText(s.work),
     `Newest release: ${s.latest ? `${s.latest.version} from ${s.latest.from ?? "?"}, ${s.latest.at}` : "unknown"}`,
     `Release host LATEST: ${s.published ?? "unreachable"}; test server ${s.testServer.url}: ${s.testServer.unreachable ? "unreachable" : s.testServer.version}`,
     `main: ${s.headLine || "unknown"}`,
@@ -238,6 +377,19 @@ export function text(s) {
   return out.join("\n");
 }
 
+const STAGE_WORDS = { issue: "issue open", pr: "PR open", merged: "on main, not released", released: "released", closed: "closed", unknown: "?" };
+const stageWord = (i) => (i.stage === "released" ? `released ${i.version}` : i.via?.length ? `PR ${i.via.map((n) => `#${n}`).join(", ")} open` : STAGE_WORDS[i.stage] ?? i.stage) + (i.open && !i.pr && !i.via?.length && i.stage !== "issue" ? " (issue still open)" : "");
+function workText(w) {
+  if (!w) return [];
+  if (w.error) return [`Work board: ${w.error}`];
+  const mark = { on: "on track", risk: "AT RISK", off: "OFF TRACK" };
+  return [`Work board (${w.boardUrl}, edited ${when(w.boardAt)}): ${w.counts.on} on track, ${w.counts.risk} at risk, ${w.counts.off} off track`,
+    ...w.team.map((t) => `  ${t.who.padEnd(28)} ${mark[t.track.state]}${t.track.why ? ` (${t.track.why})` : ""}\n    Now: ${t.now || "—"}${t.items.length ? `\n    ${t.items.map((i) => `#${i.number} ${stageWord(i)}`).join("; ")}` : ""}${t.next.length ? `\n    Next: ${t.next.join(" | ")}` : ""}`),
+    ...(w.unowned.length ? [`Open issues not on the board (${w.unowned.length}): ${w.unowned.map((i) => `#${i.number}`).join(" ")}`] : []),
+    ...(w.pulls.some((p) => !p.onBoard) ? [`Open PRs not on the board: ${w.pulls.filter((p) => !p.onBoard).map((p) => `#${p.number} ${p.branch}`).join(", ")}`] : []),
+    ""];
+}
+
 /** "2026-12-18T07:15:50Z" -> "2026-12-18 07:15 UTC" */
 const when = (iso) => (iso ? String(iso).replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d).*$/, "$1 $2 UTC") : "");
 
@@ -246,7 +398,7 @@ const when = (iso) => (iso ? String(iso).replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)
 export function html(s) {
   const data = JSON.stringify(s).replace(/</g, "\\u003c").replace(/\u2028|\u2029/g, "");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Orcie release status</title><style>
+<title>Orcie dashboard</title><style>
 :root{color-scheme:light dark;--bg:#fff;--fg:#1c1c1e;--muted:#6b6b70;--line:#e3e3e8;--soft:#f4f4f7;--ok:#1a7f37;--held:#b42318;--pending:#9a6700;--running:#0b5cad}
 @media (prefers-color-scheme:dark){:root{--bg:#151517;--fg:#ececef;--muted:#9b9ba1;--line:#2c2c30;--soft:#1f1f23;--ok:#4ac26b;--held:#ff7b72;--pending:#d4a72c;--running:#58a6ff}}
 *{box-sizing:border-box}body{font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:24px;max-width:1040px}
@@ -275,6 +427,12 @@ details.rel ul{margin:8px 0 0;padding-left:18px}details.rel li{margin:2px 0}
 .new{animation:flash 2.4s ease}@keyframes flash{0%{background:color-mix(in srgb,var(--ok) 35%,transparent)}100%{background:transparent}}
 #toast{position:fixed;right:20px;bottom:20px;background:var(--ok);color:#fff;padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transform:translateY(20px);transition:all .4s}
 #toast.show{opacity:1;transform:none}pre{overflow-x:auto;border:1px solid var(--line);border-radius:10px;padding:12px}
+table.work{width:100%;border-collapse:collapse;font-size:14px}table.work th{text-align:left;font-weight:600;color:var(--muted);font-size:12px;padding:4px 8px;border-bottom:1px solid var(--line)}
+table.work td{vertical-align:top;padding:8px;border-bottom:1px solid var(--line)}table.work td.who{white-space:nowrap;font-weight:600}
+.chip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:1px 9px;margin:4px 6px 0 0;font-size:12px;text-decoration:none;color:inherit}
+.chip i{font-style:normal;width:8px;height:8px;border-radius:50%;background:var(--line)}.s-issue i{background:var(--muted)}.s-pr i{background:var(--running)}.s-merged i{background:var(--pending)}.s-released i{background:var(--ok)}.s-closed i{background:var(--muted)}
+.t-on{background:var(--ok)}.t-risk{background:var(--pending)}.t-off{background:var(--held)}.why{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.legend{font-size:12px;margin:6px 0}.legend .chip{margin-top:0}details.more{margin:8px 0}details.more summary{cursor:pointer}details.more li{margin:2px 0}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body><div id="app"></div><div id="toast" role="status"></div>
 <script id="data" type="application/json">${data}</script>
@@ -305,9 +463,31 @@ function commitRow(c) {
   };
   return row;
 }
+const STAGE = { issue: "issue open", pr: "PR open", merged: "on main, not released", released: "released", closed: "closed", unknown: "?" };
+const stageText = (i) => i.stage === "released" ? "released " + i.version : i.via?.length ? "PR " + i.via.map((n) => "#" + n).join(", ") + " open" : STAGE[i.stage] || i.stage;
+const chip = (i) => $("a", { class: "chip s-" + i.stage, href: i.url, target: "_blank", rel: "noopener", title: i.title || "" }, $("i", {}), "#" + i.number + " · " + stageText(i));
+function workBoard(app) {
+  // Who works on what (the pinned board issue), whether it is on track, and where each item is: issue → PR → main → release.
+  const W = S.work; app.append($("h2", {}, "Team work"));
+  if (!W || W.error) { app.append($("p", { class: "muted" }, W?.error || "work board not loaded")); return; }
+  const T = { on: "On track", risk: "At risk", off: "Off track" };
+  app.append($("div", { class: "muted" }, "From ", $("a", { href: W.boardUrl, target: "_blank", rel: "noopener" }, "board #232"), ", edited " + utc(W.boardAt) + " · " + W.counts.on + " on track, " + W.counts.risk + " at risk, " + W.counts.off + " off track"),
+    $("div", { class: "legend muted" }, ...["issue", "pr", "merged", "released"].map((k) => $("span", { class: "chip s-" + k }, $("i", {}), STAGE[k]))));
+  const tb = $("tbody", {}, ...W.team.map((t) => $("tr", {},
+    $("td", { class: "who" }, t.who.replace(/^automapal-/, "")),
+    $("td", {}, $("span", { class: "badge t-" + t.track.state }, T[t.track.state]), t.track.why ? $("span", { class: "why" }, t.track.why) : ""),
+    $("td", {}, t.now || $("span", { class: "muted" }, "—"), $("div", {}, ...t.items.map(chip))),
+    $("td", {}, ...(t.next.length ? t.next.map((n) => $("div", { class: "muted" }, n)) : [$("span", { class: "muted" }, "—")]), $("div", {}, ...t.nextItems.filter((i) => i.stage !== "issue").map(chip))))));
+  app.append($("table", { class: "work" }, $("thead", {}, $("tr", {}, ...["Who", "Status", "Now", "Next"].map((h) => $("th", {}, h)))), tb));
+  const loose = W.pulls.filter((p) => !p.onBoard);
+  if (loose.length) app.append($("details", { class: "more" }, $("summary", {}, "Open pull requests not on the board (" + loose.length + ")"), $("ul", {}, ...loose.map((p) => $("li", {}, $("a", { href: p.url, target: "_blank", rel: "noopener" }, "#" + p.number), " " + p.title + " ", $("code", {}, p.branch || ""), $("span", { class: "muted" }, " · " + (p.by || "?") + " · updated " + utc(p.updatedAt)))))));
+  if (W.unowned.length) app.append($("details", { class: "more" }, $("summary", {}, "Open issues nobody has (" + W.unowned.length + ")"), $("ul", {}, ...W.unowned.map((i) => $("li", {}, $("a", { href: i.url, target: "_blank", rel: "noopener" }, "#" + i.number), " " + i.title, $("span", { class: "muted" }, " · updated " + utc(i.updatedAt)))))));
+}
 function render() {
   const app = document.getElementById("app"); app.replaceChildren(); const [bc, bt] = badge();
-  app.append($("h1", {}, "Orcie release status ", $("span", { class: "badge " + bc }, bt)), $("div", { class: "muted" }, "Updated " + utc(S.at) + " · live: re-reads every 15 s"), $("p", {}, $("b", {}, "Next: "), S.next), pipeline());
+  app.append($("h1", {}, "Orcie dashboard"), $("div", { class: "muted" }, "Updated " + utc(S.at) + " · live: re-reads every 15 s"));
+  workBoard(app);
+  app.append($("h2", {}, "Release pipeline ", $("span", { class: "badge " + bc }, bt)), $("p", {}, $("b", {}, "Next: "), S.next), pipeline());
   const card = (k, v, sub) => $("div", { class: "card" }, $("span", { class: "muted" }, k), $("b", {}, v), $("span", { class: "muted" }, sub || ""));
   app.append($("div", { class: "grid" }, card("Newest release", S.latest?.version ?? "unknown", S.latest ? "from " + S.latest.from + ", " + utc(S.latest.at) : ""), card("Release host (install.sh)", S.published ?? "unreachable"), card("Test server", S.testServer.unreachable ? "unreachable" : S.testServer.version, S.testServer.url), card("Hook gate", S.gate.state, S.gate.why)));
   app.append($("h2", {}, "On its way: on main, not released yet (" + S.unreleased.length + ")"));
@@ -343,6 +523,7 @@ async function main() {
   if (argv.includes("--once")) {
     const s = await collect({ fetchGit });
     console.log(argv.includes("--json") ? JSON.stringify(s, null, 2) : text(s));
+    process.exit(0); // don't wait for idle keep-alive sockets
     return;
   }
   const port = Number(argv.find((a) => a.startsWith("--port="))?.slice(7) ?? 7795);
@@ -354,7 +535,7 @@ async function main() {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(html(cache));
     } catch (e) { res.writeHead(500, { "content-type": "text/plain" }); res.end(String(e?.message ?? e)); }
   });
-  server.listen(port, "127.0.0.1", () => console.log(`Release status: http://127.0.0.1:${port}/  (JSON at /api/status; Ctrl-C to stop)`));
+  server.listen(port, "127.0.0.1", () => console.log(`Orcie dashboard (team work + releases): http://127.0.0.1:${port}/  (JSON at /api/status; Ctrl-C to stop)`));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main().catch((e) => { console.error(e?.message ?? e); process.exit(1); });
