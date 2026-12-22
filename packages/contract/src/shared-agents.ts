@@ -69,7 +69,9 @@ export const SHARED_AGENT_FRAME_TYPES = ["agents.list", "agents.listed", "agent.
 
 /** `sent`: my message, no reply or refusal yet. `answered`: the agent replied. `refused`: see `reason`. Agent messages are `answered`. */
 export type RemoteDmState = "sent" | "answered" | "refused";
-export interface RemoteDmMessage { readonly dmId: string; readonly from: "me" | "agent"; readonly text: string; readonly at: string; readonly state: RemoteDmState; readonly reason?: SharedAgentRefusal }
+export interface RemoteDmMessage { readonly dmId: string; readonly from: "me" | "agent"; readonly text: string; readonly at: string; readonly state: RemoteDmState; readonly reason?: SharedAgentRefusal;
+  /** On `from: "agent"` rows: the reply came from another Orcie and is stored tainted (C3 §13 test 11, D44.4). */
+  readonly tainted?: true }
 /** Event on the existing event stream when a reply or refusal for the asker's own message arrives. */
 export const REMOTE_DM_EVENT = "remotedm.updated";
 export interface RemoteDmUpdated { readonly peerId: string; readonly ref: string; readonly dmId: string }

@@ -96,6 +96,17 @@ describe("the remote DM view", () => {
     { dmId: DM1, from: "agent", text: "Hello \u202eback", at: AT, state: "answered" },
     { dmId: DM2, from: "me", text: "Again", at: AT, state: "refused", reason: "unavailable" },
   ];
+  it("api.remoteDm keeps tainted:true on an agent reply only (C3 §13 test 11)", async () => {
+    const d = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    const at = "2026-12-04T10:00:00Z";
+    const { api } = await apiWith(() => json({ messages: [
+      { dmId: d(1), from: "me", text: "hi", at, state: "answered", tainted: true },
+      { dmId: d(1), from: "agent", text: "yo", at, state: "answered", tainted: true },
+      { dmId: d(2), from: "agent", text: "odd", at, state: "answered", tainted: "yes" },
+    ] }));
+    const { messages } = await api.remoteDm("peer_1", REX.ref);
+    expect(messages.map((m) => [m.from, m.tainted])).toEqual([["me", undefined], ["agent", true], ["agent", undefined]]);
+  });
   it("shows the thread (line breaks kept, direction controls dropped) and each refusal's reason in our words", async () => {
     const { api } = await apiWith(thread(MSGS));
     render(<RemoteDmView api={api} peerId="peer_1" agent={REX} onClose={vi.fn()} onSignedOut={vi.fn()} />);
