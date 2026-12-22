@@ -17,6 +17,14 @@ function fake(responses: Array<{ status?: number; body?: unknown } | Error>) {
 const session = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "tok_1" };
 
 describe("api client", () => {
+  it("owner #614: maps the server's tunnel words (ready, refused, offline) onto on / error", async () => {
+    const words = ["ready", "refused", "offline", "connecting", "off", "later"];
+    const { f } = fake(words.map((tunnel) => ({ body: { offered: true, registered: true, tunnel } })));
+    const api = new Api({ fetch: f });
+    const got = [];
+    for (const _ of words) got.push((await api.cloudStatus()).tunnel);
+    expect(got).toEqual(["on", "error", "error", "connecting", "off", "connecting"]);
+  });
   it("loads the session and keeps the csrf token", async () => {
     const { f, calls } = fake([{ body: session }]);
     const api = new Api({ fetch: f });
