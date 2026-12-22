@@ -16,7 +16,11 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
    A failing test is never "just a timeout": rerun it once alone; if it still fails, fix it or stop and ask. Flaky
    tests get fixed when found, not rerun around. Then `bash tools/check-content.sh origin/main HEAD`.
    Full CI (`bash tools/local-ci.sh`) runs once, on the release commit, in `release-brew.sh`, which refuses to release if it fails.
-   To see where releases stand, run `npm run release:status` and open http://127.0.0.1:7795. It's live: each commit on main
+   To see who works on what and where releases stand, run `npm run dashboard` (with `GH_TOKEN` set or `gh` signed in) and
+   open http://127.0.0.1:7795. On top is the team work board: each row of the pinned board issue #232, an on track, at risk
+   or off track badge with the reason (nothing in Now, past a "due HH:MM", blocked/waiting/parked, or a PR idle for 4 h), and
+   each item's stage (issue, PR, on main, released in which version); open PRs and issues nobody has are listed under it.
+   Below it is the release pipeline. It's live: each commit on main
    that isn't released yet moves through Merged, Waiting for the next run, Building and CI, and Released, with a countdown to
    the next autorelease run and an expected release time. Each release lists the commits it brought, and when one ships, the
    page shows it moving into the new release. It also shows holds (a "do not release" line, the Mac hook-run gate), the

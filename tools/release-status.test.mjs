@@ -87,3 +87,114 @@ test("GitHub token: env first, else gh auth token, else none", async () => {
   const { githubToken: none } = await import("./release-status.mjs?fresh=2");
   assert.equal(none({}, () => { throw new Error("gh not signed in"); }), undefined);
 });
+
+// ---- Work board [automapal-orcie-lead]
+import { branchesOf, collectWork, commitsNaming, dueAt, parseBoard, pullsFor, refsOf, resetWorkCache, stageOf, trackOf } from "./release-status.mjs";
+
+const BOARD = `Pinned board.
+
+| Who | Now | Next 1 | Next 2 |
+|---|---|---|---|
+| automapal-orcie-be | #562 bridge (on be/558-local 1e5fc7f) | #569 doc | — |
+| automapal-orcie-be-3 | — | | |
+| automapal-orcie-fe | #130 e2e (no push in 4h; due 01:55) | — | — |
+
+_Team check 00:58 UTC_`;
+
+test("parses the board table: one row per person, empty and dash cells dropped", () => {
+  assert.deepEqual(parseBoard(BOARD), [
+    { who: "automapal-orcie-be", now: "#562 bridge (on be/558-local 1e5fc7f)", next: ["#569 doc"] },
+    { who: "automapal-orcie-be-3", now: "", next: [] },
+    { who: "automapal-orcie-fe", now: "#130 e2e (no push in 4h; due 01:55)", next: [] },
+  ]);
+  assert.deepEqual(parseBoard("no table here"), []);
+  assert.deepEqual(parseBoard(undefined), []);
+});
+
+test("refs and branches a cell names", () => {
+  assert.deepEqual(refsOf("#558 slice 1, #569 and #558 again; not a/#12 or x#3"), [558, 569]);
+  assert.deepEqual(branchesOf("on be/558-local, then fe/568-downloads-web."), ["be/558-local", "fe/568-downloads-web"]);
+});
+
+test("due times roll to the next day when earlier than the board edit", () => {
+  assert.equal(dueAt("due 01:55", "2026-12-21T23:10:00Z"), "2026-12-22T01:55:00.000Z");
+  assert.equal(dueAt("due 23:30", "2026-12-21T23:10:00Z"), "2026-12-21T23:30:00.000Z");
+  assert.equal(dueAt("no due", "2026-12-21T23:10:00Z"), undefined);
+});
+
+test("on track, at risk and off track, with the reason", () => {
+  const boardAt = "2026-12-22T00:58:00Z"; const now = Date.parse("2026-12-22T01:30:00Z");
+  assert.deepEqual(trackOf({ now: "" }, { now, boardAt }), { state: "off", why: "nothing in Now" });
+  assert.equal(trackOf({ now: "#130 e2e due 01:20" }, { now, boardAt }).state, "off");
+  assert.deepEqual(trackOf({ now: "#130 e2e (no push in 4h; due 01:55)" }, { now, boardAt }), { state: "risk", why: "no push in 4h" });
+  assert.deepEqual(trackOf({ now: "#568 e2e (flake parked)" }, { now, boardAt }), { state: "risk", why: "parked" });
+  const old = { number: 577, state: "open", updatedAt: "2026-12-21T20:00:00Z" };
+  assert.deepEqual(trackOf({ now: "#454 server" }, { now, boardAt, prs: [old] }), { state: "risk", why: "#577 has not moved for 5 h" });
+  assert.deepEqual(trackOf({ now: "#454 server due 02:30" }, { now, boardAt, prs: [{ ...old, updatedAt: "2026-12-22T01:00:00Z" }] }), { state: "on", why: "due 02:30 UTC" });
+});
+
+test("pull requests belong to a cell by number, branch, or an issue their title names", () => {
+  const pulls = [{ number: 574, branch: "be/558-local", title: "#558 local providers" }, { number: 579, branch: "be2/x", title: "#454 by model" }, { number: 9, branch: "y", title: "other" }];
+  assert.deepEqual(pullsFor("#562 (on be/558-local)", pulls).map((p) => p.number), [574]);
+  assert.deepEqual(pullsFor("#454 server", pulls).map((p) => p.number), [579]);
+  assert.deepEqual(pullsFor("#9", pulls).map((p) => p.number), [9]);
+});
+
+test("main's commits that name an item, and its pipeline stage", () => {
+  const log = [
+    { sha: "aaa1111", subject: "[automapal-orcie-be] #562 server: bridge (#580)", body: "" },
+    { sha: "bbb2222", subject: "web: downloads panel", body: "Closes #568" },
+    { sha: "ccc3333", subject: "docs: mention #5620 and #56", body: "" },
+  ];
+  assert.deepEqual(commitsNaming(562, log), ["aaa1111"]);
+  assert.deepEqual(commitsNaming(580, log), ["aaa1111"]);
+  assert.deepEqual(commitsNaming(568, log), ["bbb2222"]);
+  assert.deepEqual(commitsNaming(56, log), []);
+  const releases = [{ version: "0.1.216", commits: [{ sha: "bbb2222abcd" }] }];
+  const ctx = (shas) => ({ shas, releases, unreleased: [{ sha: "aaa1111" }], inRelease: () => false });
+  assert.deepEqual(stageOf({ state: "open", pr: true }, ctx([])), { stage: "pr" });
+  assert.deepEqual(stageOf({ state: "open" }, ctx([])), { stage: "issue" });
+  assert.deepEqual(stageOf({ state: "closed" }, ctx(["aaa1111"])), { stage: "merged", sha: "aaa1111" });
+  assert.deepEqual(stageOf({ state: "closed" }, ctx(["bbb2222"])), { stage: "released", version: "0.1.216", sha: "bbb2222" });
+  assert.deepEqual(stageOf({ state: "closed" }, ctx([])), { stage: "closed" });
+});
+
+test("the work board: rows, item stages, PRs and open issues nobody has; no token says why", async () => {
+  resetWorkCache();
+  assert.match((await collectWork({ releases: [], unreleased: [] })).error, /GH_TOKEN/);
+  const answers = {
+    "/issues/232": { number: 232, body: BOARD, updated_at: "2026-12-22T00:58:00Z" },
+    "/issues?state=open&per_page=100&sort=updated": [
+      { number: 562, title: "[automapal-orcie-lead] OpenAI-only servers", state: "open", html_url: "u562", updated_at: "2026-12-22T00:00:00Z" },
+      { number: 232, title: "board", state: "open", html_url: "u232" },
+      { number: 300, title: "Nobody has me", state: "open", html_url: "u300", updated_at: "2026-12-20T00:00:00Z" },
+      { number: 580, title: "[automapal-orcie-be] #562 server: bridge", state: "open", pull_request: {}, html_url: "u580" },
+    ],
+    "/pulls?state=open&per_page=100": [
+      { number: 580, title: "[automapal-orcie-be] #562 server: bridge", state: "open", head: { ref: "be/562-bridge" }, html_url: "u580", updated_at: "2026-12-22T01:00:00Z" },
+      { number: 24, title: "old research", state: "open", head: { ref: "research" }, html_url: "u24", updated_at: "2026-10-01T00:00:00Z" },
+    ],
+    "/issues/569": { number: 569, title: "bridge doc", state: "closed", html_url: "u569" },
+    "/issues/130": { number: 130, title: "dm without model", state: "closed", html_url: "u130" },
+  };
+  const asked = [];
+  const fetchImpl = async (url, opts) => {
+    const path = url.replace("https://api.github.com/repos/automapal/orcie", ""); asked.push(path);
+    assert.equal(opts.headers.authorization, "Bearer t");
+    return path in answers ? { ok: true, json: async () => answers[path] } : { ok: false, status: 404, body: { cancel: async () => {} } };
+  };
+  const now = Date.parse("2026-12-22T01:30:00Z");
+  const w = await collectWork({ token: "t", releases: [], unreleased: [], head: "", now, fetchImpl });
+  assert.deepEqual(w.team.map((t) => [t.who, t.track.state]), [["automapal-orcie-be", "on"], ["automapal-orcie-be-3", "off"], ["automapal-orcie-fe", "risk"]]);
+  assert.deepEqual(w.team[0].items.map((i) => [i.number, i.stage, i.via]), [[562, "pr", [580]]]);
+  assert.deepEqual(w.team[0].nextItems.map((i) => [i.number, i.stage]), [[569, "closed"]]);
+  assert.deepEqual(w.unowned.map((i) => i.number), [300]);
+  assert.deepEqual(w.pulls.map((p) => [p.number, p.onBoard]), [[580, true], [24, false]]);
+  assert.deepEqual(w.counts, { on: 1, risk: 1, off: 1 });
+  const n = asked.length;
+  await collectWork({ token: "t", releases: [], unreleased: [], head: "", now: now + 30_000, fetchImpl });
+  assert.equal(asked.length, n, "asked at most once a minute");
+  const page = html({ at: "2026-12-22T01:30:00Z", releases: [], unreleased: [], gate: { state: "ok" }, testServer: { url: "x" }, notes: [], next: "", work: { ...w, team: [{ ...w.team[0], now: "</script><b>x" }] } });
+  assert.ok(!page.includes("</script><b>x"), "board text is escaped on the page");
+  assert.match(text({ at: "x", releases: [], unreleased: [], gate: { state: "ok" }, testServer: { url: "x" }, notes: [], next: "", work: w }), /automapal-orcie-fe\s+AT RISK \(no push in 4h\)/);
+});
