@@ -765,7 +765,7 @@ export function createRouter(d: RouterDeps): Router {
           if (data) images.push({ ...im, data });
         }
         const turn = found.provider.runTurn({
-          agentId, sessionRef: prior?.ref, prompt, model: agent.model, ...(images.length > 0 ? { images } : {}), signal: abort.signal, ...(system ? { system } : {}), web: rt === undefined && agent.web, browser: rt === undefined && browserNow, ...(rt !== undefined ? { restricted: true } : {}), ...(ctx.relaxed === true ? { relaxed: true } : {}),
+          agentId, conversationId, sessionRef: prior?.ref, prompt, model: agent.model, ...(images.length > 0 ? { images } : {}), signal: abort.signal, ...(system ? { system } : {}), web: rt === undefined && agent.web, browser: rt === undefined && browserNow, ...(rt !== undefined ? { restricted: true } : {}), ...(ctx.relaxed === true ? { relaxed: true } : {}),
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => rt === undefined && d.store.agent(agentId)?.web === true,
           decide,

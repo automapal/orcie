@@ -1,0 +1,58 @@
+// #229 slice 1: wraps an AgentConnector as an AiProvider so the router's own machinery (taint, budgets, pause, sessions, notices,
+// delivery positions) applies unchanged. The turn is sent as text only; the reply is one complete text event. Author: automapal-orcie-be.
+import type { AiProvider, AuditEvent, SessionRef, TurnEvent } from "../ports.js";
+import { ConnectorError, type AgentConnector } from "./https-connector.js";
+import type { ConnectorStore } from "./sqlite-connectors.js";
+
+export const CONNECTED_PROVIDER = "connected";
+
+export interface ConnectedProviderDeps {
+  readonly store: ConnectorStore;
+  /** The adapter for this agent's connector, or undefined if it has none. */
+  connector(agentId: string): AgentConnector | undefined;
+  /** Records `connector.call` (never message text, never a credential). */
+  audit(e: AuditEvent): void;
+}
+
+export function createConnectedProvider(d: ConnectedProviderDeps): AiProvider {
+  return {
+    id: CONNECTED_PROVIDER,
+    defaultModel: "connected",
+    async signIn() { /* owners sign in through POST /api/connectors/:id/signin */ },
+    async checkLogin() { return "ok" as const; },
+    runTurn(input) {
+      const cid = input.conversationId ?? "";
+      let resolveSession!: (s: SessionRef) => void;
+      let rejectSession!: (e: unknown) => void;
+      const session = new Promise<SessionRef>((res, rej) => { resolveSession = res; rejectSession = rej; });
+      session.catch(() => undefined);
+      async function* run(): AsyncGenerator<TurnEvent> {
+        try {
+          const row = d.store.get(input.agentId);
+          const conn = d.connector(input.agentId);
+          if (!row || !conn) throw new Error("connected agent has no connector");
+          // Checked before any call: no consent for this conversation, or a signed-out service, sends nothing.
+          if (!cid || !d.store.hasConsent(input.agentId, cid)) throw new Error("no consent for this conversation");
+          if (row.status !== "connected") throw new ConnectorError("login_expired");
+          const prior = d.store.session(input.agentId, cid);
+          let result;
+          try {
+            result = await conn.turn({ ...(prior ? { sessionRef: prior } : {}), memory: "", messages: [{ from: "conversation", role: "user", text: input.prompt, tainted: true }] }, input.signal);
+          } catch (e) {
+            const code = e instanceof ConnectorError ? e.code : "unreachable";
+            if (code === "login_expired") d.store.setStatus(input.agentId, "login expired");
+            d.audit({ kind: "connector.call", agentId: input.agentId, conversationId: cid, detail: `${row.service}: failed (${code})` });
+            throw e;
+          }
+          d.store.putSession(input.agentId, cid, result.sessionRef);
+          d.audit({ kind: "connector.call", agentId: input.agentId, conversationId: cid, detail: `${row.service}: ok` });
+          yield { type: "text", text: result.reply };
+          yield { type: "usage", inputTokens: result.usage?.inTokens ?? 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: result.usage?.outTokens ?? 0 };
+          resolveSession({ providerId: CONNECTED_PROVIDER, value: result.sessionRef });
+        } catch (e) { rejectSession(e); throw e; }
+      }
+      const it = run();
+      return Object.assign(it, { session });
+    },
+  } as AiProvider;
+}

@@ -103,13 +103,14 @@ const TITLE_ERROR = "title must be 1 to 60 characters, without line breaks or co
 const isReplyMode = (v: unknown): v is ReplyMode => v === "parallel" || v === "sequential";
 
 export function parseCreateRoom(raw: unknown): Parsed<CreateRoomBody> {
-  const o = closedObject(raw, ["title", "agentIds", "replyMode"]);
+  const o = closedObject(raw, ["title", "agentIds", "replyMode", "connectorConsent"]);
   if (typeof o === "string") return { ok: false, error: o };
-  const { title, agentIds, replyMode } = o;
+  const { title, agentIds, replyMode, connectorConsent } = o;
   if (badTitle(title)) return { ok: false, error: TITLE_ERROR };
   if (!Array.isArray(agentIds) || agentIds.length > 50 || !agentIds.every(isValidId)) return { ok: false, error: "agentIds must be a list of ids" };
   if (replyMode !== undefined && !isReplyMode(replyMode)) return { ok: false, error: 'replyMode must be "parallel" or "sequential"' };
-  return { ok: true, value: { title: title as string, agentIds: agentIds as string[], ...(replyMode !== undefined ? { replyMode } : {}) } };
+  if (connectorConsent !== undefined && (!Array.isArray(connectorConsent) || !connectorConsent.every((c) => isValidId(c) && (agentIds as unknown[]).includes(c)))) return { ok: false, error: "connectorConsent must list agent ids from agentIds" };
+  return { ok: true, value: { title: title as string, agentIds: agentIds as string[], ...(replyMode !== undefined ? { replyMode } : {}), ...(connectorConsent !== undefined ? { connectorConsent: connectorConsent as string[] } : {}) } };
 }
 
 /** PATCH /api/rooms/:id: closed body with at least one field. */
@@ -127,8 +128,9 @@ export function parseUpdateRoom(raw: unknown): Parsed<UpdateRoomBody> {
 }
 
 export function parseAddMember(raw: unknown): Parsed<AddRoomMemberBody> {
-  const o = closedObject(raw, ["agentId"]);
+  const o = closedObject(raw, ["agentId", "consent"]);
   if (typeof o === "string") return { ok: false, error: o };
   if (!isValidId(o["agentId"])) return { ok: false, error: "agentId is not a valid id" };
-  return { ok: true, value: { agentId: o["agentId"] } };
+  if (o["consent"] !== undefined && o["consent"] !== true) return { ok: false, error: "consent must be true" };
+  return { ok: true, value: { agentId: o["agentId"], ...(o["consent"] === true ? { consent: true as const } : {}) } };
 }

@@ -16,7 +16,7 @@ import { rich } from "./i18n/rich";
 import { Icon } from "./Icons";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
 
-export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: AutonomyLevel | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | undefined; readonly providerId?: string | undefined; readonly providerAccountId?: string | undefined;
+export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: AutonomyLevel | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | "connected" | undefined; readonly providerId?: string | undefined; readonly providerAccountId?: string | undefined;
   /** D100: set while a move to another provider runs. */
   readonly providerSwitch?: { readonly providerId: string; readonly stage: "waiting" | "restarting" } | undefined;
   /** Its web browser is on (D100: lost on a provider other than Claude). */
@@ -82,7 +82,7 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone, returnFocusTo }
   const tr = useT();
   useReturnFocus({ fallback: () => returnFocusTo?.current });
   const [typed, setTyped] = useState("");
-  const external = agent.kind === "external";
+  const external = agent.kind === "external" || agent.kind === "connected"; // #229: a connected agent has no container either
   // D114: a host agent has no container, so there are no files of its own to archive; its folder is the owner's and stays.
   const host = agent.kind === "host";
   const [archive, setArchive] = useState(!external && !host);
@@ -186,7 +186,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   const [revoking, setRevoking] = useState(false);
   const [denyOpen, setDenyOpen] = useState(false);
   const [link, setLink] = useState<{ endpoint: string | null } | undefined>(undefined);
-  const external = agent.kind === "external";
+  const external = agent.kind === "external" || agent.kind === "connected"; // #229: a connected agent has no container either
   const button = useRef<HTMLButtonElement>(null);
   const shared = useNoSharedRooms(agent.name, agent.noSharedRooms === true, (on, leave) => actions.onSharedRooms ? actions.onSharedRooms(agent.id, on, leave) : Promise.resolve(), setNote, button);
   const denyLoad = useCallback(() => actions.external!.loadDeny(agent.id), [actions.external, agent.id]);
