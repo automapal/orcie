@@ -17,6 +17,7 @@ import { retriable } from "./contract";
 import { unsentReason } from "./unsent";
 import { attachmentHref, displayFileName } from "./fileName";
 import type { ActivityEntry } from "./contract";
+import { UntrustedReplyMark } from "./ConnectedAgents";
 
 /** The owner's word for a tainted message (never the internal "tainted"): what it means and what to do. */
 const taintedTitle = () => t("msg.tainted.title");
@@ -45,7 +46,7 @@ async function toClipboard(text: string): Promise<boolean> {
 }
 
 /** One message in the conversation (spec 08 section 1.1). `showHeader` is false for a follow-on in a run. */
-export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, hostOrg, onNoticeAction, agentName, agentAccount, onDeliveryRetry, onDeliveryDelete }: {
+export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, hostOrg, onNoticeAction, agentName, agentAccount, onDeliveryRetry, onDeliveryDelete, connectedSender }: {
   message: MessageView; showHeader: boolean; isOwner: boolean; focused: boolean; onOpenThread?: ((seq: number) => void) | undefined;
   /** D111: this Orcie's own label, beside one of our agents' posts in a room where another Orcie's agent has the same name. */
   ownOrg?: string | undefined;
@@ -54,6 +55,8 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   /** Owner only: the one thing to do about a failed turn's notice (Settings, Restart, the agent's DM). */
   onNoticeAction?: ((a: NoticeAction) => void) | undefined;
   agentName?: ((agentId: string) => string | undefined) | undefined;
+  /** #229 slice 2: whether a sender is a connected service agent; its tainted replies get the "untrusted reply" mark. */
+  connectedSender?: ((senderId: string) => boolean) | undefined;
   /** #474 slice 2: the label of the provider account an agent uses, for a signed-out-account notice. */
   agentAccount?: ((agentId: string) => string | undefined) | undefined;
   /** Owner only (L3): the tool calls behind this reply. */
@@ -63,7 +66,10 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   onDeliveryDelete?: ((m: MessageView) => Promise<void>) | undefined;
 }) {
   const tr = useT();
-  const showTainted = isOwner && m.tainted === true && !useContext(RelaxedHere); // D134: no warning while relaxed here
+  const relaxed = useContext(RelaxedHere);
+  // #229 slice 2: a connected service's reply is always marked, relaxed or not (Orcie can never check what the service says).
+  const fromService = isOwner && m.senderRole === "agent" && connectedSender?.(m.senderId) === true;
+  const showTainted = isOwner && m.tainted === true && !relaxed && !fromService; // D134: no warning while relaxed here
   const [touchOpen, setTouchOpen] = useState(false);
   const [copied, setCopied] = useState<"text" | "link" | undefined>(undefined);
   const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -116,6 +122,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
             {roleWord(m.senderRole) && !m.senderOrg ? <span className="post-role" data-testid="post-role">{roleWord(m.senderRole)}</span> : null}
             <time dateTime={m.createdAt}>{time}</time>
             {showTainted ? <span className="post-tainted" data-testid="post-tainted" title={taintedTitle()}>{tr("msg.tainted")}</span> : null}
+            {fromService ? <UntrustedReplyMark /> : null}
           </div>
         ) : null}
         {system
@@ -125,6 +132,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
           : <div className="post-body"><MessageText text={m.text} /></div>}
         {isOwner && (m.delivery === "pending" || m.delivery === "failed") ? <DeliveryState m={m} onRetry={onDeliveryRetry} onDelete={onDeliveryDelete} /> : null}
         {!showHeader && showTainted ? <span className="post-tainted" data-testid="post-tainted" title={taintedTitle()}>{tr("msg.tainted")}</span> : null}
+        {!showHeader && fromService ? <UntrustedReplyMark /> : null}
         {m.attachments.length > 0 ? (
           <ul className="post-files">
             {m.attachments.map((a, i) => {

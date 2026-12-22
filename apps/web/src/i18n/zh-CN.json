@@ -2813,6 +2813,7 @@
  "connected.consent.title": "向服务发送消息",
  "connected.consent.dm": "你与 {agent} 的私信消息将发送到 {host}。继续吗？",
  "connected.consent.room": "今后在 {room} 发布的消息将发送到 {host}，供 {agent} 使用。继续吗？",
+ "connected.consent.hint": "它的回复会标为不可信。Orcie 无法核实该服务所说的内容。",
  "connected.consent.yes": "允许",
  "connected.endpoint.placeholder": "https://agent.example.com/v1"
 }
