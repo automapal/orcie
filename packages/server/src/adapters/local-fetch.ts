@@ -1,7 +1,6 @@
 // #558 local model provider: one HTTP call to an owner's endpoint, pinned to the IP it resolved to. Author: automapal-orcie-be.
 // The address is checked again on every call (resolve once, connect to exactly that IP), redirects are never followed, and the
-// answer streams back as a Response. Nothing else in the server reaches a registered endpoint. #229: `pinnedRequest` is shared with
-// the connector egress pin (connector-egress.ts) [automapal-orcie-be-3].
+// answer streams back as a Response. Nothing else in the server reaches a registered endpoint.
 import http from "node:http";
 import https from "node:https";
 import { checkLocalAddress } from "./local-address.js";
@@ -20,7 +19,7 @@ export function createLocalFetch(resolve: Resolve): (url: string, init?: LocalFe
 }
 
 /** One request to `u`, connected to exactly `a.ip` (TLS name and Host header kept). Redirects are never followed: a 3xx comes back as is. */
-export function pinnedRequest(a: { ip: string; port: number; https: boolean; host: string }, u: URL, init: LocalFetchInit = {}): Promise<Response> {
+function pinnedRequest(a: { ip: string; port: number; https: boolean; host: string }, u: URL, init: LocalFetchInit = {}): Promise<Response> {
   const mod = a.https ? https : http;
   const body = init.body === undefined ? undefined : typeof init.body === "string" ? Buffer.from(init.body) : Buffer.from(init.body);
   return new Promise<Response>((ok, fail) => {
