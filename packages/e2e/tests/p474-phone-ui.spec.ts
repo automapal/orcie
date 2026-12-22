@@ -4,7 +4,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CSRF } from "./helpers";
 import { ownServer } from "./own-server";
 
-// #474 merged screens at phone width (390) in English and 简体中文: the Providers account rows, the Resources account picker and
+// #474 merged screens at phone width (390) in English and 简体中文, and at 1280 in 简体中文 (#190): the Providers account rows, the Resources account picker and
 // the Hire form's account picker. Nothing is clipped or sticks out past its box or the screen, and in 简体中文 no English is
 // left in the screen's own text (account labels, agent names and provider names are the owner's or the brand's, so they stay).
 // The account routes are stubbed in the page (the server slice is separate). Author: automapal-orcie-fe-3.
@@ -82,15 +82,15 @@ async function english(root: Locator) {
   }, BRAND.source);
 }
 
-for (const loc of ["en", "zh-CN"] as const) {
-  test(`#474 screens fit at 390 (${loc})`, async ({ page }) => {
+for (const [loc, w] of [["en", 390], ["zh-CN", 390], ["zh-CN", 1280]] as const) {
+  test(`#474 screens fit at ${w} (${loc})`, async ({ page }) => {
     test.setTimeout(90_000);
     await page.context().addCookies(cookies);
     await page.addInitScript((l) => localStorage.setItem("orcie.locale", l), loc);
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
     await stub(page);
     const check = async (label: string, root: Locator, ownText: string[]) => {
-      await page.screenshot({ path: test.info().outputPath(`${label}-${loc}.png`), fullPage: false });
+      await page.screenshot({ path: test.info().outputPath(`${label}-${loc}-${w}.png`), fullPage: false });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${label}: page scrolls sideways`).toBe(true);
       expect(await audit(root), `${label}: clipped or sticking out`).toEqual([]);
       if (loc === "zh-CN") {
