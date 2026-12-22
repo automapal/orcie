@@ -161,6 +161,15 @@ function tunnelText(s: CloudStatus): string {
   return t("settings.cloud.tunnel.notYet");
 }
 
+/**
+ * #670: what the address does for visitors. "Reachable" only when the server's switch is on and the tunnel is up; the tunnel line
+ * alone said "Reachable" while the relay served the "turned off" page.
+ */
+function accessText(s: CloudStatus, tr: ReturnType<typeof useT>): string {
+  if (s.cloudAccess === false) return tr("settings.cloud.access.hidden");
+  return tr(s.tunnel === "on" ? "settings.cloud.access.exposed" : "settings.cloud.access.exposedNotYet");
+}
+
 export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = false }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudSetAccess" | "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; pollMs?: number;
   /** D99: the Google account this Orcie is linked to (from the session), shown masked. */
   account?: string | undefined;
@@ -258,6 +267,8 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   if (!s || !s.offered) return null;
   // D94: a name the cloud says isn't free can't be sent; a free one, or no answer yet, can (the server still decides).
   const nameOk = name !== "" && checkName(name) === "ok" && availability?.available !== false;
+  // An older server sends no switch: its address is always open.
+  const exposed = s.cloudAccess !== false;
   return (
     <div className="pair-section" id="cloud-section" data-testid="cloud-section">
       <h2>{tr("settings.cloud.heading")}</h2>
@@ -276,9 +287,10 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
                 {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${s.nameDomain ?? NAME_DOMAIN}`)}>{tr(copied ? "common.copied" : "common.copy")}</button></p>
               <p className={s.tunnel === "error" ? "error" : "admin-sub"} role="status" data-testid="cloud-tunnel">{tunnelText(s)}</p>
               {api.cloudSetAccess ? (
-                <div className="row" data-testid="cloud-access-row">
-                  <label><input type="checkbox" data-testid="cloud-access" checked={s.cloudAccess !== false} disabled={busy} onChange={(e) => void setAccess(e.target.checked)} /> {tr("settings.cloud.access.label")}</label>
-                  <p className="admin-sub" data-testid="cloud-access-hint">{tr(s.cloudAccess === false ? "settings.cloud.access.off" : "settings.cloud.access.on")}</p>
+                <div data-testid="cloud-access-row" data-state={exposed ? "exposed" : "hidden"}>
+                  {/* #670: one button, not a checkbox; the line under it says what visitors get, from the server's own switch. */}
+                  <p className="admin-sub" role="status" data-testid="cloud-access-hint">{accessText(s, tr)}</p>
+                  <div className="row"><button type="button" className={exposed ? undefined : "primary"} data-testid="cloud-access" disabled={busy} onClick={() => void setAccess(!exposed)}>{tr(exposed ? "settings.cloud.access.hide" : "settings.cloud.access.expose")}</button></div>
                 </div>
               ) : null}
               {/* D97(a) slice 3: one line for this Orcie's own certificate; none without one or without an active name. */}

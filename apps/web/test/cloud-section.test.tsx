@@ -175,7 +175,7 @@ describe("Settings: Automapal cloud", () => {
     const link = await screen.findByTestId("cloud-address");
     expect(link).toHaveAttribute("href", ADDR);
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
-    await waitFor(() => expect(screen.getByTestId("cloud-tunnel")).toHaveTextContent("Reachable at this address from anywhere."));
+    await waitFor(() => expect(screen.getByTestId("cloud-tunnel")).toHaveTextContent("Connected to the cloud relay."));
     fireEvent.click(screen.getByTestId("cloud-address-copy"));
     await waitFor(() => expect(write).toHaveBeenCalledWith(ADDR));
     expect(await screen.findByText("Copied")).toBeInTheDocument();
@@ -441,16 +441,21 @@ describe("the cloud address wraps at a dot on a phone", () => {
     expect(first.previousSibling?.textContent).toBe("https://qa-cloud");
     expect(first.nextSibling?.textContent).toBe(".user");
   });
-  it("#388: the cloud-address switch shows off, turns on through the API, and says a refusal from the cloud side", async () => {
+  it("#388/#670: the cloud-address button shows hidden, exposes through the API, and says a refusal from the cloud side", async () => {
     const base = { offered: true, registered: true, signInReady: true, nameState: "active", name: "ann", address: ADDR, tunnel: "on" } as const;
     const set = vi.fn(async (_on: boolean) => true);
     const api = { ...fake([{ ...base, cloudAccess: false }, { ...base, cloudAccess: true }]), cloudSetAccess: set };
     render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
-    const box = await screen.findByTestId("cloud-access");
-    expect(box).not.toBeChecked();
-    fireEvent.click(box);
+    const btn = await screen.findByTestId("cloud-access");
+    expect(btn).toHaveTextContent("Expose it to the cloud");
+    expect(screen.getByTestId("cloud-access-row")).toHaveAttribute("data-state", "hidden");
+    expect(screen.getByTestId("cloud-access-hint")).toHaveTextContent("Hidden: the address shows one plain page and nothing else.");
+    // The tunnel is up, but a hidden Orcie must never read as reachable (#670).
+    expect(screen.getByTestId("cloud-tunnel")).not.toHaveTextContent(/reachable/i);
+    fireEvent.click(btn);
     await waitFor(() => expect(set).toHaveBeenCalledWith(true));
-    await waitFor(() => expect(screen.getByTestId("cloud-access")).toBeChecked());
+    await waitFor(() => expect(screen.getByTestId("cloud-access")).toHaveTextContent("Hide it from the cloud"));
+    expect(screen.getByTestId("cloud-access-hint")).toHaveTextContent("Exposed: reachable at this address from anywhere.");
     cleanup();
     const api2 = { ...fake([{ ...base, cloudAccess: true }]), cloudSetAccess: vi.fn(async () => { throw new ApiError(403, "local_only"); }) };
     render(<CloudSection api={api2} onSignedOut={() => undefined} pollMs={0} />);
