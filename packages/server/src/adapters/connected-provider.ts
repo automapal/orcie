@@ -12,6 +12,8 @@ export interface ConnectedProviderDeps {
   connector(agentId: string): AgentConnector | undefined;
   /** Records `connector.call` (never message text, never a credential). */
   audit(e: AuditEvent): void;
+  /** #229 slice 3: the platform-built memory block for this agent in this conversation (owner-written record only); "" when none. */
+  memory?(agentId: string, conversationId: string): string;
 }
 
 export function createConnectedProvider(d: ConnectedProviderDeps): AiProvider {
@@ -37,7 +39,7 @@ export function createConnectedProvider(d: ConnectedProviderDeps): AiProvider {
           const prior = d.store.session(input.agentId, cid);
           let result;
           try {
-            result = await conn.turn({ ...(prior ? { sessionRef: prior } : {}), memory: "", messages: [{ from: "conversation", role: "user", text: input.prompt, tainted: true }] }, input.signal);
+            result = await conn.turn({ ...(prior ? { sessionRef: prior } : {}), memory: d.memory?.(input.agentId, cid) ?? "", messages: [{ from: "conversation", role: "user", text: input.prompt, tainted: true }] }, input.signal);
           } catch (e) {
             const code = e instanceof ConnectorError ? e.code : "unreachable";
             if (code === "login_expired") d.store.setStatus(input.agentId, "login expired");

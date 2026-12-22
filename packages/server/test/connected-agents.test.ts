@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
+import { connectorMemoryBlock, CONNECTOR_NOTES_MAX_CHARS } from "../src/domain/connector-memory.js";
 
 const SECRET = "tok_SECRET_do_not_leak_123";
 let dir: string; let srv: RunningServer;
@@ -92,7 +94,7 @@ describe("connected agents (#229 slice 1)", () => {
     expect(c[0]!.body.messages[0]).toMatchObject({ from: "conversation", role: "user", tainted: true });
     expect(c[0]!.body.messages[0].text).toContain("hi there");
     expect(Object.keys(c[0]!.body).sort()).toEqual(["memory", "messages", "session"]);
-    expect(c[0]!.body.memory).toBe("");
+    expect(c[0]!.body.memory).toBe(""); // an empty record sends an empty block
     const al = JSON.stringify(await get(s, "/api/audit?kind=connector.call"));
     expect(al).not.toContain(SECRET);
     expect(al).not.toContain("hi there");
@@ -216,5 +218,36 @@ describe("connected agents (#229 slice 1)", () => {
     expect(readdirSync(join(dir, "connectors")).length).toBe(0);
     expect(calls.some((c) => c.url.endsWith("/end"))).toBe(true);
     expect((await send(s, "POST", `/api/connectors/${a.id}/probe`, {})).status).toBe(404);
+  });
+
+  it("slice 3: each turn carries the platform-built memory block: the owner's profile and the agent's notes, nothing else", async () => {
+    const s = await login();
+    const a = await addSignedIn(s);
+    expect((await send(s, "PATCH", `/api/agents/${a.id}`, { profile: { role: "Reviewer", description: "DESC-MARK", instructions: "INSTR-MARK", skills: "", startingMemory: "START-MARK" } })).status).toBe(200);
+    const mem = openSqliteMemory(dir, "default"); expect(mem.remember(a.id, "NOTE-MARK <b>", new Date())).toBe(true); mem.close();
+    await say(s, a.dmId, "hi");
+    const body = turnCalls().at(-1)!.body;
+    for (const m of ["DESC-MARK", "INSTR-MARK", "START-MARK", "NOTE-MARK &lt;b&gt;"]) expect(body.memory).toContain(m);
+    expect(body.memory).not.toContain("<b>");
+    expect(body.memory).not.toContain(SECRET);
+    expect(JSON.stringify(body.messages)).not.toContain("START-MARK"); // the record is in the memory block, not the messages
+  });
+});
+
+describe("connectorMemoryBlock (#229 slice 3)", () => {
+  const profile = { role: "r", description: "d", instructions: "OWNER-INSTR", skills: "", startingMemory: "MEMBER-MEM" };
+  const org = { team: "", responsibilities: "" } as any;
+  it("leaves out what a member manager wrote and is empty for an empty record", () => {
+    const b = connectorMemoryBlock({ name: "svc", profile, org, profileBy: { startingMemory: "p-member" } as any }, "");
+    expect(b).toContain("OWNER-INSTR");
+    expect(b).not.toContain("MEMBER-MEM");
+    expect(connectorMemoryBlock({ name: "svc", profile: { role: "", description: "", instructions: "", skills: "", startingMemory: "" }, org }, "")).toBe("");
+  });
+  it("keeps the newest notes under the cap", () => {
+    const notes = Array.from({ length: 400 }, (_v, i) => `note-${i} ${"x".repeat(40)}`).join("\n");
+    const b = connectorMemoryBlock({ name: "svc", profile: { role: "", description: "", instructions: "", skills: "", startingMemory: "" }, org }, notes);
+    expect(b).toContain("note-399");
+    expect(b).not.toContain("note-0 ");
+    expect(b.length).toBeLessThan(CONNECTOR_NOTES_MAX_CHARS + 300);
   });
 });
