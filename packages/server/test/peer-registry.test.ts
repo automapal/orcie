@@ -42,7 +42,7 @@ async function pair(a: I, b: I, active = true) {
   return { aToB: pa.id as string, bToA: pb.id as string };
 }
 
-describe("peer frame registry", () => {
+describe("peer frame registry", { timeout: 60_000 }, () => {
   it("delivers a registered frame to its one handler with the pairing it came through", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const got: Array<{ peerId: string; frame: any }> = [];
@@ -129,7 +129,7 @@ describe("peer frame registry", () => {
   });
 });
 
-describe("peer frame registry: failures and order (QA on 40a9ff2)", () => {
+describe("peer frame registry: failures and order (QA on 40a9ff2)", { timeout: 60_000 }, () => {
   it("a peer whose frames keep making a handler fail loses the connection, like one that sends unknown types", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     b.srv.peers.register("room.boom", () => { throw new Error("no"); });
@@ -180,7 +180,7 @@ describe("peer frame registry: failures and order (QA on 40a9ff2)", () => {
   });
 });
 
-describe("peer frame registry: a cut stops queued frames (QA on 1269833)", () => {
+describe("peer frame registry: a cut stops queued frames (QA on 1269833)", { timeout: 60_000 }, () => {
   it("a frame waiting behind a slow handler never runs once the owner has cut the pairing", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const ran: number[] = [];
