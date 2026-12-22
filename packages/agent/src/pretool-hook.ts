@@ -29,14 +29,14 @@ async function readStdin(timeoutMs: number): Promise<string> {
 }
 
 async function main() {
-  const timeoutMs = Math.min(Math.max(Number(process.env["ORCIE_HOOK_TIMEOUT_MS"] ?? 5000) || 5000, 50), 10_000);
+  const timeoutMs = Math.min(Math.max(Number(process.env["ORCIE_HOOK_TIMEOUT_MS"] ?? 20_000) || 20_000, 50), 20_000); const deadline = Date.now() + timeoutMs; // one budget for read + decide, under the CLI's 30 s hook timeout (Codex fails open past it)
   const port = process.env["AGENT_PORT"], token = process.env["ORCIE_HOOK_TOKEN"];
   if (!port || !/^\d{2,5}$/.test(port) || !token) block("the platform's tool check is not available in this run");
   let input: { tool_name?: unknown; tool_input?: unknown; tool_use_id?: unknown };
   try { input = JSON.parse(await readStdin(timeoutMs)); } catch { block("the platform's tool check could not read the call"); }
   if (typeof input.tool_name !== "string" || input.tool_name.length === 0 || input.tool_name.length > 200) block("the platform's tool check could not read the call");
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  const timer = setTimeout(() => ac.abort(), Math.max(deadline - Date.now(), 0));
   let reply: unknown;
   try {
     const r = await fetch(`http://127.0.0.1:${port}/decide`, {

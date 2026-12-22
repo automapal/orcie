@@ -48,7 +48,7 @@ export const GEMINI_AUTH_TYPE = "gemini-api-key";
 export const GEMINI_CORE_TOOLS: readonly string[] = GEMINI_ALLOWED_TOOLS.map((t) => t.replace(/^mcp__orcie__/, "mcp_orcie_"));
 /**
  * The BeforeTool hook, as in the Claude and Codex images: every call is asked of the agent service. Any non-zero exit is a block
- * (the CLI treats exit 1 as "don't block"), the timeout is well above the hook's own 10 s (the CLI fails open on a timeout), and
+ * (the CLI treats exit 1 as "don't block"), the timeout is well above the hook's own 20 s (the CLI fails open on a timeout), and
  * node runs without the variables a planted file could have set.
  */
 export const GEMINI_HOOK_COMMAND = "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/local/bin/node /app/dist/gemini-hook.js || exit 2";

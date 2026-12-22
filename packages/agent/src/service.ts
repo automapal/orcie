@@ -9,8 +9,8 @@ import type { ProcId } from "./sweep.js";
 const RUN_ID = /^[a-f0-9]{16,64}$/.test(process.env["ORCIE_RUN_ID"] ?? "") ? process.env["ORCIE_RUN_ID"] : undefined;
 
 const MAX_BODY = 1024 * 1024;
-/** How long the hook waits for the server's decision before it is refused (below the hook's own 5 s limit). */
-const DECIDE_TIMEOUT_MS = 4000;
+/** How long the hook waits for the server's decision before it is refused (below the hook's own 20 s default). */
+const DECIDE_TIMEOUT_MS = 15_000; // the server decides; under load 4 s refused ordinary calls ("did not decide in time"). Stays under the hooks' 20 s.
 /**
  * What the server is told about a call: for a web or browser call, only the https host it would reach (no URL: a URL never
  * leaves the container in a turn line, its path and query can hold anything); for every other tool, nothing but its name, so

@@ -2,7 +2,7 @@
 # so the agent (another uid) can't change it. The runner's --ignore-user-config skips $CODEX_HOME/config.toml, but not this;
 # system-layer hooks need no trust entry, and a hooks.json planted in $CODEX_HOME doesn't run (measured, Codex 0.174).
 # The hook is the same as Claude's (managed-settings.json): any non-zero exit becomes 2, because Codex, like Claude Code,
-# treats exit 1 as "don't block". Its timeout is well above the hook's own 10 s limit: Codex fails open on a hook timeout.
+# treats exit 1 as "don't block". Its timeout is well above the hook's own 20 s limit: Codex fails open on a hook timeout.
 # The hook runs under env -u: Codex loads $CODEX_HOME/.env (the agent can write it) into its own environment, which the
 # hook inherits; NODE_OPTIONS or LD_PRELOAD from there must not reach node (QA, 2026-12-06). The runner also deletes that
 # .env before every start (codex.ts), which is the actual fix; this is the second layer.

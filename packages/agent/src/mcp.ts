@@ -25,7 +25,7 @@ const offered = all.filter(permitted);
 // The agent service's hook endpoint for this turn (port and per-turn hook token, passed by the Codex runner).
 const hookPort = process.env["AGENT_PORT"] ?? "";
 const hookToken = process.env["ORCIE_HOOK_TOKEN"] ?? "";
-const EXEC_DECIDE_TIMEOUT_MS = 10_000;
+const EXEC_DECIDE_TIMEOUT_MS = 20_000; // above the service's 15 s decide timeout
 
 /**
  * Exec asks /decide itself before it runs (lead's ruling, 2026-12-05), so it fails closed even if Codex's hook config is
