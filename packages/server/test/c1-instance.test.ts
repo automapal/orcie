@@ -131,7 +131,7 @@ describe("C1 on the instance", () => {
       for (const path of ["/settings/two-factor", "/api/auth/state", "/api/session"]) {
         const r = await via("ann", "GET", path);
         expect([path, r.status]).toEqual([path, 503]);
-        expect(r.body).toContain("isn&#39;t connected to the cloud yet");
+        expect(r.body).toContain("its cloud access is turned off"); // #644: the "off" page, not the relay's "never" one
         expect(r.body).not.toMatch(/<form|<script|<input/i);
       }
     }
