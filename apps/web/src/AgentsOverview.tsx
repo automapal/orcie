@@ -153,7 +153,17 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
                     : <span className="tag" data-testid={`overview-state-${r.key}`}>{tr("overview.retired")}</span>}
                   {a ? <ModelSwitch agent={a} providers={providers} onSet={onSet} onSignedOut={onSignedOut} /> : null}
                 </div>
-                {r.lines["7d"]?.ranModel || r.lines["30d"]?.ranModel || r.lines.today?.ranModel ? <div className="ov-ran"><RanModel line={r.lines.today?.ranModel ? r.lines.today : r.lines["7d"]?.ranModel ? r.lines["7d"] : r.lines["30d"]} set={a?.model} testId={`overview-ran-${r.key}`} /></div> : null}
+                {(() => {
+                  const lines = [r.lines.today, r.lines["7d"], r.lines["30d"]];
+                  const hasFlag = lines.some((l) => l?.ranMismatch24h !== undefined);
+                  const mismatch = lines.some((l) => l?.ranMismatch24h === true);
+                  const flagged = lines.find((l) => l?.ranMismatch24h === true && l.ranModel);
+                  const shown = flagged ?? (r.lines.today?.ranModel ? r.lines.today : r.lines["7d"]?.ranModel ? r.lines["7d"] : r.lines["30d"]?.ranModel ? r.lines["30d"] : undefined);
+                  if (!shown?.ranModel) return null;
+                  // #454: the server's last-24h flag decides the Agents overview flag; an older server falls back to today's range.
+                  const ranDiffers = hasFlag ? mismatch : r.lines.today?.ranDiffers === true;
+                  return <div className="ov-ran"><RanModel line={{ ranModel: shown.ranModel, ranDiffers }} set={a?.model} testId={`overview-ran-${r.key}`} /></div>;
+                })()}
                 <dl className="ov-usage" data-testid={`overview-usage-${r.key}`}>
                   {USAGE_RANGES.map((x) => {
                     const l = r.lines[x];

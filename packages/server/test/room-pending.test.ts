@@ -397,6 +397,19 @@ describe("answer after the pairing changed (#198 low items)", () => {
     expect(rp.answer(app!.id, true)).toMatchObject({ ok: false, status: 404 });
     expect(log.sent).toEqual([]); expect(log.shared).toEqual([]); expect(rp.list()).toEqual([]);
   });
+  it("another Orcie re-pairing under the same name: Accept and Decline both 404, nothing is adopted or sent", () => {
+    const over: Parameters<typeof make>[0] = {};
+    const { rp, log } = make(over);
+    rp.inboundInvite("p1", { org: "Bob Co", roomId: "r9", roomName: "Nine", orgs: [] });
+    rp.inboundInvite("p1", { org: "Bob Co", roomId: "r10", roomName: "Ten", orgs: [] });
+    const [a, b] = rp.list();
+    over.holder = "p2"; // p1 was cut and a different Orcie now holds the name
+    expect(rp.answer(a!.id, true)).toMatchObject({ ok: false, status: 404, code: "pending_not_found" });
+    expect(rp.answer(a!.id, true)).toMatchObject({ ok: false, status: 404 }); // a repeated Accept finds nothing
+    expect(rp.answer(b!.id, false)).toMatchObject({ ok: false, status: 404 }); // Decline sends no leave to the new peer
+    expect(log.sent).toEqual([]); // so no adopt and no leave either
+    expect(rp.list()).toEqual([]);
+  });
   it("still answers normally while the same pairing holds the name", () => {
     const { rp, log } = make();
     rp.inboundInvite("p1", { org: "Bob Co", roomId: "r9", roomName: "Nine", orgs: [] });

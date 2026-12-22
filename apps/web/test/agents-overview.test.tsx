@@ -153,14 +153,44 @@ describe("pieces", () => {
       modelsByProvider: vi.fn(async () => PROVIDERS), agentActivity: vi.fn(async () => ACTIVITY),
     };
     const { unmount } = render(<AgentsOverview api={api as never} agents={AGENTS} onSet={vi.fn(async () => undefined)} onSignedOut={vi.fn()} />);
-    expect(await screen.findByTestId("overview-ran-a1")).toHaveTextContent("Ran");
-    expect(screen.getByTestId("overview-ran-a1-differs")).toHaveTextContent("not the set model");
+    expect(await screen.findByTestId("overview-ran-a1")).toHaveTextContent("set to deepseek-chat, ran deepseek-r");
+    expect(screen.getByTestId("overview-ran-a1-differs")).toHaveTextContent("set to deepseek-chat, ran deepseek-r");
+    expect(screen.getByTestId("overview-ran-a2")).toHaveTextContent("Ran GPT-5.5");
     expect(screen.queryByTestId("overview-ran-a2-differs")).toBeNull();
     unmount();
     act(() => setLocale("zh-CN"));
     render(<AgentsOverview api={api as never} agents={AGENTS} onSet={vi.fn(async () => undefined)} onSignedOut={vi.fn()} />);
-    expect(await screen.findByTestId("overview-ran-a1")).toHaveTextContent("实际运行");
-    expect(screen.getByTestId("overview-ran-a1-differs")).toHaveTextContent("与设置的模型不同");
+    expect(await screen.findByTestId("overview-ran-a1")).toHaveTextContent("设置为 deepseek-chat，实际运行 deepseek-r");
+    expect(screen.getByTestId("overview-ran-a1-differs")).toHaveTextContent("设置为 deepseek-chat，实际运行 deepseek-r");
+  });
+  it("#454 the mismatch flag only covers today's usage (the last 24 h), not an older range", async () => {
+    const old = (k: string, n: string): UsageLine => ({ ...line(k, n, 5), ranModel: "deepseek-r", ranDiffers: true });
+    const api = {
+      usage: vi.fn(async (r: UsageReport["range"]) => report(r, r === "today" ? [] : [old("a1", "Ada")])),
+      modelsByProvider: vi.fn(async () => PROVIDERS), agentActivity: vi.fn(async () => ACTIVITY),
+    };
+    render(<AgentsOverview api={api as never} agents={AGENTS} onSet={vi.fn(async () => undefined)} onSignedOut={vi.fn()} />);
+    await screen.findByTestId("overview-row-a1");
+    expect(screen.getByTestId("overview-ran-a1")).toHaveTextContent("Ran deepseek-r");
+    expect(screen.queryByTestId("overview-ran-a1-differs")).toBeNull();
+  });
+  it("#454 the server's ranMismatch24h flag drives the overview flag, including a mismatch from the previous day", async () => {
+    const today = (): UsageLine => ({ ...line("a1", "Ada", 5), ranModel: "deepseek-chat", ranDiffers: true, ranMismatch24h: false });
+    const yesterday = (): UsageLine => ({ ...line("a1", "Ada", 5), ranModel: "deepseek-r", ranMismatch24h: true });
+    const api = {
+      usage: vi.fn(async (r: UsageReport["range"]) => report(r, r === "today" ? [today()] : [yesterday()])),
+      modelsByProvider: vi.fn(async () => PROVIDERS), agentActivity: vi.fn(async () => ACTIVITY),
+    };
+    const { unmount } = render(<AgentsOverview api={api as never} agents={AGENTS} onSet={vi.fn(async () => undefined)} onSignedOut={vi.fn()} />);
+    expect(await screen.findByTestId("overview-ran-a1-differs")).toHaveTextContent("set to deepseek-chat, ran deepseek-r");
+    unmount();
+    const noMismatch = {
+      usage: vi.fn(async (r: UsageReport["range"]) => report(r, r === "today" ? [{ ...line("a1", "Ada", 5), ranModel: "deepseek-r", ranDiffers: true, ranMismatch24h: false }] : [])),
+      modelsByProvider: vi.fn(async () => PROVIDERS), agentActivity: vi.fn(async () => ACTIVITY),
+    };
+    render(<AgentsOverview api={noMismatch as never} agents={AGENTS} onSet={vi.fn(async () => undefined)} onSignedOut={vi.fn()} />);
+    expect(await screen.findByTestId("overview-ran-a1")).toHaveTextContent("Ran deepseek-r");
+    expect(screen.queryByTestId("overview-ran-a1-differs")).toBeNull();
   });
   it("/agents is a page of its own", () => {
     expect(parseLocation("/agents")).toEqual({ kind: "agents" });

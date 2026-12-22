@@ -243,6 +243,10 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/agents/:id/browser/restart", access: "owner" },
   { method: "GET", pattern: "/api/agents/:id/browser/screenshot", access: "owner" },
   { method: "GET", pattern: "/api/agents/:id/browser/live", access: "owner" },
+  { method: "GET", pattern: "/api/agents/:id/browser/downloads", access: "owner" },
+  { method: "POST", pattern: "/api/agents/:id/browser/downloads/clear", access: "owner" },
+  { method: "GET", pattern: "/api/browser/download-cap", access: "owner" },
+  { method: "PUT", pattern: "/api/browser/download-cap", access: "owner" },
   /** External agents (spec 07.5, milestone X). */
   { method: "POST", pattern: "/api/agents/external", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/token", access: "owner" },

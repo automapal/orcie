@@ -4,6 +4,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SUDO_CAPS, SUDO_LABEL } from "./sudo-policy.js";
 import { isValidId } from "@orcie/contract";
 import type { BrowserOff, BrowserLiveStream, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
 import { createDisks, type DiskEvent } from "./agent-disks.js";
@@ -46,15 +47,13 @@ export const WORKSPACE_LABEL = "com.automapal.orcie.workspace";
 export const containerName = (workspaceId: string, agentId: string) => `automapal-orcie-${workspaceId}-${agentId}`.toLowerCase();
 /** Set on an agent container that has its browser socket mounted, so turning the browser on or off recreates it. */
 export const BROWSER_LABEL = "com.automapal.orcie.browser";
-/** D71: "1" on an agent container made with sudo, "0" without; a change (or no label) recreates it. */
-export const SUDO_LABEL = "com.automapal.orcie.sudo";
+export { SUDO_LABEL, SUDO_CAPS } from "./sudo-policy.js";
 /**
  * D71: the security flags of an agent container. Without sudo: no capabilities, no-new-privileges, a read-only root. With sudo
  * (the owner's switch): only the capabilities passwordless sudo and package installs need, without no-new-privileges (sudo is
  * setuid) and with a writable root. NET_ADMIN and NET_RAW stay dropped; the default seccomp profile, the limits, the network and
  * the mounts are the same either way; never --privileged and never the Docker socket.
  */
-export const SUDO_CAPS = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL"] as const;
 export function agentSecurityFlags(sudo: boolean): string[] {
   if (!sudo) return ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"];
   return ["--cap-drop", "ALL", ...SUDO_CAPS.flatMap((c) => ["--cap-add", c])];
@@ -680,7 +679,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       : `type=bind,src=${b.storageDir},dst=/browser`;
     await must([
       "run", "--detach", "--init", ...LOG_LIMIT, "--name", sc, "--label", label, "--label", `${BROWSER_LABEL}=sidecar`, "--label", `${DISK_LABEL}=${diskWant(b.disk)}`, "--network", net, "--ip", addr,
-      "--env", `ORCIE_EGRESS=${EGRESS_ALIAS}:3128`,
+      "--env", `ORCIE_EGRESS=${EGRESS_ALIAS}:3128`, "--env", `ORCIE_DOWNLOAD_MAX_MB=${Number.isInteger(b.downloadMaxMb) && b.downloadMaxMb! >= 1 && b.downloadMaxMb! <= 10240 ? b.downloadMaxMb : 100}`,
       "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", `seccomp=${b.seccompProfile}`,
       // Without AppArmor (Windows) the entrypoint is told so, and checks its own seccomp, no-new-privileges and capabilities instead.
       ...(appArmor ? ["--security-opt", `apparmor=${BROWSER_APPARMOR}`] : ["--env", "ORCIE_BROWSER_APPARMOR=0"]),
@@ -1010,7 +1009,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       if (!USER_SPEC.test(user)) throw new Error("invalid user");
       if (user.split(":").some((n) => Number(n) === 0)) throw new Error("containers must not run as root (uid or gid 0)");
       await ensureSocketVolume(b.agentId);
-      await ensureBrowser({ agentId: b.agentId, browser: { image: b.image, storageDir: b.storageDir, seccompProfile: b.seccompProfile, ...(b.disk ? { disk: b.disk } : {}) } }, user, num(b.cpus, "cpus"));
+      await ensureBrowser({ agentId: b.agentId, browser: { image: b.image, storageDir: b.storageDir, seccompProfile: b.seccompProfile, ...(b.downloadMaxMb ? { downloadMaxMb: b.downloadMaxMb } : {}), ...(b.disk ? { disk: b.disk } : {}) } }, user, num(b.cpus, "cpus"));
     },
     async removeBrowser(agentId) { await removeSidecarOnly(agentId); },
     async inspectBrowser(agentId) {

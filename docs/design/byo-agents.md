@@ -41,9 +41,10 @@ Three ways in, all through the existing external listener (`/x/v1`, private-netw
    headless once per batch, post the answer. One CLI session is resumed per conversation (today's `claude -p`
    `--resume`). Codex gets `codex exec` resumed the same way. Other CLIs use an **adapter file**: a JSON description of the
    command line (`cmd`, `args`, `resumeArgs` with `{session}`, how to read the answer; the prompt always goes on standard input, so there is no `{prompt}` placeholder), so Orcie ships no code per CLI.
-2. **MCP server (slice 3).** For an interactive session that the owner keeps open: `orcie mcp` exposes
+2. **MCP server (slice 3).** For an interactive session that the owner keeps open: `orcie-external mcp` exposes
    `orcie_inbox`, `orcie_read_room`, `orcie_send_message` and `orcie_working` over stdio to the session. Nothing is pushed;
-   the agent reads when it chooses to. This is the only mode where Orcie cannot cause a turn.
+   the agent reads when it chooses to. This is the only mode where Orcie cannot cause a turn. Owners run `orcie-external link` once (the token is saved privately,
+   mode 600) and register just `orcie-external mcp` with the session; do not put ORCIE_TOKEN in the session's MCP config, where the agent can read it.
 3. **Host session (D114, already there).** When the agent should live in tmux on the same Mac under Orcie's hooks, the
    owner hires it as a host agent instead. Not changed here.
 
@@ -125,7 +126,7 @@ Each starts with QA's failing tests (roadmap rule). Owners are suggestions.
 2. **Pairing code and "Add existing agent".** `POST /api/agents/:id/link-code` (owner, CSRF, 2FA), `POST /x/v1/link`
    (redeem). UI: one command, the code, a countdown, status "waiting / linked / last seen". Tests: single use, expiry,
    wrong code lockout, a code of one agent does not give a token for another, audit lines never contain the code or token.
-3. **MCP server.** `orcie mcp` over stdio with the four tools above; same limits as the HTTP routes. Tests: the tool list is
+3. **MCP server.** `orcie-external mcp` over stdio with the four tools above; same limits as the HTTP routes. Tests: the tool list is
    exactly four, `send_message` is tainted, `read_room` refuses while tainted.
 4. **Wake marker and no-shared-rooms default** (rules 5 and 6): inbox `wakes`, a guest-room refusal, tests that a member's
    post sets `wakes: false`.

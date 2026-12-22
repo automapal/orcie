@@ -501,7 +501,7 @@ export interface ContainerSpec {
    * storageDir, never mounted into the agent). Absent: no sidecar, and one left from before is removed.
    * D62: `ensure` only mounts the sidecar's socket volume into the agent; the sidecar itself starts per turn (startBrowser).
    */
-  readonly browser?: { readonly image: string; readonly storageDir: string; readonly seccompProfile: string; readonly disk?: DiskLimit };
+  readonly browser?: { readonly image: string; readonly storageDir: string; readonly seccompProfile: string; readonly disk?: DiskLimit; readonly downloadMaxMb?: number };
   /**
    * The size limit on /data: a sparse ext4 image in `dir` (`<dataDir>/disks`), mounted instead of storageDir. storageDir's files
    * are copied in once when the disk is made, and the folder is kept. Absent: storageDir is bind-mounted, with no limit.
@@ -532,7 +532,7 @@ export interface ContainerInfo {
 }
 
 /** D62: what startBrowser needs; the same fields as ContainerSpec.browser plus the agent's id, user and CPUs. */
-export interface BrowserStartSpec { readonly agentId: string; readonly image: string; readonly storageDir: string; readonly seccompProfile: string; readonly user?: string; readonly cpus: number; readonly disk?: DiskLimit }
+export interface BrowserStartSpec { readonly agentId: string; readonly image: string; readonly storageDir: string; readonly seccompProfile: string; readonly user?: string; readonly cpus: number; readonly disk?: DiskLimit; readonly downloadMaxMb?: number }
 
 /** Why an agent's browser stayed off at its start, and what happened to the sidecar (fixed words; D58(d)). */
 export interface BrowserOff { readonly code: "wrong_profile" | "browser_start_failed"; readonly removal: "removed" | "killed" | "kill_failed" }

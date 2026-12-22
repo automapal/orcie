@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { requireEnv } from "./helpers";
+// D71: the sudo label and capability set come from the server's own policy module (a leaf file), never a copy here.
+import { SUDO_CAPS, SUDO_LABEL } from "../../server/src/adapters/sudo-policy";
 
 // Runs only where Docker is reachable and agent containers exist (the Mac acceptance run, after
 // `./orcie up` with agents): inspects every `orcie-*` container the platform started and checks the
@@ -17,7 +19,7 @@ try {
 }
 
 interface Inspect {
-  Config: { User: string; Env: string[] };
+  Config: { User: string; Env: string[]; Labels?: Record<string, string> | null };
   HostConfig: {
     Privileged: boolean; ReadonlyRootfs: boolean; CapDrop: string[] | null; CapAdd: string[] | null; SecurityOpt: string[] | null;
     NanoCpus: number; Memory: number; MemorySwap: number; PidsLimit: number | null; NetworkMode: string;
@@ -41,16 +43,24 @@ test.describe("agent containers", () => {
   // One test over the containers running when it runs, not one test per name found at load time: since D62 browser sidecars
   // come and go (per turn, 10-minute idle stop) on every stack sharing the engine, so a name collected by the runner can be
   // gone in the worker ("Test not found in the worker process"), and a container can vanish between ps and inspect.
-  test("every labelled agent container: not privileged, not root, read-only, no capabilities, own limits, loopback only", () => {
+  test("every labelled agent container: not privileged, not root, read-only (sudo: D71 set), no capabilities (sudo: D71 set), own limits, loopback only", () => {
     const now = live();
     expect(now.length, "labelled containers running").toBeGreaterThan(0);
     for (const { name, i } of now) {
       const h = i.HostConfig;
       expect(h.Privileged, `${name}: privileged`).toBe(false);
-      expect(h.ReadonlyRootfs, `${name}: read-only root filesystem`).toBe(true);
       expect(h.CapDrop ?? [], `${name}: capabilities dropped`).toContain("ALL");
-      expect(h.CapAdd ?? [], `${name}: no capability added`).toEqual([]);
-      expect((h.SecurityOpt ?? []).join(" "), `${name}: no-new-privileges`).toContain("no-new-privileges");
+      if (i.Config.Labels?.[SUDO_LABEL] === "1") {
+        // D71 sudo container: exactly the sudo capability set added back, a writable root and no no-new-privileges (sudo is
+        // setuid); everything else (not privileged, own namespaces, non-root user, limits, mounts, env) is checked below.
+        expect((h.CapAdd ?? []).map((c) => c.replace(/^CAP_/, "")).sort(), `${name}: sudo capability set (D71; newer Docker reports CAP_ names)`).toEqual([...SUDO_CAPS].sort());
+        expect(h.ReadonlyRootfs, `${name}: sudo root filesystem is writable (D71)`).toBe(false);
+        expect((h.SecurityOpt ?? []).join(" "), `${name}: sudo containers run without no-new-privileges (D71)`).not.toContain("no-new-privileges");
+      } else {
+        expect(h.ReadonlyRootfs, `${name}: read-only root filesystem`).toBe(true);
+        expect(h.CapAdd ?? [], `${name}: no capability added`).toEqual([]);
+        expect((h.SecurityOpt ?? []).join(" "), `${name}: no-new-privileges`).toContain("no-new-privileges");
+      }
       expect(["host", "container"].some((m) => h.NetworkMode.startsWith(m)), `${name}: not on the host or another container's network`).toBe(false);
       expect(h.PidMode, `${name}: own PID namespace`).toBe("");
       expect(h.IpcMode === "host" || h.IpcMode === "container", `${name}: own IPC namespace`).toBe(false);

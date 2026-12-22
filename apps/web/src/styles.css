@@ -254,6 +254,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .chat-relaxed-pick input[type="radio"] { width: 20px; height: 20px; flex: none; }
 .chat-relaxed .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .member-landing { padding: 24px 16px; color: var(--muted); }
+.member-landing h1 { margin: 1em 0; font: inherit; }
 
 .mbox { display: flex; align-items: flex-end; gap: 8px; margin: 0 16px 16px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 .mbox:focus-within { border-color: var(--accent); }
@@ -1244,6 +1245,27 @@ input.switch:disabled { opacity: .55; cursor: default; }
 /* Profile form: two short sections; instructions folded away. */
 .profile-form .form-section { margin: 14px 0 2px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .profile-form details.instructions summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+/* Profile form aligned with Hire and Settings: same width, field, button and card styling. */
+.profile-form { max-width: 560px; gap: 14px; }
+.profile-form h1 { display: flex; align-items: center; font-size: 17px; }
+.profile-form > .hint { font-size: 13px; }
+.profile-form .profile-field { gap: 6px; }
+.profile-form .profile-field .label-row { font-weight: 600; }
+.profile-form input:not([type="checkbox"]), .profile-form textarea { padding: 6px 8px; border-radius: 6px; }
+.profile-form input:focus-visible, .profile-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.profile-form .form-section { margin: 10px 0 0; padding-top: 16px; border-top: 1px solid var(--line); }
+.profile-form > .form-section:first-of-type { border-top: 0; padding-top: 0; }
+.profile-form details.instructions { border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; }
+.profile-form details.instructions[open] { padding-bottom: 12px; }
+.profile-form details.instructions > summary { padding: 10px 0; font-size: 13px; }
+.profile-form details.instructions > summary .req { font-weight: 400; color: var(--muted); }
+.profile-form .check.web-toggle { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.profile-form .check.web-toggle:has(input:disabled) { opacity: .6; cursor: default; }
+.profile-form .profile-rooms ul { border: 1px solid var(--line); border-radius: 8px; gap: 0; }
+.profile-form .profile-rooms li { padding: 2px 12px; }
+.profile-form .profile-rooms li + li { border-top: 1px solid var(--line); }
+.profile-form .profile-actions { gap: 8px; flex-wrap: wrap; padding-top: 4px; }
+.profile-form .profile-actions button { height: 34px; padding: 0 14px; border-radius: 8px; font-weight: 600; }
 
 /* D58(d)/D62: why an agent's browser can't be used right now, under the header's status line. */
 .chat-status.browser-note { color: var(--warn-text); font-size: 12px; margin-top: 2px; }
@@ -1496,7 +1518,7 @@ select:disabled { opacity: .55; cursor: default; }
 .unknown-page { padding: 24px; }
 .unknown-card { max-width: 520px; display: grid; gap: 8px; justify-items: start; padding: 20px; }
 .unknown-card p { margin: 0; }
-.unknown-card p:first-child { color: var(--fg); font-weight: 600; font-style: normal; }
+.unknown-card h1 { margin: 0; color: var(--fg); font: inherit; font-weight: 600; font-style: normal; }
 /* A text-link button inside small muted text (Settings → Passwords, "Open passwords") is still a full tap target on a phone. */
 @media (max-width: 700px) { .admin-sub button.link { display: inline-flex; align-items: center; min-height: 44px; } }
 .cloud-key { font-size: 1.05em; letter-spacing: .04em; white-space: nowrap; }
@@ -1575,11 +1597,13 @@ select:disabled { opacity: .55; cursor: default; }
 .link.danger { color: var(--bad); }
 @media (max-width: 640px) { .chat-header .hdr-btn[data-testid="room-share"] { height: 44px; } .share-row, .share-with { min-height: 44px; } .share-row .link { min-height: 44px; padding: 0 8px; } .share-invite-row input, .share-invite-row button { min-height: 44px; } }
 /* C4 guest mirror: the only controls on a shared room mirrored from another Orcie. */
-.mirror-bar { padding: 10px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
+.mirror-bar { padding: 8px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
 .mirror-bar p { margin: 0; overflow-wrap: anywhere; }
-.mirror-fold { display: flex; align-items: center; gap: 8px; }
-.mirror-fold .mirror-line { flex: 1; min-width: 0; color: var(--muted, inherit); }
-.mirror-more { min-height: 44px; min-width: 44px; font-size: 1.2em; line-height: 1; }
+.mirror-bar .mirror-line { color: var(--muted, inherit); font-size: 12px; }
+.mirror-bar .mirror-sub { display: block; }
+.mirror-pop { min-width: 280px; }
+.mirror-controls { display: flex; flex-direction: column; gap: 8px; }
+.mirror-controls-title { margin: 0; }
 .mirror-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .mirror-actions button { min-height: 44px; min-width: 44px; }
 .mirror-added { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -1592,12 +1616,13 @@ select:disabled { opacity: .55; cursor: default; }
 .mirror-host .dot { flex: none; }
 .mirror-host-name { font-weight: 600; overflow-wrap: anywhere; }
 .mirror-host-tool { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9em; }
+@media (max-width: 640px) { .mirror-pop button { min-height: 44px; } }
 
 /* D88a: the room's cap, told to the sender only, under the message box. */
 /* Phones: the room's Add and Share become icons (44 px, named by aria-label, tooltip on desktop) so the room's name keeps its room. */
 .chat-header .hdr-icon { display: none; vertical-align: -3px; }
 @media (max-width: 640px) {
-  .chat-header [data-testid="room-agents"], .chat-header [data-testid="room-share"], .chat-header [data-testid="room-menu"] { height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
+  .chat-header [data-testid="room-agents"], .chat-header [data-testid="room-share"], .chat-header [data-testid="room-menu"], .chat-header [data-testid="mirror-menu"] { height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
   .chat-header [data-testid="room-agents"] .hdr-word, .chat-header [data-testid="room-share"] .hdr-word { display: none; }
   .chat-header [data-testid="room-agents"] .hdr-plus { font-size: 20px; line-height: 1; }
   .chat-header [data-testid="room-share"] .hdr-icon { display: inline-block; }
@@ -1726,6 +1751,10 @@ select:disabled { opacity: .55; cursor: default; }
 /* The global button hover (line 6) would paint a grey box behind the name, and a phone tap leaves :hover stuck (commander on d43bb5eb). */
 .usage-open:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
 .usage-who { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.usage-models { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); min-width: 0; max-width: 100%; }
+.usage-models li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; overflow-wrap: anywhere; }
+.usage-model-name { color: var(--text, inherit); }
+.usage-model-tokens { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .usage-account { font-size: 12px; color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .usage-range button { min-height: 44px; padding: 0 14px; }
@@ -1740,6 +1769,8 @@ select:disabled { opacity: .55; cursor: default; }
   .usage-table .usage-buckets td::before { content: none; }
   .usage-open { min-height: 44px; text-align: right; }
   .usage-who { align-items: flex-end; }
+  .usage-who .usage-models { align-items: flex-end; text-align: right; }
+  .usage-who .usage-models li { justify-content: flex-end; }
 }
 
 /* D122: Settings with a left sub-nav; on a phone the list is one screen and each section another. */

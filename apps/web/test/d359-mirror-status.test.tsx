@@ -1,7 +1,7 @@
 // C3 #359, guest mirror side: the guest owner's mirror shows the host's own agents in the room with their live state
 // (dot) and the tool label only — in the header member list and in the mirror bar — and follows `room_activity` events
 // without a reload. Never arguments, message text or output. [automapal-orcie-fe-3]
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -82,7 +82,8 @@ describe("#359 mirror host activity: model helpers", () => {
 });
 
 describe("#359 mirror host activity: the guest's mirror view", () => {
-  it("shows host agents' dot and tool label in the header member list and the mirror bar, never a profile button", async () => {
+  const openControls = () => { fireEvent.click(screen.getByTestId("mirror-menu")); fireEvent.click(screen.getByTestId("mirror-menu-agents")); };
+  it("shows host agents' dot and tool label in the header member list and the room-header controls, never a profile button", async () => {
     window.history.replaceState({}, "", "/c/m1");
     render(<App api={fakeApi(mirrorRoom(), [{ id: "a1", name: "Mina", status: "idle" }])} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner canSend />);
     await waitFor(() => expect(FakeES.last).toBeDefined(), { timeout: 10_000 });
@@ -103,7 +104,10 @@ describe("#359 mirror host activity: the guest's mirror view", () => {
     const mina = rowFor("Mina");
     expect(within(mina).queryByTestId("member-tool")).toBeNull();
     expect(within(mina).getByTestId("member-profile")).toBeInTheDocument();
-    // The mirror bar lists the host agents with the same dot and words, always visible even when the bar folds.
+    // The mirror bar itself is only a compact notice; the room-header menu opens the host agents with the same dot and words.
+    expect(screen.getByTestId("mirror-line")).toHaveTextContent("Shared room from Acme");
+    expect(screen.queryByTestId("mirror-add")).toBeNull();
+    openControls();
     const bar = screen.getByTestId("mirror-host-activity");
     // The label is visible text, and it is the list's accessible name (same words for sighted and screen-reader users).
     expect(screen.getByTestId("mirror-host-title")).toHaveTextContent("Agents from Acme");
@@ -115,8 +119,7 @@ describe("#359 mirror host activity: the guest's mirror view", () => {
     expect(within(barRows[1]!).getByTestId("mirror-host-tool")).toHaveTextContent("Browsing…");
     expect(within(barRows[2]!).getByTestId("status-dot")).toHaveAttribute("data-status", "idle");
     expect(within(barRows[2]!).queryByTestId("mirror-host-tool")).toBeNull();
-    // The bar is folded to one line (we have an agent here) and the host activity row stays visible above it.
-    expect(screen.getByTestId("mirror-line")).toHaveTextContent("Your agents here: Mina");
+    expect(screen.getByTestId("mirror-remove")).toBeInTheDocument();
   }, 30_000);
 
   it("refetches the room list on a room_changed event (a guest left, the host cut) without a reload", async () => {
@@ -136,6 +139,7 @@ describe("#359 mirror host activity: the guest's mirror view", () => {
     await waitFor(() => expect(FakeES.last).toBeDefined(), { timeout: 10_000 });
     const rowFor = (name: string) => screen.getAllByTestId("member-row").find((r) => within(r).queryByText(name))!;
     await waitFor(() => expect(rowFor("Scout")).toBeDefined(), { timeout: 10_000 });
+    openControls();
     await act(async () => { FakeES.last!.emit({ id: 1, type: "room_activity", conversationId: "m1", agentId: "h1", state: "idle", tool: "bash", name: "Scout" }); });
     expect(within(rowFor("Scout")).getByTestId("status-dot")).toHaveAttribute("data-status", "idle");
     expect(within(rowFor("Scout")).queryByTestId("member-tool")).toBeNull();
@@ -158,6 +162,7 @@ describe("#359 mirror host activity: the guest's mirror view", () => {
     expect(await screen.findByTestId("mirror-bar", {}, { timeout: 10_000 })).toBeInTheDocument();
     await waitFor(() => expect(FakeES.last).toBeDefined(), { timeout: 10_000 });
     expect(screen.getByTestId("mirror-line")).toHaveTextContent("You left this shared room");
+    expect(screen.queryByTestId("mirror-menu")).toBeNull();
     expect(screen.queryByTestId("mirror-host-activity")).toBeNull();
     expect(screen.queryByTestId("mirror-host-agent")).toBeNull();
   }, 30_000);
@@ -170,6 +175,9 @@ describe("#359 mirror host activity: the guest's mirror view", () => {
       { agentId: "h2", name: "Reader", state: "browsing", tool: "bash" },
     ]))} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner canSend />);
     await waitFor(() => expect(FakeES.last).toBeDefined(), { timeout: 10_000 });
+    fireEvent.click(await screen.findByTestId("mirror-menu", {}, { timeout: 10_000 }));
+    expect(screen.getByTestId("mirror-menu-agents")).toHaveTextContent("这个房间中的智能体…");
+    fireEvent.click(screen.getByTestId("mirror-menu-agents"));
     const bar = await screen.findByTestId("mirror-host-activity", {}, { timeout: 10_000 });
     expect(bar).toHaveAccessibleName("来自 Acme 的智能体"); expect(screen.getByTestId("mirror-host-title")).toHaveTextContent("来自 Acme 的智能体");
     const rows = within(bar).getAllByTestId("mirror-host-agent");
