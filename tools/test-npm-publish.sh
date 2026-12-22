@@ -54,7 +54,11 @@ mkdir -p "$work/stub"; printf '%s\n' "$secret" > "$work/token"; chmod 600 "$work
 cat > "$work/stub/npm" <<STUB
 #!/usr/bin/env bash
 case "\$1" in
-  publish) if [ "\${STUB_PUBLISH:-ok}" = fail ]; then echo "E401 bad token $secret for the registry"; exit 1; fi; exit 0 ;;
+  publish) if [ "\${STUB_PUBLISH:-ok}" = fail ]; then echo "E401 bad token $secret for the registry"; exit 1; fi
+    if [ "\${STUB_PUBLISH:-ok}" = e403 ]; then printf '%s\n' "npm notice Publishing to https://registry.npmjs.org/" "npm error code E403" \\
+      "npm error 403 Two-factor authentication or granular access token with bypass 2fa enabled is required" \\
+      "npm notice New major version of npm available!" "npm notice To update run: npm install -g npm@12.2.3" "npm notice" \\
+      "npm error A complete log of this run can be found in: /tmp/x/cache/_logs/debug-0.log"; exit 1; fi; exit 0 ;;
   view) [ "\${STUB_VIEW:-}" = empty ] || echo "\${STUB_VIEW:-sha512-WRONG}" ;;
 esac
 STUB
@@ -62,6 +66,9 @@ chmod +x "$work/stub/npm"
 out="$(PATH="$work/stub:$PATH" STUB_PUBLISH=fail scripts/npm-publish.sh "$tgz" 2>&1)" && fail "a failed stub publish passed"
 grep -q '\*\*\*' <<<"$out" || fail "the failed publish did not hide the token: $out"
 grep -q "$secret" <<<"$out" && fail "the token leaked in the failed publish output"
+out="$(PATH="$work/stub:$PATH" STUB_PUBLISH=e403 scripts/npm-publish.sh "$tgz" 2>&1)" && fail "an E403 stub publish passed"
+grep -q "E403 .*Two-factor authentication" <<<"$out" || fail "the E403 reason was not shown: $out"
+grep -q -e "To update run" -e "complete log" <<<"$out" && fail "the failure showed npm's notices instead of its error: $out"
 out="$(PATH="$work/stub:$PATH" scripts/npm-publish.sh "$tgz" 2>&1)" && fail "a wrong integrity passed"
 grep -q "MISMATCH" <<<"$out" || fail "a wrong integrity said: $out"
 out="$(PATH="$work/stub:$PATH" STUB_VIEW=empty ORCIE_NPM_VIEW_WAIT=3 scripts/npm-publish.sh "$tgz" 2>&1)" && fail "an invisible package passed"
