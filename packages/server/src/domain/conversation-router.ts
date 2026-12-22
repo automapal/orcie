@@ -4,7 +4,7 @@ import { roomLines } from "./agent-tools.js";
 import type { VaultEgress } from "./vault-egress.js";
 import { fitUsageBuckets, type UsageCounter } from "./usage.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
-import { ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
+import { CONNECTOR_RATE, ConnectorError, ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ConnectorTools, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
@@ -237,6 +237,10 @@ export function failureReason(e: unknown): { reason: NoticeReason; params: Notic
   const m = /The '([A-Za-z0-9._:-]{1,60})' model is not supported when using Codex with a ChatGPT account/.exec(msg);
   if (m) return { reason: "turn.codex_model_not_supported", params: { model: m[1]! }, text: `the '${m[1]}' model is not supported when using Codex with a ChatGPT account. Choose another model in its Resources, then send the message again.` };
   const c = connectorCode(e);
+  if (c === "rate_limited") return { reason: "turn.connector_rate_limited", params: { count: CONNECTOR_RATE.calls }, text: `its service allows ${CONNECTOR_RATE.calls} calls a minute; try again shortly.` };
+  // #229 s8: the service's HTTP status is a checked number, never its text [automapal-orcie-be].
+  const status = (e as ConnectorError).status;
+  if (c === "service_error" && Number.isInteger(status) && status! >= 100 && status! <= 599) return { reason: "turn.connector_service_error_status", params: { status: status! }, text: `its service answered with an error (HTTP ${status}). Try again later.` };
   if (c) { const [reason, text] = CONNECTOR_FAILURE[c]; return { reason, params: {}, text }; }
   return undefined;
 }
@@ -254,10 +258,10 @@ const CONNECTOR_FAILURE = {
 } as const satisfies Record<string, readonly [NoticeReason, string]>;
 type ConnectorFailureCode = keyof typeof CONNECTOR_FAILURE;
 
-/** A ConnectorError (adapters/https-connector.ts) by shape, so the domain does not import an adapter. `stopped` is the owner's Stop. */
+/** A ConnectorError's code (defined in ports, so the domain does not import an adapter). `stopped` is the owner's Stop. */
 function connectorCode(e: unknown): ConnectorFailureCode | undefined {
-  if (!(e instanceof Error) || !e.message.startsWith("connector ")) return undefined;
-  const code = (e as { code?: unknown }).code;
+  if (!(e instanceof ConnectorError)) return undefined;
+  const code: unknown = e.code;
   return typeof code === "string" && Object.hasOwn(CONNECTOR_FAILURE, code) ? code as ConnectorFailureCode : undefined;
 }
 

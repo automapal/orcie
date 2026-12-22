@@ -11,7 +11,7 @@ import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { failureReason } from "../src/domain/conversation-router.js";
-import { ConnectorError } from "../src/adapters/https-connector.js";
+import { ConnectorError } from "../src/adapters/https-connector.js"; // re-exported from ports (#229 s8)
 import { guestRestricted } from "../src/domain/guest-restricted.js";
 import { createBrowserOffNotice } from "../src/domain/browser-off.js";
 import { ownerSession } from "./browser-auth.js";
@@ -99,11 +99,15 @@ describe("#183 the reason helpers and ports", () => {
       unreachable: "could not be reached", service_error: "answered with an error", redirect: "somewhere else",
     } as const;
     for (const [code, words] of Object.entries(want)) {
-      const got = failureReason(new ConnectorError(code as keyof typeof want, 502));
-      expect(got).toEqual({ reason: `turn.connector_${code}`, params: {}, text: expect.stringContaining(words) });
-      expect(got!.text).not.toContain("502");
+      const got = failureReason(new ConnectorError(code as keyof typeof want));
+      expect(got).toEqual({ reason: `turn.connector_${code}`, params: code === "rate_limited" ? { count: 20 } : {}, text: expect.stringContaining(words) });
       expect(NOTICE_REASONS).toContain(got!.reason);
     }
+    // #229 s8: a checked HTTP status goes out as a number param on service_error only; no other code shows it [automapal-orcie-be].
+    expect(failureReason(new ConnectorError("service_error", 502))).toEqual({ reason: "turn.connector_service_error_status", params: { status: 502 }, text: expect.stringContaining("(HTTP 502)") });
+    expect(NOTICE_REASONS).toContain("turn.connector_service_error_status");
+    expect(failureReason(new ConnectorError("service_error", 99))!.reason).toBe("turn.connector_service_error");
+    expect(failureReason(new ConnectorError("timeout", 502))!.text).not.toContain("502");
     expect(failureReason(new ConnectorError("stopped"))).toBeUndefined();
     expect(failureReason(Object.assign(new Error("boom"), { code: "rate_limited" }))).toBeUndefined();
     expect(failureReason(Object.assign(new Error("connector x"), { code: "toString" }))).toBeUndefined();

@@ -343,6 +343,16 @@ export interface SessionRef {
 /** Why a container couldn't be reached: not running, no published port, no connection on the port, or an HTTP status. */
 export type ContainerDownReason = { cause: "not_running" | "no_port" } | { cause: "no_connect"; port: number } | { cause: "http"; status: number };
 
+/** #229: why a connected agent's call failed, as a code the router turns into one system notice. Never carries a credential or
+ *  message text; `status` is the service's HTTP status when it answered with one. */
+export type ConnectorErrorCode = "login_expired" | "unreachable" | "egress_refused" | "redirect" | "bad_reply" | "service_error" | "timeout" | "stopped" | "rate_limited";
+export class ConnectorError extends Error {
+  constructor(readonly code: ConnectorErrorCode, readonly status?: number) { super(`connector ${code}${status ? ` (${status})` : ""}`); }
+}
+/** #229 slice 6 (d229 Trust): at most `calls` requests to one agent's service in any `perMs` window, counted across all its
+ *  conversations. A turn over the rate sends nothing and fails as `rate_limited`; one call in flight per conversation is the router's. */
+export const CONNECTOR_RATE = { calls: 20, perMs: 60_000 } as const;
+
 /** A turn the provider ended with its own structured error code (P0b); any other failure is a plain Error. */
 export class ProviderTurnError extends Error {
   constructor(message: string, readonly code: "model_not_found" | "stopped_vault" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude" | "local_unreachable", /** For container_down: why the server couldn't reach the container (the doctor row's causes), as a code with its numbers. */ readonly reason?: ContainerDownReason) { super(message); }
