@@ -13,6 +13,8 @@ scripts/package-release.sh "$v" "$work/rel" >/dev/null 2>&1 || { echo "package-r
 printf '%s\n%s\n' "$v" "$(git rev-parse HEAD)" > "$work/rel/RELEASE"   # as release-brew.sh writes it
 tgz="$(scripts/package-npm.sh --from "$work/rel" "$v" "$work/npm")"
 if out="$(tools/check-npm-matches-release.sh "$work/rel" "$tgz" 2>&1)"; then ok "$out"; else no "a fresh pack doesn't match: $out"; fi
+if [ -n "$(find "$work/rel" -name '*.map' | head -1)" ]; then ok "the release has source maps"; else no "the release has no source maps (the strip below tests nothing)"; fi
+if tar -tzf "$tgz" | grep -q '\.map$'; then no "the npm tarball carries source maps"; else ok "the npm tarball carries no source maps"; fi
 cmp -s <(tar -xOzf "$tgz" package/RELEASE) "$work/rel/RELEASE" && ok "RELEASE (version and commit) is the same" || no "RELEASE differs"
 
 # Each difference must be caught.
@@ -25,5 +27,6 @@ repack "a missing file" 'rm LICENSE'
 repack "an extra file" 'echo x > extra.txt'
 repack "another version in package.json" 'sed -i.bak "s/\"version\": \"$v\"/\"version\": \"9.9.9\"/" package.json && rm package.json.bak'
 repack "no README" 'rm README.md'
+repack "a source map" 'echo "{}" > packages/server/dist/main.js.map'
 if scripts/package-npm.sh --from "$work/rel" 0.0.8 "$work/npm2" >/dev/null 2>&1; then no "package-npm accepted a release of another version"; else ok "package-npm refuses a release of another version"; fi
 [ "$fails" = 0 ] && echo "npm/release match test passed" || { echo "npm/release match test FAILED" >&2; exit 1; }
