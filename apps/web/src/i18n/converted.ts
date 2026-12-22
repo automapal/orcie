@@ -40,6 +40,7 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/ResourcesDialog.tsx": ["ResourcesDialog"],
   "src/ProfileFields.tsx": ["ProfileFields","Field"],
   "src/EditProfileForm.tsx": ["EditProfileForm"],
+  "src/SkillsSection.tsx": ["SkillsSection"],
   "src/RunbooksPanel.tsx": ["RunbooksPanel"],
   "src/ProfileHistory.tsx": ["ProfileHistory"],
   "src/HireForm.tsx": ["HireForm"],

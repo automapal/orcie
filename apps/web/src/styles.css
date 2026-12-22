@@ -1566,6 +1566,19 @@ select:disabled { opacity: .55; cursor: default; }
 .confirm-card { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--bad) 5%, var(--bg)); display: grid; gap: 10px; max-width: 760px; }
 .confirm-card p { margin: 0; font-size: 14px; line-height: 1.45; }
 .confirm-card .row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* #642: the agent's Claude Code skills picker (SkillsSection). [automapal-orcie-fe-4] */
+.profile-skills { display: grid; gap: 8px; max-width: 760px; }
+.profile-skills > button, .profile-skills .confirm-card > button { justify-self: start; }
+.skills-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.create-form .skills-list li > p.hint { margin: 2px 0 0 26px; }
+.skills-folder { margin-top: 6px; }
+.skill-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skills-folder { display: grid; gap: 6px; }
+.skills-folder > button { justify-self: start; }
+.skills-diff { margin: 0; display: grid; gap: 8px; }
+.skills-diff dd { margin: 0; }
+.skills-diff ul { margin: 4px 0 0; padding-left: 18px; max-height: 240px; overflow: auto; }
+.skills-diff code { font-size: 12px; overflow-wrap: anywhere; }
 /* C1: the name field and the address in Settings → Automapal cloud. */
 .cloud-name { display: grid; gap: 4px; margin: 8px 0; max-width: 420px; }
 .cloud-name label { font-weight: 600; }
