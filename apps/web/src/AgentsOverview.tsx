@@ -9,8 +9,9 @@ import { modelLabel, ownThenSignedIn, resourcesErrorText, type SizeChange } from
 import { compact, RanModel, totalTokensText, USAGE_TEXT } from "./UsageSection";
 import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
+import { ConnectorStatusChip, connectorOf } from "./ConnectedAgents";
 
-export interface OverviewAgent { readonly id: string; readonly name: string; readonly providerId?: string | undefined; readonly model?: string | undefined; readonly paused?: boolean | undefined; readonly status?: string | undefined }
+export interface OverviewAgent { readonly id: string; readonly name: string; readonly providerId?: string | undefined; readonly model?: string | undefined; readonly paused?: boolean | undefined; readonly status?: string | undefined; /** #229: a connected agent's service tag and sign-in status. */ readonly connector?: unknown }
 export interface OverviewRow { readonly key: string; readonly name: string; readonly agent?: OverviewAgent; readonly lines: Partial<Record<UsageRange, UsageLine>> }
 
 const priced = (l: UsageLine | undefined) => l?.pricedTokens ?? 0;
@@ -151,6 +152,8 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
                   <strong className="ov-name">{r.name}</strong>
                   {a ? <span className={`tag${a.paused ? " paused-agent-tag" : ""}`} data-testid={`overview-state-${r.key}`}>{a.paused ? tr("header.paused") : tr("tasks.state.running")}</span>
                     : <span className="tag" data-testid={`overview-state-${r.key}`}>{tr("overview.retired")}</span>}
+                  {/* #229: a connected agent whose service sign-in lapsed says so on its card (Sign in again is in Settings → Safety). */}
+                  {connectorOf(a)?.status === "login expired" ? <ConnectorStatusChip status="login expired" /> : null}
                   {a ? <ModelSwitch agent={a} providers={providers} onSet={onSet} onSignedOut={onSignedOut} /> : null}
                 </div>
                 {(() => {

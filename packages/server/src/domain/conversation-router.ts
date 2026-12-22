@@ -236,7 +236,29 @@ export function failureReason(e: unknown): { reason: NoticeReason; params: Notic
   const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
   const m = /The '([A-Za-z0-9._:-]{1,60})' model is not supported when using Codex with a ChatGPT account/.exec(msg);
   if (m) return { reason: "turn.codex_model_not_supported", params: { model: m[1]! }, text: `the '${m[1]}' model is not supported when using Codex with a ChatGPT account. Choose another model in its Resources, then send the message again.` };
+  const c = connectorCode(e);
+  if (c) { const [reason, text] = CONNECTOR_FAILURE[c]; return { reason, params: {}, text }; }
   return undefined;
+}
+
+/** #229: what a connected agent's failed call tells the owner, per connector error code. Fixed words: nothing from the service. */
+const CONNECTOR_FAILURE = {
+  rate_limited: ["turn.connector_rate_limited", "its service allows 20 calls a minute; try again shortly."],
+  login_expired: ["turn.connector_login_expired", "sign in to its service again in Settings → Safety."],
+  bad_reply: ["turn.connector_bad_reply", "its service sent a reply Orcie could not read. Send the message again; if it keeps happening, check the service."],
+  timeout: ["turn.connector_timeout", "its service took too long to answer. Send the message again or try later."],
+  egress_refused: ["turn.connector_egress_refused", "its service address is not one Orcie may send to (a private or local address). Check the address in Settings → Safety."],
+  unreachable: ["turn.connector_unreachable", "its service could not be reached. Check that the service is up, then send the message again."],
+  service_error: ["turn.connector_service_error", "its service answered with an error. Try again later."],
+  redirect: ["turn.connector_redirect", "its service tried to send the request somewhere else, so nothing was sent on. Check the address in Settings → Safety."],
+} as const satisfies Record<string, readonly [NoticeReason, string]>;
+type ConnectorFailureCode = keyof typeof CONNECTOR_FAILURE;
+
+/** A ConnectorError (adapters/https-connector.ts) by shape, so the domain does not import an adapter. `stopped` is the owner's Stop. */
+function connectorCode(e: unknown): ConnectorFailureCode | undefined {
+  if (!(e instanceof Error) || !e.message.startsWith("connector ")) return undefined;
+  const code = (e as { code?: unknown }).code;
+  return typeof code === "string" && Object.hasOwn(CONNECTOR_FAILURE, code) ? code as ConnectorFailureCode : undefined;
 }
 
 

@@ -13,6 +13,8 @@ export const NOTICE_REASONS = [
   "turn.provider_unavailable", "turn.provider_signed_out", "turn.no_provider_signed_in", "turn.model_not_supported", "turn.codex_model_not_supported",
   "turn.container_down", "turn.provider_limit", "turn.local_unreachable", "turn.host_folder_shared", "turn.host_not_claude", "turn.images_building", "turn.failed", "turn.no_answer",
   "turn.stopped_vault", "turn.restart_gave_up", "turn.model_reset",
+  "turn.connector_rate_limited", "turn.connector_login_expired", "turn.connector_bad_reply", "turn.connector_timeout", "turn.connector_egress_refused",
+  "turn.connector_unreachable", "turn.connector_service_error", "turn.connector_redirect",
   // Limits and wakes
   "limit.daily_reached", "wake.cap_in_a_row", "wake.cap_today", "wake.missed_while_away",
   // Shared rooms and the vault
