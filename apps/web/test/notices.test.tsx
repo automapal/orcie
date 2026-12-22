@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Api, ApiError } from "../src/api";
-import { parseNotices, type NoticeView } from "../src/notices-d94";
+import { parseNotices, shortFileName, type NoticeView } from "../src/notices-d94";
 import { NOTICE_TEXT, SecurityNotices } from "../src/SecurityNotices";
 import { applyEvent, initialState } from "../src/stream-state";
 
@@ -11,18 +11,19 @@ const at = "2026-12-08T10:00:00.000Z";
 const granted: NoticeView = { id: 7, action: "room_granted", room: "Ops", roomId: "room-ops", person: "Ada", device: "Safari on iPhone", deviceId: PHONE, createdAt: at };
 const vault: NoticeView = { id: 8, action: "vault_used", device: "Chrome on Windows", deviceId: HERE, createdAt: at };
 
-function mount(list: NoticeView[], over: Partial<Parameters<typeof SecurityNotices>[0]["api"]> = {}, rooms = [{ id: "room-ops" }]) {
+function mount(list: NoticeView[], over: Partial<Parameters<typeof SecurityNotices>[0]["api"]> = {}, rooms = [{ id: "room-ops" }], agents = [{ id: "ada", name: "Ada" }]) {
   let shown = list;
   const api = {
     notices: vi.fn(async () => shown),
     dismissNotice: vi.fn(async (id: number) => { shown = shown.filter((n) => n.id !== id); }),
     sessions: vi.fn(async () => [{ id: PHONE, current: false }, { id: HERE, current: true }] as never),
     revokeSession: vi.fn(async () => undefined),
+    browserClearDownloads: vi.fn(async (_a: string, name?: string) => { shown = shown.filter((n) => n.download?.file !== name); }),
     ...over,
   };
   const onCount = vi.fn();
   const onOpen = vi.fn();
-  const view = render(<SecurityNotices api={api} changes={0} rooms={rooms} onCount={onCount} onOpenConversation={onOpen} onSignedOut={() => undefined} />);
+  const view = render(<SecurityNotices api={api} changes={0} rooms={rooms} agents={agents} onCount={onCount} onOpenConversation={onOpen} onSignedOut={() => undefined} />);
   return { api, onCount, onOpen, view };
 }
 
@@ -154,5 +155,67 @@ describe("D94 notices: the Needs-you empty line", () => {
     await waitFor(() => expect(screen.getByTestId("needs-empty")).toHaveTextContent("Nothing else from your agents."));
     expect(screen.getByTestId("needs-empty")).not.toHaveTextContent("Nothing needs you right now.");
     expect(onNoticesCount).toHaveBeenCalledWith(1);
+  });
+});
+
+// #636 [automapal-orcie-fe-4]: a file an agent's browser saved, with a one-click "Allow agent to read" for just that file.
+describe("#636 download notices", () => {
+  const dl: NoticeView = { id: 20, action: "browser_download", device: "", createdAt: at, download: { agentId: "ada", file: "report {agent}.pdf" } };
+  it("parses browser.download and drops one whose agent or file it can't send back as-is", () => {
+    const n = parseNotices({ notices: [
+      { id: 20, type: "browser.download", agentId: "ada", file: "report.pdf", createdAt: at },
+      { id: 21, type: "browser.download", agentId: "../x", file: "a.pdf", createdAt: at },
+      { id: 22, type: "browser.download", agentId: "ada", file: "a\u202e.pdf", createdAt: at },
+      { id: 23, type: "browser.download", agentId: "ada", file: "x".repeat(2001), createdAt: at },
+      { id: 24, type: "browser.download", agentId: "ada", file: 5, createdAt: at },
+      { id: 25, type: "browser.download", agentId: "ada", file: "b.pdf", createdAt: "soon" },
+    ] });
+    expect(n).toEqual([{ id: 20, action: "browser_download", device: "", createdAt: at, download: { agentId: "ada", file: "report.pdf" } }]);
+  });
+  it("names the agent and file, and Allow clears just that file and reloads", async () => {
+    const { api, onCount } = mount([dl, granted]);
+    const card = (await screen.findAllByTestId("notice"))[0]!;
+    expect(card).toHaveTextContent("Ada's browser saved downloads/report {agent}.pdf from the web.");
+    expect(screen.getByRole("heading")).toHaveTextContent("Security notices");
+    fireEvent.click(screen.getByRole("button", { name: "Allow agent to read" }));
+    await waitFor(() => expect(api.browserClearDownloads).toHaveBeenCalledWith("ada", "report {agent}.pdf"));
+    await waitFor(() => expect(screen.queryByTestId("notice-allow")).toBeNull());
+    expect(api.dismissNotice).not.toHaveBeenCalled();
+    expect(onCount).toHaveBeenLastCalledWith(1);
+    expect(screen.getByRole("heading")).toHaveTextContent("New devices");
+  });
+  it("a long name gets a card with a cut-down name; Allow sends the full name", async () => {
+    const long = `${"a".repeat(1500)}.pdf`;
+    expect(parseNotices({ notices: [{ id: 26, type: "browser.download", agentId: "ada", file: long, createdAt: at }] })[0]?.download?.file).toBe(long);
+    expect(shortFileName("short.pdf")).toBe("short.pdf");
+    const cut = shortFileName(long);
+    expect(Array.from(cut)).toHaveLength(80); expect(cut.endsWith("aaaa.pdf")).toBe(true); expect(cut).toContain("\u2026");
+    expect(Array.from(shortFileName(`${"\u{1F600}".repeat(100)}.pdf`))).toHaveLength(80);
+    const { api } = mount([{ ...dl, download: { agentId: "ada", file: long } }]);
+    const text = await screen.findByTestId("notice-text");
+    expect(text).toHaveTextContent(cut); expect(text.textContent!.length).toBeLessThan(200); expect(text).toHaveAttribute("title", long);
+    fireEvent.click(screen.getByRole("button", { name: "Allow agent to read" }));
+    await waitFor(() => expect(api.browserClearDownloads).toHaveBeenCalledWith("ada", long));
+  });
+  it("a file no longer listed (404) dismisses the notice; another failure says try again", async () => {
+    const { api } = mount([dl], { browserClearDownloads: vi.fn(async () => { throw new ApiError(404); }) });
+    fireEvent.click(await screen.findByTestId("notice-allow"));
+    await waitFor(() => expect(api.dismissNotice).toHaveBeenCalledWith(20));
+    await waitFor(() => expect(screen.queryByTestId("notice")).toBeNull());
+    const b = mount([dl], { browserClearDownloads: vi.fn(async () => { throw new ApiError(500); }) });
+    fireEvent.click((await b.view.findAllByTestId("notice-allow"))[0]!);
+    expect(await b.view.findByTestId("notice-error")).toBeInTheDocument();
+  });
+  it("the api sends {name} for one file and {} for Clear", async () => {
+    const sent: string[] = [];
+    const f = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url) === "/api/session") return new Response(JSON.stringify({ personId: "o", displayName: "O", role: "owner", status: "approved", csrfToken: "t" }), { status: 200 });
+      sent.push(`${init?.method} ${String(url)} ${String(init?.body)}`);
+      return new Response(JSON.stringify({ removed: 1 }), { status: 200 });
+    });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    await api.browserClearDownloads("ada", "a.pdf"); await api.browserClearDownloads("ada");
+    expect(sent).toEqual(['POST /api/agents/ada/browser/downloads/clear {"name":"a.pdf"}', "POST /api/agents/ada/browser/downloads/clear {}"]);
   });
 });

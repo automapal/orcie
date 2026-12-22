@@ -14,14 +14,16 @@ import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
 import { openSqliteTurns } from "../src/adapters/sqlite-turns.js";
 import { openSqliteReminders } from "../src/adapters/sqlite-reminders.js";
+import { openSqliteDownloads, type DownloadStore } from "../src/adapters/sqlite-downloads.js";
+import { openSqliteNotices } from "../src/adapters/sqlite-notices.js";
 import type { Store } from "../src/ports.js";
 
-let dir: string; let has = true;
+let dir: string; let has = true; let real: DownloadStore | undefined;
 const clock = { now: () => new Date(Date.UTC(2026, 11, 21, 9, 0, 0)) };
 let store: Store; let router: Router; let fake: FakeProvider; let closers: Array<{ close(): void }>;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "orcie-dltaint-")); has = true;
+  dir = mkdtempSync(join(tmpdir(), "orcie-dltaint-")); has = true; real = undefined;
   store = openSqliteStore(dir, clock, "w");
   const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), audit = openSqliteAudit(dir, "w"), turns = openSqliteTurns(dir, "w");
   const delivery = openSqliteDelivery(dir, "w"), reminders = openSqliteReminders(dir, "w");
@@ -29,10 +31,10 @@ beforeEach(() => {
   const providers = createProviderRegistry(); providers.register(fake);
   const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint), undefined, reminders);
   router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, turns, reminders, onError: () => {},
-    downloads: { has: () => has } });
+    downloads: { has: (id) => (real ? real.has(id) : has) } });
   closers = [memory, sessions, audit, turns, delivery, reminders];
 });
-afterEach(() => { for (const h of closers) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { real?.close(); for (const h of closers) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
 
 async function turn(tool: string): Promise<boolean> {
   const a = store.agent("ada") ?? store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
@@ -54,5 +56,34 @@ describe("downloads taint the turn", () => {
   });
   it("a turn that calls only platform tools is not tainted by the downloads", async () => {
     expect(await turn("mcp__orcie__remember")).toBe(false);
+  });
+  it("#636: a file the owner allowed (cleared by name) is read untainted on the next turn; another listed file still taints", async () => {
+    real = openSqliteDownloads(dir);
+    const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    real.add(a.id, { name: "a.pdf", size: 5, sha256: "x" }, clock.now());
+    real.add(a.id, { name: "b.pdf", size: 5, sha256: "y" }, clock.now());
+    expect(await turn("Read")).toBe(true);
+    expect(real.clearOne(a.id, "a.pdf")).toBe(true);
+    expect(await turn("Read")).toBe(true); // b.pdf is still waiting for the owner
+    expect(real.clearOne(a.id, "b.pdf")).toBe(true);
+    expect(real.clearOne(a.id, "b.pdf")).toBe(false);
+    expect(await turn("Read")).toBe(false);
+  });
+});
+
+describe("#636 download notices", () => {
+  it("one per saved file, dismissed by file or for the whole agent, and other notices are kept", () => {
+    const n = openSqliteNotices(dir, "w");
+    n.add({ type: "access.unusual_device", action: "invite_created", device: "Firefox" } as never, clock.now());
+    const d = n.add({ type: "browser.download", agentId: "ada", file: "a.pdf" }, clock.now());
+    expect(d).toMatchObject({ type: "browser.download", agentId: "ada", file: "a.pdf" });
+    n.add({ type: "browser.download", agentId: "ada", file: "b.pdf" }, clock.now());
+    n.add({ type: "browser.download", agentId: "bo", file: "a.pdf" }, clock.now());
+    expect(n.open()).toHaveLength(4);
+    expect(n.dismissDownloads("ada", "a.pdf")).toBe(1);
+    expect(n.open().filter((x) => x.type === "browser.download").map((x) => x.type === "browser.download" && `${x.agentId}/${x.file}`)).toEqual(["bo/a.pdf", "ada/b.pdf"]);
+    expect(n.dismissDownloads("ada")).toBe(1);
+    expect(n.open().map((x) => x.type)).toEqual(["browser.download", "access.unusual_device"]);
+    n.close();
   });
 });

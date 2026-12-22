@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteDownloads } from "../src/adapters/sqlite-downloads.js";
+import { openSqliteNotices } from "../src/adapters/sqlite-notices.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import { keyPath, ownerSession } from "./browser-auth.js";
 
@@ -45,6 +46,26 @@ describe("browser downloads routes (#568)", () => {
     expect(seen).toEqual(["DELETE /downloads Bearer tok"]);
     expect(((await (await call("GET", "/api/agents/cy/browser/downloads")).json()) as { files: unknown[] }).files).toEqual([]);
     expect(JSON.stringify(await (await call("GET", "/api/audit")).json())).toContain("browser.downloads_cleared");
+  });
+  it("#636: {name} allows the agent to read one file: its row goes, the file stays (no agent call), audited", async () => {
+    const { call, seen, seed } = await boot(true);
+    seed();
+    for (const bad of [{ name: 5 }, { name: "" }, { name: "a.pdf", x: 1 }]) expect((await call("POST", "/api/agents/cy/browser/downloads/clear", bad)).status).toBe(400);
+    expect((await call("POST", "/api/agents/cy/browser/downloads/clear", { name: "b.pdf" })).status).toBe(404);
+    const c = await call("POST", "/api/agents/cy/browser/downloads/clear", { name: "a.pdf" });
+    expect(c.status).toBe(200); expect(await c.json()).toEqual({ removed: 1 });
+    expect(seen).toEqual([]);
+    expect(((await (await call("GET", "/api/agents/cy/browser/downloads")).json()) as { files: unknown[] }).files).toEqual([]);
+    expect(JSON.stringify(await (await call("GET", "/api/audit")).json())).toContain("browser.download_allowed");
+  });
+  it("#636: laying off the agent dismisses its download notices", async () => {
+    const { call, seed } = await boot(true);
+    seed();
+    const n = openSqliteNotices(dir, "default"); n.add({ type: "browser.download", agentId: "cy", file: "a.pdf" }, new Date()); n.close();
+    const open = async () => ((await (await call("GET", "/api/notices")).json()) as { notices: Array<{ type: string }> }).notices.filter((x) => x.type === "browser.download");
+    expect(await open()).toHaveLength(1);
+    expect((await call("POST", "/api/agents/cy/layoff", { confirm: "Cy" })).status).toBe(200);
+    expect(await open()).toEqual([]);
   });
   it("keeps the list (and so the taint) when the agent's storage can't be reached", async () => {
     const { call, seed } = await boot(false);

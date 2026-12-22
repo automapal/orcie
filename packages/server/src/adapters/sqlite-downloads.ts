@@ -14,6 +14,8 @@ export interface DownloadStore {
   has(agentId: string): boolean;
   /** Deletes all of the agent's rows; returns how many. Used by the owner's Clear and when the agent is deleted. */
   clear(agentId: string): number;
+  /** #636: deletes one row (the owner allowed the agent to read that file; the file stays). True when it was listed. */
+  clearOne(agentId: string, name: string): boolean;
   /** The per-file cap in MB (setting browser.downloadMaxMb); 100 until the owner sets it. */
   maxMb(): number;
   setMaxMb(mb: number): void;
@@ -38,6 +40,7 @@ export function openSqliteDownloads(dataDir: string): DownloadStore {
       .map((r) => ({ name: r.name, size: Number(r.size), sha256: r.sha256, savedAt: r.saved_at })),
     has: (a) => db.prepare("SELECT 1 FROM browser_downloads WHERE agent_id=? LIMIT 1").get(a) !== undefined,
     clear: (a) => Number(db.prepare("DELETE FROM browser_downloads WHERE agent_id=?").run(a).changes),
+    clearOne: (a, n) => Number(db.prepare("DELETE FROM browser_downloads WHERE agent_id=? AND name=?").run(a, n).changes) === 1,
     maxMb: () => { const r = db.prepare("SELECT value FROM browser_download_settings WHERE key='downloadMaxMb'").get() as { value: string } | undefined; const n = r ? Number(r.value) : NaN; return Number.isFinite(n) && n > 0 ? n : DEFAULT_DOWNLOAD_MAX_MB; },
     setMaxMb: (mb) => { if (!Number.isFinite(mb) || mb <= 0 || mb > 10_240) throw new Error("the cap must be between 1 and 10240 MB"); db.prepare("INSERT OR REPLACE INTO browser_download_settings (key, value) VALUES ('downloadMaxMb', ?)").run(String(mb)); },
     close: () => db.close(),
