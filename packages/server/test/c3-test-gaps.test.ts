@@ -8,11 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
+import { decodePairingCode } from "@orcie/contract";
 import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteSharedAgents } from "../src/adapters/sqlite-shared-agents.js";
 import { utcDay } from "../src/domain/budget.js";
-import { ownerSession } from "./browser-auth.js";
+import { base32Decode, codeAt } from "../src/domain/totp.js";
 
 type Mode = "direct" | "relayed";
 interface Node { dir: string; srv: RunningServer; call: (m: string, p: string, b?: unknown) => Promise<Response>; get: (p: string) => Promise<any>; ctl: (p: string, b: unknown) => Promise<Response>; turns: () => Promise<any[]> }
@@ -33,12 +34,34 @@ async function startRelay() {
   return await new Promise<number>((r) => (relay!.server as Server).listen(0, "127.0.0.1", () => r((relay!.server.address() as { port: number }).port)));
 }
 
-async function node(mode: Mode, name: string, relayPort: number): Promise<Node> {
-  const dir = mkdtempSync(join(tmpdir(), `orcie-c3rel-${name}-`));
+/** Signs in as the owner: on a fresh instance it sets up 2FA and keeps the secret; after a restart it passes 2FA with it. */
+const secrets = new Map<string, Buffer>();
+async function ownerLogin(url: string, dir: string): Promise<{ cookie: string; csrf: string }> {
+  const svc = { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` };
+  let cookie = ((await fetch(`${url}/api/test/login`, { method: "POST", headers: svc, body: JSON.stringify({ as: "owner" }) })).headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  const csrfOf = async () => (await (await fetch(`${url}/api/session`, { headers: { cookie } })).json() as { csrfToken: string }).csrfToken;
+  let csrf = await csrfOf();
+  const h = () => ({ "content-type": "application/json", cookie, "x-csrf-token": csrf });
+  let secret = secrets.get(dir), r: Response;
+  if (!secret) {
+    secret = base32Decode(((await (await fetch(`${url}/api/2fa/enroll`, { method: "POST", headers: h(), body: "{}" })).json()) as { secret: string }).secret);
+    secrets.set(dir, secret);
+    r = await fetch(`${url}/api/2fa/confirm`, { method: "POST", headers: h(), body: JSON.stringify({ code: codeAt(secret, Math.floor(Date.now() / 30_000)) }) });
+  } else {
+    // The next step's code: the enrolment code of this step was already used.
+    r = await fetch(`${url}/api/2fa/verify`, { method: "POST", headers: h(), body: JSON.stringify({ code: codeAt(secret, Math.floor(Date.now() / 30_000) + 1) }) });
+  }
+  if (!r.ok) throw new Error(`2fa: ${r.status} ${await r.text()}`);
+  cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] || cookie; csrf = await csrfOf();
+  return { cookie, csrf };
+}
+
+async function node(mode: Mode, name: string, relayPort: number, again?: string): Promise<Node> {
+  const dir = again ?? mkdtempSync(join(tmpdir(), `orcie-c3rel-${name}-`));
   const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, enforceDailyLimits: false, instanceName: name, peerTimers: false,
     ...(mode === "relayed" ? { relay: { url: `http://127.0.0.1:${relayPort}`, tunnelHost: "relay.orcie.automapal.com" } } : { peer: { host: "127.0.0.1", port: 0 } }) });
   const svc = { authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` };
-  let { cookie, csrf } = await ownerSession(srv.url, dir, true);
+  let { cookie, csrf } = await ownerLogin(srv.url, dir);
   const call = (method: string, path: string, body?: unknown) =>
     fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const n: Node = { dir, srv, call, get: async (p) => j(await call("GET", p)), ctl: (p, b) => fetch(`${srv.url}${p}`, { method: "POST", headers: { "content-type": "application/json", ...svc }, body: JSON.stringify(b) }),
@@ -97,18 +120,39 @@ describe.each<Mode>(["direct", "relayed"])("C3 test gaps over a %s link", (mode)
     expect(await p!.answer(p!.dm("first"))).toMatchObject({ t: "agent.reply" });
     const [c] = peerDms(a, ada); expect(c).toBeDefined();
     const label = async () => [...new Set((await msgs(a, c!.id)).filter((m) => m.senderRole === "member").map((m) => m.senderName))];
+    const pairingName = async () => (await peersOf(a)).find((q) => q.id === p!.aToX).name as string;
     const before = await label();
-    expect(before).toEqual([(await peersOf(a)).find((q) => q.id === p!.aToX).name]);
-    // The peer renames itself (its cloud name) and keeps talking, and a frame claims the new name as sender and org.
-    const svc = await p!.x.ctl("/api/test/cloud/register", {}); expect(svc.status).toBeLessThan(500);
-    await p!.x.call("POST", "/api/cloud/name", { name: "renamed-peer" });
+    expect(before).toEqual([await pairingName()]);
+    let asker = p!;
+    if (mode === "direct") {
+      // A peer's name is its instance name, sent once at pairing (the code and the bind frame); there is no rename route or
+      // frame. So the rename is the peer restarting on the same data under another name, then dialing A again with its pinned key.
+      // Relayed mode keeps only the forged-frame part: there the peer's address is its cloud name, and a cloud rename waits for
+      // the owner's approval at the cloud, which this harness can't give.
+      const { dir } = p!.x; await p!.x.srv.stop(); nodes = nodes.filter((n) => n !== p!.x);
+      await until(async () => (await peersOf(a)).find((q) => q.id === p!.aToX)?.connected === false);
+      const x2 = await node(mode, "renamed-peer", 0, dir);
+      // The peer now calls itself "renamed-peer": a fresh code it issues carries the new name.
+      const code = await j(await x2.call("POST", "/api/peers/codes", {}));
+      expect(decodePairingCode(code.code)?.n).toBe("renamed-peer");
+      await x2.srv.peers.reconnectNow();
+      await until(async () => (await peersOf(a)).find((q) => q.id === p!.aToX)?.connected === true);
+      const got: Got[] = [];
+      for (const t of ["agent.reply", "agent.refused"]) x2.srv.peers.register(t, (ctx) => { got.push({ t, ...(ctx.frame as any) }); });
+      asker = { ...p!, x: x2, got,
+        dm: (text: string) => { const dmId = randomUUID(); expect(x2.srv.peers.sendFrame(p!.xToA, "agent.dm", { ref: p!.ref, dmId, text })).toBe(true); return dmId; },
+        answer: async (dmId: string) => { await until(() => got.some((g) => g.dmId === dmId)); return got.find((g) => g.dmId === dmId)!; } };
+    }
+    // A frame that claims the new name as sender and org is ignored, not taken as the label.
     const forged = randomUUID();
-    p!.x.srv.peers.sendFrame(p!.xToA, "agent.dm", { ref: p!.ref, dmId: forged, text: "forged", sender: "Renamed", org: "Renamed", agentId: "x" });
-    await p!.answer(forged);
-    expect(await p!.answer(p!.dm("second"))).toMatchObject({ t: "agent.reply" });
+    asker.x.srv.peers.sendFrame(asker.xToA, "agent.dm", { ref: asker.ref, dmId: forged, text: "forged", sender: "renamed-peer", org: "renamed-peer", agentId: "x" });
+    await asker.answer(forged);
+    expect(await asker.answer(asker.dm("second"))).toMatchObject({ t: "agent.reply" });
     expect(peerDms(a, ada)).toHaveLength(1);
+    expect((await msgs(a, c!.id)).some((m) => m.text === "second")).toBe(true);
     expect(await label()).toEqual(before);
-    expect((await peersOf(a)).find((q) => q.id === p!.aToX).name).toBe(before[0]);
+    expect(await pairingName()).toBe(before[0]);
+    expect(before[0]).not.toBe("renamed-peer");
   }, 60_000);
 
   it("test 4: two peers get separate conversations with one shared agent; each prompt holds only its own and never the owner's DM text", async () => {
