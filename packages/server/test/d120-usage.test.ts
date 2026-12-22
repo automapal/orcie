@@ -303,3 +303,19 @@ describe("#474: usage rows carry the provider account", () => {
     expect(rows.map((r) => [r.providerAccountId, r.turns]).sort()).toEqual([["a1", 2], ["default", 1]]);
   });
 });
+
+describe("#454: usage per model that ran", () => {
+  const r = (model: string, out: number, turns: number, providerId = "host") => ({ day: "2026-12-14", personKey: "p_mia", agentId: "mac", providerId, model, turns, inputTokens: 10 * out, cacheWriteTokens: 0, cacheReadTokens: 5, outputTokens: out, estTurns: 0 });
+  it("models lists each model's tokens and turns, most priced tokens first, summing days and people", () => {
+    const rows = [r("sonnet", 100, 2), { ...r("sonnet", 50, 1), day: "2026-12-13", personKey: "p_owner" }, r("claude-opus-4-1", 400, 1)];
+    const v = usageView("7d", rows, undefined, () => ({ name: "Mac", providerId: "host", model: "sonnet" }), () => "Mia");
+    expect(v.agents[0]!.models).toEqual([
+      { model: "claude-opus-4-1", providerId: "host", tokens: { inputTokens: 4000, cacheWriteTokens: 0, cacheReadTokens: 5, outputTokens: 400, legacyTokens: 4400, pricedTokens: 4401 }, turns: 1 },
+      { model: "sonnet", providerId: "host", tokens: { inputTokens: 1500, cacheWriteTokens: 0, cacheReadTokens: 10, outputTokens: 150, legacyTokens: 1650, pricedTokens: 1651 }, turns: 3 },
+    ]);
+  });
+  it("is absent for rows that name neither provider nor model", () => {
+    const v = usageView("today", [r("", 10, 1, "")], undefined, () => ({ name: "Mac", providerId: "host", model: "sonnet" }), () => "Mia");
+    expect(v.agents[0]).not.toHaveProperty("models");
+  });
+});

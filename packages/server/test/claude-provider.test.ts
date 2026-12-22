@@ -218,6 +218,15 @@ describe("claude provider", () => {
     const out = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" }));
     expect(out).toEqual([{ type: "usage", inputTokens: 10, cacheWriteTokens: 20, cacheReadTokens: 30, outputTokens: 40, estimated: true }]);
   });
+  it("#454: passes the model that ran and its per-model split through, dropping an odd id", async () => {
+    const { provider, credentials } = await setup(() => ndjson(
+      { type: "session", id: "s-1" }, { type: "ran", model: "claude-haiku-4-5" }, { type: "ran", model: "bad id!" },
+      { type: "models", models: [{ model: "claude-haiku-4-5", inputTokens: 1, cacheWriteTokens: 2, cacheReadTokens: 3, outputTokens: 4 }, { model: "no good", inputTokens: 9 }] },
+    ));
+    credentials.put("provider", "claude", OAUTH);
+    const out = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" }));
+    expect(out).toEqual([{ type: "ran", model: "claude-haiku-4-5" }, { type: "models", models: [{ model: "claude-haiku-4-5", inputTokens: 1, cacheWriteTokens: 2, cacheReadTokens: 3, outputTokens: 4 }] }]);
+  });
   it("commander 3b: a container that isn't running or doesn't take the connection fails the turn as container_down", async () => {
     const { provider, runtime } = await setup(() => ndjson());
     await runtime.stop("alice");

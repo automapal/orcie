@@ -30,6 +30,10 @@ export type TurnLine =
   | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; output?: string; exitCode?: number; signal?: string; errorSummary?: string }
   /** #374: raw token buckets: uncached input, cache write, cache read and output. */
   | { type: "usage"; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; estimated?: boolean }
+  /** #454: a model the CLI says it ran (init line, an assistant message). */
+  | { type: "ran"; model: string }
+  /** #454: the result line's `modelUsage`: the four buckets of each model that ran the turn. */
+  | { type: "models"; models: { model: string; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number }[] }
   /** `code` only from the provider's own structured error field, never from message text (P0b). */
   | { type: "error"; message: string; code?: "model_not_found" };
 
@@ -125,17 +129,21 @@ const resultContent = (c: unknown): string =>
 const resultText = (c: unknown): string => resultContent(c).slice(0, 2000);
 const isRefusal = (t: string): boolean => REFUSED.test(t.replace(/^\s*<tool_use_error>\s*/, "").replace(/^PreToolUse:\S+ hook (?:error|blocking error)[^:\n]*:\s*/, ""));
 
+/** #454: a model id as the CLI names it: short, no spaces; anything else (the "<synthetic>" placeholder, junk) is not a model. */
+const ranId = (v: unknown): string | undefined => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/.test(v) ? v : undefined;
+
 /** Maps one line of the Claude CLI's stream-json output to turn lines. Unknown shapes give nothing. */
 export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {}): TurnLine[] {
   let j: unknown;
   try { j = JSON.parse(line); } catch { return []; }
   if (!isObj(j)) return [];
   const out: TurnLine[] = [];
-  if (j["type"] === "system" && j["subtype"] === "init" && validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
+  if (j["type"] === "system" && j["subtype"] === "init" && validSession(j["session_id"])) { out.push({ type: "session", id: j["session_id"] }); const m = ranId(j["model"]); if (m) out.push({ type: "ran", model: m }); }
   // The CLI marks a model the API doesn't know with `"error": "model_not_found"` on a synthetic assistant message (seen with
   // claude 2.x: api_error_status 404, terminal_reason api_error). That field, not the text, is what we read (P0b).
   else if (j["type"] === "assistant" && j["error"] === "model_not_found") out.push({ type: "error", message: "the provider reports that this model doesn't exist", code: "model_not_found" });
   else if (j["type"] === "assistant" && isObj(j["message"]) && Array.isArray(j["message"]["content"])) {
+    const ranM = ranId(j["message"]["model"]); if (ranM) out.push({ type: "ran", model: ranM });
     for (const b of j["message"]["content"] as unknown[]) {
       if (!isObj(b)) continue;
       if (b["type"] === "text" && typeof b["text"] === "string" && b["text"] !== "") out.push({ type: "text", text: b["text"] });
@@ -175,6 +183,11 @@ export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {})
       // and legacy totals are derived once on the server, not folded into inputTokens here.
       const u = j["usage"];
       out.push({ type: "usage", inputTokens: num(u["input_tokens"]), cacheWriteTokens: num(u["cache_creation_input_tokens"]), cacheReadTokens: num(u["cache_read_input_tokens"]), outputTokens: num(u["output_tokens"]) });
+    }
+    if (isObj(j["modelUsage"])) {
+      const models = Object.entries(j["modelUsage"]).slice(0, 8).flatMap(([k, v]) => { const m = ranId(k); return m && isObj(v)
+        ? [{ model: m, inputTokens: num(v["inputTokens"]), cacheWriteTokens: num(v["cacheCreationInputTokens"]), cacheReadTokens: num(v["cacheReadInputTokens"]), outputTokens: num(v["outputTokens"]) }] : []; });
+      if (models.length > 0) out.push({ type: "models", models });
     }
     if (j["is_error"] === true) out.push({ type: "error", message: typeof j["result"] === "string" ? j["result"].slice(0, 500) : "turn failed" });
   }

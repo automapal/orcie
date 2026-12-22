@@ -2661,6 +2661,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return `${base}/api/lan-signin?token=${token}`;
   };
   let linkHost = () => "127.0.0.1";
+  // #454: the newest model mismatch per agent in the last 24 hours (audited once per agent per UTC day), read from the audit log.
+  const recentModelMismatch = (): Map<string, { set: string; ran: string; lastAt: string }> => {
+    const out = new Map<string, { set: string; ran: string; lastAt: string }>();
+    const since24 = clock.now().getTime() - 86_400_000;
+    for (let before: number | undefined, n = 0; n < 10; n++) {
+      const page = audit.page({ limit: 200, kind: "turn.model_mismatch", ...(before !== undefined ? { before } : {}) });
+      for (const e of page) {
+        if (Date.parse(e.at) < since24) return out;
+        if (!e.agentId || out.has(e.agentId)) continue;
+        try { const d = JSON.parse(e.detail) as { set?: unknown; ran?: unknown }; if (typeof d.set === "string" && typeof d.ran === "string") out.set(e.agentId, { set: d.set, ran: d.ran, lastAt: e.at }); } catch { /* not ours */ }
+      }
+      if (page.length < 200) break;
+      before = page[page.length - 1]!.id;
+    }
+    return out;
+  };
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     baseHeaders(res);
     try {
@@ -5477,7 +5493,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const names = usageStore.names();
           return send(res, 200, usageView(r, usageStore.rows(usageFromDay(r, clock.now())), usageStore.firstDay(),
             (id) => { const a = known.get(id); return a ? { name: a.name, providerId: a.providerId, model: a.model } : undefined; },
-            (key) => usagePersonName(key, usagePerson, names), clock.now()));
+            (key) => usagePersonName(key, usagePerson, names), clock.now(), new Set(recentModelMismatch().keys())));
         }
         // #393: what each agent did in a range, owners only (route table). Counts only, from the stores; see contract/agent-activity.ts.
         case "GET /api/agents/activity": {
@@ -5499,12 +5515,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           for (const t of tasks.doneSince(sinceIso)) { const e = at(t.agentId); e.tasksDone++; for (const u of `${t.result}\n${t.evidence}`.match(prUrl) ?? []) e.prs.add(u); }
           const rs = router.replyStats(from);
           const links = vault?.list().filter((e) => e.kind === "code_host") ?? [];
+          // #454: the newest model mismatch per agent in the last 24 hours (audited once per agent per UTC day), not the range.
+          const mismatch = recentModelMismatch();
           const rows = [...sum].flatMap(([id, e]) => {
             const k = known.get(id);
             if (!k || e.messages + e.turns + e.actions + e.tasksDone === 0) return [];
             return [{ agentId: id, name: k.a.name, retired: k.retired, messages: e.messages, turns: e.turns, actions: e.actions, tasksDone: e.tasksDone,
               noReplyTurns: rs.get(id)?.noReply ?? 0, replyTurns: rs.get(id)?.turns ?? 0, noReplyRate: rs.get(id)?.turns ? rs.get(id)!.noReply / rs.get(id)!.turns : null,
-              agentOnlyRuns: rs.get(id)?.runs ?? 0, prsLinked: links.some((l) => codeHostGrant(l, k.a) !== undefined) ? e.prs.size : null }];
+              agentOnlyRuns: rs.get(id)?.runs ?? 0, prsLinked: links.some((l) => codeHostGrant(l, k.a) !== undefined) ? e.prs.size : null,
+              ...(mismatch.has(id) ? { modelMismatch: mismatch.get(id)! } : {}) }];
           }).sort((x, y) => (y.messages + y.turns + y.actions + y.tasksDone) - (x.messages + x.turns + x.actions + x.tasksDone) || x.name.localeCompare(y.name));
           return send(res, 200, { range: r, from, agents: rows });
         }

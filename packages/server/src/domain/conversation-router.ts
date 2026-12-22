@@ -1,4 +1,4 @@
-import { modelNotSupportedText, modelSupported, PROVIDERS, usagePricedTokens, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type NoticeParams, type NoticeReason, type ReminderView } from "@orcie/contract";
+import { modelNotSupportedText, modelSupported, PROVIDERS, usagePricedTokens, usageSameModel, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type NoticeParams, type NoticeReason, type ReminderView } from "@orcie/contract";
 import { scrubTokens } from "./scrub-tokens.js";
 import { roomLines } from "./agent-tools.js";
 import type { VaultEgress } from "./vault-egress.js";
@@ -298,6 +298,8 @@ export function createRouter(d: RouterDeps): Router {
   const review: Review | undefined = d.review ?? (d.delivery.review ? createReview({
     src: d.delivery.review, agentName: (id) => d.store.agent(id)?.name, members: (c) => d.delivery.members(c), isMirror: () => false, trusted: (c) => d.delivery.trusted(c), peerLabel: () => undefined,
   }) : undefined);
+  /** #454: agent and UTC day pairs whose model mismatch was already audited (in memory). */
+  const mismatchAudited = new Set<string>();
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   /** `perTurn`: said again once anything but a notice was posted since (a failure answers each message); else once per condition. */
   /** `agentId`: the agent the notice is about, kept with a code only, for the owner's client (Restart it, open its DM). */
@@ -644,6 +646,9 @@ export function createRouter(d: RouterDeps): Router {
       const day = utcDay(d.clock.now());
       let sawUsage = false;
       let usageEstimated = false;
+      // #454: the models the runtime says ran this turn, and their own buckets when it splits them.
+      const ranIds = new Set<string>();
+      let ranSplit: { model: string; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number }[] = [];
       // D120: who this turn counts to, and its four token buckets as the provider reports them.
       const payer = d.usage?.payer(conversationId, unseen) ?? "system";
       d.usage?.started(agentId, conversationId, payer);
@@ -835,6 +840,8 @@ export function createRouter(d: RouterDeps): Router {
               streamItem = id;
             }
           }
+          else if (ev.type === "ran") { if (ranIds.size < 8) ranIds.add(ev.model); }
+          else if (ev.type === "models") { ranSplit = ev.models; for (const m of ev.models) if (ranIds.size < 8) ranIds.add(m.model); }
           else if (ev.type === "usage") {
             sawUsage = true;
             if (ev.estimated === true) usageEstimated = true;
@@ -895,7 +902,36 @@ export function createRouter(d: RouterDeps): Router {
         // A batch counts once, as agent_usage charges it (backend on d43bb5eb): max(earlier attempts, this one). A retry only follows a
         // kill, and a killed attempt never reached this line, so the batch's turn and the tokens it charged are counted here, once.
         const counted = fitUsageBuckets(usage, Math.max(priorT, usagePriced));
-        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, providerAccountId: agent.providerAccountId, payer, ...counted, estimated: !sawUsage || usageEstimated, turn: true });
+        const estimatedNow = !sawUsage || usageEstimated;
+        // #454: a model that is not the one the agent is set to (aliases aside) is recorded under its own id and audited, once per agent per day.
+        const recorded = (m: string) => (usageSameModel({ providerId: agent.providerId, model: m }, agent) ? agent.model : m);
+        const foreign = [...ranIds].find((m) => !usageSameModel({ providerId: agent.providerId, model: m }, agent));
+        if (foreign !== undefined && d.usage) {
+          const dayKey = `${agentId}|${day}`;
+          if (!mismatchAudited.has(dayKey)) {
+            mismatchAudited.add(dayKey);
+            if (mismatchAudited.size > 5000) mismatchAudited.clear();
+            d.audit.record({ kind: "turn.model_mismatch", agentId, conversationId, detail: JSON.stringify({ set: agent.model, ran: foreign.slice(0, 120) }) }, d.clock.now());
+          }
+        }
+        if (ranSplit.length > 0 && sawUsage && !estimatedNow) {
+          // Each model's own buckets; what the turn's total holds beyond them (a retry's top-up) goes to the model with the most output.
+          const rows = new Map<string, { inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number }>();
+          for (const m of ranSplit) {
+            const k = recorded(m.model), r = rows.get(k) ?? { inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
+            r.inputTokens += countTokens(m.inputTokens); r.cacheWriteTokens += countTokens(m.cacheWriteTokens); r.cacheReadTokens += countTokens(m.cacheReadTokens); r.outputTokens += countTokens(m.outputTokens);
+            rows.set(k, r);
+          }
+          const list = [...rows].sort((a, b) => b[1].outputTokens - a[1].outputTokens);
+          const top = list[0]![1];
+          for (const b of ["inputTokens", "cacheWriteTokens", "cacheReadTokens", "outputTokens"] as const) {
+            const rest = counted[b] - list.reduce((n, [, r]) => n + r[b], 0);
+            if (rest > 0) top[b] += rest;
+          }
+          list.forEach(([model, r], i) => d.usage?.count({ agentId, providerId: agent.providerId, model, providerAccountId: agent.providerAccountId, payer, ...r, estimated: false, turn: i === 0 }));
+        } else {
+          d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, providerAccountId: agent.providerAccountId, payer, ...counted, estimated: estimatedNow, turn: true });
+        }
         d.usage?.ended(agentId, conversationId);
         if (lateCounted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.

@@ -19,6 +19,13 @@ describe("claude stream parsing", () => {
       .toEqual([{ type: "usage", inputTokens: 3, cacheWriteTokens: 2, cacheReadTokens: 10, outputTokens: 4 }]);
     expect(parseClaudeLine(JSON.stringify({ type: "result", is_error: true, result: "bad login" }))).toEqual([{ type: "error", message: "bad login" }]);
   });
+  it("#454: reads the model that ran from init, assistant lines and the result's modelUsage; refuses an odd id", () => {
+    expect(parseClaudeLine(JSON.stringify({ type: "system", subtype: "init", session_id: "abc-123", model: "claude-sonnet-4-5" }))).toEqual([{ type: "session", id: "abc-123" }, { type: "ran", model: "claude-sonnet-4-5" }]);
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { model: "claude-haiku-4-5", content: [{ type: "text", text: "hi" }] } }))).toEqual([{ type: "ran", model: "claude-haiku-4-5" }, { type: "text", text: "hi" }]);
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { model: "bad model\n<x>", content: [] } }))).toEqual([]);
+    expect(parseClaudeLine(JSON.stringify({ type: "result", usage: { input_tokens: 5, output_tokens: 6 }, modelUsage: { "claude-sonnet-4-5": { inputTokens: 3, outputTokens: 4, cacheReadInputTokens: 1, cacheCreationInputTokens: 2, costUSD: 0.1 }, "bad id!": { inputTokens: 9 } } })))
+      .toEqual([{ type: "usage", inputTokens: 5, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 6 }, { type: "models", models: [{ model: "claude-sonnet-4-5", inputTokens: 3, cacheWriteTokens: 2, cacheReadTokens: 1, outputTokens: 4 }] }]);
+  });
   it("ignores junk and unsafe session ids", () => {
     for (const l of ["", "not json", "[]", "null", JSON.stringify({ type: "system", subtype: "init", session_id: "--x" })]) expect(parseClaudeLine(l)).toEqual([]);
   });

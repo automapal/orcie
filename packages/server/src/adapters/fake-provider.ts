@@ -20,7 +20,7 @@ export const defaultEcho = (text: string): string => /^\s*echo\s*:/i.test(text) 
  * until POST /api/test/release, then ends ok. It does not reach the platform's tool handler.
  */
 export type ScriptedUsage = { readonly inputTokens?: number; readonly cacheWriteTokens?: number; readonly cacheReadTokens?: number; readonly outputTokens?: number; readonly estimated?: boolean };
-export type ScriptedReply = string | { blocks: readonly string[] } | { text?: string; tools?: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error"; input?: string; output?: string; exitCode?: number; signal?: string; errorSummary?: string }>; usage?: ScriptedUsage | null }
+export type ScriptedReply = string | { blocks: readonly string[] } | { text?: string; tools?: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error"; input?: string; output?: string; exitCode?: number; signal?: string; errorSummary?: string }>; usage?: ScriptedUsage | null; /** #454: the model the CLI says ran, and its per-model split. */ ran?: string; models?: ReadonlyArray<{ model: string } & ScriptedUsage> }
   /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
   | { fail: "model_not_found" | "transient" | "stopped_vault" | "restricted_unsupported" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude" };
 
@@ -74,9 +74,13 @@ export class FakeProvider implements AiProvider {
       // `blocks`: one text event per block, like a provider that narrates between its steps.
       const blocks = typeof next === "object" && next !== null && "blocks" in next ? next.blocks : [reply];
       const u = typeof next === "object" && next !== null && "usage" in next ? next.usage : undefined;
+      const ran = typeof next === "object" && next !== null && "ran" in next ? next.ran : undefined;
+      const split = typeof next === "object" && next !== null && "models" in next ? next.models : undefined;
       const events: TurnEvent[] = [
+        ...(ran ? [{ type: "ran" as const, model: ran }] : []),
         ...blocks.map((text) => ({ type: "text" as const, text })),
         ...(u === null ? [] : [{ type: "usage" as const, inputTokens: u?.inputTokens ?? input.prompt.length, cacheWriteTokens: u?.cacheWriteTokens ?? 0, cacheReadTokens: u?.cacheReadTokens ?? 0, outputTokens: u?.outputTokens ?? input.prompt.length + 6, ...(u?.estimated === true ? { estimated: true } : {}) }]),
+        ...(split ? [{ type: "models" as const, models: split.map((m) => ({ model: m.model, inputTokens: m.inputTokens ?? 0, cacheWriteTokens: m.cacheWriteTokens ?? 0, cacheReadTokens: m.cacheReadTokens ?? 0, outputTokens: m.outputTokens ?? 0 })) }] : []),
       ];
       return { fail, calls, events };
     };
