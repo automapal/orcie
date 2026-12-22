@@ -94,6 +94,7 @@ tools/test-workflows.sh || fail "the workflows must stay workflow_dispatch only,
 tools/test-ci-pass-line.sh || fail "the pass-line builder's own tests failed"
 tools/test-walk-226.sh || fail "the #226 walk script's own tests failed"
 node --test tools/release-status.test.mjs > /dev/null || fail "the release-status tool's own tests failed"
+node --test tools/test-changed.test.mjs > /dev/null || fail "the changed-code test picker's own tests failed"
 
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
   (ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser tools/e2e.sh)
