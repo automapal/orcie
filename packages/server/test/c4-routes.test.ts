@@ -3,14 +3,16 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { ownerSession } from "./browser-auth.js";
 
+// #2872 [automapal-orcie-be-3]: two real servers per test; under a parallel release run these took 22–48 s, past the 20 s default.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 let dirs: string[] = []; let servers: RunningServer[] = [];
 const j = (r: Response) => r.json() as Promise<any>;
 async function instance(name: string, enroll = true) {
-  const dir = mkdtempSync(join(tmpdir(), "orcie-c4r-")); dirs.push(dir);
+  const dir = mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "orcie-c4r-")); dirs.push(dir);
   const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, instanceName: name, peerTimers: false, peer: { host: "127.0.0.1", port: 0 } });
   servers.push(srv);
   const { cookie, csrf } = await ownerSession(srv.url, dir, enroll);
@@ -22,7 +24,7 @@ async function instance(name: string, enroll = true) {
 type I = Awaited<ReturnType<typeof instance>>;
 beforeEach(() => { dirs = []; servers = []; });
 afterEach(async () => { for (const s of servers) await s.stop(); for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-const until = async (f: () => Promise<boolean> | boolean, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
+const until = async (f: () => Promise<boolean> | boolean, ms = 20_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
 const peersOf = async (x: I) => (await x.get("/api/peers")).peers as any[];
 async function pair(a: I, b: I) {
   const code = await j(await a.call("POST", "/api/peers/codes", {}));
