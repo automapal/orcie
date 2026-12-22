@@ -69,6 +69,20 @@ describe("claude sign-in where the CLI is missing", () => {
     expect(redactTokens(`a ${TOKEN} b`)).toBe("a sk-ant-…(hidden) b");
   });
 
+  it("shows a prompt that has no newline at once (#191)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-csi-"));
+    const stub = join(dir, "docker");
+    writeFileSync(stub, `#!/bin/sh\nprintf 'Paste code here > '\nsleep 1\nprintf '%s\\n' "${TOKEN}"\n`);
+    chmodSync(stub, 0o755);
+    const shown: string[] = []; let atPrompt = false;
+    vi.spyOn(process.stdout, "write").mockImplementation(((c: unknown) => { shown.push(String(c)); return true; }) as never);
+    const done = createClaudeProvider({ runtime: {} as never, credentials: openFileCredentials(dir, "default"), agentToken: () => undefined, signInCmd: { cmd: stub, args: [] } }).signIn();
+    await new Promise<void>((r) => { const t = setInterval(() => { if (shown.join("").includes("Paste code here")) { atPrompt = true; clearInterval(t); r(); } }, 20); setTimeout(() => { clearInterval(t); r(); }, 800); });
+    expect(atPrompt).toBe(true);
+    await done;
+    expect(shown.join("")).not.toContain(TOKEN.slice(0, 30));
+  });
+
   it("wiring: host CLI wins, else the image with a notice, else the paste prompt; --paste never runs a tool", () => {
     expect(claudeSignInPlan({ paste: false, claudeBin: "/b/claude", dockerBin: "/b/docker", image: "i:1" })).toEqual({ signInCmd: { cmd: "/b/claude", args: ["setup-token"] }, skipRun: false });
     const viaImage = claudeSignInPlan({ paste: false, dockerBin: "/b/docker", image: "i:1" });

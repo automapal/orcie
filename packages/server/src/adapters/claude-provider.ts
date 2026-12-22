@@ -35,9 +35,9 @@ export function claudeProviderKeys(credentials: CredentialStore) {
 }
 const TOKEN_PATTERN = /sk-ant-[A-Za-z0-9_-]{20,}/;
 
-/** Pulls the long-lived subscription token out of the CLI's sign-in output. */
 /** Output with every token-shaped string hidden, for anything that is shown or logged. */
 export const redactTokens = (text: string): string => text.replace(new RegExp(TOKEN_PATTERN.source, "g"), "sk-ant-…(hidden)");
+/** Pulls the long-lived subscription token out of the CLI's sign-in output. */
 export const extractToken = (output: string): string | undefined => TOKEN_PATTERN.exec(output)?.[0];
 
 type Line = { type: string; [k: string]: unknown };
@@ -104,8 +104,13 @@ const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args
   const echo = (text: string) => { process.stdout.write(redactTokens(text)); };
   child.stdout.on("data", (d: Buffer) => {
     const s = d.toString(); out += s; pending += s;
-    const cut = pending.lastIndexOf("\n");
-    if (cut >= 0) { echo(pending.slice(0, cut + 1)); pending = pending.slice(cut + 1); }
+    // Show text at once (a prompt has no newline), but hold back anything that may be, or become, a token.
+    const at = pending.indexOf("sk-ant");
+    let keep = "";
+    if (at >= 0) { const run = /^sk-ant[A-Za-z0-9_-]*/.exec(pending.slice(at))![0]; if (at + run.length === pending.length) { keep = pending.slice(at); pending = pending.slice(0, at); } }
+    else for (let k = 5; k >= 1; k--) if (pending.endsWith("sk-ant".slice(0, k))) { keep = pending.slice(-k); pending = pending.slice(0, -k); break; }
+    if (pending) echo(pending);
+    pending = keep;
   });
   child.on("error", reject);
   child.on("close", (code) => { if (pending) echo(pending); pending = ""; return code === 0 ? resolve(out) : reject(new Error(`claude sign-in exited with code ${code}`)); });
