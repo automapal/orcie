@@ -593,6 +593,39 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(await up(w.deps)).toBe(0);
     expect(builds).toEqual([]);
   });
+  it("#579: setup keeps images already labelled with this build and builds only the others", async () => {
+    const { w, builds } = labelled({ [T.agent]: BUILD, [T.codex]: BUILD });
+    expect(await setup(w.deps)).toBe(0);
+    expect(builds).toEqual(["packages/browser/Dockerfile", "packages/agent/Dockerfile.gemini"]);
+  });
+  /** A registry: `pull` of a name in `published` succeeds and gives it that label. */
+  function withRegistry(w: ReturnType<typeof labelled>, labels: Record<string, string>, published: Record<string, string>) {
+    const run = w.w.deps.run;
+    w.w.deps = { ...w.w.deps, imageRegistry: "ghcr.io/automapal", run: async (cmd, args, o) => {
+      if (cmd === "docker" && args[0] === "pull") { w.w.ran.push(`docker ${args.join(" ")}`); const l = published[args[1]!]; if (l) labels[args[1]!] = l; return { code: l ? 0 : 1, stdout: "", stderr: "" }; }
+      if (cmd === "docker" && args[0] === "tag") { w.w.ran.push(`docker ${args.join(" ")}`); labels[args[2]!] = labels[args[1]!]!; return { code: 0, stdout: "", stderr: "" }; }
+      return run(cmd, args, o);
+    } };
+    return w;
+  }
+  it("#581: a release pulls its prebuilt images, keeps one only when its label is this build, and builds the rest", async () => {
+    const labels: Record<string, string> = {};
+    const r = withRegistry(labelled(labels), labels, {
+      [`ghcr.io/automapal/${T.agent}`]: BUILD, [`ghcr.io/automapal/${T.browser}`]: BUILD,
+      [`ghcr.io/automapal/${T.codex}`]: "0.0.37+55f1450", // published, but another build: never used
+    });
+    expect(await setup(r.w.deps)).toBe(0);
+    expect(r.builds).toEqual(["packages/agent/Dockerfile.codex", "packages/agent/Dockerfile.gemini"]);
+    expect(r.w.ran).toContain(`docker tag ghcr.io/automapal/${T.agent} ${T.agent}`);
+    expect(r.w.ran).not.toContain(`docker tag ghcr.io/automapal/${T.codex} ${T.codex}`);
+    expect(labels[T.agent]).toBe(BUILD);
+    expect(readSettings(r.w.deps)?.codexImage).toBeDefined();
+  });
+  it("#581: no registry (a clone, mirrors, ORCIE_IMAGE_REGISTRY=off): nothing is pulled", async () => {
+    const { w } = labelled({});
+    expect(await setup(w.deps)).toBe(0);
+    expect(w.ran.some((c) => c.startsWith("docker pull"))).toBe(false);
+  });
   it("an older image: up rebuilds the images, says why, and starts on them", async () => {
     const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
     expect(await up(w.deps)).toBe(0);

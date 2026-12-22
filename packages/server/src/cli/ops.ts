@@ -111,6 +111,11 @@ export interface Deps {
   readonly mirrors?: ReturnType<typeof mirrorsFromEnv>;
   /** Milliseconds, for the times setup prints. */
   readonly now?: () => number;
+  /**
+   * Owner #581: where this release's prebuilt images are published (`ghcr.io/automapal`); setup pulls them instead of building.
+   * Undefined: always build here (a clone, mirrors set, or ORCIE_IMAGE_REGISTRY=off).
+   */
+  readonly imageRegistry?: string;
 }
 
 const NO_ENGINE_ENV: EngineEnv = { platform: "other", host: { cpus: 4, memGiB: 16 }, home: "/nonexistent", path: "", exists: () => false };
@@ -180,27 +185,49 @@ export async function imageBuild(d: Deps, image: string): Promise<string | undef
 }
 
 /**
- * Builds the agent, browser and Codex images, each labelled with this build. The agent image must build; the browser and
- * Codex images may fail (agents work without them). Shared by setup and by `up` when the images are from another build.
+ * Owner #579/#581: one image for this build, the fastest way there is. An image already here with this build's label is kept
+ * (a second setup, or `up` after a failed start, builds nothing). Else a release pulls its prebuilt image from `d.imageRegistry`
+ * and keeps it only when its label is this build (the server refuses others anyway). Else it builds here, as before.
+ * `how`: what happened, for the log and tests.
+ */
+export async function obtainImage(d: Deps, file: string, tag: string, label: readonly string[]): Promise<{ ok: boolean; how: "kept" | "pulled" | "built" | "failed" }> {
+  if (d.buildId && (await imageBuild(d, tag)) === d.buildId) return { ok: true, how: "kept" };
+  if (d.buildId && d.imageRegistry) {
+    const remote = `${d.imageRegistry}/${tag}`;
+    d.log(`Downloading ${tag} (prebuilt for this release)...`);
+    const p = await d.run("docker", ["pull", remote], { inherit: true });
+    if (p.code === 0 && (await imageBuild(d, remote)) === d.buildId && (await d.run("docker", ["tag", remote, tag])).code === 0) {
+      await d.run("docker", ["image", "rm", remote]); // only the registry name; the image stays under `tag`
+      return { ok: true, how: "pulled" };
+    }
+    d.log(`The prebuilt ${tag} isn't available; building it here instead (this takes a few minutes).`);
+  }
+  const r = await d.run("docker", ["build", "-f", file, "-t", tag, ...label, "."], { cwd: d.root, inherit: true });
+  return r.code === 0 ? { ok: true, how: "built" } : { ok: false, how: "failed" };
+}
+
+/**
+ * Gets the agent, browser, Codex and Gemini images of this build (obtainImage: kept, pulled or built). The agent image must
+ * succeed; the others may fail (agents work without them). Shared by setup and by `up` when the images are from another build.
  */
 async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promise<{ agent: boolean; codex: boolean; gemini: boolean }> {
   if (d.mirrors && !d.mirrors.ok) { d.log(`Not building the images: ${d.mirrors.error}.`); return { agent: false, codex: false, gemini: false }; }
   const label = [...(d.buildId ? ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`] : []), ...mirrorBuildArgs(d.mirrors?.mirrors)];
   const img = imagesFor(d.buildId);
-  const r = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile", "-t", img.agent, ...label, "."], { cwd: d.root, inherit: true });
-  if (r.code !== 0) { d.log("Building the agent image failed (see above)."); return { agent: false, codex: false, gemini: false }; }
+  const r = await obtainImage(d, "packages/agent/Dockerfile", img.agent, label);
+  if (!r.ok) { d.log("Building the agent image failed (see above)."); return { agent: false, codex: false, gemini: false }; }
   // A failed browser image does not stop setup: agents work without it, and only turning a browser on needs it.
-  const b = await d.run("docker", ["build", "-f", "packages/browser/Dockerfile", "-t", img.browser, ...label, "."], { cwd: d.root, inherit: true });
-  if (b.code !== 0) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
+  const b = await obtainImage(d, "packages/browser/Dockerfile", img.browser, label);
+  if (!b.ok) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
   // P1: the Codex image. A failure does not stop setup: Claude agents work, and OpenAI is simply not offered.
-  const c = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile.codex", "-t", img.codex, ...label, "."], { cwd: d.root, inherit: true });
+  const c = await obtainImage(d, "packages/agent/Dockerfile.codex", img.codex, label);
   // Fails closed (lead on aa2d987): a failed rebuild drops the recorded image, so Codex agents never keep running on an older
   // image (same tag) without the hardening added since. OpenAI is offered again once a build succeeds.
-  if (c.code !== 0) d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${hadCodex ? "no longer" : "not"} offered until setup builds it.`);
+  if (!c.ok) d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${hadCodex ? "no longer" : "not"} offered until setup builds it.`);
   // D103: the Gemini image, the same way: a failure does not stop setup, and a failed rebuild drops the recorded image.
-  const g = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile.gemini", "-t", img.gemini, ...label, "."], { cwd: d.root, inherit: true });
-  if (g.code !== 0) d.log(`Building the Gemini agent image failed (see above). Other agents work; Gemini agents are ${hadGemini ? "no longer" : "not"} offered until setup builds it.`);
-  return { agent: true, codex: c.code === 0, gemini: g.code === 0 };
+  const g = await obtainImage(d, "packages/agent/Dockerfile.gemini", img.gemini, label);
+  if (!g.ok) d.log(`Building the Gemini agent image failed (see above). Other agents work; Gemini agents are ${hadGemini ? "no longer" : "not"} offered until setup builds it.`);
+  return { agent: true, codex: c.ok, gemini: g.ok };
 }
 /**
  * An install set up before a provider's image existed (Gemini came in 0.1.12) never got it: `up` only rebuilt what settings
@@ -218,8 +245,8 @@ async function addMissingImages(d: Deps, s0: Settings): Promise<{ s: Settings; a
   const added: string[] = [];
   for (const x of want) {
     d.log(`${x.name} agents aren't set up on this Orcie yet. Building the ${x.name} agent image (this can take a few minutes)...`);
-    const r = await d.run("docker", ["build", "-f", x.file, "-t", x.tag, ...label, "."], { cwd: d.root, inherit: true });
-    if (r.code === 0) {
+    const r = await obtainImage(d, x.file, x.tag, label);
+    if (r.ok) {
       s = { ...s, ...x.record };
       added.push(x.name);
       d.log(`${x.name} agents are now available.`);

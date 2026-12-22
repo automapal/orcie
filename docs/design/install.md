@@ -19,7 +19,7 @@ No clone, no `npm install`, no build on the user's machine. Docker Desktop (or a
 1. **Release package** (`orcie-<version>.tar.gz`, built in CI on a version tag):
    - the built server, web app and contract, plus production `node_modules` only;
    - the `orcie` command as `bin/orcie`;
-   - the agent image is built locally on first `setup` from the Dockerfile in the package, as today. Publishing a prebuilt image to a registry is a later, separate owner decision.
+   - the agent image is built locally on first `setup` from the Dockerfile in the package, as today. Since the owner's decision #581 (2026-12-22, D95) each release also publishes its images to `ghcr.io/automapal`, and setup pulls them (checking the build label) before building locally.
    - attached to a GitHub release, with its SHA-256 in the release notes.
 2. **The `orcie` command works from an installed package**, not only from a clone:
    - it never runs `npm install` or a build when it finds a prebuilt package (a `RELEASE` marker file next to it);
