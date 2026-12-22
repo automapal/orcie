@@ -309,7 +309,7 @@ async function gh(path, token, fetchImpl = fetch) {
   return r.json();
 }
 const itemOf = (x) => ({ number: x.number, title: String(x.title ?? "").replace(/^\[[^\]]+\]\s*/, ""), by: /^\[([^\]]+)\]/.exec(x.title ?? "")?.[1],
-  state: x.state, pr: Boolean(x.pull_request || x.head), updatedAt: x.updated_at, url: x.html_url, branch: x.head?.ref });
+  state: x.state, pr: Boolean(x.pull_request || x.head), updatedAt: x.updated_at, url: x.html_url, branch: x.head?.ref, head: x.head?.sha });
 /** Pull requests that belong to a board cell: named by number, by branch, or naming one of the cell's issues in their title. */
 export function pullsFor(cell, pulls) {
   const refs = refsOf(cell); const branches = branchesOf(cell);
@@ -347,6 +347,8 @@ export async function collectWork({ token, releases, unreleased, head, now = Dat
   const work = { boardUrl: `${REPO_WEB}/issues/${BOARD_ISSUE}`, boardAt: board.updated_at, team, unowned,
     pulls: pulls.map((p) => ({ number: p.number, title: p.title, by: p.by, branch: p.branch, url: p.url, updatedAt: p.updatedAt, onBoard: rows.some((r) => pullsFor([r.now, ...r.next].join(" "), [p]).length > 0) })),
     counts: { on: team.filter((t) => t.track.state === "on").length, risk: team.filter((t) => t.track.state === "risk").length, off: team.filter((t) => t.track.state === "off").length } };
+  const stageOfSha = (sha) => stageOf({ state: "closed" }, { shas: [sha], releases, unreleased, inRelease });
+  try { work.graph = await featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl }); } catch (e) { work.graphError = `feature map unavailable (${e.message})`; }
   workCache = { at: now, work };
   return work;
 }
@@ -354,6 +356,93 @@ export async function collectWork({ token, releases, unreleased, head, now = Dat
 function dedupe(items, prs) {
   const shown = new Set(items.flatMap((i) => [i.number, ...(i.via ?? [])]));
   return [...items, ...prs.filter((p) => !shown.has(p.number)).map((p) => ({ number: p.number, title: p.title, by: p.by, pr: true, open: true, url: p.url, stage: "pr" }))];
+}
+// ---- Feature map (owner, 2026-12-22, #569: "a hierarchy of feature -> supported by tasks -> each task can be accomplished by
+// multiple commits -> an agent can work on multiple commits"). Drawn above the release pipeline. [automapal-orcie-lead]
+//   feature  an issue the board names (or an open pull request on the board names): what the owner asked for
+//   task     a pull request for one or more features: open (from the board's cells or naming a feature), or merged (main's
+//            squash commit "#568: … (#571)"); a feature a board cell names with no pull request yet is a planned task
+//   commit   an open pull request's newest MAP_COMMITS commits, or a merged one's commit on main
+//   agent    a commit's "Agent:" trailer or "[agent]" subject prefix (else the pull request's)
+// All links are many-to-many: a pull request can name two issues, an agent makes many commits.
+export const MAP_COMMITS = 3;
+/** Merged pull requests shown per feature (the newest). */
+export const MAP_MERGED = 3;
+/** A main commit's issues ("#568: …", "closes #12"; not a squash merge's trailing "(#571)", that is its pull request), agent and PR. */
+export function commitInfo(c) {
+  const pr = /\(#(\d+)\)\s*$/.exec(c.subject ?? "")?.[1];
+  const subj = String(c.subject ?? "").replace(/\(#\d+\)\s*$/, "");
+  const body = [...String(c.body ?? "").matchAll(/\b(?:closes|fixes|resolves|for|part of)\s+#(\d+)\b/gi)].map((m) => Number(m[1]));
+  return { refs: [...new Set([...refsOf(subj), ...body])], by: agentOf(c.subject, c.body), pr: pr ? Number(pr) : undefined };
+}
+const agentOf = (subject, body) => /^Agent:\s*([\w.-]+)\s*$/m.exec(body ?? "")?.[1] ?? /^\[([^\]]+)\]/.exec(subject ?? "")?.[1];
+const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : Infinity);
+const short = (who) => String(who ?? "").replace(/^automapal-(?:orcie-)?/, "");
+
+/** The map's four rows from the board rows, the open pull requests (with their commits), and main's log. Each row is
+ *  ordered so its boxes sit under the boxes they link to (fewer crossing lines).
+ *  item(n): an issue or PR with its stage; prCommits: Map(PR number -> [{ sha, message }], oldest first);
+ *  stageOfSha(sha) -> { stage: "merged" | "released", version? }. */
+export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item, stageOfSha = () => ({ stage: "merged" }), maxCommits = MAP_COMMITS, maxMerged = MAP_MERGED }) {
+  const isIssue = (n) => n !== BOARD_ISSUE && !pulls.some((p) => p.number === n) && !item(n).pr;
+  const features = new Set(); const tasks = new Map(); const commits = [];
+  const cells = rows.flatMap((r) => [r.now, ...r.next].filter(Boolean).map((cell) => ({ who: r.who, cell })));
+  for (const { cell } of cells) for (const n of refsOf(cell)) if (isIssue(n)) features.add(n);
+  // Open pull requests: the ones a cell names (they belong to the cell's issues too) and the ones naming a feature.
+  for (const p of pulls) {
+    const via = cells.filter(({ cell }) => pullsFor(cell, [p]).length);
+    const fs = [...new Set([...refsOf(p.title), ...via.flatMap(({ cell }) => refsOf(cell))])].filter(isIssue);
+    if (!via.length && !fs.some((n) => features.has(n))) continue;
+    for (const n of fs) features.add(n);
+    tasks.set(`p:${p.number}`, { id: `p:${p.number}`, label: `PR #${p.number}`, title: p.title, url: p.url, stage: "pr", who: p.by, features: fs });
+    for (const c of (prCommits.get(p.number) ?? []).slice(-maxCommits).reverse()) {
+      const [subject, ...rest] = String(c.message ?? "").split("\n");
+      commits.push({ id: c.sha, label: c.sha.slice(0, 8), title: subject.replace(/^\[[^\]]+\]\s*/, ""), url: `${p.url}/commits/${c.sha}`, stage: "pr", by: agentOf(subject, rest.join("\n")) ?? p.by, task: `p:${p.number}` });
+    }
+  }
+  // Merged pull requests: main's squash commits that name a feature, newest maxMerged per feature.
+  const merged = new Map();
+  for (const c of log) {
+    const info = commitInfo(c); const fs = info.refs.filter((n) => features.has(n) && (merged.get(n) ?? 0) < maxMerged);
+    if (!fs.length) continue;
+    for (const n of fs) merged.set(n, (merged.get(n) ?? 0) + 1);
+    const id = info.pr ? `p:${info.pr}` : `c:${c.sha}`; const { stage, version } = stageOfSha(c.sha);
+    if (!tasks.has(id)) tasks.set(id, { id, label: info.pr ? `PR #${info.pr}` : "direct to main", title: String(c.subject).replace(/^\[[^\]]+\]\s*/, "").replace(/\s*\(#\d+\)\s*$/, ""), url: info.pr ? `${REPO_WEB}/pull/${info.pr}` : `${REPO_WEB}/commit/${c.sha}`, stage, ...(version ? { version } : {}), who: info.by, features: fs });
+    commits.push({ id: c.sha, label: c.sha.slice(0, 8), title: String(c.subject).replace(/^\[[^\]]+\]\s*/, ""), url: `${REPO_WEB}/commit/${c.sha}`, stage, ...(version ? { version } : {}), by: info.by, task: id });
+  }
+  // Planned: a feature a person's cell names that has no open pull request yet.
+  const open = new Set([...tasks.values()].filter((t) => t.stage === "pr").flatMap((t) => t.features));
+  for (const { who, cell } of cells) for (const n of refsOf(cell).filter((n) => features.has(n) && !open.has(n))) {
+    const id = `plan:${n}:${who}`;
+    if (!tasks.has(id)) tasks.set(id, { id, label: `#${n} planned`, title: cell, url: item(n).url, stage: "issue", who, features: [n] });
+  }
+  // Order: features by how many tasks hold them up, tasks under their features, commits under their task, agents under their commits.
+  const T = [...tasks.values()]; const count = new Map();
+  for (const t of T) for (const n of t.features) count.set(n, (count.get(n) ?? 0) + 1);
+  const F = [...features].sort((a, b) => (count.get(b) ?? 0) - (count.get(a) ?? 0) || a - b);
+  const fIdx = new Map(F.map((n, i) => [n, i]));
+  const tOrder = T.map((t, i) => ({ t, k: mean(t.features.map((n) => fIdx.get(n))), i })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.t);
+  const tIdx = new Map(tOrder.map((t, i) => [t.id, i]));
+  const seen = new Set(); const cOrder = commits.filter((c) => !seen.has(c.id) && seen.add(c.id)).map((c, i) => ({ c, k: tIdx.get(c.task), i })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.c);
+  const aPos = new Map();
+  cOrder.forEach((c, i) => { if (c.by) aPos.set(c.by, [...(aPos.get(c.by) ?? []), i]); });
+  return {
+    features: F.map((n) => { const it = item(n); return { id: `f:${n}`, number: n, title: it.title, url: it.url, stage: it.stage, ...(it.version ? { version: it.version } : {}), ...(it.via ? { via: it.via } : {}) }; }),
+    tasks: tOrder.map((t) => ({ ...t, who: t.who ? short(t.who) : undefined, features: t.features.map((n) => `f:${n}`) })),
+    commits: cOrder.map(({ task, by, ...c }) => ({ ...c, tasks: [task], ...(by ? { agent: `a:${by}` } : {}) })),
+    agents: [...aPos.keys()].sort((a, b) => mean(aPos.get(a)) - mean(aPos.get(b))).map((a) => ({ id: `a:${a}`, label: short(a), commits: aPos.get(a).length })),
+  };
+}
+const prCommitCache = new Map();
+/** Fetches the open pull requests' commits (cached per head commit) and builds the map. */
+async function featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl }) {
+  const prCommits = new Map();
+  for (const p of pulls.slice(0, 40)) {
+    const key = `${p.number}@${p.head}`;
+    if (!prCommitCache.has(key)) { try { prCommitCache.set(key, (await gh(`/pulls/${p.number}/commits?per_page=100`, token, fetchImpl)).map((c) => ({ sha: c.sha, message: c.commit?.message ?? "" }))); } catch { prCommitCache.set(key, []); } }
+    prCommits.set(p.number, prCommitCache.get(key));
+  }
+  return buildGraph({ rows, pulls, prCommits, log, item, stageOfSha });
 }
 /** For tests: forget the cached board. */
 export const resetWorkCache = () => { workCache = undefined; itemCache = new Map(); };
@@ -433,6 +522,14 @@ table.work td{vertical-align:top;padding:8px;border-bottom:1px solid var(--line)
 .chip i{font-style:normal;width:8px;height:8px;border-radius:50%;background:var(--line)}.s-issue i{background:var(--muted)}.s-pr i{background:var(--running)}.s-merged i{background:var(--pending)}.s-released i{background:var(--ok)}.s-closed i{background:var(--muted)}
 .t-on{background:var(--ok)}.t-risk{background:var(--pending)}.t-off{background:var(--held)}.why{display:block;font-size:12px;color:var(--muted);margin-top:2px}
 .legend{font-size:12px;margin:6px 0}.legend .chip{margin-top:0}details.more{margin:8px 0}details.more summary{cursor:pointer}details.more li{margin:2px 0}
+.fscroll{overflow-x:auto;width:calc(100vw - 48px);border:1px solid var(--line);border-radius:10px;margin-top:8px}.fmap{position:relative;width:max-content;min-width:100%;padding:8px 12px}
+.fmap svg{position:absolute;left:0;top:0;pointer-events:none;z-index:0}.fmap path{fill:none;stroke:var(--muted);stroke-opacity:.45;stroke-width:1.3}
+.fmap.focus path{stroke-opacity:.08}.fmap.focus path.lit{stroke:var(--running);stroke-opacity:1;stroke-width:2.2}.fmap.focus .node:not(.lit){opacity:.3}
+.lane{margin:0 0 36px}.lane:last-child{margin-bottom:4px}.lname{display:inline-block;font-size:12px;font-weight:600;position:sticky;left:0;z-index:2;background:var(--bg);margin-bottom:4px}
+.boxes{display:flex;gap:8px;flex:1;justify-content:safe center}
+.node{position:relative;z-index:1;flex:none;width:150px;border:1px solid var(--line);border-left:4px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--bg);font-size:12px;line-height:1.35;color:inherit;text-decoration:none;display:flex;flex-direction:column;gap:2px;transition:opacity .2s}
+.node .nt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.node small{display:block;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.node:hover,.node:focus,.node.lit{border-color:var(--running)}.n-f{background:var(--soft);font-size:13px;width:170px}.n-a{width:110px}.n-c{width:112px;font-size:11.5px}.n-c .nt{-webkit-line-clamp:2}.n-t{width:140px}
+.node.s-issue{border-left-color:var(--muted)}.node.s-pr{border-left-color:var(--running)}.node.s-merged{border-left-color:var(--pending)}.node.s-released{border-left-color:var(--ok)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body><div id="app"></div><div id="toast" role="status"></div>
 <script id="data" type="application/json">${data}</script>
@@ -466,9 +563,55 @@ function commitRow(c) {
 const STAGE = { issue: "issue open", pr: "PR open", merged: "on main, not released", released: "released", closed: "closed", unknown: "?" };
 const stageText = (i) => i.stage === "released" ? "released " + i.version : i.via?.length ? "PR " + i.via.map((n) => "#" + n).join(", ") + " open" : STAGE[i.stage] || i.stage;
 const chip = (i) => $("a", { class: "chip s-" + i.stage, href: i.url, target: "_blank", rel: "noopener", title: i.title || "" }, $("i", {}), "#" + i.number + " · " + stageText(i));
+const SVGNS = "http://www.w3.org/2000/svg";
+const CSTAGE = { issue: "planned, no PR yet", pr: "PR open", merged: "on main, not released", released: "released" };
+function featureMap(app) {
+  // Owner #569: feature → tasks → commits → agents, each box linked to the boxes it belongs to (many-to-many).
+  const G = S.work?.graph; app.append($("h2", {}, "Features → tasks → commits → agents"));
+  if (!G) { app.append($("p", { class: "muted" }, S.work?.graphError || S.work?.error || "feature map not loaded")); return; }
+  app.append($("div", { class: "legend muted" }, "Features are the issues on ", $("a", { href: S.work.boardUrl, target: "_blank", rel: "noopener" }, "board #232"), "; tasks are their pull requests (open, merged, or planned); commits are each pull request\u2019s newest; agents made the commits. Point at a box to follow its links. ",
+    ...["issue", "pr", "merged", "released"].map((k) => $("span", { class: "chip s-" + k }, $("i", {}), STAGE[k]))));
+  const wrap = $("div", { class: "fmap" }); const svg = document.createElementNS(SVGNS, "svg"); wrap.append(svg);
+  const box = {}; const up = {}; const down = {}; const edges = [];
+  const link = (a, b) => { if (!box[a] || !box[b]) return; edges.push([a, b]); (down[a] ||= []).push(b); (up[b] ||= []).push(a); };
+  const node = (kind, n) => {
+    const stage = kind === "a" ? "" : n.stage;
+    const kids = kind === "f" ? [$("span", { class: "nt" }, $("b", {}, "#" + n.number), " " + n.title), $("small", {}, stageText(n))]
+      : kind === "t" ? [$("span", { class: "nt" }, $("b", {}, n.label), " " + n.title), $("small", {}, (n.who ? n.who + " · " : "") + (n.stage === "released" ? "released " + (n.version || "") : CSTAGE[n.stage] || n.stage))]
+      : kind === "c" ? [$("span", { class: "nt" }, $("code", {}, n.label), " " + n.title), $("small", {}, n.stage === "released" ? "released " + (n.version || "") : CSTAGE[n.stage] || n.stage)]
+      : [$("b", {}, n.label), $("small", {}, n.commits + " commit" + (n.commits === 1 ? "" : "s") + " shown")];
+    const b = $(n.url ? "a" : "div", { class: "node n-" + kind + (stage ? " s-" + stage : ""), "data-id": n.id, tabindex: "0", ...(n.url ? { href: n.url, target: "_blank", rel: "noopener" } : {}), title: (n.title || n.label || "") }, ...kids);
+    box[n.id] = b; return b;
+  };
+  for (const [name, kind, list] of [["Features", "f", G.features], ["Tasks", "t", G.tasks], ["Commits", "c", G.commits], ["Agents", "a", G.agents]]) {
+    wrap.append($("div", { class: "lane" }, $("div", { class: "lname muted" }, name + " (" + list.length + ")"), $("div", { class: "boxes" }, ...(list.length ? list.map((n) => node(kind, n)) : [$("span", { class: "muted" }, "none")]))));
+  }
+  for (const t of G.tasks) for (const f of t.features) link(f, t.id);
+  for (const c of G.commits) { for (const t of c.tasks) link(t, c.id); if (c.agent) link(c.id, c.agent); }
+  const reach = (id, dir, out) => { for (const x of dir[id] || []) if (!out.has(x)) { out.add(x); reach(x, dir, out); } return out; };
+  const light = (id) => {
+    const on = id ? new Set([id, ...reach(id, up, new Set()), ...reach(id, down, new Set())]) : null;
+    wrap.classList.toggle("focus", Boolean(on));
+    for (const [k, b] of Object.entries(box)) b.classList.toggle("lit", Boolean(on?.has(k)));
+    for (const p of svg.children) p.classList.toggle("lit", Boolean(on?.has(p.dataset.a) && on.has(p.dataset.b)));
+  };
+  for (const [k, b] of Object.entries(box)) { b.addEventListener("mouseenter", () => light(k)); b.addEventListener("focus", () => light(k)); b.addEventListener("mouseleave", () => light(null)); b.addEventListener("blur", () => light(null)); }
+  const scroll = $("div", { class: "fscroll" }, wrap); app.append(scroll);
+  const draw = () => {
+    const w = wrap.getBoundingClientRect(); svg.setAttribute("width", wrap.scrollWidth); svg.setAttribute("height", wrap.scrollHeight); svg.replaceChildren();
+    for (const [a, b] of edges) {
+      const r1 = box[a].getBoundingClientRect(), r2 = box[b].getBoundingClientRect();
+      const x1 = r1.left + r1.width / 2 - w.left, y1 = r1.bottom - w.top, x2 = r2.left + r2.width / 2 - w.left, y2 = r2.top - w.top, ym = (y1 + y2) / 2;
+      const p = document.createElementNS(SVGNS, "path"); p.setAttribute("d", "M" + x1 + " " + y1 + " C" + x1 + " " + ym + " " + x2 + " " + ym + " " + x2 + " " + y2);
+      p.dataset.a = a; p.dataset.b = b; svg.append(p);
+    }
+  };
+  drawMap = draw; requestAnimationFrame(() => { draw(); scroll.scrollLeft = mapScroll ?? (scroll.scrollWidth - scroll.clientWidth) / 2; scroll.addEventListener("scroll", () => { mapScroll = scroll.scrollLeft; }); });
+}
+let drawMap = () => {}; let mapScroll = null; window.addEventListener("resize", () => drawMap());
 function workBoard(app) {
   // Who works on what (the pinned board issue), whether it is on track, and where each item is: issue → PR → main → release.
-  const W = S.work; app.append($("h2", {}, "Team work"));
+  const W = S.work; app.append($("h2", {}, "Who is on what"));
   if (!W || W.error) { app.append($("p", { class: "muted" }, W?.error || "work board not loaded")); return; }
   const T = { on: "On track", risk: "At risk", off: "Off track" };
   app.append($("div", { class: "muted" }, "From ", $("a", { href: W.boardUrl, target: "_blank", rel: "noopener" }, "board #232"), ", edited " + utc(W.boardAt) + " · " + W.counts.on + " on track, " + W.counts.risk + " at risk, " + W.counts.off + " off track"),
@@ -486,6 +629,7 @@ function workBoard(app) {
 function render() {
   const app = document.getElementById("app"); app.replaceChildren(); const [bc, bt] = badge();
   app.append($("h1", {}, "Orcie dashboard"), $("div", { class: "muted" }, "Updated " + utc(S.at) + " · live: re-reads every 15 s"));
+  featureMap(app);
   workBoard(app);
   app.append($("h2", {}, "Release pipeline ", $("span", { class: "badge " + bc }, bt)), $("p", {}, $("b", {}, "Next: "), S.next), pipeline());
   const card = (k, v, sub) => $("div", { class: "card" }, $("span", { class: "muted" }, k), $("b", {}, v), $("span", { class: "muted" }, sub || ""));
