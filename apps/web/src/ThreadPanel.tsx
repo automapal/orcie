@@ -1,4 +1,5 @@
 import { MessageBox } from "./MessageBox";
+import { UntrustedReplyMark } from "./ConnectedAgents";
 import { t, useT } from "./i18n";
 import { PendingItem } from "./MessagePane";
 import { MessageText } from "./MessageText";
@@ -9,10 +10,12 @@ import type { Pending } from "./outbox";
 // Reply thread in a side panel (spec 08 section 1). A failed refresh keeps the panel open with an
 // error notice; the composer stays usable, and the outbox keeps anything the user sent.
 // #189 (D140): words in en and zh-CN through t(); the English is unchanged. [automapal-orcie-fe-4]
-export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onReply, onUpload, onClose, mentionables = [], onRetry, onDiscard }: {
+export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onReply, onUpload, onClose, mentionables = [], onRetry, onDiscard, connectedSender }: {
   parent: MessageView; replies: readonly MessageView[]; isOwner: boolean; pending?: readonly Pending[];
   error?: string | undefined; onReply: (text: string, attachmentIds?: readonly string[]) => void; onUpload?: ((file: File) => Promise<UploadedFile>) | undefined; onClose: () => void; mentionables?: readonly { id: string; name: string }[];
   onRetry?: ((clientId: string) => void) | undefined; onDiscard?: ((clientId: string) => void) | undefined;
+  /** #229 slice 2: whether a sender is a connected service agent; its replies are always marked untrusted. */
+  connectedSender?: ((senderId: string) => boolean) | undefined;
 }) {
   useT(); // re-render in the new language
   const sorted = [...replies].sort((a, b) => a.seq - b.seq);
@@ -30,7 +33,7 @@ export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onR
       <ol className="thread-replies">
         {sorted.map((r) => (
           <li key={r.seq} data-testid="thread-reply" data-seq={r.seq} className={`message role-${r.senderRole}`}>
-            <header><span className="author">{r.senderName}</span><time dateTime={r.createdAt}>{shortTime(r.createdAt)}</time>{isOwner && r.tainted ? <span className="tainted">{t("thread.tainted")}</span> : null}</header>
+            <header><span className="author">{r.senderName}</span><time dateTime={r.createdAt}>{shortTime(r.createdAt)}</time>{isOwner && r.senderRole === "agent" && connectedSender?.(r.senderId) ? <UntrustedReplyMark /> : isOwner && r.tainted ? <span className="tainted">{t("thread.tainted")}</span> : null}</header>
             <div className="text"><MessageText text={r.text} /></div>
           </li>
         ))}

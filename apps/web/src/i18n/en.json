@@ -2855,6 +2855,7 @@
  "connected.consent.title": "Send messages to a service",
  "connected.consent.dm": "Messages in your DM with {agent} will be sent to {host}. Continue?",
  "connected.consent.room": "Messages posted in {room} from now on will be sent to {host} for {agent}. Continue?",
+ "connected.consent.hint": "Its replies are marked as untrusted. Orcie can't check what the service says.",
  "connected.consent.yes": "Allow",
  "connected.endpoint.placeholder": "https://agent.example.com/v1"
 }
