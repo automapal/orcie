@@ -23,7 +23,7 @@ export interface AgentConnector {
 }
 
 /** Why a call failed, as a code the router turns into one system notice. Never carries a credential or message text. */
-export type ConnectorErrorCode = "login_expired" | "unreachable" | "egress_refused" | "redirect" | "bad_reply" | "service_error" | "timeout" | "stopped";
+export type ConnectorErrorCode = "login_expired" | "unreachable" | "egress_refused" | "redirect" | "bad_reply" | "service_error" | "timeout" | "stopped" | "rate_limited";
 export class ConnectorError extends Error {
   constructor(readonly code: ConnectorErrorCode, readonly status?: number) { super(`connector ${code}${status ? ` (${status})` : ""}`); }
 }
