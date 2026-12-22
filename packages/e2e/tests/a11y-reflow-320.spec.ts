@@ -6,7 +6,7 @@ import { CSRF, signInAsOwner } from "./helpers";
 // Code blocks scroll inside their own box, which the page's scrollWidth already allows: only the page must not scroll sideways.
 // Author: automapal-orcie-fe-3.
 
-const SECTIONS = ["account", "providers", "agents", "safety", "connections", "usage", "export", "system"];
+const SECTIONS = ["account", "providers", "agents", "browser", "safety", "connections", "usage", "export", "system"];
 type Ids = { room: string; hrDm: string; echoDm: string };
 type Case = { name: string; path: string | ((ids: Ids) => string); open?: (page: Page) => Promise<void> };
 const click = (id: string) => async (page: Page) => { await page.getByTestId(id).first().click(); await page.waitForTimeout(500); };

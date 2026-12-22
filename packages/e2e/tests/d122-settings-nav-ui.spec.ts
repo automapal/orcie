@@ -9,7 +9,7 @@ test.beforeAll(async () => { await srv.setup(); });
 test.afterAll(async () => { await srv.teardown(); });
 
 const SECTIONS = [
-  ["account", "settings-section-account"], ["providers", "providers-section"], ["agents", "settings-section-agents"], ["safety", "safety-section"],
+  ["account", "settings-section-account"], ["providers", "providers-section"], ["agents", "settings-section-agents"], ["browser", "browser-settings"], ["safety", "safety-section"],
   ["connections", "cloud-section"], ["usage", "usage-section"], ["system", "doctor-section"],
 ] as const;
 

@@ -99,7 +99,7 @@ describe("browser downloads land in the agent's storage as untrusted files (#568
     // The agent is told: saved and untrusted, and refused with the cap named.
     const all = [...msgs, ...((await (await call("GET", `/api/conversations/${cy.dmId}/messages`)).json()) as { messages: Array<{ text: string }> }).messages].map((m) => m.text);
     expect(all.some((t) => t.includes(`saved a download, file name "export.zip"`) && t.includes("downloads/") && t.includes("untrusted web content"))).toBe(true);
-    expect(all.some((t) => t.includes(`download refused, file name "huge.bin"`) && t.includes("over the 1 MB per-file cap"))).toBe(true);
+    expect(all.some((t) => t.includes(`download refused, file name "huge.bin"`) && t.includes("over the 1 MB per-file cap; ask the owner to raise it in Settings > Browser"))).toBe(true);
 
     // A later shell turn reads untrusted bytes: tainted. A platform-only turn isn't.
     expect((await turn("Bash")).reply.tainted).toBe(true);
