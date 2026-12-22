@@ -1045,7 +1045,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // owner may archive and delete like any room. Its net_mirrors row stays as the tombstone that refuses a second share.
   const roomIsShared = (cid: string) => mirrors.byConversation(cid)?.state === "active" || netRooms.sharedWith(cid, clock.now()).length > 0 || netRooms.members(cid).length > 0;
   const shareable = (agentIds: readonly string[]) => agentShareable(agentIds, (id) => store.agent(id));
-  const NOT_SHAREABLE = (name: string) => ({ error: `${name} is set to "Don't add to shared rooms"`, code: "agent_not_shareable" as const, agent: name });
+  const NOT_SHAREABLE = (sc: { code: "agent_not_shareable" | "connected_not_shareable"; agent: string }) => sc.code === "connected_not_shareable"
+    ? { error: `${sc.agent} is a connected agent: its service can't receive another Orcie's messages`, code: sc.code, agent: sc.agent }
+    : { error: `${sc.agent} is set to "Don't add to shared rooms"`, code: sc.code, agent: sc.agent };
   /** The shared rooms the agent is in, ours and mirrors, for the confirm before it leaves them. */
   const sharedRoomsOf = (agentId: string) => store.conversations().filter((c) => c.kind === "room" && (mirrors.byConversation(c.id) ? mirrors.byConversation(c.id)!.state === "active" && mirrors.hasAgent(c.id, agentId) : c.memberIds.includes(agentId) && roomIsShared(c.id))).map((c) => ({ id: c.id, title: c.title }));
   /** Takes an agent of ours out of a room of ours: the owner's Remove (DELETE …/members/:agentId) and D119's leave share it. */
@@ -5516,10 +5518,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (b["consent"] !== true) return send(res, 409, { error: "Adding this agent sends your messages to its service. Send consent: true to agree.", code: "consent_required" });
           const name = b["name"], service = b["service"], rawUrl = b["url"];
           if (typeof name !== "string" || !AGENT_NAME_PATTERN.test(name) || name.trim() === "" || isReservedAgentName(name)) return send(res, 400, { error: "name must be 1 to 40 letters, digits, spaces, _ or -, and not a reserved name" });
-          if (typeof service !== "string" || service.trim() === "" || service.length > 40) return send(res, 400, { error: "service is the service's name, up to 40 characters" });
+          // #229 security pass: the service name is shown in the UI, audit rows and consent text, so no control or format characters.
+          if (typeof service !== "string" || service.trim() === "" || service.length > 40 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(service)) return send(res, 400, { error: "service is the service's name, up to 40 characters" });
           const parsedUrl = typeof rawUrl === "string" ? parseConnectorUrl(rawUrl) : undefined;
           if (!parsedUrl) return send(res, 400, { error: "url must be an https address with a host name (no credentials in it)" });
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(name.trim()))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
+          // #229 security pass: a connected agent is an agent, inside the same caps as every other hire.
+          const capped = hireCapHit(store, clock.now(), opts.hireCaps);
+          if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
           const created = store.createAgent({ name: name.trim(), providerId: CONNECTED_PROVIDER, model: CONNECTED_PROVIDER, cpus: 1, memoryMb: 1024 });
           const who = session?.person.id ?? "owner";
           connectors.add({ agentId: created.id, service: service.trim(), url: parsedUrl.url.toString(), host: parsedUrl.host, createdBy: who }, clock.now());
@@ -5531,7 +5537,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const b = body.value as Record<string, unknown> | null;
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "token" || typeof b["token"] !== "string" || b["token"].trim() === "" || b["token"].length > 4096) return send(res, 400, { error: "send {token}" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "token" || typeof b["token"] !== "string" || b["token"].length > 4096 || !/^[\x21-\x7e]+$/.test(b["token"].trim())) return send(res, 400, { error: "send {token}: printable characters, no spaces inside" });
+          // #229 security pass: the token goes into an outgoing request header, so only printable ASCII (no CR/LF, no spaces inside).
           const a = store.agent(id!);
           if (!a || a.providerId !== CONNECTED_PROVIDER || !connectors.get(a.id)) return notFound(res);
           connectors.setCredential(a.id, b["token"].trim());
@@ -6280,7 +6287,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const wasMember = store.conversation(id!)?.memberIds.includes(parsed.value.agentId) ?? false;
           // D119: an agent set to "Don't add to shared rooms" joins no room another Orcie is in or invited to.
           const sc = wasMember || store.conversation(id!)?.kind !== "room" || !roomIsShared(id!) ? undefined : shareable([parsed.value.agentId]);
-          if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
+          if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc));
           const isConnected = store.agent(parsed.value.agentId)?.providerId === CONNECTED_PROVIDER;
           if (isConnected && !wasMember && parsed.value.consent !== true) {
             const svc = connectors.get(parsed.value.agentId)?.service ?? "its service";
@@ -6411,7 +6418,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                   // #198: not paired yet. The invite starts the pairing (D98, like an unpaired apply); room.invite goes out once it is active.
                   if (own0.archived) return send(res, 409, { error: "archived", code: "archived" });
                   const scu = shareable(own0.memberIds);
-                  if (!scu.ok) return send(res, 409, NOT_SHAREABLE(scu.agent));
+                  if (!scu.ok) return send(res, 409, NOT_SHAREABLE(scu));
                   const u = roomPending.inviteUnpaired(ib.identifier, ib.name, id!);
                   if (!u.ok) return send(res, u.status, { error: u.code, code: u.code });
                   return send(res, 202, { status: "pairing", identifier: ib.identifier });
@@ -6430,13 +6437,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               // D119: a room with an agent set to "Don't add to shared rooms" isn't shared until it's out or switched back.
               const own = store.conversation(id!);
               const sc = own?.kind === "room" && !mirrors.byConversation(id!) ? shareable(own.memberIds) : undefined;
-              if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
+              if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc));
               r = roomHost.share(id!, sharePeerId);
               if (r.ok) { recordSensitive(session!, "peer_added", { roomId: id! }); pushRoster(id!); }
             } else if (key.endsWith("/mirror/agents")) {
               const b = parseMirrorAddAgentBody(body.value); if (!b) return send(res, 400, { error: "send {agentId}", code: "bad_body" });
               const sc = mirrors.byConversation(id!) ? shareable([b.agentId]) : undefined; // D119; an unknown mirror stays the same 404
-              if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
+              if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc));
               r = roomGuest.addAgent(id!, b.agentId);
             } else {
               if (!parseMirrorLeaveBody(body.value)) return send(res, 400, { error: "send {}", code: "bad_body" });

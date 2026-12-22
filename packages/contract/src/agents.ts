@@ -237,8 +237,8 @@ export interface UpdateAgentBody {
 
 /** D119: 409 for `{sharedRooms: false}` without `confirmLeave` while the agent is in shared rooms; the leave and the flag change happen together. */
 export interface AgentInSharedRooms { readonly error: string; readonly code: "agent_in_shared_rooms"; readonly rooms: readonly { readonly id: string; readonly title: string }[] }
-/** D119: 409 for adding a not-shareable agent to a shared room, or sharing a room one is in. `agent` is its name. */
-export interface AgentNotShareable { readonly error: string; readonly code: "agent_not_shareable"; readonly agent: string }
+/** D119: 409 for adding a not-shareable agent to a shared room, or sharing a room one is in. `agent` is its name. #229: a connected agent is never shareable (connected_not_shareable). */
+export interface AgentNotShareable { readonly error: string; readonly code: "agent_not_shareable" | "connected_not_shareable"; readonly agent: string }
 
 /** POST /api/agents. Closed body. The server derives the id and creates the owner DM. */
 export interface CreateAgentBody {
