@@ -33,10 +33,13 @@ export function openSqliteRemoteDms(dataDir: string, workspaceId: string): Remot
       at TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, reply_text TEXT, reply_at TEXT, PRIMARY KEY (workspace_id, dm_id));
     CREATE INDEX IF NOT EXISTS remote_dms_peer ON remote_dms (workspace_id, peer_id, ref, at);
   `);
+  // §13 test 11: a reply from another Orcie is stored tainted (D44.4). Rows from before this column count as tainted too.
+  const cols = db.prepare("PRAGMA table_info(remote_dms)").all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === "tainted")) db.exec("ALTER TABLE remote_dms ADD COLUMN tainted INTEGER NOT NULL DEFAULT 1");
   const q = (sql: string) => db.prepare(sql);
   type R = { dm_id: string; ref: string; text: string; at: string; state: string; reason: string | null; reply_text: string | null; reply_at: string | null };
   return {
-    add: (d) => { q("INSERT INTO remote_dms (workspace_id, dm_id, peer_id, ref, text, at, state) VALUES (?,?,?,?,?,?, 'sent')").run(workspaceId, d.dmId, d.peerId, d.ref, d.text, d.at); },
+    add: (d) => { q("INSERT INTO remote_dms (workspace_id, dm_id, peer_id, ref, text, at, state, tainted) VALUES (?,?,?,?,?,?, 'sent', 1)").run(workspaceId, d.dmId, d.peerId, d.ref, d.text, d.at); },
     messages(peerId, ref) {
       const out: RemoteDmMessage[] = [];
       for (const r of q("SELECT * FROM remote_dms WHERE workspace_id=? AND peer_id=? AND ref=? ORDER BY at, rowid").all(workspaceId, peerId, ref) as R[]) {
@@ -49,7 +52,7 @@ export function openSqliteRemoteDms(dataDir: string, workspaceId: string): Remot
       const r = q("SELECT ref FROM remote_dms WHERE workspace_id=? AND dm_id=? AND peer_id=? AND state='sent'").get(workspaceId, dmId, peerId) as { ref: string } | undefined;
       return r ? { ref: r.ref } : undefined;
     },
-    answer: (dmId, text, at) => { q("UPDATE remote_dms SET state='answered', reply_text=?, reply_at=? WHERE workspace_id=? AND dm_id=? AND state='sent'").run(text, at, workspaceId, dmId); },
+    answer: (dmId, text, at) => { q("UPDATE remote_dms SET state='answered', reply_text=?, reply_at=?, tainted=1 WHERE workspace_id=? AND dm_id=? AND state='sent'").run(text, at, workspaceId, dmId); },
     refuse: (dmId, reason, at) => { q("UPDATE remote_dms SET state='refused', reason=?, reply_at=? WHERE workspace_id=? AND dm_id=? AND state='sent'").run(reason, at, workspaceId, dmId); },
     endPending(peerId, at) {
       const rows = q("SELECT dm_id, ref FROM remote_dms WHERE workspace_id=? AND peer_id=? AND state='sent'").all(workspaceId, peerId) as Array<{ dm_id: string; ref: string }>;

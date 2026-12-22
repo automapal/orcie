@@ -1,10 +1,14 @@
 // C3 part 3b: the asker's store of messages sent to a shared agent. An answer counts only from the pairing the message went to,
 // only once; cutting the pairing ends what still waits as refused `unavailable`. [automapal-orcie-be]
+import { createRequire } from "node:module";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openSqliteRemoteDms, type RemoteDmStore } from "../src/adapters/sqlite-remote-dms.js";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+const taint = (d: string) => { const db = new DatabaseSync(join(d, "orcie.db")); try { return db.prepare("SELECT dm_id, tainted FROM remote_dms ORDER BY dm_id").all(); } finally { db.close(); } };
 
 let dir = ""; let s: RemoteDmStore;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-rdm-")); s = openSqliteRemoteDms(dir, "default"); });
@@ -37,5 +41,23 @@ describe("remote DM store", () => {
     expect(s.messages("p1", "r1").map((m) => m.state)).toEqual(["answered", "answered"]);
     expect(s.messages("p2", "r1")).toMatchObject([{ state: "sent" }]);
     expect(s.endPending("p1", "2026-12-20T10:00:06.000Z")).toEqual([]);
+  });
+
+  it("every stored reply is tainted, and rows from before the taint column count as tainted", () => {
+    add("d1", "p1"); s.answer("d1", "ok", "2026-12-20T10:00:01.000Z");
+    expect(taint(dir)).toEqual([{ dm_id: "d1", tainted: 1 }]);
+    s.close();
+    const old = mkdtempSync(join(tmpdir(), "orcie-rdm-old-"));
+    try {
+      const db = new DatabaseSync(join(old, "orcie.db"));
+      db.exec(`CREATE TABLE remote_dms (workspace_id TEXT NOT NULL, dm_id TEXT NOT NULL, peer_id TEXT NOT NULL, ref TEXT NOT NULL, text TEXT NOT NULL,
+        at TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, reply_text TEXT, reply_at TEXT, PRIMARY KEY (workspace_id, dm_id));
+        INSERT INTO remote_dms VALUES ('default', 'old1', 'p1', 'r1', 'hi', '2026-12-01T00:00:00.000Z', 'answered', NULL, 'from before', '2026-12-01T00:00:01.000Z');`);
+      db.close();
+      const s2 = openSqliteRemoteDms(old, "default");
+      s2.close();
+      expect(taint(old)).toEqual([{ dm_id: "old1", tainted: 1 }]);
+    } finally { rmSync(old, { recursive: true, force: true }); }
+    s = openSqliteRemoteDms(dir, "default");
   });
 });
