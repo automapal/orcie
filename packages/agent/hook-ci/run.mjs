@@ -35,7 +35,8 @@ async function startAgent(name, extra = []) {
   throw new Error(`agent service did not start: ${tryDocker("logs", name)}`);
 }
 
-const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 600_000 }).trim();
+// A `docker build` in a fresh engine (dind: no layer cache, base image pulled, npm install) can pass 10 minutes; other calls stay at 10.
+const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: args[0] === "build" ? 1_800_000 : 600_000 }).trim();
 const tryDocker = (...args) => { try { return docker(...args); } catch { return ""; } };
 const inAgent = (cmd, name = AGENT) => docker("exec", name, "sh", "-c", cmd);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
