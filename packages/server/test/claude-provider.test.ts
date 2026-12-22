@@ -295,6 +295,18 @@ describe("claude provider", () => {
     await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", relaxed: true }));
     expect(JSON.parse(calls[0]!.init.body as string)).toMatchObject({ relaxed: true });
   });
+  it("#642: sends the agent's picked skills on a normal turn, none when there are none (and never on a restricted turn)", async () => {
+    const { provider, calls } = await setup((url) => (String(url).includes("/capabilities") ? new Response('{"restricted":true}', { headers: { "content-type": "application/json" } })
+      : new Response(`${JSON.stringify({ type: "session", id: "s-1" })}\n`, { headers: { "content-type": "application/x-ndjson", "x-orcie-restricted": "1" } })));
+    await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", skills: ["pdf", "deploy"] }));
+    expect(JSON.parse(calls[0]!.init.body as string).skills).toEqual(["pdf", "deploy"]);
+    await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", skills: [] }));
+    expect(JSON.parse(calls.at(-1)!.init.body as string)).not.toHaveProperty("skills");
+    await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", restricted: true, skills: ["pdf"] }));
+    const turn = calls.filter((c) => String(c.url).endsWith("/turn")).at(-1)!;
+    expect(JSON.parse(turn.init.body as string)).toMatchObject({ restricted: true });
+    expect(JSON.parse(turn.init.body as string)).not.toHaveProperty("skills");
+  });
   it("handles lines split across chunks", async () => {
     const enc = new TextEncoder(); const line = JSON.stringify({ type: "text", text: "split" }) + "\n" + JSON.stringify({ type: "session", id: "s-2" }) + "\n";
     const body = new ReadableStream({ start(c) { c.enqueue(enc.encode(line.slice(0, 10))); c.enqueue(enc.encode(line.slice(10))); c.close(); } });

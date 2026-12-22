@@ -36,6 +36,8 @@ export interface RouterDeps {
   /** D91 clear rule (domain/review.ts). Absent: built from `delivery.review` with no mirrors and no peer labels. */
   readonly review?: Review;
   /** D66: the code-host credential for git in this turn's container (domain/code-host.ts); absent, none is ever given. */
+  /** #642: the skills in the agent's snapshot (the owner's pick), named in a normal turn so its Skill tool may load them. */
+  readonly skills?: (agentId: string) => readonly string[] | undefined;
   readonly codeHost?: (ctx: ToolContext, host: string) => { readonly username: string; readonly password: string } | undefined;
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
@@ -766,6 +768,7 @@ export function createRouter(d: RouterDeps): Router {
         }
         const turn = found.provider.runTurn({
           agentId, conversationId, sessionRef: prior?.ref, prompt, model: agent.model, ...(images.length > 0 ? { images } : {}), signal: abort.signal, ...(system ? { system } : {}), web: rt === undefined && agent.web, browser: rt === undefined && browserNow, ...(rt !== undefined ? { restricted: true } : {}), ...(ctx.relaxed === true ? { relaxed: true } : {}),
+          ...(() => { const sk = rt === undefined ? d.skills?.(agentId) : undefined; return sk && sk.length > 0 ? { skills: sk } : {}; })(),
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => rt === undefined && d.store.agent(agentId)?.web === true,
           decide,
