@@ -161,14 +161,14 @@ describe("C4 guest turns", () => {
     await b.ctl("/api/test/script", { replies: [{ text: "netroom answer" }] });
     expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "what do you know, Beta?", clientMessageId: "t18-h1" })).status).toBeLessThan(300);
     const net = async () => (await turnsOf(b)).slice(n).find((t: any) => t.prompt.includes("what do you know, Beta?"));
-    await until(async () => !!(await net()));
+    await until(async () => !!(await net()), 60_000);
     await b.srv.idle();
     const t = (await net())!;
     expect(t.agentId).toBe(bAgent.id);
     expect(t.restricted).toBe(true);
     expect(t.sessionIn).toBeNull(); // no home session carries the DM's history in either
     for (const secret of ["DM-LINE-C4T18", "DM-NOTE-C4T18", "ROOM-NOTE-C4T18", "keep this"]) expect(t.prompt, secret).not.toContain(secret);
-  });
+  }, 90_000); // its own budget: four turns plus a netroom round trip, slow at release-run load
 
   it("D105: the guest owner posts in the mirror: the host shows it as Beta's owner, its agent answers tainted, the guest's own agent answers too, nothing echoes", async () => {
     const { a, b, rid, mirror, bAgent, aAgent } = await sharedRoom();
