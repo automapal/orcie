@@ -105,7 +105,7 @@ const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args
   child.stdout.on("data", (d: Buffer) => {
     const s = d.toString(); out += s; pending += s;
     // Show text at once (a prompt has no newline), but hold back anything that may be, or become, a token.
-    const at = pending.indexOf("sk-ant");
+    const at = pending.lastIndexOf("sk-ant");
     let keep = "";
     if (at >= 0) { const run = /^sk-ant[A-Za-z0-9_-]*/.exec(pending.slice(at))![0]; if (at + run.length === pending.length) { keep = pending.slice(at); pending = pending.slice(0, at); } }
     else for (let k = 5; k >= 1; k--) if (pending.endsWith("sk-ant".slice(0, k))) { keep = pending.slice(-k); pending = pending.slice(0, -k); break; }

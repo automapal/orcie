@@ -83,6 +83,20 @@ describe("claude sign-in where the CLI is missing", () => {
     expect(shown.join("")).not.toContain(TOKEN.slice(0, 30));
   });
 
+  it("hides a second token that starts in the chunk that ends the first (#191)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-csi-"));
+    const stub = join(dir, "docker");
+    const second = `sk-ant-oat01-${"Qw7".repeat(20)}`;
+    writeFileSync(stub, `#!/bin/sh\nprintf '%s sk-ant-oat01-Qw7Qw7Qw7' "${TOKEN}"\nsleep 0.3\nprintf '%s\\n' "${second.slice(22)}"\n`);
+    chmodSync(stub, 0o755);
+    const shown: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation(((c: unknown) => { shown.push(String(c)); return true; }) as never);
+    await createClaudeProvider({ runtime: {} as never, credentials: openFileCredentials(dir, "default"), agentToken: () => undefined, signInCmd: { cmd: stub, args: [] } }).signIn();
+    const all = shown.join("");
+    expect(all).not.toContain("Qw7");
+    expect(all).not.toContain(TOKEN.slice(0, 30));
+  });
+
   it("wiring: host CLI wins, else the image with a notice, else the paste prompt; --paste never runs a tool", () => {
     expect(claudeSignInPlan({ paste: false, claudeBin: "/b/claude", dockerBin: "/b/docker", image: "i:1" })).toEqual({ signInCmd: { cmd: "/b/claude", args: ["setup-token"] }, skipRun: false });
     const viaImage = claudeSignInPlan({ paste: false, dockerBin: "/b/docker", image: "i:1" });
