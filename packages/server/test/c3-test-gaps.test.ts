@@ -16,10 +16,10 @@ import { utcDay } from "../src/domain/budget.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
 
 type Mode = "direct" | "relayed";
-interface Node { dir: string; srv: RunningServer; call: (m: string, p: string, b?: unknown) => Promise<Response>; get: (p: string) => Promise<any>; ctl: (p: string, b: unknown) => Promise<Response>; turns: () => Promise<any[]> }
+interface Node { dir: string; srv: RunningServer; call: (m: string, p: string, b?: unknown) => Promise<Response>; get: (p: string) => Promise<any>; ctl: (p: string, b: unknown) => Promise<Response>; turns: () => Promise<any[]>; relogin: () => Promise<void> }
 let nodes: Node[] = [], relay: Relay | undefined;
 afterEach(async () => { for (const n of nodes) { await n.srv.stop(); rmSync(n.dir, { recursive: true, force: true }); } nodes = []; relay?.close(); relay = undefined; });
-const j = (r: Response) => r.json() as Promise<any>;
+const j = async (r: Response): Promise<any> => { const t = await r.text(); try { return JSON.parse(t); } catch { throw new Error(`not json: ${r.status} ${r.url} ${t}`); } };
 const until = async (f: () => Promise<boolean> | boolean, ms = 15_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
 
 async function startRelay() {
@@ -65,7 +65,8 @@ async function node(mode: Mode, name: string, relayPort: number, again?: string)
   const call = (method: string, path: string, body?: unknown) =>
     fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const n: Node = { dir, srv, call, get: async (p) => j(await call("GET", p)), ctl: (p, b) => fetch(`${srv.url}${p}`, { method: "POST", headers: { "content-type": "application/json", ...svc }, body: JSON.stringify(b) }),
-    turns: async () => (await j(await fetch(`${srv.url}/api/test/turns`, { headers: svc }))).turns };
+    turns: async () => (await j(await fetch(`${srv.url}/api/test/turns`, { headers: svc }))).turns,
+    relogin: async () => { ({ cookie, csrf } = await ownerLogin(srv.url, dir)); } };
   nodes.push(n);
   if (mode === "relayed") {
     expect((await fetch(`${srv.url}/api/test/cloud/register`, { method: "POST", headers: svc })).status).toBe(200);
@@ -125,10 +126,9 @@ describe.each<Mode>(["direct", "relayed"])("C3 test gaps over a %s link", (mode)
     expect(before).toEqual([await pairingName()]);
     let asker = p!;
     if (mode === "direct") {
-      // A peer's name is its instance name, sent once at pairing (the code and the bind frame); there is no rename route or
-      // frame. So the rename is the peer restarting on the same data under another name, then dialing A again with its pinned key.
-      // Relayed mode keeps only the forged-frame part: there the peer's address is its cloud name, and a cloud rename waits for
-      // the owner's approval at the cloud, which this harness can't give.
+      // Over a direct link a peer's name is its instance name. It is sent once at pairing (in the code and the bind frame), and
+      // there is no rename route or frame. So the rename here is the peer restarting on the same data under another name, then
+      // dialing A again with its pinned key.
       const { dir } = p!.x; await p!.x.srv.stop(); nodes = nodes.filter((n) => n !== p!.x);
       await until(async () => (await peersOf(a)).find((q) => q.id === p!.aToX)?.connected === false);
       const x2 = await node(mode, "renamed-peer", 0, dir);
@@ -142,6 +142,15 @@ describe.each<Mode>(["direct", "relayed"])("C3 test gaps over a %s link", (mode)
       asker = { ...p!, x: x2, got,
         dm: (text: string) => { const dmId = randomUUID(); expect(x2.srv.peers.sendFrame(p!.xToA, "agent.dm", { ref: p!.ref, dmId, text })).toBe(true); return dmId; },
         answer: async (dmId: string) => { await until(() => got.some((g) => g.dmId === dmId)); return got.find((g) => g.dmId === dmId)!; } };
+    } else {
+      // Over a relayed link the peer's address is its cloud name. The test cloud approves the rename at once (state
+      // active); the tunnel moves to the new name and the link to A comes back up.
+      const r = await p!.x.call("POST", "/api/cloud/name", { name: "renamed-peer" });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ name: { value: "renamed-peer", state: "active" } });
+      await p!.x.relogin(); // a name change is a sensitive change and ends the owner's sessions
+      await until(async () => { const c = await p!.x.get("/api/cloud"); return c.name === "renamed-peer" && c.nameState === "active" && c.tunnel === "ready"; }, 30_000);
+      await until(async () => (await peersOf(a)).find((q) => q.id === p!.aToX)?.connected === true, 30_000);
     }
     // A frame that claims the new name as sender and org is ignored, not taken as the label.
     const forged = randomUUID();
@@ -153,7 +162,7 @@ describe.each<Mode>(["direct", "relayed"])("C3 test gaps over a %s link", (mode)
     expect(await label()).toEqual(before);
     expect(await pairingName()).toBe(before[0]);
     expect(before[0]).not.toBe("renamed-peer");
-  }, 60_000);
+  }, 120_000);
 
   it("test 4: two peers get separate conversations with one shared agent; each prompt holds only its own and never the owner's DM text", async () => {
     const { a, ada, xs: [p, q] } = await setup(mode, 2);
