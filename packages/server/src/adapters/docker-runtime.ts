@@ -47,6 +47,10 @@ export const WORKSPACE_LABEL = "com.automapal.orcie.workspace";
 export const containerName = (workspaceId: string, agentId: string) => `automapal-orcie-${workspaceId}-${agentId}`.toLowerCase();
 /** Set on an agent container that has its browser socket mounted, so turning the browser on or off recreates it. */
 export const BROWSER_LABEL = "com.automapal.orcie.browser";
+/** #642: the hash of the skills snapshot mounted at SKILLS_MOUNT ("none" without one), so a new snapshot recreates the container. */
+export const SKILLS_LABEL = "com.automapal.orcie.skills";
+export const SKILLS_MOUNT = "/opt/orcie-skills";
+const SKILLS_HASH = /^[0-9a-f]{64}$/;
 export { SUDO_LABEL, SUDO_CAPS } from "./sudo-policy.js";
 /**
  * D71: the security flags of an agent container. Without sudo: no capabilities, no-new-privileges, a read-only root. With sudo
@@ -852,6 +856,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       for (const v of Object.values(spec.env)) if (/[\r\n\0]/.test(v)) throw new Error("invalid environment value");
       if (!IMAGE_REF.test(spec.image)) throw new Error("invalid image reference");
       if (!hostPathOk(spec.storageDir, platform)) throw new Error("invalid storage folder");
+      if (spec.skills && (!SKILLS_HASH.test(spec.skills.hash) || !hostPathOk(spec.skills.dir, platform))) throw new Error("invalid skills snapshot");
       const user = spec.user ?? "1000:1000";
       if (!USER_SPEC.test(user)) throw new Error("invalid user");
       if (user.split(":").some((n) => Number(n) === 0)) throw new Error("containers must not run as root (uid or gid 0)");
@@ -884,7 +889,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const restartNo = block || platform.os === "darwin";
       const blockWant = block ? "1" : restartNo ? "2" : "0";
       const sameBlock = l.kind === "ours" && (l.j.Config?.Labels?.[HOST_BLOCK_LABEL] ?? "0") === blockWant;
-      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv && sameDisk && sameSudo && sameBlock) {
+      const skillsWant = spec.skills?.hash ?? "none";
+      const sameSkills = l.kind === "ours" && (l.j.Config?.Labels?.[SKILLS_LABEL] ?? "none") === skillsWant;
+      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv && sameDisk && sameSudo && sameBlock && sameSkills) {
         // D121: a running agent is checked too, since Docker may have restarted it (a fresh namespace) without us.
         if (block) await hostBlockNow(spec.agentId);
         return browserOff ? { ...current, browserOff } : current;
@@ -918,6 +925,10 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
           ...(withBrowser ? ["--label", `${BROWSER_LABEL}=1`, "--mount", `type=volume,src=${nameOf(spec.agentId)}-browser-sock,dst=/browser-sock`] : []),
           // D121: the host block's marker, read-only here; the service waits for it (ORCIE_HOST_BLOCK=1).
           "--label", `${HOST_BLOCK_LABEL}=${blockWant}`,
+          // #642: the owner's picked skills, a snapshot only Orcie writes; read-only, and root in a sudo container can't remount it
+          // (no SYS_ADMIN, D152).
+          "--label", `${SKILLS_LABEL}=${skillsWant}`,
+          ...(spec.skills ? ["--mount", `type=bind,src=${spec.skills.dir},dst=${SKILLS_MOUNT},readonly`] : []),
           ...(block ? ["--env", "ORCIE_HOST_BLOCK=1", "--mount", `type=volume,src=${await ensureHostBlockVolume(spec.agentId, true)},dst=${HOST_BLOCK_DIR},readonly`] : []),
           // D152: a sudo container's Orcie files are read-only (root can't remount: no SYS_ADMIN), and git reads its system config from there.
           ...(spec.sudo === true ? [...(await ensureRoVolumes(spec.image)).flatMap(([v, d]) => ["--mount", `type=volume,src=${v},dst=${d},readonly`]), "--env", `GIT_CONFIG_SYSTEM=${SUDO_GITCONFIG}`] : []),

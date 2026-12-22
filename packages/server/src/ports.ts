@@ -517,6 +517,11 @@ export interface ContainerSpec {
    * seccomp profile, the limits and the network; never --privileged, never the Docker socket.
    */
   readonly sudo?: boolean;
+  /**
+   * #642: the agent's skills snapshot (`<dataDir>/skills/<agent>/<hash>`, written only by Orcie), bind-mounted read-only at
+   * /opt/orcie-skills. A change of `hash` recreates the container. Absent: nothing is mounted.
+   */
+  readonly skills?: { readonly dir: string; readonly hash: string };
 }
 
 /** A size-limited disk: its image folder (`<dataDir>/disks`) and its size in GB. */
