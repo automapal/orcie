@@ -1,10 +1,10 @@
 // D75: reading the server's answers about the Docker VM. Every field is checked; anything unexpected is dropped, never shown.
-import type { VmAlsoStops, VmDetail, VmResizeAccepted, VmSize, VmStatus, VmWarning } from "./contract";
+import type { VmAlsoStops, VmDetail, VmOther, VmResizeAccepted, VmSize, VmStatus, VmWarning } from "./contract";
 import { t } from "./i18n";
 
 const RUNTIMES = ["colima", "docker-desktop", "linux"] as const;
 const STATES = ["ok", "restarting", "failed"] as const;
-const WARNINGS: readonly VmWarning[] = ["low_disk", "mem_near_vm", "overcommit"];
+const WARNINGS: readonly VmWarning[] = ["low_disk", "mem_near_vm", "overcommit", "host_mem_tight"];
 
 const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1e7 ? v : undefined);
@@ -29,6 +29,22 @@ export function normalizeAlsoStops(v: unknown): VmAlsoStops[] {
   return out;
 }
 
+/** #641: a plain VM name and a stop command made only of the words the server builds ("colima stop x", "limactl stop x"). */
+const VM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const STOP = /^(colima stop|limactl stop)( [A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
+export function normalizeVmOthers(v: unknown): VmOther[] {
+  if (!Array.isArray(v)) return [];
+  const out: VmOther[] = [];
+  for (const x of v.slice(0, 50)) {
+    const o = obj(x); const name = typeof o?.name === "string" && VM_NAME.test(o.name) ? o.name : undefined;
+    const memGiB = num(o?.memGiB), stop = typeof o?.stop === "string" && STOP.test(o.stop) ? o.stop : undefined;
+    if (!name || memGiB === undefined || !stop) continue;
+    const cpus = num(o?.cpus);
+    out.push({ name, memGiB, ...(cpus !== undefined ? { cpus: Math.floor(cpus) } : {}), stop });
+  }
+  return out;
+}
+
 function detail(v: unknown): VmDetail | undefined {
   const o = obj(v); if (!o) return undefined;
   const host = obj(o.host), vmO = obj(o.vm), ceil = obj(o.agentsCeiling);
@@ -38,7 +54,9 @@ function detail(v: unknown): VmDetail | undefined {
   if (!vm || !defaults || !recommendedMax || hostCpus === undefined || hostMem === undefined || memUsed === undefined || diskUsed === undefined
     || ceilCpus === undefined || ceilMem === undefined) return undefined;
   return { host: { cpus: hostCpus, memGiB: hostMem }, vm: { ...vm, memUsedGiB: memUsed, diskUsedGiB: diskUsed }, defaults, recommendedMax,
-    agentsCeiling: { cpus: ceilCpus, memGiB: ceilMem }, alsoStops: normalizeAlsoStops(o.alsoStops) };
+    agentsCeiling: { cpus: ceilCpus, memGiB: ceilMem }, alsoStops: normalizeAlsoStops(o.alsoStops),
+    // #641: an older server sends none of these; then there are no other VMs, no browsers counted and no suggested size (0).
+    others: normalizeVmOthers(o.others), browsers: Math.floor(num(o.browsers) ?? 0), suggestedMemGiB: Math.floor(num(o.suggestedMemGiB) ?? 0) };
 }
 
 export function normalizeVmStatus(v: unknown): VmStatus | undefined {

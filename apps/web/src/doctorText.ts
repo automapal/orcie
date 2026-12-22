@@ -19,7 +19,15 @@ const VM_WARNINGS: Readonly<Record<string, { detail: TKey; fix: TKey }>> = {
   low_disk: { detail: "doctor.detail.vm.lowDisk", fix: "doctor.fix.vm.lowDisk" },
   mem_near_vm: { detail: "doctor.detail.vm.memNearVm", fix: "doctor.fix.vm.memNearVm" },
   overcommit: { detail: "doctor.detail.vm.overcommit", fix: "doctor.fix.vm.overcommit" },
+  host_mem_tight: { detail: "doctor.detail.vm.hostMemTight", fix: "doctor.fix.vm.hostMemTight" },
 };
+/** #641: "other VMs running: colima (32.0 GB, stop with `colima stop`)", "" when there are none, undefined when the params don't fit. */
+function vmOthers(p: DoctorCheck["params"]): string | undefined {
+  const ns = names(p, "others") ?? [], mems = names(p, "othersMemGiB") ?? [], stops = names(p, "othersStop") ?? [];
+  if (!ns.length) return "";
+  if (mems.length !== ns.length || stops.length !== ns.length) return undefined;
+  return t("doctor.detail.vm.others", { vms: list(ns.map((name, i) => t("doctor.detail.vm.other", { name, mem: mems[i]!, stop: stops[i]! }))) });
+}
 /** #193: "4 CPUs, 8 GB memory (3.2 GB in use), 60 GB disk (40.0 GB free)", or undefined when a size is missing. */
 function vmSize(p: DoctorCheck["params"]): string | undefined {
   const cpus = num(p, "cpus"), mem = num(p, "memGiB"), disk = num(p, "diskGiB"), free = num(p, "diskFreeGiB"), used = num(p, "memUsedGiB");
@@ -91,11 +99,14 @@ function build(c: DoctorCheck): { detail: string; fix?: string } | undefined {
     case "lan-https.no_lan_interface": return { detail: t("doctor.detail.lan.noLanInterface"), fix: t("doctor.fix.lan.noLanInterface") };
     case "lan-https.not_linked": return { detail: t("doctor.detail.lan.notLinked"), fix: t("doctor.fix.lan.notLinked") };
     case "lan-https.problem": { const e = names(p, "error")?.[0]; return e ? { detail: t("doctor.detail.lan.problem", { error: e }), fix: t("doctor.fix.lan.problem") } : undefined; }
-    case "vm.ok": { const size = vmSize(p); return size ? { detail: size } : undefined; }
+    case "vm.ok": { const size = vmSize(p), others = vmOthers(p); return size && others !== undefined ? { detail: [size, ...(others ? [others] : [])].join(t("doctor.detail.sep")) } : undefined; }
     case "vm.warnings": {
-      const size = vmSize(p), ws = (names(p, "warnings") ?? []).map((w) => VM_WARNINGS[w]);
-      if (!size || !ws.length || ws.some((w) => !w)) return undefined;
-      return { detail: [size, ...ws.map((w) => t(w!.detail))].join(t("doctor.detail.sep")), fix: t(ws[0]!.fix) };
+      const size = vmSize(p), others = vmOthers(p), ws = (names(p, "warnings") ?? []).map((w) => VM_WARNINGS[w]);
+      if (!size || others === undefined || !ws.length || ws.some((w) => !w)) return undefined;
+      const stops = names(p, "othersStop") ?? [];
+      // #641: when the Mac is short of memory, the fix names the stop commands of the other VMs.
+      const fix = ws[0] === VM_WARNINGS.host_mem_tight && stops.length ? t("doctor.fix.vm.hostMemTightStop", { stops: list(stops.map((s) => `\`${s}\``)) }) : t(ws[0]!.fix);
+      return { detail: [size, ...(others ? [others] : []), ...ws.map((w) => t(w!.detail))].join(t("doctor.detail.sep")), fix };
     }
     case "vm.restarting": return { detail: t("doctor.detail.vm.restarting"), fix: t("doctor.fix.vm.restarting") };
     case "vm.resize_failed": { const e = names(p, "error")?.[0]; return e ? { detail: t("doctor.detail.vm.resizeFailed", { error: e }), fix: t("doctor.fix.vm.resizeFailed") } : undefined; }

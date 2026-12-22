@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { VmSection } from "../src/VmSection";
 import { ApiError } from "../src/api";
 import { normalizeVmStatus } from "../src/vm";
-import type { VmStatus } from "../src/contract";
+import type { VmDetail, VmStatus } from "../src/contract";
 
 // D75: Settings → Docker VM, against a fake API shaped like the contract (packages/contract/src/system-vm.ts).
 
@@ -14,6 +14,7 @@ const detail = {
   recommendedMax: { cpus: 8, memGiB: 24, diskGiB: 400 },
   agentsCeiling: { cpus: 12, memGiB: 20 },
   alsoStops: [{ kind: "orcie-stack" as const, name: "acceptance", count: 3 }, { kind: "container" as const, name: "postgres-dev" }],
+  others: [] as VmDetail["others"], browsers: 0, suggestedMemGiB: 0,
 };
 const ok = (o: Partial<VmStatus> = {}): VmStatus => ({ runtime: "colima", state: "ok", warnings: [], diskFreeGiB: 10, detail, ...o });
 
@@ -157,6 +158,30 @@ describe("VmSection (D75)", () => {
     render(<VmSection api={fake([ok({ runtime: "docker-desktop" })])} onSignedOut={() => undefined} pollMs={0} />);
     await waitFor(() => expect(screen.getByTestId("vm-not-colima")).toBeInTheDocument());
     expect(screen.queryByTestId("vm-resize")).toBeNull();
+  });
+});
+
+describe("#641 other VMs and the suggested memory", () => {
+  it("lists each other VM with its memory and stop command, the suggested size, and the Mac-memory warning", async () => {
+    const d = { ...detail, others: [{ name: "colima", memGiB: 32, cpus: 8, stop: "colima stop" }, { name: "colima-dev", memGiB: 8, stop: "colima stop dev" }], browsers: 2, suggestedMemGiB: 25 };
+    render(<VmSection api={fake([ok({ warnings: ["host_mem_tight"], detail: d })])} onSignedOut={() => undefined} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("vm-others")).toBeInTheDocument());
+    const items = [...screen.getByTestId("vm-others").querySelectorAll("li")];
+    expect(items.map((li) => li.textContent)).toEqual(["colima, 32 GB memory. Stop it with colima stop", "colima-dev, 8 GB memory. Stop it with colima stop dev"]);
+    expect(items[1]!.querySelector("code")?.textContent).toBe("colima stop dev");
+    expect(screen.getByTestId("vm-mem-suggested").textContent).toBe("25 GB suggested (20 GB of agent limits, 2 GB for each of 2 browsers, 1 GB to spare). The VM has 8 GB.");
+    expect(screen.getByTestId("vm-section").textContent).toContain("more than 75% of its memory");
+  });
+
+  it("an older server: no list, no suggestion; bad others are dropped", async () => {
+    render(<VmSection api={fake([ok()])} onSignedOut={() => undefined} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("vm-facts")).toBeInTheDocument());
+    expect(screen.queryByTestId("vm-others")).toBeNull();
+    expect(screen.queryByTestId("vm-mem-suggested")).toBeNull();
+    const { others: _o, browsers: _b, suggestedMemGiB: _s, ...old } = detail;
+    expect(normalizeVmStatus({ ...ok(), detail: old })?.detail).toMatchObject({ others: [], browsers: 0, suggestedMemGiB: 0 });
+    const bad = [{ name: "a;rm -rf", memGiB: 1, stop: "colima stop" }, { name: "ok", memGiB: 1, stop: "rm -rf /" }, { name: "x", stop: "colima stop x" }, { name: "dev", memGiB: 4, cpus: 2.5, stop: "colima stop dev" }];
+    expect(normalizeVmStatus({ ...ok(), detail: { ...detail, others: bad } })?.detail?.others).toEqual([{ name: "dev", memGiB: 4, cpus: 2, stop: "colima stop dev" }]);
   });
 });
 

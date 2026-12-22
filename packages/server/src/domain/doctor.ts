@@ -1,7 +1,7 @@
 // GET /api/doctor: the install checks the running server can see, in the shape `orcie doctor` prints (contract doctor.ts).
 // Pure: the server gathers the facts, this turns them into checks. No path, host name, address or port goes into the words.
 import { NO_LAN_INTERFACE } from "./lan-net.js";
-import { VM_LOW_DISK_GIB, type DoctorCheck, type VmSize, type VmState, type VmWarning } from "@orcie/contract";
+import { VM_HOST_MEM_SHARE, VM_LOW_DISK_GIB, type DoctorCheck, type VmOther, type VmSize, type VmState, type VmWarning } from "@orcie/contract";
 
 export interface DoctorFacts {
   /** False with the fake provider (tests, `--fake`): provider and container rows don't apply. */
@@ -36,7 +36,11 @@ export interface VmFacts {
   readonly state: VmState;
   /** Plain text, only when `state` is "failed". */
   readonly reason?: string;
-  readonly reading?: { readonly size: VmSize; readonly memUsedGiB?: number; readonly diskFreeGiB: number; readonly warnings: readonly VmWarning[] };
+  readonly reading?: {
+    readonly size: VmSize; readonly memUsedGiB?: number; readonly diskFreeGiB: number; readonly warnings: readonly VmWarning[];
+    /** #641: the other Lima/Colima VMs running on the Mac. */
+    readonly others?: readonly VmOther[];
+  };
 }
 
 const GB = 1024 ** 3, MB = 1024 ** 2;
@@ -108,13 +112,16 @@ export function lanHttpsCheck(t: LanTlsFacts, now = Date.now()): DoctorCheck {
 
 /**
  * D75 (#193): the VM's warnings, worst first. GET /api/system/vm and the doctor's Docker VM row share them. `memUsedGiB` is
- * undefined when the VM didn't say; `agentsMemGiB` is the sum of every agent's memory ceiling.
+ * undefined when the VM didn't say; `agentsMemGiB` is the sum of every agent's memory ceiling. #641: with `host`, the VM's memory
+ * plus the other VMs' over 75% of the Mac's memory is `host_mem_tight`.
  */
-export function vmWarnings(size: VmSize, memUsedGiB: number | undefined, diskFreeGiB: number, agentsMemGiB: number): VmWarning[] {
+export function vmWarnings(size: VmSize, memUsedGiB: number | undefined, diskFreeGiB: number, agentsMemGiB: number,
+  host?: { readonly memGiB: number; readonly others: readonly VmOther[] }): VmWarning[] {
   const w: VmWarning[] = [];
   if (diskFreeGiB < VM_LOW_DISK_GIB) w.push("low_disk");
   if (memUsedGiB !== undefined && memUsedGiB >= 0.9 * size.memGiB) w.push("mem_near_vm");
   if (agentsMemGiB > size.memGiB) w.push("overcommit");
+  if (host && host.memGiB > 0 && size.memGiB + host.others.reduce((n, o) => n + o.memGiB, 0) > VM_HOST_MEM_SHARE * host.memGiB) w.push("host_mem_tight");
   return w;
 }
 
@@ -122,7 +129,10 @@ const VM_WARNING_TEXT: Readonly<Record<VmWarning, { readonly detail: string; rea
   low_disk: { detail: "Docker's disk is nearly full", fix: "Give the VM more disk in Settings → Docker VM, or remove images and containers you no longer use." },
   mem_near_vm: { detail: "memory in use is near the VM's size", fix: "Give the VM more memory in Settings → Docker VM, or stop an agent you don't need now." },
   overcommit: { detail: "the agents together may use more memory than the VM has", fix: "Give the VM more memory in Settings → Docker VM, or lower some agents' memory." },
+  host_mem_tight: { detail: "this VM and the other VMs together ask for more than 75% of the Mac's memory", fix: "Stop a VM you don't need now, or give Orcie's VM less memory in Settings → Docker VM." },
 };
+const othersText = (others: readonly VmOther[]) =>
+  `other VMs running: ${others.map((o) => `${o.name} (${gb1(o.memGiB)} GB, stop with \`${o.stop}\`)`).join(", ")}`;
 const gb1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 
 /** D75 (#193): the Docker VM row: its size and live use, then its warnings (low disk first), a resize under way, or one that failed. */
@@ -136,11 +146,19 @@ export function vmCheck(v: VmFacts): DoctorCheck {
       fix: "Try again in Settings → Docker VM. If it fails again, run `colima start orcie` to see why." };
   }
   if (!r) return { id: "vm", code: "vm.unreadable", name, level: "warn", detail: "the VM didn't say its size or use", fix: "Run `colima status orcie`. If it is stopped, `orcie up` starts it." };
-  const params = { cpus: r.size.cpus, memGiB: r.size.memGiB, diskGiB: r.size.diskGiB, diskFreeGiB: Math.round(r.diskFreeGiB * 10) / 10, ...(r.memUsedGiB !== undefined ? { memUsedGiB: Math.round(r.memUsedGiB * 10) / 10 } : {}) };
+  const others = r.others ?? [];
+  const params = { cpus: r.size.cpus, memGiB: r.size.memGiB, diskGiB: r.size.diskGiB, diskFreeGiB: Math.round(r.diskFreeGiB * 10) / 10, ...(r.memUsedGiB !== undefined ? { memUsedGiB: Math.round(r.memUsedGiB * 10) / 10 } : {}),
+    // #641: the other VMs, as three lists of the same length (name, memory in GB, the command that stops it).
+    ...(others.length ? { others: others.map((o) => o.name), othersMemGiB: others.map((o) => gb1(o.memGiB)), othersStop: others.map((o) => o.stop) } : {}) };
   const size = `${r.size.cpus} CPUs, ${r.size.memGiB} GB memory${r.memUsedGiB !== undefined ? ` (${gb1(r.memUsedGiB)} GB in use)` : ""}, ${r.size.diskGiB} GB disk (${gb1(r.diskFreeGiB)} GB free)`;
-  if (r.warnings.length === 0) return { id: "vm", code: "vm.ok", params, name, level: "ok", detail: size };
+  const facts = others.length ? [size, othersText(others)] : [size];
+  if (r.warnings.length === 0) return { id: "vm", code: "vm.ok", params, name, level: "ok", detail: facts.join("; ") };
+  const first = r.warnings[0]!;
+  const fix = first === "host_mem_tight" && others.length
+    ? `Stop a VM you don't need now (${others.map((o) => `\`${o.stop}\``).join(", ")}), or give Orcie's VM less memory in Settings → Docker VM.`
+    : VM_WARNING_TEXT[first].fix;
   return { id: "vm", code: "vm.warnings", params: { ...params, warnings: [...r.warnings] }, name, level: "warn",
-    detail: [size, ...r.warnings.map((w) => VM_WARNING_TEXT[w].detail)].join("; "), fix: VM_WARNING_TEXT[r.warnings[0]!].fix };
+    detail: [...facts, ...r.warnings.map((w) => VM_WARNING_TEXT[w].detail)].join("; "), fix };
 }
 
 /** #176: what the server found reaching each running agent container the way a turn does, and containers stuck in Created that no agent owns. */
