@@ -1511,7 +1511,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   <MirrorControls mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={mirrorMine} hiddenNote={mirrorHidden}
                     onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }}
                     onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }}
-                    onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }} />
+                    onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }}
+                    archived={(selected as { archived?: boolean }).archived === true}
+                    onArchive={async (archived) => { await api.updateRoom(selected.id, { archived }); await refreshConversations(); }} />
                 ) : (
                 <RoomControls title={selected.title} purpose={roomPurpose(selected)} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
                   agents={sharedPick(selected).agents}

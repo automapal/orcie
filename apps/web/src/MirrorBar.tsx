@@ -47,14 +47,18 @@ export function MirrorBar({ mirror, composer }: { mirror: MirrorView; composer?:
 /**
  * The mirrored room's header menu. "Agents in this room…" opens the host agents' activity, our own agents here (with
  * Remove), Add my agent (with its picker), Done and Leave. [automapal-orcie-fe-4]
+ * Owner #617: once the mirror has ended (we left, or the host ended it) the menu keeps one item, Archive (or Unarchive),
+ * so the read-only copy can leave the sidebar like any room. [automapal-orcie-lead]
  */
-export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, onLeave, hiddenNote }: {
+export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, onLeave, hiddenNote, archived = false, onArchive }: {
   mirror: MirrorView; myAgents: readonly PickableAgent[];
   /** C4 #359: the host's own agents in this room with their live state and tool label; absent or idle shows no words. */
   hostAgents?: readonly HostAgentActivity[] | undefined;
   /** D119: why some of my agents aren't listed (set to "Don't add to shared rooms"). */
   hiddenNote?: string | undefined;
   onAdd: (agentId: string) => Promise<void>; onRemove: (agentId: string) => Promise<void>; onLeave: () => Promise<void>;
+  /** Owner #617: whether the (ended) mirror is archived, and how to archive or unarchive it. */
+  archived?: boolean; onArchive?: ((archived: boolean) => Promise<void>) | undefined;
 }) {
   const tr = useT();
   const pop = usePopover();
@@ -69,7 +73,7 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
     if (!pop.open) { setView("menu"); setOpen(false); setErr(undefined); }
   }, [pop.open]);
   useEffect(() => { if (pop.open && view === "agents") addRef.current?.focus(); }, [pop.open, view]);
-  if (ended) return null;
+  if (ended && !onArchive) return null;
   const run = async (f: () => Promise<void>, fail: string, agentId?: string, after?: () => void) => {
     setBusy(true); setErr(undefined);
     try { await f(); setOpen(false); after?.(); }
@@ -87,7 +91,16 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
           }}><Icon name="more" /></button>
         {pop.open ? (
           <div className="pop mirror-pop" role="dialog" aria-label={view === "agents" ? tr("room.agents.dialog") : tr("mirror.controls")} data-testid="mirror-menu-panel">
-            {view === "menu" ? (
+            {ended && onArchive ? (
+              <>
+                <button type="button" className={archived ? "pop-action" : "pop-action danger"} data-testid="room-archive" disabled={busy}
+                  onClick={() => void run(() => onArchive(!archived), tr("mirror.err.archive"), undefined, () => pop.setOpen(false))}>
+                  {tr(archived ? "room.menu.unarchive" : "room.menu.archive")}
+                </button>
+                {!archived ? <p className="pop-hint">{tr("room.menu.archiveHint")}</p> : null}
+                {err ? <p className="error" role="alert" data-testid="mirror-error">{err}</p> : null}
+              </>
+            ) : view === "menu" ? (
               <button type="button" className="pop-action" data-testid="mirror-menu-agents" onClick={() => { setErr(undefined); setView("agents"); }}>{tr("mirror.menu.agents")}</button>
             ) : (
               <div className="mirror-controls" data-testid="mirror-controls">

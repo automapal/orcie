@@ -2258,6 +2258,7 @@
  "mirror.allHere": "你的所有智能体都已在这里。",
  "mirror.err.remove": "无法移除这个智能体。请再试一次。",
  "mirror.err.leave": "无法离开。请再试一次。",
+ "mirror.err.archive": "无法归档。请再试一次。",
  "mirror.err.add": "无法添加这个智能体。请再试一次。",
  "mirror.hostAgentsLabel": "来自 {org} 的智能体",
  "mirror.hostAgent": "一位来自 {org} 的智能体",
