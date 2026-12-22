@@ -75,3 +75,13 @@ describe("unread is the owner's own read state", () => {
     expect(eventForViewer(member, { ...ev, conversationId: "room-b" })).toBeUndefined();
   });
 });
+
+describe("#576: the proposal event is the owner's alone", () => {
+  const proposal = { type: "proposal", agentId: "ada", proposal: { id: "p-1", agentId: "ada", state: "held", to: "x" } };
+  it("goes to the owner, and never to a member, even one who shares the agent", () => {
+    expect(canSend(OWNER_VIEWER, proposal)).toBe(true);
+    expect(canSend(member, proposal)).toBe(false);
+    expect(canSend({ role: "member", canSeeConversation: () => true, sharesAgent: () => true }, proposal)).toBe(false);
+    expect(eventForViewer(member, { id: 9, ...proposal })).toBeUndefined();
+  });
+});
