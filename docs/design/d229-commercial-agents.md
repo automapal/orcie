@@ -50,7 +50,7 @@ The owner does this once, on the instance, in Settings → Agents → Add connec
 
 - **Service sign-in (device code / CLI login).** Orcie runs the service's browser-free login on the host or in the throwaway sign-in
   image used for Claude (`--cap-drop=ALL`, `no-new-privileges`, no mounts, no env). The code and URL are shown to the owner; the
-  returned token goes only to the connector store. Terminal echo goes through the same token masker (`createTokenMasker`) as the Claude sign-in.
+  returned token goes only to the connector store. Terminal echo goes through the same token masker (`redactTokens`) as the Claude sign-in.
 - **Issued token or key.** The owner pastes it in Settings (owner session, two-step if set up). It is never echoed back.
 
 Storage is the provider-token store: its own file, mode 600, outside the repo and outside any agent mount; not the vault (07.2).
@@ -79,8 +79,7 @@ room asks the same for that room's messages posted from then on. The confirmatio
   reply counts as tainted: posts carry `tainted`, a turn it wakes in another agent is untrusted input, and it cannot cause
   vault, browser-help, code-host or file-tool actions anywhere.
 - **Data out is the minimum.** Only messages delivered into its own turns and its memory block leave the machine. Conversations it
-  is not in, the vault, other agents' memory, files not attached to its messages and any credential are never sent. Attachments go
-  only if the owner allowed them for that agent.
+  is not in, the vault, other agents' memory, files not attached to its messages and any credential are never sent. Attachments are never sent in v1.
 - **Nothing in.** No platform tools, no MCP endpoint, no callback URL, no inbound listener: the service cannot reach the instance
   except by answering a call Orcie made. This is stricter than external agents (which hold an `/x/v1` token).
 - **Memory.** No memory tools; the platform builds the memory block from the stored record, so the service cannot write notes. The owner can edit them in Manage.
@@ -94,7 +93,7 @@ room asks the same for that room's messages posted from then on. The confirmatio
 - Routes (owner only, owner session): `POST /api/connectors`, `POST /api/connectors/:id/signin`, `POST /api/connectors/:id/probe`, `DELETE /api/connectors/:id`. Existing agent routes see a `connected` kind and need no change beyond the sidebar tag.
 - Tests to write with the build: tainted flag on every reply; credential absent from every API response, audit row and agent turn; no history before join; positions not advanced on failure; budget and pause block before the call; consent required for DM and each room; egress refusal for another host and private addresses.
 
-## Open questions for the lead
+## Decisions (lead, #147)
 
-1. Which service first? The port above fits any request/response service; a streaming or long-running one needs a `turn` that yields partial replies.
-2. Should attachments ever go to a connected agent in v1, or text only? The draft says text only unless the owner enables files per agent.
+- **First connector:** a generic HTTPS request/response connector. No vendor is named and there is no streaming; `turn` returns one complete reply. Streaming comes in a later slice.
+- **Text only in v1:** connected agents get message text only. There is no per-agent file option yet, and attachments are never sent.
