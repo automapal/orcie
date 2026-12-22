@@ -11,7 +11,7 @@
 // LiteLLM is pinned to `openai/chat_completions/<name>` (the spike: plain `openai/<name>` calls /v1/responses, which a chat-only
 // server 404s) and to its local cost map with telemetry off (otherwise it fetches from GitHub at start).
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cliExec, createDockerRuntime } from "../src/adapters/docker-runtime.js";
@@ -101,12 +101,14 @@ const stubLog = async () => (await ok(["logs", STUB])).split("\n").filter((l) =>
 const drain = async (t: AsyncIterable<unknown>) => { const out: unknown[] = []; for await (const e of t) out.push(e); return out; };
 
 describe.skipIf(!ON)("#562 c3 on real containers: an egress-blocked Claude agent on LiteLLM in front of a chat-only server", () => {
-  const dir = mkdtempSync(join(tmpdir(), "orcie-562-"));
+  // Under $HOME: Colima (and Docker Desktop by default) only share the home folder, so a bind mount from /var/folders or /tmp fails.
+  const dir = mkdtempSync(join(ON ? homedir() : tmpdir(), ".orcie-562-"));
   const lf = createLocalFetch(async () => { throw new Error("no lookups: every address here is an IP"); });
   let stubUrl = ""; let bridgeUrl = ""; let agentName = "";
   const rt = createDockerRuntime({ workspaceId: WS });
   const credentials = openFileCredentials(join(dir, "creds"), "default");
   accountCredentials(credentials, "acct1").put("provider", "local", BRIDGE_KEY);
+  if (!ON) rmSync(dir, { recursive: true, force: true }); // skipped: afterAll won't run, so don't leave the folder behind
   const provider = createLocalProvider({ runtime: rt, credentials, agentToken: (id) => (id === AGENT ? AGENT_TOKEN : undefined),
     accountOf: (id) => (id === AGENT ? "acct1" : undefined),
     endpointOf: (a) => (a === "acct1" ? { label: "LiteLLM", row: { baseUrl: bridgeUrl, hasKey: true, models: ["qwen"], toolsOk: { qwen: true }, lastCheck: "" } } : undefined),
