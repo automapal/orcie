@@ -17,6 +17,13 @@ function fake(responses: Array<{ status?: number; body?: unknown } | Error>) {
 const session = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "tok_1" };
 
 describe("api client", () => {
+  it("#633: the download cap throws when the server's answer has no number, so Settings shows it as unavailable", async () => {
+    const { f } = fake([{ body: { maxMb: 250 } }, { body: {} }, { body: { maxMb: "100" } }]);
+    const api = new Api({ fetch: f });
+    expect(await api.browserDownloadCap()).toBe(250);
+    await expect(api.browserDownloadCap()).rejects.toThrow("invalid download cap");
+    await expect(api.browserDownloadCap()).rejects.toThrow("invalid download cap");
+  });
   it("owner #614: maps the server's tunnel words (ready, refused, offline) onto on / error", async () => {
     const words = ["ready", "refused", "offline", "connecting", "off", "later"];
     const { f } = fake(words.map((tunnel) => ({ body: { offered: true, registered: true, tunnel } })));

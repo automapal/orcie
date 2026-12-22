@@ -2128,7 +2128,8 @@ export class Api {
   /** #633: the per-file browser download cap in MB for the whole install (Settings > Browser). */
   async browserDownloadCap(): Promise<number> {
     const r = await this.call<{ maxMb?: unknown }>("GET", "/api/browser/download-cap");
-    return typeof r.maxMb === "number" ? r.maxMb : 100;
+    if (typeof r.maxMb !== "number") throw new Error("invalid download cap"); // the section then shows browser-cap-unavailable, not a made-up 100
+    return r.maxMb;
   }
   async setBrowserDownloadCap(maxMb: number): Promise<number> {
     const r = await this.call<{ maxMb?: unknown }>("PUT", "/api/browser/download-cap", { maxMb });
