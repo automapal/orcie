@@ -90,6 +90,9 @@ test.describe("browser downloads (#568)", () => {
           await cap.fill(ok); await save.click();
           await expect(page.getByTestId("downloads-error")).toHaveCount(0);
           await expect.poll(() => st.caps.at(-1)).toBe(Number(ok));
+          // The server's answer rewrites the field and re-enables Save; typing the next value before that would lose it.
+          await expect(save).toBeEnabled();
+          await expect(cap).toHaveValue(ok);
         }
         await expect(cap).toHaveValue("10240");
 
