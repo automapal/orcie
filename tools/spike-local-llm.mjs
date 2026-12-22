@@ -15,7 +15,8 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const BASE = arg("--base", "http://127.0.0.1:11434").replace(/\/+$/, "");
 const MODEL = arg("--model", "qwen2.5:7b");
 const CTX = Number(arg("--ctx", "32768"));
-const ollama = /:11434$/.test(new URL(BASE).host) || process.argv.includes("--ollama");
+// The CLI rejects a name like qwen2.5:7b, so it gets a Claude-looking alias and the capture proxy rewrites body.model to MODEL upstream.
+const ALIAS = "claude-sonnet-4-5";
 
 // The proxy's own lists, read from source so the spike can't drift from them.
 const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../packages/server/src/adapters/model-proxy.ts"), "utf8");
@@ -25,9 +26,11 @@ console.log(`proxy lists: ${BODY_KEYS.length} body keys, ${BLOCK_TYPES.length} b
 
 const run = (c, a) => { try { return execFileSync(c, a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(); } catch (e) { return `unavailable (${String(e.message).split("\n")[0]})`; } };
 console.log("claude:", run("claude", ["--version"]));
-if (ollama) { console.log("ollama:", run("ollama", ["--version"])); if (process.argv.includes("--pull")) console.log(run("ollama", ["pull", MODEL])); }
 const get = async (p) => { try { const r = await fetch(BASE + p); return r.ok ? await r.json() : `HTTP ${r.status}`; } catch (e) { return `unreachable (${e.message})`; } };
-if (ollama) console.log("ollama /api/version:", JSON.stringify(await get("/api/version")));
+// Ollama is whatever answers /api/version with a version, on any port (or --ollama).
+const apiVersion = await get("/api/version");
+const ollama = process.argv.includes("--ollama") || (typeof apiVersion === "object" && typeof apiVersion?.version === "string");
+if (ollama) { console.log("ollama:", run("ollama", ["--version"])); console.log("ollama /api/version:", JSON.stringify(apiVersion)); if (process.argv.includes("--pull")) console.log(run("ollama", ["pull", MODEL])); }
 else console.log("/version:", JSON.stringify(await get("/version")));
 const models = await get("/v1/models");
 console.log("/v1/models:", typeof models === "string" ? models : (models.data ?? []).map((m) => m.id).join(", "));
@@ -40,11 +43,11 @@ const walkBlocks = (o) => { if (Array.isArray(o)) o.forEach(walkBlocks); else if
 const srv = http.createServer((req, res) => {
   const chunks = []; req.on("data", (c) => chunks.push(c));
   req.on("end", async () => {
-    const body = Buffer.concat(chunks);
+    let body = Buffer.concat(chunks);
     if (req.method === "POST" && req.url.startsWith("/v1/messages") && body.length) {
       seen.reqs++;
       try {
-        const j = JSON.parse(body.toString()); Object.keys(j).forEach((k) => seen.keys.add(k)); walkBlocks(j.messages); walkBlocks(j.system);
+        const j = JSON.parse(body.toString()); j.model = MODEL; body = Buffer.from(JSON.stringify(j)); Object.keys(j).forEach((k) => seen.keys.add(k)); walkBlocks(j.messages); walkBlocks(j.system);
         for (const t of j.tools ?? []) seen.tools.add(t.name);
         for (const b of String(req.headers["anthropic-beta"] ?? "").split(",").map((s) => s.trim()).filter(Boolean)) seen.betas.add(b);
       } catch { /* not json */ }
@@ -66,9 +69,9 @@ const port = srv.address().port;
 const dir = mkdtempSync(join(tmpdir(), "spike-local-"));
 const prompt = "Use the Bash tool to run exactly `echo spike-ok-42` and then tell me what it printed.";
 const t0 = Date.now();
-const r = spawnSync("claude", ["-p", prompt, "--model", MODEL, "--allowedTools", "Bash", "--output-format", "stream-json", "--verbose", "--max-turns", "4"], {
+const r = spawnSync("claude", ["-p", prompt, "--model", ALIAS, "--allowedTools", "Bash", "--output-format", "stream-json", "--verbose", "--max-turns", "4"], {
   cwd: dir, encoding: "utf8", timeout: 600_000,
-  env: { ...process.env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_AUTH_TOKEN: "spike", ANTHROPIC_API_KEY: "", ANTHROPIC_MODEL: MODEL, ANTHROPIC_SMALL_FAST_MODEL: MODEL, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_TELEMETRY: "1" },
+  env: { ...process.env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_AUTH_TOKEN: "spike", ANTHROPIC_API_KEY: "", ANTHROPIC_MODEL: ALIAS, ANTHROPIC_SMALL_FAST_MODEL: ALIAS, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_TELEMETRY: "1" },
 });
 srv.close();
 const out = (r.stdout ?? "");
