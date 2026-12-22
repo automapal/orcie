@@ -493,6 +493,6 @@ export class Names {
     const row = this.db.prepare("SELECT instance_id FROM names WHERE name = ?").get(name) as { instance_id: string } | undefined;
     const inst = row ? this.o.registry.instanceAny(row.instance_id) : undefined;
     if (!row || !inst) return NOT_FOUND;
-    return reply(200, { name, instance_id: row.instance_id, public_key: inst.publicKey, revoked: inst.revoked });
+    return reply(200, { name, instance_id: row.instance_id, public_key: inst.publicKey, revoked: inst.revoked, tunnel_seen: this.o.registry.tunnelSeen(row.instance_id) });
   }
 }

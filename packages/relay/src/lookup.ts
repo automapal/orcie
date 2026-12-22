@@ -4,7 +4,11 @@
 import type { KeyObject } from "node:crypto";
 import { lookupMessage, rawKey, signWith } from "./proof.js";
 
-export interface NameRecord { readonly name: string; readonly instanceId: string; readonly publicKey: KeyObject; readonly revoked: boolean }
+export interface NameRecord {
+  readonly name: string; readonly instanceId: string; readonly publicKey: KeyObject; readonly revoked: boolean;
+  /** #644: when the cloud last heard of a tunnel open for this instance (epoch ms); absent: never, or a cloud that doesn't say. */
+  readonly tunnelSeenMs?: number;
+}
 export type Lookup = { kind: "ok"; rec: NameRecord } | { kind: "unknown" } | { kind: "unreachable" };
 export interface Lookups {
   get(name: string): Promise<Lookup>;
@@ -54,7 +58,10 @@ export function createLookups(o: { cloud: string; key: KeyObject; fetch?: typeof
     if (j["name"] !== name || typeof j["instance_id"] !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(j["instance_id"]) || !key || typeof j["revoked"] !== "boolean") return { kind: "unreachable" };
     // revoked is treated as 404 (cloud-connect.md): no new routes, and an open tunnel for the name is closed.
     if (j["revoked"]) return { kind: "unknown" };
-    return { kind: "ok", rec: { name, instanceId: j["instance_id"], publicKey: key, revoked: false } };
+    // tunnel_seen (epoch seconds, or null) only words the offline page: a value that isn't one is ignored, never a refusal.
+    const seen = j["tunnel_seen"];
+    const tunnelSeenMs = typeof seen === "number" && Number.isFinite(seen) && seen > 0 ? seen * 1000 : undefined;
+    return { kind: "ok", rec: { name, instanceId: j["instance_id"], publicKey: key, revoked: false, ...(tunnelSeenMs !== undefined ? { tunnelSeenMs } : {}) } };
   };
   return {
     async get(name) {

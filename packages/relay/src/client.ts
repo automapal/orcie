@@ -13,6 +13,7 @@ import { DATA_CHUNK, Decoder, encode, FRAME, json, type Frame } from "./frames.j
 import { signWith, tunnelMessage } from "./proof.js";
 import { hashedAsset } from "./cap.js";
 import { hostCount, originForm } from "./host.js";
+import { OFF_TEXT_EN, offlineHeaders, offlinePage, pickLang } from "./offline-page.js";
 import { PRE_SESSION_BODY, PRE_SESSION_UPGRADE, PRE_SESSION_WAIT_MS, type InstanceLimits } from "./instance-limits.js";
 
 export interface TunnelClientOptions {
@@ -41,7 +42,7 @@ export interface TunnelClientOptions {
   readonly limits?: InstanceLimits;
   readonly certCheckMs?: number;
   /** The owner's switch for cloud access (Settings). While it returns false every request on the address, any path or method,
-   *  is answered with NOT_CONNECTED_PAGE here: nothing reaches the listener, nothing counts toward the limits. Absent: on. */
+   *  is answered with the "off" page (offline-page.ts) here: nothing reaches the listener, nothing counts toward the limits. Absent: on. */
   readonly enabled?: () => boolean;
   /** Tests: the clock the certificate's validity is read against (epoch ms). */
   readonly now?: () => number;
@@ -49,10 +50,14 @@ export interface TunnelClientOptions {
 }
 export type TunnelState = { kind: "connecting" } | { kind: "ready" } | { kind: "refused"; why: string } | { kind: "closed"; why: string };
 
-export const NOT_CONNECTED_TEXT = "This Orcie isn't connected to the cloud yet. Turn it on in Settings on your own network.";
+/** The English line of the "off" page (#644: the page also says how to turn it on, in the visitor's language, en or zh-CN). */
+export const NOT_CONNECTED_TEXT = OFF_TEXT_EN;
 /** One static page: no script, no form, no link, no request of its own. 503 (never 429): the instance is not on, nobody is limited. */
-export const NOT_CONNECTED_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Orcie</title></head><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem"><p>${NOT_CONNECTED_TEXT.replace("'", "&#39;")}</p></body></html>`;
-const NOT_CONNECTED_HEADERS = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'", "x-content-type-options": "nosniff", "content-length": String(Buffer.byteLength(NOT_CONNECTED_PAGE)) };
+const NOT_CONNECTED = { en: offlinePage("off", "en"), "zh-CN": offlinePage("off", "zh-CN") } as const;
+export const NOT_CONNECTED_PAGE = NOT_CONNECTED.en;
+const notConnected = (acceptLanguage: unknown) => { const body = NOT_CONNECTED[pickLang(acceptLanguage)]; return { body, headers: offlineHeaders(body) }; };
+/** The visitor's accept-language from a forwarded head's headers. */
+const acceptOf = (headers: unknown): unknown => (headers && typeof headers === "object" ? (headers as Record<string, unknown>)["accept-language"] : undefined);
 
 /** HTTP/1.1 head from parsed headers; Host forced to the public name. */
 const rawHead = (method: string, path: string, headers: Record<string, unknown>, host: string): string => {
@@ -106,8 +111,9 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     const method = String(h?.["method"] ?? "");
     if (!path || !METHOD.test(method)) return send(FRAME.RESET, id);
     if (o.enabled && !o.enabled()) {
-      send(FRAME.RESPONSE, id, { status: 503, headers: NOT_CONNECTED_HEADERS });
-      if (method !== "HEAD") data(id, Buffer.from(NOT_CONNECTED_PAGE));
+      const p = notConnected(acceptOf(h?.["headers"]));
+      send(FRAME.RESPONSE, id, { status: 503, headers: p.headers });
+      if (method !== "HEAD") data(id, Buffer.from(p.body));
       send(FRAME.END, id);
       return;
     }
@@ -163,7 +169,7 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
   };
   const served = (req: IncomingMessage, res: ServerResponse) => {
     if (!rightName(req)) { res.writeHead(421, { connection: "close" }).end("misdirected request"); return; } // the hello's name and the Host must be this instance's
-    if (o.enabled && !o.enabled()) { req.resume(); res.writeHead(503, { ...NOT_CONNECTED_HEADERS, connection: "close" }).end(req.method === "HEAD" ? undefined : NOT_CONNECTED_PAGE); return; }
+    if (o.enabled && !o.enabled()) { const p = notConnected(req.headers["accept-language"]); req.resume(); res.writeHead(503, { ...p.headers, connection: "close" }).end(req.method === "HEAD" ? undefined : p.body); return; }
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) if (v !== undefined && k !== "orcie-client-ip" && k !== "expect" && k !== "connection") headers[k] = v;
     headers["host"] = o.publicHost;

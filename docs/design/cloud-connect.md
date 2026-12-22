@@ -266,7 +266,9 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
   - Signed by the relay's own key, whose public half is pinned in the cloud's config (a path or an environment
     variable, never fetched). No shared secret on either side. `iat` more than 30 s off, or a bad signature: `404` with
     no detail.
-  - Answers: `200 {name, instance_id, public_key, revoked}`; `404` when there is no approved claim.
+  - Answers: `200 {name, instance_id, public_key, revoked, tunnel_seen}`; `404` when there is no approved claim.
+    `tunnel_seen` (#644) is when a tunnel was last reported open for the instance (epoch seconds, or `null`: never). The
+    relay only uses it to word its offline page ("hasn't connected yet" or "last seen {day}"); it never decides a route.
 - **Tunnel, instance to relay:** the instance opens an outbound connection; the relay sends a fresh random challenge;
   the instance answers with its id, the name and a signature over `orcie-c1-tunnel\n` + the challenge.
   - The relay looks the name up and accepts the tunnel only when the signature verifies with that exact `public_key`.

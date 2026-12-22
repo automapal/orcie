@@ -66,7 +66,21 @@ describe("name claims", () => {
     expect(lookup(w, "alice").status).toBe(404); // not approved yet
     expect(w.names.approve(rid(c), "o1")).toEqual({ ok: true, name: "alice" });
     expect(poll(w, i, rid(c))).toEqual({ status: 200, body: { name: "alice", name_changed: true } }); // replaced the first name
-    expect(lookup(w, "alice")).toEqual({ status: 200, body: { name: "alice", instance_id: i.id, public_key: i.x, revoked: false } });
+    expect(lookup(w, "alice")).toEqual({ status: 200, body: { name: "alice", instance_id: i.id, public_key: i.x, revoked: false, tunnel_seen: null } });
+  });
+
+  it("#644: the lookup says when a tunnel was last seen for the instance (null until one is; a poll alone doesn't count)", () => {
+    const w = world(); const i = w.enroll("o1"); const name = giveFirstName(w, i);
+    expect(lookup(w, name).body["tunnel_seen"]).toBeNull();
+    w.registry.touch(i.id, "poll");
+    expect(lookup(w, name).body["tunnel_seen"]).toBeNull();
+    const j = w.enroll("o2"); const nj = giveFirstName(w, j);
+    w.registry.touch(j.id, "tunnel");
+    const seen = lookup(w, nj).body["tunnel_seen"];
+    expect(typeof seen).toBe("number");
+    expect(Number.isInteger(seen) && (seen as number) > 0).toBe(true);
+    expect(w.registry.tunnelSeen(j.id)).toBe(seen);
+    expect(lookup(w, name).body["tunnel_seen"]).toBeNull(); // another instance's is never shown
   });
 
   it("refuses bad names, stale iat, replayed nonces, bad and foreign signatures", () => {
