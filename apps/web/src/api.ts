@@ -421,7 +421,7 @@ function remoteDmMessageOf(v: unknown): RemoteDmMessage | undefined {
   const reason = REFUSALS.find((r) => r === o["reason"]);
   // Plain text with its line breaks; direction and zero-width controls are dropped, so a reply can't reorder what's shown.
   const text = o["text"].replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "");
-  return { dmId: o["dmId"], from: o["from"], text, at: o["at"], state: o["state"], ...(o["state"] === "refused" && reason ? { reason } : {}) };
+  return { dmId: o["dmId"], from: o["from"], text, at: o["at"], state: o["state"], ...(o["state"] === "refused" && reason ? { reason } : {}), ...(o["from"] === "agent" && o["tainted"] === true ? { tainted: true as const } : {}) };
 }
 function peerConversationOf(v: unknown): PeerConversation | undefined {
   const o = v as Record<string, unknown> | null;

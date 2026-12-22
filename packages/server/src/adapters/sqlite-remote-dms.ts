@@ -37,14 +37,14 @@ export function openSqliteRemoteDms(dataDir: string, workspaceId: string): Remot
   const cols = db.prepare("PRAGMA table_info(remote_dms)").all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === "tainted")) db.exec("ALTER TABLE remote_dms ADD COLUMN tainted INTEGER NOT NULL DEFAULT 1");
   const q = (sql: string) => db.prepare(sql);
-  type R = { dm_id: string; ref: string; text: string; at: string; state: string; reason: string | null; reply_text: string | null; reply_at: string | null };
+  type R = { dm_id: string; ref: string; text: string; at: string; state: string; reason: string | null; reply_text: string | null; reply_at: string | null; tainted: number };
   return {
     add: (d) => { q("INSERT INTO remote_dms (workspace_id, dm_id, peer_id, ref, text, at, state, tainted) VALUES (?,?,?,?,?,?, 'sent', 1)").run(workspaceId, d.dmId, d.peerId, d.ref, d.text, d.at); },
     messages(peerId, ref) {
       const out: RemoteDmMessage[] = [];
       for (const r of q("SELECT * FROM remote_dms WHERE workspace_id=? AND peer_id=? AND ref=? ORDER BY at, rowid").all(workspaceId, peerId, ref) as R[]) {
         out.push({ dmId: r.dm_id, from: "me", text: r.text, at: r.at, state: r.state === "refused" ? "refused" : r.state === "answered" ? "answered" : "sent", ...(r.state === "refused" && r.reason ? { reason: r.reason as SharedAgentRefusal } : {}) });
-        if (r.state === "answered" && r.reply_text !== null) out.push({ dmId: r.dm_id, from: "agent", text: r.reply_text, at: r.reply_at ?? r.at, state: "answered" });
+        if (r.state === "answered" && r.reply_text !== null) out.push({ dmId: r.dm_id, from: "agent", text: r.reply_text, at: r.reply_at ?? r.at, state: "answered", ...(r.tainted === 1 ? { tainted: true as const } : {}) });
       }
       return out;
     },

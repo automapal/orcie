@@ -217,7 +217,8 @@ describe.each<Mode>(["direct", "relayed"])("C3 test gaps over a %s link", (mode)
     const x = p!.x;
     const { mine, reply } = await askReal(x, p!.xToA, p!.ref, "what is new?");
     expect(mine).toMatchObject({ state: "answered" });
-    expect(reply).toMatchObject({ from: "agent", text: evil, state: "answered" });
+    expect(reply).toMatchObject({ from: "agent", text: evil, state: "answered", tainted: true });
+    expect(mine.tainted).toBeUndefined();
     // Owner-only: no session, no answer (the service token is not an owner either).
     const svc = { authorization: `Bearer ${readFileSync(join(x.dir, "service-token"), "utf8").trim()}` };
     expect([401, 403]).toContain((await fetch(`${x.srv.url}/api/peers/${p!.xToA}/agents/${p!.ref}/messages`)).status);

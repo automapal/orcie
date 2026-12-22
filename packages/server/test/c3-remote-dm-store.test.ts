@@ -46,6 +46,7 @@ describe("remote DM store", () => {
   it("every stored reply is tainted, and rows from before the taint column count as tainted", () => {
     add("d1", "p1"); s.answer("d1", "ok", "2026-12-20T10:00:01.000Z");
     expect(taint(dir)).toEqual([{ dm_id: "d1", tainted: 1 }]);
+    expect(s.messages("p1", "r1").map((m) => [m.from, m.tainted])).toEqual([["me", undefined], ["agent", true]]);
     s.close();
     const old = mkdtempSync(join(tmpdir(), "orcie-rdm-old-"));
     try {
@@ -55,6 +56,7 @@ describe("remote DM store", () => {
         INSERT INTO remote_dms VALUES ('default', 'old1', 'p1', 'r1', 'hi', '2026-12-01T00:00:00.000Z', 'answered', NULL, 'from before', '2026-12-01T00:00:01.000Z');`);
       db.close();
       const s2 = openSqliteRemoteDms(old, "default");
+      expect(s2.messages("p1", "r1").find((m) => m.from === "agent")).toMatchObject({ text: "from before", tainted: true });
       s2.close();
       expect(taint(old)).toEqual([{ dm_id: "old1", tainted: 1 }]);
     } finally { rmSync(old, { recursive: true, force: true }); }
