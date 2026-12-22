@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { claudeArgs, claudeEnv, createClaudeRunner, toolAllowed, toolResultIds, type Runner, type TurnFn, withDecide, type HookAccess } from "../src/claude.js";
+import { claudeArgs, claudeEnv, createClaudeRunner, restrictedClaudeArgs, skillCallAllowed, SKILLS_DIR, toolAllowed, toolResultIds, type Runner, type TurnFn, withDecide, type HookAccess } from "../src/claude.js";
 import { codexToolAllowed, createCodexRunner } from "../src/codex.js";
 import { createAgentService } from "../src/service.js";
 import { pidsToKill } from "../src/sweep.js";
@@ -45,6 +45,37 @@ describe("D39 hook wiring in the CLI invocation", () => {
     expect(toolAllowed("WebFetch", false)).toBe(false);
     expect(toolAllowed("WebFetch", true)).toBe(true);
     expect(toolAllowed("mcp__other__x", true)).toBe(false);
+  });
+  it("#642: Skill and --plugin-dir only for a turn with skills; the agent is told its skills; bad lists throw", () => {
+    const tools = { url: "http://127.0.0.1:7000/tool", token: "t" };
+    const allowed = (a: string[]) => a[a.indexOf("--allowedTools") + 1]!.split(",");
+    const none = claudeArgs({ prompt: "p", model: "m", tools, system: "s" });
+    expect(allowed(none)).not.toContain("Skill"); expect(none).not.toContain("--plugin-dir");
+    expect(none[none.indexOf("--append-system-prompt") + 1]).not.toContain("orcie-skills");
+    expect(claudeArgs({ prompt: "p", model: "m", skills: [] })).not.toContain("--plugin-dir");
+    const a = claudeArgs({ prompt: "p", model: "m", tools, system: "s", skills: ["pdf-tools", "notes"] });
+    expect(allowed(a)).toContain("Skill");
+    expect(a[a.indexOf("--plugin-dir") + 1]).toBe(SKILLS_DIR); expect(SKILLS_DIR).toBe("/opt/orcie-skills");
+    expect(a[a.indexOf("--setting-sources") + 1]).toBe(""); // still no settings of its own
+    expect(a[a.indexOf("--append-system-prompt") + 1]).toContain("orcie-skills:<name>): pdf-tools, notes.");
+    expect(a.join(" ")).not.toMatch(/bypass|skip-permissions|acceptEdits|permission-mode/i);
+    for (const bad of [["../x"], ["A"], ["-x"], ["x", "x"], Array.from({ length: 51 }, (_, i) => `s${i}`), [""], ["a".repeat(65)], "notes"])
+      expect(() => claudeArgs({ prompt: "p", model: "m", skills: bad as never }), JSON.stringify(bad)).toThrow(/invalid skills/);
+    // A limited turn keeps its skills (they are the owner's text, design §3).
+    expect(allowed(claudeArgs({ prompt: "p", model: "openai/gpt-5", limited: true, skills: ["notes"] }))).toContain("Skill");
+  });
+  it("#642: a restricted turn loads no plugin and has slash commands (skills) off", () => {
+    const r = restrictedClaudeArgs({ prompt: "p", model: "claude-sonnet-4-5" });
+    expect(r).toContain("--disable-slash-commands"); expect(r).not.toContain("--plugin-dir");
+    expect(restrictedClaudeArgs({ prompt: "p", model: "claude-sonnet-4-5", skills: ["notes"] })).not.toContain("--plugin-dir");
+  });
+  it("#642: the hook allows Skill only with skills, and only the turn's own orcie-skills:<name>", () => {
+    expect(toolAllowed("Skill", true, true)).toBe(false);
+    expect(toolAllowed("Skill", false, false, false, false, true)).toBe(true);
+    expect(skillCallAllowed({ skill: "orcie-skills:notes" }, ["notes"])).toBe(true);
+    for (const input of [{ skill: "notes" }, { skill: "dataviz" }, { skill: "orcie-skills:other" }, { skill: "other:notes" }, { skill: 3 }, {}, null, "orcie-skills:notes"])
+      expect(skillCallAllowed(input, ["notes"]), JSON.stringify(input)).toBe(false);
+    expect(skillCallAllowed({ skill: "orcie-skills:notes" }, [])).toBe(false);
   });
 });
 
@@ -134,6 +165,31 @@ describe("D39 hook endpoints on the agent service", () => {
     h.release();
     expect(await (await p4).json()).toEqual({ allow: false, reason: "the turn ended" });
     reader.cancel().catch(() => {});
+  });
+  it("#642: /turn refuses bad skills and skills on a restricted turn; /decide allows only the turn's own skills", async () => {
+    for (const body of [{ skills: ["../x"] }, { skills: "notes" }, { skills: ["notes"], restricted: true }])
+      expect((await turn(await start(async function* () { /* none */ }), { prompt: "x", model: "m", ...body })).status, JSON.stringify(body)).toBe(400);
+    server?.close();
+    let got: unknown;
+    const h = holdingRunner();
+    const runner: TurnFn = async function* (i) { got = i.skills; yield* h.runner(i, new AbortController().signal); };
+    const url = await start(runner);
+    const t = turn(url, { prompt: "x", model: "m", skills: ["notes"] });
+    await h.ready;
+    expect(got).toEqual(["notes"]);
+    const tok = h.hook().token;
+    expect(await (await hookCall(url, "/decide", tok, { tool: "Skill", input: { skill: "orcie-skills:notes" } })).json()).toEqual({ allow: true });
+    for (const skill of ["dataviz", "notes", "orcie-skills:other"])
+      expect(await (await hookCall(url, "/decide", tok, { tool: "Skill", input: { skill } })).json(), skill).toMatchObject({ allow: false });
+    h.release(); await t;
+  });
+  it("#642: a turn without skills refuses Skill at the hook", async () => {
+    const h = holdingRunner();
+    const url = await start(h.runner);
+    const t = turn(url, { prompt: "x", model: "m" });
+    await h.ready;
+    expect(await (await hookCall(url, "/decide", h.hook().token, { tool: "Skill", input: { skill: "orcie-skills:notes" } })).json()).toMatchObject({ allow: false });
+    h.release(); await t;
   });
   it("without serverDecides (an older caller, or the D39 hook test driving /turn itself), the local rule alone decides", async () => {
     const h = holdingRunner();

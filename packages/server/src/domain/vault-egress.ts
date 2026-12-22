@@ -13,8 +13,10 @@
 import { isBrowserTool } from "./activity.js";
 
 /** Provider-native tools allowed after a get (anything else native is refused: default deny). ToolSearch only loads deferred
- *  tool definitions in the CLI and sends nothing out; each tool it loads is decided here again when called (QA, 0.0.80 audit). */
-const NATIVE_SAFE: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "TodoWrite", "ToolSearch"]);
+ *  tool definitions in the CLI and sends nothing out; each tool it loads is decided here again when called (QA, 0.0.80 audit).
+ *  Skill (#642) loads the owner's read-only skill text from the snapshot and sends nothing out; a script in a skill still runs
+ *  through Bash, which stays refused here. */
+const NATIVE_SAFE: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "TodoWrite", "ToolSearch", "Skill"]);
 /**
  * Browser steps on the open page allowed after a get: the lead's exact list (QA on D37, 0.0.80), what a sign-in needs (type the
  * password, press sign in, answer a dialog) and looking at the page. Everything else is refused, an unknown name too:
