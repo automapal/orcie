@@ -10,11 +10,12 @@ import { formatDate } from "./i18n/dates";
 type Note = (n: { ok: boolean; text: string } | undefined) => void;
 
 /** The server's refusals for add and check, in words the owner can act on. */
-export function localErrorKey(e: unknown): "local.err.badUrl" | "local.err.unreachable" | "local.err.notAnthropic" | "settings.providers.accounts.labelTaken" | "local.err.generic" {
+export function localErrorKey(e: unknown): "local.err.badUrl" | "local.err.unreachable" | "local.err.notAnthropic" | "local.err.openaiOnly" | "settings.providers.accounts.labelTaken" | "local.err.generic" {
   if (e instanceof ApiError) {
     if (e.code === "local_bad_url") return "local.err.badUrl";
     if (e.code === "local_unreachable") return "local.err.unreachable";
     if (e.code === "local_not_anthropic_api") return "local.err.notAnthropic";
+    if (e.code === "local_openai_only") return "local.err.openaiOnly";
     if (e.code === "label_taken") return "settings.providers.accounts.labelTaken";
   }
   return "local.err.generic";

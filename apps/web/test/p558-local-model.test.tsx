@@ -66,6 +66,7 @@ describe("#558 Local model card", () => {
   it("maps the three server refusals", () => {
     expect(localErrorKey(new ApiError(400, "local_bad_url", undefined))).toBe("local.err.badUrl");
     expect(localErrorKey(new ApiError(502, "local_not_anthropic_api", undefined))).toBe("local.err.notAnthropic");
+    expect(localErrorKey(new ApiError(502, "local_openai_only", undefined))).toBe("local.err.openaiOnly");
     expect(localErrorKey(new Error("x"))).toBe("local.err.generic");
   });
   it("zh-CN has every local key", () => {
