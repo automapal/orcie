@@ -5,7 +5,7 @@ main() { # Everything is in main(), called on the very last line: a download cut
 #   curl -fsSL <release-host>/install.sh | sh
 #   sh install.sh [--version X.Y.Z] [--dir DIR] [--yes] [--allow-downgrade]
 # What it does, and nothing else:
-#   0. Downloads one release and checks it against its sha256 (required) before writing anything. Where GitHub can't be
+#   0. Downloads one release (the single binary for this machine when the release has one, else the package) and checks it against its sha256 (required) before writing anything. Where GitHub can't be
 #      reached (or with ORCIE_MIRROR=automapal), from the Orcie mirror, checked against the release's signed checksum list.
 #   1. Node.js 22.13 or newer: uses yours, or puts the official build in Orcie's own folder (never system-wide).
 #   2. Docker: uses yours; on Debian or Ubuntu it can install the distro's docker.io (it asks first, and prints the command).
@@ -164,14 +164,27 @@ else
 fi
 case "$sum" in *[!0-9a-f]*|"") die "the checksum file for $VERSION isn't a sha256; nothing installed." ;; esac
 [ "${#sum}" -eq 64 ] || die "the checksum file for $VERSION isn't a sha256; nothing installed."
-fetch "$url" "$tmp/orcie.tgz" || die "couldn't download $url"
-[ "$sum" = "$(sha256_of "$tmp/orcie.tgz")" ] || die "the download didn't match its checksum; nothing installed."
+# #643: the single binary for this machine (orcie-X.Y.Z-<linux|darwin>-<x64|arm64>, no Node needed), when the release has one.
+# It is checked the same way as the package: from GitHub against its .sha256 beside it, from the mirror only if the signed
+# SHA256SUMS lists it. No binary for this platform (older releases), or ORCIE_NO_BINARY set: the package above, as before.
+KIND=package
+bname="orcie-$VERSION-$plat-$narch"
+if [ -z "${ORCIE_NO_BINARY:-}" ]; then
+  bsum=""
+  if [ -n "$USE_MIRROR" ]; then bsum="$(signed "$bname")"; burl="$MIRROR/$VERSION/$bname"
+  else burl="$RELEASES/download/v$VERSION/$bname"; if fetch "$burl.sha256" "$tmp/bsum" 2>/dev/null; then bsum="$(cut -d' ' -f1 < "$tmp/bsum")"; fi; fi
+  case "$bsum" in *[!0-9a-f]*) bsum="" ;; esac
+  if [ "${#bsum}" -eq 64 ]; then KIND=binary; sum="$bsum"; url="$burl"; say "Using the single binary for $plat-$narch."; fi
+fi
+fetch "$url" "$tmp/download" || die "couldn't download $url"
+[ "$sum" = "$(sha256_of "$tmp/download")" ] || die "the download didn't match its checksum; nothing installed."
 mkdir -p "$DIR" "$BIN"
 
 # 2. Node.js
 node_ok() { "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' 2>/dev/null; }
 NODE_DIR=""
-if have node && node_ok node; then
+if [ "$KIND" = binary ]; then say "Node.js: not needed (the single binary carries its own)."
+elif have node && node_ok node; then
   say "Node.js $(node -v): OK"
   # Run again by `orcie upgrade` with Orcie's own Node first on PATH: it is still Orcie's own copy, so the new launcher must keep the PATH line.
   if [ "$(command -v node)" = "$DIR/node/bin/node" ]; then NODE_DIR="$DIR/node/bin"; fi
@@ -217,7 +230,10 @@ elif [ "$plat" = linux ] && [ -r /etc/os-release ] && grep -qiE '^(ID|ID_LIKE)=.
 else say "Docker isn't running. Install Docker Engine (https://docs.docker.com/engine/install/), then run 'orcie setup'."; fi
 
 dest="$DIR/releases/$VERSION"; rm -rf "$dest.new"; mkdir -p "$dest.new"
-tar -xzf "$tmp/orcie.tgz" -C "$dest.new" --strip-components=1
+if [ "$KIND" = binary ]; then
+  # The same layout as the package (RELEASE names the version, orcie runs it), so the launcher, upgrade and orcie.ts don't care which.
+  cp "$tmp/download" "$dest.new/orcie"; chmod 755 "$dest.new/orcie"; printf '%s\n' "$VERSION" > "$dest.new/RELEASE"
+else tar -xzf "$tmp/download" -C "$dest.new" --strip-components=1; fi
 [ -f "$dest.new/RELEASE" ] && [ -x "$dest.new/orcie" ] || die "that download isn't an Orcie release package."
 rm -rf "$dest"; mv "$dest.new" "$dest"
 

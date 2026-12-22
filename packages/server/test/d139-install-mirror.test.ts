@@ -99,6 +99,11 @@ describe("D139(b): sign-release.sh", { timeout: 60_000 }, () => {
     expect(lines[0]).toBe(`${sha(join(m, V, `orcie-${V}.tar.gz`))}  orcie-${V}.tar.gz`);
     expect(lines.slice(1).map((l) => l.split("  ")[1])).toEqual(["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].map((p) => `node-v${NODE_VERSION}-${p}.tar.gz`));
     expect(readFileSync(join(m, V, "SHA256SUMS.sig")).length).toBe(64);
+    // #643: a single binary in the folder is listed too (after Node's four); none there, none listed (above).
+    writeFileSync(join(m, V, `orcie-${V}-linux-arm64`), "binary");
+    expect(sign(sc, m, k.key, sums).status).toBe(0);
+    expect(readFileSync(join(m, V, "SHA256SUMS"), "utf8").trim().split("\n").slice(5)).toEqual([`${sha(join(m, V, `orcie-${V}-linux-arm64`))}  orcie-${V}-linux-arm64`]);
+    rmSync(join(m, V, `orcie-${V}-linux-arm64`));
     // Another key, no pinned key, or a Node list missing a platform: nothing signed.
     rmSync(join(m, V, "SHA256SUMS")); rmSync(join(m, V, "SHA256SUMS.sig"));
     expect(sign(sc, m, other.key, sums).stderr).toContain("isn't the release key pinned");
@@ -354,6 +359,33 @@ describe("D139(b): publish-mirror.sh", { timeout: 60_000 }, () => {
     expect(spawnSync("grep", ["-rl", "PRIVATE KEY", dest], { encoding: "utf8" }).status).toBe(1); // no file holds it
     const inst = install(sc, dest, { tools: ["openssl"] });
     expect(inst.installed, inst.out).toBe(true);
+  });
+  // #643 follow-up (lead on fe3/643-download-page@70c9dae0): the single binaries reach the mirror, listed in the signed
+  // SHA256SUMS, so install.sh there installs one; a binary that doesn't match its .sha256 stops the run. Author: automapal-orcie-fe-3.
+  it("#643: stages each single binary with its .sha256, lists it in the signed SHA256SUMS, and install.sh installs it from the mirror", () => {
+    const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc), dest = tmp("orcie-dest-");
+    const bin = `orcie-${V}-${plat}-${narch}`;
+    writeFileSync(join(r.assets, bin), "#!/bin/sh\necho binary\n");
+    writeFileSync(join(r.assets, `${bin}.sha256`), `${sha(join(r.assets, bin))}  ${bin}\n`);
+    const p = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: dest });
+    expect(p.status, p.stderr).toBe(0);
+    for (const f of [bin, `${bin}.sha256`]) expect(existsSync(join(dest, V, f)), f).toBe(true);
+    expect(readFileSync(join(dest, V, "SHA256SUMS"), "utf8").split("\n")).toContain(`${sha(join(r.assets, bin))}  ${bin}`);
+    const inst = install(sc, dest, { tools: ["openssl"] });
+    expect(inst.installed, inst.out).toBe(true);
+    expect(inst.out).toContain(`Using the single binary for ${plat}-${narch}.`);
+    expect(execFileSync(join(inst.home, "bin", "orcie"), { encoding: "utf8" })).toBe("binary\n");
+    // A binary that isn't what its .sha256 says, or has none: nothing is uploaded.
+    const d1 = tmp("orcie-dest-");
+    writeFileSync(join(r.assets, bin), "#!/bin/sh\necho changed\n");
+    const bad = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: d1 });
+    expect(bad.status).not.toBe(0); expect(bad.stderr).toContain(`${bin} didn't match its .sha256`);
+    expect(execFileSync("ls", ["-A", d1], { encoding: "utf8" })).toBe("");
+    rmSync(join(r.assets, `${bin}.sha256`));
+    const d2 = tmp("orcie-dest-");
+    const none = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: d2 });
+    expect(none.status).not.toBe(0); expect(none.stderr).toContain(`${bin}.sha256`);
+    expect(execFileSync("ls", ["-A", d2], { encoding: "utf8" })).toBe("");
   });
   it("without ORCIE_MIRROR_DEST it uploads nothing and says so; with another key or a Node build that isn't nodejs.org's, nothing is uploaded", () => {
     const k = keypair(tmp("orcie-k-"), "release"), other = keypair(tmp("orcie-k-"), "other"), sc = scripts(k.pub), r = release(sc);
