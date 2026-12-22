@@ -1,7 +1,6 @@
 // #229 egress follow-up: connectors refuse 198.18.0.0/15 and 192.0.0.0/24 too. Author: automapal-orcie-be-3.
 import { describe, expect, it } from "vitest";
-import { createConnectorFetch, pinConnectorEndpoint, type ConnectorPin } from "../src/adapters/connector-egress.js";
-import { resolvePublic } from "../src/adapters/https-connector.js";
+import { createHttpsConnector, resolvePublic } from "../src/adapters/https-connector.js";
 import { checkLocalAddress, isReservedIp } from "../src/adapters/local-address.js";
 
 const dns = (m: Record<string, string[]>) => async (h: string) => { const r = m[h]; if (!r) throw new Error("ENOTFOUND"); return r; };
@@ -15,23 +14,18 @@ describe("#229 reserved ranges [automapal-orcie-be-3]", () => {
     for (const ip of EDGES_OK) expect(isReservedIp(ip), ip).toBe(false);
   });
 
-  it("a connector endpoint that resolves to a reserved address (alone or mixed) is not recorded", async () => {
-    for (const ip of RESERVED) {
-      expect(await pinConnectorEndpoint("https://agent.example.com", dns({ "agent.example.com": [ip] })), ip).toEqual({ ok: false, code: "connector_private_host" });
-      expect((await pinConnectorEndpoint("https://agent.example.com", dns({ "agent.example.com": [PUBLIC, ip] }))).ok, ip).toBe(false);
-    }
-    expect((await pinConnectorEndpoint("https://agent.example.com", dns({ "agent.example.com": ["198.20.0.1"] }))).ok).toBe(true);
-  });
-
-  it("a pinned connector whose name moves to a reserved address sends nothing", async () => {
-    const P: ConnectorPin = { host: "agent.example.com", port: 443, base: "https://agent.example.com" };
-    let sent = 0;
-    const request = (() => { sent++; throw new Error("must not be called"); }) as never;
-    for (const ip of ["198.18.0.1", "192.0.0.8"]) {
-      const err = await createConnectorFetch(P, dns({ "agent.example.com": [ip] }), request)("turn").then(() => undefined, (e: { code?: string }) => e.code);
-      expect(err, ip).toBe("connector_private_host");
+  it("a connector whose name resolves to a reserved address (alone or mixed) sends nothing, on every call", async () => {
+    let sent = 0; let answer: string[] = [];
+    const c = createHttpsConnector({ service: "S", url: "https://agent.example.com/v1", host: "agent.example.com", credential: () => "k",
+      resolve: async () => answer, send: async () => { sent++; return { status: 200, body: JSON.stringify({ reply: "hi", session: "s" }) }; } });
+    for (const ip of RESERVED) for (const a of [[ip], [PUBLIC, ip]]) {
+      answer = a;
+      await expect(c.turn({ messages: [], memory: "" }), ip).rejects.toMatchObject({ code: "egress_refused" });
     }
     expect(sent).toBe(0);
+    answer = ["198.20.0.1"]; // next to 198.18.0.0/15: allowed, and re-resolved per call
+    await expect(c.turn({ messages: [], memory: "" })).resolves.toMatchObject({ reply: "hi" });
+    expect(sent).toBe(1);
   });
 
   it("the https connector refuses reserved answers and literals", async () => {

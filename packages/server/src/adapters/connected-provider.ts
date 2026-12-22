@@ -34,7 +34,11 @@ export function createConnectedProvider(d: ConnectedProviderDeps): AiProvider {
           const conn = d.connector(input.agentId);
           if (!row || !conn) throw new Error("connected agent has no connector");
           // Checked before any call: no consent for this conversation, or a signed-out service, sends nothing.
-          if (!cid || !d.store.hasConsent(input.agentId, cid)) throw new Error("no consent for this conversation");
+          // #229 slice 2 follow-up: the refusal is audited, so an owner can see a turn was held back (never the message text) [automapal-orcie-be-3].
+          if (!cid || !d.store.hasConsent(input.agentId, cid)) {
+            d.audit({ kind: "connector.refused", agentId: input.agentId, ...(cid ? { conversationId: cid } : {}), detail: `${row.service}: no consent` });
+            throw new Error("no consent for this conversation");
+          }
           if (row.status !== "connected") throw new ConnectorError("login_expired");
           const prior = d.store.session(input.agentId, cid);
           const turnInput = { ...(prior ? { sessionRef: prior } : {}), memory: d.memory?.(input.agentId, cid) ?? "", messages: [{ from: "conversation" as const, role: "user", text: input.prompt, tainted: true }] };
