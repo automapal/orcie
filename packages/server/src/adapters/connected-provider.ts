@@ -1,6 +1,6 @@
 // #229 slice 1: wraps an AgentConnector as an AiProvider so the router's own machinery (taint, budgets, pause, sessions, notices,
 // delivery positions) applies unchanged. The turn is sent as text only; the reply is one complete text event (a streamed reply, slice 4, is joined first). Author: automapal-orcie-be.
-import type { AiProvider, AuditEvent, SessionRef, TurnEvent } from "../ports.js";
+import { CONNECTOR_RATE, type AiProvider, type AuditEvent, type SessionRef, type TurnEvent } from "../ports.js";
 import { ConnectorError, type AgentConnector, type ConnectorTurnResult } from "./https-connector.js";
 import type { ConnectorStore } from "./sqlite-connectors.js";
 import { estimateTokens } from "../domain/budget.js";
@@ -21,9 +21,7 @@ export interface ConnectedProviderDeps {
   rate?: { readonly calls: number; readonly perMs: number };
 }
 
-/** #229 slice 6 (d229 Trust): at most `calls` requests to one agent's service in any `perMs` window, counted across all its
- *  conversations. A turn over the rate sends nothing and fails as `rate_limited`; one call in flight per conversation is the router's. */
-export const CONNECTOR_RATE = { calls: 20, perMs: 60_000 } as const;
+export { CONNECTOR_RATE } from "../ports.js";
 
 /** A sliding window of call start times per agent. `take` records a call and returns true, or returns false and records nothing. */
 export function createRateWindow(rate: { readonly calls: number; readonly perMs: number }) {

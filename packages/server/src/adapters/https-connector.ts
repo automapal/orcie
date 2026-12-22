@@ -5,6 +5,7 @@
 import https from "node:https";
 import { isIP } from "node:net";
 import { isForbiddenIp, isPrivateIp, isReservedIp } from "./local-address.js";
+import { ConnectorError } from "../ports.js";
 
 export interface ConnectorMessage { readonly from: string; readonly role: string; readonly text: string; readonly tainted: boolean }
 export interface ConnectorTurnInput { readonly sessionRef?: string; readonly messages: readonly ConnectorMessage[]; readonly memory: string }
@@ -22,11 +23,8 @@ export interface AgentConnector {
   end(sessionRef: string): Promise<void>;
 }
 
-/** Why a call failed, as a code the router turns into one system notice. Never carries a credential or message text. */
-export type ConnectorErrorCode = "login_expired" | "unreachable" | "egress_refused" | "redirect" | "bad_reply" | "service_error" | "timeout" | "stopped" | "rate_limited";
-export class ConnectorError extends Error {
-  constructor(readonly code: ConnectorErrorCode, readonly status?: number) { super(`connector ${code}${status ? ` (${status})` : ""}`); }
-}
+// #229 s8: defined in ports so the router can match one without importing an adapter [automapal-orcie-be].
+export { ConnectorError, type ConnectorErrorCode } from "../ports.js";
 
 /** `timeoutMs` bounds a JSON reply from start to end. A streamed reply (slice 4) may instead run up to `streamMaxMs` as long as no
  *  gap between chunks is longer than `streamIdleMs`. `replyMaxBytes` caps the whole body either way. */
