@@ -36,6 +36,7 @@ async function inspect(page: Page, phone: boolean): Promise<Finding[]> {
       if (!shown(el) || el.children.length > 0 || !(el.textContent ?? "").trim()) continue;
       const s = getComputedStyle(el);
       if (s.textOverflow === "ellipsis") continue; // an intended ellipsis, not a cut
+      if (s.clip === "rect(0px, 0px, 0px, 0px)") continue; // visually hidden text (.sr-only) is for screen readers, not a cut
       const clipsX = s.overflowX !== "visible" && el.scrollWidth > el.clientWidth + 1;
       const r = el.getBoundingClientRect();
       // Text inside a box that scrolls sideways (a code block's <pre>) is reached by scrolling that box, so it isn't off screen.
@@ -151,4 +152,11 @@ test("a forced 500 on a served route still reaches the console", async ({ page }
   await page.getByTestId("open-needs").click();
   await expect(page.getByTestId("needs-error")).toBeVisible();
   await expect(page.getByTestId("needs-error")).not.toHaveText("This server can't show requests yet.");
+});
+
+// inspect() does not call visually hidden text (a screen-reader-only heading) a clip.
+test("inspect() skips visually hidden text", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setContent(`<h1 style="position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0">Home heading</h1>`);
+  expect((await inspect(page, true)).filter((f) => f.rule === "clip")).toEqual([]);
 });

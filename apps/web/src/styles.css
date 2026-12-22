@@ -1121,7 +1121,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
   .onode-you { display: flex; width: 100%; }
   .onode { flex: 1 1 auto; min-width: 0; max-width: none; }
   .onode-card > .onode-actions { margin-left: auto; gap: 4px; align-self: flex-start; margin-top: 8px; }
-  .onode-actions button { min-width: 36px; min-height: 36px; padding-left: 8px; padding-right: 8px; }
+  .onode-actions button { min-width: 44px; min-height: 44px; padding-left: 8px; padding-right: 8px; }
   .org ul ul { margin-left: 0; padding-left: 12px; }
   .org ul ul > li::before { left: -12px; width: 10px; }
   .org ul ul > li::after { left: -12px; }
@@ -2122,3 +2122,5 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .bp-downloads .dl-meta { color: var(--muted); }
 .bp-downloads input[type=number] { width: 90px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
 @media (max-width: 640px) { .bp-downloads input[type=number] { height: 44px; font-size: 16px; } }
+/* Phone tap targets (screens.spec at 390 px): the org chart's Edit and ⋯ and the composer's field are at least 44 px. */
+@media (max-width: 640px) { .onode-edit, .agent-menu-button { min-width: 44px; min-height: 44px; } .mbox-input { min-height: 44px; box-sizing: border-box; } }
