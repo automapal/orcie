@@ -190,6 +190,30 @@ describe("C4 guest: a shared room", () => {
     expect(refusals()).toEqual(["pairing pX: room.msg refused: no_mirror"]);
   });
 
+  it("a room.msg before its mirror exists (the join race) is refused but not acked, so the host's replay delivers it [automapal-orcie-be-3]", async () => {
+    const g = guest();
+    sent = [];
+    await g.hooks.msg({ ...msg([]), roomSeq: 1 }); // the room.invite has not arrived yet
+    expect(sent).toEqual([]);
+    expect(refusals()).toEqual(["pairing pH: room.msg refused: no_mirror"]);
+    await g.hooks.invited(invite());
+    g.addAgent("conv_1", "me1"); sent = [];
+    await g.hooks.msg({ ...msg([]), roomSeq: 1 }); // the replay on the next session
+    expect(shown.map((x) => x.roomSeq)).toEqual([1]);
+    expect(sent).toEqual([{ peerId: "pH", type: "room.ack", body: { roomId: "room1", upTo: 1 } }]);
+  });
+
+  it("a room.msg for an ended mirror is refused as no_mirror and acked, like not_added, so the host stops resending it [automapal-orcie-be-3]", async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    g.addAgent("conv_1", "me1");
+    g.leave("conv_1"); sent = [];
+    await g.hooks.msg({ ...msg([]), roomSeq: 7 });
+    expect(sent).toEqual([{ peerId: "pH", type: "room.ack", body: { roomId: "room1", upTo: 7 } }]);
+    expect(shown).toEqual([]); expect(turns).toEqual([]);
+    expect(refusals()).toEqual(["pairing pH: room.msg refused: no_mirror"]);
+  });
+
   it("a message that wakes nobody is shown but runs nothing; the host can start at most 20 turns a minute", async () => {
     const g = guest();
     await g.hooks.invited(invite());

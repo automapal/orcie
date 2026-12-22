@@ -199,7 +199,11 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       },
       msg(f) {
         const m = d.store.byRoom(f.peerId, f.roomId);
-        if (!m || m.state !== "active") return refuse(f.peerId, "room.msg", "no_mirror");
+        // [automapal-orcie-be-3] An ended mirror is final, so its frames are acked (or the host resends them on every reconnect until
+        // they expire). No mirror row yet is left unacked: the room.invite may still be on its way (the join race), and the host's
+        // replay then delivers it. Mirror rows are never deleted, so "ended" is the only gone state.
+        if (!m) return refuse(f.peerId, "room.msg", "no_mirror");
+        if (m.state !== "active") { d.send(f.peerId, "room.ack", { roomId: f.roomId, upTo: f.roomSeq }); return refuse(f.peerId, "room.msg", "no_mirror"); }
         // C4 §4 / design test 9 [automapal-orcie-be-3]: the host resends what it has no ack for, in order, so a roomSeq at or below the
         // highest one taken here is a duplicate: dropped, and acked again so the host's queue clears.
         const ack = () => { d.store.setLastSeq(m.conversationId, f.roomSeq); d.send(f.peerId, "room.ack", { roomId: f.roomId, upTo: f.roomSeq }); };
