@@ -3,6 +3,7 @@
 import type { AiProvider, AuditEvent, SessionRef, TurnEvent } from "../ports.js";
 import { ConnectorError, type AgentConnector, type ConnectorTurnResult } from "./https-connector.js";
 import type { ConnectorStore } from "./sqlite-connectors.js";
+import { estimateTokens } from "../domain/budget.js";
 
 export const CONNECTED_PROVIDER = "connected";
 
@@ -14,9 +15,18 @@ export interface ConnectedProviderDeps {
   audit(e: AuditEvent): void;
   /** #229 slice 3: the platform-built memory block for this agent in this conversation (owner-written record only); "" when none. */
   memory?(agentId: string, conversationId: string): string;
+  /** #229 slice 5: milliseconds, for the call's duration in `connector.call` (default Date.now). */
+  now?(): number;
+}
+
+/** #229 slice 5 (d229 Billing): the turn's tokens as the service counted them, else estimated from what was sent and received. */
+export function connectorTurnTokens(sent: { prompt: string; memory: string }, result: ConnectorTurnResult): { inTokens: number; outTokens: number; estimated: boolean } {
+  if (result.usage) return { inTokens: result.usage.inTokens, outTokens: result.usage.outTokens, estimated: false };
+  return { inTokens: estimateTokens(sent.prompt.length + sent.memory.length), outTokens: estimateTokens(result.reply.length), estimated: true };
 }
 
 export function createConnectedProvider(d: ConnectedProviderDeps): AiProvider {
+  const now = d.now ?? Date.now;
   return {
     id: CONNECTED_PROVIDER,
     defaultModel: "connected",
@@ -43,6 +53,8 @@ export function createConnectedProvider(d: ConnectedProviderDeps): AiProvider {
           const prior = d.store.session(input.agentId, cid);
           const turnInput = { ...(prior ? { sessionRef: prior } : {}), memory: d.memory?.(input.agentId, cid) ?? "", messages: [{ from: "conversation" as const, role: "user", text: input.prompt, tainted: true }] };
           let result: ConnectorTurnResult | undefined;
+          const started = now();
+          const ms = () => `${Math.max(0, Math.round(now() - started))} ms`;
           try {
             // #229 slice 4: a streaming connector is read to its end and its reply goes to the router as one text event, because the
             // router posts the last whole block of a turn (each text event is a block, not a delta). A cut-off stream posts nothing.
@@ -52,13 +64,16 @@ export function createConnectedProvider(d: ConnectedProviderDeps): AiProvider {
           } catch (e) {
             const code = e instanceof ConnectorError ? e.code : "unreachable";
             if (code === "login_expired") d.store.setStatus(input.agentId, "login expired");
-            d.audit({ kind: "connector.call", agentId: input.agentId, conversationId: cid, detail: `${row.service}: failed (${code})` });
+            d.audit({ kind: "connector.call", agentId: input.agentId, conversationId: cid, detail: `${row.service}: failed (${code}), ${ms()}` });
             throw e;
           }
           d.store.putSession(input.agentId, cid, result.sessionRef);
-          d.audit({ kind: "connector.call", agentId: input.agentId, conversationId: cid, detail: `${row.service}: ok` });
+          // #229 slice 5: counts and duration only, never message text. The router charges the usage event to the agent's daily
+          // budget and the D120 usage view, so a service that reports no usage is metered by estimate, not as zero.
+          const t = connectorTurnTokens({ prompt: input.prompt, memory: turnInput.memory }, result);
+          d.audit({ kind: "connector.call", agentId: input.agentId, conversationId: cid, detail: `${row.service}: ok, ${t.inTokens} in, ${t.outTokens} out${t.estimated ? " (estimated)" : ""}, ${ms()}` });
           yield { type: "text", text: result.reply };
-          yield { type: "usage", inputTokens: result.usage?.inTokens ?? 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: result.usage?.outTokens ?? 0 };
+          yield { type: "usage", inputTokens: t.inTokens, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: t.outTokens, ...(t.estimated ? { estimated: true } : {}) };
           resolveSession({ providerId: CONNECTED_PROVIDER, value: result.sessionRef });
         } catch (e) { rejectSession(e); throw e; }
       }
