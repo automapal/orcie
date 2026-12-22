@@ -515,6 +515,23 @@ export const statusOk = (raw) => {
   return f("Seccomp") === "2" && f("NoNewPrivs") === "1" && /^0+$/.test(f("CapEff") ?? "x");
 };
 
+/**
+ * #635: `docker stop` sends SIGTERM. Chromium is closed over CDP first (Browser.close writes cookies and the session to the
+ * profile), and waited for, at most 8 s (the server's stop allows 10); only then the rest stop and this process exits. Before,
+ * it exited at once and the container went with Chromium still running, so the latest cookies of a sign-in were lost.
+ */
+async function shutdown() {
+  const chromium = cdp.proc;
+  if (chromium && chromium.exitCode === null) {
+    chromium.removeAllListeners("exit"); // closing for good: no restart
+    const gone = new Promise((r) => chromium.once("exit", r));
+    await cdpCall("Browser.close").catch(() => chromium.kill("SIGTERM"));
+    await Promise.race([gone, new Promise((r) => setTimeout(r, 8000))]);
+  }
+  for (const p of procs.values()) if (p.exitCode === null) p.kill("SIGTERM");
+  process.exit(0);
+}
+
 async function main() {
   // D58(d), first layer (QA on #96): read this process's own label and stop before Xvfb, x11vnc or Chromium start unless it is
   // the orcie-browser profile in enforce mode. An engine that dropped --security-opt apparmor= (docker-in-docker, an engine that
@@ -553,7 +570,7 @@ async function main() {
   startProxy();
   startMcpBridge();
   startControl();
-  process.on("SIGTERM", () => { for (const p of procs.values()) p.kill("SIGTERM"); process.exit(0); });
+  process.once("SIGTERM", () => { void shutdown(); });
 }
 
 if (process.argv[1]?.endsWith("main.mjs")) void main();

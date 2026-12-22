@@ -27,8 +27,37 @@ describe("browser sidecars (D62)", () => {
     expect(w.removed).toEqual([]);
     w.busy.delete("a");
     await w.m.sweep();
+    expect(w.removed, "#635: busy was use; idle counts from its end").toEqual([]);
+    w.advance(600_000); await w.m.sweep();
     expect(w.removed).toEqual(["a"]);
     expect(w.m.status("a")).toBe("stopped");
+  });
+  it("#635: the owner holds the browser past the idle time and hands it back; the sweep right after keeps it for the resumed turn", async () => {
+    const w = world();
+    (await w.m.lease("a")).release(); // the help turn ends while the owner signs in
+    w.busy.add("a");
+    w.advance(15 * 60_000);
+    w.busy.delete("a"); w.m.touch("a"); // hand-back, between two sweeps
+    w.advance(30_000); await w.m.sweep();
+    expect(w.removed, "the sign-in is in this browser").toEqual([]);
+    const next = await w.m.lease("a");
+    expect(next.ok).toBe(true);
+    expect(w.starts, "the resumed turn uses the same browser, not a fresh one").toEqual(["a"]);
+    next.release();
+    w.advance(600_000); await w.m.sweep();
+    expect(w.removed, "a full idle time after the turn, it goes").toEqual(["a"]);
+  });
+  it("#635: touch alone restarts the idle time; it never starts or keeps a stopped sidecar", async () => {
+    const w = world();
+    (await w.m.lease("a")).release();
+    w.advance(590_000); w.m.touch("a");
+    w.advance(20_000); await w.m.sweep();
+    expect(w.removed).toEqual([]);
+    w.advance(600_000); await w.m.sweep();
+    expect(w.removed).toEqual(["a"]);
+    w.m.touch("a"); w.m.touch("never");
+    expect(w.m.status("a")).toBe("stopped");
+    expect(w.m.running()).toEqual([]);
   });
   it("a busy sidecar is never evicted for capacity; an idle one is, oldest first", async () => {
     const w = world();

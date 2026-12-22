@@ -6053,6 +6053,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const released = await ctl({ cmd: "release", ...(note ? { note } : {}) }).finally(() => helpResume.releasing(a.id, false));
               dropThumbs(a.id);
               if (!released) return down();
+              sidecars.touch(a.id); // #635: idle from the hand-back, so the resumed turn finds the browser the owner signed in
               helpResume.ownerReleased(a.id, note || undefined);
               audit.record({ kind: "browser.release", agentId: a.id, detail: note ? "with a note" : "" }, clock.now());
               const v = await viewNow(); return v ? send(res, 200, v) : down();

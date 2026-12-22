@@ -1,0 +1,94 @@
+import { createServer, type Server } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, expect, test, type BrowserContext } from "@playwright/test";
+// The server's own sidecar manager (a domain file with no adapter imports), never a copy here.
+import { createBrowserSidecars } from "../../server/src/domain/browser-sidecars";
+
+// #635 [automapal-orcie-fe-2]: the owner signs in to a site while holding the agent's browser for a help request, hands it back,
+// and the agent's next navigate must be signed in the first time. The sidecar here is a real Chromium on a persistent profile
+// (the container's Chromium has the same profile folder); removing it closes that Chromium, like the sidecar's own stop. The
+// test site's session is a session cookie, so it lives only as long as that Chromium: a removal between hand-back and the
+// next turn signs the agent out, which is the bug.
+
+const IDLE_MS = 10 * 60_000;
+
+let site: Server;
+let siteUrl = "";
+test.beforeAll(async () => {
+  site = createServer((req, res) => {
+    if (req.url === "/login") {
+      res.writeHead(302, { "set-cookie": "sid=owner-signed-in; Path=/; HttpOnly; SameSite=Lax", location: "/" });
+      res.end();
+      return;
+    }
+    const signedIn = /(?:^|;\s*)sid=owner-signed-in(?:;|$)/.test(req.headers.cookie ?? "");
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><title>test site</title><h1>${signedIn ? "Signed in" : "Signed out"}</h1>`);
+  });
+  await new Promise<void>((r) => site.listen(0, "127.0.0.1", r));
+  const a = site.address();
+  siteUrl = `http://127.0.0.1:${typeof a === "object" && a ? a.port : 0}`;
+});
+test.afterAll(async () => { await new Promise<void>((r) => site.close(() => r())); });
+
+test("#635: a sign-in made while the owner holds the browser survives hand-back; the agent's next navigate is signed in", async () => {
+  const profile = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "p635-profile-"));
+  let now = Date.parse("2026-12-22T10:00:00Z");
+  let ctx: BrowserContext | undefined;
+  const starts: string[] = [], removed: string[] = [];
+  let busy = false;
+  const sidecars = createBrowserSidecars({
+    clock: { now: () => new Date(now) },
+    idleMs: IDLE_MS, readyMs: 30_000,
+    busy: () => busy,
+    port: {
+      async startBrowser(id) { starts.push(id); ctx = await chromium.launchPersistentContext(profile, { headless: true }); },
+      async removeBrowser(id) { removed.push(id); await ctx?.close(); ctx = undefined; },
+      async browserControl() { return ctx ? { pages: ctx.pages().length } : undefined; },
+      async freeMemoryMb() { return undefined; },
+    },
+  });
+  const page = async () => ctx!.pages()[0] ?? await ctx!.newPage();
+  try {
+    // The help turn: the agent reaches a sign-in it can't do and asks the owner; its turn (and lease) ends.
+    const help = await sidecars.lease("a");
+    expect(help.ok).toBe(true);
+    await (await page()).goto(siteUrl);
+    await expect((await page()).locator("h1")).toHaveText("Signed out");
+    help.release();
+
+    // The owner takes control and spends longer than the idle time; sweeps run meanwhile.
+    busy = true;
+    for (let i = 0; i < 30; i++) { now += 30_000; await sidecars.sweep(); }
+    expect(removed, "held by the owner: kept").toEqual([]);
+    const owner = await page(); // the live view drives the same browser
+    await owner.goto(`${siteUrl}/login`);
+    await expect(owner.locator("h1")).toHaveText("Signed in");
+
+    // Hand-back (the release route touches the sidecar), then the next 30 s sweep runs before the resumed turn.
+    busy = false;
+    sidecars.touch("a");
+    now += 30_000;
+    await sidecars.sweep();
+    expect(removed, "the sweep after hand-back keeps the browser the owner signed in on").toEqual([]);
+
+    // The resumed turn: its first navigate is signed in, on the same browser.
+    const next = await sidecars.lease("a");
+    expect(next.ok).toBe(true);
+    expect(starts, "no fresh browser for the resumed turn").toEqual(["a"]);
+    const agent = await page();
+    await agent.goto(siteUrl);
+    await expect(agent.locator("h1")).toHaveText("Signed in", { timeout: 2_000 });
+    next.release();
+
+    // Idle a full idle time after that turn: then it goes (the D62 rule still holds).
+    now += IDLE_MS;
+    await sidecars.sweep();
+    expect(removed).toEqual(["a"]);
+  } finally {
+    await ctx?.close().catch(() => undefined);
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
