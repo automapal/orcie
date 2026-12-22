@@ -1,0 +1,147 @@
+// C3 (#198) test gaps 3, 4 and 15 of docs/design/c3-shared-agents.md §13, each over a direct and a relayed link (D80): a later rename
+// on the peer's side keeps an existing conversation's label; two peers get two conversations with one shared agent and each prompt
+// holds only its own; an unknown frame type is dropped, audited and never reaches a handler. Harness copied from c3-relayed.test.ts.
+// Author: [automapal-orcie-fe-4].
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { afterEach, describe, expect, it } from "vitest";
+import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openSqliteSharedAgents } from "../src/adapters/sqlite-shared-agents.js";
+import { utcDay } from "../src/domain/budget.js";
+import { ownerSession } from "./browser-auth.js";
+
+type Mode = "direct" | "relayed";
+interface Node { dir: string; srv: RunningServer; call: (m: string, p: string, b?: unknown) => Promise<Response>; get: (p: string) => Promise<any>; ctl: (p: string, b: unknown) => Promise<Response>; turns: () => Promise<any[]> }
+let nodes: Node[] = [], relay: Relay | undefined;
+afterEach(async () => { for (const n of nodes) { await n.srv.stop(); rmSync(n.dir, { recursive: true, force: true }); } nodes = []; relay?.close(); relay = undefined; });
+const j = (r: Response) => r.json() as Promise<any>;
+const until = async (f: () => Promise<boolean> | boolean, ms = 15_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
+
+async function startRelay() {
+  const lookups = { get: async (name: string): Promise<Lookup> => {
+    for (const n of nodes) {
+      const r = n.srv.testCloudNames?.lookup(name), key = r ? rawKey(r.publicKey) : undefined;
+      if (r && key && !r.revoked) return { kind: "ok", rec: { name, instanceId: r.instanceId, publicKey: key, revoked: false } };
+    }
+    return { kind: "unknown" };
+  }, forget: () => undefined, cached: () => true, allowNew: () => true };
+  relay = createRelay({ tunnelHost: "relay.orcie.automapal.com", lookups, cap: new TrafficCap({ file: join(mkdtempSync(join(tmpdir(), "c3rel-cap-")), "cap.json"), readIface: () => undefined }), domain: "user.orcie.automapal.com", log: () => undefined });
+  return await new Promise<number>((r) => (relay!.server as Server).listen(0, "127.0.0.1", () => r((relay!.server.address() as { port: number }).port)));
+}
+
+async function node(mode: Mode, name: string, relayPort: number): Promise<Node> {
+  const dir = mkdtempSync(join(tmpdir(), `orcie-c3rel-${name}-`));
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, enforceDailyLimits: false, instanceName: name, peerTimers: false,
+    ...(mode === "relayed" ? { relay: { url: `http://127.0.0.1:${relayPort}`, tunnelHost: "relay.orcie.automapal.com" } } : { peer: { host: "127.0.0.1", port: 0 } }) });
+  const svc = { authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` };
+  let { cookie, csrf } = await ownerSession(srv.url, dir, true);
+  const call = (method: string, path: string, body?: unknown) =>
+    fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const n: Node = { dir, srv, call, get: async (p) => j(await call("GET", p)), ctl: (p, b) => fetch(`${srv.url}${p}`, { method: "POST", headers: { "content-type": "application/json", ...svc }, body: JSON.stringify(b) }),
+    turns: async () => (await j(await fetch(`${srv.url}/api/test/turns`, { headers: svc }))).turns };
+  nodes.push(n);
+  if (mode === "relayed") {
+    expect((await fetch(`${srv.url}/api/test/cloud/register`, { method: "POST", headers: svc })).status).toBe(200);
+    expect((await call("POST", "/api/cloud/name", { name })).status).toBe(200);
+    expect((await call("PUT", "/api/cloud/access", { on: true })).status).toBe(200);
+    await until(async () => (await n.get("/api/cloud")).tunnel === "ready");
+  }
+  return n;
+}
+
+
+const peersOf = async (x: Node) => (await x.get("/api/peers")).peers as any[];
+/** Pair `a` with `b` (b accepts a code from a); returns the pairing ids on both sides. */
+async function pairWith(mode: Mode, a: Node, b: Node) {
+  const had = new Set((await peersOf(a)).map((p) => p.id)), hadB = new Set((await peersOf(b)).map((p) => p.id));
+  const code = await j(await a.call("POST", "/api/peers/codes", {}));
+  expect((await b.call("POST", "/api/peers/accept", { code: code.code })).status).toBe(200);
+  let pa: any, pb: any;
+  await until(async () => { pa = (await peersOf(a)).find((p) => !had.has(p.id)); pb = (await peersOf(b)).find((p) => !hadB.has(p.id)); return !!pa && !!pb; });
+  await a.call("POST", `/api/peers/${pa.id}/confirm`, { fingerprint: pa.fingerprint });
+  await b.call("POST", `/api/peers/${pb.id}/confirm`, { fingerprint: pb.fingerprint });
+  await until(async () => (await peersOf(a)).find((p) => p.id === pa.id)?.state === "active" && (await peersOf(b)).find((p) => p.id === pb.id)?.state === "active" && (await peersOf(b)).find((p) => p.id === pb.id)?.connected === true);
+  return { aToX: pa.id as string, xToA: pb.id as string };
+}
+type Got = { t: string; dmId: string; text?: string; reason?: string };
+/** A shares Ada with each of the askers; every asker listens for A's answers. */
+async function setup(mode: Mode, askers: number) {
+  const relayPort = mode === "relayed" ? await startRelay() : 0;
+  const a = await node(mode, "alpha", relayPort);
+  const ada = (await j(await a.call("POST", "/api/agents", { name: "Ada", providerId: "fake", profile: { role: "Researcher" } }))).id as string;
+  const xs = [];
+  for (let i = 0; i < askers; i++) {
+    const x = await node(mode, ["bravo", "charlie"][i]!, relayPort);
+    const { aToX, xToA } = await pairWith(mode, a, x);
+    expect((await a.call("PUT", `/api/peers/${aToX}/shared-agents/${ada}`, {})).status).toBe(200);
+    const s = openSqliteSharedAgents(a.dir, "default"); const ref = s.share(aToX, ada)!.ref; s.close();
+    const got: Got[] = [];
+    for (const t of ["agent.reply", "agent.refused"]) x.srv.peers.register(t, (ctx) => { got.push({ t, ...(ctx.frame as any) }); });
+    const dm = (text: string) => { const dmId = randomUUID(); expect(x.srv.peers.sendFrame(xToA, "agent.dm", { ref, dmId, text })).toBe(true); return dmId; };
+    const answer = async (dmId: string) => { await until(() => got.some((g) => g.dmId === dmId)); return got.find((g) => g.dmId === dmId)!; };
+    xs.push({ x, aToX, xToA, ref, got, dm, answer });
+  }
+  return { a, ada, xs };
+}
+const peerDms = (a: Node, ada: string) => a.srv.store.conversations().filter((c) => c.kind === "peerdm" && a.srv.store.peerDmOf(c.id)?.agentId === ada);
+const msgs = async (a: Node, cid: string) => (await a.get(`/api/conversations/${cid}/messages`)).messages as any[];
+const audit = async (n: Node, kind: string) => ((await n.get(`/api/audit?kind=${kind}`)).entries as any[]).map((e) => e.detail as string);
+
+describe.each<Mode>(["direct", "relayed"])("C3 test gaps over a %s link", (mode) => {
+  it("test 3: a later rename on the peer's side keeps the stored label of an existing conversation", async () => {
+    const { a, ada, xs: [p] } = await setup(mode, 1);
+    expect(await p!.answer(p!.dm("first"))).toMatchObject({ t: "agent.reply" });
+    const [c] = peerDms(a, ada); expect(c).toBeDefined();
+    const label = async () => [...new Set((await msgs(a, c!.id)).filter((m) => m.senderRole === "member").map((m) => m.senderName))];
+    const before = await label();
+    expect(before).toEqual([(await peersOf(a)).find((q) => q.id === p!.aToX).name]);
+    // The peer renames itself (its cloud name) and keeps talking, and a frame claims the new name as sender and org.
+    const svc = await p!.x.ctl("/api/test/cloud/register", {}); expect(svc.status).toBeLessThan(500);
+    await p!.x.call("POST", "/api/cloud/name", { name: "renamed-peer" });
+    const forged = randomUUID();
+    p!.x.srv.peers.sendFrame(p!.xToA, "agent.dm", { ref: p!.ref, dmId: forged, text: "forged", sender: "Renamed", org: "Renamed", agentId: "x" });
+    await p!.answer(forged);
+    expect(await p!.answer(p!.dm("second"))).toMatchObject({ t: "agent.reply" });
+    expect(peerDms(a, ada)).toHaveLength(1);
+    expect(await label()).toEqual(before);
+    expect((await peersOf(a)).find((q) => q.id === p!.aToX).name).toBe(before[0]);
+  }, 60_000);
+
+  it("test 4: two peers get separate conversations with one shared agent; each prompt holds only its own and never the owner's DM text", async () => {
+    const { a, ada, xs: [p, q] } = await setup(mode, 2);
+    const ownDm = ((await a.get("/api/agents")).agents as any[]).find((x) => x.id === ada).dmId as string;
+    expect((await a.call("POST", `/api/conversations/${ownDm}/messages`, { text: "owner secret plan xyzzy", clientMessageId: "o1" })).status).toBeLessThan(300);
+    await until(async () => (await a.turns()).some((t) => t.prompt.includes("xyzzy")));
+    expect(await p!.answer(p!.dm("question from PEERONE"))).toMatchObject({ t: "agent.reply" });
+    expect(await q!.answer(q!.dm("question from PEERTWO"))).toMatchObject({ t: "agent.reply" });
+    const cs = peerDms(a, ada); expect(cs).toHaveLength(2);
+    const texts = await Promise.all(cs.map(async (c) => JSON.stringify(await msgs(a, c.id))));
+    const one = texts.findIndex((t) => t.includes("PEERONE")), two = texts.findIndex((t) => t.includes("PEERTWO"));
+    expect([one, two].sort()).toEqual([0, 1]);
+    expect(texts[one]).not.toContain("PEERTWO"); expect(texts[two]).not.toContain("PEERONE");
+    const turns = await a.turns();
+    const t1 = turns.find((t) => t.prompt.includes("question from PEERONE")), t2 = turns.find((t) => t.prompt.includes("question from PEERTWO"));
+    expect(t1).toBeDefined(); expect(t2).toBeDefined();
+    for (const [t, other] of [[t1, "PEERTWO"], [t2, "PEERONE"]] as const) {
+      expect(t.prompt).not.toContain(other); expect(t.prompt).not.toContain("xyzzy");
+      expect(t.system).not.toContain(other); expect(t.system).not.toContain("xyzzy");
+    }
+  }, 90_000);
+
+  it("test 15: an unknown frame type is dropped and audited, and reaches no handler", async () => {
+    const { a, xs: [p] } = await setup(mode, 1);
+    const seen: string[] = [];
+    for (const t of ["agent.reply", "agent.refused"]) a.srv.peers.register(t, () => { seen.push(t); });
+    expect(p!.x.srv.peers.sendFrame(p!.xToA, "agent.bogus", { ref: p!.ref, text: "hello" })).toBe(true);
+    await until(async () => (await audit(a, "peer.refused")).some((d) => d.includes("unknown type") && d.includes("agent.bogus")));
+    expect((await audit(a, "peer.refused")).join(" ")).not.toContain("hello");
+    expect(peerDms(a, "x")).toHaveLength(0);
+    expect(seen).toEqual([]);
+    // The link is still up and still answers a real DM.
+    expect(await p!.answer(p!.dm("still there?"))).toMatchObject({ t: "agent.reply" });
+  }, 60_000);
+});
