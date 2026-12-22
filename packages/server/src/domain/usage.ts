@@ -183,7 +183,7 @@ export function usageView(range: UsageRange, rows: readonly UsageRow[], since: s
     m.set(key, { model: r.model, providerId: r.providerId ?? "", tokens: withUsageTotals(t), turns: (c?.turns ?? 0) + r.turns });
   }
   const agentLine = (k: string, a: Acc): UsageAgentView => ({ ...line(k, agent(k)?.name ?? "A laid-off agent", a),
-    ...(() => { const r = ran.get(k), set = agent(k); return r ? { ...(r.model ? { ranModel: r.model } : {}), ranProviderId: r.providerId, ...(r.providerAccountId ? { providerAccountId: r.providerAccountId } : {}), ...(set && !usageSameModel(r, set) ? { ranDiffers: true } : {}) } : {}; })(),
+    ...(() => { const r = ran.get(k), set = agent(k); return r ? { ...(r.model ? { ranModel: r.model } : {}), ranProviderId: r.providerId, ...(r.providerAccountId ? { providerAccountId: r.providerAccountId } : {}), ...(set && r.providerId !== "local" && !usageSameModel(r, set) ? { ranDiffers: true } : {}) } : {}; })(),
     ...(models.has(k) ? { models: [...models.get(k)!.values()].sort((x, y) => y.tokens.pricedTokens - x.tokens.pricedTokens || y.turns - x.turns) } : {}),
     ...(mismatch24h?.has(k) ? { ranMismatch24h: true } : {}),
     ...(days.length ? { daily: days.map((day) => ({ day, pricedTokens: perDay.get(k)?.get(day) ?? 0 })) } : {}) });

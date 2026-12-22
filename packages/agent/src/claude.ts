@@ -130,7 +130,7 @@ const resultText = (c: unknown): string => resultContent(c).slice(0, 2000);
 const isRefusal = (t: string): boolean => REFUSED.test(t.replace(/^\s*<tool_use_error>\s*/, "").replace(/^PreToolUse:\S+ hook (?:error|blocking error)[^:\n]*:\s*/, ""));
 
 /** #454: a model id as the CLI names it: short, no spaces; anything else (the "<synthetic>" placeholder, junk) is not a model. */
-const ranId = (v: unknown): string | undefined => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/.test(v) ? v : undefined;
+export const ranId = (v: unknown): string | undefined => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/.test(v) ? v : undefined;
 
 /** Maps one line of the Claude CLI's stream-json output to turn lines. Unknown shapes give nothing. */
 export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {}): TurnLine[] {

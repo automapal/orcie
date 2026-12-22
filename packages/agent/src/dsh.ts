@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, MCP_SERVER_PATH, NODE_BIN, TOOL_DETAIL_MAX, TOOL_IO_MAX, VAULT_TOOL_NAMES,
-  agentPath, capChars, errorLine, installEnv, isBrowserTool, programName, validModel, validSession, validSystem, withDecide,
+  agentPath, capChars, errorLine, installEnv, isBrowserTool, programName, ranId, validModel, validSession, validSystem, withDecide,
   type HookAccess, type ModelAccess, type Runner, type RunInput, type TurnLine,
 } from "./claude.js";
 
@@ -150,6 +150,8 @@ export function parseDshEvent(event: unknown): TurnLine[] {
     case "assistant/message": {
       const out: TurnLine[] = [];
       const message = isObj(data["message"]) ? data["message"] : undefined;
+      const ranM = ranId(message?.["model"]) ?? ranId(data["model"]); // #454: the model the harness says answered
+      if (ranM) out.push({ type: "ran", model: ranM });
       const content = message && Array.isArray(message["content"]) ? message["content"] : [];
       for (const b of content) {
         // DSH puts the step's reasoning in the same assistant message, before its text/tool-call blocks: show it as a Think row.

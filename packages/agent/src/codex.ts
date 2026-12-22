@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, BROWSER_PIPE_PATH, BROWSER_HELP_TOOL, isBrowserTool, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, BROWSER_PIPE_PATH, BROWSER_HELP_TOOL, isBrowserTool, withDecide, validModel, validSession, ranId, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -113,15 +113,18 @@ export function parseCodexLine(line: string): TurnLine[] {
   try { j = JSON.parse(line); } catch { return []; }
   if (!isObj(j)) return [];
   const t = j["type"];
-  if (t === "thread.started") return validSession(j["thread_id"]) ? [{ type: "session", id: j["thread_id"] }] : [];
+  // #454: a line that names the model (when this CLI version does) says which one ran.
+  const ranM = ranId(j["model"]);
+  const model: TurnLine[] = ranM ? [{ type: "ran", model: ranM }] : [];
+  if (t === "thread.started") return [...model, ...(validSession(j["thread_id"]) ? [{ type: "session" as const, id: j["thread_id"] as string }] : [])];
   if (t === "turn.completed") {
-    if (!isObj(j["usage"])) return [];
+    if (!isObj(j["usage"])) return model;
     const u = j["usage"];
     // Codex (OpenAI Responses): `input_tokens` is the TOTAL input, and `cached_input_tokens` is the subset served from cache
     // (#374: uncached input = input_tokens - cached_input_tokens; cacheRead = cached_input_tokens).
     const input = Math.max(0, num(u["input_tokens"]));
     const cached = Math.max(0, num(u["cached_input_tokens"]));
-    return [{ type: "usage", inputTokens: Math.max(0, input - cached), cacheWriteTokens: 0, cacheReadTokens: cached, outputTokens: num(u["output_tokens"]) }];
+    return [...model, { type: "usage", inputTokens: Math.max(0, input - cached), cacheWriteTokens: 0, cacheReadTokens: cached, outputTokens: num(u["output_tokens"]) }];
   }
   if (t === "turn.failed") return [{ type: "error", message: isObj(j["error"]) && typeof j["error"]["message"] === "string" ? j["error"]["message"].slice(0, 500) : "turn failed" }];
   if (t === "error") return [{ type: "error", message: typeof j["message"] === "string" ? j["message"].slice(0, 500) : "turn failed" }];
