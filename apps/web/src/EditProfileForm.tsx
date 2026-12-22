@@ -1,10 +1,12 @@
-import { useState, type FormEvent, type ReactNode } from "react";
-import { ORG_LIMITS, type AgentProfile } from "./contract";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ORG_LIMITS, type AgentProfile, type ProfileVersion } from "./contract";
 import { profileErrorText } from "./formError";
 import { draftOf, ProfileFields, profileTooLong, type ProfileDraft } from "./ProfileFields";
-import { ApiError } from "./api";
+import { ApiError, type Api } from "./api";
 import { useT } from "./i18n";
 import { reportedWhen, type AgentReport } from "./reportStatus";
+import { ProfileHistory } from "./ProfileHistory";
+import { RunbooksPanel } from "./RunbooksPanel";
 
 export interface AgentChange { profile?: Partial<AgentProfile>; org?: { team: string }; web?: boolean; browser?: boolean }
 
@@ -20,7 +22,7 @@ export interface ProfileRoom { readonly id: string; readonly title: string; read
 export const MANAGER_FIELDS = { role: "profile.mf.role", description: "profile.mf.description", skills: "profile.mf.skills", startingMemory: "profile.mf.startingMemory", instructions: "profile.mf.instructions", team: "profile.mf.team" } as const;
 export type ManagerField = keyof typeof MANAGER_FIELDS;
 
-export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, profileBy, personName, peerBudget, peerConversations, onSave, onCancel }: {
+export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, profileBy, personName, peerBudget, peerConversations, agentId, api, proposalChanges = 0, onSignedOut, onProfileChanged, onSave, onCancel }: {
   /** D125, owner only: which fields a manager wrote (person ids). The agent treats them as a member's words until the owner saves them. */
   profileBy?: Partial<Record<ManagerField, string>> | undefined;
   /** D125: a person's name for the note; "a manager" when unknown. */
@@ -38,10 +40,29 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   peerBudget?: ReactNode;
   /** C3: "From other orgs", the agent's peer conversations; given only with features.sharedAgents. */
   peerConversations?: ReactNode;
+  /** #576: the agent id and API for the owner-only Runbooks and History tabs; omitted when the viewer isn't the owner. */
+  agentId?: string | undefined; api?: Api | undefined; proposalChanges?: number | undefined; onSignedOut?: (() => void) | undefined;
+  /** #576: called after a revert or approved edit changed the agent's profile text, so the page can reload it. */
+  onProfileChanged?: (() => void | Promise<void>) | undefined;
   onSave: (change: AgentChange) => Promise<void>; onCancel: () => void;
 }) {
   const tr = useT();
+  const showTabs = !!(api && agentId);
+  const [tab, setTab] = useState<"profile" | "runbooks" | "history">("profile");
   const [draft, setDraft] = useState<ProfileDraft>(draftOf(profile));
+  const lastProfile = useRef(draftOf(profile));
+  useEffect(() => {
+    const next = draftOf(profile), prev = lastProfile.current;
+    lastProfile.current = next;
+    setDraft((cur) => {
+      let changed = false;
+      const out = { ...cur };
+      for (const f of ["role", "description", "instructions", "skills", "startingMemory"] as const) {
+        if (cur[f] === prev[f] && next[f] !== prev[f]) { out[f] = next[f]; changed = true; }
+      }
+      return changed ? out : cur;
+    });
+  }, [profile]);
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState<string | undefined>(undefined);
   const [teamDraft, setTeamDraft] = useState(team);
@@ -95,9 +116,27 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
     try { await onSave(change); } catch (err) { setError({ text: profileErrorText(err), ...(err instanceof ApiError && err.field ? { field: err.field } : {}) }); }
     finally { setBusy(false); }
   }
+  function applied(version: ProfileVersion) {
+    if (version.field) {
+      setDraft((cur) => ({ ...cur, [version.field!]: version.to ?? "" }));
+      return onProfileChanged?.();
+    }
+    return undefined;
+  }
+  const tabs = [{ id: "profile" as const, key: "profile.tab.profile" as const }, { id: "runbooks" as const, key: "profile.tab.runbooks" as const }, { id: "history" as const, key: "profile.tab.history" as const }];
   return (
-    <form className="create-form profile-form" data-testid="profile-form" onSubmit={(e) => void submit(e)} aria-label={tr("profile.formLabel", { name })}>
+    <form className="create-form profile-form" data-testid="profile-form" onSubmit={(e) => { if (tab !== "profile") { e.preventDefault(); return; } void submit(e); }} aria-label={tr("profile.formLabel", { name })}>
       <h1><button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("profile.back")}>‹</button>{tr("profile.title", { name })}</h1>
+      {showTabs ? (
+        <div className="profile-tabs audit-tabs" role="tablist" aria-label={tr("profile.tabs")}>
+          {tabs.map((x) => (
+            <button key={x.id} type="button" role="tab" className="chip" id={`profile-tab-${x.id}`} data-testid={`profile-tab-${x.id}`}
+              aria-selected={tab === x.id} aria-pressed={tab === x.id} aria-controls={`profile-panel-${x.id}`} onClick={() => setTab(x.id)}>{tr(x.key)}</button>
+          ))}
+        </div>
+      ) : null}
+      {tab === "profile" || !showTabs ? (
+        <div className="profile-tab-panel" role="tabpanel" id="profile-panel-profile" aria-labelledby={showTabs ? "profile-tab-profile" : undefined} data-testid="profile-panel-profile">
       <p className="hint">{tr("profile.intro", { name })}</p>
       {byManager.length > 0 ? (
         <section className="profile-by confirm-card" data-testid="profile-by" aria-label={tr("profile.by.label")}>
@@ -176,6 +215,16 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
         <button type="button" data-testid="form-cancel" onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
       {!canSave && !busy ? <p className="hint" data-testid="profile-save-why">{tooLong ? tr("profile.why.long") : turningOn && !ack ? tr("profile.why.ack") : tr("profile.why.none")}</p> : null}
+        </div>
+      ) : tab === "runbooks" && api && agentId ? (
+        <div className="profile-tab-panel" role="tabpanel" id="profile-panel-runbooks" aria-labelledby="profile-tab-runbooks" data-testid="profile-panel-runbooks">
+          <RunbooksPanel api={api} agentId={agentId} name={name} onSignedOut={onSignedOut ?? (() => undefined)} />
+        </div>
+      ) : api && agentId ? (
+        <div className="profile-tab-panel" role="tabpanel" id="profile-panel-history" aria-labelledby="profile-tab-history" data-testid="profile-panel-history">
+          <ProfileHistory api={api} agentId={agentId} proposalChanges={proposalChanges} onSignedOut={onSignedOut ?? (() => undefined)} onApplied={applied} />
+        </div>
+      ) : null}
     </form>
   );
 }

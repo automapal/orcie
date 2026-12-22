@@ -62,3 +62,7 @@ export { BUNDLE_MAX_BYTES, PASSPHRASE_MIN, PASSPHRASE_MAX } from "@orcie/contrac
 // #474: several accounts per provider.
 export type { ProviderAccount, ProviderAccountKind } from "@orcie/contract";
 export { PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel } from "@orcie/contract";
+
+// #576 autonomous mode: self-edit of instructions, skills and runbooks; profile history and held proposals.
+export type { SelfEditField, SelfEdit, ProfileVersion, Runbook, RunbookSummary, HeldProposal, HeldProposalReason, HeldProposalState, SelfEditRefusal } from "@orcie/contract";
+export { SELF_EDIT_FIELDS, SELF_EDIT_FIELD_MAX, SELF_EDIT_LIMITS, RUNBOOK_LIMITS, RUNBOOK_NAME_RE, isRunbookName, isSelfEditField, runbookBytes, mayWriteSelf } from "@orcie/contract";

@@ -5,7 +5,7 @@ import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Api, ApiError, SignedOutError, relaxedChatOf, type AppVersion, type ProviderSwitchView } from "./api";
-import type { SessionBody, ProviderAccount } from "./contract";
+import type { SessionBody, ProviderAccount, AutonomyLevel } from "./contract";
 import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
@@ -1273,7 +1273,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       throw e;
     }
   }
-  async function setAutonomy(agentId: string, level: "off" | "supervised") {
+  async function setAutonomy(agentId: string, level: AutonomyLevel) {
     try { await api.setAutonomy(agentId, level); await loadAgents(); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
   async function setResources(agentId: string, change: { cpus?: number; memoryMb?: number; model?: string; providerId?: string; providerAccountId?: string } | { diskGb: number }) {
@@ -1424,6 +1424,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} team={profileAgent.org?.team ?? ""} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external"} hostAgent={profileAgent.kind === "host"}
+          agentId={profileAgent.id} api={isOwner ? api : undefined} proposalChanges={state.proposals?.[profileAgent.id] ?? 0} onSignedOut={goSignedOut} onProfileChanged={async () => { await loadAgentsRef.current(); }}
           profileBy={isOwner ? profileAgent.profileBy : undefined} personName={(id) => orgPeople.find((p) => p.id === id)?.name}
           report={isOwner ? agentReport(profileAgent) : undefined}
           onClearReport={isOwner ? async () => { await api.clearAgentReport(profileAgent.id); setAllAgents((list) => list.map((a) => { if (a.id !== profileAgent.id) return a; const { report: _gone, ...rest } = a as typeof a & { report?: unknown }; return rest as typeof a; })); } : undefined}

@@ -54,15 +54,29 @@ describe("autonomy (U8)", () => {
     expect(normalizeAutonomy(undefined)).toBe("off");
     expect(normalizeAutonomy("root")).toBe("off");
     expect(normalizeAutonomy("supervised")).toBe("supervised");
+    expect(normalizeAutonomy("autonomous")).toBe("autonomous");
   });
-  it("sets supervised from the menu; autonomous is shown but disabled", async () => {
+  it("sets supervised from the menu; autonomous asks for confirmation first", async () => {
     const onAutonomy = vi.fn(async () => undefined);
     render(<AgentMenu agent={{ id: "w1", name: "Writer", autonomy: "off" }} actions={{ onRestart: async () => undefined, onLayoff: async () => ({}), onAutonomy }} onLaidOff={() => undefined} />);
     fireEvent.click(screen.getByTestId("agent-menu"));
     expect(screen.getByTestId("autonomy-off")).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByTestId("autonomy-autonomous")).toBeDisabled();
+    expect(screen.getByTestId("autonomy-autonomous")).toBeEnabled();
     fireEvent.click(screen.getByTestId("autonomy-supervised"));
     await waitFor(() => expect(onAutonomy).toHaveBeenCalledWith("w1", "supervised"));
     expect(await screen.findByTestId("agent-menu-note")).toHaveTextContent("Writer is set to Supervised.");
+    fireEvent.click(screen.getByTestId("agent-menu"));
+    fireEvent.click(screen.getByTestId("autonomy-autonomous"));
+    expect(screen.getByTestId("autonomy-dialog")).toHaveTextContent("can change its own instructions and runbooks");
+    expect(onAutonomy).not.toHaveBeenCalledWith("w1", "autonomous");
+    fireEvent.click(screen.getByTestId("autonomy-cancel"));
+    expect(screen.queryByTestId("autonomy-dialog")).toBeNull();
+    expect(onAutonomy).not.toHaveBeenCalledWith("w1", "autonomous");
+    fireEvent.click(screen.getByTestId("agent-menu"));
+    fireEvent.click(screen.getByTestId("autonomy-autonomous"));
+    fireEvent.click(screen.getByTestId("autonomy-confirm"));
+    await waitFor(() => expect(onAutonomy).toHaveBeenCalledWith("w1", "autonomous"));
+    expect(await screen.findByTestId("agent-menu-note")).toHaveTextContent("Writer is set to Autonomous.");
+    expect(screen.queryByTestId("autonomy-dialog")).toBeNull();
   });
 });

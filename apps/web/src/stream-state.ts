@@ -41,6 +41,8 @@ export interface StreamState {
   /** C4 r2: rooms waiting on the owner (incoming applies); refetch GET /api/peers/rooms/pending on each change. */
   readonly roomPending?: { readonly waiting: number; readonly changes: number } | undefined;
   readonly invites?: { readonly waiting: number; readonly changes: number } | undefined;
+  /** #576: a counter per agent that bumps on every owner-only `proposal` event; that agent's held-proposal list refetches. */
+  readonly proposals?: Readonly<Record<string, number>> | undefined;
   /** C3 (D82): a counter per remote DM (`peerId ref`) that bumps on every `remotedm.updated` event; the open DM view refetches. */
   readonly remoteDms?: Readonly<Record<string, number>> | undefined;
   /** Each agent's browser (B3), from the owner-only `browser` event, sent whenever it changes. */
@@ -256,9 +258,12 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       if (typeof raw.providerId !== "string" || !isValidId(raw.providerId)) return base;
       return { ...base, providerSetup: { ...(state.providerSetup ?? {}), [raw.providerId]: normalizeProviderSetup(ev) } };
     }
-    case "proposal":
-      // #576 slice 2: a held self-edit proposal (owner only). The panel that shows it arrives with slice 3; nothing to keep yet.
-      return base;
+    case "proposal": {
+      // #576: a held self-edit proposal was added or decided (owner only). The profile page's held list refetches on the bump.
+      const raw = ev as unknown as { agentId?: unknown };
+      if (typeof raw.agentId !== "string" || !isValidId(raw.agentId)) return base;
+      return { ...base, proposals: { ...(state.proposals ?? {}), [raw.agentId]: (state.proposals?.[raw.agentId] ?? 0) + 1 } };
+    }
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

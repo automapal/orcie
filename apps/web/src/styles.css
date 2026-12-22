@@ -1266,6 +1266,42 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .profile-form .profile-rooms li + li { border-top: 1px solid var(--line); }
 .profile-form .profile-actions { gap: 8px; flex-wrap: wrap; padding-top: 4px; }
 .profile-form .profile-actions button { height: 34px; padding: 0 14px; border-radius: 8px; font-weight: 600; }
+/* #576 autonomous mode: the profile's tabs, profile history/revert, held proposals and the runbook editor. */
+.profile-form .profile-tabs { margin: 0; flex-wrap: wrap; }
+.profile-tab-panel, .self-edit-panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.self-edit-panel h2.form-section { margin-top: 0; }
+.self-edit-panel .notice { color: var(--accent); font-style: normal; margin: 0; overflow-wrap: anywhere; }
+.self-edit-panel .error { overflow-wrap: anywhere; }
+.self-edit-sub { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 6px; }
+.self-edit-sub h3, .self-edit-editor h3 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+.self-edit-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.self-edit-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; min-width: 0; }
+.self-edit-row + .self-edit-row { border-top: 1px solid var(--line); }
+.self-edit-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.self-edit-head b { font-weight: 600; }
+.self-edit-head .tag { font-size: 11px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); }
+.self-edit-head time { color: var(--muted); font-size: 12px; }
+.self-edit-details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.self-edit-diff { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 6px; }
+.self-edit-diff > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; color: var(--muted); }
+.self-edit-diff pre { margin: 0; padding: 6px 8px; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.self-edit-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.self-edit-actions button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.self-edit-actions button.primary, .self-edit-actions button:first-child { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.self-edit-actions button.danger { border-color: var(--bad); color: var(--bad); background: var(--bg); }
+.self-edit-actions button:disabled { opacity: .5; cursor: default; }
+.self-edit-editor { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line); min-width: 0; }
+.self-edit-editor label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.self-edit-editor input, .self-edit-editor textarea { padding: 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; min-width: 0; box-sizing: border-box; }
+.self-edit-editor textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.45; }
+.self-edit-editor .counter[data-over="true"] { color: var(--bad); font-weight: 600; }
+.runbook-row-main { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+.runbook-row-main .link { font-weight: 600; overflow-wrap: anywhere; text-align: left; min-width: 0; }
+@media (max-width: 640px) {
+  .self-edit-diff { grid-template-columns: minmax(0, 1fr); }
+  .profile-form .profile-tabs .chip, .self-edit-actions button, .self-edit-editor input, .self-edit-editor textarea { min-height: 44px; }
+  .self-edit-editor textarea { font-size: 14px; }
+}
 
 /* D58(d)/D62: why an agent's browser can't be used right now, under the header's status line. */
 .chat-status.browser-note { color: var(--warn-text); font-size: 12px; margin-top: 2px; }

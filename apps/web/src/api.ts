@@ -25,6 +25,7 @@ import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView
 import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
 import { normalizeServerDrain, type ServerDrain } from "./drain";
+import { RUNBOOK_LIMITS, isRunbookName, isSelfEditField, runbookBytes, type HeldProposal, type HeldProposalReason, type HeldProposalState, type ProfileVersion, type Runbook, type RunbookSummary, type SelfEditField } from "./contract";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
 import { normalizeBrowserView } from "./browser/state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
@@ -829,6 +830,70 @@ export function normalizeAutonomy(v: unknown): AutonomyLevel {
   return v === "supervised" || v === "autonomous" ? v : "off";
 }
 export function normalizePause(v: unknown): PauseState { return normalizePauseEvent(v); }
+
+// #576: autonomous mode's profile history, runbooks and held proposals. Views are rebuilt field by field; malformed rows are
+// dropped so an old or broken server cannot put odd text or links on the page.
+const SELF_EDIT_TEXT_MAX = 20_000;
+const selfText = (v: unknown): string | null | undefined => v === null ? null : typeof v === "string" && v.length <= SELF_EDIT_TEXT_MAX ? v : undefined;
+const selfTarget = (o: Record<string, unknown>): { field?: SelfEditField; runbook?: string } | undefined => {
+  const field = o["field"] ?? undefined, runbook = o["runbook"] ?? undefined;
+  if ((field !== undefined) === (runbook !== undefined)) return undefined;
+  if (field !== undefined) return isSelfEditField(field) ? { field } : undefined;
+  return isRunbookName(runbook) ? { runbook } : undefined;
+};
+/** One applied change: a positive version, when, who, exactly one of field/runbook, and the text before and after (null: absent). */
+export function profileVersionOf(v: unknown): ProfileVersion | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const r = v as Record<string, unknown>;
+  const n = r["v"];
+  if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 1) return undefined;
+  if (!ISO(r["at"]) || (r["by"] !== "agent" && r["by"] !== "owner")) return undefined;
+  const target = selfTarget(r);
+  const from = selfText(r["from"]), to = selfText(r["to"]);
+  if (!target || from === undefined || to === undefined) return undefined;
+  const revertOf = r["revertOf"] ?? undefined;
+  if (revertOf !== undefined && !(typeof revertOf === "number" && Number.isSafeInteger(revertOf) && revertOf >= 1)) return undefined;
+  return { v: n, at: r["at"], by: r["by"], ...target, from, to, ...(revertOf !== undefined ? { revertOf } : {}) };
+}
+export function profileVersionsOf(v: unknown): ProfileVersion[] {
+  return Array.isArray(v) ? v.slice(0, 500).map(profileVersionOf).filter((x): x is ProfileVersion => x !== undefined) : [];
+}
+export function runbookSummaryOf(v: unknown): RunbookSummary | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const r = v as Record<string, unknown>;
+  const bytes = r["bytes"];
+  if (!isRunbookName(r["name"]) || typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > 1_000_000 || !ISO(r["updatedAt"])) return undefined;
+  return { name: r["name"], bytes, updatedAt: r["updatedAt"] };
+}
+export function runbookSummariesOf(v: unknown): RunbookSummary[] {
+  return Array.isArray(v) ? v.slice(0, 200).map(runbookSummaryOf).filter((x): x is RunbookSummary => x !== undefined) : [];
+}
+export function runbookOf(v: unknown): Runbook | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const r = v as Record<string, unknown>;
+  const summary = runbookSummaryOf(r);
+  if (!summary || typeof r["text"] !== "string" || r["text"].length > SELF_EDIT_TEXT_MAX) return undefined;
+  return { ...summary, text: r["text"] };
+}
+const REASONS: readonly HeldProposalReason[] = ["member_input", "tainted"];
+const STATES: readonly HeldProposalState[] = ["held", "approved", "rejected"];
+/** One stored edit waiting for the owner (or already decided): ids, times, reason, state, target and before/after text. */
+export function heldProposalOf(v: unknown): HeldProposal | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const r = v as Record<string, unknown>;
+  if (typeof r["id"] !== "string" || !isValidId(r["id"]) || typeof r["agentId"] !== "string" || !isValidId(r["agentId"])) return undefined;
+  if (!ISO(r["createdAt"]) || !REASONS.includes(r["reason"] as HeldProposalReason) || !STATES.includes(r["state"] as HeldProposalState)) return undefined;
+  const target = selfTarget(r);
+  const from = selfText(r["from"]), to = selfText(r["to"]);
+  if (!target || from === undefined || to === undefined) return undefined;
+  const decidedAt = r["decidedAt"] ?? undefined;
+  if (decidedAt !== undefined && !ISO(decidedAt)) return undefined;
+  return { id: r["id"], agentId: r["agentId"], createdAt: r["createdAt"], reason: r["reason"] as HeldProposalReason, state: r["state"] as HeldProposalState, ...target, from, to,
+    ...(decidedAt !== undefined ? { decidedAt } : {}) };
+}
+export function heldProposalsOf(v: unknown, agentId?: string): HeldProposal[] {
+  return Array.isArray(v) ? v.slice(0, 500).map(heldProposalOf).filter((x): x is HeldProposal => x !== undefined && (agentId === undefined || x.agentId === agentId)) : [];
+}
 
 /** The org fields (U3), always three strings; anything else becomes "". A manager that isn't a valid id is dropped. */
 export function normalizeOrg(o: unknown): AgentOrg {
@@ -1764,10 +1829,71 @@ export class Api {
   async pauseAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/pause", {})); }
   /** Owner only (U8): resume; agents with unseen messages are woken once. */
   async resumeAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/resume", {})); }
-  /** Owner only (U8): an agent's autonomy level ("autonomous" is refused by the server for now). */
+  /** Owner only (U8): an agent's autonomy level (off, supervised or autonomous; #576). */
   async setAutonomy(agentId: string, level: AutonomyLevel): Promise<void> {
     if (level !== "off" && level !== "supervised" && level !== "autonomous") throw new Error("invalid level");
     await this.call("PUT", `/api/agents/${Api.id(agentId)}/autonomy`, { level });
+  }
+  // #576 autonomous mode: owner-only profile history and revert, runbooks, and held self-edit proposals. Every response is
+  // rebuilt field by field; malformed rows are dropped (or the call throws), so the page shows only text it can trust.
+  /** Owner only: the agent's applied prompt/runbook versions, newest first. */
+  async profileHistory(agentId: string): Promise<ProfileVersion[]> {
+    const r = await this.call<{ versions?: unknown }>("GET", `/api/agents/${Api.id(agentId)}/profile/history`);
+    return profileVersionsOf(r?.versions);
+  }
+  /** Owner only: restore the text before version `v` as a new version (by "owner", with revertOf v). */
+  async revertProfile(agentId: string, v: number): Promise<ProfileVersion> {
+    if (!Number.isSafeInteger(v) || v < 1) throw new Error("invalid version");
+    const r = await this.call<{ version?: unknown }>("POST", `/api/agents/${Api.id(agentId)}/profile/revert`, { v });
+    const version = profileVersionOf(r?.version);
+    if (!version) throw new Error("bad version answer");
+    return version;
+  }
+  /** Owner only: the agent's runbook names and sizes. */
+  async runbooks(agentId: string): Promise<RunbookSummary[]> {
+    const r = await this.call<{ runbooks?: unknown }>("GET", `/api/agents/${Api.id(agentId)}/runbooks`);
+    return runbookSummariesOf(r?.runbooks);
+  }
+  /** Owner only: one runbook with its markdown text. */
+  async runbook(agentId: string, name: string): Promise<Runbook> {
+    if (!isRunbookName(name)) throw new Error("invalid runbook name");
+    const r = await this.call<unknown>("GET", `/api/agents/${Api.id(agentId)}/runbooks/${name}`);
+    const runbook = runbookOf(r);
+    if (!runbook) throw new Error("bad runbook answer");
+    return runbook;
+  }
+  /** Owner only: create or replace a runbook; the server checks the name, size and per-agent limit again. */
+  async saveRunbook(agentId: string, name: string, text: string): Promise<Runbook> {
+    if (!isRunbookName(name) || typeof text !== "string" || runbookBytes(text) > RUNBOOK_LIMITS.bytes) throw new Error("invalid runbook");
+    const r = await this.call<unknown>("PUT", `/api/agents/${Api.id(agentId)}/runbooks/${name}`, { text });
+    const runbook = runbookOf(r);
+    if (!runbook) throw new Error("bad runbook answer");
+    return runbook;
+  }
+  /** Owner only: delete a runbook (a new history version with to null). */
+  async deleteRunbook(agentId: string, name: string): Promise<void> {
+    if (!isRunbookName(name)) throw new Error("invalid runbook name");
+    await this.call("DELETE", `/api/agents/${Api.id(agentId)}/runbooks/${name}`);
+  }
+  /** Owner only: edits held for approval, newest first. Default state is held; agents are checked to match. */
+  async proposals(agentId: string, state?: HeldProposalState): Promise<HeldProposal[]> {
+    if (state !== undefined && !STATES.includes(state)) throw new Error("invalid proposal state");
+    const r = await this.call<{ proposals?: unknown }>("GET", `/api/agents/${Api.id(agentId)}/proposals${state ? `?state=${state}` : ""}`);
+    return heldProposalsOf(r?.proposals, agentId);
+  }
+  /** Owner only: apply a held edit as a new version by "owner". */
+  async approveProposal(agentId: string, pid: string): Promise<{ proposal: HeldProposal; version: ProfileVersion }> {
+    const r = await this.call<{ proposal?: unknown; version?: unknown }>("POST", `/api/agents/${Api.id(agentId)}/proposals/${Api.id(pid)}/approve`, {});
+    const proposal = heldProposalOf(r?.proposal), version = profileVersionOf(r?.version);
+    if (!proposal || !version || proposal.agentId !== agentId) throw new Error("bad proposal answer");
+    return { proposal, version };
+  }
+  /** Owner only: reject a held edit. An already decided proposal answers 409 proposal_decided. */
+  async rejectProposal(agentId: string, pid: string): Promise<HeldProposal> {
+    const r = await this.call<{ proposal?: unknown }>("POST", `/api/agents/${Api.id(agentId)}/proposals/${Api.id(pid)}/reject`, {});
+    const proposal = heldProposalOf(r?.proposal);
+    if (!proposal || proposal.agentId !== agentId) throw new Error("bad proposal answer");
+    return proposal;
   }
   /**
    * D71: the owner's sudo switch for one agent. An agent with sudo keeps its password grants (#455).
