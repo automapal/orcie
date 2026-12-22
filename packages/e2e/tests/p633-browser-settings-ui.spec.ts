@@ -40,3 +40,27 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.screenshot({ path: test.info().outputPath(`p633-browser-${w}-zh.png`), fullPage: true });
   });
 }
+
+// The refusal the owner sees in Audit names where to raise the cap. The real server can't be made to download an over-cap
+// file here, so the audit page is fed the server's exact refusal entry; everything else is the real app.
+const REFUSED = "\"big.iso\" (file name chosen by the web page): over the 100 MB per-file cap; ask the owner to raise it in Settings > Browser (up to 10240 MB)";
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  test(`Audit over-the-cap refusal says where to raise it at ${w}`, async ({ page }) => {
+    const { cookies } = await srv.owner();
+    await page.context().addCookies(cookies);
+    await page.setViewportSize({ width: w, height: h });
+    await page.route(/\/api\/audit(\?|$)/, (r) => r.fulfill({ json: { entries: [{ id: 1, at: new Date().toISOString(), kind: "browser.download_refused", detail: REFUSED }] } }));
+    await page.goto(`${srv.base()}/audit`);
+    const row = page.locator('[data-testid="audit-row"][data-kind="browser.download_refused"]');
+    await expect(row).toContainText("Browser download refused");
+    await expect(row.getByTestId("audit-cap-hint")).toHaveText("To allow bigger files, raise the per-file cap in Settings → Browser (up to 10240 MB).");
+    expect(await noOverflow(page)).toBe(0);
+    await page.screenshot({ path: test.info().outputPath(`p633-audit-${w}.png`), fullPage: true });
+    await page.evaluate(() => localStorage.setItem("orcie.locale", "zh-CN"));
+    await page.reload();
+    await expect(row).toContainText("浏览器下载被拒绝");
+    await expect(row.getByTestId("audit-cap-hint")).toContainText("“设置 → 浏览器”");
+    expect(await noOverflow(page)).toBe(0);
+    await page.screenshot({ path: test.info().outputPath(`p633-audit-${w}-zh.png`), fullPage: true });
+  });
+}
