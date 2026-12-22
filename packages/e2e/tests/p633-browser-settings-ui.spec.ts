@@ -3,7 +3,7 @@ import { ownServer } from "./own-server";
 
 // #633 part 1 on the page (Author: automapal-orcie-fe-2): Settings > Browser sets the per-file download cap for every agent
 // against the real server (GET/PUT /api/browser/download-cap). At 1280 and 390, in English and 简体中文: the cap loads,
-// a value out of 1..10240 is refused on the page, a good one is saved and still there after a reload, and nothing overflows.
+// a value over the server's limitMb (the browser disk, else the free space) is refused on the page, a good one is saved and still there after a reload, and nothing overflows.
 const srv = ownServer("fe-p633-browser-settings");
 test.beforeAll(async () => { await srv.setup(); });
 test.afterAll(async () => { await srv.teardown(); });
@@ -14,14 +14,19 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     const { cookies } = await srv.owner();
     await page.context().addCookies(cookies);
     await page.setViewportSize({ width: w, height: h });
+    const cap = await (await page.request.get(`${srv.base()}/api/browser/download-cap`)).json() as { maxMb: number; limitMb: number };
+    expect(Number.isSafeInteger(cap.limitMb) && cap.limitMb >= 1).toBe(true);
     await page.goto(`${srv.base()}/settings/browser`);
     const input = page.getByTestId("browser-cap");
     await expect(input).toBeVisible();
-    await expect(page.getByTestId("browser-cap-hint")).toContainText("10240 MB");
-    await input.fill("20000");
+    await expect(input).toHaveAttribute("max", String(cap.limitMb));
+    await expect(page.getByTestId("browser-cap-hint")).toContainText(`${cap.limitMb} MB`);
+    await input.fill(String(cap.limitMb + 1));
     await page.getByTestId("browser-cap-save").click();
-    await expect(page.getByTestId("browser-cap-note")).toHaveText("Enter a whole number of MB from 1 to 10240.");
-    const mb = w === 1280 ? "2048" : "512";
+    await expect(page.getByTestId("browser-cap-note")).toHaveText(`Enter a whole number of MB from 1 to ${cap.limitMb}.`);
+    // A small disk can make the 1280 run save the whole limit; pick a value that differs from the saved one (or Save stays off).
+    const want = Math.min(cap.limitMb, w === 1280 ? 2048 : 512);
+    const mb = String(want !== cap.maxMb ? want : want > 1 ? want - 1 : 2);
     await input.fill(mb);
     await page.getByTestId("browser-cap-save").click();
     await expect(page.getByTestId("browser-cap-note")).toHaveText(`Saved: files up to ${mb} MB can be downloaded.`);
@@ -35,7 +40,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.evaluate(() => localStorage.setItem("orcie.locale", "zh-CN"));
     await page.reload();
     await expect(page.getByTestId("browser-settings")).toContainText("浏览器下载");
-    await expect(page.getByTestId("browser-cap-hint")).toContainText("1 到 10240 MB");
+    await expect(page.getByTestId("browser-cap-hint")).toContainText(`1 到 ${cap.limitMb} MB`);
     expect(await noOverflow(page)).toBe(0);
     await page.screenshot({ path: test.info().outputPath(`p633-browser-${w}-zh.png`), fullPage: true });
   });
@@ -53,7 +58,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.goto(`${srv.base()}/audit`);
     const row = page.locator('[data-testid="audit-row"][data-kind="browser.download_refused"]');
     await expect(row).toContainText("Browser download refused");
-    await expect(row.getByTestId("audit-cap-hint")).toHaveText("To allow bigger files, raise the per-file cap in Settings → Browser (up to 10240 MB).");
+    await expect(row.getByTestId("audit-cap-hint")).toHaveText("To allow bigger files, raise the per-file cap in Settings → Browser.");
     expect(await noOverflow(page)).toBe(0);
     await page.screenshot({ path: test.info().outputPath(`p633-audit-${w}.png`), fullPage: true });
     await page.evaluate(() => localStorage.setItem("orcie.locale", "zh-CN"));

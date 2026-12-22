@@ -2230,7 +2230,7 @@
  "audit.kind.browser.download_saved": "Browser download saved",
  "audit.kind.browser.download_refused": "Browser download refused",
  "audit.kind.browser.download_cap": "Download cap changed",
- "audit.browser.capHint": "To allow bigger files, raise the per-file cap in Settings → Browser (up to {max} MB).",
+ "audit.browser.capHint": "To allow bigger files, raise the per-file cap in Settings → Browser.",
  "audit.field.role": "role",
  "audit.field.description": "short description",
  "audit.field.instructions": "standing instructions",

@@ -257,6 +257,9 @@ export interface PendingRoomRequest { readonly id: number; readonly kind: "invit
 export interface BrowserDownload { readonly name: string; readonly size: number; readonly savedAt: string }
 export interface BrowserDownloads { readonly files: BrowserDownload[]; readonly maxMb: number }
 
+/** #633: the cap's upper bound when the server does not say (it sends `limitMb` since #633 part 2). */
+export const DOWNLOAD_CAP_FALLBACK_MB = 10240;
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
@@ -2126,10 +2129,12 @@ export class Api {
   /** Without `name`: deletes the files and the list (Clear). #636: with `name`, "Allow agent to read" for that one file (the file stays). */
   async browserClearDownloads(agentId: string, name?: string): Promise<void> { await this.call("POST", `/api/agents/${Api.id(agentId)}/browser/downloads/clear`, name === undefined ? {} : { name }); }
   /** #633: the per-file browser download cap in MB for the whole install (Settings > Browser). */
-  async browserDownloadCap(): Promise<number> {
-    const r = await this.call<{ maxMb?: unknown }>("GET", "/api/browser/download-cap");
+  /** `limitMb` is the most the cap can be (the browser disk, else the free space); 10240 from a server older than #633 part 2. */
+  async browserDownloadCap(): Promise<{ maxMb: number; limitMb: number }> {
+    const r = await this.call<{ maxMb?: unknown; limitMb?: unknown }>("GET", "/api/browser/download-cap");
     if (typeof r.maxMb !== "number") throw new Error("invalid download cap"); // the section then shows browser-cap-unavailable, not a made-up 100
-    return r.maxMb;
+    const limitMb = typeof r.limitMb === "number" && Number.isSafeInteger(r.limitMb) && r.limitMb >= 1 ? r.limitMb : DOWNLOAD_CAP_FALLBACK_MB;
+    return { maxMb: r.maxMb, limitMb };
   }
   async setBrowserDownloadCap(maxMb: number): Promise<number> {
     const r = await this.call<{ maxMb?: unknown }>("PUT", "/api/browser/download-cap", { maxMb });
