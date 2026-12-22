@@ -234,6 +234,15 @@ describe("C4 receiver: room.agents, the whole Orcie leaving, and acks", () => {
     expect(store!.member("r1", "pA", "ag1")!.ackedUpTo).toBe(5);
     expect(refusals()).toEqual(["pairing pB: room.ack refused: not_in_room", "pairing pA: room.ack refused: not_in_room"]);
   });
+
+  it("C4 test 9: a guest the room is shared with acks before any agent of its is in, and the host's resend queue hears it", async () => {
+    const acked: any[] = []; const r = boot({ hooks: { acked: (a) => acked.push(a) } });
+    share("r1", "pA");
+    const ack = (peerId: string, roomId: string, upTo: number) => r.handlers["room.ack"]({ peerId, frame: frame("room.ack", { roomId, upTo }) });
+    await ack("pA", "r1", 4); await ack("pB", "r1", 9);
+    expect(acked).toEqual([{ peerId: "pA", roomId: "r1", upTo: 4 }]);
+    expect(refusals()).toEqual(["pairing pB: room.ack refused: not_in_room"]);
+  });
 });
 
 describe("C4 receiver: room.slow", () => {

@@ -32,6 +32,10 @@ export interface PeerLinkDeps {
   relay?: { name(): string | undefined; open(name: string, auth: string): Promise<Duplex | undefined> };
   /** C4: a pairing was cut, by this owner, by the other instance, or because its key changed. Whatever hangs off the pairing goes now. */
   onCut?: (peerId: string) => void;
+  /** C4 test 9: a session with this pairing is open (again); what was queued for it can be sent. */
+  onSession?: (peerId: string) => void;
+  /** C4 test 9: the session with this pairing closed, or a new one is opening (onSession follows): hold what is queued for it. */
+  onSessionGone?: (peerId: string) => void;
 }
 /** What a registered handler gets: the peer pairing the frame came through and the whole frame (untrusted: parse it). */
 export interface PeerFrameContext { readonly peerId: string; readonly frame: Readonly<Record<string, unknown>> }
@@ -200,9 +204,13 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     sessions.set(p.id, c);
     d.store.update(p.id, { lastSeenAt: now().toISOString() });
     c.onFrame = (f) => onSessionFrame(c, f);
-    c.socket.once("close", () => { if (sessions.get(p.id) === c) sessions.delete(p.id); });
+    c.socket.once("close", () => { if (sessions.get(p.id) === c) { sessions.delete(p.id); try { d.onSessionGone?.(p.id); } catch { /* nothing to hold */ } } });
+    // [automapal-orcie-be-3] Until onSession has sent the queue again, a new room frame only queues, so it can't overtake older ones.
+    try { d.onSessionGone?.(p.id); } catch { /* nothing to hold */ }
     const cur = d.store.peer(p.id);
     if (cur?.confirmedByMe && cur.state !== "cut") void fingerprint(cur).then((fp) => { if (!stopped) send(c, { t: "confirm", fingerprint: fp }); });
+    // C4 test 9 [automapal-orcie-be-3]: the room frames queued while the pairing was offline go out now, after this tick's handshake frames.
+    if (d.onSession) setImmediate(() => { if (!stopped && sessions.get(p.id) === c) { try { d.onSession!(p.id); } catch { /* the queue stays; the next session tries again */ } } });
   }
   function onSessionFrame(c: Conn, f: PeerFrame) {
     const p = c.peerId ? d.store.peer(c.peerId) : undefined;

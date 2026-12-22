@@ -199,16 +199,27 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       },
       msg(f) {
         const m = d.store.byRoom(f.peerId, f.roomId);
-        if (!m || m.state !== "active") return refuse(f.peerId, "room.msg", "no_mirror");
+        // [automapal-orcie-be-3] An ended mirror is final, so its frames are acked (or the host resends them on every reconnect until
+        // they expire). No mirror row yet is left unacked: the room.invite may still be on its way (the join race), and the host's
+        // replay then delivers it. Mirror rows are never deleted, so "ended" is the only gone state.
+        if (!m) return refuse(f.peerId, "room.msg", "no_mirror");
+        if (m.state !== "active") { d.send(f.peerId, "room.ack", { roomId: f.roomId, upTo: f.roomSeq }); return refuse(f.peerId, "room.msg", "no_mirror"); }
+        // C4 §4 / design test 9 [automapal-orcie-be-3]: the host resends what it has no ack for, in order, so a roomSeq at or below the
+        // highest one taken here is a duplicate: dropped, and acked again so the host's queue clears.
+        const ack = () => { d.store.setLastSeq(m.conversationId, f.roomSeq); d.send(f.peerId, "room.ack", { roomId: f.roomId, upTo: f.roomSeq }); };
+        const taken = d.store.lastSeq(m.conversationId);
+        if (f.roomSeq <= taken) { d.send(f.peerId, "room.ack", { roomId: f.roomId, upTo: taken }); return; } // not audited: every reconnect resends some
         // Every agent to wake must be one this Orcie's owner added to this mirror; otherwise nothing is shown and nobody runs.
         const added = new Set(d.store.agents(m.conversationId));
-        if (f.wake.some((a) => !added.has(a))) return refuse(f.peerId, "room.msg", "not_added");
+        // A refused frame is acked too: sending it again would be refused the same way.
+        if (f.wake.some((a) => !added.has(a))) { ack(); return refuse(f.peerId, "room.msg", "not_added"); }
         lastSeq.set(m.conversationId, Math.max(lastSeq.get(m.conversationId) ?? 0, f.roomSeq));
         // D81 release 2: a sender org is shown only if it is the host's own or one the host listed for this room; any other is blanked.
         const so = cleanPeerName(f.sender.org).toLowerCase();
         const listed = so === "" || so === m.hostOrg.toLowerCase() || d.store.orgs(m.conversationId).some((o) => cleanPeerName(o).toLowerCase() === so);
         if (!listed && so !== "" && !orgAudited.has(`${f.peerId}|${f.roomId}`)) { orgAudited.add(`${f.peerId}|${f.roomId}`); d.audit("room.sender_org", `pairing ${f.peerId}: room.msg sender org not listed for room ${f.roomId}; shown without an org`); }
         d.show({ conversationId: m.conversationId, peerId: f.peerId, roomSeq: f.roomSeq, sender: listed ? f.sender : { ...f.sender, org: "" }, text: f.text, roomId: f.roomId, ...(f.files ? { files: f.files } : {}), ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+        ack();
         if (f.wake.length === 0 || !d.turn) return;
         if (!turnOk(f.peerId, f.wake.length)) { askSlow(f.peerId, f.roomId); return refuse(f.peerId, "room.msg", "rate"); }
         for (const a of new Set(f.wake)) wokenBy.set(wkey(m.conversationId, a), { roomSeq: f.roomSeq, gen: ++gen, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
