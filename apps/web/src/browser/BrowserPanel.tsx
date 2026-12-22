@@ -363,7 +363,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
               </div>
             )}
           </div>
-          <DownloadsSection api={api} agentId={agentId} agentName={agentName} onSignedOut={onSignedOut} />
+          <DownloadsSection compact={!expanded} api={api} agentId={agentId} agentName={agentName} onSignedOut={onSignedOut} />
         </>
       )}
     </section>

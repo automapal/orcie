@@ -55,3 +55,19 @@ describe("DownloadsSection (#568)", () => {
   });
   it("formats sizes", () => { expect(sizeText(5)).toBe("5 B"); expect(sizeText(2048)).toBe("2 KB"); expect(sizeText(3 * 1024 * 1024)).toBe("3.0 MB"); });
 });
+
+describe("DownloadsSection compact (the floating view)", () => {
+  it("renders nothing when there are no files", async () => {
+    const api = { browserDownloads: vi.fn(async () => ({ files: [], maxMb: 100 })), browserClearDownloads: vi.fn(), setBrowserDownloadCap: vi.fn() };
+    const { container } = render(<DownloadsSection compact api={api as never} agentId="a_1" agentName="Ada" onSignedOut={() => undefined} />);
+    await waitFor(() => expect(api.browserDownloads).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(container.querySelector("[data-testid=downloads]")).toBeNull();
+  });
+  it("with files shows the warning and Clear, but no cap form", async () => {
+    const api = { browserDownloads: vi.fn(async () => ({ files: FILES, maxMb: 100 })), browserClearDownloads: vi.fn(), setBrowserDownloadCap: vi.fn() };
+    render(<DownloadsSection compact api={api as never} agentId="a_1" agentName="Ada" onSignedOut={() => undefined} />);
+    await waitFor(() => expect(screen.getByTestId("downloads-clear")).toBeTruthy());
+    expect(screen.queryByTestId("downloads-cap")).toBeNull();
+  });
+});

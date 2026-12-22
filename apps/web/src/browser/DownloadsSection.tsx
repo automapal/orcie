@@ -11,9 +11,11 @@ export function sizeText(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function DownloadsSection({ api, agentId, agentName, onSignedOut }: {
+export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact }: {
   api: Pick<Api, "browserDownloads" | "browserClearDownloads" | "setBrowserDownloadCap">;
   agentId: string; agentName: string; onSignedOut: () => void;
+  /** The small floating view: nothing at all unless files are there, and then only the warning, the list and Clear. */
+  compact?: boolean;
 }) {
   const tr = useT();
   const [data, setData] = useState<BrowserDownloads | undefined>();
@@ -46,6 +48,7 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut }: {
     catch (err) { fail(err); } finally { setBusy(false); }
   };
   const present = data.files.length > 0;
+  if (compact && !present && !failed) return null;
 
   return (
     <div className="bp-downloads" data-testid="downloads">
@@ -67,12 +70,12 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut }: {
           </span>
         ) : <button type="button" data-testid="downloads-clear" onClick={() => setAsk(true)} disabled={busy}>{tr("browser.dl.clear")}</button>) : null}
       </div>
-      <form className="bp-row" onSubmit={(e) => void saveCap(e)}>
+      {compact ? null : <form className="bp-row" onSubmit={(e) => void saveCap(e)}>
         <label className="bp-field"><span>{tr("browser.dl.cap")}</span>
           <input type="number" data-testid="downloads-cap" min={1} max={10240} value={cap} onChange={(e) => setCap(e.target.value)} /></label>
         <button type="submit" data-testid="downloads-cap-save" disabled={busy}>{tr("browser.dl.capSave")}</button>
-      </form>
-      <p className="bp-note">{tr("browser.dl.capNote")}</p>
+      </form>}
+      {compact ? null : <p className="bp-note">{tr("browser.dl.capNote")}</p>}
       {failed ? <p className="bp-msg error" role="alert" data-testid="downloads-error">{tr("browser.dl.failed")}</p> : null}
     </div>
   );
