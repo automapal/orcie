@@ -184,4 +184,19 @@ describe("sessions.deleteHost", () => {
       st.close();
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
+  it("#82 [automapal-orcie-be-3]: deleteHostPrefix ends the hosts under a prefix except the kept one, never the local address's", async () => {
+    const { openSqliteWebSessions } = await import("../src/adapters/sqlite-web-sessions.js");
+    const d = mkdtempSync(join(tmpdir(), "orcie-dhp-"));
+    try {
+      const st = openSqliteWebSessions(d, "default");
+      const add = (k: string, host: string) => st.add(k, { csrf: "c", created: 1, last: 1, passed: true, personId: "owner", publicId: k, host, device: "", deviceNew: false }, 100);
+      add("local", ""); add("lan", "\u0001lan"); add("old", "\u0001lan-tls"); add("a", "\u0001lan-tls:8443"); add("b", "\u0001lan-tls:9443");
+      expect(st.deleteHostPrefix("")).toEqual([]);
+      expect(st.deleteHostPrefix("\u0001lan-tls", "\u0001lan-tls:9443").sort()).toEqual(["a", "old"]);
+      expect(st.list().map((r) => r.keyHash).sort()).toEqual(["b", "lan", "local"]);
+      expect(st.deleteHostPrefix("\u0001lan-tls")).toEqual(["b"]);
+      expect(st.list().map((r) => r.keyHash).sort()).toEqual(["lan", "local"]);
+      st.close();
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
 });

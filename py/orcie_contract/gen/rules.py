@@ -470,6 +470,12 @@ RULES = {
     },
     "lan": {
       "kind": "bool"
+    },
+    "automapal": {
+      "kind": "bool"
+    },
+    "memberPassword": {
+      "kind": "bool"
     }
   },
   "orcie.v1.GoogleSettings": {

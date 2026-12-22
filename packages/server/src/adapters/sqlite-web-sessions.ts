@@ -38,6 +38,8 @@ export interface WebSessionStore {
   deletePublic(): string[];
   /** D136/D107: ends every sign-in made on one listener's host (turning that listener off); returns their key hashes. */
   deleteHost(host: string): string[];
+  /** #82: ends every sign-in whose host starts with `prefix`, except those on `keep`; returns their key hashes. */
+  deleteHostPrefix(prefix: string, keep?: string): string[];
   /** D94: records a device id (its hash) and says whether it had signed in before (the install's first device counts as known). */
   /** Records the device; true when it signed in before. `firstIsKnown`: the person's very first device counts as known (lead:
    * only when it signs in on 127.0.0.1; a headless install's first sign-in through the public address raises the notice). */
@@ -126,6 +128,14 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
       if (host === "") return []; // never the local address's sign-ins
       const keys = (q("SELECT key_hash FROM web_sessions WHERE workspace_id=? AND host=?").all(workspaceId, host) as Array<{ key_hash: string }>).map((r) => r.key_hash);
       q("DELETE FROM web_sessions WHERE workspace_id=? AND host=?").run(workspaceId, host);
+      return keys;
+    },
+    deleteHostPrefix(prefix, keep) {
+      if (prefix === "") return []; // never every sign-in, nor the local address's
+      const where = "workspace_id=? AND substr(host,1,?)=? AND host<>?";
+      const args = [workspaceId, prefix.length, prefix, keep ?? ""] as const;
+      const keys = (q(`SELECT key_hash FROM web_sessions WHERE ${where}`).all(...args) as Array<{ key_hash: string }>).map((r) => r.key_hash);
+      q(`DELETE FROM web_sessions WHERE ${where}`).run(...args);
       return keys;
     },
     purge(now, idleMs, maxMs) { q("DELETE FROM web_sessions WHERE workspace_id=? AND (? - last > ? OR ? - created > ?)").run(workspaceId, now, idleMs, now, maxMs); },

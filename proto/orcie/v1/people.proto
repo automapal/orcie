@@ -53,6 +53,11 @@ message AuthMethods {
   bool google = 1 [(rules).required = true];
   // True only on the home-network listener (plain or HTTPS): the page there shows "sign in with a link from the server" and no other way.
   optional bool lan = 2;
+  // D149 PR 2: true only on the home-network HTTPS listener when this Orcie is linked to the cloud. The page shows one
+  // "Sign in with your Automapal account" button (GET /api/auth/google/start: the cloud's hosted page has Google and email).
+  optional bool automapal = 3;
+  // D149 PR 2: with `automapal`: members who were given an Orcie password still have the form, behind "Member with an Orcie password?".
+  optional bool member_password = 4;
 }
 
 // GET /api/settings/google (owner, 2FA): whether sign-in with Google is configured. The secret is

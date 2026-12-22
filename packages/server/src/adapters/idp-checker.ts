@@ -11,7 +11,7 @@ import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto
 export const IDP_PROJECT: string | undefined = "automapal-orcie";
 /** Whether a token claims to come from Identity Platform (its issuer), so the right checker runs. Says nothing about validity. */
 export const isIdpToken = (token: string): boolean => { const b = part(token.split(".")[1] ?? ""); return typeof b?.["iss"] === "string" && b["iss"].startsWith("https://securetoken.google.com/"); };
-export type IdpChecker = { check(token: string): Promise<IdpIdentity | undefined> };
+export type IdpChecker = { check(token: string, c?: { notBeforeS?: number }): Promise<IdpIdentity | undefined> };
 
 export interface IdpIdentity {
   /** Identity Platform's user id. The cloud keys the account by `idp:<uid>`, never by the email. */
@@ -43,9 +43,15 @@ const num = (v: unknown): v is number => typeof v === "number" && Number.isFinit
  * 4. exp in the future, iat and auth_time not in the future (30 s drift), auth_time no older than 5 minutes;
  * 5. sub 1 to 128 characters and equal to user_id;
  * 6. email a string of at most 254 characters, email_verified exactly true;
- * 7. firebase.sign_in_provider exactly "password".
+ * 7. firebase.sign_in_provider exactly "password";
+ * 8. given `notBeforeS`, auth_time no earlier than it (30 s drift).
+ *
+ * D149 PR 2 (commander's nonce nit): an Identity Platform password sign-in (accounts:signInWithPassword) takes no caller nonce and
+ * its ID token carries none, so the token cannot be bound to this browser's flow nonce the way a Google OIDC token is. Instead the
+ * caller passes the flow's start as `notBeforeS`: a token from a sign-in before this flow began is refused, so only a sign-in made
+ * during this flow (within its 10 minutes) is accepted, once, on top of the flow's own nonce/state the cloud assertion is bound to.
  */
-export function checkIdpToken(token: string, o: { keys: ReadonlyMap<string, KeyObject>; project: string; nowS: number }): IdpIdentity | undefined {
+export function checkIdpToken(token: string, o: { keys: ReadonlyMap<string, KeyObject>; project: string; nowS: number; notBeforeS?: number }): IdpIdentity | undefined {
   if (typeof token !== "string" || token.length > 16_384 || !o.project) return undefined;
   const parts = token.split(".");
   // Canonical base64url only (QA on d2c81ef3): Node's decoder ignores '=', stray characters and the spare bits of the last
@@ -61,6 +67,7 @@ export function checkIdpToken(token: string, o: { keys: ReadonlyMap<string, KeyO
   if (!num(b["exp"]) || b["exp"] <= o.nowS - DRIFT_S) return undefined;
   if (!num(b["iat"]) || b["iat"] > o.nowS + DRIFT_S || b["iat"] < o.nowS - IDP_MAX_IAT_AGE_S) return undefined; // D143 (lead): at most 10 minutes old
   if (!num(b["auth_time"]) || b["auth_time"] > o.nowS + DRIFT_S || b["auth_time"] < o.nowS - IDP_MAX_AUTH_AGE_S) return undefined;
+  if (o.notBeforeS !== undefined && b["auth_time"] < o.notBeforeS - DRIFT_S) return undefined;
   const sub = b["sub"];
   if (typeof sub !== "string" || sub.length < 1 || sub.length > 128 || b["user_id"] !== sub) return undefined;
   const email = b["email"];
@@ -124,12 +131,12 @@ export function createIdpChecker(o: { project: string; doFetch?: typeof fetch; n
   };
   return {
     /** The identity for a token Google issued just now, once; undefined for any failure, a replay or Google's keys unreachable. */
-    async check(token: string): Promise<IdpIdentity | undefined> {
+    async check(token: string, c: { notBeforeS?: number } = {}): Promise<IdpIdentity | undefined> {
       if (typeof token !== "string" || token.length > 16_384) return undefined;
       const nowS = Math.floor(nowMs() / 1000);
       let keys: Map<string, KeyObject>;
       try { keys = await keysFor(token); } catch { return undefined; }
-      const who = checkIdpToken(token, { keys, project: o.project, nowS });
+      const who = checkIdpToken(token, { keys, project: o.project, nowS, ...(c.notBeforeS !== undefined ? { notBeforeS: c.notBeforeS } : {}) });
       if (!who) return undefined;
       return replay.once(token, idpTokenExp(token) ?? nowS, nowS) ? who : undefined;
     },
