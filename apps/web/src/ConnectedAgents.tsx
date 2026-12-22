@@ -36,7 +36,7 @@ export function parseEndpoint(raw: string): URL | undefined {
 
 export function ConnectorStatusChip({ status }: { status: ConnectorStatus }) {
   const tr = useT();
-  return <span className={status === "connected" ? "provider-state ok" : "provider-state warn"} data-testid="connector-status">{tr(status === "connected" ? "connected.status.ok" : "connected.status.expired")}</span>;
+  return <span className={status === "connected" ? "provider-state on connector-status" : "provider-state warn connector-status"} data-testid="connector-status">{tr(status === "connected" ? "connected.status.ok" : "connected.status.expired")}</span>;
 }
 
 /** Marks a reply from a connected agent: the service's text is never trusted. */
@@ -160,11 +160,12 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
       <p className="sudo-text"><strong>{tr("connected.title")}</strong></p>
       <p className="admin-sub">{tr("connected.sub")}</p>
       {list === null ? <p>{tr("common.loading")}</p> : (
-        <ul className="plain-list" data-testid="connector-list">
+        <ul className="connector-list" data-testid="connector-list">
           {list.map((c) => (
-            <li key={c.id} data-testid="connector-card"><strong>{c.name}</strong> <span className="admin-sub">{c.tag.service}</span> <ConnectorStatusChip status={c.tag.status} />
+            <li key={c.id} className="connector-card" data-testid="connector-card">
+              <div className="connector-head"><strong className="connector-name">{c.name}</strong> <span className="admin-sub connector-service">{c.tag.service}</span> <ConnectorStatusChip status={c.tag.status} /></div>
               {c.tag.status === "login expired" ? <>
-                <p className="admin-sub" data-testid="connector-expired-hint">{tr("connected.expiredHint")}</p>
+                <p className="admin-sub connector-hint" data-testid="connector-expired-hint">{tr("connected.expiredHint")}</p>
                 {readOnly ? null : <SignInAgain api={api} card={c} onSigned={put} onSignedOut={onSignedOut} />}
               </> : null}
             </li>

@@ -1362,6 +1362,17 @@ a.vault-site { color: var(--accent); }
 .connect-form { display: grid; gap: 12px; max-width: 480px; margin: 12px 0; }
 .connect-form > button { justify-self: start; min-height: 44px; }
 .connect-form > p { margin: -6px 0 0; }
+.connect-form input { min-height: 44px; }
+/* #229 card polish: one bordered card per connected agent. The name, service and status wrap as whole pieces at 390 (a long
+   one-word name breaks rather than pushing the page sideways), and the status never splits across lines. */
+.connector-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; max-width: 640px; }
+.connector-card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+.connector-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.connector-name { min-width: 0; overflow-wrap: anywhere; }
+.connector-service { min-width: 0; }
+.connector-status { white-space: nowrap; }
+.connector-hint { margin: 8px 0 0; }
+.connector-card .connect-form { margin: 8px 0 0; }
 /* Tasks: the add form and its button sit between the filters and the list, like the Passwords page's. */
 .tasks-add-row { display: flex; gap: 8px; margin: 16px 0; }
 .tasks-add { margin: 16px 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; }
