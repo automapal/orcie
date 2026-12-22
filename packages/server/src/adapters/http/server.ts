@@ -83,6 +83,7 @@ import { checkResourceChange, hostView, type HostResources } from "../../domain/
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqliteConnectors } from "../sqlite-connectors.js";
 import { CONNECTED_PROVIDER, createConnectedProvider } from "../connected-provider.js";
+import { connectorMemoryBlock } from "../../domain/connector-memory.js";
 import { createHttpsConnector, parseConnectorUrl, ConnectorError, type AgentConnector } from "../https-connector.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
 import { openSqliteRemoteDms } from "../sqlite-remote-dms.js";
@@ -773,7 +774,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return createHttpsConnector({ service: row.service, url: row.url, host: row.host, credential: () => connectors.credential(agentId),
       resolve: opts.connectorResolve ?? (async (h: string) => (await dnsLookup(h, { all: true })).map((a) => a.address)), ...(opts.connectorSend ? { send: opts.connectorSend } : {}) });
   };
-  if (!providers.ids().includes(CONNECTED_PROVIDER)) providers.register(createConnectedProvider({ store: connectors, connector: connectorFor, audit: (e) => audit.record(e, clock.now()) }));
+  if (!providers.ids().includes(CONNECTED_PROVIDER)) providers.register(createConnectedProvider({ store: connectors, connector: connectorFor, audit: (e) => audit.record(e, clock.now()),
+    // #229 slice 3: the owner-written profile and the agent's notes, built here; the service cannot write either.
+    memory: (aid, cid) => { const a = store.agent(aid); return a ? connectorMemoryBlock(a, memory.notes(aid, cid)) : ""; } }));
   // #385: image setup for providers this install lists as not set up. The build's own failure text is turned into plain words.
   const providerSetup = createProviderSetup({
     buildable: () => (opts.notSetUp ?? []).filter((pid) => !providers.ids().includes(pid)),
