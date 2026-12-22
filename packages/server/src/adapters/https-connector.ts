@@ -4,7 +4,7 @@
 // only into the request's Authorization header. Author: automapal-orcie-be.
 import https from "node:https";
 import { isIP } from "node:net";
-import { isForbiddenIp, isPrivateIp } from "./local-address.js";
+import { isForbiddenIp, isPrivateIp, isReservedIp } from "./local-address.js";
 
 export interface ConnectorMessage { readonly from: string; readonly role: string; readonly text: string; readonly tainted: boolean }
 export interface ConnectorTurnInput { readonly sessionRef?: string; readonly messages: readonly ConnectorMessage[]; readonly memory: string }
@@ -36,13 +36,13 @@ export function parseConnectorUrl(raw: string): { url: URL; host: string } | und
   return { url: u, host: u.host.toLowerCase() };
 }
 
-/** Every address the name resolves to must be public: a private, loopback, link-local or metadata answer (or a mixed one) is refused. */
+/** Every address the name resolves to must be public: a private, loopback, link-local, metadata or reserved answer (or a mixed one) is refused. */
 export async function resolvePublic(host: string, resolve: (h: string) => Promise<string[]>): Promise<string> {
   const bare = host.replace(/^\[|\]$/g, "");
   let ips: string[];
   if (isIP(bare)) ips = [bare];
   else { try { ips = await resolve(bare); } catch { throw new ConnectorError("unreachable"); } }
-  if (ips.length === 0 || ips.some((i) => !isIP(i) || isForbiddenIp(i) || isPrivateIp(i))) throw new ConnectorError("egress_refused");
+  if (ips.length === 0 || ips.some((i) => !isIP(i) || isForbiddenIp(i) || isPrivateIp(i) || isReservedIp(i))) throw new ConnectorError("egress_refused");
   return ips[0]!;
 }
 

@@ -1,9 +1,10 @@
 // #229 slice 2: the connector egress pin. Author: automapal-orcie-be-3.
 // A connected agent's adapter reaches one host only: the one recorded when the owner added the connector. https only, the name
-// must resolve to public addresses only (no loopback, RFC 1918, CGNAT, ULA, link-local or metadata), every call resolves again and
+// must resolve to public addresses only (no loopback, RFC 1918, CGNAT, ULA, link-local, metadata,
+// 198.18.0.0/15 or 192.0.0.0/24), every call resolves again and
 // is pinned to the IP it resolved to (no DNS rebinding), and a redirect is an error that is never followed, to any host.
 import { isIP } from "node:net";
-import { isForbiddenIp, isPrivateIp } from "./local-address.js";
+import { isForbiddenIp, isPrivateIp, isReservedIp } from "./local-address.js";
 import { pinnedRequest, type LocalFetchInit, type Resolve } from "./local-fetch.js";
 
 /** What is stored on the connector row at add time (`connectors.host`); the adapter is built from this, never from a later URL. */
@@ -14,7 +15,7 @@ export class ConnectorEgressError extends Error {
 }
 export type PinResult = { ok: true; pin: ConnectorPin } | { ok: false; code: ConnectorEgressCode };
 
-const publicOnly = (ips: readonly string[]): boolean => ips.length > 0 && ips.every((i) => isIP(i) !== 0 && !isForbiddenIp(i) && !isPrivateIp(i));
+const publicOnly = (ips: readonly string[]): boolean => ips.length > 0 && ips.every((i) => isIP(i) !== 0 && !isForbiddenIp(i) && !isPrivateIp(i) && !isReservedIp(i));
 
 async function resolvePublic(host: string, resolve: Resolve): Promise<string[] | undefined> {
   let ips: string[];

@@ -50,6 +50,18 @@ export function isPrivateIp(ip: string): boolean {
   return g.slice(0, 7).every((x) => x === 0) && g[7] === 1 || (g[0]! & 0xfe00) === 0xfc00;
 }
 
+/**
+ * Special-purpose ranges that are neither private nor public (#229, [automapal-orcie-be-3]): 198.18.0.0/15 (benchmarking, often
+ * routed to internal test nets) and 192.0.0.0/24 (IETF protocol assignments). A connector must never reach them; local endpoints
+ * do not use this check.
+ */
+export function isReservedIp(ip: string): boolean {
+  const a = v4(ip);
+  if (a) return a[0] === 198 && (a[1] === 18 || a[1] === 19) || a[0] === 192 && a[1] === 0 && a[2] === 0;
+  const g = groups(ip); if (!g) return false;
+  const e = embedded(g); return e ? isReservedIp(e) : false;
+}
+
 /** Checks the address an owner registered, resolving the host once. `resolve` returns the addresses of a name (injected for tests). */
 export async function checkLocalAddress(baseUrl: string, resolve: (host: string) => Promise<string[]>): Promise<LocalAddress> {
   let u: URL;
