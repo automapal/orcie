@@ -26,6 +26,8 @@
 // GET  /api/agents/:id/browser/downloads     -> {files: [{name, size, sha256, savedAt}], maxMb}. What the browser saved into the agent's
 //                                                downloads/ folder. While there are any, the agent's file and shell turns are marked untrusted.
 // POST /api/agents/:id/browser/downloads/clear {} -> {removed}. Deletes the files and the list; this (and only this) lifts that mark.
+//   #636: {name} -> {removed:1} (404 when not listed) is "Allow agent to read" for one file: its row goes, the file stays.
+// GET /api/notices also has {type:"browser.download", agentId, file} for each saved file until it is allowed or cleared.
 //                                                Owner only; audited browser.downloads_cleared.
 // GET/PUT /api/browser/download-cap {maxMb}   -> {maxMb}. The per-file cap (default 100, 1..10240); audited browser.download_cap.
 //

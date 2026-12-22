@@ -28,7 +28,8 @@ const noticeApi = () => ({
   dismissNotice: vi.fn(async () => { throw new ApiError(500); }),
   sessions: vi.fn(async () => [{ id: "sess_currentcurrentcu", current: true }]),
   revokeSession: vi.fn(async () => undefined),
-}) as unknown as Pick<Api, "notices" | "dismissNotice" | "sessions" | "revokeSession">;
+  browserClearDownloads: vi.fn(async () => undefined),
+}) as unknown as Pick<Api, "notices" | "dismissNotice" | "sessions" | "revokeSession" | "browserClearDownloads">;
 
 describe("D140 small screens in zh-CN", () => {
   it("the quick switcher: label, placeholder, kinds, empty line and help; names stay as sent", () => {

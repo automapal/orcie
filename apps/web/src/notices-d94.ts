@@ -6,7 +6,9 @@
 import { t } from "./i18n";
 import { isValidId } from "./contract";
 
-export interface NoticeView { id: number; action: string; room?: string; roomId?: string; person?: string; name?: string; device: string; deviceId?: string; createdAt: string }
+// #636: {id, type:"browser.download", agentId, file, createdAt} is a file an agent's browser saved; it comes as action
+// "browser_download" with `download` set, and its card offers "Allow agent to read" for just that file.
+export interface NoticeView { id: number; action: string; room?: string; roomId?: string; person?: string; name?: string; device: string; deviceId?: string; createdAt: string; download?: { agentId: string; file: string } }
 
 const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 const SESSION_ID = /^[A-Za-z0-9_-]{16,64}$/;
@@ -23,6 +25,14 @@ function one(v: unknown): NoticeView | undefined {
   const o = v as Record<string, unknown>;
   const id = o["id"];
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return undefined;
+  if (o["type"] === "browser.download") {
+    const createdAt = typeof o["createdAt"] === "string" && !Number.isNaN(Date.parse(o["createdAt"])) ? o["createdAt"] : undefined;
+    const agentId = typeof o["agentId"] === "string" && isValidId(o["agentId"]) ? o["agentId"] : undefined;
+    // The name is sent back as-is to allow that file, so one with hidden characters or over the cap is dropped, not changed.
+    const file = typeof o["file"] === "string" && o["file"].length <= 200 && plain(o["file"], 200) === o["file"] ? o["file"] : undefined;
+    if (!createdAt || !agentId || !file) return undefined;
+    return { id, action: "browser_download", device: "", createdAt, download: { agentId, file } };
+  }
   if (o["type"] !== "access.unusual_device") return undefined;
   const action = typeof o["action"] === "string" && ACTION.test(o["action"]) ? o["action"] : undefined;
   const createdAt = typeof o["createdAt"] === "string" && !Number.isNaN(Date.parse(o["createdAt"])) ? o["createdAt"] : undefined;

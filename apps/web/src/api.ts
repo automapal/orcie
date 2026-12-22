@@ -2123,8 +2123,8 @@ export class Api {
     });
     return { files, maxMb: typeof r.maxMb === "number" ? r.maxMb : 100 };
   }
-  /** Deletes the files and the list; this is the only thing that lifts the agent's untrusted-turn mark. */
-  async browserClearDownloads(agentId: string): Promise<void> { await this.call("POST", `/api/agents/${Api.id(agentId)}/browser/downloads/clear`, {}); }
+  /** Without `name`: deletes the files and the list (Clear). #636: with `name`, "Allow agent to read" for that one file (the file stays). */
+  async browserClearDownloads(agentId: string, name?: string): Promise<void> { await this.call("POST", `/api/agents/${Api.id(agentId)}/browser/downloads/clear`, name === undefined ? {} : { name }); }
   /** #633: the per-file browser download cap in MB for the whole install (Settings > Browser). */
   async browserDownloadCap(): Promise<number> {
     const r = await this.call<{ maxMb?: unknown }>("GET", "/api/browser/download-cap");

@@ -18,14 +18,19 @@ export const NOTICE_TEXT = {
   get openRoom() { return t("secNotice.openRoom"); },
   get dismiss() { return t("secNotice.dismiss"); },
   get failed() { return t("common.tryAgain"); },
+  get headingAll() { return t("secNotice.headingAll"); },
+  get allow() { return t("secNotice.download.allow"); },
+  download: (agent: string, file: string) => t("secNotice.download.text", { agent, file }),
 };
 
-export function SecurityNotices({ api, changes, rooms, onCount, onOpenConversation, onSignedOut }: {
-  api: Pick<Api, "notices" | "dismissNotice" | "sessions" | "revokeSession">;
+export function SecurityNotices({ api, changes, rooms, agents = [], onCount, onOpenConversation, onSignedOut }: {
+  api: Pick<Api, "notices" | "dismissNotice" | "sessions" | "revokeSession" | "browserClearDownloads">;
   /** Bumps on every `notices` stream event, so the list reloads. */
   changes: number;
   /** Rooms the owner can open; a notice links only to one of these. */
   rooms: readonly { id: string }[];
+  /** #636: for the agent's name on a download notice. */
+  agents?: readonly { id: string; name: string }[];
   onCount: (open: number) => void;
   onOpenConversation: (id: string) => void;
   onSignedOut: () => void;
@@ -52,10 +57,10 @@ export function SecurityNotices({ api, changes, rooms, onCount, onOpenConversati
   if (list.length === 0 && !done) return null;
   return (
     <section className="security-notices" data-testid="notices" aria-label={NOTICE_TEXT.heading}>
-      <h2 className="plans-h">{NOTICE_TEXT.heading}</h2>
+      <h2 className="plans-h">{list.some((n) => n.download) ? NOTICE_TEXT.headingAll : NOTICE_TEXT.heading}</h2>
       {done ? <p className="admin-sub" role="status" data-testid="notices-done">{done}</p> : null}
       <ol className="needs-list">
-        {list.map((n) => <NoticeCard key={n.id} n={n} api={api} current={current} canOpenRoom={!!n.roomId && rooms.some((r) => r.id === n.roomId)} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} reload={load} onDone={setDone} />)}
+        {list.map((n) => n.download ? <DownloadCard key={n.id} n={n} d={n.download} agent={agents.find((a) => a.id === n.download!.agentId)?.name ?? n.download.agentId} api={api} onSignedOut={onSignedOut} reload={load} /> : <NoticeCard key={n.id} n={n} api={api} current={current} canOpenRoom={!!n.roomId && rooms.some((r) => r.id === n.roomId)} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} reload={load} onDone={setDone} />)}
       </ol>
     </section>
   );
@@ -90,6 +95,38 @@ function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSigned
         {n.deviceId && typeof current === "string" && !isHere ? <button type="button" className="danger" data-testid="notice-sign-out" disabled={busy} onClick={() => void signOut(n.deviceId!)}>{NOTICE_TEXT.signOut}</button> : null}
         {canOpenRoom ? <button type="button" className="gs-link" data-testid="notice-room" onClick={() => onOpenConversation(n.roomId!)}>{NOTICE_TEXT.openRoom}</button> : null}
         <button type="button" className="gs-link" data-testid="notice-dismiss" disabled={busy} onClick={() => void dismiss()}>{NOTICE_TEXT.dismiss}</button>
+      </div>
+      {failed ? <p className="error" role="alert" data-testid="notice-error">{NOTICE_TEXT.failed}</p> : null}
+    </li>
+  );
+}
+
+// #636: an agent's browser saved a file. Its file tools stay marked untrusted until the owner allows it to read the file; that
+// clears just this file's entry (the file stays in the agent's storage) and the server dismisses the notice. A file already
+// cleared or allowed (404) just drops the notice.
+function DownloadCard({ n, d, agent, api, onSignedOut, reload }: {
+  n: NoticeView; d: { agentId: string; file: string }; agent: string; api: Pick<Api, "dismissNotice" | "browserClearDownloads">;
+  onSignedOut: () => void; reload: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function allow() {
+    setBusy(true); setFailed(false);
+    try {
+      try { await api.browserClearDownloads(d.agentId, d.file); } catch (e) {
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+        try { await api.dismissNotice(n.id); } catch (e2) { if (!(e2 instanceof ApiError && e2.status === 404)) throw e2; }
+      }
+      await reload();
+    } catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed(true); }
+    finally { setBusy(false); }
+  }
+  return (
+    <li className="req-card notice-card" data-testid="notice" data-id={n.id}>
+      <p className="req-title" data-testid="notice-text">{NOTICE_TEXT.download(agent, d.file)}</p>
+      <p className="req-meta">{ago(n.createdAt)}</p>
+      <div className="req-tools">
+        <button type="button" data-testid="notice-allow" disabled={busy} onClick={() => void allow()}>{NOTICE_TEXT.allow}</button>
       </div>
       {failed ? <p className="error" role="alert" data-testid="notice-error">{NOTICE_TEXT.failed}</p> : null}
     </li>

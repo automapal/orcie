@@ -832,7 +832,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (r.status >= 500 && r.status !== 507) throw new Error(`the agent's service answered ${r.status}`); // not a refusal: the file stays for the next try
       return { ok: false, code: typeof b.code === "string" ? b.code : String(r.status), error: typeof b.error === "string" ? b.error.slice(0, 200) : "refused" };
     },
-    record: (agentId, f) => downloads.add(agentId, f, clock.now()),
+    record: (agentId, f) => {
+      downloads.add(agentId, f, clock.now());
+      // #636: the owner gets a notice with "Allow agent to read" (clears just this file); a re-download of the same name replaces its notice.
+      notices.dismissDownloads(agentId, f.name);
+      notices.add({ type: "browser.download", agentId, file: f.name }, clock.now());
+      store.publishEvent({ type: "notices", open: notices.open().length });
+    },
     audit: (kind, agentId, detail) => { audit.record({ kind, agentId, detail }, clock.now()); },
     tell: (agentId, text) => { const a = store.agent(agentId); if (a) void router.post(agentId, a.dmId, text, false); },
     maxBytes: () => downloads.maxMb() * 1024 * 1024,
@@ -5899,7 +5905,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!a || noBox(a)) return notFound(res);
           const b = await readJson(req);
           if (!b.ok) return send(res, b.status, { error: "bad_body", code: "bad_body" });
-          if (typeof b.value !== "object" || b.value === null || Array.isArray(b.value) || Object.keys(b.value).length > 0) return send(res, 400, { error: "the body must be {}", code: "bad_body" });
+          if (typeof b.value !== "object" || b.value === null || Array.isArray(b.value)) return send(res, 400, { error: "the body must be {} or {name}", code: "bad_body" });
+          const keys = Object.keys(b.value); const one = (b.value as { name?: unknown }).name;
+          if (keys.some((k) => k !== "name") || (keys.length === 1 && (typeof one !== "string" || one === "" || one.length > 2000))) return send(res, 400, { error: "the body must be {} or {name}", code: "bad_body" });
+          // #636: {name} is the owner's "Allow agent to read" for one file: its row goes (so its reads are no longer marked untrusted
+          // once no other file is listed) and the file stays in the agent's storage.
+          if (typeof one === "string") {
+            if (!downloads.clearOne(a.id, one)) return send(res, 404, { error: "that file is not listed", code: "not_found" });
+            if (notices.dismissDownloads(a.id, one) > 0) store.publishEvent({ type: "notices", open: notices.open().length });
+            audit.record({ kind: "browser.download_allowed", agentId: a.id, detail: `${JSON.stringify(one)} (file name chosen by the web page)` }, clock.now());
+            return send(res, 200, { removed: 1 });
+          }
           // The files go first, in the agent's own storage; if they can't be reached the list stays, and so does the mark.
           let removed = 0;
           if (opts.containers && downloads.has(a.id)) {
@@ -5911,6 +5927,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             } catch { return send(res, 502, { error: "the agent's storage could not be reached; nothing was cleared", code: "agent_unreachable" }); }
           }
           const rows = downloads.clear(a.id);
+          if (notices.dismissDownloads(a.id) > 0) store.publishEvent({ type: "notices", open: notices.open().length });
           audit.record({ kind: "browser.downloads_cleared", agentId: a.id, detail: `${rows} listed, ${removed} removed` }, clock.now());
           return send(res, 200, { removed: Math.max(rows, removed) });
         }

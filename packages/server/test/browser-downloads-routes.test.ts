@@ -46,6 +46,17 @@ describe("browser downloads routes (#568)", () => {
     expect(((await (await call("GET", "/api/agents/cy/browser/downloads")).json()) as { files: unknown[] }).files).toEqual([]);
     expect(JSON.stringify(await (await call("GET", "/api/audit")).json())).toContain("browser.downloads_cleared");
   });
+  it("#636: {name} allows the agent to read one file: its row goes, the file stays (no agent call), audited", async () => {
+    const { call, seen, seed } = await boot(true);
+    seed();
+    for (const bad of [{ name: 5 }, { name: "" }, { name: "a.pdf", x: 1 }]) expect((await call("POST", "/api/agents/cy/browser/downloads/clear", bad)).status).toBe(400);
+    expect((await call("POST", "/api/agents/cy/browser/downloads/clear", { name: "b.pdf" })).status).toBe(404);
+    const c = await call("POST", "/api/agents/cy/browser/downloads/clear", { name: "a.pdf" });
+    expect(c.status).toBe(200); expect(await c.json()).toEqual({ removed: 1 });
+    expect(seen).toEqual([]);
+    expect(((await (await call("GET", "/api/agents/cy/browser/downloads")).json()) as { files: unknown[] }).files).toEqual([]);
+    expect(JSON.stringify(await (await call("GET", "/api/audit")).json())).toContain("browser.download_allowed");
+  });
   it("keeps the list (and so the taint) when the agent's storage can't be reached", async () => {
     const { call, seed } = await boot(false);
     seed();
