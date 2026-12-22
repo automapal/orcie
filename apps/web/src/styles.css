@@ -1032,7 +1032,6 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .browser-panel.pip > * { flex-shrink: 0; }
 .browser-panel.pip .bp-screen { flex: 0 1 auto; aspect-ratio: auto; height: calc(100cqw / 1.6); min-height: 96px; }
 .browser-panel.pip .bp-page { display: none; } /* the page is in the picture; Expand shows its title */
-.browser-panel.pip .bp-holder { margin-right: auto; }
 /* The status names the agent, so it can be long: it may shrink and wrap to a second line, but is never cut off, and it never
    pushes the mode, Expand or Close out of the header (commander, B4 on acceptance). */
 .browser-panel.pip .bp-holder { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; border-radius: 10px; }
@@ -1043,7 +1042,10 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .bp-holder.help { background: color-mix(in srgb, var(--warn) 25%, var(--bg)); }
 .bp-holder.down { background: color-mix(in srgb, var(--bad) 18%, var(--bg)); }
 .bp-head-restart { flex: 0 0 auto; padding: 2px 10px; font-size: 12px; min-height: 26px; }
-.bp-page { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+/* Owner (12-22, #2857): the status, page and mode are one block on the right, just before Expand and Close. It is the only
+   part of the bar that gives way, so Expand and Close always fit on the bar's one line. */
+.bp-meta { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; text-align: right; }
+.bp-page { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .bp-mode { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
 .bp-mode.mode-live::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--bad); vertical-align: 1px; }
 .bp-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; }
@@ -1092,13 +1094,12 @@ input.switch:disabled { opacity: .55; cursor: default; }
   .browser-panel.pip .bp-holder { flex: 0 1 auto; }
   .bp-grip { width: 36px; }
   .bp-screen { width: min(100%, calc(34vh * 1.6)); }
-  .bp-head { flex-wrap: wrap; row-gap: 0; }
-  .bp-page { order: 9; flex-basis: 100%; padding-bottom: 4px; }
-  .bp-holder { margin-right: auto; }
-  /* The header wraps on a phone, and a line breaks before anything shrinks: cap the status so the mode, Expand and Close
-     always fit beside it on the first line; a long status wraps inside its own pill instead (commander, 390 expanded). */
-  .bp-head .bp-holder { max-width: calc(100% - 210px); }
-  .browser-panel.pip .bp-head .bp-holder { max-width: none; }
+  /* On a phone the status, page and mode stack in a right-hand column beside Expand and Close (owner, #2857): the bar never
+     wraps to a second row, and a long status wraps inside its own pill instead of pushing the buttons out. */
+  .bp-head { flex-wrap: nowrap; }
+  .browser-panel.max .bp-meta { flex-direction: column; align-items: flex-end; justify-content: center; gap: 2px; }
+  .browser-panel.max .bp-meta > * { max-width: 100%; }
+  .browser-panel.max .bp-page { font-size: 12px; }
   .bp-row input[type=text] { flex-basis: 100%; height: 44px; font-size: 16px; }
   .bp-row button { flex: 1 1 auto; }
   .bp-check { min-height: 44px; }

@@ -300,11 +300,15 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
       <header className="bp-head" data-testid="browser-head" onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
         {expanded ? null : grip}
         {expanded ? null : <button type="button" className="bp-icon" data-testid="browser-reset-spot" onClick={resetSpot} aria-label={tr("browser.resetSpot")} title={tr("browser.resetSpotTitle")}><Icon name="home" /></button>}
-        <span className={`bp-holder${down ? " down" : owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
-        <span className="bp-page" data-testid="browser-page" title={page}>{page || (running ? "" : tr("browser.starting"))}</span>
-        <span className={`bp-mode mode-${!down ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
+        {/* Owner (12-22, #2857): the status, page and mode sit on the right, beside Expand and Close; on a narrow window they
+           stack in that right-hand column instead of taking a second row from the picture, and never push Expand out. */}
+        <div className="bp-meta" data-testid="browser-meta">
+          <span className={`bp-holder${down ? " down" : owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
+          <span className="bp-page" data-testid="browser-page" title={page}>{page || (running ? "" : tr("browser.starting"))}</span>
+          <span className={`bp-mode mode-${!down ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
+        </div>
         {down === "down" ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} disabled={busy}>{tr("browser.restart")}</button> : null}
-        <button type="button" className="bp-icon" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={tr(expanded ? "browser.shrink" : "browser.expand")} title={tr(expanded ? "browser.shrinkTitle" : "browser.expandTitle")}>
+        <button type="button" className="bp-icon" data-testid="browser-expand" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={tr(expanded ? "browser.shrink" : "browser.expand")} title={tr(expanded ? "browser.shrinkTitle" : "browser.expandTitle")}>
           <Icon name={expanded ? "shrink" : "expand"} /></button>
         <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label={tr("browser.close")} title={tr("browser.closeKeeps", { name: agentName })}><Icon name="close" /></button>
       </header>
