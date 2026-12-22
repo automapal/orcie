@@ -185,10 +185,13 @@ describe("a tool call written as plain text is stripped, never stored (commander
 
 describe("a restricted turn never waits long: idle and total limits (lead's rule, Dec 8)", () => {
   const limited = async (script: string, limits: { totalMs?: number; idleMs?: number }) => {
+    // Timed from the CLI's start (onPid), not from before the fake CLI is written: under load writing it and starting the
+    // process each took seconds, which is not the limit under test. [automapal-orcie-be-2]
     const out: { type: string; text?: string; message?: string }[] = [];
-    const t0 = Date.now();
-    for await (const l of createClaudeRunner({ bin: fakeBin(script), restrictedLimits: limits })({ prompt: "hi", model: "claude-sonnet-4-5", restricted: true }, new AbortController().signal)) out.push(l as never);
-    return { out, ms: Date.now() - t0 };
+    const run = createClaudeRunner({ bin: fakeBin(script), restrictedLimits: limits });
+    let t0 = 0;
+    for await (const l of run({ prompt: "hi", model: "claude-sonnet-4-5", restricted: true, hook: { port: 1, token: "t", onPid: () => { t0 = Date.now(); } } } as never, new AbortController().signal)) out.push(l as never);
+    return { out, ms: t0 === 0 ? Infinity : Date.now() - t0 };
   };
   it("the defaults are 35 s in total and 30 s idle", () => { expect(RESTRICTED_TOTAL_MS).toBe(35_000); expect(RESTRICTED_IDLE_MS).toBe(30_000); });
   it("a CLI that goes silent after its init line ends at the idle limit with the timeout line, not an error", async () => {
@@ -224,12 +227,12 @@ describe("a restricted turn never waits long: idle and total limits (lead's rule
     const tmp = mkdtempSync(join(tmpdir(), "orcie-kill-"));
     let pid = 0;
     const old = process.env.TMPDIR; process.env.TMPDIR = tmp;
-    const t0 = Date.now(); const out: { type: string; text?: string }[] = [];
+    let t0 = 0; const out: { type: string; text?: string }[] = [];
     try {
       const run = createClaudeRunner({ bin: fakeBin(`trap '' TERM; ${init([])}; ${text("partial")}; while true; do sleep 0.1; done`), restrictedLimits: { ...limits, killGraceMs: 300 } });
-      for await (const l of run({ prompt: "hi", model: "claude-sonnet-4-5", restricted: true, hook: { port: 1, token: "t", onPid: (p: number) => { pid = p; } } } as never, new AbortController().signal)) out.push(l as never);
+      for await (const l of run({ prompt: "hi", model: "claude-sonnet-4-5", restricted: true, hook: { port: 1, token: "t", onPid: (p: number) => { pid = p; t0 = Date.now(); } } } as never, new AbortController().signal)) out.push(l as never);
     } finally { if (old === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = old; }
-    const storedMs = Date.now() - t0;
+    const storedMs = t0 === 0 ? Infinity : Date.now() - t0; // from the CLI's start, as in limited()
     await new Promise((r) => setTimeout(r, 900));
     const alive = (() => { try { process.kill(pid, 0); return true; } catch { return false; } })();
     const left = readdirSync(tmp).filter((n) => n.startsWith("orcie-restricted-"));
@@ -264,19 +267,20 @@ describe("a restricted turn never waits long: idle and total limits (lead's rule
   it("the folder is removed when the turn ends even if the CLI's pipes never close (a grandchild keeps stderr open)", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "orcie-close-"));
     const old = process.env.TMPDIR; process.env.TMPDIR = tmp;
-    const t0 = Date.now(); let out: { type: string; text?: string }[] = [];
-    try { out = (await limited(`${init([])}; sleep 6 & wait`, { idleMs: 300, totalMs: 10_000 })).out; } finally { if (old === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = old; }
-    const ms = Date.now() - t0;
+    let out: { type: string; text?: string }[] = [], ms = Infinity;
+    try { ({ out, ms } = await limited(`${init([])}; sleep 6 & wait`, { idleMs: 300, totalMs: 10_000 })); } finally { if (old === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = old; }
     const left = readdirSync(tmp).filter((n) => n.startsWith("orcie-restricted-"));
     rmSync(tmp, { recursive: true, force: true });
     expect(texts(out)).toEqual([RESTRICTED_TIMEOUT_REPLY]);
     expect(ms).toBeLessThan(3000); // well before the grandchild's own 6 s
     expect(left).toEqual([]);
   });
-  it("output keeps resetting the idle limit: a CLI that writes every about 0.6 x idle (0.7 s gaps, 1.2 s limit: the test needs 500 ms of scheduling slack, not 200) and finishes before the total limit ends normally", async () => {
-    const script = `${init([])}; ${text("working")}; sleep 0.7; echo '{"type":"stream_event"}'; sleep 0.7; echo '{"type":"stream_event"}'; sleep 0.7; echo '{"type":"stream_event"}'; sleep 0.7; echo '{"type":"stream_event"}'; ${text("done")}; ${result}`;
-    const { out } = await limited(script, { idleMs: 1200, totalMs: 10_000 });
+  it("output keeps resetting the idle limit: a CLI that writes every 0.7 s against a 2.5 s idle limit for 3.5 s in all (longer than the limit) and finishes before the total limit ends normally", async () => {
+    // 1.8 s of slack per gap: with 0.5 s (1.2 s limit) a loaded machine stalled one gap past the limit. [automapal-orcie-be-2]
+    const gap = `sleep 0.7; echo '{"type":"stream_event"}'`;
+    const script = `${init([])}; ${text("working")}; ${gap}; ${gap}; ${gap}; ${gap}; ${gap}; ${text("done")}; ${result}`;
+    const { out } = await limited(script, { idleMs: 2500, totalMs: 20_000 });
     expect(texts(out)).toEqual(["working\n\ndone"]);
     expect(texts(out)).not.toContain(RESTRICTED_TIMEOUT_REPLY);
-  });
+  }, 20_000); // 3.5 s of script plus a process start: over the 5 s default under load
 });
