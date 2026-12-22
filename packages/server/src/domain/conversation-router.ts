@@ -5,7 +5,7 @@ import type { VaultEgress } from "./vault-egress.js";
 import { fitUsageBuckets, type UsageCounter } from "./usage.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
-import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
+import type { ActivityLog, AgentRow, AuditLog, Clock, ConnectorTools, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
 import { createReview, type Review } from "./review.js";
@@ -13,7 +13,7 @@ import { blockHash, buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES, Q
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
-import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
+import { activitySummary, builtinSummary, connectorName, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, capWake, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
@@ -32,12 +32,24 @@ const BATCH = 50;
 /** D77: tools whose output is never stored as detail, only a fixed marker and its size. */
 const WITHHELD: ReadonlySet<string> = new Set(VAULT_DETAIL_WITHHELD);
 
+/** #642 slice 2 [automapal-orcie-be-3]: the owner's remote connectors as the router sees them. */
+export interface RouterConnectors {
+  /** The agent's ticked tools now, with the schemas from the connector's last Refresh. */
+  offered(agentId: string): ConnectorTools;
+  /** Whether the agent's current ticked set holds this tool (read again at call time: the container's list can be stale). */
+  ticked(agentId: string, server: string, tool: string): boolean;
+  /** Calls the tool on the connector with the owner's mapped secret; resolves to the result text, rejects with a short reason. */
+  call(server: string, tool: string, args: unknown): Promise<string>;
+}
+
 export interface RouterDeps {
   /** D91 clear rule (domain/review.ts). Absent: built from `delivery.review` with no mirrors and no peer labels. */
   readonly review?: Review;
   /** D66: the code-host credential for git in this turn's container (domain/code-host.ts); absent, none is ever given. */
   /** #642: the skills in the agent's snapshot (the owner's pick), named in a normal turn so its Skill tool may load them. */
   readonly skills?: (agentId: string) => readonly string[] | undefined;
+  /** #642 slice 2: the owner's remote MCP connectors, run by the server (domain/mcp-connectors.ts). Absent: none is offered. */
+  readonly connectors?: RouterConnectors;
   readonly codeHost?: (ctx: ToolContext, host: string) => { readonly username: string; readonly password: string } | undefined;
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
@@ -637,7 +649,20 @@ export function createRouter(d: RouterDeps): Router {
       const turnGate = gate.begin(ctx);
       const full = d.toolsFor?.(ctx);
       const inner: typeof full = full && rt !== undefined ? ((n, a, io) => (allowed(n) ? full(n, a, io) : (refusedGuestTool = true, Promise.reject(new Error("not available in this conversation"))))) : full;
-      const handler = inner ? turnGate.wrap(inner) : undefined;
+      // #642 slice 2 [automapal-orcie-be-3]: the owner's connector tools, offered only to a normal Claude Code turn (not restricted,
+      // not a limited or host runtime: slices 3 and 4). A call is run here, not by the platform tools: refused unless it was offered
+      // this turn and is still ticked now; its output taints the turn and is vault-redacted before the model sees it.
+      const offered: ConnectorTools = rt === undefined && agent.providerId === "claude" ? (d.connectors?.offered(agentId) ?? []) : [];
+      const offeredNames = new Set(offered.flatMap((c) => c.tools.map((t) => `mcp__${c.server}__${t.name}`)));
+      const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
+        const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
+        if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }
+        taintNow(); // its result is outside text (a page, a ticket, an email), whatever it says
+        try { const out = await d.connectors!.call(server, tool, a); audit("ok"); return redactor.quiet(out); }
+        catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `connector ${server} did not answer`)); }
+      };
+      const withConnectors: ToolHandler | undefined = inner ? (n, a, io) => { const c = connectorName(n); return c ? connectorCall(n, c.server, c.tool, a) : inner(n, a, io); } : undefined;
+      const handler = withConnectors ? turnGate.wrap(withConnectors) : undefined;
       let text = "";
       // Each text event is one whole block of the turn (the providers send blocks, never deltas), redacted on its own. Only the last
       // non-empty block is posted: the earlier ones are the agent narrating its work ("Let me check...") and are dropped.
@@ -769,6 +794,7 @@ export function createRouter(d: RouterDeps): Router {
         const turn = found.provider.runTurn({
           agentId, conversationId, sessionRef: prior?.ref, prompt, model: agent.model, ...(images.length > 0 ? { images } : {}), signal: abort.signal, ...(system ? { system } : {}), web: rt === undefined && agent.web, browser: rt === undefined && browserNow, ...(rt !== undefined ? { restricted: true } : {}), ...(ctx.relaxed === true ? { relaxed: true } : {}),
           ...(() => { const sk = rt === undefined ? d.skills?.(agentId) : undefined; return sk && sk.length > 0 ? { skills: sk } : {}; })(),
+          ...(offered.length > 0 ? { connectorTools: offered } : {}),
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => rt === undefined && d.store.agent(agentId)?.web === true,
           decide,
