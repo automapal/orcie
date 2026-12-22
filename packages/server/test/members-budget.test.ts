@@ -26,11 +26,11 @@ let n = 0;
 const post = (s: S, room: string, text = "hi") => call(s, "POST", `/api/conversations/${room}/messages`, { text, clientMessageId: `b${++n}` });
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
-const agentReplies = async (owner: S, room: string) =>
-  ((await json(await call(owner, "GET", `/api/conversations/${room}/messages`))).messages as any[]).filter((m) => m.senderRole === "agent");
+const agentReplies = async (owner: S, room: string, limit?: number) =>
+  ((await json(await call(owner, "GET", `/api/conversations/${room}/messages${limit ? `?limit=${limit}` : ""}`))).messages as any[]).filter((m) => m.senderRole === "agent");
 
 describe("D88: no daily member budget", () => {
-  it("a member starts more than 100 agent turns in one UTC day, with no member_budget refusal or audit", { timeout: 60_000 }, async () => { // ~7 s alone; over 20 s once under the full parallel suite
+  it("a member starts more than 100 agent turns in one UTC day, with no member_budget refusal or audit", { timeout: 60_000 }, async () => { // ~3 s alone (two requests a post); it was ~7 s and over 20 s under the full parallel suite with a read per post
     const dir = mkdtempSync(join(tmpdir(), "orcie-b-")); dirs.push(dir);
     let nowMs = Date.parse("2026-12-08T00:00:00Z");
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } });
@@ -43,10 +43,13 @@ describe("D88: no daily member budget", () => {
       nowMs += 61_000;
       const r = await post(mia, room, `ping ${i}`);
       expect(r.status, `post ${i}`).toBe(201);
-      await srv!.idle();
-      // Every post is answered, past the old 100 turns a day (the list shows the latest 50, so check each one as it goes).
-      expect((await agentReplies(owner, room)).some((m) => m.text.includes(`ping ${i}`)), `reply ${i}`).toBe(true);
+      await srv!.idle(); // one turn per post: posts sent without waiting could be answered together in fewer turns
     }
+    // Every post is answered, past the old 100 turns a day. One read at the end (limit 500 > 105 posts + 105 replies) instead of
+    // one per post keeps the loop to two requests a post: it timed out under the full parallel suite. [automapal-orcie-be-2]
+    const replies = (await agentReplies(owner, room, 500)).map((m) => m.text as string);
+    for (let i = 0; i < 105; i++) expect(replies.some((t) => new RegExp(`\\bping ${i}\\b`).test(t)), `reply ${i}`).toBe(true);
+    expect(replies.length).toBeGreaterThanOrEqual(105);
     const audit = JSON.stringify(await json(await call(owner, "GET", "/api/audit")));
     expect(audit).not.toContain("member.budget_exhausted");
   });
