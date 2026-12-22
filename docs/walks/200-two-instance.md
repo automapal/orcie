@@ -54,10 +54,9 @@ On B: within a few seconds the Needs you bell shows 1, and Settings shows "walka
 
 ## 4. Approve with the check code
 
-1. On B click **Accept**. B shows "Waiting for walka200 to finish pairing."
-2. A and B each show a 6-digit code. "Check this code matches the one on their screen before you accept."
-3. **(you)** Compare the two codes. They must be identical. Note the digits.
-4. Confirm on the side that asks (the invite card), then wait.
+1. Before anyone accepts, A and B each show a 6-digit code. "Check this code matches the one on their screen before you accept."
+2. **(you)** Compare the two codes. They must be identical. Note the digits. (The code goes away once B accepts, so read it first.)
+3. On B click **Accept**. B shows "Waiting for walka200 to finish pairing.", then wait.
 
 Expected: both sides say "… linked with this Orcie. It's in the list of Other Orcies below." The other Orcie appears under Other Orcies on each page.
 

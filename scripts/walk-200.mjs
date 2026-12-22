@@ -55,23 +55,27 @@ if (cmd === "up") {
   if (!result(3, inv.status === 201, `${a} invites ${b}: ${inv.status} ${inv.json?.code ?? inv.json?.invite?.state ?? ""}`)) { say(inv.text); process.exit(1); }
   const incoming = await until(`${b} sees the invite`, async () => (await B.call("GET", "/api/peers/invites")).json?.invites?.find((i) => i.direction === "in" && i.name === a));
   if (!result(3, !!incoming, `${b} sees the invite from ${a} within 90s`)) process.exit(1);
-  say(`\n(you) The check code decides this step. ${b} is about to Accept; both pages then show 6 digits.`);
-  if ((await ask("Press Enter to Accept on B (or type n to stop): ")).trim().toLowerCase() === "n") process.exit(1);
-  const acc = await B.call("POST", `/api/peers/invites/${incoming.id}/accept`, {});
-  result(4, acc.status === 200, `${b} accept: ${acc.status}`);
+  // The code only shows while the invite is in state "code"; Accept moves B to "confirming" and drops it. So compare first, then accept.
   const codes = await until("codes", async () => {
     const ca = (await A.call("GET", "/api/peers/invites")).json?.invites?.find((i) => i.name === b && i.code)?.code;
     const cb = (await B.call("GET", "/api/peers/invites")).json?.invites?.find((i) => i.name === a && i.code)?.code;
     return ca && cb ? { ca, cb } : undefined;
   });
   if (!codes) { result(4, false, "no code on both sides within 90s"); process.exit(1); }
-  result(4, codes.ca === codes.cb, `codes A=${codes.ca} B=${codes.cb} ${codes.ca === codes.cb ? "match" : "DIFFER: do not confirm"}`);
-  say(`\n(you) Compare ${codes.ca} with the digits on both pages, then confirm on the side that asks (the invite card). Then: node scripts/walk-200.mjs check ${a} ${b}`);
+  const same = codes.ca.replace(/\s/g, "") === codes.cb.replace(/\s/g, "");
+  result(4, same, `codes A=${codes.ca} B=${codes.cb} ${same ? "match" : "DIFFER: do not accept"}`);
+  if (!same) process.exit(1);
+  say(`\n(you) Compare ${codes.ca} with the digits on both pages. They must be identical.`);
+  if ((await ask(`Press Enter to Accept on ${b} (or type n to stop): `)).trim().toLowerCase() === "n") process.exit(1);
+  const acc = await B.call("POST", `/api/peers/invites/${incoming.id}/accept`, {});
+  result(4, acc.status < 300, `${b} accept: ${acc.status}`);
+  say(`Then: node scripts/walk-200.mjs check ${a} ${b}`);
 } else if (cmd === "check") {
   const [A, B] = [await session(a), await session(b)];
-  for (const [S, other] of [[A, b], [B, a]]) {
-    const p = await until("peer", async () => (await S.call("GET", "/api/peers")).json?.peers?.find((x) => x.name === other && x.state === "active"), 60_000);
-    result(4, !!p, `${S.stack} lists peer ${other}: ${p ? `state=${p.state}` : "not linked"}`);
+  // The peer name is the one the other owner typed, not necessarily the cloud name: wait for any active peer and print it.
+  for (const S of [A, B]) {
+    const p = await until("peer", async () => (await S.call("GET", "/api/peers")).json?.peers?.find((x) => x.state === "active"), 60_000);
+    result(4, !!p, `${S.stack} lists an active peer: ${p ? `name=${p.name} state=${p.state}` : "not linked"}`);
   }
   say(`\nStep 5 is in the browser (room "walk200": A adds agA, invites ${b}; B accepts and adds agB; post on both sides).`);
   say("Record which side each answer came from, then run `down`. Post these lines plus the step 5 and 6 results:");
