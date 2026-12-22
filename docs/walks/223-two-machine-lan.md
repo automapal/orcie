@@ -40,13 +40,14 @@ Then, signed in, open `https://<that machine's LAN name>/api/peers/listener` (or
 - **Same LAN:** since #601 the peer listener binds to the first private IPv4 LAN address while `lan on` is saved, so no setting is
   needed. Expected: the listener shows IPA on A (IPB on B) and port 7792, **not** 127.0.0.1. If it shows 127.0.0.1, record the
   `lan status` output: it fails here.
-- **Tailscale:** the default never picks a Tailscale address. `tailscale0`/`utun*` are skipped, and 100.64/10 is not in the LAN
-  ranges (`lan-net.ts` `defaultPeerHost`). Set the address by hand when you start the server. `orcie restart` and `orcie up` pass
-  `ORCIE_PEER_HOST` on from the shell (`spawnServer` in `cli/orcie.ts`). *check*: the autostart service may not, so start it by hand.
+- **Tailscale:** since be3/223-peer-env, when a machine has no private LAN IPv4 the default falls back to its first 100.64/10
+  address (`lan-net.ts` `defaultPeerHost`; a private LAN address still wins if there is one). Expected: the listener shows the 100.x
+  address with no setting. If the machine also has a home-network address and you want Tailscale, set it by hand: `orcie restart`
+  and `orcie up` pass `ORCIE_PEER_HOST` on from the shell (`SERVER_ENV_PASSTHROUGH` in `cli/ops.ts`). *check*: the autostart
+  service may not, so start it by hand.
   ```
   orcie down && ORCIE_PEER_HOST=<this machine's 100.x address> orcie up
   ```
-  Expected: the listener shows the 100.x address.
 
 ## 3. Pair (A makes the code, B enters it)
 1. On A: Settings → "Other Orcies" → "Make a pairing code". Expected: a code with a QR code and "Expires in … Waiting for the
@@ -71,8 +72,9 @@ Then, signed in, open `https://<that machine's LAN name>/api/peers/listener` (or
    replies show on A and on B. Then post from B in the mirror. Expected: the same.
 5. Record the time from post to each reply, and whether a "not delivered" or "asks to slow down" line appeared.
 
-C3 one-to-one DMs with a shared agent (`/api/peers/:id/agents`) are not part of this walk. They need `ORCIE_SHARED_AGENTS=1`, and
-`orcie up` does not pass that on (the spawn allow-list in `cli/orcie.ts` and `cli/ops.ts`). They stay off on an installed build.
+C3 one-to-one DMs with a shared agent (`/api/peers/:id/agents`) are not part of this walk. They are off unless the server gets
+`ORCIE_SHARED_AGENTS=1`. Since be3/223-peer-env, `orcie up` passes it on from the shell (`SERVER_ENV_PASSTHROUGH` in `cli/ops.ts`),
+so they stay off on an installed build unless you start it that way. Leave it unset for this walk.
 
 ## 5. Cut, then restart
 1. On A: Settings → "Other Orcies" → cut the pairing with B. Expected on A: "The pairing was cut. The other Orcie can no longer
@@ -80,7 +82,9 @@ C3 one-to-one DMs with a shared agent (`/api/peers/:id/agents`) are not part of 
    shows "Ended: pairing cut".
 2. Post in the room on A. Expected: nothing reaches B, and B's agent does not answer.
 3. `orcie restart` on B, then on A. Expected: neither lists the other, and no reconnect.
-4. Make a new code on A (step 3.1) and enter it on B. Expected: they pair again with a new fingerprint. Then cut that pairing too,
+4. Make a new code on A (step 3.1) and enter it on B. Expected: they pair again, and the fingerprint is the **same** as in step 3. It
+   is computed from the two instance keys only, and each key persists in the data folder (`peer-key.pem`). A different fingerprint
+   means a key changed: record it as a fail. Then cut that pairing too,
    so the machines are left clean.
 
 ## 6. Record it

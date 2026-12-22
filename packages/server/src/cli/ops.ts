@@ -413,6 +413,12 @@ export async function printStatus(d: Deps): Promise<number> {
 
 // ---------------------------------------------------------------- up and down
 
+/** The shell variables `orcie up` passes on to the server (an allow-list; nothing else from the shell is). ORCIE_SHARED_AGENTS only
+ *  passes C3's switch through: it stays off unless the owner sets it to 1 (#2457). [automapal-orcie-be-3] */
+export const SERVER_ENV_PASSTHROUGH: readonly string[] = ["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE", "ORCIE_SHARED_AGENTS"];
+export const passthroughEnv = (env: Readonly<Record<string, string | undefined>>): Record<string, string> =>
+  Object.fromEntries(SERVER_ENV_PASSTHROUGH.flatMap((k) => (env[k] ? [[k, env[k]!]] : [])));
+
 /** Starts the server in the background from this checkout and waits until it answers. Idempotent. */
 export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: number } = {}): Promise<number> {
   const s0 = readSettings(d);

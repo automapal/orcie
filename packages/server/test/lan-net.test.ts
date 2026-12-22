@@ -1,6 +1,7 @@
 // D136 slice 1: the LAN listener's address rules. Author: automapal-backend-dev-2.
 import { describe, expect, it } from "vitest";
-import { defaultPeerHost, diffBinds, hostAllowed, ownAddresses, selectBinds, sourceAllowed, unwrap, type Ifaces, type LanBind } from "../src/domain/lan-net.js";
+import { parsePeerAddress } from "@orcie/contract";
+import { defaultPeerHost, tailnetAddress, diffBinds, hostAllowed, ownAddresses, selectBinds, sourceAllowed, unwrap, type Ifaces, type LanBind } from "../src/domain/lan-net.js";
 
 const v4 = (address: string, netmask = "255.255.255.0", internal = false) => ({ address, netmask, family: "IPv4", internal });
 const v6 = (address: string, netmask = "ffff:ffff:ffff:ffff::", internal = false) => ({ address, netmask, family: "IPv6", internal });
@@ -112,5 +113,22 @@ describe("C2 peer listener default host", () => {
     expect(defaultPeerHost({ ORCIE_LAN_PORT: "7794" }, { lo0: MACHINE["lo0"], gce: [v4("10.128.0.2", "255.255.255.255")] })).toBe("127.0.0.1");
     expect(defaultPeerHost({ ORCIE_LAN_PORT: "x" }, MACHINE)).toBe("127.0.0.1");
     expect(defaultPeerHost({ ORCIE_LAN_PORT: "" }, MACHINE)).toBe("127.0.0.1");
+  });
+});
+
+// #2456/#2457: a machine whose only reachable network is Tailscale. [automapal-orcie-be-3]
+describe("C2 peer listener default host: Tailscale fallback", () => {
+  const TAIL_ONLY: Ifaces = { lo0: MACHINE["lo0"], gce: [v4("10.128.0.2", "255.255.255.255")], tailscale0: [v4("100.101.7.3", "255.255.255.255"), v6("fd7a:115c:a1e0::3", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")] };
+  it("uses the 100.64/10 address when no private LAN IPv4 qualifies, and a pairing code accepts it", () => {
+    const h = defaultPeerHost({ ORCIE_LAN_PORT: "7794" }, TAIL_ONLY);
+    expect(h).toBe("100.101.7.3");
+    expect(parsePeerAddress(`${h}:7792`)).toEqual({ host: h, port: 7792 });
+    expect(tailnetAddress({ utun4: [v4("100.127.255.254", "255.255.255.255")] })).toBe("100.127.255.254");
+  });
+  it("keeps the private LAN address first, and never takes 100.x outside /10, an internal one, or without `lan on`", () => {
+    expect(defaultPeerHost({ ORCIE_LAN_PORT: "7794" }, MACHINE)).toBe("192.168.1.20"); // MACHINE has tailscale0 100.64.1.1 too
+    expect(defaultPeerHost({}, TAIL_ONLY)).toBe("127.0.0.1");
+    expect(defaultPeerHost({ ORCIE_LAN_PORT: "7794", ORCIE_PEER_HOST: "127.0.0.1" }, TAIL_ONLY)).toBe("127.0.0.1");
+    expect(defaultPeerHost({ ORCIE_LAN_PORT: "7794" }, { tailscale0: [v4("100.128.0.1"), v4("100.63.255.255"), v4("100.64.0.9", "255.192.0.0", true)] })).toBe("127.0.0.1");
   });
 });

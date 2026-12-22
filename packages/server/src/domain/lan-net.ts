@@ -108,10 +108,22 @@ export function diffBinds(prev: readonly LanBind[], next: readonly LanBind[]): {
   return { add: next.filter((b) => !p.has(key(b))), remove: prev.filter((b) => !n.has(key(b))) };
 }
 
-/** The peer listener's default bind (C2 pairing). An explicit ORCIE_PEER_HOST wins, even "127.0.0.1"; with `orcie lan on` saved (ORCIE_LAN_PORT) and no explicit host, the first private IPv4 LAN address, so a pairing code names an address the other machine can reach. No LAN interface: loopback. */
+/** Tailscale's (CGNAT) range: the peer address when a machine has no private LAN IPv4 (#2456/#2457). Pairing codes accept it (allowedPeerHost). */
+const TAILNET = (() => { const b = new BlockList(); b.addSubnet("100.64.0.0", 10, "ipv4"); return b; })();
+/** The first non-internal 100.64/10 IPv4 on any interface (tailscale0 and utun are virtual for the LAN listener, not for this). */
+export function tailnetAddress(ifaces: Ifaces): string | undefined {
+  for (const list of Object.values(ifaces)) for (const x of list ?? []) {
+    const a = unwrap(x.address);
+    if (!x.internal && isIPv4(a) && TAILNET.check(a, "ipv4")) return a;
+  }
+  return undefined;
+}
+
+/** The peer listener's default bind (C2 pairing). An explicit ORCIE_PEER_HOST wins, even "127.0.0.1"; with `orcie lan on` saved (ORCIE_LAN_PORT) and no explicit host, the first private IPv4 LAN address, so a pairing code names an address the other machine can reach; with no private LAN IPv4, a Tailscale 100.64/10 address. Neither: loopback. [automapal-orcie-be-3: Tailscale fallback] */
 export function defaultPeerHost(env: Readonly<Record<string, string | undefined>>, ifaces: Ifaces): string {
   const set = env["ORCIE_PEER_HOST"];
   if (set) return set;
   const lanOn = Number.isInteger(Number(env["ORCIE_LAN_PORT"])) && !!env["ORCIE_LAN_PORT"];
-  return (lanOn ? selectBinds(ifaces).binds.find((b) => b.family === 4)?.address : undefined) ?? "127.0.0.1";
+  if (!lanOn) return "127.0.0.1";
+  return selectBinds(ifaces).binds.find((b) => b.family === 4)?.address ?? tailnetAddress(ifaces) ?? "127.0.0.1";
 }
