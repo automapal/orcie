@@ -292,6 +292,7 @@
  "notice.reason.room.guest_joined": "{name} ({org}) joined the room.",
  "notice.reason.room.guest_left": "{name} ({org}) left the room.",
  "notice.reason.room.guest_slow": "{org} asks to slow down.",
+ "notice.reason.room.not_delivered": "Messages were not delivered to {org}.",
  "notice.reason.guest.cannot_answer": "{agent} can't answer here right now. Nothing was run.",
  "notice.reason.guest.owner_cannot_answer": "{agent} couldn't answer in {room}. It can't give chat-only replies on this Orcie yet, so nothing was run.",
  "notice.theAgent": "the agent",

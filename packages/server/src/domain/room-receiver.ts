@@ -29,6 +29,8 @@ export interface RoomReceiverDeps {
     seen?(r: { peerId: string; roomId: string; postId: string }): boolean;
     /** D105: the guest owner's own post. `org` is the pairing's name; the person is that org's, never a name from the frame. True: stored. */
     post?(r: { peerId: string; org: string; roomId: string; postId: string; text: string; parentSeq?: number; name?: string }): boolean | Promise<boolean>;
+    /** C4 test 9: the guest has every room.msg of this room up to `upTo`; the host's resend queue drops them. */
+    acked?(r: { peerId: string; roomId: string; upTo: number }): void;
   };
 }
 
@@ -196,8 +198,10 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         const f = got.frame;
         // An ack names a room, not an agent: it counts for every agent of this peer in that room.
         const mine = d.store.members(f.roomId).filter((m) => m.peerId === ctx.peerId);
-        if (mine.length === 0) return refuse(ctx, "room.ack", "not_in_room");
+        // [automapal-orcie-be-3] C4 test 9: a guest the room is shared with acks too, before any of its agents is in it.
+        if (mine.length === 0 && !d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) return refuse(ctx, "room.ack", "not_in_room");
         for (const m of mine) d.store.ack(f.roomId, ctx.peerId, m.agentRef, f.upTo);
+        d.hooks?.acked?.({ peerId: ctx.peerId, roomId: f.roomId, upTo: f.upTo });
       },
     },
     peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); posts.delete(peerId); resends.delete(peerId); changes.delete(peerId); for (const k of slowAt.keys()) if (k.startsWith(`${peerId}\n`)) slowAt.delete(k); d.activity?.peerCut(peerId); },

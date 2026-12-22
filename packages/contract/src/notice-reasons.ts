@@ -24,7 +24,7 @@ export const NOTICE_REASONS = [
   "member.dm_limit", "member.dm_limit_owner",
   // Rooms, shared rooms (mirrors) and guests
   "room.agent_joined", "room.agent_left", "room.name_clash", "room.shared_from", "room.shared_with_org", "room.removed_by_host",
-  "room.agent_removed_by_host", "room.pairing_cut", "room.ended_by_host", "room.guest_joined", "room.guest_left", "room.guest_slow",
+  "room.agent_removed_by_host", "room.pairing_cut", "room.ended_by_host", "room.guest_joined", "room.guest_left", "room.guest_slow", "room.not_delivered",
   "guest.cannot_answer", "guest.owner_cannot_answer",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];

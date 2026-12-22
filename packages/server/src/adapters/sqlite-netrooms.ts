@@ -74,7 +74,23 @@ export interface NetRoomStore {
   roomsOfPeer(peerId: string): number;
   /** The rooms this peer has members or an invite in. */
   roomIdsOfPeer(peerId: string): string[];
+  /** C4 §4 order and loss (tests 9, 17) [automapal-orcie-be-3]: a `room.msg` body kept for this peer until it acks the room up to its roomSeq. */
+  queueResend(r: { peerId: string; roomId: string; roomSeq: number; body: string; at: Date }): void;
+  /** The peer's unacked frames, oldest first (the order they were sent in). */
+  resendQueue(peerId: string): ResendRow[];
+  /** The guest has the room up to `upTo`: those frames go. Returns how many went. */
+  ackResend(peerId: string, roomId: string, upTo: number): number;
+  /** Drops this peer's oldest frames until the rest weigh at most `maxBytes`; returns what was dropped, oldest first. */
+  trimResend(peerId: string, maxBytes: number): ResendRow[];
+  /** Drops every frame queued at or before `before`; returns what was dropped. */
+  expireResend(before: Date): ResendRow[];
+  /** The peers that have frames queued. */
+  resendPeers(): string[];
+  /** Drops the peer's frames (for one room, or all of them) without a line: the peer left the room or the pairing was cut. */
+  dropResend(peerId: string, roomId?: string): number;
 }
+
+export interface ResendRow { peerId: string; roomId: string; roomSeq: number; body: string; bytes: number; at: string }
 
 export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoomStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -93,6 +109,8 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
       PRIMARY KEY (workspace_id, identifier, room_id));
     CREATE TABLE IF NOT EXISTS net_left (workspace_id TEXT NOT NULL, room_id TEXT NOT NULL, peer_id TEXT NOT NULL, agent_ref TEXT NOT NULL,
       left_at TEXT NOT NULL, PRIMARY KEY (workspace_id, room_id, peer_id, agent_ref));
+    CREATE TABLE IF NOT EXISTS net_resend (workspace_id TEXT NOT NULL, peer_id TEXT NOT NULL, room_id TEXT NOT NULL, room_seq INTEGER NOT NULL,
+      body TEXT NOT NULL, bytes INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (workspace_id, peer_id, room_id, room_seq));
   `);
   for (const [col, ddl] of [["tries", "INTEGER NOT NULL DEFAULT 0"], ["next_try_at", "TEXT"], ["kind", "TEXT NOT NULL DEFAULT 'apply'"]] as const)
     if (!(db.prepare("PRAGMA table_info(net_applied)").all() as { name: string }[]).some((c) => c.name === col)) db.exec(`ALTER TABLE net_applied ADD COLUMN ${col} ${ddl}`);
@@ -103,6 +121,8 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
   type M = { room_id: string; peer_id: string; agent_ref: string; name: string; delivery: string; joined_at: string; acked: number };
   const view = (r: M): NetMember => ({ roomId: r.room_id, peerId: r.peer_id, agentRef: r.agent_ref, name: r.name, delivery: r.delivery as RoomDeliveryMode, joinedAt: r.joined_at, ackedUpTo: r.acked });
   const num = (v: unknown) => Number((v as { n: number }).n);
+  type R = { peer_id: string; room_id: string; room_seq: number; body: string; bytes: number; at: string };
+  const rview = (r: R): ResendRow => ({ peerId: r.peer_id, roomId: r.room_id, roomSeq: Number(r.room_seq), body: r.body, bytes: Number(r.bytes), at: r.at });
   type P = { id: number; kind: string; identifier: string; room_id: string; created_at: string; expires_at: string; payload?: string | null };
   const pview = (r: P): NetPending => ({ id: r.id, kind: r.kind as PendingKind, identifier: r.identifier, roomId: r.room_id, createdAt: r.created_at, expiresAt: r.expires_at, ...(r.payload ? { payload: r.payload } : {}) });
   return {
@@ -207,6 +227,7 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
       const had = q("DELETE FROM net_members WHERE workspace_id=? AND room_id=? AND peer_id=?").run(workspaceId, roomId, peerId);
       q("DELETE FROM net_invites WHERE workspace_id=? AND room_id=? AND peer_id=?").run(workspaceId, roomId, peerId);
       q("INSERT OR IGNORE INTO net_left (workspace_id, room_id, peer_id, agent_ref, left_at) VALUES (?,?,?,?,?)").run(workspaceId, roomId, peerId, ORG_REF, now.toISOString());
+      q("DELETE FROM net_resend WHERE workspace_id=? AND room_id=? AND peer_id=?").run(workspaceId, roomId, peerId);
       return Number(had.changes);
     },
     hasLeft(roomId, peerId, agentRef) {
@@ -219,7 +240,40 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
     removePeer(peerId) {
       const a = q("DELETE FROM net_members WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId);
       q("DELETE FROM net_invites WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId);
+      q("DELETE FROM net_resend WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId);
       return Number(a.changes);
+    },
+    queueResend(r) {
+      q("INSERT OR REPLACE INTO net_resend (workspace_id, peer_id, room_id, room_seq, body, bytes, at) VALUES (?,?,?,?,?,?,?)")
+        .run(workspaceId, r.peerId, r.roomId, r.roomSeq, r.body, Buffer.byteLength(r.body, "utf8"), r.at.toISOString());
+    },
+    resendQueue(peerId) {
+      return (q("SELECT peer_id, room_id, room_seq, body, bytes, at FROM net_resend WHERE workspace_id=? AND peer_id=? ORDER BY rowid").all(workspaceId, peerId) as R[]).map(rview);
+    },
+    ackResend(peerId, roomId, upTo) {
+      return Number(q("DELETE FROM net_resend WHERE workspace_id=? AND peer_id=? AND room_id=? AND room_seq<=?").run(workspaceId, peerId, roomId, upTo).changes);
+    },
+    trimResend(peerId, maxBytes) {
+      let total = num(q("SELECT COALESCE(SUM(bytes),0) AS n FROM net_resend WHERE workspace_id=? AND peer_id=?").get(workspaceId, peerId));
+      if (total <= maxBytes) return [];
+      const out: ResendRow[] = [];
+      for (const r of (q("SELECT peer_id, room_id, room_seq, body, bytes, at FROM net_resend WHERE workspace_id=? AND peer_id=? ORDER BY rowid").all(workspaceId, peerId) as R[]).map(rview)) {
+        if (total <= maxBytes) break;
+        q("DELETE FROM net_resend WHERE workspace_id=? AND peer_id=? AND room_id=? AND room_seq=?").run(workspaceId, peerId, r.roomId, r.roomSeq);
+        total -= r.bytes; out.push(r);
+      }
+      return out;
+    },
+    expireResend(before) {
+      const iso = before.toISOString();
+      const rows = (q("SELECT peer_id, room_id, room_seq, body, bytes, at FROM net_resend WHERE workspace_id=? AND at<=? ORDER BY rowid").all(workspaceId, iso) as R[]).map(rview);
+      if (rows.length) q("DELETE FROM net_resend WHERE workspace_id=? AND at<=?").run(workspaceId, iso);
+      return rows;
+    },
+    resendPeers() { return (q("SELECT DISTINCT peer_id FROM net_resend WHERE workspace_id=? ORDER BY peer_id").all(workspaceId) as { peer_id: string }[]).map((r) => r.peer_id); },
+    dropResend(peerId, roomId) {
+      return Number((roomId === undefined ? q("DELETE FROM net_resend WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId)
+        : q("DELETE FROM net_resend WHERE workspace_id=? AND peer_id=? AND room_id=?").run(workspaceId, peerId, roomId)).changes);
     },
     roomIdsOfPeer(peerId) { return (q("SELECT room_id FROM net_members WHERE workspace_id=? AND peer_id=? UNION SELECT room_id FROM net_invites WHERE workspace_id=? AND peer_id=?").all(workspaceId, peerId, workspaceId, peerId) as { room_id: string }[]).map((r) => r.room_id); },
     roomsOfPeer(peerId) { return num(q("SELECT COUNT(DISTINCT room_id) AS n FROM net_members WHERE workspace_id=? AND peer_id=?").get(workspaceId, peerId)); },

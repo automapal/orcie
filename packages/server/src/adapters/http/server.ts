@@ -104,7 +104,8 @@ import { openSqliteNetRooms, ORG_REF } from "../sqlite-netrooms.js";
 import { openSqliteSharedAgents } from "../sqlite-shared-agents.js";
 import { createSharedAgentLink, type SharedAgentLink } from "../../domain/shared-agent-link.js";
 import { createPeerDmDesk, type PeerDmDesk } from "../../domain/shared-agent-dm.js";
-import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link.js";
+import { createRoomLink, msgBody, roomLabel, type RoomLink } from "../../domain/room-link.js";
+import { createRoomOutbox, type RoomOutbox } from "../../domain/room-outbox.js";
 import { createRoomFiles } from "../../domain/room-files.js";
 import { createOwnActivity, createRoomActivity } from "../../domain/room-activity.js";
 import { isWebTool } from "../../domain/activity.js";
@@ -984,6 +985,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, ...inv, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers, ...selfOrgView() } : { ...c, ...t, ...inv, ...(ip.length ? selfOrgView() : {}) };
   };
   let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
+  let roomOutbox: RoomOutbox | undefined; // C4 tests 9 and 17 [automapal-orcie-be-3]: the host's resend queue, set with roomLink
   let externalApi: ExternalApi | undefined;
   let uiPort = 0;
   let externalSync: Promise<void> = Promise.resolve();
@@ -6932,7 +6934,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
     ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth, nameDomain) } } : {}),
-    onCut: (id) => { const cutRooms = netRooms.roomIdsOfPeer(id); roomLink?.peerCut(id); roomFiles.peerCut(id); for (const rid of cutRooms) roomChanged(rid); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); for (const cid of peerDms?.drop(id) ?? []) { const aid = store.peerDmOf(cid)?.agentId; if (aid) cancelPeerTurn(aid, cid, `pairing ${id} cut`); } for (const m of remoteDms.endPending(id, clock.now().toISOString())) store.publishEvent({ type: REMOTE_DM_EVENT, peerId: id, ref: m.ref, dmId: m.dmId }); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
+    onSession: (id) => roomOutbox?.onSession(id), onSessionGone: (id) => roomOutbox?.offline(id),
+    onCut: (id) => { const cutRooms = netRooms.roomIdsOfPeer(id); roomLink?.peerCut(id); roomOutbox?.drop(id); roomFiles.peerCut(id); for (const rid of cutRooms) roomChanged(rid); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); for (const cid of peerDms?.drop(id) ?? []) { const aid = store.peerDmOf(cid)?.agentId; if (aid) cancelPeerTurn(aid, cid, `pairing ${id} cut`); } for (const m of remoteDms.endPending(id, clock.now().toISOString())) store.publishEvent({ type: REMOTE_DM_EVENT, peerId: id, ref: m.ref, dmId: m.dmId }); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
   // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
@@ -7006,7 +7009,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // The guest's first add is its acceptance: the share no longer lapses with the invite's 7 days, so later adds are not refused.
       netRooms.addInvite({ roomId: j.roomId, peerId: j.peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + 365 * 86_400_000).toISOString() });
       roomLink!.sendRoster(j.peerId, { roomId: j.roomId, roster: roomRosterOf(j.roomId) }); // #357: on join/accept
-    }, slow: (s) => {
+    }, acked: (a) => roomOutbox?.acked(a), slow: (s) => {
       audit.record({ kind: "room.slow", detail: `pairing ${s.peerId}: asked the host to slow down` }, clock.now());
       roomLine(s.roomId, `${cleanPeerName(s.org).slice(0, 60)} asks to slow down.`, ["room.guest_slow", { org: cleanPeerName(s.org).slice(0, 60) }], true);
     }, left: (l) => {
@@ -7146,8 +7149,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return { title: store.conversation(roomId)?.title ?? null, org: shown ? org : null, fingerprint: peerFingerprints.get(p.id) ?? null };
     },
   });
+  roomOutbox = createRoomOutbox({ store: netRooms, now: () => clock.now(), send: (peerId, body) => roomLink!.sendMsgBody(peerId, body),
+    notDelivered: (r) => {
+      const org = cleanPeerName(peerStore.peer(r.peerId)?.name ?? "").slice(0, 60) || "Another Orcie";
+      audit.record({ kind: "room.not_delivered", detail: `pairing ${r.peerId}: ${r.count} room message(s) were not delivered` }, clock.now());
+      roomLine(r.roomId, `Messages were not delivered to ${org}.`, ["room.not_delivered", { org }], true);
+    } });
   // 2b: an application kept for a pairing that came up before the link was live goes out on the next sweep.
-  const appliedSweep = setInterval(() => { try { roomPending.sweepInvites(); for (const p of peerStore.peers()) if (p.state === "active") roomPending.paired(p.name, p.id); } catch { /* closing */ } }, opts.pendingSweepMs ?? 30_000); appliedSweep.unref();
+  const appliedSweep = setInterval(() => { try { roomPending.sweepInvites(); for (const p of peerStore.peers()) if (p.state === "active") roomPending.paired(p.name, p.id); roomOutbox?.sweep(); } catch { /* closing */ } }, opts.pendingSweepMs ?? 30_000); appliedSweep.unref();
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
   const offInvites = pairingStore?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(pairingStore.list()) })) ?? (() => undefined);
   const offRoomEvents = store.onEvent((_id, json) => {
@@ -7173,7 +7182,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // post wakes only the guest agents it names (lead's call after the two-Orcie check: no unasked agent-to-agent hop).
       const org = peerStore.peer(peerId)?.name ?? "";
       const wake = fromPeer !== undefined ? [] : guestWake(m.text, netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => ({ id: x.agentRef, name: x.name })), localAgentsOf(m.conversationId).map((x) => x.name), cleanPeerName(org).slice(0, 60), m.senderRole === "agent" ? "agent" : "person");
-      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: ownerRoomDisplay(m), kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}), ...(files.length > 0 ? { files } : {}) });
+      // C4 test 9: queued, then sent; deferred out of the append's transaction (the queue is another connection to the same file).
+      const body = msgBody({ roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: ownerRoomDisplay(m), kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}), ...(files.length > 0 ? { files } : {}) });
+      queueMicrotask(() => { try { roomOutbox!.msg(peerId, { ...body, roomId: m.conversationId, roomSeq: m.seq }); } catch { /* closing */ } });
     }
   });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }

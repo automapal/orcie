@@ -60,7 +60,9 @@ export interface RoomLink {
   sendApply(peerId: string, roomId: string): boolean;
   sendAnswer(peerId: string, roomId: string, accept: boolean): boolean;
   sendReply(peerId: string, r: { roomId: string; agentId: string; text: string; inReplyTo: number; parentSeq?: number }): boolean;
-  sendMsg(peerId: string, r: { roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[]; files?: readonly RoomFileRef[] }): boolean;
+  sendMsg(peerId: string, r: RoomMsg): boolean;
+  /** A room.msg body made by `msgBody` (the resend queue's stored frame). */
+  sendMsgBody(peerId: string, body: Record<string, unknown>): boolean;
   sendActivity(peerId: string, r: { roomId: string; agentId: string; state: "working" | "browsing" | "idle"; tool?: string; displayName?: string }): boolean;
   /** A pairing was cut: the host side forgets its memberships and shares; the guest side marks every mirror ended (the caller does that). */
   peerCut(peerId: string): void;
@@ -73,6 +75,10 @@ export const roomLabel = (raw: string, fallback = "Someone"): string => {
 };
 /** Message text the strict parse accepts: control characters (but not newline or tab), line and paragraph separators, BOM, tag characters and bidi embeddings or overrides removed; at most 8000 characters. */
 export const roomText = (raw: string): string => raw.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\ufeff\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/gu, "").slice(0, 8000);
+
+export type RoomMsg = { roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[]; files?: readonly RoomFileRef[] };
+/** The room.msg frame body exactly as it is sent (cleaned labels and text), so the resend queue keeps the same frame [automapal-orcie-be-3]. */
+export const msgBody = (r: RoomMsg): Record<string, unknown> => ({ roomId: r.roomId, roomSeq: r.roomSeq, sender: { org: roomLabel(r.sender.org, "Orcie"), displayName: roomLabel(r.sender.displayName), kind: r.sender.kind }, text: roomText(r.text) || "(empty)", wake: [...r.wake], ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}), ...(r.files && r.files.length > 0 ? { files: r.files.slice(0, ROOM_LIMITS.filesPerMsg).map((x) => ({ fileId: x.fileId, name: roomLabel(x.name, "file").slice(0, 120), size: x.size, contentType: x.contentType })) } : {}) });
 
 export function createRoomLink(d: RoomLinkDeps): RoomLink {
   const receiver = createRoomReceiver({ store: d.store, peer: d.peer, audit: d.audit, now: d.now, hooks: d.host, ...(d.activity ? { activity: d.activity } : {}),
@@ -188,7 +194,8 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     sendApply: (peerId, roomId) => send(peerId, "room.apply", { roomId }),
     sendAnswer: (peerId, roomId, accept) => send(peerId, "room.answer", { roomId, accept }),
     sendReply: (peerId, r) => send(peerId, "room.reply", { ...r }),
-    sendMsg: (peerId, r) => send(peerId, "room.msg", { roomId: r.roomId, roomSeq: r.roomSeq, sender: { org: roomLabel(r.sender.org, "Orcie"), displayName: roomLabel(r.sender.displayName), kind: r.sender.kind }, text: roomText(r.text) || "(empty)", wake: [...r.wake], ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}), ...(r.files && r.files.length > 0 ? { files: r.files.slice(0, ROOM_LIMITS.filesPerMsg).map((x) => ({ fileId: x.fileId, name: roomLabel(x.name, "file").slice(0, 120), size: x.size, contentType: x.contentType })) } : {}) }),
+    sendMsg: (peerId, r) => send(peerId, "room.msg", msgBody(r)),
+    sendMsgBody: (peerId, body) => send(peerId, "room.msg", body),
     sendActivity: (peerId, r) => send(peerId, "room.activity", { roomId: r.roomId, agentId: r.agentId, state: r.state, ...(r.tool !== undefined ? { tool: r.tool } : {}), ...(r.displayName !== undefined ? { displayName: roomLabel(r.displayName) } : {}) }),
     peerCut: (peerId) => { receiver.peerCut(peerId); d.pending?.peerCut?.(peerId); },
   };

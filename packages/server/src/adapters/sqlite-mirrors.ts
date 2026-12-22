@@ -45,6 +45,10 @@ export interface MirrorStore {
   /** #357: the host's roster of the room (replaced by each `room.roster`); empty until one arrives. */
   roster(conversationId: string): RoomRosterEntry[];
   setRoster(conversationId: string, roster: readonly RoomRosterEntry[]): void;
+  /** C4 §4 [automapal-orcie-be-3]: the highest host roomSeq this mirror has taken (0 before the first); a resend at or below it is a duplicate. */
+  lastSeq(conversationId: string): number;
+  /** Raises lastSeq to `seq` (never lowers it). */
+  setLastSeq(conversationId: string, seq: number): void;
 }
 
 export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorStore & { close(): void } {
@@ -62,6 +66,7 @@ export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorS
     PRIMARY KEY (workspace_id, conversation_id, agent_id));`);
   try { db.exec("ALTER TABLE net_mirrors ADD COLUMN orgs TEXT NOT NULL DEFAULT '[]'"); } catch { /* column already there */ }
   try { db.exec("ALTER TABLE net_mirrors ADD COLUMN roster TEXT NOT NULL DEFAULT '[]'"); } catch { /* column already there */ }
+  try { db.exec("ALTER TABLE net_mirrors ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0"); } catch { /* column already there */ }
   type Raw = { conversation_id: string; peer_id: string; room_id: string; room_name: string; host_org: string; state: string; ended: string | null; created_at: string };
   const row = (r: Raw | undefined): MirrorRow | undefined => r === undefined ? undefined : {
     conversationId: r.conversation_id, peerId: r.peer_id, roomId: r.room_id, roomName: r.room_name, hostOrg: r.host_org,
@@ -102,6 +107,8 @@ export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorS
       } catch { return []; }
     },
     setRoster: (id, roster) => { db.prepare("UPDATE net_mirrors SET roster = ? WHERE workspace_id = ? AND conversation_id = ?").run(JSON.stringify(roster.map((e) => ({ org: e.org, kind: e.kind, name: e.name }))), w, id); },
+    lastSeq: (id) => Number((db.prepare("SELECT last_seq AS n FROM net_mirrors WHERE workspace_id = ? AND conversation_id = ?").get(w, id) as { n: number } | undefined)?.n ?? 0),
+    setLastSeq: (id, seq) => { db.prepare("UPDATE net_mirrors SET last_seq = MAX(last_seq, ?) WHERE workspace_id = ? AND conversation_id = ?").run(seq, w, id); },
     close: () => db.close(),
   };
 }
