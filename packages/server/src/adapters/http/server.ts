@@ -3265,8 +3265,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             // cloud: say how this account signs in. Assumption: only the owner's email answers this (the owner's address is no secret
             // to anyone who reaches this page; the page itself offers that account's button). Any other email, a member with or without
             // a password, and a wrong password stay `bad_credentials`, after the same work and the same rate limits, so nothing tells
-            // whether another email exists.
-            const ownerSub = person?.id === OWNER_ID && passwords.ownerLogin() === undefined ? person.googleSub : null;
+            // whether another email exists. Only on the https home-network address (lead nit on e5022c2b), the one page with the
+            // Automapal button: the public, plain-LAN, Tailscale and local pages keep `bad_credentials`, so the owner's email is never
+            // confirmed to someone on the internet.
+            const ownerSub = isLanTls(req) && person?.id === OWNER_ID && passwords.ownerLogin() === undefined ? person.googleSub : null;
             if (ownerSub) return send(res, 401, ownerSub.startsWith("idp:") ? { error: "signs_in_with_automapal", code: "signs_in_with_automapal" } : { error: "signs_in_with_google", code: "signs_in_with_google" });
             return send(res, 401, { error: "bad_credentials", code: "bad_credentials" });
           }

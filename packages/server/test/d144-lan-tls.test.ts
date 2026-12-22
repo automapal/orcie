@@ -231,6 +231,22 @@ describe("D144 the TLS listener", () => {
     // Another account's token is never the owner here either.
     expect((await signIn({ sub: "pairwise-e", email: "eve@example.com", idp_uid: "uid-eve" }))["personId"]).not.toBe(OWNER_ID);
   });
+  // D149 PR 2: the owner's own email with no Orcie password is told which button to use, on the https home-network address only
+  // (lead nit on e5022c2b); the local page says bad_credentials (the public one: d109-password.test.ts). Author: automapal-orcie-be-3.
+  it("D149 PR 2: signs_in_with_automapal / signs_in_with_google answer only on the TLS listener", async () => {
+    const { openSqlitePeople, OWNER_ID } = await import("../src/adapters/sqlite-people.js");
+    const ppl = openSqlitePeople(dir, "default", new Date()); ppl.setSub(OWNER_ID, "idp:uid-own", "owner@example.com"); ppl.close();
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const body = JSON.stringify({ email: "Owner@Example.com", password: "a long enough password" });
+    const tls = async (email = "Owner@Example.com") => JSON.parse((await send(true, "POST", "/api/auth/password", [hostName(), ["Origin", `https://${NAME}:${port}`], ["content-type", "application/json"]], JSON.stringify({ email, password: "a long enough password" }))).body).code;
+    expect(await tls()).toBe("signs_in_with_automapal");
+    expect(await tls("nobody@example.com")).toBe("bad_credentials");
+    expect(((await (await fetch(`${srv!.url}/api/auth/password`, { method: "POST", headers: { "content-type": "application/json" }, body })).json()) as any).code).toBe("bad_credentials");
+    await srv!.stop(); srv = undefined;
+    const p2 = openSqlitePeople(dir, "default", new Date()); p2.setSub(OWNER_ID, "google-sub-own", "owner@example.com"); p2.close();
+    await start({ keyFile: c.key, certFile: c.cert });
+    expect(await tls()).toBe("signs_in_with_google");
+  });
 });
 
 describe("D144 the local reads setup and `orcie lan` use", () => {
