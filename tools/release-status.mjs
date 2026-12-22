@@ -263,7 +263,8 @@ export function commitHeat(log, { now = Date.now(), days = HEAT_DAYS, team = [] 
     const idleH = a.last ? Math.floor((now - Date.parse(a.last)) / 3_600_000) : undefined;
     return { ...a, onBoard: onBoard.has(a.who), quiet: onBoard.has(a.who) && (idleH === undefined || idleH >= QUIET_HOURS), idleH };
   });
-  list.sort((x, y) => Number(y.onBoard) - Number(x.onBoard) || y.commits24 - x.commits24 || y.commits - x.commits || x.who.localeCompare(y.who));
+  // Owner #598: newest commit first, so the idle agents (oldest commit, or none) end up at the bottom.
+  list.sort((x, y) => (y.last ? Date.parse(y.last) : -Infinity) - (x.last ? Date.parse(x.last) : -Infinity) || x.who.localeCompare(y.who));
   const max = Math.max(1, ...list.flatMap((a) => a.grid.flat()));
   return { days: dates, max, quietHours: QUIET_HOURS, agents: list };
 }
@@ -437,9 +438,9 @@ const short = (who) => String(who ?? "").replace(/^automapal-(?:orcie-)?/, "");
  *  ordered so its boxes sit under the boxes they link to (fewer crossing lines).
  *  item(n): an issue or PR with its stage; prCommits: Map(PR number -> [{ sha, message }], oldest first);
  *  stageOfSha(sha) -> { stage: "merged" | "released", version? }. */
-export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item, stageOfSha = () => ({ stage: "merged" }), maxCommits = MAP_COMMITS, maxMerged = MAP_MERGED, now = Date.now() }) {
+export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item, stageOfSha = () => ({ stage: "merged" }), maxCommits = MAP_COMMITS, maxMerged = MAP_MERGED, now = Date.now(), hideReleased = true }) {
   const isIssue = (n) => n !== BOARD_ISSUE && !pulls.some((p) => p.number === n) && !item(n).pr;
-  const features = new Set(); const tasks = new Map(); const commits = [];
+  const features = new Set(); const tasks = new Map(); let commits = [];
   const cells = rows.flatMap((r) => [r.now, ...r.next].filter(Boolean).map((cell) => ({ who: r.who, cell })));
   for (const { cell } of cells) for (const n of refsOf(cell)) if (isIssue(n)) features.add(n);
   // Open pull requests: the ones a cell names (they belong to the cell's issues too) and the ones naming a feature.
@@ -469,6 +470,15 @@ export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item,
   for (const { who, cell } of cells) for (const n of refsOf(cell).filter((n) => features.has(n) && !open.has(n))) {
     const id = `plan:${n}:${who}`;
     if (!tasks.has(id)) tasks.set(id, { id, label: `#${n} planned`, title: cell, url: item(n).url, stage: "issue", who, features: [n] });
+  }
+  // Owner #598: "for features that are already released, you can remove it from the map". A released feature with no open
+  // pull request leaves the map (with its planned cells), and so do released tasks and their commits; the count stays.
+  let releasedHidden = 0;
+  if (hideReleased) {
+    const openFor = new Set([...tasks.values()].filter((t) => t.stage === "pr").flatMap((t) => t.features));
+    for (const n of [...features]) if (item(n).stage === "released" && !openFor.has(n)) { features.delete(n); releasedHidden++; }
+    for (const [id, t] of tasks) { t.features = t.features.filter((n) => features.has(n)); if (t.stage === "released" || !t.features.length) tasks.delete(id); }
+    commits = commits.filter((c) => tasks.has(c.task) && c.stage !== "released");
   }
   // Order: features by how many tasks hold them up, tasks under their features, commits under their task, agents under their commits.
   const T = [...tasks.values()]; const count = new Map();
@@ -512,6 +522,7 @@ export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item,
     return { gap, people: peopleOf(ss, [t]).concat(t.who && !ss.some((s) => s.who === t.who) && t.stage !== "pr" ? [{ who: short(t.who), slot: "author", cell: "" }] : []), blockers: blockersOf(ss, t.stage === "pr" ? [t] : []) };
   };
   return {
+    releasedHidden,
     features: F.map((n) => { const it = item(n); return { id: `f:${n}`, number: n, title: it.title, url: it.url, stage: it.stage, ...(it.version ? { version: it.version } : {}), ...(it.via ? { via: it.via } : {}), detail: featureDetail(n) }; }),
     tasks: tOrder.map((t) => ({ ...t, who: t.who ? short(t.who) : undefined, features: t.features.map((n) => `f:${n}`), detail: taskDetail(t) })),
     commits: cOrder.map(({ task, by, ...c }) => ({ ...c, tasks: [task], ...(by ? { agent: `a:${by}` } : {}) })),
@@ -670,7 +681,7 @@ function featureMap(app) {
   // Owner #569: feature → tasks → commits → agents, each box linked to the boxes it belongs to (many-to-many).
   const G = S.work?.graph; app.append($("h2", {}, "Features → tasks → commits → agents"));
   if (!G) { app.append($("p", { class: "muted" }, S.work?.graphError || S.work?.error || "feature map not loaded")); return; }
-  app.append($("div", { class: "legend muted" }, "Features are the issues on ", $("a", { href: S.work.boardUrl, target: "_blank", rel: "noopener" }, "board #232"), "; tasks are their pull requests (open, merged, or planned); commits are each pull request\u2019s newest; agents made the commits. Point at a box to follow its links; click it for the gap, who is on it, and what blocks it. ",
+  app.append($("div", { class: "legend muted" }, "Features are the issues on ", $("a", { href: S.work.boardUrl, target: "_blank", rel: "noopener" }, "board #232"), "; tasks are their pull requests (open, merged, or planned); commits are each pull request\u2019s newest; agents made the commits. " + (G.releasedHidden ? G.releasedHidden + " released feature" + (G.releasedHidden === 1 ? " is" : "s are") + " left off (done). " : "") + "Point at a box to follow its links; click it for the gap, who is on it, and what blocks it. ",
     ...["issue", "pr", "merged", "released"].map((k) => $("span", { class: "chip s-" + k }, $("i", {}), STAGE[k]))));
   const wrap = $("div", { class: "fmap" }); const svg = document.createElementNS(SVGNS, "svg"); wrap.append(svg);
   const box = {}; const byId = {}; const up = {}; const down = {}; const edges = [];
