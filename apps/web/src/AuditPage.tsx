@@ -9,7 +9,6 @@ import { rowTitle } from "./PasswordsPage";
 import type { ReactNode } from "react";
 import { t, useT, type TKey } from "./i18n";
 import { formatDate, FULL } from "./i18n/dates";
-import { DOWNLOAD_CAP_MAX_MB } from "./BrowserSettingsSection";
 
 const PAGE = 100;
 
@@ -87,7 +86,7 @@ const WORDS: Readonly<Record<string, TKey>> = {
  */
 export function capHint(kind: string, detail: string): string | undefined {
   if (kind !== "browser.download_refused" || !/per-file cap/.test(detail)) return undefined;
-  return t("audit.browser.capHint", { max: String(DOWNLOAD_CAP_MAX_MB) });
+  return t("audit.browser.capHint"); // no number: the bound is the browser disk, which this page does not know
 }
 
 /** Plain words for a kind; an unknown kind is shown as it is, so nothing is hidden. */
