@@ -70,7 +70,7 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact
           </span>
         ) : <button type="button" data-testid="downloads-clear" onClick={() => setAsk(true)} disabled={busy}>{tr("browser.dl.clear")}</button>) : null}
       </div>
-      {compact ? null : <form className="bp-row" onSubmit={(e) => void saveCap(e)}>
+      {compact ? null : <form className="bp-row" noValidate onSubmit={(e) => void saveCap(e)}>
         <label className="bp-field"><span>{tr("browser.dl.cap")}</span>
           <input type="number" data-testid="downloads-cap" min={1} max={10240} value={cap} onChange={(e) => setCap(e.target.value)} /></label>
         <button type="submit" data-testid="downloads-cap-save" disabled={busy}>{tr("browser.dl.capSave")}</button>
