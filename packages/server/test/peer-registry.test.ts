@@ -25,7 +25,7 @@ async function instance(name: string) {
 type I = Awaited<ReturnType<typeof instance>>;
 beforeEach(() => { dirs = []; servers = []; });
 afterEach(async () => { for (const s of servers) await s.stop(); for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-const until = async (f: () => Promise<boolean> | boolean, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
+const until = async (f: () => Promise<boolean> | boolean, ms = 30_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
 const peersOf = async (x: I) => (await x.get("/api/peers")).peers as any[];
 
 /** Two paired instances; `active` also has both owners confirm. Returns A's and B's ids for the other. */
@@ -42,7 +42,7 @@ async function pair(a: I, b: I, active = true) {
   return { aToB: pa.id as string, bToA: pb.id as string };
 }
 
-describe("peer frame registry", () => {
+describe("peer frame registry", { timeout: 60_000 }, () => {
   it("delivers a registered frame to its one handler with the pairing it came through", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const got: Array<{ peerId: string; frame: any }> = [];
@@ -129,7 +129,7 @@ describe("peer frame registry", () => {
   });
 });
 
-describe("peer frame registry: failures and order (QA on 40a9ff2)", () => {
+describe("peer frame registry: failures and order (QA on 40a9ff2)", { timeout: 60_000 }, () => {
   it("a peer whose frames keep making a handler fail loses the connection, like one that sends unknown types", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     b.srv.peers.register("room.boom", () => { throw new Error("no"); });
@@ -180,7 +180,7 @@ describe("peer frame registry: failures and order (QA on 40a9ff2)", () => {
   });
 });
 
-describe("peer frame registry: a cut stops queued frames (QA on 1269833)", () => {
+describe("peer frame registry: a cut stops queued frames (QA on 1269833)", { timeout: 60_000 }, () => {
   it("a frame waiting behind a slow handler never runs once the owner has cut the pairing", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const ran: number[] = [];

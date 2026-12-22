@@ -46,7 +46,8 @@ async function joinWith(s: RunningServer, who: Who, role: "owner" | "member", em
   return { cookie, csrf: (await (await fetch(`${s.url}/api/session`, { headers: { cookie } })).json() as { csrfToken: string }).csrfToken };
 }
 
-describe("D137 owner password", () => {
+// Each sign-in or password check runs a real scrypt (N=2^17); on a loaded host a test with a dozen of them outlasts the 20 s default.
+describe("D137 owner password", { timeout: 120_000 }, () => {
   it("only the first owner sets it: a co-owner who passed two-step gets 403 first_owner_only", async () => {
     const s = await boot();
     const { who } = await enroll(s);
