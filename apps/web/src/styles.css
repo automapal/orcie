@@ -1574,6 +1574,9 @@ select:disabled { opacity: .55; cursor: default; }
 /* A text-link button inside small muted text (Settings → Passwords, "Open passwords") is still a full tap target on a phone. */
 @media (max-width: 700px) { .admin-sub button.link { display: inline-flex; align-items: center; min-height: 44px; } }
 .cloud-key { font-size: 1.05em; letter-spacing: .04em; white-space: nowrap; }
+.cloud-user-code { font: 600 1.6em/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; margin: 4px 0 8px; user-select: all; }
+.cloud-approve-url { overflow-wrap: anywhere; }
+.cloud-lan-code { margin: 8px 0; }
 /* Tool-call timers: the running call's elapsed time and the turn total, readable on a phone. */
 .activity .elapsed { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .activity .count { font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -7,7 +7,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { tryAgainText, LAN_REFUSAL_TEXT } from "./notEncrypted";
 import { copyText } from "./copyText";
 import type { NameAvailability } from "./api";
-import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus, type CloudCert } from "./api";
+import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus, type CloudCert, type LanLink } from "./api";
+import { CodeInput, twoFactorErrorText } from "./TwoFactor";
 import { maskAccount } from "./account";
 import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 import { connectErrorLine } from "./connectError";
@@ -85,6 +86,21 @@ export function nameRefusal(code: string | undefined): string {
     case "public_fixed": return t("settings.cloud.name.publicFixed");
     case "not_registered": return t("settings.cloud.name.notRegistered");
     default: return t("settings.cloud.name.refused");
+  }
+}
+
+/** #2779: a refusal from the home-network link routes, in our own words; never server text. */
+export function lanLinkRefusal(e: unknown): string {
+  const code = e instanceof ApiError ? e.code : undefined;
+  switch (code) {
+    case "first_owner_only": return t("settings.host.firstOwner");
+    case "needs_two_step": return t("settings.cloud.lan.needsTwoStep");
+    case "code_required": return t("settings.cloud.lan.codeRequired");
+    case "bad_code": case "too_many_attempts": return twoFactorErrorText(e);
+    case "not_ready": case "request_expired": return t("settings.cloud.expired");
+    case "cloud_not_updated": return t("settings.cloud.lan.notUpdated");
+    case "name_taken": case "name_held": case "name_reserved": case "name_invalid": case "rate_limited": return nameRefusal(code);
+    default: return e instanceof ApiError && e.status === 429 ? twoFactorErrorText(e) : refusal(e);
   }
 }
 
@@ -170,10 +186,14 @@ function accessText(s: CloudStatus, tr: ReturnType<typeof useT>): string {
   return tr(s.tunnel === "on" ? "settings.cloud.access.exposed" : "settings.cloud.access.exposedNotYet");
 }
 
-export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = false }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudSetAccess" | "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; pollMs?: number;
+export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = false }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudSetAccess" | "cloudDisconnect" | "nameAvailability" | "lanLinkStart" | "lanLinkStatus" | "lanLinkConfirm" | "lanLinkCancel">>; onSignedOut: () => void; pollMs?: number;
   /** D99: the Google account this Orcie is linked to (from the session), shown masked. */
   account?: string | undefined;
-  /** D136: the page came in on the home-network listener, which refuses linking (lan_owner_power): say so before the click. */
+  /**
+   * #2779: the page came in on the home-network listener. Linking goes by the server's device-code flow (/api/cloud/lan-link):
+   * the name here, the short code typed at the cloud, then a confirm here (with a fresh two-step code over plain http).
+   * Without those routes the button is off with the D136 reason, as before.
+   */
   lan?: boolean }) {
   const tr = useT();
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
@@ -198,6 +218,24 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   }, [onSignedOut]);
   const load = useCallback(async () => { try { setS(await api.cloudStatus()); } catch (e) { fail(e); } }, [api, fail]);
   useEffect(() => { void load(); }, [load]);
+  // #2779: the home-network link. The flow is this session's at the server, so a reload picks it up where it was.
+  const lanFlow = lan && !!api.lanLinkStart && !!api.lanLinkStatus;
+  const [lk, setLk] = useState<LanLink | undefined>(undefined);
+  const [lanCode, setLanCode] = useState("");
+  const lanLoad = useCallback(async () => {
+    if (!lanFlow || !api.lanLinkStatus) return;
+    try {
+      const r = await api.lanLinkStatus();
+      if (r.state === "done") { setLk(undefined); await load(); } else setLk(r);
+    } catch (e) { fail(e); }
+  }, [lanFlow, api, load, fail]);
+  useEffect(() => { void lanLoad(); }, [lanLoad]);
+  const [lanTick, setLanTick] = useState(0);
+  useEffect(() => {
+    if (lk?.state !== "waiting" || pollMs <= 0) return;
+    const t = setTimeout(() => { void lanLoad().then(() => setLanTick((n) => n + 1)); }, pollMs);
+    return () => clearTimeout(t);
+  }, [lk?.state, pollMs, lanLoad, lanTick]);
   const waiting = s !== undefined && !s.registered && s.approveUrl !== undefined;
   // Follow along while something is on its way: the Connect approve, a name's approve, the tunnel opening.
   const opening = s?.registered === true && s.nameState === "active" && s.tunnel !== "on";
@@ -220,6 +258,33 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     // D99: link first. The name is claimed afterwards, from the linked Orcie, with no Google step.
     try { const approveUrl = await api.cloudRegister(); setStarted(true); setS((o) => ({ ...(o ?? { offered: true, registered: false, signInReady: false }), approveUrl })); }
     catch (e) { fail(e); }
+    finally { setBusy(false); }
+  }
+  async function lanStart() {
+    if (!api.lanLinkStart) return;
+    setBusy(true); setError(undefined);
+    try { const r = await api.lanLinkStart(name); setLanCode(""); setLk({ state: "waiting", userCode: r.userCode, linkUrl: r.linkUrl }); if (r.keyPrefix) setS((o) => (o ? { ...o, keyPrefix: r.keyPrefix } : o)); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setError({ text: lanLinkRefusal(e) }); }
+    finally { setBusy(false); }
+  }
+  async function lanConfirm() {
+    if (!api.lanLinkConfirm) return;
+    setBusy(true); setError(undefined);
+    try { await api.lanLinkConfirm(lanCode || undefined); setLanCode(""); setLk(undefined); await load(); }
+    catch (e) {
+      if (e instanceof SignedOutError) { onSignedOut(); return; }
+      setLanCode("");
+      setError({ text: lanLinkRefusal(e) });
+      // A refused code leaves the approval waiting; anything else may have ended it, so ask again.
+      if (!(e instanceof ApiError && (e.code === "bad_code" || e.code === "too_many_attempts" || e.code === "code_required"))) await lanLoad();
+    }
+    finally { setBusy(false); }
+  }
+  async function lanCancel() {
+    if (!api.lanLinkCancel) return;
+    setBusy(true); setError(undefined);
+    try { await api.lanLinkCancel(); setLk({ state: "none" }); setLanCode(""); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setError({ text: lanLinkRefusal(e) }); }
     finally { setBusy(false); }
   }
   async function claim() {
@@ -340,6 +405,30 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
             <div className="row cloud-disconnect-row"><button type="button" className="cloud-disconnect" data-testid="cloud-disconnect" disabled={busy} onClick={() => { setError(undefined); setConfirming(true); }}>{tr("settings.cloud.disconnect.open")}</button></div>
           )) : null}
         </>
+      ) : lanFlow && lk?.state === "waiting" ? (
+        <div data-testid="cloud-lan-waiting">
+          <p>{tr("settings.cloud.lan.waiting")}</p>
+          <p className="cloud-user-code" data-testid="cloud-user-code">{lk.userCode}</p>
+          <p className="cloud-approve-url"><a data-testid="cloud-link-url" href={lk.linkUrl} target="_blank" rel="noopener noreferrer">{lk.linkUrl}</a></p>
+          <KeyLine prefix={s.keyPrefix} testId="cloud-key" />
+          <p className="admin-sub">{tr("settings.cloud.approveExpires")}</p>
+          <div className="row"><button type="button" data-testid="cloud-lan-cancel" disabled={busy} onClick={() => void lanCancel()}>{tr("common.cancel")}</button></div>
+        </div>
+      ) : lanFlow && lk?.state === "confirm" ? (
+        <div data-testid="cloud-lan-confirm">
+          <p>{rich(tr("settings.cloud.lan.confirm"), { email: <b data-testid="cloud-lan-email">{lk.email}</b>, name: <code data-testid="cloud-lan-name-approved">{lk.name}</code> })}</p>
+          {lk.codeNeeded && !lk.twoStep ? <p className="error" role="alert" data-testid="cloud-lan-needs-two-step">{tr("settings.cloud.lan.needsTwoStep")}</p> : null}
+          {lk.codeNeeded && lk.twoStep ? (
+            <div className="cloud-lan-code">
+              <p className="admin-sub">{tr("settings.cloud.lan.codeLead")}</p>
+              <CodeInput value={lanCode} onChange={setLanCode} testId="cloud-lan-code" />
+            </div>
+          ) : null}
+          <div className="row">
+            {lk.codeNeeded && !lk.twoStep ? null : <button type="button" className="primary" data-testid="cloud-lan-confirm-yes" disabled={busy || (lk.codeNeeded && lanCode.length !== 6)} onClick={() => void lanConfirm()}>{tr("settings.cloud.lan.confirmYes")}</button>}
+            <button type="button" data-testid="cloud-lan-cancel" disabled={busy} onClick={() => void lanCancel()}>{tr("common.cancel")}</button>
+          </div>
+        </div>
       ) : waiting ? (
         <div data-testid="cloud-waiting">
           <p>{tr("settings.cloud.waiting")}</p>
@@ -360,8 +449,24 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
           {/* D110: the server's code says why; only our own words for it are shown. */}
           {s.connectError ? <p className="error" role="alert" data-testid="cloud-connect-error">{connectErrorLine(s.connectError)}</p>
             : started ? <p className="error" role="alert" data-testid="cloud-expired">{tr("settings.cloud.expired")}</p> : null}
-          {lan ? <p className="admin-sub" data-testid="cloud-connect-lan">{LAN_REFUSAL_TEXT.lan_owner_power}</p> : null}
-          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || lan} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
+          {lanFlow && lk?.state === "failed" ? <p className="error" role="alert" data-testid="cloud-connect-error">{connectErrorLine(lk.code)}</p> : null}
+          {lanFlow ? (
+            <>
+              {/* #2779: the name goes with the start, so the cloud approves this Orcie under it in one step. */}
+              <p className="admin-sub" data-testid="cloud-connect-lan">{tr("settings.cloud.lanCode")}</p>
+              <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-lan-name" availability={availability} domain={s.nameDomain ?? NAME_DOMAIN} />
+              <div className="cloud-suggest" data-testid="cloud-name-suggested">
+                <p className="admin-sub">{tr(suggested ? "settings.cloud.suggested" : "settings.cloud.suggestAsk")}</p>
+                <button type="button" data-testid="cloud-name-suggest" disabled={busy} onClick={() => { suggestTries.current = 0; newSuggestion(); }}>{tr(suggested ? "settings.cloud.another" : "settings.cloud.suggest")}</button>
+              </div>
+              <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || !nameOk} onClick={() => void lanStart()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
+            </>
+          ) : (
+            <>
+              {lan ? <p className="admin-sub" data-testid="cloud-connect-lan">{LAN_REFUSAL_TEXT.lan_owner_power}</p> : null}
+              <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || lan} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
+            </>
+          )}
         </>
       )}
       {error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}</p> : null}

@@ -205,6 +205,13 @@ export function safeHttpsUrl(v: unknown): string | undefined {
 /** An approve address: https on the Automapal cloud's own host only, so a bad answer can't send the owner to a look-alike page. */
 /** The domain the server says names live under: a lower-case DNS name or nothing (the fixed default then applies). */
 export const domainOf = (v: unknown): string | undefined => (typeof v === "string" && v.length <= 200 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(v) ? v : undefined);
+/** #2779: the device code as the cloud shows it, two groups of four consonants (WDJB-MJHT); anything else is never shown. */
+export const lanUserCode = (v: unknown): string | undefined => (typeof v === "string" && /^[BCDFGHJKMNPQRSTVWXZ]{4}-[BCDFGHJKMNPQRSTVWXZ]{4}$/.test(v) ? v : undefined);
+const keyPrefixOf = (v: unknown): string | undefined => (typeof v === "string" && /^(?:[A-Za-z0-9_-]{8}|[A-Za-z0-9_-]{16})$/.test(v) ? v : undefined);
+export interface LanLinkStart { userCode: string; linkUrl: string; keyPrefix?: string }
+/** #2779: GET /api/cloud/lan-link. `name` is the Orcie's name the cloud approved; `email` the account, plain text. */
+export type LanLink = { state: "none" } | { state: "done" } | { state: "failed"; code: string } | { state: "waiting"; userCode: string; linkUrl: string }
+  | { state: "confirm"; email: string; name: string; codeNeeded: boolean; twoStep: boolean };
 export function cloudUrl(v: unknown): string | undefined {
   const u = safeHttpsUrl(v);
   return u && CLOUD_HOSTS.includes(new URL(u).host) ? u : undefined;
@@ -1799,6 +1806,41 @@ export class Api {
     const approveUrl = state === "pending" ? cloudUrl(r?.approveUrl) : undefined;
     const code = state === "refused" && typeof r?.code === "string" && /^[a-z_]{1,40}$/.test(r.code) ? r.code : undefined;
     return { state, ...(approveUrl ? { approveUrl } : {}), ...(code ? { code } : {}) };
+  }
+  /**
+   * #2779 [automapal-orcie-fe-2]: link from the home-network page, device-code style (first owner only). The server starts the
+   * link over HTTPS and answers only the short code and the cloud's plain /link address; the owner types the code there.
+   */
+  async lanLinkStart(name: string): Promise<LanLinkStart> {
+    const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/lan-link/start", { name });
+    const userCode = lanUserCode(r.userCode);
+    const linkUrl = cloudUrl(r.linkUrl);
+    if (!userCode || !linkUrl) throw new ApiError(502, "cloud_unreachable");
+    return { userCode, linkUrl, ...(keyPrefixOf(r.keyPrefix) ? { keyPrefix: keyPrefixOf(r.keyPrefix)! } : {}) };
+  }
+  /** #2779: where this session's home-network link is. An answer that doesn't check out reads as "none". */
+  async lanLinkStatus(): Promise<LanLink> {
+    const r = await this.call<Record<string, unknown>>("GET", "/api/cloud/lan-link");
+    const text = (v: unknown) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "").slice(0, 200) : "");
+    switch (r.state) {
+      case "done": return { state: "done" };
+      case "failed": return { state: "failed", code: typeof r.code === "string" && /^[a-z0-9_]{1,40}$/.test(r.code) ? r.code : "other" };
+      case "confirm": return { state: "confirm", email: text(r.email), name: typeof r.name === "string" && checkName(r.name) === "ok" ? r.name : "", codeNeeded: r.codeNeeded === true, twoStep: r.twoStep === true };
+      case "waiting": {
+        const userCode = lanUserCode(r.userCode);
+        const linkUrl = cloudUrl(r.linkUrl);
+        return userCode && linkUrl ? { state: "waiting", userCode, linkUrl } : { state: "none" };
+      }
+      default: return { state: "none" };
+    }
+  }
+  /** #2779: yes to the account the cloud approved. Over plain http a fresh two-step code goes with it (code_required, needs_two_step, bad_code). */
+  async lanLinkConfirm(code?: string): Promise<void> {
+    await this.call<unknown>("POST", "/api/cloud/lan-link/confirm", code ? { code } : {});
+  }
+  /** #2779: stop this session's home-network link; one approved at the cloud is deleted there again. */
+  async lanLinkCancel(): Promise<void> {
+    await this.call<unknown>("POST", "/api/cloud/lan-link/cancel", {});
   }
   /** C0: start connecting; the owner approves at the returned cloud address. Throws ApiError with 2fa_required, cloud_unavailable, already_registered or cloud_unreachable. */
   async cloudRegister(name?: string): Promise<string> {

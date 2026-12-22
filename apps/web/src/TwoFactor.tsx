@@ -32,7 +32,7 @@ export function tooManySetupCodes(retryAfter?: number): string {
 
 const digitsOnly = (s: string) => s.replace(/[^0-9]/g, "").slice(0, 6);
 
-function CodeInput({ value, onChange, testId = "twofa-code", autoFocus = true }: { value: string; onChange: (v: string) => void; testId?: string; autoFocus?: boolean }) {
+export function CodeInput({ value, onChange, testId = "twofa-code", autoFocus = true }: { value: string; onChange: (v: string) => void; testId?: string; autoFocus?: boolean }) {
   const tr = useT();
   return (
     <input data-testid={testId} className="code-input" value={value} onChange={(e) => onChange(digitsOnly(e.target.value))}

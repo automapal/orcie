@@ -130,25 +130,58 @@ test("via public takes the URL check's banner away", async ({ page }) => {
 });
 
 // Owner bug on the home server (commander): over the LAN listener, Settings → Connections offered "Sign in … to link this
-// Orcie", and the click said only "That didn't work". The server refuses it there (lan_owner_power), so the button is off up
-// front with the reason, and a refused register would say the same. GET /api/cloud is mocked as offered, not linked.
+// Orcie", and the click said only "That didn't work". #2779 [automapal-orcie-fe-2]: there it now links by the server's
+// device-code flow (/api/cloud/lan-link): name, short code at the cloud, then Finish here with a fresh two-step code. GET
+// /api/cloud and the lan-link routes are mocked (the test server has no cloud); /api/cloud/register is never called.
 for (const [w, h] of [[1280, 800], [390, 844]] as const) {
-  test(`via lan: the cloud link is off, with the reason, at ${w}`, async ({ page }) => {
+  test(`via lan: link by short code, then finish with a two-step code, at ${w}`, async ({ page }) => {
     await signInAsOwner(page.request);
     await page.setViewportSize({ width: w, height: h });
     await asLan(page);
+    let linked = false;
+    let state: Record<string, unknown> = { state: "none" };
     await page.route("**/api/cloud", (route) => route.request().method() === "GET"
-      ? route.fulfill({ json: { offered: true, registered: false, signInReady: false } }) : route.fallback());
+      ? route.fulfill({ json: linked ? { offered: true, registered: true, signInReady: true, instanceId: "inst_1" } : { offered: true, registered: false, signInReady: false } })
+      : route.fallback());
     let registered = 0;
     await page.route("**/api/cloud/register", (route) => { registered++; return route.fulfill({ status: 403, json: { error: "lan_owner_power" } }); });
+    let started: unknown;
+    let confirmed: unknown;
+    await page.route("**/api/cloud/lan-link**", async (route) => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (path.endsWith("/start")) {
+        started = req.postDataJSON();
+        state = { state: "waiting", userCode: "WDJB-MJHT", linkUrl: "https://orcie.automapal.com/link" };
+        return route.fulfill({ json: { userCode: "WDJB-MJHT", linkUrl: "https://orcie.automapal.com/link", keyPrefix: "abcdEFGH", expiresIn: 600 } });
+      }
+      if (path.endsWith("/confirm")) { confirmed = req.postDataJSON(); linked = true; state = { state: "done" }; return route.fulfill({ json: { state: "done", name: "ann-mac" } }); }
+      if (path.endsWith("/cancel")) { state = { state: "none" }; return route.fulfill({ json: { ok: true } }); }
+      return route.fulfill({ json: state });
+    });
     await page.goto("/settings/connections");
     const go = page.getByTestId("cloud-connect");
-    await expect(go).toBeVisible();
     await expect(go).toHaveText("Sign in to link this Orcie");
-    await expect(go).toBeDisabled();
-    await expect(page.getByTestId("cloud-connect-lan")).toHaveText("This can't be done over the home-network address, because it isn't encrypted. Open Orcie on the computer itself or through an SSH tunnel.");
-    expect(registered).toBe(0);
+    await expect(page.getByTestId("cloud-connect-lan")).toContainText("linking uses a short code");
+    await page.getByTestId("cloud-lan-name").fill("ann-mac");
+    await expect(go).toBeEnabled();
+    await go.click();
+    await expect(page.getByTestId("cloud-user-code")).toHaveText("WDJB-MJHT");
+    await expect(page.getByTestId("cloud-link-url")).toHaveAttribute("href", "https://orcie.automapal.com/link");
+    expect(started).toEqual({ name: "ann-mac" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: test.info().outputPath(`d136-cloud-lan-${w}.png`), fullPage: true });
+    // The owner types the code at the cloud and approves; the page follows the server to the confirm step.
+    state = { state: "confirm", email: "ann@example.com", name: "ann-mac", codeNeeded: true, twoStep: true };
+    await expect(page.getByTestId("cloud-lan-confirm")).toContainText("ann@example.com");
+    const yes = page.getByTestId("cloud-lan-confirm-yes");
+    await expect(yes).toBeDisabled();
+    await page.getByTestId("cloud-lan-code").fill("123456");
+    await yes.click();
+    await expect(page.getByTestId("cloud-lan-confirm")).toHaveCount(0);
+    await expect(page.getByTestId("cloud-connect")).toHaveCount(0);
+    expect(confirmed).toEqual({ code: "123456" });
+    expect(registered).toBe(0);
+    await page.screenshot({ path: test.info().outputPath(`d136-cloud-lan-done-${w}.png`), fullPage: true });
   });
 }
