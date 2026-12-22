@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { claudeSignInPlan, createClaudeProvider, locateBin, redactTokens, signInCommand } from "../src/adapters/claude-provider.js";
+import { claudeSignInPlan, signInImage, createClaudeProvider, locateBin, redactTokens, signInCommand } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 
 let dir = "";
@@ -14,7 +14,7 @@ const TOKEN = `sk-ant-oat01-${"Zq9".repeat(20)}`;
 describe("claude sign-in where the CLI is missing", () => {
   it("uses the host CLI when there is one, the agent image when not, nothing when neither", () => {
     expect(signInCommand({ claudeBin: "/home/u/.local/bin/claude", image: "orcie-agent:1" })).toEqual({ cmd: "/home/u/.local/bin/claude", args: ["setup-token"] });
-    expect(signInCommand({ dockerBin: "/usr/bin/docker", image: "orcie-agent:0.1.123" })).toEqual({ cmd: "/usr/bin/docker", args: ["run", "--rm", "-it", "--entrypoint", "claude", "orcie-agent:0.1.123", "setup-token"] });
+    expect(signInCommand({ dockerBin: "/usr/bin/docker", image: "orcie-agent:0.1.123" })).toEqual({ cmd: "/usr/bin/docker", args: ["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint", "claude", "orcie-agent:0.1.123", "setup-token"] });
     expect(signInCommand({})).toBeUndefined();
   });
 
@@ -40,7 +40,7 @@ describe("claude sign-in where the CLI is missing", () => {
     // The stub stands in for the docker binary: same arguments, found by path.
     await createClaudeProvider({ runtime: {} as never, credentials, agentToken: () => undefined, signInCmd: { cmd: stub, args: plan.args } }).signIn();
     expect(credentials.get("provider", "claude")).toBe(TOKEN);
-    expect(readFileSync(argsFile, "utf8").trim().split("\n")).toEqual(["run", "--rm", "-it", "--entrypoint", "claude", "orcie-agent:test", "setup-token"]);
+    expect(readFileSync(argsFile, "utf8").trim().split("\n")).toEqual(["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint", "claude", "orcie-agent:test", "setup-token"]);
     expect(logged.join("\n")).not.toContain(TOKEN);
   });
 
@@ -105,5 +105,17 @@ describe("claude sign-in where the CLI is missing", () => {
     expect(viaImage.notice).toMatch(/inside the agent image/);
     expect(claudeSignInPlan({ paste: false })).toEqual({ skipRun: true });
     expect(claudeSignInPlan({ paste: true, claudeBin: "/b/claude", image: "i:1" })).toEqual({ skipRun: true });
+  });
+
+  it("QA-1: the image run mounts no host path and passes no environment, network, device or privilege flag", () => {
+    const args = signInCommand({ dockerBin: "docker", image: "orcie-agent:x" })!.args;
+    expect(args.filter((a) => /^(-v|--volume|--mount|-e|--env|--env-file|--privileged|--network|--net|--pid|--userns|--device)/.test(a) || a.includes("/"))).toEqual([]);
+  });
+
+  it("the sign-in image is this build's agent image in Docker mode, a custom image as set, none in fake mode", () => {
+    expect(signInImage({ mode: "docker", image: "orcie-agent:0.1.1" }, "orcie-agent:0.1.9")).toBe("orcie-agent:0.1.9");
+    expect(signInImage({ mode: "docker", image: "my/agent:1" }, "orcie-agent:0.1.9")).toBe("my/agent:1");
+    expect(signInImage({ mode: "fake", image: "orcie-agent:1" }, "orcie-agent:0.1.9")).toBeUndefined();
+    expect(signInImage(undefined, "orcie-agent:0.1.9")).toBeUndefined();
   });
 });
