@@ -1,6 +1,7 @@
 #!/bin/sh
 # D139(b): signs what a release publishes, for installs through the mirror (orcie.automapal.com/releases), where install.sh
-# can't get checksums from GitHub. Writes SHA256SUMS (the Orcie tarball and the four Node tarballs install.sh may fetch) and
+# can't get checksums from GitHub. Writes SHA256SUMS (the Orcie tarball, the four Node tarballs install.sh may fetch, and each
+# single binary orcie-<version>-<platform>-<arch> that is in the folder, #643) and
 # SHA256SUMS.sig (ed25519 over SHA256SUMS) into the folder. Refuses a key whose public half isn't the one pinned in
 # scripts/install.sh, so nothing is signed that installs would refuse. The private key comes from the vault for this run
 # only; this script never prints or copies it. Author: automapal-backend-dev.
@@ -30,6 +31,12 @@ for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
   line="$(grep -E "^[0-9a-f]{64}  $n\$" "$nodesums" || true)"
   [ -n "$line" ] || { echo "no $n in $nodesums" >&2; rm -f "$out"; exit 1; }
   printf '%s\n' "$line" >> "$out"
+done
+# #643: the single binaries are optional (a release may have none yet); each one that is here is listed, so install.sh on
+# the mirror can check it. One that isn't listed is never installed from the mirror.
+for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
+  b="orcie-$version-$p"
+  if [ -f "$dir/$b" ]; then printf '%s  %s\n' "$(sha "$dir/$b")" "$b" >> "$out"; fi
 done
 openssl pkeyutl -sign -inkey "$key" -rawin -in "$out" -out "$dir/SHA256SUMS.sig.new"
 # Check it the way install.sh will, with the pinned key, before publishing either file.

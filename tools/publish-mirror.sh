@@ -5,6 +5,10 @@
 #
 #   tools/publish-mirror.sh <version> <folder with orcie-<version>.tar.gz and its .sha256> <the release's stamped install.sh>
 #
+# The folder may also hold the single binaries, orcie-<version>-<platform>-<arch>, each with its .sha256 (#643). Each one there
+# is checked against its .sha256, staged, and listed in the signed SHA256SUMS; one without a .sha256, or that doesn't match it,
+# stops the run before anything is uploaded.
+#
 # 1. The release key goes into a 0600 temp file for this run only, removed on exit, never printed: from ORCIE_RELEASE_KEY_FILE
 #    if set (a PEM file), else from the macOS login keychain (service ORCIE_RELEASE_KEY_SERVICE, default
 #    orcie-release-signing-key, holding the base64 of the PEM).
@@ -41,9 +45,16 @@ chmod 600 "$key"
 stage="$work/stage"; nd="$stage/node/v$node_version"
 mkdir -p "$stage/$ver" "$nd"
 cp "$assets/orcie-$ver.tar.gz" "$assets/orcie-$ver.tar.gz.sha256" "$stage/$ver/"
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
+  b="orcie-$ver-$p"
+  [ -f "$assets/$b" ] || continue
+  [ -f "$assets/$b.sha256" ] || { echo "no $assets/$b.sha256; nothing uploaded" >&2; exit 1; }
+  [ "$(cut -d' ' -f1 < "$assets/$b.sha256")" = "$(sha "$assets/$b")" ] || { echo "$b didn't match its .sha256; nothing uploaded" >&2; exit 1; }
+  cp "$assets/$b" "$assets/$b.sha256" "$stage/$ver/"
+done
 dist="${ORCIE_NODE_DIST:-https://nodejs.org/dist}/v$node_version"
 curl -fsSL --proto '=https,file' -o "$nd/SHASUMS256.txt" "$dist/SHASUMS256.txt" || { echo "couldn't get Node's SHASUMS256.txt" >&2; exit 1; }
-sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
   n="node-v$node_version-$p.tar.gz"
   want="$(grep -E "^[0-9a-f]{64}  $n\$" "$nd/SHASUMS256.txt" | cut -d' ' -f1 || true)"
