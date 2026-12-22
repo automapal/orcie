@@ -43,12 +43,15 @@ describe("DownloadsSection (#568)", () => {
     await waitFor(() => expect(screen.getByTestId("downloads-error")).toBeTruthy());
     expect(screen.getByTestId("downloads-list")).toBeTruthy();
   });
-  it("sets the cap, and refuses a value outside 1..10240 without a call", async () => {
+  it("sets the cap, and refuses a value that isn't a whole number of at least 1 without a call (the upper bound is the server's)", async () => {
     const api = setup();
     await waitFor(() => screen.getByTestId("downloads-cap"));
-    fireEvent.change(screen.getByTestId("downloads-cap"), { target: { value: "20000" } });
-    fireEvent.click(screen.getByTestId("downloads-cap-save"));
+    for (const v of ["0", "1.5", ""]) {
+      fireEvent.change(screen.getByTestId("downloads-cap"), { target: { value: v } });
+      fireEvent.click(screen.getByTestId("downloads-cap-save"));
+    }
     expect(api.setBrowserDownloadCap).not.toHaveBeenCalled();
+    expect(screen.getByTestId("downloads-cap")).not.toHaveAttribute("max");
     fireEvent.change(screen.getByTestId("downloads-cap"), { target: { value: "500" } });
     fireEvent.click(screen.getByTestId("downloads-cap-save"));
     await waitFor(() => expect(api.setBrowserDownloadCap).toHaveBeenCalledWith(500));
