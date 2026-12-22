@@ -2,8 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { serviceToken, signInAsOwner } from "./helpers";
 
 // #558: the Local model card on Settings → AI providers, local models in Hire and Resources, the model_not_for_provider
-// refusal shown in Resources, and forgetting an endpoint. Run against fe-2's 558-local-web UI with the server routes
-// stubbed here, so no local model server or server-side #558 slice is needed. Author: automapal-orcie-fe-4 [automapal-orcie-fe-4].
+// refusal shown in Resources, and forgetting an endpoint. The server routes are on main, but adding or checking an
+// endpoint probes its base URL (probeLocal) and e2e has no local model server, so the endpoint routes are stubbed here.
+// Author: automapal-orcie-fe-4 [automapal-orcie-fe-4].
 
 type LocalEndpoint = {
   id: string; providerId: "local"; label: string; signedIn: boolean; kind: "key"; addedAt: string;
@@ -105,8 +106,8 @@ for (const loc of LOCALES) for (const [width, height] of WIDTHS) {
     await page.getByTestId("local-add-url").fill("http://192.168.1.20:8000");
     await page.getByTestId("local-add-key").fill("sk-local-test-secret");
     await page.getByTestId("local-add-save").click();
-    expect(added).toEqual([{ label: "Office GPU", baseUrl: "http://192.168.1.20:8000", key: "sk-local-test-secret" }]);
     await expect(page.getByTestId(`local-endpoint-${OFFICE_ID}`)).toBeVisible();
+    await expect.poll(() => added).toEqual([{ label: "Office GPU", baseUrl: "http://192.168.1.20:8000", key: "sk-local-test-secret" }]);
     await expect(page.getByTestId("providers-note")).toHaveText(W.added);
     await expect(page.getByTestId(`local-url-${OFFICE_ID}`)).toContainText("http://192.168.1.20:8000");
     await expect(page.getByTestId(`local-url-${OFFICE_ID}`)).toContainText(W.hasKey);
@@ -190,6 +191,6 @@ for (const loc of LOCALES) for (const [width, height] of WIDTHS) {
     await expect(page.getByTestId(`local-endpoint-${OFFICE_ID}`)).toHaveCount(0);
     await expect(page.getByTestId(`local-endpoint-${LAB_ID}`)).toBeVisible();
     await expect(page.getByTestId("providers-note")).toHaveText(W.removed);
-    expect(deleted).toEqual([OFFICE_ID]);
+    await expect.poll(() => deleted).toEqual([OFFICE_ID]);
   });
 }
