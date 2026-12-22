@@ -72,7 +72,8 @@ tools/check-notice-refs.sh "$pkg" || exit 1
 # Every file of the release must reach the tarball (npm drops some names by default): compare the two lists.
 # Both lists go through the same byte-order sort (LC_ALL=C): a locale-aware sort ordered them differently on a Mac.
 ( cd "$pkg" && find . -type f | sed 's|^\./||' | LC_ALL=C sort ) > "$out/files.want"
-( cd "$pkg" && npm pack --dry-run --json --ignore-scripts 2>/dev/null ) | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(j[0].files.map(f=>f.path).join("\n"))' | LC_ALL=C sort > "$out/files.got"
+# npm 10/11 print an array of packs, npm 12 an object keyed by package name.
+( cd "$pkg" && npm pack --dry-run --json --ignore-scripts 2>/dev/null ) | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));const p=Array.isArray(j)?j[0]:Object.values(j)[0];console.log(p.files.map(f=>f.path).join("\n"))' | LC_ALL=C sort > "$out/files.got"
 if ! diff -q <(grep -vx 'package.json' "$out/files.want") <(grep -vx 'package.json' "$out/files.got") >/dev/null; then echo "npm pack would not ship the release as it is:" >&2; diff "$out/files.want" "$out/files.got" | head -20 >&2; exit 1; fi
 rm -f "$out/files.want" "$out/files.got"
 tgz="$(cd "$pkg" && npm pack --ignore-scripts --pack-destination "$out" 2>/dev/null | tail -1)"
