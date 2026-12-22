@@ -86,6 +86,18 @@ describe("C3 part 3b: the asker side of a pairing's DM", () => {
     expect(last).toBe(429);
   });
 
+  it("C3 test 12 [automapal-orcie-be-3]: sending while the link is down is 409 peer_offline and stores nothing as sent", async () => {
+    const { a, b, url } = await setup();
+    await a.srv.stop(); servers = servers.filter((s) => s !== a.srv); // A goes away; the pairing stays active on B
+    await until(async () => (await peersOf(b))[0].connected === false);
+    expect((await peersOf(b))[0].state).toBe("active");
+    const r = await b.call("POST", url(), { text: "anyone there?" });
+    expect(r.status).toBe(409);
+    expect((await j(r)).code).toBe("peer_offline");
+    expect((await b.get(url())).messages).toEqual([]);
+    expect(await b.audit("peer.dm_sent")).toEqual([]);
+  });
+
   it("lists the pairing's conversation on the owner side", async () => {
     const { a, b, ada, url } = await setup();
     await b.call("POST", url(), { text: "hi" });
