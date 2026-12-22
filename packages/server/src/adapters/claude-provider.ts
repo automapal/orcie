@@ -35,6 +35,8 @@ export function claudeProviderKeys(credentials: CredentialStore) {
 }
 const TOKEN_PATTERN = /sk-ant-[A-Za-z0-9_-]{20,}/;
 
+/** Output with every token-shaped string hidden, for anything that is shown or logged. */
+export const redactTokens = (text: string): string => text.replace(new RegExp(TOKEN_PATTERN.source, "g"), "sk-ant-…(hidden)");
 /** Pulls the long-lived subscription token out of the CLI's sign-in output. */
 export const extractToken = (output: string): string | undefined => TOKEN_PATTERN.exec(output)?.[0];
 
@@ -75,6 +77,13 @@ export function signInCommand(o: { claudeBin?: string; dockerBin?: string; image
   return undefined;
 }
 
+/** What `orcie provider signin claude` runs: the host CLI, else the agent image, else (or with --paste) straight to the paste prompt. */
+export function claudeSignInPlan(o: { paste: boolean; claudeBin?: string; dockerBin?: string; image?: string }): { signInCmd?: { cmd: string; args: string[] }; skipRun: boolean; notice?: string } {
+  const plan = o.paste ? undefined : signInCommand({ ...(o.claudeBin ? { claudeBin: o.claudeBin } : {}), ...(o.dockerBin ? { dockerBin: o.dockerBin } : {}), ...(o.image ? { image: o.image } : {}) });
+  return { ...(plan ? { signInCmd: plan } : {}), skipRun: !plan,
+    ...(!o.paste && !o.claudeBin && plan ? { notice: "The Claude CLI is not on this computer: signing in with the one inside the agent image." } : {}) };
+}
+
 /** Folders a program may live in that root's PATH under sudo lacks: the usual installs, the sudo-ing user's own, and Orcie's Node. */
 export function extraBinDirs(env: NodeJS.ProcessEnv, nodeDir: string): string[] {
   const home = env["SUDO_USER"] && env["SUDO_USER"] !== "root" ? `/home/${env["SUDO_USER"]}` : env["HOME"];
@@ -90,10 +99,21 @@ export function locateBin(name: string, o: { env: NodeJS.ProcessEnv; nodeDir: st
 
 const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args: ["setup-token"] }) => new Promise<string>((resolve, reject) => {
   const child = spawn(c.cmd, c.args, { stdio: ["inherit", "pipe", "inherit"] });
-  let out = "";
-  child.stdout.on("data", (d: Buffer) => { out += d.toString(); process.stdout.write(d); });
+  let out = ""; let pending = "";
+  // #191: the owner sees the tool's output, but never the token itself: it goes to the provider store, not the terminal or a service log.
+  const echo = (text: string) => { process.stdout.write(redactTokens(text)); };
+  child.stdout.on("data", (d: Buffer) => {
+    const s = d.toString(); out += s; pending += s;
+    // Show text at once (a prompt has no newline), but hold back anything that may be, or become, a token.
+    const at = pending.lastIndexOf("sk-ant");
+    let keep = "";
+    if (at >= 0) { const run = /^sk-ant[A-Za-z0-9_-]*/.exec(pending.slice(at))![0]; if (at + run.length === pending.length) { keep = pending.slice(at); pending = pending.slice(0, at); } }
+    else for (let k = 5; k >= 1; k--) if (pending.endsWith("sk-ant".slice(0, k))) { keep = pending.slice(-k); pending = pending.slice(0, -k); break; }
+    if (pending) echo(pending);
+    pending = keep;
+  });
   child.on("error", reject);
-  child.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(`claude sign-in exited with code ${code}`))));
+  child.on("close", (code) => { if (pending) echo(pending); pending = ""; return code === 0 ? resolve(out) : reject(new Error(`claude sign-in exited with code ${code}`)); });
 });
 
 export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {

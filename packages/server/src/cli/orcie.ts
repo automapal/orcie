@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { Writable } from "node:stream";
-import { createClaudeProvider, locateBin, signInCommand } from "../adapters/claude-provider.js";
+import { createClaudeProvider, locateBin, claudeSignInPlan } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
 import { readSettings, imagesFor, browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, SETUP_HELP, uninstall, up, validPort, type Deps } from "./ops.js";
@@ -227,14 +227,13 @@ const deps: Deps = {
     const dockerBin = locateBin("docker", found);
     const st = readSettings(deps);
     const image = st && st.mode === "docker" ? (st.image.startsWith("orcie-agent:") ? imagesFor(deps.buildId).agent : st.image) : undefined;
-    const plan = paste ? undefined : signInCommand({ ...(claudeBin ? { claudeBin } : {}), ...(dockerBin ? { dockerBin } : {}), ...(image ? { image } : {}) });
-    if (!paste && !claudeBin && plan) console.log("The Claude CLI is not on this computer: signing in with the one inside the agent image.");
+    const sp = claudeSignInPlan({ paste: !!paste, ...(claudeBin ? { claudeBin } : {}), ...(dockerBin ? { dockerBin } : {}), ...(image ? { image } : {}) });
+    if (sp.notice) console.log(sp.notice);
     return createClaudeProvider({
     runtime, credentials, agentToken: () => undefined,
     askToken: () => askHidden(),
-    ...(plan ? { signInCmd: plan } : {}),
-    ...(paste ? { runSignIn: async () => "" } : {}), // --paste: do not run the tool, go straight to the prompt
-    ...(!paste && !plan ? { runSignIn: async () => "" } : {}), // no CLI and no image: straight to the paste prompt
+    ...(sp.signInCmd ? { signInCmd: sp.signInCmd } : {}),
+    ...(sp.skipRun ? { runSignIn: async () => "" } : {}), // --paste, or no CLI and no image: straight to the paste prompt
     }).signIn();
   },
 };

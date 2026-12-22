@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createClaudeProvider, locateBin, signInCommand } from "../src/adapters/claude-provider.js";
+import { claudeSignInPlan, createClaudeProvider, locateBin, redactTokens, signInCommand } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 
 let dir = "";
@@ -50,5 +50,60 @@ describe("claude sign-in where the CLI is missing", () => {
     const credentials = openFileCredentials(dir, "default");
     await expect(createClaudeProvider({ runtime: {} as never, credentials, agentToken: () => undefined, signInCmd: { cmd: stub, args: [] } }).signIn()).rejects.toThrow(/exited with code 125/);
     expect(credentials.get("provider", "claude")).toBeUndefined();
+  });
+
+  it("never writes the token to the terminal, even split across chunks, and mounts no host path (#191)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-csi-"));
+    const stub = join(dir, "docker");
+    writeFileSync(stub, `#!/bin/sh\nprintf 'Your token: %s' "${TOKEN.slice(0, 25)}"\nsleep 0.2\nprintf '%s\\n' "${TOKEN.slice(25)}"\n`);
+    chmodSync(stub, 0o755);
+    const credentials = openFileCredentials(dir, "default");
+    const shown: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation(((c: unknown) => { shown.push(String(c)); return true; }) as never);
+    const plan = signInCommand({ image: "orcie-agent:test" })!;
+    expect(plan.args.join(" ")).not.toMatch(/(^| )(-v|--volume|--mount)\b/);
+    await createClaudeProvider({ runtime: {} as never, credentials, agentToken: () => undefined, signInCmd: { cmd: stub, args: plan.args } }).signIn();
+    expect(credentials.get("provider", "claude")).toBe(TOKEN);
+    expect(shown.join("")).not.toContain(TOKEN.slice(0, 30));
+    expect(shown.join("")).toContain("Your token:");
+    expect(redactTokens(`a ${TOKEN} b`)).toBe("a sk-ant-…(hidden) b");
+  });
+
+  it("shows a prompt that has no newline at once (#191)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-csi-"));
+    const stub = join(dir, "docker");
+    writeFileSync(stub, `#!/bin/sh\nprintf 'Paste code here > '\nsleep 1\nprintf '%s\\n' "${TOKEN}"\n`);
+    chmodSync(stub, 0o755);
+    const shown: string[] = []; let atPrompt = false;
+    vi.spyOn(process.stdout, "write").mockImplementation(((c: unknown) => { shown.push(String(c)); return true; }) as never);
+    const done = createClaudeProvider({ runtime: {} as never, credentials: openFileCredentials(dir, "default"), agentToken: () => undefined, signInCmd: { cmd: stub, args: [] } }).signIn();
+    await new Promise<void>((r) => { const t = setInterval(() => { if (shown.join("").includes("Paste code here")) { atPrompt = true; clearInterval(t); r(); } }, 20); setTimeout(() => { clearInterval(t); r(); }, 800); });
+    expect(atPrompt).toBe(true);
+    await done;
+    expect(shown.join("")).not.toContain(TOKEN.slice(0, 30));
+  });
+
+  it("hides a second token that starts in the chunk that ends the first (#191)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-csi-"));
+    const stub = join(dir, "docker");
+    const second = `sk-ant-oat01-${"Qw7".repeat(20)}`;
+    writeFileSync(stub, `#!/bin/sh\nprintf '%s sk-ant-oat01-Qw7Qw7Qw7' "${TOKEN}"\nsleep 0.3\nprintf '%s\\n' "${second.slice(22)}"\n`);
+    chmodSync(stub, 0o755);
+    const shown: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation(((c: unknown) => { shown.push(String(c)); return true; }) as never);
+    await createClaudeProvider({ runtime: {} as never, credentials: openFileCredentials(dir, "default"), agentToken: () => undefined, signInCmd: { cmd: stub, args: [] } }).signIn();
+    const all = shown.join("");
+    expect(all).not.toContain("Qw7");
+    expect(all).not.toContain(TOKEN.slice(0, 30));
+  });
+
+  it("wiring: host CLI wins, else the image with a notice, else the paste prompt; --paste never runs a tool", () => {
+    expect(claudeSignInPlan({ paste: false, claudeBin: "/b/claude", dockerBin: "/b/docker", image: "i:1" })).toEqual({ signInCmd: { cmd: "/b/claude", args: ["setup-token"] }, skipRun: false });
+    const viaImage = claudeSignInPlan({ paste: false, dockerBin: "/b/docker", image: "i:1" });
+    expect(viaImage.signInCmd?.args.slice(-2)).toEqual(["i:1", "setup-token"]);
+    expect(viaImage.skipRun).toBe(false);
+    expect(viaImage.notice).toMatch(/inside the agent image/);
+    expect(claudeSignInPlan({ paste: false })).toEqual({ skipRun: true });
+    expect(claudeSignInPlan({ paste: true, claudeBin: "/b/claude", image: "i:1" })).toEqual({ skipRun: true });
   });
 });
