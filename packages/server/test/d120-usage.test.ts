@@ -186,6 +186,13 @@ describe("D120: the view", () => {
     const old = usageView("7d", [{ ...changed[0]!, providerId: "", model: "" }], undefined, now, () => "Mia");
     expect(old.agents[0]).toMatchObject({ costUsd: 0.25 }); // deepseek, the agent's model now
   });
+  it("a local agent whose ran id differs from its set model gets no ranDiffers (#558: the CLI reports the alias); a claude one does", () => {
+    const row = (providerId: string): UsageRow => ({ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId, model: "qwen3-30b-a3b", turns: 1, inputTokens: 1, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 1, estTurns: 0 });
+    const view = (providerId: string) => usageView("7d", [row(providerId)], undefined, () => ({ name: "Ada", providerId, model: "qwen" }), () => "Mia").agents[0]!;
+    expect(view("local")).toMatchObject({ ranModel: "qwen3-30b-a3b" });
+    expect(view("local")).not.toHaveProperty("ranDiffers");
+    expect(view("claude")).toMatchObject({ ranDiffers: true });
+  });
   it("the range starts today, 6 days back, or 29 days back (UTC)", () => {
     const at = new Date("2026-12-14T23:59:00Z");
     expect(usageFromDay("today", at)).toBe("2026-12-14");
@@ -301,5 +308,21 @@ describe("#474: usage rows carry the provider account", () => {
     u.count({ ...base, providerAccountId: "a1" });
     const rows = store.rows("2026-12-01");
     expect(rows.map((r) => [r.providerAccountId, r.turns]).sort()).toEqual([["a1", 2], ["default", 1]]);
+  });
+});
+
+describe("#454: usage per model that ran", () => {
+  const r = (model: string, out: number, turns: number, providerId = "host") => ({ day: "2026-12-14", personKey: "p_mia", agentId: "mac", providerId, model, turns, inputTokens: 10 * out, cacheWriteTokens: 0, cacheReadTokens: 5, outputTokens: out, estTurns: 0 });
+  it("models lists each model's tokens and turns, most priced tokens first, summing days and people", () => {
+    const rows = [r("sonnet", 100, 2), { ...r("sonnet", 50, 1), day: "2026-12-13", personKey: "p_owner" }, r("claude-opus-4-1", 400, 1)];
+    const v = usageView("7d", rows, undefined, () => ({ name: "Mac", providerId: "host", model: "sonnet" }), () => "Mia");
+    expect(v.agents[0]!.models).toEqual([
+      { model: "claude-opus-4-1", providerId: "host", tokens: { inputTokens: 4000, cacheWriteTokens: 0, cacheReadTokens: 5, outputTokens: 400, legacyTokens: 4400, pricedTokens: 4401 }, turns: 1 },
+      { model: "sonnet", providerId: "host", tokens: { inputTokens: 1500, cacheWriteTokens: 0, cacheReadTokens: 10, outputTokens: 150, legacyTokens: 1650, pricedTokens: 1651 }, turns: 3 },
+    ]);
+  });
+  it("is absent for rows that name neither provider nor model", () => {
+    const v = usageView("today", [r("", 10, 1, "")], undefined, () => ({ name: "Mac", providerId: "host", model: "sonnet" }), () => "Mia");
+    expect(v.agents[0]).not.toHaveProperty("models");
   });
 });

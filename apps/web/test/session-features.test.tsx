@@ -24,7 +24,7 @@ function fakeApi(features: unknown) {
     conversations: vi.fn(async () => [{ id: "dm-echo", kind: "owner-dm", title: "echo", unread: 0, lastSeq: 0, lastMessageAt: null }]),
     messages: vi.fn(async () => []),
     agents: vi.fn(async () => [{ id: "a_echo", name: "echo", kind: "container", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", browser: true }]),
-    browserView: vi.fn(async () => ({ agentId: "a_echo", running: true, active: true, holder: "agent", since: "2026-12-05T10:00:00.000Z", helpPending: false, session: 1 })),
+    browserDownloads: vi.fn(async () => ({ files: [], maxMb: 100 })), browserView: vi.fn(async () => ({ agentId: "a_echo", running: true, active: true, holder: "agent", since: "2026-12-05T10:00:00.000Z", helpPending: false, session: 1 })),
     people: vi.fn(async () => []),
     pauseState: vi.fn(async () => ({ paused: false })),
     requests: vi.fn(async () => ({ requests: [], openCount: 2 })),

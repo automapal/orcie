@@ -1,12 +1,21 @@
 # 06 Autonomy, budgets, pause and the task queue
 
 ## 1. Autonomy level (per agent)
-- Values: **off** (default), **supervised**, **autonomous** (later). Unknown or corrupt values read as off. Stored separately so profile and resource edits can never change it; a re-created agent starts off; only the owner sees it.
+- Values: **off** (default), **supervised**, **autonomous**. Unknown or corrupt values read as off. Stored separately so profile and resource edits can never change it; a re-created agent starts off; only the owner sees it.
 - Only an owner session that passed 2FA can set it. Each real change is audited (from, to); a no-op is not.
 - **off:** nothing in this document applies; the agent only reacts to messages.
 - **supervised:** the agent may work its own task queue, commit, merge its own pull requests and deploy in its own repositories without per-action approval. Hard stops (the list in 05.4) always require owner approval.
-- **autonomous (later):** supervised plus changing its own prompts and runbooks. Same hard stops.
+- **autonomous:** supervised plus changing its own prompts and runbooks (see 1.1 below). Same hard stops; setting it needs an owner session with 2FA, like supervised.
 - Platform-enforced where possible (secrets, resources, delete stay owner-only whatever the level); otherwise by the agent's instructions.
+
+### 1.1 Autonomous: self-edit of prompts and runbooks (#576)
+- **Own prompts:** at autonomous the agent may edit its own profile `instructions` and `skills` (tool `self_update`) and nothing else in its profile. Role, description, team, startingMemory, autonomy, budget, resources, tools, secrets and provider stay owner-only; the platform enforces this, not the prompt. `PROFILE_LIMITS` still apply.
+- **Own runbooks:** each agent has named markdown runbooks (max 20, 8 KB each, names `[a-z0-9-]{1,40}`), listed by name in its system prompt. Tools `runbook_list`, `runbook_read`, `runbook_write`, `runbook_delete`. Below autonomous an agent can read its runbooks but not write them. The level is read when the tool is called.
+- **Taint rule:** an edit made in a turn that handles member or other tainted input is not applied. It is stored as a held proposal the owner approves or rejects, as held tasks in 6.3. A member's message never rewrites an agent's prompt.
+- **History and revert:** every applied edit creates a version `{v, at, by: agent|owner, field|runbook, from, to}` and is audited. The owner can view the history and revert to any version; a revert is a new version.
+- **Rate limit:** at most 10 self-edits per agent per UTC day (applied and held count); more are refused with a reason and the reset time.
+- **Same hard stops:** the 05.4 list still needs owner approval. A re-created agent starts at off, with no runbooks or history.
+- Types, routes, refusal codes and audit kinds: `packages/contract/src/self-edit.ts`.
 
 ## 2. Pause and budget (every agent, D42)
 - **Pause:** per agent and global. A paused agent starts no turn; messages stay unread; one system notice per conversation; delivered when it resumes (DMs at once, rooms on their next message). Per-agent pause and daily budgets apply to every agent, off included (D42): an agent at off still runs turns whenever an owner, member, room, agent or reminder wakes it, so it still needs an off switch and a cost ceiling. Autonomy only governs work the agent starts on its own (tasks). The global pause (Pause all) is the owner's emergency stop and covers every agent, off included (D41): it cancels every running and queued turn, wakes nothing while on, survives a restart, and on resume wakes each agent with unseen messages once and then fires due reminders. Pausing is one click from an owner session; resuming needs an owner session with CSRF and, when 2FA is enrolled, a 2FA-verified session.

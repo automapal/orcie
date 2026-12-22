@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 // Release status for local development (owner, 2026-12-18: "how do we see release status? ... build it for local development").
 // [automapal-orcie-lead]
+// Since 2026-12-22 it is the Orcie dashboard: a team work board on top (who works on what, from the pinned board issue #232,
+// whether each person is on track, and where each item is: issue, PR, on main, released), the release pipeline below.
 //
-//   npm run release:status                 a live page on http://127.0.0.1:7795: each waiting commit moves through
+//   npm run dashboard (or release:status)  a live page on http://127.0.0.1:7795: each waiting commit moves through
 //                                          the pipeline with a countdown, and each release lists the commits it brought
 //   npm run release:status -- --once       the same, once, as text in the terminal
 //   options: --port=N (default 7795; 7790 is Orcie's external-agent port), --no-fetch (don't `git fetch` first), --json (with --once)
 //   env: ORCIE_TEST_SSH (e.g. steven@10.0.0.46: the test server's version is read with `ssh … orcie version`; it listens on
 //        127.0.0.1 only, so HTTP can't reach it), ORCIE_TEST_SERVER (HTTP fallback when ORCIE_TEST_SSH is unset, default
 //        http://10.0.0.46:8088), ORCIE_AUTORELEASE_LOG (the autorelease log; its last lines are shown), GH_TOKEN or GITHUB_TOKEN
-//        (optional, raises GitHub's rate limit; without them `gh auth token` is used when gh is signed in)
+//        (needed for the work board, since the repo is private; also raises GitHub's rate limit; without them `gh auth token`
+//        is used when gh is signed in)
 //
 // It answers: what is the newest release, which commits on main are not released yet, would the next autorelease run ship
 // them or hold them (a "do not release" line, or the Mac hook-run gate of scripts/release-brew.sh), what the release host and
@@ -207,7 +210,10 @@ export async function collect({ fetchGit = true } = {}) {
   const gateHeld = Boolean(held) || gate.state === "held";
   for (const c of unreleased) c.plan = planFor(c.committedAt, { now, typicalMin, held: gateHeld, running });
 
-  return { at: new Date(now).toISOString(), head, headLine, latest, releases, unreleased, held, gate, published, testServer, autorelease, running, next, notes, typicalMin, schedule: SCHEDULE };
+  let work;
+  try { work = await collectWork({ token, releases, unreleased, head, now }); } catch (e) { work = { error: `work board unavailable (${e.message})` }; }
+
+  return { at: new Date(now).toISOString(), head, headLine, latest, releases, unreleased, held, gate, published, testServer, autorelease, running, next, notes, typicalMin, schedule: SCHEDULE, work };
 }
 
 /** Commits in a git range, newest first, with their commit time. */
@@ -220,9 +226,264 @@ function isAncestor(a, b) {
   try { execFileSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: ROOT, stdio: "ignore" }); return true; } catch { return false; }
 }
 
+// ---- Work board (owner, 2026-12-22: "a task tracking board ... integrate it in the same dashboard, so we know every
+// feature/task we're working on, who's working on that, and the commit pipeline + release status"). [automapal-orcie-lead]
+// The source of truth for who does what is the pinned team board issue (#232): its | Who | Now | Next 1 | Next 2 | table.
+// Each #N a row names is followed through the pipeline: issue → pull request → merged to main → released (version).
+const REPO_API = "https://api.github.com/repos/automapal/orcie";
+const REPO_WEB = "https://github.com/automapal/orcie";
+export const BOARD_ISSUE = 232;
+/** A pull request with no update for this long, while a row's Now points at it, is flagged as stale. */
+export const STALE_HOURS = 4;
+
+const cellsOf = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+const empty = (c) => !c || /^[—–-]+$/.test(c.trim());
+
+/** The board table: one row per person, with Now and the Next cells (empty ones dropped). */
+export function parseBoard(body) {
+  const lines = String(body ?? "").split("\n");
+  const start = lines.findIndex((l) => /^\s*\|\s*Who\s*\|/i.test(l));
+  if (start < 0) return [];
+  const rows = [];
+  for (let i = start + 2; i < lines.length && lines[i].trim().startsWith("|"); i++) {
+    const [who = "", now = "", ...next] = cellsOf(lines[i]);
+    if (!who) continue;
+    rows.push({ who, now: empty(now) ? "" : now, next: next.filter((c) => !empty(c)) });
+  }
+  return rows;
+}
+
+/** The issue and pull request numbers a cell names: "#558 slice 1 … #569" -> [558, 569]. */
+export const refsOf = (s) => [...new Set((String(s ?? "").match(/(?<![\w/])#(\d{1,5})\b/g) ?? []).map((x) => Number(x.slice(1))))];
+/** Branch names a cell names ("be/558-local", "fe/568-downloads-web"). */
+export const branchesOf = (s) => [...new Set(String(s ?? "").match(/\b(?:be|fe|frontend|lead|qa)\/[\w.-]+/g) ?? [])].map((b) => b.replace(/[.,;:]+$/, ""));
+
+/** "due 01:55" in a cell: the first such time at or after the board's last edit (so 01:55 written at 23:00 is the next day). */
+export function dueAt(cell, boardAt) {
+  const m = /\bdue (\d{1,2}):(\d\d)\b/i.exec(String(cell ?? ""));
+  if (!m || !boardAt) return undefined;
+  const base = new Date(boardAt); const d = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate(), Number(m[1]), Number(m[2])));
+  if (d.getTime() < base.getTime() - 60_000) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString();
+}
+
+/** Whether a person's work is on track: off track (no Now, or past a due time), at risk (blocked, waiting, parked, or its
+ *  pull request has not moved for STALE_HOURS), else on track. The reason is shown next to the badge. */
+export function trackOf(row, { now, boardAt, prs = [] }) {
+  if (!row.now) return { state: "off", why: "nothing in Now" };
+  const due = dueAt(row.now, boardAt);
+  if (due && now > Date.parse(due)) return { state: "off", why: `past its due time (${due.slice(11, 16)} UTC)` };
+  const block = /\b(blocked|waiting|parked|on hold|can'?t reproduce|no reply|no push(?: in \d+ ?h)?|silent)\b/i.exec(row.now);
+  if (block) return { state: "risk", why: block[0].toLowerCase() };
+  const stale = prs.find((p) => p.state === "open" && now - Date.parse(p.updatedAt) > STALE_HOURS * 3_600_000);
+  if (stale) return { state: "risk", why: `#${stale.number} has not moved for ${Math.floor((now - Date.parse(stale.updatedAt)) / 3_600_000)} h` };
+  return { state: "on", why: due ? `due ${due.slice(11, 16)} UTC` : "" };
+}
+
+/** Main's commits that name #N: "(#N)" in the subject (a squash merge) or "closes/fixes/resolves/for #N" in the message. */
+export function commitsNaming(n, log) {
+  const re = new RegExp(`\\(#${n}\\)|\\b(?:closes|fixes|resolves|for|part of)\\s+#${n}\\b|^\\S*\\s*#${n}\\b`, "im");
+  return log.filter((c) => re.test(c.subject) || re.test(c.body ?? "")).map((c) => c.sha);
+}
+
+/** Where #N is in the pipeline: "issue" (open, no PR), "pr" (an open pull request), "merged" (on main, not released yet),
+ *  "released" (with the version), or "closed" (closed without a commit on main). */
+export function stageOf(item, { shas, releases, unreleased, inRelease }) {
+  if (item?.pr && item.state === "open") return { stage: "pr" };
+  if (shas.length) {
+    const newest = shas[0];
+    if (unreleased.some((c) => newest.startsWith(c.sha) || c.sha.startsWith(newest))) return { stage: "merged", sha: newest };
+    const rel = releases.find((r) => r.commits?.some((c) => newest.startsWith(c.sha) || c.sha.startsWith(newest)));
+    if (rel) return { stage: "released", version: rel.version, sha: newest };
+    if (inRelease(newest)) return { stage: "released", version: `≤ ${releases[0]?.version ?? "?"}`, sha: newest };
+    return { stage: "merged", sha: newest };
+  }
+  if (item?.state === "open") return { stage: "issue" };
+  return { stage: item ? "closed" : "unknown" };
+}
+
+let workCache; let itemCache = new Map();
+async function gh(path, token, fetchImpl = fetch) {
+  const r = await fetchImpl(REPO_API + path, { signal: AbortSignal.timeout(8000), headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}` } });
+  if (!r.ok) { await r.body?.cancel(); throw new Error(r.status === 403 || r.status === 429 ? `GitHub rate limit (HTTP ${r.status})` : `HTTP ${r.status}`); }
+  return r.json();
+}
+const itemOf = (x) => ({ number: x.number, title: String(x.title ?? "").replace(/^\[[^\]]+\]\s*/, ""), by: /^\[([^\]]+)\]/.exec(x.title ?? "")?.[1],
+  state: x.state, pr: Boolean(x.pull_request || x.head), updatedAt: x.updated_at, url: x.html_url, branch: x.head?.ref, head: x.head?.sha });
+/** Pull requests that belong to a board cell: named by number, by branch, or naming one of the cell's issues in their title. */
+export function pullsFor(cell, pulls) {
+  const refs = refsOf(cell); const branches = branchesOf(cell);
+  return pulls.filter((p) => refs.includes(p.number) || branches.includes(p.branch) || refsOf(p.title).some((n) => refs.includes(n)));
+}
+
+/** The work board: the team table from #232, each named item's pipeline stage, open work nobody has, and the open PRs.
+ *  Asked at most once a minute; closed items are cached for the life of the process (they rarely change). */
+export async function collectWork({ token, releases, unreleased, head, now = Date.now(), fetchImpl = fetch }) {
+  if (!token) return { error: "the work board needs GitHub access (the repo is private): set GH_TOKEN or run gh auth login" };
+  if (workCache && now - workCache.at < 60_000) return workCache.work;
+  const board = await gh(`/issues/${BOARD_ISSUE}`, token, fetchImpl);
+  const open = (await gh("/issues?state=open&per_page=100&sort=updated", token, fetchImpl)).map(itemOf);
+  const pulls = (await gh("/pulls?state=open&per_page=100", token, fetchImpl)).map(itemOf);
+  const byNum = new Map(open.map((i) => [i.number, i]));
+  for (const p of pulls) byNum.set(p.number, { ...byNum.get(p.number), ...p, pr: true });
+  const rows = parseBoard(board.body);
+  const named = [...new Set(rows.flatMap((r) => [...refsOf(r.now), ...r.next.flatMap(refsOf)]))].filter((n) => n !== BOARD_ISSUE);
+  for (const n of named.filter((n) => !byNum.has(n)).slice(0, 40)) {
+    if (!itemCache.has(n)) { try { itemCache.set(n, itemOf(await gh(`/issues/${n}`, token, fetchImpl))); } catch { itemCache.set(n, undefined); } }
+    if (itemCache.get(n)) byNum.set(n, itemCache.get(n));
+  }
+  const log = head ? tryGit("log", "--format=%h%x1f%s%x1f%b%x1e", "-n", "800", head).split("\x1e").map((x) => x.trim()).filter(Boolean)
+    .map((x) => { const [sha, subject, body] = x.split("\x1f"); return { sha, subject, body }; }) : [];
+  const base = releases[0]?.from;
+  const inRelease = (sha) => Boolean(base) && isAncestor(sha, base);
+  const openPrs = (n) => pulls.filter((p) => p.number !== n && refsOf(p.title).includes(n)).map((p) => p.number);
+  const item = (n) => { const it = byNum.get(n); const via = it && !it.pr && it.state === "open" ? openPrs(n) : []; return { number: n, title: it?.title ?? "", by: it?.by, pr: it?.pr ?? false, open: it?.state === "open", url: it?.url ?? `${REPO_WEB}/issues/${n}`, ...(via.length ? { stage: "pr", via } : stageOf(it, { shas: commitsNaming(n, log), releases, unreleased, inRelease })) }; };
+  const team = rows.map((r) => {
+    const prs = pullsFor(r.now, pulls);
+    return { who: r.who, now: r.now, next: r.next, items: dedupe(refsOf(r.now).filter((n) => n !== BOARD_ISSUE).map(item), prs), nextItems: r.next.flatMap(refsOf).map(item), track: trackOf(r, { now, boardAt: board.updated_at, prs }) };
+  });
+  const onBoard = new Set(named);
+  const unowned = open.filter((i) => !i.pr && i.number !== BOARD_ISSUE && !onBoard.has(i.number)).map((i) => ({ number: i.number, title: i.title, url: i.url, updatedAt: i.updatedAt }));
+  const work = { boardUrl: `${REPO_WEB}/issues/${BOARD_ISSUE}`, boardAt: board.updated_at, team, unowned,
+    pulls: pulls.map((p) => ({ number: p.number, title: p.title, by: p.by, branch: p.branch, url: p.url, updatedAt: p.updatedAt, onBoard: rows.some((r) => pullsFor([r.now, ...r.next].join(" "), [p]).length > 0) })),
+    counts: { on: team.filter((t) => t.track.state === "on").length, risk: team.filter((t) => t.track.state === "risk").length, off: team.filter((t) => t.track.state === "off").length } };
+  const stageOfSha = (sha) => stageOf({ state: "closed" }, { shas: [sha], releases, unreleased, inRelease });
+  try { work.graph = await featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now }); } catch (e) { work.graphError = `feature map unavailable (${e.message})`; }
+  workCache = { at: now, work };
+  return work;
+}
+/** A row's items plus its pull requests that no item already shows (as an issue's PR). */
+function dedupe(items, prs) {
+  const shown = new Set(items.flatMap((i) => [i.number, ...(i.via ?? [])]));
+  return [...items, ...prs.filter((p) => !shown.has(p.number)).map((p) => ({ number: p.number, title: p.title, by: p.by, pr: true, open: true, url: p.url, stage: "pr" }))];
+}
+// ---- Feature map (owner, 2026-12-22, #569: "a hierarchy of feature -> supported by tasks -> each task can be accomplished by
+// multiple commits -> an agent can work on multiple commits"). Drawn above the release pipeline. [automapal-orcie-lead]
+//   feature  an issue the board names (or an open pull request on the board names): what the owner asked for
+//   task     a pull request for one or more features: open (from the board's cells or naming a feature), or merged (main's
+//            squash commit "#568: … (#571)"); a feature a board cell names with no pull request yet is a planned task
+//   commit   an open pull request's newest MAP_COMMITS commits, or a merged one's commit on main
+//   agent    a commit's "Agent:" trailer or "[agent]" subject prefix (else the pull request's)
+// All links are many-to-many: a pull request can name two issues, an agent makes many commits.
+/** What counts as blocking in a board cell, for the map's detail panel (wider than trackOf's, which sets the badge). */
+export const BLOCK_DETAIL = /\b(blocked|wait(?:s|ing)? (?:on|for)|waiting|parked|on hold|held|can'?t reproduce|no reply|no push(?: in \d+ ?h)?|silent|needs? (?:the )?(?:owner|commander|a rebase|rebase))\b/i;
+export const MAP_COMMITS = 3;
+/** Merged pull requests shown per feature (the newest). */
+export const MAP_MERGED = 3;
+/** A main commit's issues ("#568: …", "closes #12"; not a squash merge's trailing "(#571)", that is its pull request), agent and PR. */
+export function commitInfo(c) {
+  const pr = /\(#(\d+)\)\s*$/.exec(c.subject ?? "")?.[1];
+  const subj = String(c.subject ?? "").replace(/\(#\d+\)\s*$/, "");
+  const body = [...String(c.body ?? "").matchAll(/\b(?:closes|fixes|resolves|for|part of)\s+#(\d+)\b/gi)].map((m) => Number(m[1]));
+  return { refs: [...new Set([...refsOf(subj), ...body])], by: agentOf(c.subject, c.body), pr: pr ? Number(pr) : undefined };
+}
+const agentOf = (subject, body) => /^Agent:\s*([\w.-]+)\s*$/m.exec(body ?? "")?.[1] ?? /^\[([^\]]+)\]/.exec(subject ?? "")?.[1];
+const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : Infinity);
+const short = (who) => String(who ?? "").replace(/^automapal-(?:orcie-)?/, "");
+
+/** The map's four rows from the board rows, the open pull requests (with their commits), and main's log. Each row is
+ *  ordered so its boxes sit under the boxes they link to (fewer crossing lines).
+ *  item(n): an issue or PR with its stage; prCommits: Map(PR number -> [{ sha, message }], oldest first);
+ *  stageOfSha(sha) -> { stage: "merged" | "released", version? }. */
+export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item, stageOfSha = () => ({ stage: "merged" }), maxCommits = MAP_COMMITS, maxMerged = MAP_MERGED, now = Date.now() }) {
+  const isIssue = (n) => n !== BOARD_ISSUE && !pulls.some((p) => p.number === n) && !item(n).pr;
+  const features = new Set(); const tasks = new Map(); const commits = [];
+  const cells = rows.flatMap((r) => [r.now, ...r.next].filter(Boolean).map((cell) => ({ who: r.who, cell })));
+  for (const { cell } of cells) for (const n of refsOf(cell)) if (isIssue(n)) features.add(n);
+  // Open pull requests: the ones a cell names (they belong to the cell's issues too) and the ones naming a feature.
+  for (const p of pulls) {
+    const via = cells.filter(({ cell }) => pullsFor(cell, [p]).length);
+    const fs = [...new Set([...refsOf(p.title), ...via.flatMap(({ cell }) => refsOf(cell))])].filter(isIssue);
+    if (!via.length && !fs.some((n) => features.has(n))) continue;
+    for (const n of fs) features.add(n);
+    tasks.set(`p:${p.number}`, { id: `p:${p.number}`, label: `PR #${p.number}`, title: p.title, url: p.url, stage: "pr", who: p.by, features: fs });
+    for (const c of (prCommits.get(p.number) ?? []).slice(-maxCommits).reverse()) {
+      const [subject, ...rest] = String(c.message ?? "").split("\n");
+      commits.push({ id: c.sha, label: c.sha.slice(0, 8), title: subject.replace(/^\[[^\]]+\]\s*/, ""), url: `${p.url}/commits/${c.sha}`, stage: "pr", by: agentOf(subject, rest.join("\n")) ?? p.by, task: `p:${p.number}` });
+    }
+  }
+  // Merged pull requests: main's squash commits that name a feature, newest maxMerged per feature.
+  const merged = new Map();
+  for (const c of log) {
+    const info = commitInfo(c); const fs = info.refs.filter((n) => features.has(n) && (merged.get(n) ?? 0) < maxMerged);
+    if (!fs.length) continue;
+    for (const n of fs) merged.set(n, (merged.get(n) ?? 0) + 1);
+    const id = info.pr ? `p:${info.pr}` : `c:${c.sha}`; const { stage, version } = stageOfSha(c.sha);
+    if (!tasks.has(id)) tasks.set(id, { id, label: info.pr ? `PR #${info.pr}` : "direct to main", title: String(c.subject).replace(/^\[[^\]]+\]\s*/, "").replace(/\s*\(#\d+\)\s*$/, ""), url: info.pr ? `${REPO_WEB}/pull/${info.pr}` : `${REPO_WEB}/commit/${c.sha}`, stage, ...(version ? { version } : {}), who: info.by, features: fs });
+    commits.push({ id: c.sha, label: c.sha.slice(0, 8), title: String(c.subject).replace(/^\[[^\]]+\]\s*/, ""), url: `${REPO_WEB}/commit/${c.sha}`, stage, ...(version ? { version } : {}), by: info.by, task: id });
+  }
+  // Planned: a feature a person's cell names that has no open pull request yet.
+  const open = new Set([...tasks.values()].filter((t) => t.stage === "pr").flatMap((t) => t.features));
+  for (const { who, cell } of cells) for (const n of refsOf(cell).filter((n) => features.has(n) && !open.has(n))) {
+    const id = `plan:${n}:${who}`;
+    if (!tasks.has(id)) tasks.set(id, { id, label: `#${n} planned`, title: cell, url: item(n).url, stage: "issue", who, features: [n] });
+  }
+  // Order: features by how many tasks hold them up, tasks under their features, commits under their task, agents under their commits.
+  const T = [...tasks.values()]; const count = new Map();
+  for (const t of T) for (const n of t.features) count.set(n, (count.get(n) ?? 0) + 1);
+  const F = [...features].sort((a, b) => (count.get(b) ?? 0) - (count.get(a) ?? 0) || a - b);
+  const fIdx = new Map(F.map((n, i) => [n, i]));
+  const tOrder = T.map((t, i) => ({ t, k: mean(t.features.map((n) => fIdx.get(n))), i })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.t);
+  const tIdx = new Map(tOrder.map((t, i) => [t.id, i]));
+  const seen = new Set(); const cOrder = commits.filter((c) => !seen.has(c.id) && seen.add(c.id)).map((c, i) => ({ c, k: tIdx.get(c.task), i })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.c);
+  const aPos = new Map();
+  cOrder.forEach((c, i) => { if (c.by) aPos.set(c.by, [...(aPos.get(c.by) ?? []), i]); });
+  // What a click on a box shows (owner #576): the gap left, who is on it (their board cell), and what blocks it.
+  const slots = rows.flatMap((r) => [{ who: r.who, slot: "Now", cell: r.now }, ...r.next.map((cell) => ({ who: r.who, slot: "Next", cell }))]).filter((s) => s.cell);
+  const person = (s) => ({ who: short(s.who), slot: s.slot, cell: s.cell.length > 240 ? s.cell.slice(0, 239) + "…" : s.cell });
+  const pullOf = (t) => pulls.find((p) => `p:${p.number}` === t.id);
+  const blockersOf = (ss, ts) => [
+    ...ss.flatMap((s) => { const m = BLOCK_DETAIL.exec(s.cell); return m ? [`${short(s.who)} (${s.slot}): ${m[0].toLowerCase()}, “${person(s).cell}”`] : []; }),
+    ...ts.flatMap((t) => { const p = pullOf(t); const h = p?.updatedAt ? Math.floor((now - Date.parse(p.updatedAt)) / 3_600_000) : 0; return h >= STALE_HOURS ? [`${t.label} has not moved for ${h} h`] : []; }),
+  ];
+  const peopleOf = (ss, ts) => {
+    const out = ss.map(person); const named = new Set(out.map((p) => p.who));
+    for (const t of ts) if (t.who && t.stage === "pr" && !named.has(short(t.who))) { named.add(short(t.who)); out.push({ who: short(t.who), slot: "PR author", cell: "" }); }
+    return out;
+  };
+  const taskGap = (t) => t.stage === "pr" ? `${t.label} is open: waiting for review and merge` : t.stage === "merged" ? `${t.label} is on main: waiting for the next release`
+    : t.stage === "released" ? `${t.label} is released (${t.version ?? "?"})` : `no pull request yet (planned by ${short(t.who)})`;
+  const taskSlots = (t) => slots.filter((s) => (t.stage === "issue" ? s.who === t.who && t.features.some((n) => refsOf(s.cell).includes(n)) : pullOf(t) ? pullsFor(s.cell, [pullOf(t)]).length > 0 : refsOf(s.cell).includes(Number(t.id.slice(2)))));
+  const featureDetail = (n) => {
+    const it = item(n); const ts = T.filter((t) => t.features.includes(n));
+    const ss = slots.filter((s) => refsOf(s.cell).includes(n) || ts.some((t) => pullOf(t) && pullsFor(s.cell, [pullOf(t)]).length));
+    const live = ts.filter((t) => t.stage === "pr" || t.stage === "merged" || (t.stage === "issue" && !ts.some((x) => x.stage === "pr")));
+    const gap = !it.open && !ts.some((t) => t.stage === "pr") ? [`done: the issue is closed${it.stage === "released" ? ` (released ${it.version})` : it.stage === "merged" ? "; its last change is on main, waiting for the next release" : ""}`]
+      : live.length ? live.map((t) => (t.stage === "issue" && ts.some((x) => x.stage === "merged" || x.stage === "released") ? `more planned by ${short(t.who)}: no new pull request yet` : taskGap(t)))
+      : ts.length ? ["everything merged for it is released, but the issue is still open: the rest of it is not built yet, or it only needs closing"]
+      : ["nothing on the board works on it yet"];
+    return { gap, people: peopleOf(ss, ts), blockers: blockersOf(ss, ts.filter((t) => t.stage === "pr")) };
+  };
+  const taskDetail = (t) => {
+    const ss = taskSlots(t);
+    const gap = [taskGap(t), ...(t.stage === "released" ? t.features.filter((n) => item(n).open).map((n) => `#${n} is still open: something else is left for it`) : [])];
+    return { gap, people: peopleOf(ss, [t]).concat(t.who && !ss.some((s) => s.who === t.who) && t.stage !== "pr" ? [{ who: short(t.who), slot: "author", cell: "" }] : []), blockers: blockersOf(ss, t.stage === "pr" ? [t] : []) };
+  };
+  return {
+    features: F.map((n) => { const it = item(n); return { id: `f:${n}`, number: n, title: it.title, url: it.url, stage: it.stage, ...(it.version ? { version: it.version } : {}), ...(it.via ? { via: it.via } : {}), detail: featureDetail(n) }; }),
+    tasks: tOrder.map((t) => ({ ...t, who: t.who ? short(t.who) : undefined, features: t.features.map((n) => `f:${n}`), detail: taskDetail(t) })),
+    commits: cOrder.map(({ task, by, ...c }) => ({ ...c, tasks: [task], ...(by ? { agent: `a:${by}` } : {}) })),
+    agents: [...aPos.keys()].sort((a, b) => mean(aPos.get(a)) - mean(aPos.get(b))).map((a) => ({ id: `a:${a}`, label: short(a), commits: aPos.get(a).length })),
+  };
+}
+const prCommitCache = new Map();
+/** Fetches the open pull requests' commits (cached per head commit) and builds the map. */
+async function featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now }) {
+  const prCommits = new Map();
+  for (const p of pulls.slice(0, 40)) {
+    const key = `${p.number}@${p.head}`;
+    if (!prCommitCache.has(key)) { try { prCommitCache.set(key, (await gh(`/pulls/${p.number}/commits?per_page=100`, token, fetchImpl)).map((c) => ({ sha: c.sha, message: c.commit?.message ?? "" }))); } catch { prCommitCache.set(key, []); } }
+    prCommits.set(p.number, prCommitCache.get(key));
+  }
+  return buildGraph({ rows, pulls, prCommits, log, item, stageOfSha, now });
+}
+/** For tests: forget the cached board. */
+export const resetWorkCache = () => { workCache = undefined; itemCache = new Map(); };
+
 export function text(s) {
   const out = [
-    `Release status at ${s.at}`,
+    `Orcie dashboard at ${s.at}`,
+    ...workText(s.work),
     `Newest release: ${s.latest ? `${s.latest.version} from ${s.latest.from ?? "?"}, ${s.latest.at}` : "unknown"}`,
     `Release host LATEST: ${s.published ?? "unreachable"}; test server ${s.testServer.url}: ${s.testServer.unreachable ? "unreachable" : s.testServer.version}`,
     `main: ${s.headLine || "unknown"}`,
@@ -238,6 +499,19 @@ export function text(s) {
   return out.join("\n");
 }
 
+const STAGE_WORDS = { issue: "issue open", pr: "PR open", merged: "on main, not released", released: "released", closed: "closed", unknown: "?" };
+const stageWord = (i) => (i.stage === "released" ? `released ${i.version}` : i.via?.length ? `PR ${i.via.map((n) => `#${n}`).join(", ")} open` : STAGE_WORDS[i.stage] ?? i.stage) + (i.open && !i.pr && !i.via?.length && i.stage !== "issue" ? " (issue still open)" : "");
+function workText(w) {
+  if (!w) return [];
+  if (w.error) return [`Work board: ${w.error}`];
+  const mark = { on: "on track", risk: "AT RISK", off: "OFF TRACK" };
+  return [`Work board (${w.boardUrl}, edited ${when(w.boardAt)}): ${w.counts.on} on track, ${w.counts.risk} at risk, ${w.counts.off} off track`,
+    ...w.team.map((t) => `  ${t.who.padEnd(28)} ${mark[t.track.state]}${t.track.why ? ` (${t.track.why})` : ""}\n    Now: ${t.now || "—"}${t.items.length ? `\n    ${t.items.map((i) => `#${i.number} ${stageWord(i)}`).join("; ")}` : ""}${t.next.length ? `\n    Next: ${t.next.join(" | ")}` : ""}`),
+    ...(w.unowned.length ? [`Open issues not on the board (${w.unowned.length}): ${w.unowned.map((i) => `#${i.number}`).join(" ")}`] : []),
+    ...(w.pulls.some((p) => !p.onBoard) ? [`Open PRs not on the board: ${w.pulls.filter((p) => !p.onBoard).map((p) => `#${p.number} ${p.branch}`).join(", ")}`] : []),
+    ""];
+}
+
 /** "2026-12-18T07:15:50Z" -> "2026-12-18 07:15 UTC" */
 const when = (iso) => (iso ? String(iso).replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d).*$/, "$1 $2 UTC") : "");
 
@@ -246,7 +520,7 @@ const when = (iso) => (iso ? String(iso).replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)
 export function html(s) {
   const data = JSON.stringify(s).replace(/</g, "\\u003c").replace(/\u2028|\u2029/g, "");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Orcie release status</title><style>
+<title>Orcie dashboard</title><style>
 :root{color-scheme:light dark;--bg:#fff;--fg:#1c1c1e;--muted:#6b6b70;--line:#e3e3e8;--soft:#f4f4f7;--ok:#1a7f37;--held:#b42318;--pending:#9a6700;--running:#0b5cad}
 @media (prefers-color-scheme:dark){:root{--bg:#151517;--fg:#ececef;--muted:#9b9ba1;--line:#2c2c30;--soft:#1f1f23;--ok:#4ac26b;--held:#ff7b72;--pending:#d4a72c;--running:#58a6ff}}
 *{box-sizing:border-box}body{font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:24px;max-width:1040px}
@@ -275,6 +549,24 @@ details.rel ul{margin:8px 0 0;padding-left:18px}details.rel li{margin:2px 0}
 .new{animation:flash 2.4s ease}@keyframes flash{0%{background:color-mix(in srgb,var(--ok) 35%,transparent)}100%{background:transparent}}
 #toast{position:fixed;right:20px;bottom:20px;background:var(--ok);color:#fff;padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transform:translateY(20px);transition:all .4s}
 #toast.show{opacity:1;transform:none}pre{overflow-x:auto;border:1px solid var(--line);border-radius:10px;padding:12px}
+table.work{width:100%;border-collapse:collapse;font-size:14px}table.work th{text-align:left;font-weight:600;color:var(--muted);font-size:12px;padding:4px 8px;border-bottom:1px solid var(--line)}
+table.work td{vertical-align:top;padding:8px;border-bottom:1px solid var(--line)}table.work td.who{white-space:nowrap;font-weight:600}
+.chip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:1px 9px;margin:4px 6px 0 0;font-size:12px;text-decoration:none;color:inherit}
+.chip i{font-style:normal;width:8px;height:8px;border-radius:50%;background:var(--line)}.s-issue i{background:var(--muted)}.s-pr i{background:var(--running)}.s-merged i{background:var(--pending)}.s-released i{background:var(--ok)}.s-closed i{background:var(--muted)}
+.t-on{background:var(--ok)}.t-risk{background:var(--pending)}.t-off{background:var(--held)}.why{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.legend{font-size:12px;margin:6px 0}.legend .chip{margin-top:0}details.more{margin:8px 0}details.more summary{cursor:pointer}details.more li{margin:2px 0}
+.fscroll{overflow-x:auto;width:calc(100vw - 48px);border:1px solid var(--line);border-radius:10px;margin-top:8px}.fmap{position:relative;width:max-content;min-width:100%;padding:8px 12px}
+.fmap svg{position:absolute;left:0;top:0;pointer-events:none;z-index:0}.fmap path{fill:none;stroke:var(--muted);stroke-opacity:.45;stroke-width:1.3}
+.fmap.focus path{stroke-opacity:.08}.fmap.focus path.lit{stroke:var(--running);stroke-opacity:1;stroke-width:2.2}.fmap.focus .node:not(.lit){opacity:.3}
+.lane{margin:0 0 36px}.lane:last-child{margin-bottom:4px}.lname{display:inline-block;font-size:12px;font-weight:600;position:sticky;left:0;z-index:2;background:var(--bg);margin-bottom:4px}
+.boxes{display:flex;gap:8px;flex:1;justify-content:safe center}
+.node{position:relative;z-index:1;flex:none;width:150px;border:1px solid var(--line);border-left:4px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--bg);font-size:12px;line-height:1.35;color:inherit;text-decoration:none;display:flex;flex-direction:column;gap:2px;transition:opacity .2s}
+.node .nt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.node small{display:block;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.node:hover,.node:focus,.node.lit{border-color:var(--running)}.n-f{background:var(--soft);font-size:13px;width:170px}.n-a{width:110px}.n-c{width:112px;font-size:11.5px}.n-c .nt{-webkit-line-clamp:2}.n-t{width:140px}
+.node{cursor:pointer}.node[aria-pressed=true]{outline:2px solid var(--running);outline-offset:1px}
+.fdetail{border:1px solid var(--line);border-radius:10px;margin-top:8px;padding:10px 14px;font-size:14px}.fdetail .dh{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.fdetail .dh b{flex:1;min-width:200px}
+.fdetail h3{font-size:13px;margin:10px 0 2px;color:var(--muted)}.fdetail ul{margin:0;padding-left:18px}.fdetail p{margin:4px 0}.fdetail button.chip{background:none;cursor:pointer;font:inherit;font-size:12px}
+.fdetail .close{border:0;background:none;color:var(--muted);font-size:20px;cursor:pointer;line-height:1}
+.node.s-issue{border-left-color:var(--muted)}.node.s-pr{border-left-color:var(--running)}.node.s-merged{border-left-color:var(--pending)}.node.s-released{border-left-color:var(--ok)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body><div id="app"></div><div id="toast" role="status"></div>
 <script id="data" type="application/json">${data}</script>
@@ -305,9 +597,116 @@ function commitRow(c) {
   };
   return row;
 }
+const STAGE = { issue: "issue open", pr: "PR open", merged: "on main, not released", released: "released", closed: "closed", unknown: "?" };
+const stageText = (i) => i.stage === "released" ? "released " + i.version : i.via?.length ? "PR " + i.via.map((n) => "#" + n).join(", ") + " open" : STAGE[i.stage] || i.stage;
+const chip = (i) => $("a", { class: "chip s-" + i.stage, href: i.url, target: "_blank", rel: "noopener", title: i.title || "" }, $("i", {}), "#" + i.number + " · " + stageText(i));
+const SVGNS = "http://www.w3.org/2000/svg";
+const CSTAGE = { issue: "planned, no PR yet", pr: "PR open", merged: "on main, not released", released: "released" };
+function featureMap(app) {
+  // Owner #569: feature → tasks → commits → agents, each box linked to the boxes it belongs to (many-to-many).
+  const G = S.work?.graph; app.append($("h2", {}, "Features → tasks → commits → agents"));
+  if (!G) { app.append($("p", { class: "muted" }, S.work?.graphError || S.work?.error || "feature map not loaded")); return; }
+  app.append($("div", { class: "legend muted" }, "Features are the issues on ", $("a", { href: S.work.boardUrl, target: "_blank", rel: "noopener" }, "board #232"), "; tasks are their pull requests (open, merged, or planned); commits are each pull request\u2019s newest; agents made the commits. Point at a box to follow its links; click it for the gap, who is on it, and what blocks it. ",
+    ...["issue", "pr", "merged", "released"].map((k) => $("span", { class: "chip s-" + k }, $("i", {}), STAGE[k]))));
+  const wrap = $("div", { class: "fmap" }); const svg = document.createElementNS(SVGNS, "svg"); wrap.append(svg);
+  const box = {}; const byId = {}; const up = {}; const down = {}; const edges = [];
+  const link = (a, b) => { if (!box[a] || !box[b]) return; edges.push([a, b]); (down[a] ||= []).push(b); (up[b] ||= []).push(a); };
+  const node = (kind, n) => {
+    const stage = kind === "a" ? "" : n.stage;
+    const kids = kind === "f" ? [$("span", { class: "nt" }, $("b", {}, "#" + n.number), " " + n.title), $("small", {}, stageText(n))]
+      : kind === "t" ? [$("span", { class: "nt" }, $("b", {}, n.label), " " + n.title), $("small", {}, (n.who ? n.who + " · " : "") + (n.stage === "released" ? "released " + (n.version || "") : CSTAGE[n.stage] || n.stage))]
+      : kind === "c" ? [$("span", { class: "nt" }, $("code", {}, n.label), " " + n.title), $("small", {}, n.stage === "released" ? "released " + (n.version || "") : CSTAGE[n.stage] || n.stage)]
+      : [$("b", {}, n.label), $("small", {}, n.commits + " commit" + (n.commits === 1 ? "" : "s") + " shown")];
+    const b = $("div", { class: "node n-" + kind + (stage ? " s-" + stage : ""), "data-id": n.id, tabindex: "0", role: "button", "aria-pressed": String(mapSel === n.id), title: (n.title || n.label || "") }, ...kids);
+    box[n.id] = b; byId[n.id] = { kind, n }; return b;
+  };
+  for (const [name, kind, list] of [["Features", "f", G.features], ["Tasks", "t", G.tasks], ["Commits", "c", G.commits], ["Agents", "a", G.agents]]) {
+    wrap.append($("div", { class: "lane" }, $("div", { class: "lname muted" }, name + " (" + list.length + ")"), $("div", { class: "boxes" }, ...(list.length ? list.map((n) => node(kind, n)) : [$("span", { class: "muted" }, "none")]))));
+  }
+  for (const t of G.tasks) for (const f of t.features) link(f, t.id);
+  for (const c of G.commits) { for (const t of c.tasks) link(t, c.id); if (c.agent) link(c.id, c.agent); }
+  const reach = (id, dir, out) => { for (const x of dir[id] || []) if (!out.has(x)) { out.add(x); reach(x, dir, out); } return out; };
+  const light = (id) => {
+    const on = id ? new Set([id, ...reach(id, up, new Set()), ...reach(id, down, new Set())]) : null;
+    wrap.classList.toggle("focus", Boolean(on));
+    for (const [k, b] of Object.entries(box)) b.classList.toggle("lit", Boolean(on?.has(k)));
+    for (const p of svg.children) p.classList.toggle("lit", Boolean(on?.has(p.dataset.a) && on.has(p.dataset.b)));
+  };
+  // Owner #576: a click (or Enter/Space) selects a box: its chain stays lit and the panel below says the gap, who is on it,
+  // and what blocks it; the GitHub link is in the panel. A second click on the same box closes it.
+  const panel = $("div", { class: "fdetail", "aria-live": "polite" });
+  const pick = (k) => { mapSel = mapSel === k ? null : k; for (const [id, b] of Object.entries(box)) b.setAttribute("aria-pressed", String(id === mapSel)); light(mapSel); showDetail(panel, mapSel && byId[mapSel], { up, down, byId, pick }); };
+  for (const [k, b] of Object.entries(box)) {
+    b.addEventListener("mouseenter", () => light(k)); b.addEventListener("focus", () => light(k)); b.addEventListener("mouseleave", () => light(mapSel)); b.addEventListener("blur", () => light(mapSel));
+    b.addEventListener("click", () => pick(k)); b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(k); } });
+  }
+  if (mapSel && !byId[mapSel]) mapSel = null;
+  const scroll = $("div", { class: "fscroll" }, wrap); app.append(scroll, panel);
+  if (mapSel) { light(mapSel); showDetail(panel, byId[mapSel], { up, down, byId, pick }); } else showDetail(panel, null);
+  const draw = () => {
+    const w = wrap.getBoundingClientRect(); svg.setAttribute("width", wrap.scrollWidth); svg.setAttribute("height", wrap.scrollHeight); svg.replaceChildren();
+    for (const [a, b] of edges) {
+      const r1 = box[a].getBoundingClientRect(), r2 = box[b].getBoundingClientRect();
+      const x1 = r1.left + r1.width / 2 - w.left, y1 = r1.bottom - w.top, x2 = r2.left + r2.width / 2 - w.left, y2 = r2.top - w.top, ym = (y1 + y2) / 2;
+      const p = document.createElementNS(SVGNS, "path"); p.setAttribute("d", "M" + x1 + " " + y1 + " C" + x1 + " " + ym + " " + x2 + " " + ym + " " + x2 + " " + y2);
+      p.dataset.a = a; p.dataset.b = b; svg.append(p);
+    }
+  };
+  drawMap = draw; requestAnimationFrame(() => { draw(); scroll.scrollLeft = mapScroll ?? (scroll.scrollWidth - scroll.clientWidth) / 2; scroll.addEventListener("scroll", () => { mapScroll = scroll.scrollLeft; }); });
+}
+let drawMap = () => {}; let mapScroll = null; let mapSel = null; window.addEventListener("resize", () => drawMap());
+const KIND = { f: "Feature", t: "Task", c: "Commit", a: "Agent" };
+function showDetail(panel, sel, ctx) {
+  if (!sel) { panel.replaceChildren($("p", { class: "muted" }, "Click a box to see what is left, who is on it, and what blocks it.")); return; }
+  const { kind, n } = sel; const { up, down, byId, pick } = ctx;
+  const list = (items, empty) => items.length ? $("ul", {}, ...items.map((x) => $("li", {}, ...[].concat(x)))) : $("p", { class: "muted" }, empty);
+  const rel = (ids) => ids.filter((id) => byId[id]).map((id) => { const r = byId[id]; const c = $("button", { type: "button", class: "chip s-" + (r.n.stage || "") }, $("i", {}), (r.kind === "f" ? "#" + r.n.number : r.n.label) + (r.n.title ? " · " + String(r.n.title).slice(0, 50) : "")); c.addEventListener("click", () => pick(id)); return c; });
+  const name = kind === "f" ? "#" + n.number + " " + n.title : kind === "a" ? n.label : n.label + " " + (n.title || "");
+  const stage = kind === "a" ? "" : kind === "f" ? stageText(n) : n.stage === "released" ? "released " + (n.version || "") : CSTAGE[n.stage] || n.stage;
+  const head = $("div", { class: "dh" }, $("span", { class: "muted" }, KIND[kind]), $("b", {}, name), stage ? $("span", { class: "chip s-" + n.stage }, $("i", {}), stage) : "",
+    n.url ? $("a", { href: n.url, target: "_blank", rel: "noopener" }, "Open on GitHub ↗") : "", $("button", { type: "button", class: "close", "aria-label": "close" }, "×"));
+  head.lastChild.addEventListener("click", () => pick(mapSel));
+  const out = [head]; const d = n.detail;
+  const held = (S.held || S.gate?.state === "held") && n.stage === "merged" ? ["releases are held: " + (S.held ? "a commit says “" + S.held + "”" : S.gate.why || "hook gate held")] : [];
+  if (d) {
+    out.push($("h3", {}, "Gap"), list(d.gap, "nothing left"));
+    out.push($("h3", {}, "Who is on it"), list(d.people.map((p) => [$("b", {}, p.who), " (" + p.slot + ")" + (p.cell ? ": " + p.cell : "")]), "nobody on the board"));
+    out.push($("h3", {}, "Blocking"), list([...d.blockers, ...held], "nothing blocking that the board or GitHub shows"));
+  } else if (kind === "c") {
+    const ag = n.agent && byId[n.agent];
+    out.push($("p", {}, "By " + (ag ? ag.n.label : "unknown agent") + " · " + stage + "."), ...(held.length ? [$("h3", {}, "Blocking"), list(held, "")] : []));
+  } else if (kind === "a") {
+    const row = S.work?.team?.find((t) => t.who.replace(/^automapal-(orcie-)?/, "") === n.label);
+    out.push($("h3", {}, "On the board"), row ? list([[$("b", {}, "Now: "), row.now || "—", row.track ? " · " + ({ on: "on track", risk: "at risk", off: "off track" }[row.track.state]) + (row.track.why ? " (" + row.track.why + ")" : "") : ""], ...row.next.map((x) => [$("b", {}, "Next: "), x])], "") : $("p", { class: "muted" }, "not on board #232"));
+  }
+  const ups = rel(up[n.id] || []), downs = rel(down[n.id] || []);
+  if (ups.length) out.push($("h3", {}, kind === "t" ? "For features" : kind === "c" ? "Task" : "Commits"), $("div", {}, ...ups));
+  if (downs.length) out.push($("h3", {}, kind === "f" ? "Tasks" : kind === "t" ? "Commits" : "Agent"), $("div", {}, ...downs));
+  panel.replaceChildren(...out);
+}
+function workBoard(app) {
+  // Who works on what (the pinned board issue), whether it is on track, and where each item is: issue → PR → main → release.
+  const W = S.work; app.append($("h2", {}, "Who is on what"));
+  if (!W || W.error) { app.append($("p", { class: "muted" }, W?.error || "work board not loaded")); return; }
+  const T = { on: "On track", risk: "At risk", off: "Off track" };
+  app.append($("div", { class: "muted" }, "From ", $("a", { href: W.boardUrl, target: "_blank", rel: "noopener" }, "board #232"), ", edited " + utc(W.boardAt) + " · " + W.counts.on + " on track, " + W.counts.risk + " at risk, " + W.counts.off + " off track"),
+    $("div", { class: "legend muted" }, ...["issue", "pr", "merged", "released"].map((k) => $("span", { class: "chip s-" + k }, $("i", {}), STAGE[k]))));
+  const tb = $("tbody", {}, ...W.team.map((t) => $("tr", {},
+    $("td", { class: "who" }, t.who.replace(/^automapal-/, "")),
+    $("td", {}, $("span", { class: "badge t-" + t.track.state }, T[t.track.state]), t.track.why ? $("span", { class: "why" }, t.track.why) : ""),
+    $("td", {}, t.now || $("span", { class: "muted" }, "—"), $("div", {}, ...t.items.map(chip))),
+    $("td", {}, ...(t.next.length ? t.next.map((n) => $("div", { class: "muted" }, n)) : [$("span", { class: "muted" }, "—")]), $("div", {}, ...t.nextItems.filter((i) => i.stage !== "issue").map(chip))))));
+  app.append($("table", { class: "work" }, $("thead", {}, $("tr", {}, ...["Who", "Status", "Now", "Next"].map((h) => $("th", {}, h)))), tb));
+  const loose = W.pulls.filter((p) => !p.onBoard);
+  if (loose.length) app.append($("details", { class: "more" }, $("summary", {}, "Open pull requests not on the board (" + loose.length + ")"), $("ul", {}, ...loose.map((p) => $("li", {}, $("a", { href: p.url, target: "_blank", rel: "noopener" }, "#" + p.number), " " + p.title + " ", $("code", {}, p.branch || ""), $("span", { class: "muted" }, " · " + (p.by || "?") + " · updated " + utc(p.updatedAt)))))));
+  if (W.unowned.length) app.append($("details", { class: "more" }, $("summary", {}, "Open issues nobody has (" + W.unowned.length + ")"), $("ul", {}, ...W.unowned.map((i) => $("li", {}, $("a", { href: i.url, target: "_blank", rel: "noopener" }, "#" + i.number), " " + i.title, $("span", { class: "muted" }, " · updated " + utc(i.updatedAt)))))));
+}
 function render() {
   const app = document.getElementById("app"); app.replaceChildren(); const [bc, bt] = badge();
-  app.append($("h1", {}, "Orcie release status ", $("span", { class: "badge " + bc }, bt)), $("div", { class: "muted" }, "Updated " + utc(S.at) + " · live: re-reads every 15 s"), $("p", {}, $("b", {}, "Next: "), S.next), pipeline());
+  app.append($("h1", {}, "Orcie dashboard"), $("div", { class: "muted" }, "Updated " + utc(S.at) + " · live: re-reads every 15 s"));
+  featureMap(app);
+  workBoard(app);
+  app.append($("h2", {}, "Release pipeline ", $("span", { class: "badge " + bc }, bt)), $("p", {}, $("b", {}, "Next: "), S.next), pipeline());
   const card = (k, v, sub) => $("div", { class: "card" }, $("span", { class: "muted" }, k), $("b", {}, v), $("span", { class: "muted" }, sub || ""));
   app.append($("div", { class: "grid" }, card("Newest release", S.latest?.version ?? "unknown", S.latest ? "from " + S.latest.from + ", " + utc(S.latest.at) : ""), card("Release host (install.sh)", S.published ?? "unreachable"), card("Test server", S.testServer.unreachable ? "unreachable" : S.testServer.version, S.testServer.url), card("Hook gate", S.gate.state, S.gate.why)));
   app.append($("h2", {}, "On its way: on main, not released yet (" + S.unreleased.length + ")"));
@@ -343,6 +742,7 @@ async function main() {
   if (argv.includes("--once")) {
     const s = await collect({ fetchGit });
     console.log(argv.includes("--json") ? JSON.stringify(s, null, 2) : text(s));
+    process.exit(0); // don't wait for idle keep-alive sockets
     return;
   }
   const port = Number(argv.find((a) => a.startsWith("--port="))?.slice(7) ?? 7795);
@@ -354,7 +754,7 @@ async function main() {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(html(cache));
     } catch (e) { res.writeHead(500, { "content-type": "text/plain" }); res.end(String(e?.message ?? e)); }
   });
-  server.listen(port, "127.0.0.1", () => console.log(`Release status: http://127.0.0.1:${port}/  (JSON at /api/status; Ctrl-C to stop)`));
+  server.listen(port, "127.0.0.1", () => console.log(`Orcie dashboard (team work + releases): http://127.0.0.1:${port}/  (JSON at /api/status; Ctrl-C to stop)`));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main().catch((e) => { console.error(e?.message ?? e); process.exit(1); });

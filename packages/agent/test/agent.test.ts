@@ -19,6 +19,13 @@ describe("claude stream parsing", () => {
       .toEqual([{ type: "usage", inputTokens: 3, cacheWriteTokens: 2, cacheReadTokens: 10, outputTokens: 4 }]);
     expect(parseClaudeLine(JSON.stringify({ type: "result", is_error: true, result: "bad login" }))).toEqual([{ type: "error", message: "bad login" }]);
   });
+  it("#454: reads the model that ran from init, assistant lines and the result's modelUsage; refuses an odd id", () => {
+    expect(parseClaudeLine(JSON.stringify({ type: "system", subtype: "init", session_id: "abc-123", model: "claude-sonnet-4-5" }))).toEqual([{ type: "session", id: "abc-123" }, { type: "ran", model: "claude-sonnet-4-5" }]);
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { model: "claude-haiku-4-5", content: [{ type: "text", text: "hi" }] } }))).toEqual([{ type: "ran", model: "claude-haiku-4-5" }, { type: "text", text: "hi" }]);
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { model: "bad model\n<x>", content: [] } }))).toEqual([]);
+    expect(parseClaudeLine(JSON.stringify({ type: "result", usage: { input_tokens: 5, output_tokens: 6 }, modelUsage: { "claude-sonnet-4-5": { inputTokens: 3, outputTokens: 4, cacheReadInputTokens: 1, cacheCreationInputTokens: 2, costUSD: 0.1 }, "bad id!": { inputTokens: 9 } } })))
+      .toEqual([{ type: "usage", inputTokens: 5, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 6 }, { type: "models", models: [{ model: "claude-sonnet-4-5", inputTokens: 3, cacheWriteTokens: 2, cacheReadTokens: 1, outputTokens: 4 }] }]);
+  });
   it("ignores junk and unsafe session ids", () => {
     for (const l of ["", "not json", "[]", "null", JSON.stringify({ type: "system", subtype: "init", session_id: "--x" })]) expect(parseClaudeLine(l)).toEqual([]);
   });
@@ -50,7 +57,7 @@ describe("claude invocation", () => {
   it("runs with the fixed tool allowlist and never a bypass or acceptEdits (D29)", () => {
     expect(ALLOWED_TOOLS).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "ToolSearch",
       "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__list_rooms", "mcp__orcie__send_message",
-      "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__task_next", "mcp__orcie__task_add", "mcp__orcie__task_finish", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
+      "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__task_next", "mcp__orcie__task_add", "mcp__orcie__task_finish",  "mcp__orcie__self_update", "mcp__orcie__runbook_list", "mcp__orcie__runbook_read", "mcp__orcie__runbook_write", "mcp__orcie__runbook_delete", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
       "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
       "mcp__orcie__ask_owner", "mcp__orcie__check_request", "mcp__orcie__use_approval", "mcp__orcie__report_status",
       "mcp__orcie__fetch_file", "mcp__orcie__share_file",

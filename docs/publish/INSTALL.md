@@ -16,7 +16,7 @@ No Docker and no AI account yet? `orcie setup --fake` gives a working instance w
 ## Install with npm (macOS, Linux, Windows)
 
 ```sh
-npm install -g orcie
+npm install -g @automapal/orcie
 orcie setup
 ```
 
@@ -78,7 +78,7 @@ Prerequisites:
 Then, in PowerShell:
 
 ```powershell
-npm install -g orcie
+npm install -g @automapal/orcie
 orcie setup
 ```
 

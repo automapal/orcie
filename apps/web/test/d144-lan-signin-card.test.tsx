@@ -7,7 +7,7 @@ import { setLocale } from "../src/i18n";
 import { SignedOut } from "../src/SignedOut";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
-const api = (m: { google: boolean; lan: boolean }) => ({ authMethods: vi.fn(async () => m), loginPassword: vi.fn() }) as unknown as Api;
+const api = (m: { google: boolean; lan: boolean; automapal?: boolean; memberPassword?: boolean }) => ({ authMethods: vi.fn(async () => m), loginPassword: vi.fn() }) as unknown as Api;
 
 describe("signed out on the home network", () => {
   it("shows only the link card, with a copy button for the command", async () => {
@@ -43,5 +43,21 @@ describe("signed out on the home network", () => {
     render(<SignedOut api={api({ google: true, lan: false })} />);
     expect(await screen.findByTestId("google-signin")).toBeInTheDocument();
     expect(screen.queryByTestId("signin-lan-card")).toBeNull();
+  });
+  // D149 PR 2 [automapal-orcie-be-3]: the server says automapal on the https home-network address with the cloud: one Automapal
+  // button (no separate Google button) and the password form only behind "Member with an Orcie password?".
+  it("shows one Automapal button and the member password form behind a toggle when the server says automapal", async () => {
+    render(<SignedOut api={api({ google: true, lan: true, automapal: true, memberPassword: true })} onSignedIn={() => undefined} />);
+    const b = await screen.findByTestId("automapal-signin");
+    expect(b).toHaveAttribute("href", "/api/auth/google/start");
+    expect(b).toHaveTextContent("Sign in with your Automapal account");
+    expect(screen.queryByTestId("google-signin")).toBeNull();
+    const form = screen.getByTestId("password-signin");
+    expect(form.tagName).toBe("DETAILS");
+    expect(form).not.toHaveAttribute("open");
+    expect(form).toHaveTextContent("Member with an Orcie password?");
+    expect(screen.queryByTestId("signin-lan-card")).toBeNull();
+    act(() => setLocale("zh-CN"));
+    expect(screen.getByTestId("automapal-signin")).toHaveTextContent("Automapal");
   });
 });

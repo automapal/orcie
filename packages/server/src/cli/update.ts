@@ -1,10 +1,13 @@
-// D121: `orcie update` and the daily update check. An npm install (`npm i -g orcie`) updates itself with npm; every other kind
+// D121: `orcie update` and the daily update check. An npm install (`npm i -g @automapal/orcie`) updates itself with npm; every other kind
 // of install is told the command that updates it (brew, the Linux installer, a server install, a clone).
 // The data folder lives outside the package (the `orcie` wrapper sets it when a RELEASE file is present), so npm replacing the
 // package folder never touches it.
 import { basename, dirname, join } from "node:path";
 
 export type InstallKind = "npm" | "brew" | "server" | "release" | "clone";
+
+/** The npm package name (`orcie` itself was refused by the registry as too close to `once`). */
+export const NPM_NAME = "@automapal/orcie";
 
 /** Only plain x.y.z versions are ever compared or passed to npm: a registry answer of any other shape is ignored. */
 const VERSION = /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
@@ -27,15 +30,16 @@ export interface KindProbe {
 export function installKind(p: KindProbe): InstallKind {
   if (p.exists(p.serverEnv)) return "server";
   if (!p.exists(join(p.root, "RELEASE"))) return "clone";
-  try { if ((JSON.parse(p.read(join(p.root, "package.json")) ?? "") as { name?: unknown }).name === "orcie") return "npm"; } catch { /* not npm */ }
+  try { if ((JSON.parse(p.read(join(p.root, "package.json")) ?? "") as { name?: unknown }).name === NPM_NAME) return "npm"; } catch { /* not npm */ }
   if (p.root.split(/[\\/]/).includes("Caskroom")) return "brew";
   return "release";
 }
 
-/** The npm prefix a global install lives under: <prefix>/lib/node_modules/orcie, or <prefix>\node_modules\orcie on Windows. */
+/** The npm prefix a global install lives under: <prefix>/lib/node_modules/@automapal/orcie, or <prefix>\node_modules\@automapal\orcie on Windows. */
 export function npmPrefixOf(root: string, platform: NodeJS.Platform): string | undefined {
-  if (basename(root) !== "orcie" || basename(dirname(root)) !== "node_modules") return undefined;
-  const above = dirname(dirname(root));
+  const scope = dirname(root);
+  if (basename(root) !== "orcie" || basename(scope) !== "@automapal" || basename(dirname(scope)) !== "node_modules") return undefined;
+  const above = dirname(dirname(scope));
   if (platform === "win32") return above;
   return basename(above) === "lib" ? dirname(above) : undefined;
 }
@@ -51,9 +55,9 @@ export interface UpdateDeps {
   readonly root: string;
   readonly platform: NodeJS.Platform;
   readonly current: string | undefined;
-  /** The registry's `latest` for orcie (npm view), or undefined when it can't be read. */
+  /** The registry's `latest` for @automapal/orcie (npm view), or undefined when it can't be read. */
   readonly latest: () => Promise<string | undefined>;
-  /** npm install -g --prefix <prefix> orcie@<version>; the exit code. */
+  /** npm install -g --prefix <prefix> @automapal/orcie@<version>; the exit code. */
   readonly install: (prefix: string, version: string) => Promise<number>;
   readonly running: () => Promise<boolean>;
   /** `orcie restart` by the stable launcher, so the new version's code restarts the server. */
@@ -80,7 +84,7 @@ export async function update(d: UpdateDeps, o: { check?: boolean } = {}): Promis
   }
   if (d.kind !== "npm") { d.log(OTHER[d.kind]); return o.check ? 0 : 1; }
   const prefix = npmPrefixOf(d.root, d.platform);
-  if (!prefix) { d.log("This npm copy of Orcie is not a global install (npm i -g orcie), so it can't update itself."); return 1; }
+  if (!prefix) { d.log("This npm copy of Orcie is not a global install (npm i -g @automapal/orcie), so it can't update itself."); return 1; }
   const latest = await d.latest();
   if (!latest) { d.log("Could not read the newest version from the npm registry. Check the connection and try again."); return 1; }
   d.writeCache({ checkedAt: d.now(), latest });
@@ -89,7 +93,7 @@ export async function update(d: UpdateDeps, o: { check?: boolean } = {}): Promis
   if (o.check) { d.log(`Orcie ${latest} is available (this is ${current}). Update with: orcie update`); return 0; }
   d.log(`Updating Orcie ${current} to ${latest} ...`);
   const rc = await d.install(prefix, latest);
-  if (rc !== 0) { d.log(`npm could not install orcie@${latest} (exit ${rc}); Orcie ${current} is unchanged.`); return rc; }
+  if (rc !== 0) { d.log(`npm could not install ${NPM_NAME}@${latest} (exit ${rc}); Orcie ${current} is unchanged.`); return rc; }
   d.log(`Orcie ${latest} is installed. Your data is kept.`);
   if (!(await d.running())) return 0;
   d.log("Restarting Orcie on the new version once no agent is working ...");
@@ -103,7 +107,7 @@ export async function update(d: UpdateDeps, o: { check?: boolean } = {}): Promis
   // The new version didn't come up: put the previous one back (by version from the registry, so npm checks its hash again).
   if (!d.current) { d.log(`Orcie ${latest} did not start, and the previous version isn't known, so it can't be put back. See: orcie logs`); return 1; }
   d.log(`Orcie ${latest} did not start. Putting ${current} back ...`);
-  if ((await d.install(prefix, current)) !== 0) { d.log(`npm could not reinstall orcie@${current}. Install it with: npm i -g orcie@${current}`); return 1; }
+  if ((await d.install(prefix, current)) !== 0) { d.log(`npm could not reinstall ${NPM_NAME}@${current}. Install it with: npm i -g ${NPM_NAME}@${current}`); return 1; }
   if ((await d.restart()) === 0 && (await d.healthy())) { d.log(`Orcie ${current} is running again. ${latest} is not installed; see: orcie logs`); return 1; }
   d.log(`Orcie ${current} is reinstalled but did not start either. See: orcie doctor`);
   return 1;

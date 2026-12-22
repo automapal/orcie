@@ -138,7 +138,8 @@ Facts on main that decide many rows:
 
 | Item | What the design says (≤12 words) | e2e test(s) | Status | Gap |
 |---|---|---|---|---|
-| 06.1 autonomy level | off/supervised/autonomous(later), owner only, audited | pause-ui.spec "autonomy from the agent menu: supervised, then off; autonomous not offered yet"; agent-limits.spec D42 test | covered | Audit of autonomy change not asserted e2e |
+| 06.1 autonomy level | off/supervised/autonomous, owner only, audited | pause-ui.spec "autonomy from the agent menu: supervised, then off; autonomous not offered yet" (slice 3 #576 changes it to "autonomous set and revert"); agent-limits.spec D42 test | covered | Audit of autonomy change not asserted e2e |
+| 06.4 self-edit and runbooks (#576 slice 2) | self_update (instructions, skills), runbook tools, autonomous only, held when tainted or member DM, 10 a day, versions, revert, 9 owner routes | server/test/self-edit.test.ts (tools, cap, hold, approve/reject/stale, revert, routes, re-create resets); agent cli.test, d114-host-mcp.test | covered | No e2e yet (slice 3 UI) |
 | 06.2 pause (agent + global, D41/D42) | Pause stops turns; Pause all stops every agent | agent-limits.spec (pause tests); pause-ui.spec; limits-ui.spec "Manage, Pause and daily limits: pause shows in the header and holds replies; limits are saved and audited" | covered | "One notice per conversation; rooms on next message" not asserted |
 | 06.2 daily budgets | 5M tokens, 1000 actions, UTC day, mid-turn cancel | agent-limits.spec "GET limits shows the defaults, the day's usage and the next 00:00 UTC"; action-limit test | partly | Token-limit stop and day rollover not e2e |
 | 06.2 member budget | Separate per-person member budget | none | not covered | NOT BUILT |

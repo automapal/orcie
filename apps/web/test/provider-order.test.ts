@@ -6,7 +6,7 @@ import { inProviderOrder, signedInFirst } from "../src/providerOrder";
 const p = (id: string, signedIn = true) => ({ id, signedIn });
 describe("provider order", () => {
   it("follows the contract's key order whatever order the server sent", () => {
-    expect(Object.keys(PROVIDERS).slice(0, 5)).toEqual(["claude", "openai", "openrouter", "deepseek", "local"]);
+    expect(Object.keys(PROVIDERS).slice(0, 5)).toEqual(["claude", "openai", "openrouter", "deepseek", "gemini"]);
     expect(inProviderOrder([p("gemini"), p("deepseek"), p("openai"), p("claude"), p("openrouter")]).map((x) => x.id)).toEqual(["claude", "openai", "openrouter", "deepseek", "gemini"]);
   });
   it("puts the signed-in ones first, each group in that order, and unknown ids last in their own order", () => {

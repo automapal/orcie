@@ -235,3 +235,9 @@ if [ -n "$npm_tgz" ]; then
   echo "npm package: $(tilde "$npm_keep/$(basename "$npm_tgz")")"
   scripts/npm-publish.sh "$npm_keep/$(basename "$npm_tgz")" || echo "note: the npm publish did not finish; the release itself is done. Publish the package above by hand."
 fi
+# Owner #579/#581: the prebuilt images, from the package above, so `orcie setup` pulls instead of building. Last, as it is the
+# slowest step and nothing waits on it: until they are up (or if this fails), setup builds locally as before.
+if [ -x tools/publish-images.sh ]; then
+  tools/publish-images.sh "$ver" "$work/pkg" "$sha" 2>&1 | shown \
+    || echo "note: not every prebuilt image of $ver was published; setup builds the missing ones. Run tools/publish-images.sh by hand."
+fi

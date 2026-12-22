@@ -59,10 +59,11 @@ const COPY_TEXT: Readonly<Record<CopyWhich, string>> = { brew: SIGNIN_COMMAND, f
 export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Outcome | undefined; onSignedIn?: () => void }) {
   const [google, setGoogle] = useState(false);
   const [lan, setLan] = useState(false);
+  const [automapal, setAutomapal] = useState(false);
   const [copied, setCopied] = useState<"" | CopyWhich>("");
   const kind = signedOutKind();
   const tr = useT();
-  useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); }).catch(() => undefined); }, [api]);
+  useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); setAutomapal(m.automapal === true); }).catch(() => undefined); }, [api]);
   const copy = (which: CopyWhich) => { void copyText(COPY_TEXT[which]).then(() => { setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => undefined); };
   // Owner, 2026-12-17: on the home-network address only a link from the server signs you in, so say that and nothing else.
   // #184: unless the server offers Google there (its https listener, through the cloud): then the usual page without the terminal card.
@@ -86,8 +87,11 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
       <h1>{tr(kind === "first" ? "signin.title.first" : kind === "by-hand" ? "signin.title.byHand" : "signin.title.ended")}</h1>
       {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{tr(OUTCOME_KEY[outcome])}</p>
         : <p className="so-lead">{tr(kind === "first" ? "signin.lead.first" : kind === "by-hand" ? "signin.lead.byHand" : "signin.lead.ended")}</p>}
-      {google ? <p><a className="google-signin" data-testid="google-signin" href="/api/auth/google/start">{tr("signin.google")}</a></p> : null}
-      {onSignedIn ? <PasswordSignIn api={api} onSignedIn={onSignedIn} /> : null}
+      {/* D149 PR 2: on the https home-network address through the cloud, one Automapal button (the cloud's page has Google and
+          email), and the password form only for members, behind a toggle. */}
+      {automapal ? <p><a className="google-signin" data-testid="automapal-signin" href="/api/auth/google/start">{tr("signin.automapal")}</a></p>
+        : google ? <p><a className="google-signin" data-testid="google-signin" href="/api/auth/google/start">{tr("signin.google")}</a></p> : null}
+      {onSignedIn ? <PasswordSignIn api={api} onSignedIn={onSignedIn} member={automapal} /> : null}
       {/* #184 + the server-commands rule: over the https home address the owner signs in with the cloud account above, as setup
           linked it, so neither `lan link` nor `orcie signin` (whose link opens on that computer only) is offered here. */}
       {lan ? null : <div className="so-card">

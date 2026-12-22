@@ -74,6 +74,14 @@ function fakeDsh(mode = "normal", extra: Partial<RunInput> = {}) {
 
 const byType = (l: TurnLine[], type: string) => l.filter((x) => x.type === type) as unknown as Array<Record<string, unknown>>;
 
+describe("#454 dsh ran model", () => {
+  it("emits the model an assistant message names, before its text", () => {
+    const ev = { type: "assistant/message", data: { message: { model: "deepseek-v4-pro", content: [{ type: "text", text: "hi" }] } } };
+    expect(parseDshEvent(ev)).toEqual([{ type: "ran", model: "deepseek-v4-pro" }, { type: "text", text: "hi" }]);
+    expect(parseDshEvent({ type: "assistant/message", data: { message: { model: "<synthetic>", content: [{ type: "text", text: "hi" }] } } })).toEqual([{ type: "text", text: "hi" }]);
+  });
+});
+
 describe("D150 dsh session event mapping", () => {
   it("maps assistant text and usage, and a reasoning block as a thinking line", () => {
     const event = { type: "assistant/message", data: {

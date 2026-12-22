@@ -152,6 +152,8 @@ import { openSqliteDownloads } from "../sqlite-downloads.js";
 import { createDownloadPump } from "../../domain/browser-downloads.js";
 import { openSqliteTasks } from "../sqlite-tasks.js";
 import { createTaskTools } from "../../domain/task-tools.js";
+import { openSqliteSelfEdit } from "../sqlite-self-edit.js";
+import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
 import { answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
 import type { RequestTools } from "../../domain/agent-tools.js";
@@ -402,12 +404,19 @@ const LAN_SESSION_HOST = "\u0001lan";
  * cookie anyone on the network could read) is no session there, and the reverse. */
 const LAN_TLS_COOKIE = "orcie_lan_tls_sid";
 const LAN_TLS_SESSION_HOST = "\u0001lan-tls";
+/** #82: the https home-network sign-ins carry the port, so a port change made while Orcie is stopped ends them at the next start. */
+const lanTlsSessionHost = (port: number | undefined) => `${LAN_TLS_SESSION_HOST}:${port ?? 0}`;
 /** D107: the Tailscale listener's own cookie (Secure, host-only on the tailnet name) and the session host it binds to. */
 const TS_COOKIE = "orcie_ts_sid";
 const tsSessionHost = (name: string) => `\u0001ts:${name}`;
 const TAILSCALE_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/tailscale-signin", access: "public" };
 const LAN_SESSION_MAX_MS = 2 * 3600_000;
 const LAN_SESSION_IDLE_MS = 20 * 60_000;
+/** D149 PR 2 (lead #36): on the home network's https listener the browser stays signed in for 30 days from its last use (the cookie is
+ * sent again when the session is touched), and the session survives a service restart. D136's 2 h / 20 min stays for plain http,
+ * where anyone on the network could read the cookie. Assumption: "renewing on use" means a sliding 30-day limit with no absolute cap;
+ * sign-out, revoking the session, `orcie lan off` and a port change still end it. */
+const LAN_TLS_REMEMBER_MS = 30 * 24 * 3600_000;
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** The local listener's 421: a tunnel (cloudflared) pointed at the UI port carries the public name and lands here. */
 export const LOCAL_PORT_ONLY = "this is the local port, for 127.0.0.1 and localhost only; point the tunnel at ORCIE_PUBLIC_PORT instead";
@@ -603,7 +612,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const publicCookieAttrs = sessionCookieAttrs({ publicMode: true, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
   // D136: the LAN cookie is plain http (no Secure, no __Host-), Strict, and lasts 2 hours at most.
   const lanCookieAttrs = `Path=/; HttpOnly; SameSite=Strict; Max-Age=${LAN_SESSION_MAX_MS / 1000}`;
-  const lanTlsCookieAttrs = `Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${LAN_SESSION_MAX_MS / 1000}`;
+  const lanTlsCookieAttrs = `Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${LAN_TLS_REMEMBER_MS / 1000}`;
   // D107: Secure (https at tailscale serve), host-only on the tailnet name, Lax (the one-time link is a top-level navigation).
   const tsCookieAttrs = `Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.floor(sessionMaxMs / 1000)}`;
   const cookieAttrsOf = (req: IncomingMessage) => (isTs(req) ? tsCookieAttrs : isLanTls(req) ? lanTlsCookieAttrs : isLan(req) ? lanCookieAttrs : isPub(req) ? publicCookieAttrs : localCookieAttrs);
@@ -851,6 +860,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   }
   const reminders = openSqliteReminders(opts.dataDir, workspaceId);
   const tasks = openSqliteTasks(opts.dataDir, workspaceId);
+  const selfEditStore = openSqliteSelfEdit(opts.dataDir, workspaceId);
   const requests = openSqliteRequests(opts.dataDir, workspaceId);
   const control = openSqliteControl(opts.dataDir, workspaceId);
   opts.containers?.useRelaxed?.(() => control.relaxedSince() !== undefined); // D102 (c): a Codex agent's browser while relaxed
@@ -1173,7 +1183,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // the nonce to know the sign-in is its own session's: it refuses an email token, whoever holds the approve link (QA-2, QA-1).
         if (!f.device) return await undoConnect(f, out.instanceId, "email_unavailable", "token: email account on a browser Connect");
         if (!emailIdp) return await undoConnect(f, out.instanceId, "email_unavailable", "token: email accounts not set up");
-        const i = await emailIdp.check(out.idToken);
+        const i = await emailIdp.check(out.idToken, { notBeforeS: Math.floor(f.created / 1000) }); // D149 PR 2: no nonce in an email token; a sign-in before this flow is refused
         if (!i) return await undoConnect(f, out.instanceId, "token_invalid", "token: idp");
         who = { sub: `idp:${i.uid}`, email: i.email };
       } else {
@@ -1798,6 +1808,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     holdsSecret: platformSecretCheck({ vaultSecrets: (a) => vault?.redactionSecrets(a) ?? [], containsLiveToken: (t) => external.containsLiveToken(t), agentToken: (a) => opts.containers?.token(a) }),
     post: (agentId, cid, text, tainted, fileId) => router.post(agentId, cid, text, tainted, [fileId]),
   });
+  // #576 autonomous mode: the agent's own instructions, skills and runbooks. An agent's edit keeps the member-writer marker; the owner's takes it back.
+  const selfEdit = createSelfEdit({ store: selfEditStore, clock, audit, autonomy: (a) => control.autonomy(a),
+    getField: (a, f) => (store.agent(a)?.profile as unknown as Record<string, string>)[f],
+    setField: (a, f, value, by) => { store.updateProfile(a, { [f]: value }, undefined, undefined, undefined, by === "agent" ? (store.agent(a)?.profileBy as unknown as Record<string, string> | undefined)?.[f] : undefined); publishAgent(a); },
+    publish: (agentId, proposal) => store.publishEvent({ type: "proposal", agentId, proposal }) });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
     agentPairResolver(store, EXTERNAL_PROVIDER), fileTools, (agentId, minutes, conversationId) => router.stillWorking(agentId, minutes, conversationId),
     createTaskTools({ tasks, clock, audit, autonomy: (a) => control.autonomy(a),
@@ -1810,7 +1825,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       control.setReport(ctx.agentId, { text, at: now.toISOString() });
       publishAgent(ctx.agentId);
       return "saved";
-    }, audit);
+    }, audit, selfEdit);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
@@ -2047,7 +2062,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -2210,7 +2225,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const sidOf = (req: IncomingMessage) => (isTs(req) ? TS_COOKIE : isLanTls(req) ? LAN_TLS_COOKIE : isLan(req) ? LAN_COOKIE : sessionCookieName(isPub(req)));
   /** The session host a request's sessions bind to: one per listener (and per name), so a cookie works only where it was made. */
-  const sessionHostOf = (req: IncomingMessage) => (isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? LAN_TLS_SESSION_HOST : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "\u0000" : "");
+  const sessionHostOf = (req: IncomingMessage) => (isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? lanTlsSessionHost(lanPort) : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "\u0000" : "");
   /** Cookies a browser keeps only over https: the public and Tailscale listeners. */
   const secureReq = (req: IncomingMessage) => isPub(req) || isTs(req);
   const cookieToken = (req: IncomingMessage) => readCookie(req.headers.cookie, sidOf(req));
@@ -2226,13 +2241,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if ((s.host ?? "") !== sessionHostOf(req)) return undefined;
     const now = clock.now().getTime();
     // Ends after the idle limit without use, or the absolute limit after sign-in, whichever comes first.
-    const lan = isLan(req);
-    if (now - s.last > (lan ? Math.min(sessionIdleMs, LAN_SESSION_IDLE_MS) : sessionIdleMs) || now - s.created > (lan ? Math.min(sessionMaxMs, LAN_SESSION_MAX_MS) : sessionMaxMs)) { sessions.delete(key); return undefined; }
+    const lanTls = isLanTls(req), lan = !lanTls && isLan(req);
+    const expired = lanTls ? now - s.last > LAN_TLS_REMEMBER_MS
+      : now - s.last > (lan ? Math.min(sessionIdleMs, LAN_SESSION_IDLE_MS) : sessionIdleMs) || now - s.created > (lan ? Math.min(sessionMaxMs, LAN_SESSION_MAX_MS) : sessionMaxMs);
+    if (expired) { sessions.delete(key); return undefined; }
     // A disabled or removed person has no session (spec 04 section 1).
     const person = people.get(s.personId);
     if (!person || person.state === "disabled") { sessions.delete(key); return undefined; }
-    if (now - s.last >= touchEvery) { sessions.touch(key, now); people.seen(person.id, clock.now()); }
-    return { ...s, key, person };
+    const touched = now - s.last >= touchEvery;
+    if (touched) { sessions.touch(key, now); people.seen(person.id, clock.now()); }
+    return { ...s, key, person, touched };
   };
   /** The client address for the 2FA lockout: the socket's, or the trusted tunnel's header when one is configured. */
   /** The relay's client address on a public request, when it sent a well-formed one. */
@@ -2630,7 +2648,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       deviceNew = !sessions.knownDevice(personId, hash(dev), now, !secureReq(req));
       device = deviceLabel(req.headers["user-agent"]);
     }
-    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? LAN_TLS_SESSION_HOST : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
+    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? lanTlsSessionHost(lanPort) : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
     return devCookie;
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
@@ -2687,6 +2705,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return `${base}/api/lan-signin?token=${token}`;
   };
   let linkHost = () => "127.0.0.1";
+  // #454: the newest model mismatch per agent in the last 24 hours (audited once per agent per UTC day), read from the audit log.
+  const recentModelMismatch = (): Map<string, { set: string; ran: string; lastAt: string }> => {
+    const out = new Map<string, { set: string; ran: string; lastAt: string }>();
+    const since24 = clock.now().getTime() - 86_400_000;
+    for (let before: number | undefined, n = 0; n < 10; n++) {
+      const page = audit.page({ limit: 200, kind: "turn.model_mismatch", ...(before !== undefined ? { before } : {}) });
+      for (const e of page) {
+        if (Date.parse(e.at) < since24) return out;
+        if (!e.agentId || out.has(e.agentId)) continue;
+        try { const d = JSON.parse(e.detail) as { set?: unknown; ran?: unknown }; if (typeof d.set === "string" && typeof d.ran === "string") out.set(e.agentId, { set: d.set, ran: d.ran, lastAt: e.at }); } catch { /* not ours */ }
+      }
+      if (page.length < 200) break;
+      before = page[page.length - 1]!.id;
+    }
+    return out;
+  };
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     baseHeaders(res);
     try {
@@ -2775,6 +2809,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
 
       const hit = registry.lookup(method, path);
       const session = sessionOf(req);
+      // D149 PR 2: the https home-network cookie renews on use, so 30 days count from the last visit in the browser as well.
+      if (session?.touched && isLanTls(req)) res.setHeader("Set-Cookie", `${LAN_TLS_COOKIE}=${cookieToken(req)}; ${lanTlsCookieAttrs}`);
       if (session && isCoOwner(session.person)) auditActor.enterWith({ id: session.person.id }); // D115: their actions are audited under their id
       // Audit gap (vault.refused): every refused write to the vault (POST, PATCH, PUT, DELETE under /api/vault), whoever sent it and
       // wherever it was refused (a member's 404, CSRF, two-step, a bad body, a grant rule). Method, route, status, the short code and
@@ -3275,6 +3311,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             passwords.fail(email, addr, clock.now());
             if (passwords.escalate(email, clock.now()) !== undefined) audit.record({ kind: "password.locked", detail: "" }, clock.now());
             audit.record({ kind: "password.signin_failed", detail: "" }, clock.now());
+            // D149 PR 2 (lead #36): the owner's own email, with no Orcie password set, on an owner who signs in through Google or the
+            // cloud: say how this account signs in. Assumption: only the owner's email answers this (the owner's address is no secret
+            // to anyone who reaches this page; the page itself offers that account's button). Any other email, a member with or without
+            // a password, and a wrong password stay `bad_credentials`, after the same work and the same rate limits, so nothing tells
+            // whether another email exists. Only on the https home-network address (lead nit on e5022c2b), the one page with the
+            // Automapal button: the public, plain-LAN, Tailscale and local pages keep `bad_credentials`, so the owner's email is never
+            // confirmed to someone on the internet.
+            const ownerSub = isLanTls(req) && person?.id === OWNER_ID && passwords.ownerLogin() === undefined ? person.googleSub : null;
+            if (ownerSub) return send(res, 401, ownerSub.startsWith("idp:") ? { error: "signs_in_with_automapal", code: "signs_in_with_automapal" } : { error: "signs_in_with_google", code: "signs_in_with_google" });
             return send(res, 401, { error: "bad_credentials", code: "bad_credentials" });
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return send(res, 403, { error: "disabled", code: "disabled" }); }
@@ -3405,7 +3450,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // D107: Google is hidden on the Tailscale name (the cloud accepts only its own callback); the one-time link signs in there.
         // `lan`: the home-network page. #184: there `google` is true only on its https listener with the cloud (whose callback comes
         // back to that listener); the plain listener and a local Google client can't finish a sign-in there, so it shows only the link card.
-        case "GET /api/auth/methods": return send(res, 200, { google: !ts && (lan ? isLanTls(req) && viaCloud() : googleConfigured()), ...(lan ? { lan: true } : {}) });
+        case "GET /api/auth/methods": {
+          // D149 PR 2 (lead #37): on the https home-network address with the cloud, one "Sign in with your Automapal account" button (the
+          // same start as Google: the cloud's hosted page has Google and email/password) and the member form behind a toggle.
+          const automapal = lan && isLanTls(req) && viaCloud();
+          return send(res, 200, { google: !ts && (lan ? automapal : googleConfigured()), ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}) });
+        }
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {
           req.resume();
@@ -3501,7 +3551,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               // is recognised from Identity Platform's own token, checked here once (its signature, project, a password sign-in within
               // 5 minutes, a verified email), for the same email the cloud asserts, and only when `idp:<uid>` is the owner's bound sub.
               // Never by email alone, and never a first bind: anyone else stays the person the assertion says.
-              const i = emailIdp ? await emailIdp.check(idToken) : undefined;
+              // D149 PR 2 (nonce nit): Identity Platform's password sign-in takes no nonce, so the token is bound to this flow by time
+              // instead: a sign-in from before this browser's flow started is refused (see checkIdpToken, `notBeforeS`).
+              const i = emailIdp ? await emailIdp.check(idToken, { notBeforeS: Math.floor(flow.created / 1000) }) : undefined;
               const ownerSub = people.get(OWNER_ID)?.googleSub;
               if (i && i.email === assertion.email.toLowerCase() && ownerSub === `idp:${i.uid}`) { claims = { ...assertion, sub: ownerSub }; dropOwnRequest(`cloud:${assertion.sub}`); }
               else if (!i) audit.record({ kind: "google.token_refused", detail: emailIdp ? "idp" : "idp: email accounts not set up" }, clock.now());
@@ -5002,11 +5054,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const b = body.value as Record<string, unknown> | null;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "level" || !AUTONOMY_LEVELS.includes(b["level"] as AutonomyLevel)) {
-            return send(res, 400, { error: 'send {level: "off" | "supervised"}' });
+            return send(res, 400, { error: 'send {level: "off" | "supervised" | "autonomous"}' });
           }
           const level = b["level"] as AutonomyLevel;
-          if (level === "autonomous") return send(res, 400, { error: "autonomous is not available yet", code: "not_available" });
-          const a = store.agents().find((x) => x.id === id);
+            const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
           const before = control.setAutonomy(a.id, level);
           if (before !== level) audit.record({ kind: "agent.autonomy", agentId: a.id, detail: `${before} -> ${level}` }, clock.now());
@@ -5374,6 +5425,67 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (a.providerId !== EXTERNAL_PROVIDER) return send(res, 409, { error: "only external agents have a deny list", code: "not_external" });
           return send(res, 200, { agentIds: external.deny(a.id) });
         }
+        // #576 autonomous mode (contract self-edit.ts): owner only; the pattern is registered with access "owner", so a member never gets here.
+        case "GET /api/agents/:id/profile/history":
+        case "POST /api/agents/:id/profile/revert":
+        case "GET /api/agents/:id/runbooks":
+        case "GET /api/agents/:id/runbooks/:name":
+        case "PUT /api/agents/:id/runbooks/:name":
+        case "DELETE /api/agents/:id/runbooks/:name":
+        case "GET /api/agents/:id/proposals":
+        case "POST /api/agents/:id/proposals/:pid/approve":
+        case "POST /api/agents/:id/proposals/:pid/reject": {
+          const a = store.agents().find((x) => x.id === id);
+          if (!a) return notFound(res);
+          const fail = (r: { status: number; code: string }) => send(res, r.status, { error: r.code, code: r.code });
+          const closed = async (keys: string): Promise<{ ok: true; b: Record<string, unknown> } | { ok: false }> => {
+            const body = await readJson(req);
+            const b = body.ok ? (body.value ?? {}) as Record<string, unknown> : undefined;
+            return b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === keys ? { ok: true, b } : { ok: false };
+          };
+          const name = hit.params["name"] ?? "", pid = hit.params["pid"] ?? "";
+          switch (hit.policy.pattern + " " + req.method) {
+            case "/api/agents/:id/profile/history GET": return send(res, 200, { versions: selfEdit.history(a.id) });
+            case "/api/agents/:id/profile/revert POST": {
+              const c = await closed("v");
+              if (!c.ok) return send(res, 400, { error: "bad_revert", code: "bad_revert" });
+              const r = selfEdit.revert(a.id, c.b["v"]);
+              return r.ok ? send(res, 200, { version: r.value }) : fail(r);
+            }
+            case "/api/agents/:id/runbooks GET": return send(res, 200, { runbooks: selfEdit.runbooks(a.id) });
+            case "/api/agents/:id/runbooks/:name GET": {
+              const r = selfEdit.runbook(a.id, name);
+              return r ? send(res, 200, r) : notFound(res);
+            }
+            case "/api/agents/:id/runbooks/:name PUT": {
+              const c = await closed("text");
+              if (!c.ok) return send(res, 400, { error: "bad_runbook", code: "bad_runbook" });
+              const r = selfEdit.putRunbook(a.id, name, c.b["text"]);
+              return r.ok ? send(res, 200, r.value) : fail(r);
+            }
+            case "/api/agents/:id/runbooks/:name DELETE": {
+              const r = selfEdit.deleteRunbook(a.id, name);
+              return r.ok ? send(res, 200, { ok: true }) : fail(r);
+            }
+            case "/api/agents/:id/proposals GET": {
+              const st = url.searchParams.get("state") ?? "held";
+              if (st !== "held" && st !== "approved" && st !== "rejected") return send(res, 400, { error: "bad_state", code: "bad_state" });
+              return send(res, 200, { proposals: selfEdit.proposals(a.id, st) });
+            }
+            case "/api/agents/:id/proposals/:pid/approve POST": {
+              const c = await closed("");
+              if (!c.ok) return send(res, 400, { error: "bad_body" });
+              const r = selfEdit.approve(a.id, pid);
+              return r.ok ? send(res, 200, r.value) : fail(r);
+            }
+            default: {
+              const c = await closed("");
+              if (!c.ok) return send(res, 400, { error: "bad_body" });
+              const r = selfEdit.reject(a.id, pid);
+              return r.ok ? send(res, 200, { proposal: r.value }) : fail(r);
+            }
+          }
+        }
         case "PUT /api/agents/:id/deny": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
@@ -5548,7 +5660,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const names = usageStore.names();
           return send(res, 200, usageView(r, usageStore.rows(usageFromDay(r, clock.now())), usageStore.firstDay(),
             (id) => { const a = known.get(id); return a ? { name: a.name, providerId: a.providerId, model: a.model } : undefined; },
-            (key) => usagePersonName(key, usagePerson, names), clock.now()));
+            (key) => usagePersonName(key, usagePerson, names), clock.now(), new Set(recentModelMismatch().keys())));
         }
         // #393: what each agent did in a range, owners only (route table). Counts only, from the stores; see contract/agent-activity.ts.
         case "GET /api/agents/activity": {
@@ -5570,12 +5682,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           for (const t of tasks.doneSince(sinceIso)) { const e = at(t.agentId); e.tasksDone++; for (const u of `${t.result}\n${t.evidence}`.match(prUrl) ?? []) e.prs.add(u); }
           const rs = router.replyStats(from);
           const links = vault?.list().filter((e) => e.kind === "code_host") ?? [];
+          // #454: the newest model mismatch per agent in the last 24 hours (audited once per agent per UTC day), not the range.
+          const mismatch = recentModelMismatch();
           const rows = [...sum].flatMap(([id, e]) => {
             const k = known.get(id);
             if (!k || e.messages + e.turns + e.actions + e.tasksDone === 0) return [];
             return [{ agentId: id, name: k.a.name, retired: k.retired, messages: e.messages, turns: e.turns, actions: e.actions, tasksDone: e.tasksDone,
               noReplyTurns: rs.get(id)?.noReply ?? 0, replyTurns: rs.get(id)?.turns ?? 0, noReplyRate: rs.get(id)?.turns ? rs.get(id)!.noReply / rs.get(id)!.turns : null,
-              agentOnlyRuns: rs.get(id)?.runs ?? 0, prsLinked: links.some((l) => codeHostGrant(l, k.a) !== undefined) ? e.prs.size : null }];
+              agentOnlyRuns: rs.get(id)?.runs ?? 0, prsLinked: links.some((l) => codeHostGrant(l, k.a) !== undefined) ? e.prs.size : null,
+              ...(mismatch.has(id) ? { modelMismatch: mismatch.get(id)! } : {}) }];
           }).sort((x, y) => (y.messages + y.turns + y.actions + y.tasksDone) - (x.messages + x.turns + x.actions + x.tasksDone) || x.name.localeCompare(y.name));
           return send(res, 200, { range: r, from, agents: rows });
         }
@@ -6522,17 +6637,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (tlsCfg) { lanTlsTimer = setInterval(() => { void m.reloadTls(); }, tlsCfg!.reloadMs ?? 60_000); lanTlsTimer.unref(); }
     audit.record({ kind: "lan.on", detail: `port ${port}, ${m.status().addresses.length} address(es)` }, clock.now());
   };
-  const stopLan = async (why: string) => {
+  /** `keepTls`: a service shutdown keeps the https home-network sessions, so they survive a restart (D149 PR 2); `off` and a port
+   * change end them. The plain-http ones (2 h at most) always end. */
+  const stopLan = async (why: string, keepTls = false) => {
     const m = lanManager;
     if (!m) return;
     lanManager = undefined; lanPort = undefined;
     lanSignInTokens.clear(); // a link made before `off` never works after a later `on` (QA on 01631c1d)
     cutStreams(sessions.deleteHost(LAN_SESSION_HOST));
-    cutStreams(sessions.deleteHost(LAN_TLS_SESSION_HOST));
+    if (!keepTls) cutStreams(sessions.deleteHostPrefix(LAN_TLS_SESSION_HOST));
     if (lanTlsTimer) { clearInterval(lanTlsTimer); lanTlsTimer = undefined; }
     await m.stop();
     audit.record({ kind: "lan.off", detail: why }, clock.now());
   };
+  // #82: `orcie lan off` or a port change made while Orcie was stopped only saves the setting; the https sign-ins kept by the stop
+  // end here, so a later `lan on` never brings back an old cookie. Only those on the port starting now stay.
+  cutStreams(sessions.deleteHostPrefix(LAN_TLS_SESSION_HOST, opts.lan?.on ? lanTlsSessionHost(opts.lan.port) : undefined));
   if (opts.lan?.on) await startLan(opts.lan.port);
   // D107: the Tailscale listener, 127.0.0.1 only, behind `tailscale serve`. Tailscale's status is read once before it opens, then
   // every minute; funnel on our port, or two failed reads in a row, make it answer 503 (tsGate). Opens and closes live, like LAN.
@@ -7093,7 +7213,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       for (const s of streams) s.end();
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
-      await stopLan("stopped");
+      await stopLan("stopped", true);
       if (publicServer) { const ps = publicServer; ps.closeAllConnections(); await new Promise<void>((ok) => ps.close(() => ok())); }
       await stopTs("stopped");
       // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.
@@ -7114,7 +7234,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       memory.close();
       delivery.close();
       audit.close();
-      reminders.close(); tasks.close(); notices.close();
+      reminders.close(); tasks.close(); selfEditStore.close(); notices.close();
       requests.close();
       control.close();
       activity.close();

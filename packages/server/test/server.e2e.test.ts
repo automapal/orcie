@@ -1700,7 +1700,7 @@ describe("stream", () => {
     expect(kinds).toEqual(["pause.off", "pause.on"]);
   });
 
-  it("autonomy (U8): owner sets off or supervised; autonomous refused; real changes audited, no-ops not", async () => {
+  it("autonomy (U8): owner sets off, supervised or autonomous; real changes audited, no-ops not", async () => {
     const s = await login();
     const put = (body: unknown, id = "echo") => fetch(`${srv.url}/api/agents/${id}/autonomy`, { method: "PUT", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify(body) });
     expect((await j(await fetch(`${srv.url}/api/agents`, { headers: { cookie: s.cookie } }))).agents.find((a: any) => a.id === "echo").autonomy).toBeUndefined();
@@ -1708,12 +1708,12 @@ describe("stream", () => {
     expect([r.status, (await j(r)).autonomy]).toEqual([200, "supervised"]);
     await put({ level: "supervised" });
     const auto = await put({ level: "autonomous" });
-    expect([auto.status, (await j(auto)).code]).toEqual([400, "not_available"]);
+    expect([auto.status, (await j(auto)).autonomy]).toEqual([200, "autonomous"]);
     for (const bad of [{}, { level: "max" }, { level: "off", x: 1 }]) expect((await put(bad)).status, JSON.stringify(bad)).toBe(400);
     expect((await put({ level: "off" }, "nobody")).status).toBe(404);
     expect((await j(await put({ level: "off" }))).autonomy).toBeUndefined();
     const rows = (await j(await fetch(`${srv.url}/api/audit?kind=agent.autonomy`, { headers: { cookie: s.cookie } }))).entries.map((e: any) => e.detail);
-    expect(rows).toEqual(["supervised -> off", "off -> supervised"]);
+    expect(rows).toEqual(["autonomous -> off", "supervised -> autonomous", "off -> supervised"]);
   });
 
   it("resources (R): the owner changes an agent's CPU, memory and model after hire; checked; real changes audited once", async () => {

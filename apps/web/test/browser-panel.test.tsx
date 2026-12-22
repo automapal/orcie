@@ -22,6 +22,9 @@ function setup(o: Partial<BrowserPanelProps> = {}, first: BrowserView = view(), 
     browserRelease: vi.fn(async (_id: string, note?: string) => { log.push(`release:${note ?? ""}`); return view({ since: "2026-12-05T10:02:00.000Z" }); }),
     browserRestart: vi.fn(async () => { log.push("restart"); return view(); }),
     browserType: vi.fn(async (_id: string, text: string, submit: boolean) => { log.push(`type:${text}:${submit}`); }),
+    browserDownloads: vi.fn(async () => ({ files: [] as { name: string; size: number; savedAt: string }[], maxMb: 100 })),
+    browserClearDownloads: vi.fn(async () => undefined),
+    setBrowserDownloadCap: vi.fn(async (n: number) => n),
   };
   if (firstFails) api.browserView.mockRejectedValueOnce(firstFails);
   const onClose = vi.fn();
@@ -264,6 +267,9 @@ describe("BrowserPanel hand-back failure (QA on #64)", () => {
     const api = {
       browserView: vi.fn(async () => view({ holder: "owner" })),
       browserTake: vi.fn(), browserRestart: vi.fn(), browserType: vi.fn(),
+      browserDownloads: vi.fn(async () => ({ files: [] as { name: string; size: number; savedAt: string }[], maxMb: 100 })),
+      browserClearDownloads: vi.fn(async () => undefined),
+      setBrowserDownloadCap: vi.fn(async (n: number) => n),
       browserRelease: vi.fn(async () => { throw new ApiError(503, "browser_down"); }),
     };
     render(<BrowserPanel api={api as never} agentId="a_1" agentName="Ada" onClose={() => undefined} onSignedOut={() => undefined} liveDeps={live} />);
@@ -359,7 +365,7 @@ describe("BrowserPanel picture in picture: size and memory", () => {
     vi.resetModules();
     window.localStorage.setItem("orcie.browserPip", JSON.stringify({ right: 40, bottom: 120, width: 520 }));
     const fresh = await import("../src/browser/BrowserPanel");
-    render(<fresh.BrowserPanel api={{ browserView: vi.fn(async () => view()) } as never} agentId="a_1" agentName="Ada" onClose={() => undefined} onSignedOut={() => undefined} liveDeps={LIVE} />);
+    render(<fresh.BrowserPanel api={{ browserView: vi.fn(async () => view()), browserDownloads: vi.fn(async () => ({ files: [], maxMb: 100 })) } as never} agentId="a_1" agentName="Ada" onClose={() => undefined} onSignedOut={() => undefined} liveDeps={LIVE} />);
     const panel = await screen.findByTestId("browser-panel");
     expect([panel.style.right, panel.style.bottom, panel.style.width]).toEqual(["40px", "120px", "520px"]);
     vi.resetModules();

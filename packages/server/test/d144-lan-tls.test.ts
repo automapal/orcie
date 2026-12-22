@@ -31,9 +31,10 @@ function makeCert(name: string, prefix = "k", days = 2, mode = 0o600): { key: st
   chmodSync(key, mode);
   return { key, cert };
 }
-const start = (tls: { keyFile: string; certFile: string; twoStep?: "required" | "skip" } | undefined, names?: string[]) => startServer({
+const freePort = async () => { const s = createServer(); await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); const p = (s.address() as AddressInfo).port; await new Promise<void>((ok) => s.close(() => ok())); return p; };
+const start = (tls: { keyFile: string; certFile: string; twoStep?: "required" | "skip" } | undefined, names?: string[], lanOn = true) => startServer({
   port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), testLogin: true,
-  lan: { on: true, port, ...(names ? { names } : {}), test: { ifaces: () => FAKE as never, listenOn: () => "127.0.0.1", sourceCheck: () => ({ ok: true }) }, ...(tls ? { tls: { name: NAME, reloadMs: 100, ...tls } } : {}) },
+  lan: { on: lanOn, port, ...(names ? { names } : {}), test: { ifaces: () => FAKE as never, listenOn: () => "127.0.0.1", sourceCheck: () => ({ ok: true }) }, ...(tls ? { tls: { name: NAME, reloadMs: 100, ...tls } } : {}) },
 }).then((s) => { srv = s; return s; });
 
 interface Res { status: number; headers: Record<string, string | string[] | undefined>; body: string }
@@ -99,7 +100,7 @@ describe("D144 the TLS listener", () => {
     const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
     const reg = await (await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { available: boolean };
     expect(reg.available).toBe(true);
-    expect(JSON.parse((await send(true, "GET", "/api/auth/methods", [hostName()])).body)).toEqual({ google: true, lan: true });
+    expect(JSON.parse((await send(true, "GET", "/api/auth/methods", [hostName()])).body)).toEqual({ google: true, lan: true, automapal: true, memberPassword: true }); // D149 PR 2
     expect(await (await fetch(`${srv!.url}/api/auth/methods`)).json()).toEqual({ google: true });
   });
   it("#184: the plain home-network listener never says google, even with the cloud there", async () => {
@@ -230,6 +231,23 @@ describe("D144 the TLS listener", () => {
     // Another account's token is never the owner here either.
     expect((await signIn({ sub: "pairwise-e", email: "eve@example.com", idp_uid: "uid-eve" }))["personId"]).not.toBe(OWNER_ID);
   });
+  // D149 PR 2: the owner's own email with no Orcie password is told which button to use, on the https home-network address only
+  // (lead nit on e5022c2b); the local page says bad_credentials (the public one: d109-password.test.ts). Author: automapal-orcie-be-3.
+  it("D149 PR 2: signs_in_with_automapal / signs_in_with_google answer only on the TLS listener", async () => {
+    const { openSqlitePeople, OWNER_ID } = await import("../src/adapters/sqlite-people.js");
+    const ppl = openSqlitePeople(dir, "default", new Date()); ppl.setSub(OWNER_ID, "idp:uid-own", "owner@example.com"); ppl.close();
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const body = JSON.stringify({ email: "Owner@Example.com", password: "a long enough password" });
+    const tls = async (email = "Owner@Example.com") => JSON.parse((await send(true, "POST", "/api/auth/password", [hostName(), ["Origin", `https://${NAME}:${port}`], ["content-type", "application/json"]], JSON.stringify({ email, password: "a long enough password" }))).body).code;
+    expect(await tls()).toBe("signs_in_with_automapal");
+    expect(await tls("nobody@example.com")).toBe("bad_credentials");
+    expect(((await (await fetch(`${srv!.url}/api/auth/password`, { method: "POST", headers: { "content-type": "application/json" }, body })).json()) as any).code).toBe("bad_credentials");
+    await srv!.stop(); srv = undefined;
+    const p2 = openSqlitePeople(dir, "default", new Date()); p2.setSub(OWNER_ID, "google-sub-own", "owner@example.com"); p2.close();
+    await start({ keyFile: c.key, certFile: c.cert });
+    await waitFor(async () => { try { await seen(); return true; } catch { return false; } }); // the TLS listener is up again (on a Mac it lags the restart)
+    expect(await tls()).toBe("signs_in_with_google");
+  });
 });
 
 describe("D144 the local reads setup and `orcie lan` use", () => {
@@ -262,6 +280,75 @@ describe("D144 turning the home network off", () => {
     expect((await fetch(`${srv!.url}/api/listeners`, { method: "POST", headers: auth, body: JSON.stringify({ lan: { port } }) })).status).toBe(200);
     await waitFor(async () => { try { await seen(); return true; } catch { return false; } });
     expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", sc]])).status).toBe(401);
+  });
+});
+
+// D149 PR 2 [automapal-orcie-be-3]: the https home-network session lasts 30 days from its last use and survives a restart.
+describe("D149 PR 2 the https home-network session is remembered", () => {
+  const clock = (advanceMs: number) => fetch(`${srv!.url}/api/test/clock`, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json" }, body: JSON.stringify({ advanceMs }) });
+  const signIn = async () => { const u = new URL(await mint()); const r = await send(true, "GET", u.pathname + u.search, [hostName()]); return String([r.headers["set-cookie"]].flat()[0]); };
+  const H = 3600_000, D = 24 * H;
+  it("the cookie says 30 days, the session outlives plain http's 2 hours, renews on use, and ends after 30 idle days", async () => {
+    const c = makeCert(NAME, "k", 365); // the clock moves ~90 days: the certificate must still be valid then, or the listener goes plain
+    await start({ keyFile: c.key, certFile: c.cert });
+    const sc = await signIn();
+    expect(sc).toContain("Max-Age=2592000");
+    const cookie = sc.split(";")[0]!;
+    expect((await clock(3 * H)).status).toBe(200);
+    const later = await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]]);
+    expect(later.status).toBe(200); // past 2 h absolute and 20 min idle
+    const renewed = String([later.headers["set-cookie"]].flat().find((x) => String(x).startsWith("orcie_lan_tls_sid=")) ?? "");
+    expect(renewed.split(";")[0]).toBe(cookie); expect(renewed).toContain("Max-Age=2592000");
+    await clock(29 * D);
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(200); // 29 days after the last use, 29+ after sign-in
+    await clock(29 * D);
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(200); // sliding: 58 days after sign-in
+    await clock(30 * D + H);
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(401);
+  });
+  it("plain-http home-network sessions keep 2 hours at most", async () => {
+    await start(undefined);
+    const u = new URL(await mint());
+    const cookie = String([(await send(false, "GET", u.pathname + u.search, [hostIp()])).headers["set-cookie"]].flat()[0]);
+    expect(cookie).toContain("Max-Age=7200");
+    await clock(15 * 60_000); expect((await send(false, "GET", "/api/session", [hostIp(), ["Cookie", cookie.split(";")[0]!]])).status).toBe(200);
+    await clock(15 * 60_000); await clock(15 * 60_000); await clock(15 * 60_000); await clock(15 * 60_000); await clock(15 * 60_000); await clock(15 * 60_000); await clock(15 * 60_000);
+    expect((await send(false, "GET", "/api/session", [hostIp(), ["Cookie", cookie.split(";")[0]!]])).status).toBe(401);
+  });
+  it("survives a service restart on the same data directory (`lan off` still ends it: see \"ends a TLS session\" above)", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const cookie = (await signIn()).split(";")[0]!;
+    await srv!.stop(); srv = undefined;
+    await start({ keyFile: c.key, certFile: c.cert });
+    await waitFor(async () => { try { await seen(); return true; } catch { return false; } });
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(200);
+  });
+  // #82 (lead on e5022c2b): `orcie lan off` or a port change made while Orcie is stopped only saves the setting; the next start ends
+  // the sessions the stop kept, so a later `lan on` never brings an old cookie back.
+  const tlsUp = () => waitFor(async () => { try { await seen(); return true; } catch { return false; } });
+  it("#82: stop, `lan off` while stopped, start, then `lan on`: the old cookie is no session", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const cookie = (await signIn()).split(";")[0]!;
+    await srv!.stop(); srv = undefined;
+    await start({ keyFile: c.key, certFile: c.cert }, undefined, false); // the saved setting: off
+    const auth = { authorization: `Bearer ${token()}`, "content-type": "application/json" };
+    expect((await fetch(`${srv!.url}/api/listeners`, { method: "POST", headers: auth, body: JSON.stringify({ lan: { port } }) })).status).toBe(200);
+    await tlsUp();
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(401);
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", (await signIn()).split(";")[0]!]])).status).toBe(200); // a new sign-in works
+  });
+  it("#82: stop, a port change while stopped, start: the old cookie is no session on the new port, nor back on the old one", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const cookie = (await signIn()).split(";")[0]!;
+    const first = port;
+    await srv!.stop(); srv = undefined;
+    port = await freePort();
+    await start({ keyFile: c.key, certFile: c.cert }); await tlsUp();
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(401);
+    await srv!.stop(); srv = undefined;
+    port = first;
+    await start({ keyFile: c.key, certFile: c.cert }); await tlsUp();
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(401);
   });
 });
 

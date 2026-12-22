@@ -1,4 +1,4 @@
-import { modelNotSupportedText, modelSupported, PROVIDERS, usagePricedTokens, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type NoticeParams, type NoticeReason, type ReminderView } from "@orcie/contract";
+import { modelNotSupportedText, modelSupported, PROVIDERS, usagePricedTokens, usageSameModel, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type NoticeParams, type NoticeReason, type ReminderView } from "@orcie/contract";
 import { scrubTokens } from "./scrub-tokens.js";
 import { roomLines } from "./agent-tools.js";
 import type { VaultEgress } from "./vault-egress.js";
@@ -41,6 +41,8 @@ export interface RouterDeps {
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
   /** D125: the cleaned name of a member who wrote part of an agent's profile, for the quoted block's label. */
   readonly memberName?: (personId: string) => string;
+  /** #576: names of the agent's runbooks, listed in its system prompt (names only; the text is read with runbook_read). */
+  readonly runbookNames?: (agentId: string) => string[];
   /** D140d: the language a person chose ("en" or "zh-CN"), if any; the turn asks the agent to answer in it. */
   readonly personLocale?: (personId: string) => string | undefined;
   /** D37: the egress rules after a vault get, asked before every tool call. Absent: no vault, nothing to decide. */
@@ -298,6 +300,8 @@ export function createRouter(d: RouterDeps): Router {
   const review: Review | undefined = d.review ?? (d.delivery.review ? createReview({
     src: d.delivery.review, agentName: (id) => d.store.agent(id)?.name, members: (c) => d.delivery.members(c), isMirror: () => false, trusted: (c) => d.delivery.trusted(c), peerLabel: () => undefined,
   }) : undefined);
+  /** #454: agent and UTC day pairs whose model mismatch was already audited (in memory). */
+  const mismatchAudited = new Set<string>();
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   /** `perTurn`: said again once anything but a notice was posted since (a failure answers each message); else once per condition. */
   /** `agentId`: the agent the notice is about, kept with a code only, for the owner's client (Restart it, open its DM). */
@@ -546,7 +550,7 @@ export function createRouter(d: RouterDeps): Router {
       if (browserOn && d.browserLease) { const l = await d.browserLease(agentId); browserRelease = l.release; browserNow = l.ok; }
       // D125: only owner text goes into the frame; what a member manager wrote is quoted as data in the prompt (below).
       const own = ownerProfileOf(agent);
-      const system = rt !== undefined ? (profileFrame(agent.name, { ...own.profile, startingMemory: "" }) || restrictedFrame(agent.name, own.profile)) : [profileFrame(agent.name, own.profile, own.org), platformRules(agent.name), browserNote].filter(Boolean).join("\n\n");
+      const system = rt !== undefined ? (profileFrame(agent.name, { ...own.profile, startingMemory: "" }) || restrictedFrame(agent.name, own.profile)) : [profileFrame(agent.name, own.profile, own.org), platformRules(agent.name), browserNote, runbookNote(d.runbookNames?.(agentId) ?? [])].filter(Boolean).join("\n\n");
       const memberProfile = rt !== undefined && !memberTurn ? "" : memberProfileBlock(agent, (pid) => d.memberName?.(pid) ?? "a member", QUOTED_DATA_HEADER);
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId, agent.providerId);
@@ -644,6 +648,9 @@ export function createRouter(d: RouterDeps): Router {
       const day = utcDay(d.clock.now());
       let sawUsage = false;
       let usageEstimated = false;
+      // #454: the models the runtime says ran this turn, and their own buckets when it splits them.
+      const ranIds = new Set<string>();
+      let ranSplit: { model: string; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number }[] = [];
       // D120: who this turn counts to, and its four token buckets as the provider reports them.
       const payer = d.usage?.payer(conversationId, unseen) ?? "system";
       d.usage?.started(agentId, conversationId, payer);
@@ -835,6 +842,8 @@ export function createRouter(d: RouterDeps): Router {
               streamItem = id;
             }
           }
+          else if (ev.type === "ran") { if (ranIds.size < 8) ranIds.add(ev.model); }
+          else if (ev.type === "models") { ranSplit = ev.models; for (const m of ev.models) if (ranIds.size < 8) ranIds.add(m.model); }
           else if (ev.type === "usage") {
             sawUsage = true;
             if (ev.estimated === true) usageEstimated = true;
@@ -895,7 +904,36 @@ export function createRouter(d: RouterDeps): Router {
         // A batch counts once, as agent_usage charges it (backend on d43bb5eb): max(earlier attempts, this one). A retry only follows a
         // kill, and a killed attempt never reached this line, so the batch's turn and the tokens it charged are counted here, once.
         const counted = fitUsageBuckets(usage, Math.max(priorT, usagePriced));
-        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, providerAccountId: agent.providerAccountId, payer, ...counted, estimated: !sawUsage || usageEstimated, turn: true });
+        const estimatedNow = !sawUsage || usageEstimated;
+        // #454: a model that is not the one the agent is set to (aliases aside) is recorded under its own id and audited, once per agent per day.
+        const recorded = (m: string) => (usageSameModel({ providerId: agent.providerId, model: m }, agent) ? agent.model : m);
+        const foreign = agent.providerId === "local" ? undefined : [...ranIds].find((m) => !usageSameModel({ providerId: agent.providerId, model: m }, agent));
+        if (foreign !== undefined && d.usage) {
+          const dayKey = `${agentId}|${day}`;
+          if (!mismatchAudited.has(dayKey)) {
+            mismatchAudited.add(dayKey);
+            if (mismatchAudited.size > 5000) mismatchAudited.clear();
+            d.audit.record({ kind: "turn.model_mismatch", agentId, conversationId, detail: JSON.stringify({ set: agent.model, ran: foreign.slice(0, 120) }) }, d.clock.now());
+          }
+        }
+        if (ranSplit.length > 0 && sawUsage && !estimatedNow) {
+          // Each model's own buckets; what the turn's total holds beyond them (a retry's top-up) goes to the model with the most output.
+          const rows = new Map<string, { inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number }>();
+          for (const m of ranSplit) {
+            const k = recorded(m.model), r = rows.get(k) ?? { inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
+            r.inputTokens += countTokens(m.inputTokens); r.cacheWriteTokens += countTokens(m.cacheWriteTokens); r.cacheReadTokens += countTokens(m.cacheReadTokens); r.outputTokens += countTokens(m.outputTokens);
+            rows.set(k, r);
+          }
+          const list = [...rows].sort((a, b) => b[1].outputTokens - a[1].outputTokens);
+          const top = list[0]![1];
+          for (const b of ["inputTokens", "cacheWriteTokens", "cacheReadTokens", "outputTokens"] as const) {
+            const rest = counted[b] - list.reduce((n, [, r]) => n + r[b], 0);
+            if (rest > 0) top[b] += rest;
+          }
+          list.forEach(([model, r], i) => d.usage?.count({ agentId, providerId: agent.providerId, model, providerAccountId: agent.providerAccountId, payer, ...r, estimated: false, turn: i === 0 }));
+        } else {
+          d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, providerAccountId: agent.providerAccountId, payer, ...counted, estimated: estimatedNow, turn: true });
+        }
         d.usage?.ended(agentId, conversationId);
         if (lateCounted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.
@@ -1355,3 +1393,6 @@ export function retryLine(attempt: number, earlier: ReadonlyArray<{ tool: string
   const more = earlier.length > 10 ? `; and ${earlier.length - 10} more` : "";
   return `${head} Platform tool calls already made: ${listed.join("; ")}${more}. Posts, reminders, promises and notes already made are not made again, and an approval already used stays used (use_approval answers already_used).]`;
 }
+
+/** #576: the runbook names, as data in one line. Empty when there are none. */
+export const runbookNote = (names: string[]): string => names.length === 0 ? "" : `Your runbooks (read one with runbook_read): ${names.join(", ")}.`;

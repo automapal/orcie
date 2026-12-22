@@ -274,7 +274,10 @@ describe("Root", () => {
   });
   // #184: the server decides where Google works on the home network (its https listener, through the cloud); the web follows it.
   it("authMethods: on the home-network listener (lan: true) Google is offered exactly when the server says google", async () => {
-    for (const [wire, want] of [[{ google: true }, { google: true, lan: false }], [{ google: true, lan: true }, { google: true, lan: true }], [{ google: false, lan: true }, { google: false, lan: true }], [{ lan: "yes" }, { google: false, lan: false }]] as const) {
+    const no = { automapal: false, memberPassword: false };
+    for (const [wire, want] of [[{ google: true }, { google: true, lan: false, ...no }], [{ google: true, lan: true }, { google: true, lan: true, ...no }], [{ google: false, lan: true }, { google: false, lan: true, ...no }], [{ lan: "yes" }, { google: false, lan: false, ...no }],
+      // D149 PR 2 [automapal-orcie-be-3]: the https home-network address with the cloud; memberPassword counts only with automapal.
+      [{ google: true, lan: true, automapal: true, memberPassword: true }, { google: true, lan: true, automapal: true, memberPassword: true }], [{ google: true, lan: true, memberPassword: true }, { google: true, lan: true, ...no }], [{ google: true, lan: true, automapal: "yes", memberPassword: true }, { google: true, lan: true, ...no }]] as const) {
       const f = routedFetch({ "GET /api/auth/methods": () => json(wire) });
       expect(await new Api({ fetch: f as unknown as typeof fetch }).authMethods()).toEqual(want);
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# D121: the npm package `orcie`, made from the release package (scripts/package-release.sh), so npm ships exactly what brew and
+# D121: the npm package `@automapal/orcie` (command `orcie`), made from the release package (scripts/package-release.sh), so npm ships exactly what brew and
 # the Linux installer ship. Prints the tarball's path.
 #   scripts/package-npm.sh <version> <out-dir> [<source commit>]
 #   scripts/package-npm.sh --from <release-dir> <version> <out-dir>   (release-brew.sh: the brew release's own build, as it is)
@@ -24,6 +24,10 @@ else
   rm -f "$out/build.log"
   [ -n "$commit" ] && printf '%s\n%s\n' "$version" "$commit" > "$pkg/RELEASE"
 fi
+# Owner #539: npm ships no source maps. The server's maps embed the full TypeScript sources (bundle-server.mjs: sourcesContent),
+# so they stay in the brew/Linux release only. The `//# sourceMappingURL` comments left behind are inert (nothing runs Node
+# with --enable-source-maps). check-npm-matches-release.sh compares the release minus its *.map files.
+find "$pkg" -name '*.map' -type f -delete
 node - "$pkg" "$version" <<'JS'
 const [dir, version] = process.argv.slice(2);
 const fs = require("fs"), path = require("path");
@@ -33,7 +37,7 @@ const files = ["orcie", "bin/orcie.cjs", "RELEASE", "LICENSE", "NOTICE", "THIRD_
   "apps/web/dist", "packages/server", "packages/agent", "packages/browser", "tools"];
 for (const f of files) if (!fs.existsSync(path.join(dir, f))) { console.error(`the release has no ${f}`); process.exit(1); }
 const pkg = {
-  name: "orcie", version,
+  name: "@automapal/orcie", version,
   description: "Orcie: a team chat where AI agents work alongside people, run on your own machine.",
   license: "Apache-2.0",
   author: "Automapal Inc.",
@@ -49,7 +53,7 @@ const pkg = {
 fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
 fs.writeFileSync(path.join(dir, "README.md"), [
   "# orcie", "",
-  "Install: `npm i -g orcie`, then `orcie setup`.",
+  "Install: `npm i -g @automapal/orcie`, then `orcie setup`.",
   "Update: `orcie update` (Orcie also tells you once a day when a newer version is out; `ORCIE_NO_UPDATE_CHECK=1` turns that off).",
   "Your data is kept outside the package, so updating or reinstalling never touches it.", "",
   "Needs Node.js 22.13 or newer and a container runtime (Docker Desktop on Windows and macOS).", "",
@@ -68,7 +72,8 @@ tools/check-notice-refs.sh "$pkg" || exit 1
 # Every file of the release must reach the tarball (npm drops some names by default): compare the two lists.
 # Both lists go through the same byte-order sort (LC_ALL=C): a locale-aware sort ordered them differently on a Mac.
 ( cd "$pkg" && find . -type f | sed 's|^\./||' | LC_ALL=C sort ) > "$out/files.want"
-( cd "$pkg" && npm pack --dry-run --json --ignore-scripts 2>/dev/null ) | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(j[0].files.map(f=>f.path).join("\n"))' | LC_ALL=C sort > "$out/files.got"
+# npm 10/11 print an array of packs, npm 12 an object keyed by package name.
+( cd "$pkg" && npm pack --dry-run --json --ignore-scripts 2>/dev/null ) | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));const p=Array.isArray(j)?j[0]:Object.values(j)[0];console.log(p.files.map(f=>f.path).join("\n"))' | LC_ALL=C sort > "$out/files.got"
 if ! diff -q <(grep -vx 'package.json' "$out/files.want") <(grep -vx 'package.json' "$out/files.got") >/dev/null; then echo "npm pack would not ship the release as it is:" >&2; diff "$out/files.want" "$out/files.got" | head -20 >&2; exit 1; fi
 rm -f "$out/files.want" "$out/files.got"
 tgz="$(cd "$pkg" && npm pack --ignore-scripts --pack-destination "$out" 2>/dev/null | tail -1)"

@@ -30,6 +30,10 @@ export type TurnLine =
   | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; output?: string; exitCode?: number; signal?: string; errorSummary?: string }
   /** #374: raw token buckets: uncached input, cache write, cache read and output. */
   | { type: "usage"; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; estimated?: boolean }
+  /** #454: a model the CLI says it ran (init line, an assistant message). */
+  | { type: "ran"; model: string }
+  /** #454: the result line's `modelUsage`: the four buckets of each model that ran the turn. */
+  | { type: "models"; models: { model: string; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number }[] }
   /** `code` only from the provider's own structured error field, never from message text (P0b). */
   | { type: "error"; message: string; code?: "model_not_found" };
 
@@ -125,17 +129,21 @@ const resultContent = (c: unknown): string =>
 const resultText = (c: unknown): string => resultContent(c).slice(0, 2000);
 const isRefusal = (t: string): boolean => REFUSED.test(t.replace(/^\s*<tool_use_error>\s*/, "").replace(/^PreToolUse:\S+ hook (?:error|blocking error)[^:\n]*:\s*/, ""));
 
+/** #454: a model id as the CLI names it: short, no spaces; anything else (the "<synthetic>" placeholder, junk) is not a model. */
+export const ranId = (v: unknown): string | undefined => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/.test(v) ? v : undefined;
+
 /** Maps one line of the Claude CLI's stream-json output to turn lines. Unknown shapes give nothing. */
 export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {}): TurnLine[] {
   let j: unknown;
   try { j = JSON.parse(line); } catch { return []; }
   if (!isObj(j)) return [];
   const out: TurnLine[] = [];
-  if (j["type"] === "system" && j["subtype"] === "init" && validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
+  if (j["type"] === "system" && j["subtype"] === "init" && validSession(j["session_id"])) { out.push({ type: "session", id: j["session_id"] }); const m = ranId(j["model"]); if (m) out.push({ type: "ran", model: m }); }
   // The CLI marks a model the API doesn't know with `"error": "model_not_found"` on a synthetic assistant message (seen with
   // claude 2.x: api_error_status 404, terminal_reason api_error). That field, not the text, is what we read (P0b).
   else if (j["type"] === "assistant" && j["error"] === "model_not_found") out.push({ type: "error", message: "the provider reports that this model doesn't exist", code: "model_not_found" });
   else if (j["type"] === "assistant" && isObj(j["message"]) && Array.isArray(j["message"]["content"])) {
+    const ranM = ranId(j["message"]["model"]); if (ranM) out.push({ type: "ran", model: ranM });
     for (const b of j["message"]["content"] as unknown[]) {
       if (!isObj(b)) continue;
       if (b["type"] === "text" && typeof b["text"] === "string" && b["text"] !== "") out.push({ type: "text", text: b["text"] });
@@ -176,6 +184,11 @@ export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {})
       const u = j["usage"];
       out.push({ type: "usage", inputTokens: num(u["input_tokens"]), cacheWriteTokens: num(u["cache_creation_input_tokens"]), cacheReadTokens: num(u["cache_read_input_tokens"]), outputTokens: num(u["output_tokens"]) });
     }
+    if (isObj(j["modelUsage"])) {
+      const models = Object.entries(j["modelUsage"]).slice(0, 8).flatMap(([k, v]) => { const m = ranId(k); return m && isObj(v)
+        ? [{ model: m, inputTokens: num(v["inputTokens"]), cacheWriteTokens: num(v["cacheCreationInputTokens"]), cacheReadTokens: num(v["cacheReadInputTokens"]), outputTokens: num(v["outputTokens"]) }] : []; });
+      if (models.length > 0) out.push({ type: "models", models });
+    }
     if (j["is_error"] === true) out.push({ type: "error", message: typeof j["result"] === "string" ? j["result"].slice(0, 500) : "turn failed" });
   }
   return out;
@@ -192,7 +205,7 @@ export const ALLOWED_TOOLS: readonly string[] = [
   "ToolSearch",
   "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__list_rooms", "mcp__orcie__send_message",
   // Reminders and promises (spec 03.3-03.4): the caller's own only; refused while handling untrusted input.
-  "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__task_next", "mcp__orcie__task_add", "mcp__orcie__task_finish", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
+  "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__task_next", "mcp__orcie__task_add", "mcp__orcie__task_finish",  "mcp__orcie__self_update", "mcp__orcie__runbook_list", "mcp__orcie__runbook_read", "mcp__orcie__runbook_write", "mcp__orcie__runbook_delete", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
   "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
   "mcp__orcie__ask_owner", "mcp__orcie__check_request", "mcp__orcie__use_approval", "mcp__orcie__report_status",
   // Files (D63): fetch_file taints the turn unless the owner uploaded the file; share_file is refused in a tainted turn.
@@ -213,7 +226,7 @@ export const CLAUDE_MCP_TOOLS: readonly string[] = [...VAULT_TOOL_NAMES, ...(VAU
 /** #372: the CLI's own built-in tools; every other platform tool is a shell command (orcie-tool), so no schema rides in the session. */
 export const CLAUDE_BUILTIN_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "ToolSearch"];
 /** #372: one-line list of the shell commands the Claude runner offers, appended to its system prompt (legacy harness/orcie-tool way). */
-export const CLI_TOOLS_NOTE = "Platform tools are shell commands in your PATH (not MCP tools): remember, recall, list_rooms, read_room, send_message, remind_me, still_working, task_next, task_add, task_finish, list_reminders, cancel_reminder, promise_add, promise_list, promise_done, promise_cancel, ask_owner, check_request, use_approval, report_status, fetch_file, share_file, request_browser_help, hire_agent, propose_plan, set_agent_org, create_room. Run `orcie-tool` for every command's usage, or `<command> --help` for one (e.g. remember \"a durable note\", read_room \"#room\", send_message owner \"text\"). Vault tools stay MCP tools: mcp__orcie__vault_list, mcp__orcie__vault_get, mcp__orcie__vault_request.";
+export const CLI_TOOLS_NOTE = "Platform tools are shell commands in your PATH (not MCP tools): remember, recall, list_rooms, read_room, send_message, remind_me, still_working, task_next, task_add, task_finish, self_update, runbook_list, runbook_read, runbook_write, runbook_delete, list_reminders, cancel_reminder, promise_add, promise_list, promise_done, promise_cancel, ask_owner, check_request, use_approval, report_status, fetch_file, share_file, request_browser_help, hire_agent, propose_plan, set_agent_org, create_room. Run `orcie-tool` for every command's usage, or `<command> --help` for one (e.g. remember \"a durable note\", read_room \"#room\", send_message owner \"text\"). Vault tools stay MCP tools: mcp__orcie__vault_list, mcp__orcie__vault_get, mcp__orcie__vault_request.";
 
 /** The CLI's web tools, added to the allowlist only for an agent whose profile has web on (agent-browser B1). */
 export const WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];

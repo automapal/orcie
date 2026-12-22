@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { currentVersion, waitHealthy, installKind, newer, npmPrefixOf, parseCache, update, updateNotice, validVersion, CHECK_EVERY_MS, type UpdateCache, type UpdateDeps } from "../src/cli/update.js";
 import { npmCommand } from "../src/cli/update-npm.js";
 
-const NPM_ROOT = "/opt/n/lib/node_modules/orcie";
+const NPM_ROOT = "/opt/n/lib/node_modules/@automapal/orcie";
 
 function deps(o: Partial<UpdateDeps> & { latestV?: string | undefined; installRc?: number; isRunning?: boolean; health?: boolean[]; restartRc?: number } = {}) {
   const lines: string[] = [], installs: Array<[string, string]> = [], caches: UpdateCache[] = [];
@@ -139,20 +139,23 @@ describe("D121 versions, kinds and prefixes", () => {
   });
   it("finds the global prefix on POSIX and Windows", () => {
     expect(npmPrefixOf(NPM_ROOT, "darwin")).toBe("/opt/n");
-    expect(npmPrefixOf("/opt/n/node_modules/orcie", "linux")).toBeUndefined();
+    expect(npmPrefixOf("/opt/n/node_modules/@automapal/orcie", "linux")).toBeUndefined();
     expect(npmPrefixOf("/opt/n/lib/node_modules/other", "linux")).toBeUndefined();
-    expect(npmPrefixOf("C:\\Users\\x\\AppData\\Roaming\\npm\\node_modules\\orcie".replaceAll("\\", "/"), "win32")).toBe("C:/Users/x/AppData/Roaming/npm");
+    expect(npmPrefixOf("/opt/n/lib/node_modules/orcie", "linux")).toBeUndefined();
+    expect(npmPrefixOf("/opt/n/lib/node_modules/@other/orcie", "linux")).toBeUndefined();
+    expect(npmPrefixOf("C:\\Users\\x\\AppData\\Roaming\\npm\\node_modules\\@automapal\\orcie".replaceAll("\\", "/"), "win32")).toBe("C:/Users/x/AppData/Roaming/npm");
   });
   it("tells the kinds of install apart", () => {
     const probe = (files: Record<string, string>, root = "/r", serverEnv = "/etc/orcie/orcie.env") =>
       installKind({ root, serverEnv, exists: (p) => p in files, read: (p) => files[p] });
     expect(probe({})).toBe("clone");
-    expect(probe({ "/r/RELEASE": "0.1.0\n", "/r/package.json": '{"name":"orcie"}' })).toBe("npm");
+    expect(probe({ "/r/RELEASE": "0.1.0\n", "/r/package.json": '{"name":"@automapal/orcie"}' })).toBe("npm");
+    expect(probe({ "/r/RELEASE": "0.1.0\n", "/r/package.json": '{"name":"orcie"}' })).toBe("release"); // the unscoped name was never published
     expect(probe({ "/r/RELEASE": "0.1.0\n", "/r/package.json": '{"name":"@orcie/x"}' })).toBe("release");
     const cask = "/opt/homebrew/Caskroom/orcie/0.1.0/orcie";
     expect(probe({ [`${cask}/RELEASE`]: "0.1.0\n" }, cask)).toBe("brew");
     expect(probe({ "/r/RELEASE": "0.1.0\n" })).toBe("release");
-    expect(probe({ "/etc/orcie/orcie.env": "", "/r/RELEASE": "0.1.0\n", "/r/package.json": '{"name":"orcie"}' })).toBe("server");
+    expect(probe({ "/etc/orcie/orcie.env": "", "/r/RELEASE": "0.1.0\n", "/r/package.json": '{"name":"@automapal/orcie"}' })).toBe("server");
   });
   it("reads the version from RELEASE's first line only when it is x.y.z", () => {
     expect(currentVersion((p) => (p === "/r/RELEASE" ? "0.1.4\nabc1234\n" : undefined), "/r")).toBe("0.1.4");

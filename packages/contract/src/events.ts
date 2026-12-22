@@ -8,6 +8,7 @@ import type { UploadResponse } from "./index.js";
 import type { REMOTE_DM_EVENT, RemoteDmUpdated } from "./shared-agents.js";
 import type { RoomActivityState } from "./room-frames.js";
 import type { ProviderSetupStatus } from "./providers.js";
+import type { HeldProposal } from "./self-edit.js";
 
 // Push stream (SSE). Spec 08 section 1 and 04 section 1. Every event carries an integer id that
 // only grows, also across server restarts: the server keeps a durable high-water mark and starts
@@ -215,6 +216,8 @@ export type StreamEvent =
    * room on the host, the mirror on the guest. The open room page and the guest's mirror refetch; nothing else travels. Owner only, live only.
    */
   | (Base & { readonly type: "room_changed"; readonly conversationId: string })
+  /** #576: an agent's self-edit was held for the owner, or a held one was approved or rejected (spec 06.1.1). Owner only, live only. */
+  | (Base & { readonly type: "proposal"; readonly agentId: string; readonly proposal: HeldProposal })
   /** #453: the server is draining for an upgrade (owner only). `running` are the turns still going. */
   | (Base & { readonly type: "server-drain"; readonly draining: boolean; readonly running: ReadonlyArray<{ readonly agentId: string; readonly name: string }> })
   /** #385: a provider's image setup changed (same body as GET /api/providers/:id/setup, plus the provider). Owner only, live only. */
@@ -262,7 +265,7 @@ export interface ActivityUpdate {
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
-export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "room_pending", "remotedm.updated", "room_activity", "room_changed", "server-drain", "provider-setup"];
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "room_pending", "remotedm.updated", "room_activity", "room_changed", "server-drain", "provider-setup", "proposal"];
 
 /**
  * `provider_signed_out` (P0, lead's ruling): the agent's AI provider isn't signed in on this server, so it can't answer. Set when

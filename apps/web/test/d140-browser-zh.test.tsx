@@ -21,6 +21,9 @@ function setup(first: BrowserView, o: Partial<BrowserPanelProps> = {}) {
     browserRelease: vi.fn(async () => view()),
     browserRestart: vi.fn(async () => view()),
     browserType: vi.fn(async () => { throw new ApiError(409, "not_holding"); }),
+    browserDownloads: vi.fn(async () => ({ files: [] as { name: string; size: number; savedAt: string }[], maxMb: 100 })),
+    browserClearDownloads: vi.fn(async () => undefined),
+    setBrowserDownloadCap: vi.fn(async (n: number) => n),
   };
   render(<BrowserPanel api={api} agentId="a_1" agentName="Ada" onClose={() => undefined} onSignedOut={() => undefined} quietMs={60_000} liveDeps={LIVE} {...o} />);
   return api;

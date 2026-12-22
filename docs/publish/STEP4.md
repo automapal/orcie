@@ -38,7 +38,7 @@ them.
 
 ## 2b. What the public install docs assume
 
-`docs/publish/README.md`, `INSTALL.md` and `BETA.md` give `npm install -g orcie` and `brew install --cask automapal/tap/orcie`.
+`docs/publish/README.md`, `INSTALL.md` and `BETA.md` give `npm install -g @automapal/orcie` and `brew install --cask automapal/tap/orcie`.
 Both only work once, in this order: the owner has approved the first npm publish (it claims the name; D121) and the npm token is
 in the vault, and the Homebrew tap and release repositories (`automapal/homebrew-tap`, `automapal/orcie-releases`) are public.
 If either is not, take that line out of the three files before the export.

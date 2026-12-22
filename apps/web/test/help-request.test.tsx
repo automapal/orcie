@@ -29,7 +29,7 @@ function fakeApi(view: unknown, browser = true, browserStatus = "running") {
     ]),
     messages: vi.fn(async () => []),
     agents: vi.fn(async () => [{ id: "a_echo", name: "echo", kind: "container", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", browser: true, browserStatus }]),
-    browserView: vi.fn(async () => view),
+    browserDownloads: vi.fn(async () => ({ files: [], maxMb: 100 })), browserView: vi.fn(async () => view),
     people: vi.fn(async () => []),
     pauseState: vi.fn(async () => ({ paused: false })),
     providers: vi.fn(async () => []),

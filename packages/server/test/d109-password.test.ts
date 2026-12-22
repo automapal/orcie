@@ -201,6 +201,17 @@ describe("D109 email and password", () => {
     for (const r of [wrongPw, noUser, googleOnly]) expect(r.ms, JSON.stringify(r)).toBeGreaterThan(60); // an unknown email still pays for a hash
   });
 
+  // D149 PR 2 [automapal-orcie-be-3]: the owner's own email is told which button to use only on the https home-network address
+  // (d144-lan-tls.test.ts); here, on the public and local addresses, it never confirms the owner's email (lead nit on e5022c2b).
+  it("the owner's email with no Orcie password stays bad_credentials on the public and local addresses, Google-bound or not", async () => {
+    const w = await world();
+    const code = async (email: string) => json(await post("/api/auth/password", { email, password: PW }, `192.0.2.${100 + Math.floor(Math.random() * 100)}`)).code;
+    await w.signInLocal("sub-boss", "boss@example.com");
+    expect(await code("Boss@Example.com")).toBe("bad_credentials");
+    expect(await code("nobody@example.com")).toBe("bad_credentials");
+    expect(((await (await localPost("/api/auth/password", { email: "boss@example.com", password: PW })).json()) as any).code).toBe("bad_credentials");
+  });
+
   it("5 failures for one email in 15 minutes lock that email (even for the right password, and for an unknown email too); 20 from one address block the address for the hour", async () => {
     const w = await world();
     const t = tokenOf((await mkLink(w, { letInWithoutAsking: true, uses: 2 })).url);
