@@ -2,30 +2,36 @@
 // cap is in each agent's Downloads panel; here the owner finds it without opening a browser first. A file over the cap is
 // refused, and the agent is told to ask the owner to raise it here.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { ApiError, SignedOutError, type Api } from "./api";
+import { ApiError, DOWNLOAD_CAP_FALLBACK_MB, SignedOutError, type Api } from "./api";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { useT } from "./i18n";
 
-/** The server's bound on the cap today (contract browser.ts: 1..10240 MB). */
-export const DOWNLOAD_CAP_MAX_MB = 10240;
-export const capOk = (n: number): boolean => Number.isInteger(n) && n >= 1 && n <= DOWNLOAD_CAP_MAX_MB;
+/** The bound used until the server says its own (`limitMb`: the browser disk, else the free space; contract browser.ts). */
+export const DOWNLOAD_CAP_MAX_MB = DOWNLOAD_CAP_FALLBACK_MB;
+export const capOk = (n: number, limitMb: number = DOWNLOAD_CAP_MAX_MB): boolean => Number.isInteger(n) && n >= 1 && n <= limitMb;
 
 export function BrowserSettingsSection({ api, onSignedOut }: { api: Pick<Api, "browserDownloadCap" | "setBrowserDownloadCap">; onSignedOut: () => void }) {
   const tr = useT();
   const [maxMb, setMaxMb] = useState<number | undefined | null>(null); // null: loading; undefined: could not read it
+  const [limitMb, setLimitMb] = useState(DOWNLOAD_CAP_MAX_MB);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const fail = useCallback((e: unknown) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     if (e instanceof ApiError && e.code === "2fa_required") return; // the two-step prompt asks, then the owner tries again
-    if (e instanceof ApiError && e.code === "bad_cap") { setNote({ ok: false, text: tr("settings.browser.capRange", { max: DOWNLOAD_CAP_MAX_MB }) }); return; }
+    if (e instanceof ApiError && e.code === "bad_cap") {
+      // The browser disk (or the free space) changed since the page loaded: read the bound again and say it.
+      void Promise.resolve().then(() => api.browserDownloadCap()).then((c) => c.limitMb, () => limitMb)
+        .then((l) => { setLimitMb(l); setNote({ ok: false, text: tr("settings.browser.capRange", { max: l }) }); });
+      return;
+    }
     setNote({ ok: false, text: e instanceof ApiError && e.status === 403 ? forbiddenText(e) : tryAgainText(e) });
-  }, [onSignedOut, tr]);
+  }, [api, limitMb, onSignedOut, tr]);
 
   useEffect(() => {
     let live = true;
-    Promise.resolve().then(() => api.browserDownloadCap()).then((m) => { if (live) { setMaxMb(m); setValue(String(m)); } },
+    Promise.resolve().then(() => api.browserDownloadCap()).then((c) => { if (live) { setMaxMb(c.maxMb); setLimitMb(c.limitMb); setValue(String(c.maxMb)); } },
       (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setMaxMb(undefined); });
     return () => { live = false; };
   }, [api, onSignedOut]);
@@ -33,7 +39,7 @@ export function BrowserSettingsSection({ api, onSignedOut }: { api: Pick<Api, "b
   async function save(e: FormEvent) {
     e.preventDefault();
     const n = Number(value.trim());
-    if (value.trim() === "" || !capOk(n)) { setNote({ ok: false, text: tr("settings.browser.capRange", { max: DOWNLOAD_CAP_MAX_MB }) }); return; }
+    if (value.trim() === "" || !capOk(n, limitMb)) { setNote({ ok: false, text: tr("settings.browser.capRange", { max: limitMb }) }); return; }
     setBusy(true); setNote(undefined);
     try { const m = await api.setBrowserDownloadCap(n); setMaxMb(m); setValue(String(m)); setNote({ ok: true, text: tr("settings.browser.capSaved", { mb: m }) }); }
     catch (err) { fail(err); }
@@ -48,11 +54,11 @@ export function BrowserSettingsSection({ api, onSignedOut }: { api: Pick<Api, "b
         <form className="browser-cap-form" noValidate onSubmit={(e) => void save(e)}>
           <label className="browser-cap-field" htmlFor="browser-cap-input">{tr("settings.browser.cap")}</label>
           <div className="browser-cap-row">
-            <input id="browser-cap-input" type="number" inputMode="numeric" data-testid="browser-cap" min={1} max={DOWNLOAD_CAP_MAX_MB} step={1}
+            <input id="browser-cap-input" type="number" inputMode="numeric" data-testid="browser-cap" min={1} max={limitMb} step={1}
               aria-describedby="browser-cap-hint" value={value} onChange={(e) => { setValue(e.target.value); setNote(undefined); }} disabled={busy} />
             <button type="submit" data-testid="browser-cap-save" disabled={busy || value.trim() === String(maxMb)}>{tr("settings.browser.capSave")}</button>
           </div>
-          <p className="admin-sub" id="browser-cap-hint" data-testid="browser-cap-hint">{tr("settings.browser.capHint", { max: DOWNLOAD_CAP_MAX_MB })}</p>
+          <p className="admin-sub" id="browser-cap-hint" data-testid="browser-cap-hint">{tr("settings.browser.capHint", { max: limitMb })}</p>
         </form>
       )}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="browser-cap-note">{note.text}</p> : null}

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { SignedOutError, type Api, type BrowserDownloads } from "../api";
 import { useT } from "../i18n";
 import { formatDate, FULL } from "../i18n/dates";
-import { capOk, DOWNLOAD_CAP_MAX_MB } from "../BrowserSettingsSection";
+import { capOk } from "../BrowserSettingsSection";
 
 export function sizeText(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -43,7 +43,7 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact
   const saveCap = async (e: FormEvent) => {
     e.preventDefault();
     const n = Number(cap);
-    if (!capOk(n)) { setFailed(true); return; }
+    if (!capOk(n, Number.MAX_SAFE_INTEGER)) { setFailed(true); return; } // the bound is the server's (#633 limitMb); over it is bad_cap
     setBusy(true); setFailed(false);
     try { const m = await api.setBrowserDownloadCap(n); setData({ ...data, maxMb: m }); setCap((c) => (c === cap ? String(m) : c)); }
     catch (err) { fail(err); } finally { setBusy(false); }
@@ -73,7 +73,7 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact
       </div>
       {compact ? null : <form className="bp-row" noValidate onSubmit={(e) => void saveCap(e)}>
         <label className="bp-field"><span>{tr("browser.dl.cap")}</span>
-          <input type="number" data-testid="downloads-cap" min={1} max={DOWNLOAD_CAP_MAX_MB} value={cap} onChange={(e) => setCap(e.target.value)} /></label>
+          <input type="number" data-testid="downloads-cap" min={1} value={cap} onChange={(e) => setCap(e.target.value)} /></label>
         <button type="submit" data-testid="downloads-cap-save" disabled={busy}>{tr("browser.dl.capSave")}</button>
       </form>}
       {compact ? null : <p className="bp-note">{tr("browser.dl.capNote")}</p>}

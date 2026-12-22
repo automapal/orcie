@@ -2194,7 +2194,7 @@
  "audit.kind.browser.download_saved": "浏览器下载已保存",
  "audit.kind.browser.download_refused": "浏览器下载被拒绝",
  "audit.kind.browser.download_cap": "下载上限已更改",
- "audit.browser.capHint": "要允许更大的文件，请在“设置 → 浏览器”中调高单个文件上限（最高 {max} MB）。",
+ "audit.browser.capHint": "要允许更大的文件，请在“设置 → 浏览器”中调高单个文件上限。",
  "audit.field.role": "职位",
  "audit.field.description": "简短描述",
  "audit.field.instructions": "长期指令",
