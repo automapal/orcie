@@ -199,4 +199,32 @@ describe("C4 rooms over a real link", () => {
     expect(res.status).toBe(200);
     expect(Buffer.from(await res.arrayBuffer()).equals(bytes)).toBe(true);
   });
+  // C4 test 4, as it stands after D91 (no modes, no mode route): a remote agent has no controls on the host. Every host agent route
+  // given its ref is a 404 and changes nothing; only taking it out of the room acts on it. [automapal-orcie-be-3]
+  it("C4 test 4: the host's agent routes answer 404 for a remote agent's ref and change nothing; only remote-members removes it", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const shared = await room(a);
+    a.srv.roomsForTest!.share(shared, aToB);
+    b.srv.roomsForTest!.link().sendAgents(bToA, shared, { add: [{ agentId: "scout", displayName: "Scout" }] });
+    await until(() => a.srv.roomsForTest!.members(shared).length === 1);
+    const member = [{ peerId: aToB, agentRef: "scout", name: "Scout" }];
+    expect(((await a.get("/api/agents")).agents as any[]).map((x) => x.id)).not.toContain("scout");
+    const calls: Array<[string, string, unknown?]> = [
+      ["PATCH", "/api/agents/scout", { sharedRooms: true }],
+      ["GET", "/api/agents/scout/limits"],
+      ["PUT", "/api/agents/scout/limits", {}],
+      ["POST", "/api/agents/scout/pause", {}],
+      ["POST", "/api/agents/scout/stop", {}],
+      ["POST", "/api/agents/scout/layoff", { confirm: "Scout" }],
+      ["DELETE", `/api/rooms/${shared}/members/scout`],
+    ];
+    for (const [m, path, body] of calls) {
+      expect((await a.call(m, path, body)).status, `${m} ${path}`).toBe(404);
+      expect(a.srv.roomsForTest!.members(shared), `${m} ${path}`).toEqual(member);
+    }
+    // The pairing's agent in the room is taken out only through the room's remote-members route.
+    expect((await a.call("DELETE", `/api/conversations/${shared}/remote-members/${aToB}/scout`)).status).toBe(200);
+    expect(a.srv.roomsForTest!.members(shared)).toEqual([]);
+  });
 });
