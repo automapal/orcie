@@ -35,7 +35,9 @@ async function startAgent(name, extra = []) {
   throw new Error(`agent service did not start: ${tryDocker("logs", name)}`);
 }
 
-const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 600_000 }).trim();
+// An image build in the CI runner'"'"'s fresh docker-in-docker engine pulls the base and installs from cold, and passed the 600 s cap
+// of a normal call (ETIMEDOUT, 0 of 9 cases run); builds get 30 minutes, every other call keeps 10.
+const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: args[0] === "build" ? 1_800_000 : 600_000 }).trim();
 const tryDocker = (...args) => { try { return docker(...args); } catch { return ""; } };
 const inAgent = (cmd, name = AGENT) => docker("exec", name, "sh", "-c", cmd);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
