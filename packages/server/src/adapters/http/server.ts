@@ -394,6 +394,8 @@ const LAN_SESSION_HOST = "\u0001lan";
  * cookie anyone on the network could read) is no session there, and the reverse. */
 const LAN_TLS_COOKIE = "orcie_lan_tls_sid";
 const LAN_TLS_SESSION_HOST = "\u0001lan-tls";
+/** #82: the https home-network sign-ins carry the port, so a port change made while Orcie is stopped ends them at the next start. */
+const lanTlsSessionHost = (port: number | undefined) => `${LAN_TLS_SESSION_HOST}:${port ?? 0}`;
 /** D107: the Tailscale listener's own cookie (Secure, host-only on the tailnet name) and the session host it binds to. */
 const TS_COOKIE = "orcie_ts_sid";
 const tsSessionHost = (name: string) => `\u0001ts:${name}`;
@@ -2189,7 +2191,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const sidOf = (req: IncomingMessage) => (isTs(req) ? TS_COOKIE : isLanTls(req) ? LAN_TLS_COOKIE : isLan(req) ? LAN_COOKIE : sessionCookieName(isPub(req)));
   /** The session host a request's sessions bind to: one per listener (and per name), so a cookie works only where it was made. */
-  const sessionHostOf = (req: IncomingMessage) => (isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? LAN_TLS_SESSION_HOST : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "\u0000" : "");
+  const sessionHostOf = (req: IncomingMessage) => (isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? lanTlsSessionHost(lanPort) : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "\u0000" : "");
   /** Cookies a browser keeps only over https: the public and Tailscale listeners. */
   const secureReq = (req: IncomingMessage) => isPub(req) || isTs(req);
   const cookieToken = (req: IncomingMessage) => readCookie(req.headers.cookie, sidOf(req));
@@ -2612,7 +2614,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       deviceNew = !sessions.knownDevice(personId, hash(dev), now, !secureReq(req));
       device = deviceLabel(req.headers["user-agent"]);
     }
-    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? LAN_TLS_SESSION_HOST : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
+    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? lanTlsSessionHost(lanPort) : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
     return devCookie;
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
@@ -6483,11 +6485,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     lanManager = undefined; lanPort = undefined;
     lanSignInTokens.clear(); // a link made before `off` never works after a later `on` (QA on 01631c1d)
     cutStreams(sessions.deleteHost(LAN_SESSION_HOST));
-    if (!keepTls) cutStreams(sessions.deleteHost(LAN_TLS_SESSION_HOST));
+    if (!keepTls) cutStreams(sessions.deleteHostPrefix(LAN_TLS_SESSION_HOST));
     if (lanTlsTimer) { clearInterval(lanTlsTimer); lanTlsTimer = undefined; }
     await m.stop();
     audit.record({ kind: "lan.off", detail: why }, clock.now());
   };
+  // #82: `orcie lan off` or a port change made while Orcie was stopped only saves the setting; the https sign-ins kept by the stop
+  // end here, so a later `lan on` never brings back an old cookie. Only those on the port starting now stay.
+  cutStreams(sessions.deleteHostPrefix(LAN_TLS_SESSION_HOST, opts.lan?.on ? lanTlsSessionHost(opts.lan.port) : undefined));
   if (opts.lan?.on) await startLan(opts.lan.port);
   // D107: the Tailscale listener, 127.0.0.1 only, behind `tailscale serve`. Tailscale's status is read once before it opens, then
   // every minute; funnel on our port, or two failed reads in a row, make it answer 503 (tsGate). Opens and closes live, like LAN.

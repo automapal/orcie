@@ -31,9 +31,10 @@ function makeCert(name: string, prefix = "k", days = 2, mode = 0o600): { key: st
   chmodSync(key, mode);
   return { key, cert };
 }
-const start = (tls: { keyFile: string; certFile: string; twoStep?: "required" | "skip" } | undefined, names?: string[]) => startServer({
+const freePort = async () => { const s = createServer(); await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); const p = (s.address() as AddressInfo).port; await new Promise<void>((ok) => s.close(() => ok())); return p; };
+const start = (tls: { keyFile: string; certFile: string; twoStep?: "required" | "skip" } | undefined, names?: string[], lanOn = true) => startServer({
   port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), testLogin: true,
-  lan: { on: true, port, ...(names ? { names } : {}), test: { ifaces: () => FAKE as never, listenOn: () => "127.0.0.1", sourceCheck: () => ({ ok: true }) }, ...(tls ? { tls: { name: NAME, reloadMs: 100, ...tls } } : {}) },
+  lan: { on: lanOn, port, ...(names ? { names } : {}), test: { ifaces: () => FAKE as never, listenOn: () => "127.0.0.1", sourceCheck: () => ({ ok: true }) }, ...(tls ? { tls: { name: NAME, reloadMs: 100, ...tls } } : {}) },
 }).then((s) => { srv = s; return s; });
 
 interface Res { status: number; headers: Record<string, string | string[] | undefined>; body: string }
@@ -304,6 +305,33 @@ describe("D149 PR 2 the https home-network session is remembered", () => {
     await start({ keyFile: c.key, certFile: c.cert });
     await waitFor(async () => { try { await seen(); return true; } catch { return false; } });
     expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(200);
+  });
+  // #82 (lead on e5022c2b): `orcie lan off` or a port change made while Orcie is stopped only saves the setting; the next start ends
+  // the sessions the stop kept, so a later `lan on` never brings an old cookie back.
+  const tlsUp = () => waitFor(async () => { try { await seen(); return true; } catch { return false; } });
+  it("#82: stop, `lan off` while stopped, start, then `lan on`: the old cookie is no session", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const cookie = (await signIn()).split(";")[0]!;
+    await srv!.stop(); srv = undefined;
+    await start({ keyFile: c.key, certFile: c.cert }, undefined, false); // the saved setting: off
+    const auth = { authorization: `Bearer ${token()}`, "content-type": "application/json" };
+    expect((await fetch(`${srv!.url}/api/listeners`, { method: "POST", headers: auth, body: JSON.stringify({ lan: { port } }) })).status).toBe(200);
+    await tlsUp();
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(401);
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", (await signIn()).split(";")[0]!]])).status).toBe(200); // a new sign-in works
+  });
+  it("#82: stop, a port change while stopped, start: the old cookie is no session on the new port, nor back on the old one", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const cookie = (await signIn()).split(";")[0]!;
+    const first = port;
+    await srv!.stop(); srv = undefined;
+    port = await freePort();
+    await start({ keyFile: c.key, certFile: c.cert }); await tlsUp();
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(401);
+    await srv!.stop(); srv = undefined;
+    port = first;
+    await start({ keyFile: c.key, certFile: c.cert }); await tlsUp();
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(401);
   });
 });
 
