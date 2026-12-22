@@ -245,6 +245,7 @@ describe("D144 the TLS listener", () => {
     await srv!.stop(); srv = undefined;
     const p2 = openSqlitePeople(dir, "default", new Date()); p2.setSub(OWNER_ID, "google-sub-own", "owner@example.com"); p2.close();
     await start({ keyFile: c.key, certFile: c.cert });
+    await waitFor(async () => { try { await seen(); return true; } catch { return false; } }); // the TLS listener is up again (on a Mac it lags the restart)
     expect(await tls()).toBe("signs_in_with_google");
   });
 });
