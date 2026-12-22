@@ -81,6 +81,9 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { Readable } from "node:stream";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
+import { openSqliteConnectors } from "../sqlite-connectors.js";
+import { CONNECTED_PROVIDER, createConnectedProvider } from "../connected-provider.js";
+import { createHttpsConnector, parseConnectorUrl, ConnectorError, type AgentConnector } from "../https-connector.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
 import { openSqliteRemoteDms } from "../sqlite-remote-dms.js";
 import { pairedPeerRefusal, addPairedPeer } from "../paired-peer.js";
@@ -310,6 +313,9 @@ export interface ServerOptions {
   readonly notSetUp?: readonly string[];
   /** #558: how a local endpoint's host name resolves (tests inject; default is the system resolver). */
   readonly localResolve?: (host: string) => Promise<string[]>;
+  /** #229: test seams for connected agents: the DNS answer and the pinned https request. */
+  readonly connectorResolve?: (host: string) => Promise<string[]>;
+  readonly connectorSend?: NonNullable<Parameters<typeof createHttpsConnector>[0]["send"]>;
   /** #558: builds the "local" provider once the store exists (main.ts supplies the runtime, credentials and agent token). */
   readonly localProvider?: (d: { accountOf: (agentId: string) => string | undefined; endpointOf: (accountId: string) => { row: import("../../ports.js").LocalEndpointRow; label: string } | undefined; resolve: (host: string) => Promise<string[]>; allModels: () => string[] }) => import("../../ports.js").AiProvider;
   /** #385: builds a provider's agent image for POST /api/providers/:id/setup. Absent: the build fails at once with a plain note. */
@@ -431,7 +437,9 @@ const MIME: Record<string, string> = {
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
 // `browser` shows what the agent really has: false while the browser is held (browser-flag.ts), whatever is stored.
-const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, ...(a.providerAccountId && a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER ? { providerAccountId: a.providerAccountId } : {}), model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org, ...(a.profileBy ? { profileBy: a.profileBy } : {}) });
+/** An agent with no container of its own: an external agent (its own process) or a connected one (a commercial service). */
+const noBox = (a: { readonly providerId: string }): boolean => a.providerId === EXTERNAL_PROVIDER || a.providerId === CONNECTED_PROVIDER;
+const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === CONNECTED_PROVIDER ? "connected" : a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, ...(a.providerAccountId && !noBox(a) && a.providerId !== HOST_PROVIDER ? { providerAccountId: a.providerAccountId } : {}), model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org, ...(a.profileBy ? { profileBy: a.profileBy } : {}) });
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -757,6 +765,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const memory = openSqliteMemory(opts.dataDir, workspaceId);
   const delivery = openSqliteDelivery(opts.dataDir, workspaceId);
   const audit = openSqliteAudit(opts.dataDir, workspaceId);
+  // #229: connected agents. The credential lives in its own mode-600 file; the adapter reads it at call time only.
+  const connectors = openSqliteConnectors(opts.dataDir, workspaceId);
+  const connectorFor = (agentId: string): AgentConnector | undefined => {
+    const row = connectors.get(agentId);
+    if (!row) return undefined;
+    return createHttpsConnector({ service: row.service, url: row.url, host: row.host, credential: () => connectors.credential(agentId),
+      resolve: opts.connectorResolve ?? (async (h: string) => (await dnsLookup(h, { all: true })).map((a) => a.address)), ...(opts.connectorSend ? { send: opts.connectorSend } : {}) });
+  };
+  if (!providers.ids().includes(CONNECTED_PROVIDER)) providers.register(createConnectedProvider({ store: connectors, connector: connectorFor, audit: (e) => audit.record(e, clock.now()) }));
   // #385: image setup for providers this install lists as not set up. The build's own failure text is turned into plain words.
   const providerSetup = createProviderSetup({
     buildable: () => (opts.notSetUp ?? []).filter((pid) => !providers.ids().includes(pid)),
@@ -963,9 +980,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** The shared rooms the agent is in, ours and mirrors, for the confirm before it leaves them. */
   const sharedRoomsOf = (agentId: string) => store.conversations().filter((c) => c.kind === "room" && (mirrors.byConversation(c.id) ? mirrors.byConversation(c.id)!.state === "active" && mirrors.hasAgent(c.id, agentId) : c.memberIds.includes(agentId) && roomIsShared(c.id))).map((c) => ({ id: c.id, title: c.title }));
   /** Takes an agent of ours out of a room of ours: the owner's Remove (DELETE …/members/:agentId) and D119's leave share it. */
+  /** #229: a conversation stops using a connected agent: the service is told the session ended, and the consent is withdrawn. */
+  const endConnectorConversation = (agentId: string, cid: string) => {
+    const ref = connectors.dropSession(agentId, cid);
+    connectors.revokeConsent(agentId, cid);
+    if (ref) void connectorFor(agentId)?.end(ref).catch(() => undefined);
+  };
   const removeFromRoom = (cid: string, agentId: string): "ok" | "no-room" | "not-member" => {
     const r = store.removeRoomMember(cid, agentId);
     if (r !== "ok") return r;
+    if (store.agent(agentId)?.providerId === CONNECTED_PROVIDER) endConnectorConversation(agentId, cid);
     sessionStore.end(agentId, cid); // it loses that room's session; a turn still running there cannot post (router checks membership)
     audit.record({ kind: "room.member_removed", agentId, detail: cid }, clock.now());
     roomLine(cid, `${store.agent(agentId)?.name ?? agentId} left the room.`, ["room.agent_left", { agent: store.agent(agentId)?.name ?? agentId }]);
@@ -1455,7 +1479,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return scrubTokens(message).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 120) || "unknown error";
   };
   /** An external agent runs elsewhere and a host agent (D114) in tmux on this Mac: neither has a container. */
-  const hasContainer = (a: AgentRow) => a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER;
+  const hasContainer = (a: AgentRow) => !noBox(a) && a.providerId !== HOST_PROVIDER;
   // #176: reaches each running agent container the way a turn does (the engine's loopback port, the agent's token, /health) and lists Created strays.
   const reachFacts = async (): Promise<ReachFacts> => {
     const c = opts.containers;
@@ -1479,7 +1503,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     out.strays = (await c.strayCreated?.((name) => ids.some((id) => name.toLowerCase().includes(id)))) ?? [];
     return out;
   };
-  const NO_CONTAINER = (a: AgentRow) => ({ error: a.providerId === HOST_PROVIDER ? "an agent on this Mac has no container" : "an external agent has no container", code: "no_container" });
+  const NO_CONTAINER = (a: AgentRow) => ({ error: a.providerId === HOST_PROVIDER ? "an agent on this Mac has no container" : a.providerId === CONNECTED_PROVIDER ? "a connected agent has no container" : "an external agent has no container", code: "no_container" });
   const switchProvider = async (res: ServerResponse, a: AgentRow, body: Record<string, unknown>, accountId?: string) => {
     const to = body["providerId"], model = body["model"];
     if (typeof to !== "string" || typeof model !== "string" || Object.keys(body).some((k) => k !== "providerId" && k !== "model")) {
@@ -1572,7 +1596,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   let diskCache: { at: number; diskFreeBytes: number | undefined; logBytes: number | undefined } | undefined;
   const doctorFacts = async (): Promise<DoctorFacts> => {
-    const agents = store.agents().filter((a) => a.providerId !== EXTERNAL_PROVIDER);
+    const agents = store.agents().filter((a) => !noBox(a));
     const nameOf = (pid: string) => PROVIDERS[pid]?.name ?? pid;
     const inUse = [...new Set(agents.map((a) => a.providerId))];
     const signedIn = [...new Set([...credentials.list("provider"), ...inUse.filter((p) => !signedOut.has(p))])].filter((p) => p !== "fake").map(nameOf);
@@ -1606,7 +1630,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
   // D114: "host" is never hired by id: a host agent comes only from an owner's POST /api/agents with `host` (it sets the provider).
-  const hireableProviderIds = () => [...new Set([...Object.keys(PROVIDERS), ...providers.ids()])].filter((p) => p !== HOST_PROVIDER);
+  const hireableProviderIds = () => [...new Set([...Object.keys(PROVIDERS), ...providers.ids()])].filter((p) => p !== HOST_PROVIDER && p !== CONNECTED_PROVIDER);
   const hirePlans = createHirePlans((plan) => store.publishEvent({ type: "hire_plan", plan }));
   const hiring = createHiring({
     plans: hirePlans,
@@ -1833,7 +1857,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
-    if (a.providerId === EXTERNAL_PROVIDER) return undefined;
+    if (noBox(a)) return undefined;
     if (!browserAvailable || !a.browser || opts.containers?.hasBrowser?.(a.id) === false) return "off";
     return sidecars.status(a.id);
   };
@@ -1940,14 +1964,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // D115: a co-owner's request sees their own direct message with the agent, not the first owner's.
     const actor = auditActor.getStore();
     const view = actor ? { ...view0, dmId: store.ensureCoOwnerDm(a.id, actor.id) ?? view0.dmId } : view0;
-    const disk = a.providerId === EXTERNAL_PROVIDER ? undefined : opts.containers?.diskInfo?.(a.id);
+    const disk = noBox(a) ? undefined : opts.containers?.diskInfo?.(a.id);
     const used = disk ? diskUsedNow(a.id) : undefined;
     const resources = disk ? { ...view.resources, ...disk, ...(used !== undefined ? { diskUsedGb: used } : {}) } : view.resources;
     const sw = providerSwitches.get(a.id);
     const report = control.report(a.id);
     return { ...view, resources, ...(report ? { report } : {}), ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}), ...(sw ? { providerSwitch: sw } : {}),
       ...(stop === "paused" ? { paused: true as const } : stop ? { overLimit: stop } : {}),
-      ...(a.providerId === EXTERNAL_PROVIDER && external.lastSeen(a.id) ? { lastSeenAt: external.lastSeen(a.id)! } : {}) };
+      ...(a.providerId === EXTERNAL_PROVIDER && external.lastSeen(a.id) ? { lastSeenAt: external.lastSeen(a.id)! } : {}),
+      ...(a.providerId === CONNECTED_PROVIDER && connectors.get(a.id) ? { connector: { service: connectors.get(a.id)!.service, status: connectors.get(a.id)!.status } } : {}) };
   };
   // Per-agent pause and daily limits (spec 06.2).
   const limitsView = (a: AgentRow): AgentLimitsView => {
@@ -1967,7 +1992,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #474: a non-default account an agent uses that is signed out; the agent stays on it (never reassigned), its turns are refused.
   const accountsOut = new Set<string>();
   const accountKey = (a: { providerId: string; providerAccountId?: string }) => `${a.providerId}\u0000${a.providerAccountId ?? DEFAULT_ACCOUNT_ID}`;
-  const providerSignedOut = (agentId: string) => { const a = store.agent(agentId); return !!a && a.providerId !== EXTERNAL_PROVIDER && (signedOut.has(a.providerId) || accountsOut.has(accountKey(a))); };
+  const providerSignedOut = (agentId: string) => { const a = store.agent(agentId); return !!a && !noBox(a) && (signedOut.has(a.providerId) || accountsOut.has(accountKey(a))); };
   let checking: Promise<void> | undefined;
   const checkProviders = (): Promise<void> => (checking ??= (async () => {
     const ids = [...new Set(store.agents().map((a) => a.providerId).filter((p) => p !== EXTERNAL_PROVIDER))];
@@ -1978,7 +2003,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       for (const a of store.agents()) if (a.providerId === pid) router.publishStatus(a.id);
     }
     for (const a of store.agents()) {
-      if (a.providerId === EXTERNAL_PROVIDER || !a.providerAccountId || a.providerAccountId === DEFAULT_ACCOUNT_ID) continue;
+      if (noBox(a) || !a.providerAccountId || a.providerAccountId === DEFAULT_ACCOUNT_ID) continue;
       const k = accountKey(a), out = !(await accountSignedIn(a.providerId, a.providerAccountId));
       if (out === accountsOut.has(k)) continue;
       if (out) accountsOut.add(k); else accountsOut.delete(k);
@@ -1988,7 +2013,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   })().catch((e: unknown) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
   /** D148: whether any AI provider an agent can run on is signed in here (a registered test provider counts too). */
   const anySignedIn = async () => {
-    for (const pid of new Set([...PROVIDER_ORDER, ...providers.ids()])) if (pid !== EXTERNAL_PROVIDER && pid !== HOST_PROVIDER && await providerSignedIn(pid)) return true;
+    for (const pid of new Set([...PROVIDER_ORDER, ...providers.ids()])) if (pid !== EXTERNAL_PROVIDER && pid !== CONNECTED_PROVIDER && pid !== HOST_PROVIDER && await providerSignedIn(pid)) return true;
     return false;
   };
   /**
@@ -2057,7 +2082,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return control.relaxedSince() !== undefined && store.relaxedMode(cid) !== "off";
   };
   // C3 §11: a pairing's DM turn has only still_working, a fresh session, no memory block, and its taint stays with it (#199).
-  const restrictedFor = (cid: string, aid: string) => store.conversation(cid)?.kind === "peerdm" ? { tools: ["still_working"], tainted: true } : store.conversation(cid)?.kind === "member-dm" ? { tools: ["remember", "recall", "read_room"], tainted: true, member: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && relaxedFor(cid) ? undefined : guestHook(cid, aid));
+  const restrictedFor = (cid: string, aid: string) => store.agent(aid)?.providerId === CONNECTED_PROVIDER ? { tools: [] as string[], tainted: true } : store.conversation(cid)?.kind === "peerdm" ? { tools: ["still_working"], tainted: true } : store.conversation(cid)?.kind === "member-dm" ? { tools: ["remember", "recall", "read_room"], tainted: true, member: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && relaxedFor(cid) ? undefined : guestHook(cid, aid));
   // C4: in a mirror the router's members are the agents the owner added there (while it is active), and only the host wakes them.
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
@@ -2153,7 +2178,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   let vmClaimed = false;
   const vmHost = () => ({ cpus: hostSize.cpus, memGiB: Math.floor(hostSize.memoryMb / 1024) });
   const vmAgentsCeiling = () => {
-    const mine = store.agents().filter((a) => a.providerId !== EXTERNAL_PROVIDER);
+    const mine = store.agents().filter((a) => !noBox(a));
     return { cpus: Math.round(mine.reduce((n, a) => n + a.cpus, 0) * 10) / 10, memGiB: Math.round(mine.reduce((n, a) => n + a.memoryMb, 0) / 1024 * 10) / 10 };
   };
   /** Besides this Orcie's own containers: other Orcie stacks (by workspace) and any other container, by name. */
@@ -2365,7 +2390,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * D125: an agent a person may manage (and so DM): a worker that is not HR, a host agent, an external agent or out of shared rooms
    * (D119). One that is not stays in the chart, and the chain below it still counts.
    */
-  const managerEligible = (a: AgentRow) => a.role === "worker" && a.providerId !== HOST_PROVIDER && a.providerId !== EXTERNAL_PROVIDER && a.noSharedRooms !== true;
+  const managerEligible = (a: AgentRow) => a.role === "worker" && a.providerId !== HOST_PROVIDER && !noBox(a) && a.noSharedRooms !== true;
   /** D125: only an approved member manages anyone; an owner, a viewer, a pending or a disabled person reaches nothing through the chart. */
   const managerPersonOk = (personId: string) => { const p = people.get(personId); return p !== undefined && p.role === "member" && p.state === "approved"; };
   /**
@@ -4654,7 +4679,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "GET /api/providers": {
           // Only the id, whether it can run a turn, and how it is signed in; never why a login failed, never the credential.
-          const list = await Promise.all(providers.ids().filter((pid) => pid !== HOST_PROVIDER).map(async (pid) => {
+          const list = await Promise.all(providers.ids().filter((pid) => pid !== HOST_PROVIDER && pid !== CONNECTED_PROVIDER).map(async (pid) => {
             const ok = (await providers.resolve(pid)).ok; const kind = ok ? opts.providerKeys?.[pid]?.kind() : undefined;
             return { id: pid, signedIn: ok, ...(kind ? { kind } : {}) };
           }));
@@ -5288,7 +5313,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const peer = peerStore.peer(id!);
           if (!peer || peer.state === "cut") { req.resume(); return send(res, 404, { error: "no such pairing", code: "not_found" }); }
           // An external agent has no turn here to run, and HR's hiring powers stay the owner's alone: neither can be shared.
-          const shareable = (a: AgentRow) => a.providerId !== EXTERNAL_PROVIDER && a.role !== "hr";
+          const shareable = (a: AgentRow) => !noBox(a) && a.role !== "hr";
           const ownView = (a: AgentRow) => { const sh = sharedAgents.share(peer.id, a.id); return { agentId: a.id, name: a.name, role: a.profile.role ?? "", shared: sh !== undefined, budgetPct: sh?.budgetPct ?? SHARED_AGENT_LIMITS.peerBudgetPctDefault }; };
           if (key === "GET /api/peers/:id/shared-agents") return send(res, 200, { agents: store.agents().filter(shareable).map(ownView) });
           const agentId = hit.params["agentId"];
@@ -5394,6 +5419,63 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "external.created", agentId: created.id, detail: `external agent created; token issued${deny?.length ? `; ${deny.length} denied` : ""}` }, clock.now());
           await syncExternal().catch(() => undefined);
           return send(res, 201, { agent: agentView(created), token, endpoint: externalUrlOf() });
+        }
+        // #229 slice 1: connected agents. Owner only. No response carries the credential; audits carry the service, never message text.
+        case "POST /api/connectors": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["name", "service", "url", "consent"].includes(k))) return send(res, 400, { error: "send {name, service, url, consent: true}" });
+          if (b["consent"] !== true) return send(res, 409, { error: "Adding this agent sends your messages to its service. Send consent: true to agree.", code: "consent_required" });
+          const name = b["name"], service = b["service"], rawUrl = b["url"];
+          if (typeof name !== "string" || !AGENT_NAME_PATTERN.test(name) || name.trim() === "" || isReservedAgentName(name)) return send(res, 400, { error: "name must be 1 to 40 letters, digits, spaces, _ or -, and not a reserved name" });
+          if (typeof service !== "string" || service.trim() === "" || service.length > 40) return send(res, 400, { error: "service is the service's name, up to 40 characters" });
+          const parsedUrl = typeof rawUrl === "string" ? parseConnectorUrl(rawUrl) : undefined;
+          if (!parsedUrl) return send(res, 400, { error: "url must be an https address with a host name (no credentials in it)" });
+          if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(name.trim()))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
+          const created = store.createAgent({ name: name.trim(), providerId: CONNECTED_PROVIDER, model: CONNECTED_PROVIDER, cpus: 1, memoryMb: 1024 });
+          const who = session?.person.id ?? "owner";
+          connectors.add({ agentId: created.id, service: service.trim(), url: parsedUrl.url.toString(), host: parsedUrl.host, createdBy: who }, clock.now());
+          connectors.consent(created.id, created.dmId, who, clock.now());
+          audit.record({ kind: "connector.added", agentId: created.id, detail: `${service.trim()} at ${parsedUrl.host}; consent for its direct message` }, clock.now());
+          return send(res, 201, { agent: agentView(created) });
+        }
+        case "POST /api/connectors/:id/signin": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "token" || typeof b["token"] !== "string" || b["token"].trim() === "" || b["token"].length > 4096) return send(res, 400, { error: "send {token}" });
+          const a = store.agent(id!);
+          if (!a || a.providerId !== CONNECTED_PROVIDER || !connectors.get(a.id)) return notFound(res);
+          connectors.setCredential(a.id, b["token"].trim());
+          connectors.setStatus(a.id, "connected");
+          audit.record({ kind: "connector.call", agentId: a.id, detail: `${connectors.get(a.id)!.service}: signed in` }, clock.now());
+          publishAgent(a.id);
+          return send(res, 200, { agent: agentView(a) });
+        }
+        case "POST /api/connectors/:id/probe": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          if (!body.value || typeof body.value !== "object" || Array.isArray(body.value) || Object.keys(body.value).length > 0) return send(res, 400, { error: "the body must be {}" });
+          const a = store.agent(id!);
+          const conn = a && a.providerId === CONNECTED_PROVIDER ? connectorFor(a.id) : undefined;
+          if (!a || !conn) return notFound(res);
+          const r = await conn.probe().catch(() => "unreachable" as const);
+          if (r === "ok") connectors.setStatus(a.id, "connected");
+          else if (r === "login_expired") connectors.setStatus(a.id, "login expired");
+          audit.record({ kind: "connector.call", agentId: a.id, detail: `${conn.service}: probe ${r}` }, clock.now());
+          publishAgent(a.id);
+          return send(res, 200, { probe: r, agent: agentView(a) });
+        }
+        case "DELETE /api/connectors/:id": {
+          const a = store.agent(id!);
+          if (!a || a.providerId !== CONNECTED_PROVIDER || !connectors.get(a.id)) return notFound(res);
+          const svc = connectors.get(a.id)!.service;
+          for (const x of connectors.sessions(a.id)) void connectorFor(a.id)?.end(x.ref).catch(() => undefined);
+          connectors.remove(a.id);
+          audit.record({ kind: "connector.removed", agentId: a.id, detail: `${svc}: credential and sessions removed` }, clock.now());
+          publishAgent(a.id);
+          return send(res, 200, { agent: agentView(a) });
         }
         case "DELETE /api/agents/:id/report": {
           // D124: the owner clears the agent's report. 204 whether or not one was set; only an unknown agent is 404. Audited with
@@ -5800,12 +5882,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // thing that lifts the untrusted mark on the agent's file and shell turns; the agent deleting files does not.
         case "GET /api/agents/:id/browser/downloads": {
           const a = store.agent(id ?? "");
-          if (!a || a.providerId === EXTERNAL_PROVIDER) return notFound(res);
+          if (!a || noBox(a)) return notFound(res);
           return send(res, 200, { files: downloads.list(a.id), maxMb: downloads.maxMb() });
         }
         case "POST /api/agents/:id/browser/downloads/clear": {
           const a = store.agent(id ?? "");
-          if (!a || a.providerId === EXTERNAL_PROVIDER) return notFound(res);
+          if (!a || noBox(a)) return notFound(res);
           const b = await readJson(req);
           if (!b.ok) return send(res, b.status, { error: "bad_body", code: "bad_body" });
           if (typeof b.value !== "object" || b.value === null || Array.isArray(b.value) || Object.keys(b.value).length > 0) return send(res, 400, { error: "the body must be {}", code: "bad_body" });
@@ -5848,7 +5930,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             body = b.value as Record<string, unknown>;
           }
           const a = store.agent(id ?? "");
-          if (!a || a.providerId === EXTERNAL_PROVIDER) return notFound(res);
+          if (!a || noBox(a)) return notFound(res);
           if (!browserAvailable || !a.browser || !opts.containers) return send(res, 409, { error: "this agent has no browser on", code: "browser_off" });
           // D100: on a provider without a browser (Codex), nothing starts a sidecar for it; the page shows the browser off.
           if (opts.containers.hasBrowser?.(a.id) === false) return send(res, 409, { error: `${a.name} has no browser on ${PROVIDERS[a.providerId]?.name ?? a.providerId}`, code: "browser_off" });
@@ -5973,7 +6055,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!body.ok || typeof body.value !== "object" || body.value === null || Array.isArray(body.value) || Object.keys(body.value).length > 0) return send(res, 400, { error: "the body must be {}" });
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
-          if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container to restart", code: "no_container" });
+          if (noBox(a)) return send(res, 409, { error: `${a.providerId === CONNECTED_PROVIDER ? "a connected" : "an external"} agent has no container to restart`, code: "no_container" });
           router.stop(a.id); // running turns end and the queue is cleared first
           if (a.providerId === HOST_PROVIDER) {
             // D114: a host agent's tmux session ends and starts fresh (a crash is cleared); refused while the switch is off.
@@ -6015,7 +6097,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (a.providerId === HOST_PROVIDER) await hostSessions?.stop(a.id).catch(() => undefined);
             if (a.providerId === HOST_PROVIDER && control.hostLink?.(a.id)) { audit.record({ kind: "host.unlinked", agentId: a.id, detail: control.hostLink(a.id)! }, clock.now()); control.setHostLink?.(a.id, undefined); } // lay-off lets the owner's session go and frees its name
             let archive: string | undefined;
-            if (b["archive"] === true && a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER) { // an external agent has nothing to archive
+            if (b["archive"] === true && !noBox(a) && a.providerId !== HOST_PROVIDER) { // an external agent has nothing to archive
               // Packed on the host from the agent's own storage: no container, no root, no network. tar gets an argument list,
               // never a shell string, and the archive is listed back before the agent is retired, so a broken archive stops it.
               const dir = opts.containers?.storageDir(a.id) ?? join(opts.dataDir, "agents", a.id);
@@ -6024,7 +6106,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               mkdirSync(dir, { recursive: true, mode: 0o700 });
               const name = `${a.id}-${clock.now().toISOString().replace(/[:.]/g, "-")}.tar.gz`;
               // The container must be confirmed stopped, so the agent cannot change its files while tar reads them.
-              if (opts.containers && a.providerId !== EXTERNAL_PROVIDER) {
+              if (opts.containers && !noBox(a)) {
                 try { await opts.containers.halt(a.id); } catch {
                   return send(res, 503, { error: "the agent's container could not be stopped; nothing was changed", code: "halt_failed" });
                 }
@@ -6038,7 +6120,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               } catch { ok = false; }
               if (!ok) {
                 rmSync(join(outDir, name), { force: true });
-                if (opts.containers && a.providerId !== EXTERNAL_PROVIDER) { try { await opts.containers.ensure(a.id); } catch { /* it starts again before its next turn */ } }
+                if (opts.containers && !noBox(a)) { try { await opts.containers.ensure(a.id); } catch { /* it starts again before its next turn */ } }
                 return send(res, 500, { error: "the archive could not be made; nothing was changed" });
               }
               archive = name;
@@ -6047,6 +6129,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             endAgentGrants({ agentId: a.id });
             downloads.clear(a.id); // #568: a retired agent has no downloads listed (its storage is archived or removed with it)
             control.clearReport(a.id); // D124: a retired agent's status would be stale (not audited, like setting one)
+            if (a.providerId === CONNECTED_PROVIDER) { for (const x of connectors.sessions(a.id)) void connectorFor(a.id)?.end(x.ref).catch(() => undefined); connectors.remove(a.id); }
             if (a.providerId === EXTERNAL_PROVIDER) { external.revoke(a.id); await syncExternal().catch(() => undefined); } // its token stops at once
             else if (opts.containers) { try { await opts.containers.retire(a.id); } catch { /* the container is gone or will not start: it has no token now */ } }
             // Its vault grants go with it (vault.proto): an agent hired later under the same name has a new id and starts with none.
@@ -6072,8 +6155,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseCreateRoom(body.value);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
-          const room = store.createRoom(parsed.value);
-          return room === "no-agent" ? notFound(res) : send(res, 201, room);
+          // #229: a connected agent joins only with the owner's consent for this room; nothing is sent for it before then.
+          const connectedIds = parsed.value.agentIds.filter((x) => store.agent(x)?.providerId === CONNECTED_PROVIDER);
+          const missingConsent = connectedIds.filter((x) => !(parsed.value.connectorConsent ?? []).includes(x));
+          if (missingConsent.length > 0) return send(res, 409, { error: `Adding ${missingConsent.map((x) => store.agent(x)?.name ?? x).join(", ")} sends the room's messages to another service. List them in connectorConsent to agree.`, code: "consent_required" });
+          const { connectorConsent: _consent, ...roomBody } = parsed.value;
+          const room = store.createRoom(roomBody);
+          if (room === "no-agent") return notFound(res);
+          for (const aid of connectedIds) {
+            connectors.consent(aid, room.id, session?.person.id ?? "owner", clock.now());
+            delivery.advance?.(aid, room.id, store.conversation(room.id)?.lastSeq ?? 0);
+            audit.record({ kind: "connector.consent", agentId: aid, conversationId: room.id, detail: `room ${room.id}` }, clock.now());
+          }
+          return send(res, 201, room);
         }
         case "POST /api/rooms/:id/members": {
           if (mirrors.byConversation(id!)) { req.resume(); return notFound(res); } // C4: add your agent to a mirror with POST …/mirror/agents
@@ -6085,8 +6179,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // D119: an agent set to "Don't add to shared rooms" joins no room another Orcie is in or invited to.
           const sc = wasMember || store.conversation(id!)?.kind !== "room" || !roomIsShared(id!) ? undefined : shareable([parsed.value.agentId]);
           if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
+          const isConnected = store.agent(parsed.value.agentId)?.providerId === CONNECTED_PROVIDER;
+          if (isConnected && !wasMember && parsed.value.consent !== true) {
+            const svc = connectors.get(parsed.value.agentId)?.service ?? "its service";
+            return send(res, 409, { error: `Adding this agent sends the room's messages to ${svc}. Send consent: true to agree.`, code: "consent_required" });
+          }
           const r = store.addRoomMember(id!, parsed.value.agentId);
           if (r !== "ok") return notFound(res);
+          if (isConnected && !wasMember) {
+            connectors.consent(parsed.value.agentId, id!, session?.person.id ?? "owner", clock.now());
+            delivery.advance?.(parsed.value.agentId, id!, store.conversation(id!)?.lastSeq ?? 0); // nothing said before it joined is ever sent
+            audit.record({ kind: "connector.consent", agentId: parsed.value.agentId, conversationId: id!, detail: `room ${id}` }, clock.now());
+          }
           if (!wasMember) {
             audit.record({ kind: "room.member_added", agentId: parsed.value.agentId, detail: id! }, clock.now());
             agentJoinedRoom(id!, parsed.value.agentId);
@@ -6105,6 +6209,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const agentId = b["agentId"] as string;
           const room = store.conversation(id!);
           if (!room || room.kind !== "room" || !canSee(me, room.id) || !managedBy(me.id).includes(agentId)) return notFound(res);
+          if (store.agent(agentId)?.providerId === CONNECTED_PROVIDER) return send(res, 403, { error: "a connected agent sends the room's messages to another service; ask an owner to add it", code: "consent_required" });
           if (!canPost(me)) return send(res, 403, { error: "you can read this room but not post in it", code: "cannot_send" });
           if (room.archived) return send(res, 409, { error: "the room is archived", code: "archived" });
           if (mirrors.byConversation(room.id) || roomIsShared(room.id)) return send(res, 409, { error: "the room is shared with another Orcie", code: "room_shared" });
@@ -6304,7 +6409,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 const active = new Map(store.agents().map((a) => [a.id, a]));
                 if (ids.some((a) => !active.has(a))) return bad();
                 // An external agent runs off this machine, outside every egress rule (D37): it never gets a vault entry.
-                if (ids.some((a) => active.get(a)!.providerId === EXTERNAL_PROVIDER)) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
+                if (ids.some((a) => noBox(active.get(a)!))) return send(res, 400, { error: "bad_request", code: "grant_not_container" });
                 const had = new Set(v.get(vid)?.grantedTo ?? []); // D152: sudo no longer blocks a grant (was grant_sudo)
                 // D66: a code-host token never goes to the HR agent or an agent outside an agent container (checked again at every use).
                 if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && !codeHost.eligible(active.get(a)!).ok)) return send(res, 400, { error: "bad_request", code: "grant_not_eligible" });
@@ -6544,7 +6649,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
       if (!session.passed && (twofa.required() || pub || ts)) return refuseUpgrade(sock, 403); // the public address and the tailnet always ask; the home network asks once two-step is set up (twofa.required()), and not before it (owner's decision, D136)
       const a = store.agent(m[1]!);
-      if (!a || a.providerId === EXTERNAL_PROVIDER) return refuseUpgrade(sock, 404);
+      if (!a || noBox(a)) return refuseUpgrade(sock, 404);
       if (!browserAvailable || !a.browser || !opts.containers || opts.containers.hasBrowser?.(a.id) === false) return refuseUpgrade(sock, 409);
       const st = browserStateOf(await opts.containers.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
       if (st) noteBrowserState(a.id, st);
@@ -6959,7 +7064,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...(opts.sharedAgentAnswerWaitMs !== undefined ? { answerWaitMs: opts.sharedAgentAnswerWaitMs } : {}),
     sharedWith: (peerId) => sharedAgents.shares(peerId).flatMap((sh) => {
       const a = store.agent(sh.agentId);
-      if (!a || a.providerId === EXTERNAL_PROVIDER || a.role === "hr") return [];
+      if (!a || noBox(a) || a.role === "hr") return [];
       const role = (a.profile.role ?? "").trim();
       return [{ ref: sh.ref, name: a.name, role: role.length <= PROFILE_LIMITS.role && isRoomLabel(role) ? role : "" }];
     }),
@@ -6968,7 +7073,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const cancelPeerTurn = (agentId: string, cid: string, why: string) => { router.stopIn(agentId, cid); audit.record({ kind: "peer.dm_cancelled", agentId, detail: `${why}: a running peer turn was cancelled` }, clock.now()); };
   peerDms = createPeerDmDesk({
     register: (t, h) => peers!.register(t, h), send: (peerId, t, body) => peers!.sendFrame(peerId, t, body), peerState: (id) => peerStore.peer(id)?.state,
-    agentOf: (peerId, ref) => { const sh = sharedAgents.byRef(peerId, ref); const a = sh ? store.agent(sh.agentId) : undefined; return a && a.providerId !== EXTERNAL_PROVIDER && a.role !== "hr" ? a.id : undefined; },
+    agentOf: (peerId, ref) => { const sh = sharedAgents.byRef(peerId, ref); const a = sh ? store.agent(sh.agentId) : undefined; return a && !noBox(a) && a.role !== "hr" ? a.id : undefined; },
     available: (agentId, peerId) => {
       if (control.paused() || control.agentPausedSince(agentId) !== undefined) return false;
       const day = utcDay(clock.now()), lim = effectiveLimits(control.agentLimits(agentId));

@@ -5,7 +5,7 @@ import type { AgentStatus } from "./events.js";
 import type { ConversationView } from "./conversations.js";
 
 /** "external": no container; a remote client drives it over the external listener (spec 07.5). */
-export type AgentKind = "container" | "external" | "host";
+export type AgentKind = "container" | "external" | "host" | "connected";
 /** `hr` is created by the platform (the owner's hiring agent); every other agent is a `worker`. A request can never set the role. */
 export type AgentRole = "hr" | "worker";
 
@@ -104,6 +104,8 @@ export interface AgentView {
   readonly id: string;
   readonly name: string;
   readonly kind: AgentKind;
+  /** #229: for kind "connected", the service tag and sign-in status. */
+  readonly connector?: ConnectorView;
   readonly providerId: string;
   /** #474: the provider account this agent uses (providers.ts). Optional until the server slice makes it required. */
   readonly providerAccountId?: string;
@@ -292,6 +294,8 @@ export interface CreateRoomBody {
   readonly agentIds: readonly string[];
   /** Default "parallel". */
   readonly replyMode?: ReplyMode;
+  /** #229: the connected agents in agentIds whose service the owner agreed may receive this room's messages. Every connected agent in agentIds must be listed. */
+  readonly connectorConsent?: readonly string[];
 }
 
 /**
@@ -346,6 +350,8 @@ export type AgentRoomRefusal = "bad_manager" | "bad_manager_person" | "confirm_m
 /** POST /api/rooms/:id/members. Closed body. */
 export interface AddRoomMemberBody {
   readonly agentId: string;
+  /** #229: required (true) to add a connected agent: the owner agrees this room's messages go to its service. */
+  readonly consent?: true;
 }
 
 export const AGENT_NAME_PATTERN = /^[A-Za-z0-9 _-]{1,40}$/;
@@ -416,3 +422,10 @@ export interface HirePlanView { readonly conversationId: string; readonly agentI
 export interface SetAgentSudoBody {
   readonly on: boolean;
 }
+
+/** #229: a connected agent's service sign-in as the owner sees it. Nothing else about the credential is ever shown. */
+export type ConnectorStatus = "connected" | "login expired";
+/** #229: the connector part of an agent view (kind "connected"): the neutral service tag and its status, never the host path or credential. */
+export interface ConnectorView { readonly service: string; readonly status: ConnectorStatus }
+/** `POST /api/connectors`: the owner adds a connected agent. `consent` must be true: its DM is sent to the service (07.5b). */
+export interface ConnectorCreateRequest { readonly name: string; readonly service: string; readonly url: string; readonly consent: true }

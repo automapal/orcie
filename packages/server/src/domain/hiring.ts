@@ -174,6 +174,8 @@ export function createHiring(d: {
       }
       const parsed = parseCreateRoom(args);
       if (!parsed.ok) return refuse(ctx, name, parsed.error);
+      // #229: only the owner can agree to send a room's messages to a connected agent's service.
+      if (parsed.value.connectorConsent !== undefined || parsed.value.agentIds.some((x) => d.store.agent(x)?.providerId === "connected")) return refuse(ctx, name, "a connected agent joins a room only when the owner adds it");
       const room = d.store.createRoom(parsed.value);
       if (room === "no-agent") return refuse(ctx, name, "an agent in agentIds does not exist");
       d.audit.record({ kind: "hr.room_created", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `created ${room.title}` }, d.clock.now());
