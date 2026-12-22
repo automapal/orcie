@@ -217,7 +217,7 @@ test("feature map: features from the board, tasks from open and merged PRs, comm
     { sha: "e".repeat(40), subject: "[automapal-orcie-be] #999: unrelated (#9)", body: "" },
   ];
   const item = (n) => ({ number: n, title: `t${n}`, url: `u${n}`, stage: "issue", pr: n === 580 || n === 24 });
-  const g = buildGraph({ rows, pulls, prCommits, log, item, stageOfSha: (sha) => (sha.startsWith("d") ? { stage: "released", version: "0.1.2" } : { stage: "merged" }) });
+  const g = buildGraph({ rows, pulls, prCommits, log, item, hideReleased: false, stageOfSha: (sha) => (sha.startsWith("d") ? { stage: "released", version: "0.1.2" } : { stage: "merged" }) });
   assert.deepEqual(g.features.map((f) => f.id), ["f:568", "f:455", "f:558", "f:562"], "most-held-up first, then by number");
   const t = Object.fromEntries(g.tasks.map((x) => [x.id, x]));
   assert.deepEqual(t["p:580"].features.sort(), ["f:558", "f:562"], "one PR, two features");
@@ -240,7 +240,7 @@ test("feature map detail (#576): a click shows the gap, who is on it, and what b
   const log = [{ sha: "c".repeat(40), subject: "[automapal-orcie-fe] #568: panel (#578)", body: "" }, { sha: "d".repeat(40), subject: "[automapal-orcie-be] #570: x (#571)", body: "" }];
   const item = (n) => ({ number: n, title: `t${n}`, url: `u${n}`, stage: n === 570 ? "released" : "issue", version: n === 570 ? "0.1.9" : undefined, open: n !== 570, pr: n === 580 });
   const rows2 = [...rows, { who: "automapal-orcie-be-2", now: "#570 follow-up", next: [] }];
-  const g = buildGraph({ rows: rows2, pulls, log, item, now, stageOfSha: (sha) => (sha.startsWith("d") ? { stage: "released", version: "0.1.9" } : { stage: "merged" }) });
+  const g = buildGraph({ rows: rows2, pulls, log, item, now, hideReleased: false, stageOfSha: (sha) => (sha.startsWith("d") ? { stage: "released", version: "0.1.9" } : { stage: "merged" }) });
   const f = Object.fromEntries(g.features.map((x) => [x.id, x.detail]));
   assert.deepEqual(f["f:562"].gap, ["PR #580 is open: waiting for review and merge"]);
   assert.deepEqual(f["f:562"].people.map((p) => [p.who, p.slot]), [["be", "Now"]]);
@@ -259,6 +259,19 @@ test("feature map detail (#576): a click shows the gap, who is on it, and what b
   assert.match(page, /role: "button"/, "boxes are buttons that open the panel");
   assert.ok(!/\$\(n\.url \? "a"/.test(page), "boxes no longer link away");
   assert.match(page, /Open on GitHub/, "the GitHub link moved into the panel");
+});
+
+test("feature map (#598): released features, tasks and commits leave the map; one still with an open PR stays", () => {
+  const rows = [{ who: "automapal-orcie-be", now: "#570 follow-up", next: ["#571x #572"] }, { who: "automapal-orcie-fe", now: "#573", next: [] }];
+  const pulls = [{ number: 580, title: "#573: more", url: "u580", by: "automapal-orcie-fe" }];
+  const log = [{ sha: "d".repeat(40), subject: "[automapal-orcie-be] #570: x (#571)", body: "" }, { sha: "e".repeat(40), subject: "[automapal-orcie-be] #573: y (#574)", body: "" }, { sha: "c".repeat(40), subject: "[automapal-orcie-be] #572: z (#575)", body: "" }];
+  const item = (n) => ({ number: n, title: `t${n}`, url: `u${n}`, stage: n === 570 || n === 573 ? "released" : "issue", open: n !== 570, pr: n === 580 });
+  const g = buildGraph({ rows, pulls, log, item, stageOfSha: (sha) => (sha.startsWith("c") ? { stage: "merged" } : { stage: "released", version: "0.1.9" }) });
+  assert.deepEqual(g.features.map((f) => f.id).sort(), ["f:572", "f:573"], "#570 is released and gone; #573 is released but has PR #580 open");
+  assert.equal(g.releasedHidden, 1);
+  assert.deepEqual(g.tasks.map((t) => t.id).sort(), ["p:575", "p:580", "plan:572:automapal-orcie-be"], "released PRs #571 and #574 are gone");
+  assert.ok(g.commits.every((c) => c.stage !== "released"));
+  assert.equal(buildGraph({ rows, pulls, log, item, hideReleased: false }).features.length, 3);
 });
 
 // [automapal-orcie-lead] owner #584: per-agent commit heatmap.
@@ -285,7 +298,7 @@ test("commitHeat buckets commits per agent by UTC day and hour, merges apart, bo
   const fe = h.agents.find((a) => a.who === "fe");
   assert.equal(fe.grid[0][0], 1); assert.equal(fe.commits, 1); assert.equal(fe.onBoard, false); assert.equal(fe.quiet, false);
   assert.equal(h.agents.length, 3); assert.equal(h.max, 2);
-  assert.deepEqual(h.agents.map((a) => a.who), ["be-4", "fe-3", "fe"]);
+  assert.deepEqual(h.agents.map((a) => a.who), ["be-4", "fe", "fe-3"], "newest commit first, no commit last (owner #598)");
   const page = html({ at: new Date(now).toISOString(), heat: h, unreleased: [], releases: [], notes: [], gate: { state: "open" }, testServer: {} });
   assert.match(page, /function heatmap\(app\)/); assert.match(page, /"be-4"/);
   assert.match(text({ at: "x", heat: h, unreleased: [], releases: [], notes: [], gate: { state: "open" }, testServer: {} }), /fe-3 .* QUIET/);
