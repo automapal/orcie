@@ -158,5 +158,33 @@ describe("C4 routes", () => {
     const found = await m("GET", `/api/search?q=zebraquartz`);
     expect(JSON.stringify(await found.json().catch(() => ({})))).not.toContain("zebraquartz");
   });
+  it("owner #617: an active mirror can't be deleted; after Leave it archives, unarchives and deletes like a room, and the room is never shared again", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB } = await pair(a, b);
+    const rid = await room(a);
+    expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
+    const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    await until(async () => ((await b.get("/api/peers/rooms/pending")).pending as any[]).length === 1);
+    expect((await b.call("POST", `/api/peers/rooms/pending/${((await b.get("/api/peers/rooms/pending")).pending as any[])[0].id}/answer`, { accept: true })).status).toBe(200);
+    await until(async () => !!(await mirrorOf()));
+    const mid = (await mirrorOf()).id as string;
+    expect((await b.call("PATCH", `/api/rooms/${mid}`, { archived: true })).status).toBe(200);
+    expect((await b.call("DELETE", `/api/rooms/${mid}`)).status).toBe(409); // still active: leave first
+    expect((await b.call("PATCH", `/api/rooms/${mid}`, { archived: false })).status).toBe(200);
+    expect((await b.call("POST", `/api/conversations/${mid}/mirror/leave`, {})).status).toBe(200);
+    expect((await mirrorOf()).mirror.state).toBe("ended");
+    expect((await b.call("PATCH", `/api/rooms/${mid}`, { archived: true })).status).toBe(200);
+    expect((await b.get(`/api/conversations/${mid}`)).archived).toBe(true);
+    expect((await b.call("PATCH", `/api/rooms/${mid}`, { archived: false })).status).toBe(200);
+    expect((await b.call("DELETE", `/api/rooms/${mid}`)).status).toBe(409); // not archived
+    expect((await b.call("PATCH", `/api/rooms/${mid}`, { archived: true })).status).toBe(200);
+    expect((await b.call("DELETE", `/api/rooms/${mid}`)).status).toBe(204);
+    expect(await mirrorOf()).toBeUndefined();
+    // The tombstone stays: a second share of the same room is still refused, so no invite waits for Beta.
+    expect((await a.call("DELETE", `/api/conversations/${rid}/peers/${aToB}`)).status).toBeLessThan(500);
+    await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(((await b.get("/api/peers/rooms/pending")).pending as any[]).length).toBe(0);
+  });
 });
 

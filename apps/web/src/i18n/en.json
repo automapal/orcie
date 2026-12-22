@@ -2296,6 +2296,7 @@
  "mirror.allHere": "All your agents are already here.",
  "mirror.err.remove": "Couldn't remove that agent. Try again.",
  "mirror.err.leave": "Couldn't leave. Try again.",
+ "mirror.err.archive": "Couldn't archive. Try again.",
  "mirror.err.add": "Couldn't add that agent. Try again.",
  "mirror.hostAgentsLabel": "Agents from {org}",
  "mirror.hostAgent": "An agent from {org}",

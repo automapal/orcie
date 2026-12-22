@@ -50,6 +50,23 @@ describe("MirrorBar (compact notice)", () => {
     render(<MirrorControls mirror={mirror} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
     expect(screen.queryByTestId("mirror-menu")).toBeNull();
   });
+  it("owner #617: a left room has no ⋯ menu, only an Archive (then Unarchive) button [automapal-orcie-lead]", async () => {
+    const mirror = { hostOrg: "Acme", hostActivity: [], state: "ended" as const, ended: "left" as const, agents: [] };
+    const onArchive = vi.fn().mockResolvedValue(undefined);
+    const { unmount } = render(<MirrorControls mirror={mirror} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} onArchive={onArchive} />);
+    expect(screen.queryByTestId("mirror-menu")).toBeNull();
+    expect(screen.queryByTestId("mirror-menu-agents")).toBeNull();
+    expect(screen.queryByTestId("mirror-leave")).toBeNull();
+    const archive = screen.getByTestId("room-archive");
+    expect(archive.textContent).toBe(catalogs.en["room.menu.archive"]);
+    fireEvent.click(archive);
+    await waitFor(() => expect(onArchive).toHaveBeenCalledWith(true));
+    unmount();
+    render(<MirrorControls mirror={mirror} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} archived onArchive={onArchive} />);
+    expect(screen.getByTestId("room-archive").textContent).toBe(catalogs.en["room.menu.unarchive"]);
+    fireEvent.click(screen.getByTestId("room-archive"));
+    await waitFor(() => expect(onArchive).toHaveBeenCalledWith(false));
+  });
   it("says why a post to a shared room wasn't sent (D105 codes)", () => {
     expect(unsentReason("mirror_ended")).toBe("This shared room has ended.");
     expect(unsentReason("room_post_rate")).toBe("Too many messages to this shared room. Wait a minute, then retry.");

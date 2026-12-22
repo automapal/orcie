@@ -955,7 +955,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   }
   // D119: "Don't add to shared rooms". A room of ours is shared while another Orcie has an open share or a member in it; a
   // mirror is a room shared with us. The checks are here; the web only hides the agent from the pickers.
-  const roomIsShared = (cid: string) => mirrors.byConversation(cid) !== undefined || netRooms.sharedWith(cid, clock.now()).length > 0 || netRooms.members(cid).length > 0;
+  // Owner #617: a mirror counts while it is active; once left (or ended by the host) it is our own read-only copy, which the
+  // owner may archive and delete like any room. Its net_mirrors row stays as the tombstone that refuses a second share.
+  const roomIsShared = (cid: string) => mirrors.byConversation(cid)?.state === "active" || netRooms.sharedWith(cid, clock.now()).length > 0 || netRooms.members(cid).length > 0;
   const shareable = (agentIds: readonly string[]) => agentShareable(agentIds, (id) => store.agent(id));
   const NOT_SHAREABLE = (name: string) => ({ error: `${name} is set to "Don't add to shared rooms"`, code: "agent_not_shareable" as const, agent: name });
   /** The shared rooms the agent is in, ours and mirrors, for the confirm before it leaves them. */
