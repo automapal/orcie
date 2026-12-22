@@ -1061,7 +1061,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
   .browser-panel.max .bp-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .browser-panel.max .bp-side { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; border-left: 1px solid var(--line); }
   .browser-panel.max .bp-side > :first-child { border-top: 0; }
-  .browser-panel.max .bp-side .bp-row input[type=text] { flex-basis: 100%; }
+  .browser-panel.max .bp-side .bp-row > input[type=text] { flex-basis: 100%; }
   .browser-panel.max .bp-side .bp-row button { flex: 1 1 auto; }
   .browser-panel.max .bp-side .bp-field { flex-basis: 100%; }
 }
