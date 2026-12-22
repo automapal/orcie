@@ -18,10 +18,18 @@ export interface DownloadStore {
   clearOne(agentId: string, name: string): boolean;
   /** The per-file cap in MB (setting browser.downloadMaxMb); 100 until the owner sets it. */
   maxMb(): number;
+  /** The server bounds it by the browser disk (#633); this only refuses a non-positive or non-integer value. */
   setMaxMb(mb: number): void;
+  /** #633: a download the owner was asked to let past the cap, keyed on the approval request's id. */
+  addAsk(requestId: number, agentId: string, a: { url: string; name: string; size: number }): void;
+  ask(requestId: number): DownloadAsk | undefined;
+  /** The agent's asks, oldest first. */
+  asksFor(agentId: string): DownloadAsk[];
+  dropAsk(requestId: number): void;
   close(): void;
 }
 
+export interface DownloadAsk { readonly requestId: number; readonly agentId: string; readonly url: string; readonly name: string; readonly size: number }
 export const DEFAULT_DOWNLOAD_MAX_MB = 100;
 
 export function openSqliteDownloads(dataDir: string): DownloadStore {
@@ -33,7 +41,11 @@ export function openSqliteDownloads(dataDir: string): DownloadStore {
     CREATE TABLE IF NOT EXISTS browser_downloads (agent_id TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
       saved_at TEXT NOT NULL, PRIMARY KEY (agent_id, name));
     CREATE TABLE IF NOT EXISTS browser_download_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS browser_download_asks (request_id INTEGER PRIMARY KEY, agent_id TEXT NOT NULL, url TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS browser_download_asks_agent ON browser_download_asks (agent_id);
   `);
+  type AskRow = { request_id: number; agent_id: string; url: string; name: string; size: number };
+  const askOf = (r: AskRow): DownloadAsk => ({ requestId: Number(r.request_id), agentId: r.agent_id, url: r.url, name: r.name, size: Number(r.size) });
   return {
     add: (a, f, at) => { db.prepare("INSERT OR REPLACE INTO browser_downloads (agent_id, name, size, sha256, saved_at) VALUES (?,?,?,?,?)").run(a, f.name, f.size, f.sha256, at.toISOString()); },
     list: (a) => (db.prepare("SELECT name, size, sha256, saved_at FROM browser_downloads WHERE agent_id=? ORDER BY saved_at, name").all(a) as Array<{ name: string; size: number; sha256: string; saved_at: string }>)
@@ -42,7 +54,11 @@ export function openSqliteDownloads(dataDir: string): DownloadStore {
     clear: (a) => Number(db.prepare("DELETE FROM browser_downloads WHERE agent_id=?").run(a).changes),
     clearOne: (a, n) => Number(db.prepare("DELETE FROM browser_downloads WHERE agent_id=? AND name=?").run(a, n).changes) === 1,
     maxMb: () => { const r = db.prepare("SELECT value FROM browser_download_settings WHERE key='downloadMaxMb'").get() as { value: string } | undefined; const n = r ? Number(r.value) : NaN; return Number.isFinite(n) && n > 0 ? n : DEFAULT_DOWNLOAD_MAX_MB; },
-    setMaxMb: (mb) => { if (!Number.isFinite(mb) || mb <= 0 || mb > 10_240) throw new Error("the cap must be between 1 and 10240 MB"); db.prepare("INSERT OR REPLACE INTO browser_download_settings (key, value) VALUES ('downloadMaxMb', ?)").run(String(mb)); },
+    setMaxMb: (mb) => { if (!Number.isSafeInteger(mb) || mb <= 0) throw new Error("the cap must be a whole number of MB, at least 1"); db.prepare("INSERT OR REPLACE INTO browser_download_settings (key, value) VALUES ('downloadMaxMb', ?)").run(String(mb)); },
+    addAsk: (id, a, f) => { db.prepare("INSERT OR REPLACE INTO browser_download_asks (request_id, agent_id, url, name, size) VALUES (?,?,?,?,?)").run(id, a, f.url, f.name, f.size); },
+    ask: (id) => { const r = db.prepare("SELECT * FROM browser_download_asks WHERE request_id=?").get(id) as AskRow | undefined; return r ? askOf(r) : undefined; },
+    asksFor: (a) => (db.prepare("SELECT * FROM browser_download_asks WHERE agent_id=? ORDER BY request_id").all(a) as AskRow[]).map(askOf),
+    dropAsk: (id) => { db.prepare("DELETE FROM browser_download_asks WHERE request_id=?").run(id); },
     close: () => db.close(),
   };
 }

@@ -60,7 +60,7 @@ describe("downloads cap and hand-off", () => {
     writeFileSync(join(dir, "g1"), "x");
     d.progress({ guid: "g1", state: "inProgress", totalBytes: 101, receivedBytes: 1 });
     expect(cancelled).toEqual(["g1"]);
-    expect(refused).toEqual([{ name: "big.bin", reason: "over_cap", maxBytes: 100 }]);
+    expect(refused).toEqual([{ name: "big.bin", reason: "over_cap", maxBytes: 100, size: 101 }]);
     expect(existsSync(join(dir, "g1"))).toBe(false);
   });
   it("cancels a streamed file (length unknown) as soon as received passes the cap, once", () => {
@@ -85,6 +85,30 @@ describe("downloads cap and hand-off", () => {
     expect(saved).toEqual([]);
     expect(refused).toHaveLength(1);
     expect(readdirSync(dir)).toEqual([]);
+  });
+  it("#633: reports the http(s) URL a file came from (refused, saved, listed), never a data: or blob: one", () => {
+    const { dir, saved, refused, d } = setup(10);
+    d.begin({ guid: "g1", suggestedFilename: "big.iso", url: "https://ex.test/big.iso" });
+    d.progress({ guid: "g1", state: "inProgress", totalBytes: 50, receivedBytes: 1 });
+    expect(refused).toEqual([{ name: "big.iso", reason: "over_cap", maxBytes: 10, url: "https://ex.test/big.iso", size: 50 }]);
+    d.begin({ guid: "g2", suggestedFilename: "a.txt", url: "https://ex.test/a.txt" }); writeFileSync(join(dir, "g2"), "x"); d.progress({ guid: "g2", state: "completed" });
+    d.begin({ guid: "g3", suggestedFilename: "b.txt", url: "data:text/plain,x" }); writeFileSync(join(dir, "g3"), "x"); d.progress({ guid: "g3", state: "completed" });
+    expect(saved).toEqual([{ name: "a.txt", size: 1, url: "https://ex.test/a.txt" }, { name: "b.txt", size: 1 }]);
+    expect(d.urlOf("a.txt")).toBe("https://ex.test/a.txt"); expect(d.urlOf("b.txt")).toBeUndefined();
+    d.released("a.txt"); expect(d.urlOf("a.txt")).toBeUndefined();
+  });
+  it("#633: the server's limits replace the cap and the allowances; an allowance lets one download of that URL past the cap", () => {
+    const { dir, saved, refused, d } = setup(10);
+    expect(d.limits(20, [{ url: "https://ex.test/big", maxBytes: 100 }, { url: "ftp://x", maxBytes: 5 }, { url: "https://ex.test/n", maxBytes: 0 }])).toEqual({ maxBytes: 20, allowed: 1 });
+    expect(d.maxBytes).toBe(20);
+    expect(d.limits(0, "nope")).toEqual({ maxBytes: 20, allowed: 1 });
+    d.begin({ guid: "g1", suggestedFilename: "big", url: "https://ex.test/big" });
+    d.progress({ guid: "g1", state: "inProgress", totalBytes: 80, receivedBytes: 1 }); writeFileSync(join(dir, "g1"), "x".repeat(80)); d.progress({ guid: "g1", state: "completed" });
+    expect(saved).toEqual([{ name: "big", size: 80, url: "https://ex.test/big" }]);
+    d.begin({ guid: "g2", suggestedFilename: "big", url: "https://ex.test/big" });
+    d.progress({ guid: "g2", state: "inProgress", totalBytes: 80, receivedBytes: 1 });
+    expect(refused).toEqual([{ name: "big", reason: "over_cap", maxBytes: 20, url: "https://ex.test/big", size: 80 }]);
+    expect(d.limits(30, [])).toEqual({ maxBytes: 30, allowed: 0 });
   });
   it("removes the partial file of a canceled download and ignores unknown guids", () => {
     const { dir, saved, d } = setup();

@@ -35,6 +35,8 @@ export interface AgentContainers {
   /** Told at each start whether the agent's browser had to stay off (D58(d)), so the server can audit it and say so once. */
   /** #568: the owner's per-file download cap in MB, given to each sidecar at start (it reads it once). */
   useDownloadMaxMb?(fn: () => number): void;
+  /** #633: the largest per-file download cap in MB: the browser disk, when the disk limit is on (a file is written there first). */
+  downloadLimitMb?(): number | undefined;
   useBrowserOff?(fn: (agentId: string, off: BrowserOff | undefined) => void): void;
   /** Stops the agent's browser only (pause): no live Chromium with logged-in sites while paused. The next turn's ensure starts it. */
   stopBrowser(agentId: string): Promise<void>;
@@ -195,6 +197,7 @@ export function createAgentContainers(opts: {
     useBrowser(fn) { browserFor = fn; },
     useBrowserOff(fn) { browserOffFor = fn; },
     useDownloadMaxMb(fn) { downloadMaxMbFor = fn; },
+    downloadLimitMb: () => (opts.disks ? opts.disks.browserGb * 1024 : undefined),
     useProvider(fn) { providerFor = fn; },
     useAccount(fn) { accountFor = fn; },
     accountOf: (agentId) => accountFor(agentId),

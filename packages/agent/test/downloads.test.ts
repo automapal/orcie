@@ -87,6 +87,10 @@ describe("PUT /downloads/<name>", () => {
     const auth = { Authorization: `Bearer ${TOKEN}` };
     expect((await fetch(`${url}/downloads/a.txt?max=${MB}`, { method: "PUT", body: "x" })).status).toBe(401);
     expect((await fetch(`${url}/downloads/a.txt`, { method: "PUT", headers: auth, body: "x" })).status).toBe(400);
+    for (const bad of ["0", "-1", "1.5", "1e400"]) expect((await fetch(`${url}/downloads/a.txt?max=${bad}`, { method: "PUT", headers: auth, body: "x" })).status).toBe(400);
+    // #633: no fixed 10 GB ceiling: a cap of 15 GB is taken (the quota still bounds what is written)
+    const big = await fetch(`${url}/downloads/big.bin?max=${15 * 1024 * MB}`, { method: "PUT", headers: auth, body: "fifteen" });
+    expect(big.status).toBe(200); expect(readFileSync(join(root, "downloads", "big.bin"), "utf8")).toBe("fifteen");
     const ok = await fetch(`${url}/downloads/a.txt?max=${MB}`, { method: "PUT", headers: auth, body: "hello" });
     expect(ok.status).toBe(200);
     expect(readFileSync(join(root, "downloads", "a.txt"), "utf8")).toBe("hello");

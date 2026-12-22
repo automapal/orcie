@@ -29,7 +29,13 @@
 //   #636: {name} -> {removed:1} (404 when not listed) is "Allow agent to read" for one file: its row goes, the file stays.
 // GET /api/notices also has {type:"browser.download", agentId, file} for each saved file until it is allowed or cleared.
 //                                                Owner only; audited browser.downloads_cleared.
-// GET/PUT /api/browser/download-cap {maxMb}   -> {maxMb}. The per-file cap (default 100, 1..10240); audited browser.download_cap.
+// GET/PUT /api/browser/download-cap {maxMb}   -> {maxMb, limitMb}. The per-file cap (default 100, 1..limitMb); audited browser.download_cap.
+//                                                limitMb is the browser disk size (else the free space); over it is 400 `bad_cap`
+//                                                with limitMb. Every file also counts against the agent's disk quota (507 stops it).
+//                                                A file over the cap that came from an http(s) URL raises an owner approval
+//                                                "Allow <name> (<size>) from <host>?" (action `download <url>`); approved, one file
+//                                                from that URL may pass the cap, up to the quota (audited browser.download_allowed,
+//                                                then browser.download_allowance_used) and the agent is told to retry.
 //
 // Owner stream: an event `browser` {agentId, state: BrowserState} whenever the state changes (polled about every 2 s while an
 // owner stream is open, spec 07.1).
