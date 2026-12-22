@@ -10,6 +10,7 @@ import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { accountCredentials } from "../src/domain/provider-accounts.js";
 import type { ContainerSpec } from "../src/ports.js";
+import { localRules, NO_LOCAL_KEY } from "../src/adapters/model-proxy.js";
 
 const dirs: string[] = []; const servers: http.Server[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); for (const s of servers.splice(0)) s.close(); });
@@ -90,5 +91,17 @@ describe("local agent's turn (#558)", () => {
     const { provider, containerCalls } = await boot(undefined, "qwen", "qwen");
     expect(() => turn(provider, "qwen")).toThrowError(/can't be reached/);
     expect(containerCalls).toEqual([]);
+  });
+  // #191 QA-1: whatever the agent's request carries, the endpoint gets only the whitelisted headers and the owner's own local key.
+  it("a hostile request's own credentials, cookie, host and container address never reach the endpoint", () => {
+    const hostile = { "content-type": "application/json", accept: "*/*", "anthropic-version": "2023-06-01", authorization: "Bearer sk-ant-oat01-AGENT", "x-api-key": "sk-or-v1-OTHER", cookie: "s=1", host: "172.17.0.5:7000", origin: "http://172.17.0.5:7000", "x-forwarded-for": "172.17.0.5", forwarded: "for=172.17.0.5", "anthropic-beta": "x" };
+    const t = localRules("http://10.0.0.9:8000").upstream("/v1/messages", hostile, "k-owner");
+    if ("refused" in t) throw new Error("refused");
+    expect(Object.keys(t.headers).sort()).toEqual(["accept", "anthropic-version", "authorization", "content-type"]);
+    expect(t.headers["authorization"]).toBe("Bearer k-owner");
+    expect(JSON.stringify(t)).not.toMatch(/172\.17|OTHER|AGENT|cookie/);
+    const nokey = localRules("http://10.0.0.9:8000").upstream("/v1/messages", hostile, NO_LOCAL_KEY);
+    if ("refused" in nokey) throw new Error("refused");
+    expect(nokey.headers["authorization"]).toBeUndefined();
   });
 });
