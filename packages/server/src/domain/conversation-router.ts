@@ -4,7 +4,7 @@ import { roomLines } from "./agent-tools.js";
 import type { VaultEgress } from "./vault-egress.js";
 import { fitUsageBuckets, type UsageCounter } from "./usage.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
-import { ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
+import { CONNECTOR_RATE, ConnectorError, ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
@@ -228,6 +228,24 @@ export function failureReason(e: unknown): { reason: NoticeReason; params: Notic
 }
 
 
+
+/** #229 s8: the notice for a connected agent's failed call, by its code; undefined for a stopped turn (said elsewhere, or not at all). */
+export function connectorFailure(e: ConnectorError): { reason: NoticeReason; params: NoticeParams; text: string } | undefined {
+  const later = "Send the message again or try later.", checkAddress = "Nothing was sent. Check the service's address on its page.";
+  switch (e.code) {
+    case "login_expired": return { reason: "turn.connector_signed_out", params: {}, text: "its sign-in to its service has expired. Sign in again on its page, then send the message again." };
+    case "rate_limited": return { reason: "turn.connector_rate_limited", params: { count: CONNECTOR_RATE.calls }, text: `it already called its service ${CONNECTOR_RATE.calls} times in the last minute. Wait a minute, then send the message again.` };
+    case "unreachable": return { reason: "turn.connector_unreachable", params: {}, text: `its service could not be reached. ${later}` };
+    case "timeout": return { reason: "turn.connector_timeout", params: {}, text: `its service took too long to answer. ${later}` };
+    case "egress_refused": return { reason: "turn.connector_refused", params: {}, text: `its service's address is on a private or reserved network, which Orcie does not call. ${checkAddress}` };
+    case "redirect": return { reason: "turn.connector_redirect", params: {}, text: `its service answered with a redirect, which Orcie does not follow. ${checkAddress}` };
+    case "bad_reply": return { reason: "turn.connector_bad_reply", params: {}, text: `its service sent a reply Orcie could not read. ${later}` };
+    case "service_error": return e.status
+      ? { reason: "turn.connector_error_status", params: { status: e.status }, text: `its service answered with an error (HTTP ${e.status}). ${later}` }
+      : { reason: "turn.connector_error", params: {}, text: `its service answered with an error. ${later}` };
+    default: return undefined;
+  }
+}
 
 /** The reply to post: the turn's last block that has anything in it, so a turn never posts empty because its last block was blank. */
 export function lastBlock(blocks: readonly string[]): string {
@@ -1042,6 +1060,8 @@ export function createRouter(d: RouterDeps): Router {
     // #195: a linked tmux session the turn can't safely use; the owner is told which and what to do (the agent view shows the same as attention).
     if (e instanceof ProviderTurnError && e.code === "host_folder_shared") return notice(conversationId, ["turn.host_folder_shared", { agent: agent.name }], `${agent.name} could not answer: another tmux session runs Claude Code in the same folder as its session, so their replies can't be told apart. Nothing was sent. Close the other session or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);
     if (e instanceof ProviderTurnError && e.code === "host_not_claude") return notice(conversationId, ["turn.host_not_claude", { agent: agent.name }], `${agent.name} could not answer: its tmux session is not running Claude Code any more. Nothing was sent. Start claude in it or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);
+    // #229 s8: a connected agent's failure says which, in our words and with a code the web can show (never the service's text).
+    if (e instanceof ConnectorError) { const c = connectorFailure(e); if (c) return notice(conversationId, [c.reason, { agent: agent.name, ...c.params }], `${agent.name} could not answer: ${c.text}`, "agent-failed", true, agent.id); }
     // #210: a turn that fails while the images are rebuilt is queued, not dropped. Its messages are still unseen (only a successful
     // turn claims them), so tick() wakes the agent there again once the build ends; nobody has to send anything again.
     if (d.imagesBuilding?.()) {
