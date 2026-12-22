@@ -140,6 +140,16 @@ describe("#642 skills: picker", () => {
     await waitFor(() => expect(onSignedOut).toHaveBeenCalled());
     expect(screen.queryByTestId("skills-load-error")).toBeNull();
   });
+
+  it("a server without the skills routes (404) shows nothing, not an error", async () => {
+    const { api, calls } = fakeApi(() => undefined);
+    await api.session();
+    const { container } = render(<SkillsSection api={api} agentId="a1" name="Ada" />);
+    await waitFor(() => expect(calls.length).toBe(1));
+    await waitFor(() => expect(screen.queryByTestId("skills")).toBeNull());
+    expect(screen.queryByTestId("skills-load-error")).toBeNull();
+    expect(container).toBeEmptyDOMElement();
+  });
 });
 
 describe("#642 skills: where it shows", () => {

@@ -26,6 +26,8 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
   const [needs2fa, setNeeds2fa] = useState(false);
+  /** A 404 means this server has no skills routes yet: show nothing rather than an error on every agent. */
+  const [unserved, setUnserved] = useState(false);
   const [pick, setPick] = useState<ReadonlySet<string>>(new Set());
   const touched = useRef(false);
   const [folders, setFolders] = useState<readonly string[]>([]);
@@ -59,6 +61,7 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
       if (!touched.current) setPick(new Set(v.picked));
       return true;
     } catch (e) {
+      if (e instanceof ApiError && e.status === 404) { setUnserved(true); return false; }
       const text = failText(e);
       if (e instanceof ApiError && e.code === "bad_folder") { setFolderError(text); return false; }
       if (text) setLoadError(text);
@@ -68,6 +71,7 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
 
   useEffect(() => { void load([]); }, [load]);
 
+  if (unserved) return null;
   if (needs2fa) {
     return (
       <section className="profile-skills" data-testid="skills" aria-labelledby="skills-title">
