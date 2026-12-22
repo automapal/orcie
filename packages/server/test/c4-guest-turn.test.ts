@@ -5,10 +5,16 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteTurns } from "../src/adapters/sqlite-turns.js";
 import { ownerSession } from "./browser-auth.js";
+
+// Each test starts two or three real instances (2FA owner sign-in each), pairs them over real TLS and shares a room before it
+// checks anything: alone that is a few seconds, in the full run it outgrew the 20 s default (release 44b48b9a). On a box loaded
+// well past a full run the three-instance tests took 67-102 s, so 120 s (as c3-test-gaps' relay test); every wait below runs from a
+// deadline taken when it starts. [automapal-orcie-be-4]
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
 let dirs: string[] = []; let servers: RunningServer[] = [];
 const j = (r: Response) => r.json() as Promise<any>;
@@ -29,12 +35,19 @@ async function instance(name: string) {
 type I = Awaited<ReturnType<typeof instance>>;
 beforeEach(() => { dirs = []; servers = []; postWait.ms = 10_000; });
 afterEach(async () => { for (const s of servers) await s.stop(); for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-const until = async (f: () => Promise<boolean> | boolean, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
+const until = async (f: () => Promise<boolean> | boolean, ms = 30_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
 const peersOf = async (x: I) => (await x.get("/api/peers")).peers as any[];
 async function pair(a: I, b: I) {
   const known = new Set((await peersOf(a)).map((p) => p.id));
-  const code = await j(await a.call("POST", "/api/peers/codes", {}));
-  expect((await b.call("POST", "/api/peers/accept", { code: code.code })).status).toBe(200);
+  // Under load the dial or the bind reply can outrun PEER_LIMITS.handshakeMs (5 s): accept answers 502 and nothing is paired on
+  // either side, so ask for a fresh code and try again. Any other answer, or a 502 after the issuer did store the pairing, fails.
+  for (let tries = 1; ; tries++) {
+    const code = await j(await a.call("POST", "/api/peers/codes", {}));
+    const r = await b.call("POST", "/api/peers/accept", { code: code.code });
+    if (r.status === 502 && tries < 3 && (await peersOf(a)).every((p) => known.has(p.id)) && (await peersOf(b)).length === 0) continue;
+    expect(r.status).toBe(200);
+    break;
+  }
   const fresh = async () => (await peersOf(a)).find((p) => !known.has(p.id));
   await until(async () => (await fresh())?.connected === true);
   const pa = (await fresh())!, pb = (await peersOf(b))[0];

@@ -9,10 +9,14 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as tlsConnect } from "node:tls";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import type { Ifaces } from "../src/domain/lan-net.js";
 import { loadLanTls } from "../src/domain/lan-tls-creds.js";
+
+// Every listener test starts a real server, most make certificates with a synchronous openssl call, and several restart it: in the
+// full run some outgrew the 20 s default (release 44b48b9a). Same budget as the other end-to-end files. [automapal-orcie-be-4]
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const IP = "192.168.1.20";
 const NAME = "h4k2xq.lan.orcie.automapal.com";
@@ -48,11 +52,16 @@ const send = (secure: boolean, method: string, path: string, headers: Array<[str
 });
 const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
 const mint = async () => (await (await fetch(`${srv!.url}/api/local-signin/new?lan=1`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { link: string }).link;
-const waitFor = async (f: () => boolean | Promise<boolean>) => { for (let i = 0; i < 60; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error("timed out"); };
+// A deadline from the first try, not a count of tries: under load each try (a TLS connect) can take seconds by itself.
+const waitFor = async (f: () => boolean | Promise<boolean>, ms = 30_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error("timed out"); };
 const hostName = (): [string, string] => ["Host", `${NAME}:${port}`];
 const hostIp = (): [string, string] => ["Host", `${IP}:${port}`];
 /** The leaf certificate's fingerprint a fresh TLS connection to the listener sees. */
-const seen = () => new Promise<string>((ok, bad) => { const s = tlsConnect({ host: "127.0.0.1", port, rejectUnauthorized: false }, () => { const f = s.getPeerCertificate().fingerprint256; s.destroy(); ok(f); }); s.on("error", bad); });
+const seen = () => new Promise<string>((ok, bad) => {
+  const s = tlsConnect({ host: "127.0.0.1", port, rejectUnauthorized: false }, () => { const f = s.getPeerCertificate().fingerprint256; s.destroy(); ok(f); });
+  s.setTimeout(5_000, () => { s.destroy(); bad(new Error("no TLS handshake within 5 s")); }); // one stuck try must not eat waitFor's whole deadline
+  s.on("error", bad);
+});
 
 describe("D144 key and certificate loading", () => {
   const ok = (extra: Partial<Parameters<typeof loadLanTls>[0]> = {}, c = makeCert(NAME)) => loadLanTls({ keyFile: c.key, certFile: c.cert, name: NAME, now: Date.now(), ...extra });
