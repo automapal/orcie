@@ -1,5 +1,5 @@
 import { RESTRICTED_UNSUPPORTED } from "../domain/turns.js";
-import { ProviderTurnError, type AiProvider, type DecideTool, type LoginState, type SessionRef, type ToolHandler, type TurnEvent } from "../ports.js";
+import { ProviderTurnError, type AiProvider, type ConnectorTools, type DecideTool, type LoginState, type SessionRef, type ToolHandler, type TurnEvent } from "../ports.js";
 
 /** The text of the last "#<seq> <author>: <text>" line of a turn prompt (indented continuation lines belong to it), else the prompt. */
 export function lastMessageText(prompt: string): string {
@@ -27,7 +27,7 @@ export type ScriptedReply = string | { blocks: readonly string[] } | { text?: st
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
   login: LoginState = "ok";
-  readonly turns: Array<{ agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; skills?: readonly string[]; images?: readonly unknown[]; sessionOut: string; onToolCall?: ToolHandler; toolResults: Array<{ name: string; ok: boolean; out: string }> }> = [];
+  readonly turns: Array<{ agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; skills?: readonly string[]; connectorTools?: ConnectorTools; images?: readonly unknown[]; sessionOut: string; onToolCall?: ToolHandler; toolResults: Array<{ name: string; ok: boolean; out: string }> }> = [];
   /** Test control surface (served over HTTP only with the test flag): scripted replies and a gate for the next turn. */
   /** Replies in order; one with `forAgent` is taken only by that agent's turn (e2e: a stray turn of another agent must not eat it). */
   private scripted: Array<{ reply: ScriptedReply; forAgent?: string }> = [];
@@ -55,7 +55,7 @@ export class FakeProvider implements AiProvider {
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; decide?: DecideTool; codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }) {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; connectorTools?: ConnectorTools; decide?: DecideTool; codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }) {
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
     const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
     this.turns.push({ ...input, sessionOut: session.value, toolResults });

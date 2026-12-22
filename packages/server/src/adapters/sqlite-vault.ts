@@ -6,7 +6,8 @@
 // workspace rename (D48) cannot make entries unreadable.
 //
 // Nothing here logs. Errors carry fixed text only: never a secret, a service name the caller sent, or the key.
-// Secrets leave this module only through secretFor(), which the vault_get tool (1b/3) is the only caller of.
+// Secrets leave this module only through secretFor(): the vault_get tool (1b/3), the code-host token check, and (#642 slice 2)
+// the server's own MCP client, which builds a connector's header from it and never hands it to an agent.
 import { createRequire } from "node:module";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";

@@ -439,6 +439,34 @@ export interface SetAgentSkillsBody { readonly names: readonly string[]; readonl
 /** #642: the answer to PUT /api/agents/:id/skills. `refused` (409) names each skill that could not be copied and why. */
 export interface AgentSkillsView { readonly names: readonly string[]; readonly folders: readonly string[]; readonly hash?: string; readonly files: number }
 
+// #642 slice 2: remote MCP connectors run by the server (docs/design/agent-skills-mcp.md §2.2, §4). Author: [automapal-orcie-be-3].
+/** One MCP server found in the owner's ~/.claude.json or a folder's .mcp.json. Env and header names only, never values; the host, never the URL. */
+export interface McpServerView {
+  readonly name: string; readonly transport: "http" | "sse" | "stdio"; readonly host?: string;
+  readonly envNames: readonly string[]; readonly headerNames: readonly string[];
+  readonly source: { readonly kind: "user" } | { readonly kind: "folder"; readonly folder: string };
+  readonly refused?: string;
+}
+/** A tool from a connector's last Refresh. The annotations are the connector's hints: shown, never used for gating. */
+export interface McpToolView { readonly name: string; readonly description?: string; readonly annotations?: Readonly<Record<string, boolean>> }
+/** A connector the owner connected (Refresh): its host, which header takes which vault entry, and its tools. */
+export interface McpConnectorView { readonly name: string; readonly host: string; readonly headers: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly tools: readonly McpToolView[]; readonly refreshedAt: string }
+/** One server and the tools ticked on it for an agent. */
+export interface AgentMcpPick { readonly server: string; readonly tools: readonly string[] }
+/** GET /api/local/mcp?agentId=…&folder=… (owner, second step): what was found, what is connected, and the agent's ticks (with agentId). */
+export interface LocalMcpView { readonly servers: readonly McpServerView[]; readonly connectors: readonly McpConnectorView[]; readonly picked?: readonly AgentMcpPick[] }
+/** PUT /api/agents/:id/mcp-connectors, owner, second step, CSRF. Closed body: the agent's whole pick (empty removes it). Every tool starts unticked. */
+export interface SetAgentMcpBody { readonly connectors: readonly AgentMcpPick[] }
+export interface AgentMcpView { readonly connectors: readonly AgentMcpPick[] }
+/**
+ * POST /api/mcp-connectors/:name/refresh, owner, second step, CSRF. Maps each header to a vault entry (`bearer` sends
+ * "Bearer <secret>"); every header the definition names must be mapped. `url` is for a server not in the owner's config
+ * (a claude.ai connector), https only. The answer is the McpConnectorView plus `dropped`: tool names refused (odd, or over 64
+ * characters as mcp__<server>__<tool>).
+ */
+export interface RefreshMcpBody { readonly secrets?: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly url?: string; readonly folders?: readonly string[] }
+export interface RefreshMcpView extends McpConnectorView { readonly dropped: readonly string[] }
+
 /** #229: a connected agent's service sign-in as the owner sees it. Nothing else about the credential is ever shown. */
 export type ConnectorStatus = "connected" | "login expired";
 /** #229: the connector part of an agent view (kind "connected"): the neutral service tag and its status, never the host path or credential. */
