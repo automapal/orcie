@@ -142,14 +142,18 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
     let added: AgentView | undefined;
     try {
       added = await api.connectAgent({ name: name.trim(), service: service.trim(), url: endpoint.trim(), consent: true });
-      put(added); setName(""); setService(""); setEndpoint("");
+      put(added);
       put(await api.signInConnector(added.id, credential));
       setNote({ ok: true, text: tr("connected.added", { name: added.name }) });
     } catch (err) {
       if (err instanceof SignedOutError) onSignedOut();
       else if (added) setNote({ ok: false, text: tr("connected.signinFailed", { name: added.name }) });
       else setNote({ ok: false, text: err instanceof ApiError && err.code === "name_taken" ? tr("connected.nameTaken") : err instanceof ApiError && err.code === "first_owner_only" ? tr("settings.host.firstOwner") : tryAgainText(err) });
-    } finally { setCredential(""); setBusy(false); setAsking(false); }
+    } finally {
+      // The dialog names the agent until it closes, so the form is cleared together with closing it.
+      if (added) { setName(""); setService(""); setEndpoint(""); }
+      setCredential(""); setBusy(false); setAsking(false);
+    }
   }
   return (
     <div data-testid="connected-agents-section">
