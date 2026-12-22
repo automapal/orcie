@@ -252,9 +252,9 @@ describe("Needs you end to end (spec 05)", () => {
     expect(await j(ans)).toMatchObject({ state: "answered", answer: { option: 1 } });
     await srv.idle();
     const msgs = (await get(s, "/api/conversations/dm-echo/messages")).messages;
-    expect(msgs.filter((m: any) => m.text.startsWith("[Answer to request #1")).map((m: any) => [m.senderRole, m.text])).toEqual([["owner", "[Answer to request #1: option 1]"]]);
+    expect(msgs.filter((m: any) => m.text.startsWith("[Answer to request #1")).map((m: any) => [m.senderRole, m.text])).toEqual([["owner", "[Answer to request #1: Blue]"]]);
     expect((await turns()).length).toBe(before + 1); // the agent was woken with it
-    expect((await turns()).at(-1).prompt).toContain("[Answer to request #1: option 1]");
+    expect((await turns()).at(-1).prompt).toContain("[Answer to request #1: Blue]");
 
     expect((await post(s, "/api/requests/1/answer", { option: 0 })).status).toBe(409);
     await srv.idle();
