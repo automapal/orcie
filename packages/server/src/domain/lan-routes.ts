@@ -168,6 +168,12 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/join/:token",
   "GET /api/system/vm",
   "GET /api/cloud",
+  // #2787 (automapal-orcie-be-2): the home network's Connect. No secret in either direction (the code and /link address only); the confirm
+  // on plain http asks a fresh two-step code, so a sniffed cookie can't bind someone else's account.
+  "POST /api/cloud/lan-link/start",
+  "GET /api/cloud/lan-link",
+  "POST /api/cloud/lan-link/confirm",
+  "POST /api/cloud/lan-link/cancel",
   "GET /api/connect/name",
   "GET /api/update",
   "GET /api/notices",

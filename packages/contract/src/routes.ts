@@ -54,6 +54,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/system/vm", access: "owner" },
   { method: "GET", pattern: "/api/cloud", access: "owner" },
   { method: "POST", pattern: "/api/cloud/register", access: "owner" },
+  /** #2787 [automapal-orcie-be-2]: Connect from the home network, device-code style (the code and the cloud's /link address only; the
+   *  owner approves on the cloud page over HTTPS; the confirm on plain http needs a fresh two-step code). First owner, this session's flow. */
+  { method: "POST", pattern: "/api/cloud/lan-link/start", access: "owner" },
+  { method: "GET", pattern: "/api/cloud/lan-link", access: "owner" },
+  { method: "POST", pattern: "/api/cloud/lan-link/confirm", access: "owner" },
+  { method: "POST", pattern: "/api/cloud/lan-link/cancel", access: "owner" },
   /** D94: is this name free at the cloud? The Connect screen asks as the owner types (30 a minute per session). Owner. */
   { method: "GET", pattern: "/api/connect/name", access: "owner" },
   /** D121: is a newer Orcie out? From the daily registry check; the version and the command that updates. Owner. */
