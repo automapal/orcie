@@ -24,6 +24,8 @@ export interface AgentActivityRow {
   readonly agentOnlyRuns: number;
   /** Distinct pull requests it linked (opened, reviewed or mentioned; the code host is not asked who authored them): links ending /pull/<n> in its posts or task evidence. null when it has no code-host link. */
   readonly prsLinked: number | null;
+  /** #454: present only when a turn ran on a model other than the one the agent is set to, in the last 24 hours (not the range). `set` and `ran` are model ids; `lastAt` is when it was last audited (once per agent per UTC day). */
+  readonly modelMismatch?: { readonly set: string; readonly ran: string; readonly lastAt: string };
 }
 
 export interface AgentActivityView {

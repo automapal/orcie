@@ -14,6 +14,8 @@ export const CLAUDE_PROVIDER_ID = "claude";
 /** One NDJSON line from a container is at most this long; longer aborts the turn (D32). */
 export const MAX_LINE_BYTES = 1024 * 1024;
 /** What a session id looks like; anything else from a container is refused (D32). */
+/** #454: a model id as the agent service reports it. */
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/;
 export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 /**
  * A pasted token, from the terminal or the page (D59): ASCII whitespace removed, then the contract's CLAUDE_TOKEN_PATTERN, the
@@ -290,6 +292,16 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           // #374: read the four buckets (older images send only input/output; missing buckets are 0) and keep an estimated flag.
           const n = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
           yield { type: "usage", inputTokens: n(l["inputTokens"]), cacheWriteTokens: n(l["cacheWriteTokens"]), cacheReadTokens: n(l["cacheReadTokens"]), outputTokens: n(l["outputTokens"]), ...(l["estimated"] === true ? { estimated: true } : {}) };
+        }
+        else if (l.type === "ran" && typeof l["model"] === "string" && MODEL_ID.test(l["model"])) yield { type: "ran", model: l["model"] };
+        else if (l.type === "models" && Array.isArray(l["models"])) {
+          const n = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
+          const models = (l["models"] as unknown[]).slice(0, 8).flatMap((m) => {
+            const o = m as Record<string, unknown> | null;
+            return o && typeof o["model"] === "string" && MODEL_ID.test(o["model"])
+              ? [{ model: o["model"], inputTokens: n(o["inputTokens"]), cacheWriteTokens: n(o["cacheWriteTokens"]), cacheReadTokens: n(o["cacheReadTokens"]), outputTokens: n(o["outputTokens"]) }] : [];
+          });
+          if (models.length > 0) yield { type: "models", models };
         }
         else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);
         else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();

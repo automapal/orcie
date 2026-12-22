@@ -8,7 +8,7 @@
 //     (agent, conversation) in memory: a turn's own reply is exact; a line a tool posts elsewhere takes the agent's turn running
 //     there, else its latest running turn. After a restart an older chain counts to Agents and reminders (backend on d43bb5eb);
 //   - nothing but reminders or wakes: "system" (Agents and reminders).
-import { usageCost, usageLegacyTokens, usagePricedInputTokens, usagePricedTokens, usageSameModel, type UsageAgentView, type UsageBuckets, type UsageLineView, type UsagePairView, type UsageRange, usageRangeDays, USAGE_PRICES_DATE, type UsageTokens, type UsageView } from "@orcie/contract";
+import { usageCost, usageLegacyTokens, usagePricedInputTokens, usagePricedTokens, usageSameModel, type UsageAgentView, type UsageBuckets, type UsageLineView, type UsageModelView, type UsagePairView, type UsageRange, usageRangeDays, USAGE_PRICES_DATE, type UsageTokens, type UsageView } from "@orcie/contract";
 import { utcDay } from "./budget.js";
 
 export const USAGE_SYSTEM = "system";
@@ -173,8 +173,17 @@ export function usageView(range: UsageRange, rows: readonly UsageRow[], since: s
     const c = ran.get(r.agentId);
     if (!c || r.day > c.day || (r.day === c.day && r.turns > c.turns)) ran.set(r.agentId, r);
   }
+  // #454: per agent, per (provider, model) from the rows' own model, most output first.
+  const models = new Map<string, Map<string, UsageModelView>>();
+  for (const r of rows) {
+    if (!r.providerId && !r.model) continue;
+    const m = models.get(r.agentId) ?? (models.set(r.agentId, new Map()), models.get(r.agentId)!);
+    const key = `${r.providerId}\u0000${r.model}`, c = m.get(key);
+    m.set(key, { model: r.model, ...(r.providerId ? { providerId: r.providerId } : {}), inputTokens: (c?.inputTokens ?? 0) + r.inputTokens + r.cacheWriteTokens + r.cacheReadTokens, outputTokens: (c?.outputTokens ?? 0) + r.outputTokens, turns: (c?.turns ?? 0) + r.turns });
+  }
   const agentLine = (k: string, a: Acc): UsageAgentView => ({ ...line(k, agent(k)?.name ?? "A laid-off agent", a),
     ...(() => { const r = ran.get(k), set = agent(k); return r ? { ...(r.model ? { ranModel: r.model } : {}), ranProviderId: r.providerId, ...(r.providerAccountId ? { providerAccountId: r.providerAccountId } : {}), ...(set && !usageSameModel(r, set) ? { ranDiffers: true } : {}) } : {}; })(),
+    ...(models.has(k) ? { byModel: [...models.get(k)!.values()].sort((x, y) => y.outputTokens - x.outputTokens || y.turns - x.turns) } : {}),
     ...(days.length ? { daily: days.map((day) => ({ day, pricedTokens: perDay.get(k)?.get(day) ?? 0 })) } : {}) });
   const order = (x: { turns: number; name?: string }, y: { turns: number; name?: string }) => y.turns - x.turns || (x.name ?? "").localeCompare(y.name ?? "");
   return {
