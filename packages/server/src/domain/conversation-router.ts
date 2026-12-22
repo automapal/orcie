@@ -41,6 +41,8 @@ export interface RouterDeps {
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
   /** D125: the cleaned name of a member who wrote part of an agent's profile, for the quoted block's label. */
   readonly memberName?: (personId: string) => string;
+  /** #576: names of the agent's runbooks, listed in its system prompt (names only; the text is read with runbook_read). */
+  readonly runbookNames?: (agentId: string) => string[];
   /** D140d: the language a person chose ("en" or "zh-CN"), if any; the turn asks the agent to answer in it. */
   readonly personLocale?: (personId: string) => string | undefined;
   /** D37: the egress rules after a vault get, asked before every tool call. Absent: no vault, nothing to decide. */
@@ -548,7 +550,7 @@ export function createRouter(d: RouterDeps): Router {
       if (browserOn && d.browserLease) { const l = await d.browserLease(agentId); browserRelease = l.release; browserNow = l.ok; }
       // D125: only owner text goes into the frame; what a member manager wrote is quoted as data in the prompt (below).
       const own = ownerProfileOf(agent);
-      const system = rt !== undefined ? (profileFrame(agent.name, { ...own.profile, startingMemory: "" }) || restrictedFrame(agent.name, own.profile)) : [profileFrame(agent.name, own.profile, own.org), platformRules(agent.name), browserNote].filter(Boolean).join("\n\n");
+      const system = rt !== undefined ? (profileFrame(agent.name, { ...own.profile, startingMemory: "" }) || restrictedFrame(agent.name, own.profile)) : [profileFrame(agent.name, own.profile, own.org), platformRules(agent.name), browserNote, runbookNote(d.runbookNames?.(agentId) ?? [])].filter(Boolean).join("\n\n");
       const memberProfile = rt !== undefined && !memberTurn ? "" : memberProfileBlock(agent, (pid) => d.memberName?.(pid) ?? "a member", QUOTED_DATA_HEADER);
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId, agent.providerId);
@@ -1390,3 +1392,6 @@ export function retryLine(attempt: number, earlier: ReadonlyArray<{ tool: string
   const more = earlier.length > 10 ? `; and ${earlier.length - 10} more` : "";
   return `${head} Platform tool calls already made: ${listed.join("; ")}${more}. Posts, reminders, promises and notes already made are not made again, and an approval already used stays used (use_approval answers already_used).]`;
 }
+
+/** #576: the runbook names, as data in one line. Empty when there are none. */
+export const runbookNote = (names: string[]): string => names.length === 0 ? "" : `Your runbooks (read one with runbook_read): ${names.join(", ")}.`;

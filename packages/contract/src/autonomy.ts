@@ -1,6 +1,6 @@
 // Autonomy and Pause all (spec 06.1-06.2, web-ui-parity U8, QA's six Pause all tests in #automapal 2026-12-04).
 
-/** Spec 06.1. "autonomous" is later: setting it is refused (400 `not_available`). Unknown stored values read as "off". */
+/** Spec 06.1. "autonomous" (spec 06.1, #576) adds changing its own instructions, skills and runbooks (self-edit.ts). Unknown stored values read as "off". */
 export type AutonomyLevel = "off" | "supervised" | "autonomous";
 
 /** PUT /api/agents/:id/autonomy, owner only, CSRF. Closed body. A real change is audited (agent.autonomy, from and to); a no-op is not. */
@@ -29,8 +29,8 @@ export interface PauseState {
 // Audit kinds: pause.on, pause.off, agent.autonomy, agent.resources.
 // Stream: an owner-only event {type: "pause", paused, since?} on every change, so every open client shows or clears the banner.
 
-/** Refusal codes on these routes, as `{error, code}`. */
-export type AutonomyRefusal = "not_available";
+/** No refusal codes: every level is accepted (the old 400 `not_available` for "autonomous" is gone, #576). */
+export type AutonomyRefusal = never;
 
 export const AUTONOMY_LEVELS: readonly AutonomyLevel[] = ["off", "supervised", "autonomous"];
 

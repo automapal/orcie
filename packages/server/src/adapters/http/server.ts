@@ -148,6 +148,8 @@ import { openSqliteDownloads } from "../sqlite-downloads.js";
 import { createDownloadPump } from "../../domain/browser-downloads.js";
 import { openSqliteTasks } from "../sqlite-tasks.js";
 import { createTaskTools } from "../../domain/task-tools.js";
+import { openSqliteSelfEdit } from "../sqlite-self-edit.js";
+import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
 import { answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
 import type { RequestTools } from "../../domain/agent-tools.js";
@@ -843,6 +845,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   }
   const reminders = openSqliteReminders(opts.dataDir, workspaceId);
   const tasks = openSqliteTasks(opts.dataDir, workspaceId);
+  const selfEditStore = openSqliteSelfEdit(opts.dataDir, workspaceId);
   const requests = openSqliteRequests(opts.dataDir, workspaceId);
   const control = openSqliteControl(opts.dataDir, workspaceId);
   opts.containers?.useRelaxed?.(() => control.relaxedSince() !== undefined); // D102 (c): a Codex agent's browser while relaxed
@@ -1772,6 +1775,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     holdsSecret: platformSecretCheck({ vaultSecrets: (a) => vault?.redactionSecrets(a) ?? [], containsLiveToken: (t) => external.containsLiveToken(t), agentToken: (a) => opts.containers?.token(a) }),
     post: (agentId, cid, text, tainted, fileId) => router.post(agentId, cid, text, tainted, [fileId]),
   });
+  // #576 autonomous mode: the agent's own instructions, skills and runbooks. An agent's edit keeps the member-writer marker; the owner's takes it back.
+  const selfEdit = createSelfEdit({ store: selfEditStore, clock, audit, autonomy: (a) => control.autonomy(a),
+    getField: (a, f) => (store.agent(a)?.profile as unknown as Record<string, string>)[f],
+    setField: (a, f, value, by) => { store.updateProfile(a, { [f]: value }, undefined, undefined, undefined, by === "agent" ? (store.agent(a)?.profileBy as unknown as Record<string, string> | undefined)?.[f] : undefined); publishAgent(a); },
+    publish: (agentId, proposal) => store.publishEvent({ type: "proposal", agentId, proposal }) });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
     agentPairResolver(store, EXTERNAL_PROVIDER), fileTools, (agentId, minutes, conversationId) => router.stillWorking(agentId, minutes, conversationId),
     createTaskTools({ tasks, clock, audit, autonomy: (a) => control.autonomy(a),
@@ -1784,7 +1792,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       control.setReport(ctx.agentId, { text, at: now.toISOString() });
       publishAgent(ctx.agentId);
       return "saved";
-    }, audit);
+    }, audit, selfEdit);
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
@@ -2021,7 +2029,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -4948,11 +4956,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const b = body.value as Record<string, unknown> | null;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "level" || !AUTONOMY_LEVELS.includes(b["level"] as AutonomyLevel)) {
-            return send(res, 400, { error: 'send {level: "off" | "supervised"}' });
+            return send(res, 400, { error: 'send {level: "off" | "supervised" | "autonomous"}' });
           }
           const level = b["level"] as AutonomyLevel;
-          if (level === "autonomous") return send(res, 400, { error: "autonomous is not available yet", code: "not_available" });
-          const a = store.agents().find((x) => x.id === id);
+            const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
           const before = control.setAutonomy(a.id, level);
           if (before !== level) audit.record({ kind: "agent.autonomy", agentId: a.id, detail: `${before} -> ${level}` }, clock.now());
@@ -5319,6 +5326,67 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!a) return notFound(res);
           if (a.providerId !== EXTERNAL_PROVIDER) return send(res, 409, { error: "only external agents have a deny list", code: "not_external" });
           return send(res, 200, { agentIds: external.deny(a.id) });
+        }
+        // #576 autonomous mode (contract self-edit.ts): owner only; the pattern is registered with access "owner", so a member never gets here.
+        case "GET /api/agents/:id/profile/history":
+        case "POST /api/agents/:id/profile/revert":
+        case "GET /api/agents/:id/runbooks":
+        case "GET /api/agents/:id/runbooks/:name":
+        case "PUT /api/agents/:id/runbooks/:name":
+        case "DELETE /api/agents/:id/runbooks/:name":
+        case "GET /api/agents/:id/proposals":
+        case "POST /api/agents/:id/proposals/:pid/approve":
+        case "POST /api/agents/:id/proposals/:pid/reject": {
+          const a = store.agents().find((x) => x.id === id);
+          if (!a) return notFound(res);
+          const fail = (r: { status: number; code: string }) => send(res, r.status, { error: r.code, code: r.code });
+          const closed = async (keys: string): Promise<{ ok: true; b: Record<string, unknown> } | { ok: false }> => {
+            const body = await readJson(req);
+            const b = body.ok ? (body.value ?? {}) as Record<string, unknown> : undefined;
+            return b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === keys ? { ok: true, b } : { ok: false };
+          };
+          const name = hit.params["name"] ?? "", pid = hit.params["pid"] ?? "";
+          switch (hit.policy.pattern + " " + req.method) {
+            case "/api/agents/:id/profile/history GET": return send(res, 200, { versions: selfEdit.history(a.id) });
+            case "/api/agents/:id/profile/revert POST": {
+              const c = await closed("v");
+              if (!c.ok) return send(res, 400, { error: "bad_revert", code: "bad_revert" });
+              const r = selfEdit.revert(a.id, c.b["v"]);
+              return r.ok ? send(res, 200, { version: r.value }) : fail(r);
+            }
+            case "/api/agents/:id/runbooks GET": return send(res, 200, { runbooks: selfEdit.runbooks(a.id) });
+            case "/api/agents/:id/runbooks/:name GET": {
+              const r = selfEdit.runbook(a.id, name);
+              return r ? send(res, 200, r) : notFound(res);
+            }
+            case "/api/agents/:id/runbooks/:name PUT": {
+              const c = await closed("text");
+              if (!c.ok) return send(res, 400, { error: "bad_runbook", code: "bad_runbook" });
+              const r = selfEdit.putRunbook(a.id, name, c.b["text"]);
+              return r.ok ? send(res, 200, r.value) : fail(r);
+            }
+            case "/api/agents/:id/runbooks/:name DELETE": {
+              const r = selfEdit.deleteRunbook(a.id, name);
+              return r.ok ? send(res, 200, { ok: true }) : fail(r);
+            }
+            case "/api/agents/:id/proposals GET": {
+              const st = url.searchParams.get("state") ?? "held";
+              if (st !== "held" && st !== "approved" && st !== "rejected") return send(res, 400, { error: "bad_state", code: "bad_state" });
+              return send(res, 200, { proposals: selfEdit.proposals(a.id, st) });
+            }
+            case "/api/agents/:id/proposals/:pid/approve POST": {
+              const c = await closed("");
+              if (!c.ok) return send(res, 400, { error: "bad_body" });
+              const r = selfEdit.approve(a.id, pid);
+              return r.ok ? send(res, 200, r.value) : fail(r);
+            }
+            default: {
+              const c = await closed("");
+              if (!c.ok) return send(res, 400, { error: "bad_body" });
+              const r = selfEdit.reject(a.id, pid);
+              return r.ok ? send(res, 200, { proposal: r.value }) : fail(r);
+            }
+          }
         }
         case "PUT /api/agents/:id/deny": {
           const body = await readJson(req);
@@ -7062,7 +7130,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       memory.close();
       delivery.close();
       audit.close();
-      reminders.close(); tasks.close(); notices.close();
+      reminders.close(); tasks.close(); selfEditStore.close(); notices.close();
       requests.close();
       control.close();
       activity.close();

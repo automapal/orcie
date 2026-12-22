@@ -131,6 +131,11 @@ const COMMANDS: readonly Command[] = [
     },
   },
   { name: "still_working", usage: "still_working <minutes>", run: (p) => { need(p, 1, "still_working <minutes>"); const m = int(p.pos[0], "minutes"); if (m === undefined) throw new UsageError("still_working <minutes>"); return { minutes: m }; } },
+  { name: "self_update", usage: `self_update <instructions|skills> "<new full text>"`, run: (p) => { need(p, 2, `self_update <instructions|skills> "<new full text>"`); return { field: p.pos[0], value: note(p, 1) }; } },
+  { name: "runbook_list", usage: "runbook_list", run: (p) => { noFlags(p, "runbook_list"); return {}; } },
+  { name: "runbook_read", usage: "runbook_read <name>", run: (p) => { need(p, 1, "runbook_read <name>"); return { name: p.pos[0] }; } },
+  { name: "runbook_write", usage: `runbook_write <name> "<text>"`, run: (p) => { need(p, 2, `runbook_write <name> "<text>"`); return { name: p.pos[0], text: note(p, 1) }; } },
+  { name: "runbook_delete", usage: "runbook_delete <name>", run: (p) => { need(p, 1, "runbook_delete <name>"); return { name: p.pos[0] }; } },
   { name: "task_next", usage: "task_next", run: (p) => { noFlags(p, "task_next"); return {}; } },
   { name: "task_add", usage: `task_add "<title>" "<text>" [--dueAt <UTC time>]`, run: (p) => { need(p, 2, `task_add "<title>" "<text>"`); const o: Record<string, unknown> = { title: p.pos[0], text: note(p, 1) }; put(o, "dueAt", one(p, "dueAt")); return o; } },
   {
