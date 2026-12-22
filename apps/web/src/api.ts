@@ -595,6 +595,10 @@ export function normalizeAgent(a: AgentView): AgentView {
   const w = (a as { workingIn?: unknown }).workingIn;
   return {
     ...a,
+    // #130: older records can lack these; a missing one becomes an empty string or is dropped, so string methods never see undefined.
+    ...(typeof (a as { model?: unknown }).model === "string" ? {} : { model: "" }),
+    ...(typeof (a as { role?: unknown }).role === "string" ? {} : { role: "worker" }),
+    ...(typeof (a as { name?: unknown }).name === "string" ? {} : { name: "" }),
     profile: { role: str(p.role), description: str(p.description), instructions: str(p.instructions), skills: str(p.skills), startingMemory: str(p.startingMemory) },
     web: (a as { web?: unknown }).web === true,
     browser: (a as { browser?: unknown }).browser === true,
