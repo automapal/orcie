@@ -409,6 +409,8 @@ export interface ToolContext {
 /** The server's decision on one tool call (contract ToolDecision; D37 rule 1). */
 export interface ToolDecisionResult { readonly allow: boolean; readonly reason?: string }
 /** Asked before every tool call the provider runs itself (the CLI's hook, or the fake provider's own tools). */
+/** #642 slice 2 [automapal-orcie-be-3]: an agent's ticked connector tools by server, with the schema from the last Refresh. */
+export type ConnectorTools = ReadonlyArray<{ readonly server: string; readonly tools: ReadonlyArray<{ readonly name: string; readonly description?: string; readonly inputSchema: unknown }> }>;
 export type DecideTool = (tool: string, input: unknown) => ToolDecisionResult;
 
 export type LoginState = "ok" | "missing" | "expired";
@@ -431,6 +433,8 @@ export interface AiProvider {
     relaxed?: boolean;
     /** #642: the names of the skills in the agent's read-only snapshot, so its Skill tool may load them. Never on a restricted turn. */
     skills?: readonly string[];
+    /** #642 slice 2: the owner's connector tools ticked for this agent, run by the server (`onToolCall`). Never on a restricted turn. */
+    connectorTools?: ConnectorTools;
     /** D66: git's credential helper in the agent's container asks for a code-host credential for this https host; undefined refuses. Never a tool, never in the turn's text. */
     codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */

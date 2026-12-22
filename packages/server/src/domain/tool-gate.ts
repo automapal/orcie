@@ -1,5 +1,6 @@
 import type { AuditLog, Clock, ToolContext, ToolHandler } from "../ports.js";
 import { GATED, MEMBER_DM_TOOLS } from "./agent-tools.js";
+import { connectorName } from "./activity.js";
 
 /**
  * Defaults for a tool call (D32; spec 00 rule 9: every number is a default, not a constant of the design). Owner #479: no count
@@ -13,6 +14,8 @@ export const TOOL_LIMITS = { timeoutMs: 10_000, maxArgBytes: 64 * 1024 } as cons
 export const BROWSER_HELP_WAIT_S = 100;
 // D63: a file of up to 25 MB crosses to or from the container within the call.
 const TOOL_TIMEOUTS: Readonly<Record<string, number>> = { request_browser_help: (BROWSER_HELP_WAIT_S + 10) * 1000, fetch_file: 60_000, share_file: 60_000 };
+/** #642 slice 2: an owner's remote connector is a third-party server over the network (docs/design/agent-skills-mcp.md §3). */
+export const CONNECTOR_TIMEOUT_MS = 60_000;
 export type ToolLimits = { -readonly [K in keyof typeof TOOL_LIMITS]: number };
 
 export interface TurnGate {
@@ -34,7 +37,7 @@ export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: P
     begin(ctx) {
       let ended = false;
       const refuse = (name: string, reason: string): never => {
-        deps.audit.record({ kind: "tool.refused", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${name.slice(0, 40)}: ${reason}` }, deps.clock.now());
+        deps.audit.record({ kind: "tool.refused", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${name.slice(0, 64)}: ${reason}` }, deps.clock.now());
         throw new Error(reason);
       };
       return {
@@ -44,6 +47,10 @@ export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: P
           // Agent-wide (D30): one container is shared by an agent's turns and its shell can read another turn's token, so a gated
           // tool is refused while ANY turn of this agent is tainted, not only this one.
           if (GATED.has(name) && !(ctx.memberDm === true && MEMBER_DM_TOOLS.has(name)) && ctx.relaxed !== true && (ctx.tainted || deps.agentTainted?.(ctx.agentId) === true)) return refuse(name, name === "use_approval" ? APPROVAL_TAINTED : "not available while handling untrusted input");
+          // #642 slice 2 [automapal-orcie-be-3]: a connector tool sends the turn's text to a third party with the owner's secret, so a
+          // tainted turn never reaches one, relaxed or not (stricter than GATED: relaxing lifts the taint rule for Orcie's own tools only).
+          const conn = connectorName(name) !== undefined;
+          if (conn && (ctx.tainted || deps.agentTainted?.(ctx.agentId) === true)) return refuse(name, "not available while handling untrusted input");
           let size = 0;
           try { size = Buffer.byteLength(JSON.stringify(args ?? null)); } catch { return refuse(name, "arguments are not valid data"); }
           if (size > L.maxArgBytes) return refuse(name, "arguments too large");
@@ -51,7 +58,7 @@ export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: P
           try {
             return await Promise.race([
               inner(name, args, io),
-              new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("tool timed out")), TOOL_TIMEOUTS[name] ?? L.timeoutMs); }),
+              new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("tool timed out")), TOOL_TIMEOUTS[name] ?? (conn ? CONNECTOR_TIMEOUT_MS : L.timeoutMs)); }),
             ]);
           } finally { clearTimeout(timer); }
         },

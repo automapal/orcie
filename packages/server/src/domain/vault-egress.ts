@@ -10,7 +10,7 @@
 // - use only tools known to be harmless (reading files, its own memory and rooms, sending messages, which are redacted).
 // The rule is agent-wide while a holding turn runs: every turn of an agent shares one container and one user, so another turn's
 // shell could read the holding turn's process. Refusals are audited as vault.egress_refused, with the tool name only.
-import { isBrowserTool } from "./activity.js";
+import { connectorName, isBrowserTool } from "./activity.js";
 
 /** Provider-native tools allowed after a get (anything else native is refused: default deny). ToolSearch only loads deferred
  *  tool definitions in the CLI and sends nothing out; each tool it loads is decided here again when called (QA, 0.0.80 audit).
@@ -119,6 +119,9 @@ export function createVaultEgress(o: { onClear?: (agentId: string) => void } = {
         const ok = host !== undefined && held.every((h) => h.host !== undefined && h.host === host);
         return ok ? { allow: true } : refuse("only the login's own https host can be reached after vault_get");
       }
+      // #642 slice 2: an owner's connector tool (mcp__notion__search) is egress to a third party, so it is refused. Its name is
+      // lower case, so without this it would pass as a bare platform name below. [automapal-orcie-be-3]
+      if (connectorName(tool)) return refuse("connector tools are not allowed after vault_get");
       if (tool.startsWith(PLATFORM_PREFIX) || /^[a-z_]+$/.test(tool)) {
         const name = tool.startsWith(PLATFORM_PREFIX) ? tool.slice(PLATFORM_PREFIX.length) : tool;
         return PLATFORM_REFUSED.has(name) ? refuse(`${name} is not allowed after vault_get`) : { allow: true };
