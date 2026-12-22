@@ -1,0 +1,132 @@
+// #642 slice 1 (b): finding the owner's skills, the read-only snapshot, the Refresh diff, pruning, and the store.
+// Author: [automapal-orcie-be-4].
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { buildSnapshot, diffFiles, discoverSkills, pickFiles, PLUGIN_JSON, pruneSnapshots, skillDescription, SKILL_LIMITS, SkillsRefused, snapshotFiles } from "../src/domain/skills.js";
+import { openSqliteSkills } from "../src/adapters/sqlite-skills.js";
+
+const dirs: string[] = [];
+const tmp = () => { const d = mkdtempSync(join(tmpdir(), "orcie-642-")); dirs.push(d); return d; };
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+function put(root: string, files: Record<string, string>) {
+  for (const [rel, body] of Object.entries(files)) { const p = join(root, rel); mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, body); }
+}
+const md = (desc: string) => `---\nname: x\ndescription: ${desc}\n---\nBody\n`;
+function allFiles(root: string, rel = ""): string[] {
+  return readdirSync(join(root, rel), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? allFiles(root, join(rel, e.name)) : [join(rel, e.name)]));
+}
+
+describe("#642: finding the owner's skills", () => {
+  it("reads ~/.claude/skills, enabled plugins' skills/ only (both installed_plugins shapes), and the owner's folders", () => {
+    const cfg = tmp(), proj = tmp();
+    put(cfg, { "skills/pdf/SKILL.md": md("Read PDFs"), "skills/notes.txt": "not a skill", "skills/empty/readme": "no SKILL.md" });
+    const pa = join(cfg, "plugins", "cache", "m", "alpha", "1"), pb = join(cfg, "plugins", "cache", "m", "beta", "1"), pc = join(cfg, "plugins", "cache", "m", "gamma", "1");
+    put(pa, { "skills/deploy/SKILL.md": md('"Deploy it"'), "hooks/hooks.json": "{}", ".mcp.json": "{}", "agents/a.md": "x" });
+    put(pb, { "skills/off/SKILL.md": md("disabled") });
+    put(pc, { "skills/gam/SKILL.md": md("old shape") });
+    put(cfg, { "plugins/installed_plugins.json": JSON.stringify({ version: 2, plugins: { "alpha@m": [{ installPath: pa }], "beta@m": [{ installPath: pb }], "evil@m": [{ installPath: "/etc" }] } }) });
+    put(cfg, { "settings.json": JSON.stringify({ enabledPlugins: { "beta@m": false } }) });
+    put(proj, { ".claude/skills/review/SKILL.md": md("Review code") });
+    const found = discoverSkills({ configDir: cfg, folders: [proj, "relative/path"] });
+    expect(found.map((s) => [s.name, s.source.kind, s.description])).toEqual([["pdf", "user", "Read PDFs"], ["deploy", "plugin", "Deploy it"], ["review", "folder", "Review code"]]);
+    expect(found[1]!.source).toEqual({ kind: "plugin", plugin: "alpha" });
+    // The older shape {"n@m": {installPath}}
+    put(cfg, { "plugins/installed_plugins.json": JSON.stringify({ "gamma@m": { installPath: pc } }) });
+    expect(discoverSkills({ configDir: cfg }).map((s) => s.name)).toEqual(["pdf", "gam"]);
+  });
+  it("marks a bad name, a symlinked folder and an over-limit skill as refused, never hides them", () => {
+    const cfg = tmp(), elsewhere = tmp();
+    put(elsewhere, { "SKILL.md": md("linked") });
+    put(cfg, { "skills/Bad_Name/SKILL.md": md("x"), "skills/big/SKILL.md": md("x") });
+    for (let i = 0; i < SKILL_LIMITS.filesPerSkill + 1; i++) put(cfg, { [`skills/big/f${i}`]: "x" });
+    symlinkSync(elsewhere, join(cfg, "skills", "linked"));
+    const by = Object.fromEntries(discoverSkills({ configDir: cfg }).map((s) => [s.name, s.refused]));
+    expect(by["Bad_Name"]).toMatch(/lower-case/);
+    expect(by["big"]).toMatch(/more than 200 files/);
+    expect(by["linked"]).toMatch(/symlink/);
+  });
+  it("the description is the frontmatter line, cut and without control characters", () => {
+    expect(skillDescription("no frontmatter")).toBe("");
+    expect(skillDescription(`---\ndescription: a\u0007b\n---`)).toBe("a b");
+    expect(skillDescription(`---\ndescription: ${"y".repeat(400)}\n---`)).toHaveLength(SKILL_LIMITS.descriptionMax);
+  });
+});
+
+describe("#642: the snapshot", () => {
+  it("keeps only regular files of the skill folder, writes Orcie's plugin.json, and is readable by another uid", () => {
+    const src = tmp(), data = tmp(), outside = tmp();
+    put(src, { "pdf/SKILL.md": md("x"), "pdf/scripts/run.py": "print(1)", "pdf/hooks/hooks.json": "{}" });
+    put(outside, { "secret": "s3cret" });
+    symlinkSync(join(outside, "secret"), join(src, "pdf", "link"));
+    symlinkSync(outside, join(src, "pdf", "linkdir"));
+    const snap = buildSnapshot(data, "agent1", [{ name: "pdf", dir: join(src, "pdf") }]);
+    expect(snap.dir).toBe(join(data, "skills", "agent1", snap.hash));
+    expect(allFiles(snap.dir).sort()).toEqual([".claude-plugin/plugin.json", "skills/pdf/SKILL.md", "skills/pdf/hooks/hooks.json", "skills/pdf/scripts/run.py"]);
+    expect(readFileSync(join(snap.dir, ".claude-plugin", "plugin.json"), "utf8")).toBe(PLUGIN_JSON);
+    expect(JSON.parse(PLUGIN_JSON).name).toBe("orcie-skills");
+    expect(statSync(join(snap.dir, "skills", "pdf", "SKILL.md")).mode & 0o777).toBe(0o644);
+    expect(statSync(join(snap.dir, "skills")).mode & 0o777).toBe(0o755);
+    expect(snap.files).toBe(3);
+  });
+  it("the hash is stable for the same files in any pick order and changes with a byte", () => {
+    const src = tmp(), data = tmp();
+    put(src, { "a/SKILL.md": md("a"), "b/SKILL.md": md("b") });
+    const pick = [{ name: "a", dir: join(src, "a") }, { name: "b", dir: join(src, "b") }];
+    const one = buildSnapshot(data, "ag", pick), two = buildSnapshot(data, "ag", [...pick].reverse());
+    expect(two.hash).toBe(one.hash);
+    expect(one.names).toEqual(["a", "b"]);
+    put(src, { "b/SKILL.md": md("B") });
+    const three = buildSnapshot(data, "ag", pick);
+    expect(three.hash).not.toBe(one.hash);
+    expect(existsSync(one.dir) && existsSync(three.dir)).toBe(true);
+  });
+  it("refuses over-limit, badly named, twice-picked, symlinked or SKILL.md-less skills by name, and writes nothing", () => {
+    const src = tmp(), data = tmp(), real = tmp();
+    put(src, { "ok/SKILL.md": md("ok"), "big/SKILL.md": md("x"), "nomd/readme": "x" });
+    writeFileSync(join(src, "big", "blob"), Buffer.alloc(SKILL_LIMITS.bytesPerSkill + 1));
+    put(real, { "SKILL.md": md("r") });
+    symlinkSync(real, join(src, "ln"));
+    const tryPick = (p: Array<{ name: string; dir: string }>) => { try { buildSnapshot(data, "ag", p); return []; } catch (e) { expect(e).toBeInstanceOf(SkillsRefused); return (e as SkillsRefused).refused.map((r) => r.name); } };
+    expect(tryPick([{ name: "ok", dir: join(src, "ok") }, { name: "big", dir: join(src, "big") }])).toEqual(["big"]);
+    expect(tryPick([{ name: "Bad", dir: join(src, "ok") }])).toEqual(["Bad"]);
+    expect(tryPick([{ name: "ok", dir: join(src, "ok") }, { name: "ok", dir: join(src, "ok") }])).toEqual(["ok"]);
+    expect(tryPick([{ name: "ln", dir: join(src, "ln") }])).toEqual(["ln"]);
+    expect(tryPick([{ name: "nomd", dir: join(src, "nomd") }])).toEqual(["nomd"]);
+    expect(tryPick(Array.from({ length: SKILL_LIMITS.skillsPerAgent + 1 }, (_, i) => ({ name: `s${i}`, dir: join(src, "ok") })))).toEqual(["*"]);
+    expect(existsSync(join(data, "skills"))).toBe(false);
+    expect(() => buildSnapshot(data, "../x", [])).toThrow("bad agent id");
+  });
+  it("the Refresh diff lists added, changed and removed files; pruning keeps only the snapshot in use", () => {
+    const src = tmp(), data = tmp();
+    put(src, { "a/SKILL.md": md("a"), "a/old.txt": "old", "a/same.txt": "same" });
+    const pick = [{ name: "a", dir: join(src, "a") }];
+    const first = buildSnapshot(data, "ag", pick);
+    expect(diffFiles(snapshotFiles(first.dir), pickFiles(pick))).toEqual({ added: [], changed: [], removed: [] });
+    rmSync(join(src, "a", "old.txt")); put(src, { "a/SKILL.md": md("A"), "a/new.txt": "new" });
+    expect(diffFiles(snapshotFiles(first.dir), pickFiles(pick))).toEqual({ added: ["a/new.txt"], changed: ["a/SKILL.md"], removed: ["a/old.txt"] });
+    const second = buildSnapshot(data, "ag", pick);
+    mkdirSync(join(data, "skills", "ag", ".tmp-abc")); mkdirSync(join(data, "skills", "ag", "not-a-snapshot"));
+    expect(pruneSnapshots(data, "ag", second.hash)).toBe(2);
+    expect(readdirSync(join(data, "skills", "ag")).sort()).toEqual([second.hash, "not-a-snapshot"].sort());
+    expect(pruneSnapshots(data, "nobody", undefined)).toBe(0);
+  });
+});
+
+describe("#642: the skills store", () => {
+  it("set moves the old hash to prev, keeps an older undeleted prev, clearPrev and remove", () => {
+    const data = tmp(), s = openSqliteSkills(data), at = new Date("2026-12-22T10:00:00Z");
+    const [h1, h2, h3] = ["1", "2", "3"].map((c) => c.repeat(64));
+    expect(s.get("ag")).toBeUndefined();
+    expect(s.set("ag", ["pdf"], h1!, at)).toEqual({ names: ["pdf"], hash: h1, updatedAt: at.toISOString() });
+    expect(s.set("ag", ["pdf", "x"], h2!, at).prevHash).toBe(h1);
+    expect(s.set("ag", ["y"], h3!, at).prevHash).toBe(h1);
+    s.clearPrev("ag");
+    expect(s.get("ag")!.prevHash).toBeUndefined();
+    expect(s.set("ag", ["y"], h3!, at).prevHash).toBeUndefined();
+    expect(s.remove("ag")).toBe(true); expect(s.remove("ag")).toBe(false);
+    s.close();
+    const again = openSqliteSkills(data); expect(again.get("ag")).toBeUndefined(); again.close();
+  });
+});
