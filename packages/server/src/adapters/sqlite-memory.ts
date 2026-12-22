@@ -1,4 +1,5 @@
 import { ensureVisibleMessages } from "./sqlite-visible.js";
+import { beginSetup } from "./sqlite-setup.js";
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ export const keywords = (text: string, minLength = 4): string[] =>
 export function openSqliteMemory(dataDir: string, workspaceId: string): MemoryStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -74,6 +76,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
   };
   const inList = (ids: string[]) => ids.map(() => "?").join(",");
 
+  setupDone();
   return {
     conversationIds,
     rooms(agentId, turn) {

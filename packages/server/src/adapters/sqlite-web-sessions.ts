@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -53,6 +54,7 @@ export interface WebSessionStore {
 export function openSqliteWebSessions(dataDir: string, workspaceId: string): WebSessionStore {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -77,6 +79,7 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
   db.exec("CREATE TABLE IF NOT EXISTS web_person_devices (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, id_hash TEXT NOT NULL, first_seen INTEGER NOT NULL, PRIMARY KEY (workspace_id, person_id, id_hash))");
   const row = (r: any): WebSessionRow => ({ keyHash: r.key_hash, csrf: r.csrf, created: Number(r.created), last: Number(r.last), passed: Number(r.passed) === 1, personId: r.person_id, publicId: r.public_id, host: String(r.host ?? ""), device: String(r.device ?? ""), deviceNew: Number(r.device_new) === 1 });
   const q = (sql: string) => db.prepare(sql);
+  setupDone();
   return {
     get(keyHash) {
       const r = q("SELECT * FROM web_sessions WHERE workspace_id=? AND key_hash=?").get(workspaceId, keyHash) as any;

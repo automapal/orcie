@@ -1,5 +1,6 @@
 // External agents' tokens and deny lists (spec 07.5). Only the SHA-256 of a token is stored; the token itself is shown once.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -39,6 +40,7 @@ const hash = (t: string) => createHash("sha256").update(t, "utf8").digest("hex")
 export function openSqliteExternal(dataDir: string, workspaceId: string): ExternalStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -50,6 +52,7 @@ export function openSqliteExternal(dataDir: string, workspaceId: string): Extern
   try { db.exec("ALTER TABLE external_agents ADD COLUMN linked_at TEXT"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
   const ensure = (a: string) => q("INSERT OR IGNORE INTO external_agents (workspace_id, agent_id) VALUES (?,?)").run(workspaceId, a);
+  setupDone();
   return {
     issue(a, now) {
       ensure(a);

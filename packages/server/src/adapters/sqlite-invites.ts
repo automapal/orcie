@@ -2,6 +2,7 @@
 // VERIFIED matching email becomes approved with exactly those grants (they still need two-step). An invite is single use, lasts
 // 14 days, and binds to the Google `sub` that used it.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -42,6 +43,7 @@ export const normalizeEmail = (e: string) => e.trim().toLowerCase();
 export function openSqliteInvites(dataDir: string, workspaceId: string): InviteStore {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -54,6 +56,7 @@ export function openSqliteInvites(dataDir: string, workspaceId: string): InviteS
   type R = { id: string; email: string; grants: string; created_at: string; expires_at: string; used_at: string | null };
   const status = (r: R, now: Date): InviteStatus => (r.used_at ? "used" : Date.parse(r.expires_at) <= now.getTime() ? "expired" : "open");
   const view = (r: R, now: Date): InviteRow => ({ id: r.id, email: r.email, status: status(r, now), createdAt: r.created_at, expiresAt: r.expires_at, grants: JSON.parse(r.grants) as InviteGrants });
+  setupDone();
   return {
     create(email, grants, now) {
       const e = normalizeEmail(email);

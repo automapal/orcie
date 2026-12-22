@@ -1,6 +1,7 @@
 // Pause all and autonomy levels (spec 06.1-06.2, U8). Kept apart from the agent rows, so profile and resource edits can never
 // change them (06.1). The pause flag is stored, so it survives a restart (QA test 3).
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { AUTONOMY_LEVELS, type AutonomyLevel, type PauseState } from "@orcie/contract";
@@ -11,6 +12,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 export function openSqliteControl(dataDir: string, workspaceId: string): ControlStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -35,6 +37,7 @@ export function openSqliteControl(dataDir: string, workspaceId: string): Control
   // D114: the host-agents switch, read once and kept in memory like relaxed mode (every host turn and create checks it).
   let hostSince = (q("SELECT since FROM host_agents_on WHERE workspace_id=?").get(workspaceId) as { since: string } | undefined)?.since;
   let roomName = (q("SELECT name FROM room_name WHERE workspace_id=?").get(workspaceId) as { name: string } | undefined)?.name;
+  setupDone();
   return {
     relaxedSince: () => relaxedSince,
     hostAgentsSince: () => hostSince,

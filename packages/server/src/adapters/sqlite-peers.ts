@@ -1,5 +1,6 @@
 // Pairing codes and paired instances (C2, D44). A code's secret is kept only until the code is used, cancelled or expires.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { PeerState } from "@orcie/contract";
@@ -42,6 +43,7 @@ export interface PeerStore {
 export function openSqlitePeers(dataDir: string, workspaceId: string): PeerStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -64,6 +66,7 @@ export function openSqlitePeers(dataDir: string, workspaceId: string): PeerStore
   };
   type C = { id: string; label: string; secret: Uint8Array; expires_at: string; state: string; peer_id: string | null };
   const row = (id: string) => q("SELECT id, label, secret, expires_at, state, peer_id FROM peer_codes WHERE workspace_id=? AND id=?").get(workspaceId, id) as C | undefined;
+  setupDone();
   return {
     addCode(c) { q("INSERT INTO peer_codes (workspace_id, id, label, secret, expires_at) VALUES (?,?,?,?,?)").run(workspaceId, c.id, c.label, c.secret, c.expiresAt); },
     codes(now) {

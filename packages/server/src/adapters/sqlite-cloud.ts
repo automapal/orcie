@@ -2,6 +2,7 @@
 // id), the last root-verified signing-key list with the highest version accepted (no rollback), and the assertion ids already
 // used (single use until they expire).
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -43,6 +44,7 @@ export interface CloudName {
 export function openSqliteCloud(dataDir: string): CloudStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -97,6 +99,7 @@ export function openSqliteCloud(dataDir: string): CloudStore & { close(): void }
     if (get("cloud_access") === undefined && store.nameState().active) put("cloud_access", "1");
     put("cloud_access_migrated", "1");
   }
+  setupDone();
   return store;
 }
 

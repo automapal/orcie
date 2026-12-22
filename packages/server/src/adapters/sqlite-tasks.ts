@@ -1,5 +1,6 @@
 // The task queue (spec 06.3). Timestamps are UTC ISO strings compared as text.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -29,6 +30,7 @@ export interface TaskStore {
 export function openSqliteTasks(dataDir: string, workspaceId: string): TaskStore {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -42,6 +44,7 @@ export function openSqliteTasks(dataDir: string, workspaceId: string): TaskStore
     ...(r.result ? { result: r.result } : {}), ...(r.evidence ? { evidence: r.evidence } : {}), held: r.held === 1, cancelled: r.cancelled === 1, createdAt: r.created_at, updatedAt: r.updated_at });
   const row = (id: string) => q("SELECT * FROM tasks WHERE workspace_id=? AND id=?").get(workspaceId, id) as Row | undefined;
   const tx = <T>(f: () => T): T => { db.exec("BEGIN IMMEDIATE"); try { const r = f(); db.exec("COMMIT"); return r; } catch (e) { db.exec("ROLLBACK"); throw e; } };
+  setupDone();
   return {
     add(t, now) {
       return tx(() => {

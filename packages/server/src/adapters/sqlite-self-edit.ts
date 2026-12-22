@@ -1,5 +1,6 @@
 // Autonomous mode storage (spec 06.1.1, #576): runbooks, profile versions, held proposals and the daily self-edit count. [automapal-orcie-be-4]
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -32,6 +33,7 @@ export interface SelfEditStore {
 export function openSqliteSelfEdit(dataDir: string, workspaceId: string): SelfEditStore {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -51,6 +53,7 @@ export function openSqliteSelfEdit(dataDir: string, workspaceId: string): SelfEd
   const pview = (r: PRow): HeldProposal => ({ id: r.id, agentId: r.agent_id, createdAt: r.created_at, reason: r.reason as HeldProposalReason, state: r.state as HeldProposalState,
     ...(r.field ? { field: r.field as SelfEditField } : {}), ...(r.runbook ? { runbook: r.runbook } : {}), from: r.from_text, to: r.to_text, ...(r.decided_at ? { decidedAt: r.decided_at } : {}) });
   const prow = (a: string, id: string) => q("SELECT * FROM held_proposals WHERE workspace_id=? AND agent_id=? AND id=?").get(workspaceId, a, id) as PRow | undefined;
+  setupDone();
   return {
     runbooks: (a) => (q("SELECT name, text, updated_at FROM runbooks WHERE workspace_id=? AND agent_id=? ORDER BY name").all(workspaceId, a) as Array<{ name: string; text: string; updated_at: string }>)
       .map((r) => ({ name: r.name, bytes: runbookBytes(r.text), updatedAt: r.updated_at })),

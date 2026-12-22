@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { beginSetup } from "./sqlite-setup.js";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { TurnLog, TurnRow } from "../ports.js";
@@ -7,6 +8,7 @@ import type { TurnLog, TurnRow } from "../ports.js";
 export function openSqliteTurns(dataDir: string, workspaceId: string): TurnLog & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -24,6 +26,7 @@ export function openSqliteTurns(dataDir: string, workspaceId: string): TurnLog &
   };
   type Row = { turn_key: string; agent_id: string; conversation_id: string; upto: number; attempt: number; tainted: number; started_at: string; charged_tokens: number; charged_actions: number; taint_orgs: string | null };
   const cols: Record<string, string> = { upto: "upto", attempt: "attempt", tainted: "tainted", chargedTokens: "charged_tokens", chargedActions: "charged_actions" };
+  setupDone();
   return {
     begin(r) {
       db.prepare(`INSERT INTO turns_in_flight (workspace_id, turn_key, agent_id, conversation_id, upto, attempt, tainted, started_at, charged_tokens, charged_actions, taint_orgs)

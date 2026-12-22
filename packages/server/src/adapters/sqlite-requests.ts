@@ -2,6 +2,7 @@
 // Ids are integers that increase per workspace. A grant lives on its approval's row; redeeming it is one conditional UPDATE, so
 // two concurrent redemptions cannot both succeed (spec 05.4).
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { REQUEST_LIMITS, type RequestAnswer, type RequestState, type RequestView } from "@orcie/contract";
@@ -23,6 +24,7 @@ const HOUR = 3600_000;
 export function openSqliteRequests(dataDir: string, workspaceId: string): RequestStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -55,6 +57,7 @@ export function openSqliteRequests(dataDir: string, workspaceId: string): Reques
   };
   const iso = (d: Date) => d.toISOString();
 
+  setupDone();
   return {
     ask(agentId, conversationId, a: Ask, tainted, now) {
       return tx(() => {

@@ -2,6 +2,7 @@
 // another Orcie shares, and what came back (a reply or a refusal). One row per message sent; the reply lives on the same row.
 // Cutting a pairing keeps the history (the owner wrote it) but ends anything still waiting. [automapal-orcie-be]
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { RemoteDmMessage, SharedAgentRefusal } from "@orcie/contract";
@@ -26,6 +27,7 @@ export interface RemoteDmStore {
 export function openSqliteRemoteDms(dataDir: string, workspaceId: string): RemoteDmStore {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -38,6 +40,7 @@ export function openSqliteRemoteDms(dataDir: string, workspaceId: string): Remot
   if (!cols.some((c) => c.name === "tainted")) db.exec("ALTER TABLE remote_dms ADD COLUMN tainted INTEGER NOT NULL DEFAULT 1");
   const q = (sql: string) => db.prepare(sql);
   type R = { dm_id: string; ref: string; text: string; at: string; state: string; reason: string | null; reply_text: string | null; reply_at: string | null; tainted: number };
+  setupDone();
   return {
     add: (d) => { q("INSERT INTO remote_dms (workspace_id, dm_id, peer_id, ref, text, at, state, tainted) VALUES (?,?,?,?,?,?, 'sent', 1)").run(workspaceId, d.dmId, d.peerId, d.ref, d.text, d.at); },
     messages(peerId, ref) {
