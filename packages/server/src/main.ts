@@ -16,7 +16,8 @@ import { FakeRuntime } from "./adapters/fake-runtime.js";
 import { openFileCredentials } from "./adapters/file-credentials.js";
 import { createImageBuilder } from "./provider-image-builder.js";
 import type { ProviderImageBuilder } from "./domain/provider-setup.js";
-import { createDockerRuntime, enginePlan, loadEnvLabelKey } from "./adapters/docker-runtime.js";
+import { cliExec, createDockerRuntime, enginePlan, loadEnvLabelKey } from "./adapters/docker-runtime.js";
+import { sweepProbes } from "./adapters/docker-probe.js";
 import { createVmHostBlock } from "./adapters/host-block-vm.js";
 import { homedir, cpus, totalmem, networkInterfaces } from "node:os";
 import { defaultPeerHost, type Ifaces } from "./domain/lan-net.js";
@@ -114,6 +115,9 @@ if (image) {
     // D121: on Docker Desktop, every agent is blocked from the host (its 127.0.0.1 is where Orcie listens).
     // Head 3: after the rules, the helper checks that none of Orcie's ports answers from the agent's network.
     ...(plan.hostBlock || vmBlock ? { hostBlock: { image, ports: [env["ORCIE_PORT"] ?? 8088, env["ORCIE_PUBLIC_PORT"], env["ORCIE_PEER_PORT"] ?? 7792, env["ORCIE_EXTERNAL_PORT"] ?? 7790].filter((p) => p !== undefined).map(Number), ...(vmBlock ? vmBlock : {}) } } : {}) });
+  // #176: one-shot probes that never started (a refused start, a server stopped mid-probe) are removed, not left `Created`.
+  const swept = await sweepProbes(cliExec());
+  if (swept) console.log(`orcie: removed ${swept} probe container${swept === 1 ? "" : "s"} that never started`);
   if (dockerNamespace !== workspaceId && runtime.removeLegacy) {
     const { removed, left } = await runtime.removeLegacy(workspaceId, dataDir);
     if (removed.length) console.log(`orcie: moved to this install's own container names (D48); removed old containers ${removed.join(", ")} (storage kept)`);
