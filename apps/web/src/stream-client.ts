@@ -8,7 +8,7 @@ import type { StreamEvent } from "./contract";
 const KNOWN_TYPES: Readonly<Record<StreamEvent["type"], true>> = {
   message: true, conversation: true, agent: true, typing: true, activity: true, "session-revoked": true, resync: true,
   pause: true, request: true, browser: true, hire_plan: true, access: true, notices: true, invites: true, room_pending: true, "remotedm.updated": true, room_changed: true,
-  room_activity: true, "provider-setup": true, "server-drain": true,
+  room_activity: true, "provider-setup": true, "server-drain": true, proposal: true,
 };
 const KNOWN = new Set<string>(Object.keys(KNOWN_TYPES));
 

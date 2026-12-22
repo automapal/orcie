@@ -256,6 +256,9 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       if (typeof raw.providerId !== "string" || !isValidId(raw.providerId)) return base;
       return { ...base, providerSetup: { ...(state.providerSetup ?? {}), [raw.providerId]: normalizeProviderSetup(ev) } };
     }
+    case "proposal":
+      // #576 slice 2: a held self-edit proposal (owner only). The panel that shows it arrives with slice 3; nothing to keep yet.
+      return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);
