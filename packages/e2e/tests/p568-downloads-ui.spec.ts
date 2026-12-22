@@ -72,6 +72,10 @@ test.describe("browser downloads (#568)", () => {
 
         // Cap: 1 and 10240 are taken; 0, 10241 and 1.5 are stopped by the field itself, and an empty one by the page's own
         // message; none of them makes a request.
+        // The floating view keeps the list and Clear but has no cap form; the cap lives in the expanded view.
+        await expect(page.getByTestId("downloads-cap")).toHaveCount(0);
+        await page.getByRole("button", { name: en ? "Expand the browser view" : "放大浏览器画面" }).click();
+        await expect(page.getByTestId("downloads-cap")).toBeVisible();
         const cap = page.getByTestId("downloads-cap"), save = page.getByTestId("downloads-cap-save");
         await expect(cap).toHaveValue("100");
         for (const bad of ["0", "10241", "1.5"]) {
