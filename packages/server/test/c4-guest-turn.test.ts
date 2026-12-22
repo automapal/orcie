@@ -138,6 +138,38 @@ describe("C4 guest turns", () => {
     expect(again.prompt).not.toContain("Bluefin-D104");
   });
 
+  it("C4 test 18 [automapal-orcie-be-3]: a note the agent saved at home and a line from its owner's DM never appear in a netroom turn's prompt", async () => {
+    const { a, b, rid, bAgent } = await sharedRoom();
+    // At home on Beta: the agent saves a note in a local room, then its owner tells it something in its DM and it saves a note there.
+    const home = (await j(await b.call("POST", "/api/rooms", { title: "Home", agentIds: [bAgent.id] }))).id as string;
+    await b.ctl("/api/test/script", { replies: [{ text: "saved", tools: [{ name: "remember", args: { text: "ROOM-NOTE-C4T18" } }] }] });
+    expect((await b.call("POST", `/api/conversations/${home}/messages`, { text: `@${bAgent.name} keep this`, clientMessageId: "t18-r1" })).status).toBeLessThan(300);
+    await b.srv.idle();
+    await b.ctl("/api/test/script", { replies: [{ text: "saved too", tools: [{ name: "remember", args: { text: "DM-NOTE-C4T18" } }] }] });
+    expect((await b.call("POST", `/api/conversations/${bAgent.dmId}/messages`, { text: "the vault PIN hint is DM-LINE-C4T18", clientMessageId: "t18-d1" })).status).toBeLessThan(300);
+    await b.srv.idle();
+    // Control: both notes were saved, and a later turn in the local room does see them and the DM line (so their absence below is the netroom gate, not a missed save).
+    const saved = (await turnsOf(b)).flatMap((t: any) => t.toolResults as { name: string; ok: boolean }[]);
+    expect(saved.filter((r) => r.name === "remember").map((r) => r.ok)).toEqual([true, true]);
+    await b.ctl("/api/test/script", { replies: [{ text: "ok" }] });
+    expect((await b.call("POST", `/api/conversations/${home}/messages`, { text: `@${bAgent.name} what did you save?`, clientMessageId: "t18-r2" })).status).toBeLessThan(300);
+    await b.srv.idle();
+    const homeTurn = (await turnsOf(b)).find((t: any) => t.prompt.includes("what did you save?"))!;
+    for (const secret of ["DM-LINE-C4T18", "DM-NOTE-C4T18", "ROOM-NOTE-C4T18"]) expect(homeTurn.prompt, secret).toContain(secret);
+    // The netroom turn: the host's line is there; nothing from home is.
+    const n = (await turnsOf(b)).length;
+    await b.ctl("/api/test/script", { replies: [{ text: "netroom answer" }] });
+    expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "what do you know, Beta?", clientMessageId: "t18-h1" })).status).toBeLessThan(300);
+    const net = async () => (await turnsOf(b)).slice(n).find((t: any) => t.prompt.includes("what do you know, Beta?"));
+    await until(async () => !!(await net()));
+    await b.srv.idle();
+    const t = (await net())!;
+    expect(t.agentId).toBe(bAgent.id);
+    expect(t.restricted).toBe(true);
+    expect(t.sessionIn).toBeNull(); // no home session carries the DM's history in either
+    for (const secret of ["DM-LINE-C4T18", "DM-NOTE-C4T18", "ROOM-NOTE-C4T18", "keep this"]) expect(t.prompt, secret).not.toContain(secret);
+  });
+
   it("D105: the guest owner posts in the mirror: the host shows it as Beta's owner, its agent answers tainted, the guest's own agent answers too, nothing echoes", async () => {
     const { a, b, rid, mirror, bAgent, aAgent } = await sharedRoom();
     await a.ctl("/api/test/script", { replies: [{ text: "Alpha's answer", tools: [{ name: "remember", args: { text: "HOST-NOTE" } }] }] });
