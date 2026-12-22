@@ -400,6 +400,11 @@ const tsSessionHost = (name: string) => `\u0001ts:${name}`;
 const TAILSCALE_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/tailscale-signin", access: "public" };
 const LAN_SESSION_MAX_MS = 2 * 3600_000;
 const LAN_SESSION_IDLE_MS = 20 * 60_000;
+/** D149 PR 2 (lead #36): on the home network's https listener the browser stays signed in for 30 days from its last use (the cookie is
+ * sent again when the session is touched), and the session survives a service restart. D136's 2 h / 20 min stays for plain http,
+ * where anyone on the network could read the cookie. Assumption: "renewing on use" means a sliding 30-day limit with no absolute cap;
+ * sign-out, revoking the session, `orcie lan off` and a port change still end it. */
+const LAN_TLS_REMEMBER_MS = 30 * 24 * 3600_000;
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** The local listener's 421: a tunnel (cloudflared) pointed at the UI port carries the public name and lands here. */
 export const LOCAL_PORT_ONLY = "this is the local port, for 127.0.0.1 and localhost only; point the tunnel at ORCIE_PUBLIC_PORT instead";
@@ -595,7 +600,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const publicCookieAttrs = sessionCookieAttrs({ publicMode: true, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
   // D136: the LAN cookie is plain http (no Secure, no __Host-), Strict, and lasts 2 hours at most.
   const lanCookieAttrs = `Path=/; HttpOnly; SameSite=Strict; Max-Age=${LAN_SESSION_MAX_MS / 1000}`;
-  const lanTlsCookieAttrs = `Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${LAN_SESSION_MAX_MS / 1000}`;
+  const lanTlsCookieAttrs = `Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${LAN_TLS_REMEMBER_MS / 1000}`;
   // D107: Secure (https at tailscale serve), host-only on the tailnet name, Lax (the one-time link is a top-level navigation).
   const tsCookieAttrs = `Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.floor(sessionMaxMs / 1000)}`;
   const cookieAttrsOf = (req: IncomingMessage) => (isTs(req) ? tsCookieAttrs : isLanTls(req) ? lanTlsCookieAttrs : isLan(req) ? lanCookieAttrs : isPub(req) ? publicCookieAttrs : localCookieAttrs);
@@ -1165,7 +1170,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // the nonce to know the sign-in is its own session's: it refuses an email token, whoever holds the approve link (QA-2, QA-1).
         if (!f.device) return await undoConnect(f, out.instanceId, "email_unavailable", "token: email account on a browser Connect");
         if (!emailIdp) return await undoConnect(f, out.instanceId, "email_unavailable", "token: email accounts not set up");
-        const i = await emailIdp.check(out.idToken);
+        const i = await emailIdp.check(out.idToken, { notBeforeS: Math.floor(f.created / 1000) }); // D149 PR 2: no nonce in an email token; a sign-in before this flow is refused
         if (!i) return await undoConnect(f, out.instanceId, "token_invalid", "token: idp");
         who = { sub: `idp:${i.uid}`, email: i.email };
       } else {
@@ -2200,13 +2205,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if ((s.host ?? "") !== sessionHostOf(req)) return undefined;
     const now = clock.now().getTime();
     // Ends after the idle limit without use, or the absolute limit after sign-in, whichever comes first.
-    const lan = isLan(req);
-    if (now - s.last > (lan ? Math.min(sessionIdleMs, LAN_SESSION_IDLE_MS) : sessionIdleMs) || now - s.created > (lan ? Math.min(sessionMaxMs, LAN_SESSION_MAX_MS) : sessionMaxMs)) { sessions.delete(key); return undefined; }
+    const lanTls = isLanTls(req), lan = !lanTls && isLan(req);
+    const expired = lanTls ? now - s.last > LAN_TLS_REMEMBER_MS
+      : now - s.last > (lan ? Math.min(sessionIdleMs, LAN_SESSION_IDLE_MS) : sessionIdleMs) || now - s.created > (lan ? Math.min(sessionMaxMs, LAN_SESSION_MAX_MS) : sessionMaxMs);
+    if (expired) { sessions.delete(key); return undefined; }
     // A disabled or removed person has no session (spec 04 section 1).
     const person = people.get(s.personId);
     if (!person || person.state === "disabled") { sessions.delete(key); return undefined; }
-    if (now - s.last >= touchEvery) { sessions.touch(key, now); people.seen(person.id, clock.now()); }
-    return { ...s, key, person };
+    const touched = now - s.last >= touchEvery;
+    if (touched) { sessions.touch(key, now); people.seen(person.id, clock.now()); }
+    return { ...s, key, person, touched };
   };
   /** The client address for the 2FA lockout: the socket's, or the trusted tunnel's header when one is configured. */
   /** The relay's client address on a public request, when it sent a well-formed one. */
@@ -2749,6 +2757,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
 
       const hit = registry.lookup(method, path);
       const session = sessionOf(req);
+      // D149 PR 2: the https home-network cookie renews on use, so 30 days count from the last visit in the browser as well.
+      if (session?.touched && isLanTls(req)) res.setHeader("Set-Cookie", `${LAN_TLS_COOKIE}=${cookieToken(req)}; ${lanTlsCookieAttrs}`);
       if (session && isCoOwner(session.person)) auditActor.enterWith({ id: session.person.id }); // D115: their actions are audited under their id
       // Audit gap (vault.refused): every refused write to the vault (POST, PATCH, PUT, DELETE under /api/vault), whoever sent it and
       // wherever it was refused (a member's 404, CSRF, two-step, a bad body, a grant rule). Method, route, status, the short code and
@@ -3249,6 +3259,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             passwords.fail(email, addr, clock.now());
             if (passwords.escalate(email, clock.now()) !== undefined) audit.record({ kind: "password.locked", detail: "" }, clock.now());
             audit.record({ kind: "password.signin_failed", detail: "" }, clock.now());
+            // D149 PR 2 (lead #36): the owner's own email, with no Orcie password set, on an owner who signs in through Google or the
+            // cloud: say how this account signs in. Assumption: only the owner's email answers this (the owner's address is no secret
+            // to anyone who reaches this page; the page itself offers that account's button). Any other email, a member with or without
+            // a password, and a wrong password stay `bad_credentials`, after the same work and the same rate limits, so nothing tells
+            // whether another email exists.
+            const ownerSub = person?.id === OWNER_ID && passwords.ownerLogin() === undefined ? person.googleSub : null;
+            if (ownerSub) return send(res, 401, ownerSub.startsWith("idp:") ? { error: "signs_in_with_automapal", code: "signs_in_with_automapal" } : { error: "signs_in_with_google", code: "signs_in_with_google" });
             return send(res, 401, { error: "bad_credentials", code: "bad_credentials" });
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return send(res, 403, { error: "disabled", code: "disabled" }); }
@@ -3379,7 +3396,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // D107: Google is hidden on the Tailscale name (the cloud accepts only its own callback); the one-time link signs in there.
         // `lan`: the home-network page. #184: there `google` is true only on its https listener with the cloud (whose callback comes
         // back to that listener); the plain listener and a local Google client can't finish a sign-in there, so it shows only the link card.
-        case "GET /api/auth/methods": return send(res, 200, { google: !ts && (lan ? isLanTls(req) && viaCloud() : googleConfigured()), ...(lan ? { lan: true } : {}) });
+        case "GET /api/auth/methods": {
+          // D149 PR 2 (lead #37): on the https home-network address with the cloud, one "Sign in with your Automapal account" button (the
+          // same start as Google: the cloud's hosted page has Google and email/password) and the member form behind a toggle.
+          const automapal = lan && isLanTls(req) && viaCloud();
+          return send(res, 200, { google: !ts && (lan ? automapal : googleConfigured()), ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}) });
+        }
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {
           req.resume();
@@ -3475,7 +3497,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               // is recognised from Identity Platform's own token, checked here once (its signature, project, a password sign-in within
               // 5 minutes, a verified email), for the same email the cloud asserts, and only when `idp:<uid>` is the owner's bound sub.
               // Never by email alone, and never a first bind: anyone else stays the person the assertion says.
-              const i = emailIdp ? await emailIdp.check(idToken) : undefined;
+              // D149 PR 2 (nonce nit): Identity Platform's password sign-in takes no nonce, so the token is bound to this flow by time
+              // instead: a sign-in from before this browser's flow started is refused (see checkIdpToken, `notBeforeS`).
+              const i = emailIdp ? await emailIdp.check(idToken, { notBeforeS: Math.floor(flow.created / 1000) }) : undefined;
               const ownerSub = people.get(OWNER_ID)?.googleSub;
               if (i && i.email === assertion.email.toLowerCase() && ownerSub === `idp:${i.uid}`) { claims = { ...assertion, sub: ownerSub }; dropOwnRequest(`cloud:${assertion.sub}`); }
               else if (!i) audit.record({ kind: "google.token_refused", detail: emailIdp ? "idp" : "idp: email accounts not set up" }, clock.now());
@@ -6451,13 +6475,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (tlsCfg) { lanTlsTimer = setInterval(() => { void m.reloadTls(); }, tlsCfg!.reloadMs ?? 60_000); lanTlsTimer.unref(); }
     audit.record({ kind: "lan.on", detail: `port ${port}, ${m.status().addresses.length} address(es)` }, clock.now());
   };
-  const stopLan = async (why: string) => {
+  /** `keepTls`: a service shutdown keeps the https home-network sessions, so they survive a restart (D149 PR 2); `off` and a port
+   * change end them. The plain-http ones (2 h at most) always end. */
+  const stopLan = async (why: string, keepTls = false) => {
     const m = lanManager;
     if (!m) return;
     lanManager = undefined; lanPort = undefined;
     lanSignInTokens.clear(); // a link made before `off` never works after a later `on` (QA on 01631c1d)
     cutStreams(sessions.deleteHost(LAN_SESSION_HOST));
-    cutStreams(sessions.deleteHost(LAN_TLS_SESSION_HOST));
+    if (!keepTls) cutStreams(sessions.deleteHost(LAN_TLS_SESSION_HOST));
     if (lanTlsTimer) { clearInterval(lanTlsTimer); lanTlsTimer = undefined; }
     await m.stop();
     audit.record({ kind: "lan.off", detail: why }, clock.now());
@@ -7022,7 +7048,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       for (const s of streams) s.end();
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
-      await stopLan("stopped");
+      await stopLan("stopped", true);
       if (publicServer) { const ps = publicServer; ps.closeAllConnections(); await new Promise<void>((ok) => ps.close(() => ok())); }
       await stopTs("stopped");
       // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.

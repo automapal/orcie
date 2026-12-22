@@ -33,6 +33,19 @@ describe("checkIdpToken", () => {
   });
 });
 
+// D149 PR 2 (nonce nit): an email token carries no nonce, so it is bound to the flow by time. Fails without notBeforeS.
+describe("checkIdpToken: notBeforeS binds the token to the flow", () => {
+  const at = (notBeforeS: number) => checkIdpToken(mk(), { keys, project: P, nowS: NOW, notBeforeS });
+  it("a sign-in after the flow started passes", () => expect(at(NOW - 60)).toEqual({ uid: "u1", email: "a@example.com" }));
+  it("a sign-in within the 30 s drift of the start passes", () => expect(at(NOW - 20 + 30)).toEqual({ uid: "u1", email: "a@example.com" }));
+  it("a sign-in made before the flow started is refused", () => expect(at(NOW - 20 + 31)).toBeUndefined());
+  it("createIdpChecker passes it through", async () => {
+    const c = createIdpChecker({ project: P, nowMs: () => NOW * 1000, doFetch: (async () => Response.json({ keys: [{ ...kp.publicKey.export({ format: "jwk" }), kid: "k1", kty: "RSA" }] })) as typeof fetch });
+    expect(await c.check(mk(), { notBeforeS: NOW + 60 })).toBeUndefined();
+    expect(await c.check(mk(), { notBeforeS: NOW - 60 })).toEqual({ uid: "u1", email: "a@example.com" });
+  });
+});
+
 describe("createIdpChecker: each token works once", () => {
   it("the same token a second time is refused", async () => {
     const c = createIdpChecker({ project: P, nowMs: () => NOW * 1000, doFetch: (async () => Response.json({ keys: [{ ...kp.publicKey.export({ format: "jwk" }), kid: "k1", kty: "RSA" }] })) as typeof fetch });

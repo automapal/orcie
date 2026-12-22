@@ -201,6 +201,19 @@ describe("D109 email and password", () => {
     for (const r of [wrongPw, noUser, googleOnly]) expect(r.ms, JSON.stringify(r)).toBeGreaterThan(60); // an unknown email still pays for a hash
   });
 
+  // D149 PR 2 [automapal-orcie-be-3]: the owner's own email, with no Orcie password, is told which button to use; nothing else changes.
+  it("the owner's email with no Orcie password says signs_in_with_google once the owner signs in with Google; other emails stay bad_credentials", async () => {
+    const w = await world();
+    await w.signIn("sub-jo", "jo@example.com");
+    const code = async (email: string) => json(await post("/api/auth/password", { email, password: PW }, `192.0.2.${100 + Math.floor(Math.random() * 100)}`)).code;
+    expect(await code("boss@example.com")).toBe("bad_credentials"); // not bound to Google yet: nothing to point at
+    await w.signInLocal("sub-boss", "boss@example.com");
+    expect(await code("Boss@Example.com")).toBe("signs_in_with_google");
+    expect(await code("nobody@example.com")).toBe("bad_credentials");
+    expect(await code("jo@example.com")).toBe("bad_credentials");
+    expect((await auditKinds(w)).filter((e) => e.kind === "password.signin_failed").length).toBe(4); // still counted as a failure
+  });
+
   it("5 failures for one email in 15 minutes lock that email (even for the right password, and for an unknown email too); 20 from one address block the address for the hour", async () => {
     const w = await world();
     const t = tokenOf((await mkLink(w, { letInWithoutAsking: true, uses: 2 })).url);

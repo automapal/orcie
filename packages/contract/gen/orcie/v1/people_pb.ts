@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/people.proto.
  */
 export const file_orcie_v1_people: GenFile = /*@__PURE__*/
-  fileDesc("ChVvcmNpZS92MS9wZW9wbGUucHJvdG8SCG9yY2llLnYxIrQCCgpQZXJzb25WaWV3EikKAmlkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIVCgVlbWFpbBgDIAEoCUIGirUYAiABEjIKBXN0YXRlGAQgASgJQiOKtRgfCgdwZW5kaW5nCghhcHByb3ZlZAoIZGlzYWJsZWQgARIrCgRyb2xlGAUgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIaCgpjcmVhdGVkX2F0GAYgASgJQgaKtRgCIAESGQoMbGFzdF9zZWVuX2F0GAcgASgJSACIAQESHQoNZ29vZ2xlX2xpbmtlZBgIIAEoCEIGirUYAiABQg8KDV9sYXN0X3NlZW5fYXQiMgoKUGVvcGxlTGlzdBIkCgZwZW9wbGUYASADKAsyFC5vcmNpZS52MS5QZXJzb25WaWV3IjgKC1BlcnNvblBhdGNoEikKBXN0YXRlGAEgASgJQhqKtRgWCghhcHByb3ZlZAoIZGlzYWJsZWQgASLkAQoLU2Vzc2lvblZpZXcSKgoCaWQYASABKAlCHoq1GBoSFl5bQS1aYS16MC05Xy1dezE2LDY0fSQgARIwCglwZXJzb25faWQYAiABKAlCHYq1GBkSFV5bQS1aYS16MC05Xy1dezEsNjR9JCABEhoKCmNyZWF0ZWRfYXQYAyABKAlCBoq1GAIgARIcCgxsYXN0X3VzZWRfYXQYBCABKAlCBoq1GAIgARIXCgdjdXJyZW50GAUgASgIQgaKtRgCIAESJAoUc2Vjb25kX2ZhY3Rvcl9wYXNzZWQYBiABKAhCBoq1GAIgASI2CgtTZXNzaW9uTGlzdBInCghzZXNzaW9ucxgBIAMoCzIVLm9yY2llLnYxLlNlc3Npb25WaWV3Ij8KC0F1dGhNZXRob2RzEhYKBmdvb2dsZRgBIAEoCEIGirUYAiABEhAKA2xhbhgCIAEoCEgAiAEBQgYKBF9sYW4icAoOR29vZ2xlU2V0dGluZ3MSGgoKY29uZmlndXJlZBgBIAEoCEIGirUYAiABEhYKCWNsaWVudF9pZBgCIAEoCUgAiAEBEhwKDHJlZGlyZWN0X3VyaRgDIAEoCUIGirUYAiABQgwKCl9jbGllbnRfaWQigwEKFEdvb2dsZVNldHRpbmdzVXBkYXRlEjIKCWNsaWVudF9pZBgBIAEoCUIfirUYGxIXXltBLVphLXowLTkuXy1dezgsMjAwfSQgARI3Cg1jbGllbnRfc2VjcmV0GAIgASgJQiCKtRgcEhheW0EtWmEtejAtOS5ffi1dezgsMjAwfSQgASJHCg1TaWduaW5PdXRjb21lEjYKBnNpZ25pbhgBIAEoCUImirUYIgoGZmFpbGVkCgxyYXRlX2xpbWl0ZWQKCGRpc2FibGVkIAEiVQoNUGVvcGxlUmVmdXNhbBJECgVlcnJvchgBIAEoCUI1irUYMQoHcGVuZGluZwoJbm90X2ZvdW5kCgxvd25lcl9yZWNvcmQKC2JhZF9yZXF1ZXN0IAFiBnByb3RvMw", [file_orcie_v1_options]);
+  fileDesc("ChVvcmNpZS92MS9wZW9wbGUucHJvdG8SCG9yY2llLnYxIrQCCgpQZXJzb25WaWV3EikKAmlkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIVCgVlbWFpbBgDIAEoCUIGirUYAiABEjIKBXN0YXRlGAQgASgJQiOKtRgfCgdwZW5kaW5nCghhcHByb3ZlZAoIZGlzYWJsZWQgARIrCgRyb2xlGAUgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIaCgpjcmVhdGVkX2F0GAYgASgJQgaKtRgCIAESGQoMbGFzdF9zZWVuX2F0GAcgASgJSACIAQESHQoNZ29vZ2xlX2xpbmtlZBgIIAEoCEIGirUYAiABQg8KDV9sYXN0X3NlZW5fYXQiMgoKUGVvcGxlTGlzdBIkCgZwZW9wbGUYASADKAsyFC5vcmNpZS52MS5QZXJzb25WaWV3IjgKC1BlcnNvblBhdGNoEikKBXN0YXRlGAEgASgJQhqKtRgWCghhcHByb3ZlZAoIZGlzYWJsZWQgASLkAQoLU2Vzc2lvblZpZXcSKgoCaWQYASABKAlCHoq1GBoSFl5bQS1aYS16MC05Xy1dezE2LDY0fSQgARIwCglwZXJzb25faWQYAiABKAlCHYq1GBkSFV5bQS1aYS16MC05Xy1dezEsNjR9JCABEhoKCmNyZWF0ZWRfYXQYAyABKAlCBoq1GAIgARIcCgxsYXN0X3VzZWRfYXQYBCABKAlCBoq1GAIgARIXCgdjdXJyZW50GAUgASgIQgaKtRgCIAESJAoUc2Vjb25kX2ZhY3Rvcl9wYXNzZWQYBiABKAhCBoq1GAIgASI2CgtTZXNzaW9uTGlzdBInCghzZXNzaW9ucxgBIAMoCzIVLm9yY2llLnYxLlNlc3Npb25WaWV3IpcBCgtBdXRoTWV0aG9kcxIWCgZnb29nbGUYASABKAhCBoq1GAIgARIQCgNsYW4YAiABKAhIAIgBARIWCglhdXRvbWFwYWwYAyABKAhIAYgBARIcCg9tZW1iZXJfcGFzc3dvcmQYBCABKAhIAogBAUIGCgRfbGFuQgwKCl9hdXRvbWFwYWxCEgoQX21lbWJlcl9wYXNzd29yZCJwCg5Hb29nbGVTZXR0aW5ncxIaCgpjb25maWd1cmVkGAEgASgIQgaKtRgCIAESFgoJY2xpZW50X2lkGAIgASgJSACIAQESHAoMcmVkaXJlY3RfdXJpGAMgASgJQgaKtRgCIAFCDAoKX2NsaWVudF9pZCKDAQoUR29vZ2xlU2V0dGluZ3NVcGRhdGUSMgoJY2xpZW50X2lkGAEgASgJQh+KtRgbEhdeW0EtWmEtejAtOS5fLV17OCwyMDB9JCABEjcKDWNsaWVudF9zZWNyZXQYAiABKAlCIIq1GBwSGF5bQS1aYS16MC05Ll9+LV17OCwyMDB9JCABIkcKDVNpZ25pbk91dGNvbWUSNgoGc2lnbmluGAEgASgJQiaKtRgiCgZmYWlsZWQKDHJhdGVfbGltaXRlZAoIZGlzYWJsZWQgASJVCg1QZW9wbGVSZWZ1c2FsEkQKBWVycm9yGAEgASgJQjWKtRgxCgdwZW5kaW5nCglub3RfZm91bmQKDG93bmVyX3JlY29yZAoLYmFkX3JlcXVlc3QgAWIGcHJvdG8z", [file_orcie_v1_options]);
 
 /**
  * One person, as the owner sees them in GET /api/people.
@@ -314,6 +314,21 @@ export type AuthMethods = Message<"orcie.v1.AuthMethods"> & {
    * @generated from field: optional bool lan = 2;
    */
   lan?: boolean | undefined;
+
+  /**
+   * D149 PR 2: true only on the home-network HTTPS listener when this Orcie is linked to the cloud. The page shows one
+   * "Sign in with your Automapal account" button (GET /api/auth/google/start: the cloud's hosted page has Google and email).
+   *
+   * @generated from field: optional bool automapal = 3;
+   */
+  automapal?: boolean | undefined;
+
+  /**
+   * D149 PR 2: with `automapal`: members who were given an Orcie password still have the form, behind "Member with an Orcie password?".
+   *
+   * @generated from field: optional bool member_password = 4;
+   */
+  memberPassword?: boolean | undefined;
 };
 
 /**
@@ -334,6 +349,21 @@ export type AuthMethodsJson = {
    * @generated from field: optional bool lan = 2;
    */
   lan?: boolean;
+
+  /**
+   * D149 PR 2: true only on the home-network HTTPS listener when this Orcie is linked to the cloud. The page shows one
+   * "Sign in with your Automapal account" button (GET /api/auth/google/start: the cloud's hosted page has Google and email).
+   *
+   * @generated from field: optional bool automapal = 3;
+   */
+  automapal?: boolean;
+
+  /**
+   * D149 PR 2: with `automapal`: members who were given an Orcie password still have the form, behind "Member with an Orcie password?".
+   *
+   * @generated from field: optional bool member_password = 4;
+   */
+  memberPassword?: boolean;
 };
 
 /**

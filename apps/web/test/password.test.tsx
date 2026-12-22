@@ -93,6 +93,14 @@ describe("PasswordSignIn", () => {
     expect((await screen.findByTestId("password-signin-error")).textContent).toBe("That email and password don't match.");
     expect((screen.getByTestId("password-signin-password") as HTMLInputElement).value).toBe("");
   });
+  // D149 PR 2 [automapal-orcie-be-3]: the owner's email with no Orcie password is told which button to use.
+  it("the owner's email with no password: says it signs in with Google, or with Automapal", async () => {
+    render(<PasswordSignIn api={{ signInWithPassword: vi.fn().mockRejectedValue(new ApiError(401, "signs_in_with_google")) }} onSignedIn={vi.fn()} />);
+    type("password-signin-email", "a@b.co"); type("password-signin-password", GOOD);
+    fireEvent.click(screen.getByTestId("password-signin-submit"));
+    expect((await screen.findByTestId("password-signin-error")).textContent).toBe("This account signs in with Google. Use the button above.");
+    expect(passwordErrorText(new ApiError(401, "signs_in_with_automapal"), "signin")).toBe("This account signs in with Automapal. Use the button above.");
+  });
   it("too many tries", () => {
     expect(passwordErrorText(new ApiError(429), "signin")).toContain("Too many tries");
   });

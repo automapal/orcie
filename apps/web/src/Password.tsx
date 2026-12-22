@@ -6,7 +6,7 @@ import { ApiError, isResetToken, PASSWORD_MAX, PASSWORD_MIN, type Api } from "./
 import { t, type TVars, useT } from "./i18n";
 
 // D140: the words are in the catalogs (i18n/*.json); each entry is read in the current language when it is used.
-const PASSWORD_CODES = ["bad_email", "bad_request", "email_taken", "email_mismatch", "password_too_short", "password_too_long", "password_too_common", "link_unknown", "rate_limited", "requests_full", "bad_credentials", "bad_current", "disabled", "no_own_password", "no_password"] as const;
+const PASSWORD_CODES = ["bad_email", "bad_request", "email_taken", "email_mismatch", "password_too_short", "password_too_long", "password_too_common", "link_unknown", "rate_limited", "requests_full", "bad_credentials", "bad_current", "disabled", "no_own_password", "no_password", "signs_in_with_google", "signs_in_with_automapal"] as const;
 const PASSWORD_VARS: Readonly<Record<string, TVars>> = { password_too_short: { min: PASSWORD_MIN }, password_too_long: { max: PASSWORD_MAX } };
 export const PASSWORD_TEXT: Readonly<Record<string, string>> = Object.defineProperties({} as Record<string, string>,
   Object.fromEntries(PASSWORD_CODES.map((c) => [c, { enumerable: true, get: () => t(`password.error.${c}`, PASSWORD_VARS[c]) }])));
@@ -73,7 +73,8 @@ export function PasswordJoinForm({ api, token, kind, onSignedIn }: { api: Pick<A
 }
 
 /** D109: on the signed-out screen, members who joined with a password sign in here. Folded away so the owner's screen stays as it was. */
-export function PasswordSignIn({ api, onSignedIn }: { api: Pick<Api, "signInWithPassword">; onSignedIn: () => void }) {
+/** `member`: D149 PR 2, under the Automapal button the form is for members only, behind "Member with an Orcie password?". */
+export function PasswordSignIn({ api, onSignedIn, member = false }: { api: Pick<Api, "signInWithPassword">; onSignedIn: () => void; member?: boolean }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -89,7 +90,7 @@ export function PasswordSignIn({ api, onSignedIn }: { api: Pick<Api, "signInWith
   };
   return (
     <details className="so-card password-signin" data-testid="password-signin">
-      <summary>{tr("password.signin.summary")}</summary>
+      <summary>{tr(member ? "password.signin.member" : "password.signin.summary")}</summary>
       <form className="password-form" onSubmit={submit} noValidate>
         <label>{tr("password.field.email")}
           <input type="email" data-testid="password-signin-email" autoComplete="username" inputMode="email" maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} />

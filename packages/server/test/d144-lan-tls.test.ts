@@ -99,7 +99,7 @@ describe("D144 the TLS listener", () => {
     const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
     const reg = await (await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { available: boolean };
     expect(reg.available).toBe(true);
-    expect(JSON.parse((await send(true, "GET", "/api/auth/methods", [hostName()])).body)).toEqual({ google: true, lan: true });
+    expect(JSON.parse((await send(true, "GET", "/api/auth/methods", [hostName()])).body)).toEqual({ google: true, lan: true, automapal: true, memberPassword: true }); // D149 PR 2
     expect(await (await fetch(`${srv!.url}/api/auth/methods`)).json()).toEqual({ google: true });
   });
   it("#184: the plain home-network listener never says google, even with the cloud there", async () => {
@@ -262,6 +262,48 @@ describe("D144 turning the home network off", () => {
     expect((await fetch(`${srv!.url}/api/listeners`, { method: "POST", headers: auth, body: JSON.stringify({ lan: { port } }) })).status).toBe(200);
     await waitFor(async () => { try { await seen(); return true; } catch { return false; } });
     expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", sc]])).status).toBe(401);
+  });
+});
+
+// D149 PR 2 [automapal-orcie-be-3]: the https home-network session lasts 30 days from its last use and survives a restart.
+describe("D149 PR 2 the https home-network session is remembered", () => {
+  const clock = (advanceMs: number) => fetch(`${srv!.url}/api/test/clock`, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json" }, body: JSON.stringify({ advanceMs }) });
+  const signIn = async () => { const u = new URL(await mint()); const r = await send(true, "GET", u.pathname + u.search, [hostName()]); return String([r.headers["set-cookie"]].flat()[0]); };
+  const H = 3600_000, D = 24 * H;
+  it("the cookie says 30 days, the session outlives plain http's 2 hours, renews on use, and ends after 30 idle days", async () => {
+    const c = makeCert(NAME, "k", 365); // the clock moves ~90 days: the certificate must still be valid then, or the listener goes plain
+    await start({ keyFile: c.key, certFile: c.cert });
+    const sc = await signIn();
+    expect(sc).toContain("Max-Age=2592000");
+    const cookie = sc.split(";")[0]!;
+    expect((await clock(3 * H)).status).toBe(200);
+    const later = await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]]);
+    expect(later.status).toBe(200); // past 2 h absolute and 20 min idle
+    const renewed = String([later.headers["set-cookie"]].flat().find((x) => String(x).startsWith("orcie_lan_tls_sid=")) ?? "");
+    expect(renewed.split(";")[0]).toBe(cookie); expect(renewed).toContain("Max-Age=2592000");
+    await clock(29 * D);
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(200); // 29 days after the last use, 29+ after sign-in
+    await clock(29 * D);
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(200); // sliding: 58 days after sign-in
+    await clock(30 * D + H);
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(401);
+  });
+  it("plain-http home-network sessions keep 2 hours at most", async () => {
+    await start(undefined);
+    const u = new URL(await mint());
+    const cookie = String([(await send(false, "GET", u.pathname + u.search, [hostIp()])).headers["set-cookie"]].flat()[0]);
+    expect(cookie).toContain("Max-Age=7200");
+    await clock(15 * 60_000); expect((await send(false, "GET", "/api/session", [hostIp(), ["Cookie", cookie.split(";")[0]!]])).status).toBe(200);
+    await clock(15 * 60_000); await clock(15 * 60_000); await clock(15 * 60_000); await clock(15 * 60_000); await clock(15 * 60_000); await clock(15 * 60_000); await clock(15 * 60_000);
+    expect((await send(false, "GET", "/api/session", [hostIp(), ["Cookie", cookie.split(";")[0]!]])).status).toBe(401);
+  });
+  it("survives a service restart on the same data directory (`lan off` still ends it: see \"ends a TLS session\" above)", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const cookie = (await signIn()).split(";")[0]!;
+    await srv!.stop(); srv = undefined;
+    await start({ keyFile: c.key, certFile: c.cert });
+    await waitFor(async () => { try { await seen(); return true; } catch { return false; } });
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", cookie]])).status).toBe(200);
   });
 });
 
