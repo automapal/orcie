@@ -2463,6 +2463,35 @@ describe("#407 agents with sense", () => {
     expect(calls.some((c) => c.agentId === "ada" && c.prompt.includes("You were given work"))).toBe(true);
     expect(texts(room.id)).toContain("Ada: done: PR #9");
   });
+  // C4 test 10 was "remote replies count toward the chain limit (12)". D146 removed that limit (owner #468), and the #407 agent run took its place.
+  // The host stores a remote reply as an agent line (server.ts, the `reply` hook) without waking anyone, and a guest owner's post as a member line.
+  const remote = (cid: string, text: string, role: "agent" | "member" = "agent") =>
+    store.append({ conversationId: cid, senderId: "remote", senderName: role === "agent" ? "Scout" : "Guest", senderRole: role, senderOrg: "Beta", senderPeer: "p1", text, tainted: true });
+  const adaSays = (cid: string, adaId: string, text: string) => {
+    store.append({ conversationId: cid, senderId: adaId, senderName: "Ada", senderRole: "agent", text });
+    router.onMessage(cid, { senderId: adaId, senderRole: "agent", text });
+  };
+  it("C4 test 10 [automapal-orcie-be-3]: remote replies count toward the agent run; a guest owner's post ends it", async () => {
+    const { ada, bo: boA, room } = world();
+    owner(room.id, "hi all"); await router.idle();
+    calls.length = 0;
+    for (const i of [1, 2, 3]) remote(room.id, `from beta ${i}`);
+    expect(calls).toEqual([]); // stored remote replies wake nobody
+    adaSays(room.id, ada.id, "@Bo"); await router.idle();
+    const bo = calls.find((c) => c.agentId === boA.id);
+    expect(bo?.prompt).toContain("The last 4 messages were between agents");
+    expect(bo?.prompt).toContain("nobody asked you directly"); // name-only past the sense threshold
+    expect(router.replyStats("2000-01-01").get(boA.id)?.runs ?? 0).toBeGreaterThan(0);
+
+    // Contrast: a guest owner's post among them is a person speaking, so the run starts again.
+    const w = world();
+    owner(w.room.id, "hi all"); await router.idle();
+    calls.length = 0;
+    remote(w.room.id, "from beta 1"); remote(w.room.id, "guest here", "member"); remote(w.room.id, "from beta 2");
+    adaSays(w.room.id, w.ada.id, "@Bo"); await router.idle();
+    expect(calls.filter((c) => c.agentId === w.bo.id)).not.toEqual([]);
+    expect(calls.some((c) => c.prompt.includes("were between agents"))).toBe(false);
+  });
 });
 
 describe("#202: an agent's DM reaches an agent that is in a running turn", () => {
