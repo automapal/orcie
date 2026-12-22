@@ -65,6 +65,10 @@ curl -s http://<bridge-host>:4000/v1/messages -H 'x-api-key: <bridge-key>' -H 'a
 
 ## Troubleshooting
 
+- **Registering the server directly is refused with "that server only speaks the OpenAI API"** (`local_openai_only`).
+  Orcie's probe found that `/v1/messages` fails and `/v1/chat/completions` answers, as NIM does. Do steps 1 to 3 and
+  register the bridge's address instead. Orcie has no translator of its own.
+
 - **Upstream logs `POST /v1/responses` 404, then later calls fail with "no deployments available".** The model is
   written `openai/<name>`. LiteLLM sent the turn to `/v1/responses`, the chat-only server answered 404, and LiteLLM put
   the deployment into cooldown, so every call after that fails. Change it to `openai/chat_completions/<name>` (or set
