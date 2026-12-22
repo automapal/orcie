@@ -25,7 +25,7 @@ model_list:
       api_base: http://<server-host>:<port>/v1
       api_key: <upstream-key>                  # stays here, see below
 general_settings:
-  master_key: <bridge-key>                     # what Orcie / Claude Code sends to the bridge
+  master_key: <bridge-key>                     # what Orcie sends to the bridge
 litellm_settings:
   telemetry: false
 ```
@@ -46,20 +46,31 @@ LITELLM_LOCAL_MODEL_COST_MAP=True LITELLM_TELEMETRY=False \
 
 ## Keys
 
-The upstream key lives only in `litellm.yaml`. Claude Code and Orcie only ever hold the bridge key (`master_key`), so
-the upstream key never reaches an agent container or Orcie's own config.
+The upstream key lives only in `litellm.yaml`. Orcie holds only the bridge key (`master_key`), on the server. It sends
+the key as `Authorization: Bearer <bridge-key>` and never puts it in an agent container. The upstream key never reaches
+Orcie at all.
 
 ## 4. Register in Orcie (#558 Local model)
 
-Add the bridge as a Local model: URL `http://<bridge-host>:4000`, key = the bridge key, and model = the `model_name`
-from the config (`my-model`). Orcie runs Claude Code with an alias it accepts (`--model sonnet`), because Claude Code
-refuses an unknown name such as `qwen2.5:7b` with `unrecognized_model` before it sends anything. The #558 proxy rewrites
-`body.model` to the model you registered, so LiteLLM receives `my-model`, a `model_name` it routes.
+In Settings → AI providers, add a Local model. Give it a label, the URL `http://<bridge-host>:4000` (no `/v1`), and the
+bridge key. Plain `http` is accepted only for a private, loopback or `.local` address. Anything else needs `https`.
+Orcie checks the endpoint when you add it and stores it only if the check passes:
 
-Probe it from the Orcie host before relying on it:
+1. `GET /v1/models`: LiteLLM lists the `model_name`s from your config (`my-model`). These become the models you can hire.
+2. A 1-token `POST /v1/messages` to the first one. It must answer in the Anthropic Messages shape.
+3. One tool-call round trip per model. A model that fails it is still listed, but marked.
+
+Then hire an agent on `my-model`. Its Claude Code runs with `--model my-model`, and its family names (opus, sonnet,
+haiku and the small model) all mean `my-model` too, so every call asks for that name. Orcie passes only
+`POST /v1/messages` with exactly the hired model to the bridge, so LiteLLM receives `my-model`, a `model_name` it
+routes. Tokens are counted at a price of 0. If the bridge is down, the turn fails with "Local model <label> can't be
+reached", and nothing is sent to another provider.
+
+Probe it from the Orcie host before you add it. These are the calls the check makes:
 
 ```sh
-curl -s http://<bridge-host>:4000/v1/messages -H 'x-api-key: <bridge-key>' -H 'anthropic-version: 2023-06-01' \
+curl -s http://<bridge-host>:4000/v1/models -H 'authorization: Bearer <bridge-key>'
+curl -s http://<bridge-host>:4000/v1/messages -H 'authorization: Bearer <bridge-key>' -H 'anthropic-version: 2023-06-01' \
   -H 'content-type: application/json' -d '{"model":"my-model","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}'
 ```
 
@@ -74,6 +85,11 @@ curl -s http://<bridge-host>:4000/v1/messages -H 'x-api-key: <bridge-key>' -H 'a
   the deployment into cooldown, so every call after that fails. Change it to `openai/chat_completions/<name>` (or set
   `use_chat_completions_api: true`) and restart LiteLLM to clear the cooldown.
 - **LiteLLM hangs or errors at startup with no network.** `LITELLM_LOCAL_MODEL_COST_MAP=True` is missing.
-- **401 from the upstream.** `api_key` in `litellm.yaml` is wrong. A 401 from the bridge means the key Orcie sends is not `master_key`.
+- **401 from the upstream.** `api_key` in `litellm.yaml` is wrong. A 401 from the bridge means the key registered in
+  Orcie is not `master_key`.
+- **Adding the bridge is refused as not the Anthropic API** (`local_not_anthropic_api`). Either `/v1/models` listed no
+  model, or `/v1/messages` did not answer in the Anthropic shape. Run the two `curl` calls above to see which.
+- **Adding it is refused as a bad address** (`local_bad_url`). The URL is plain `http` to a public address, or a
+  link-local one. Use a private address or `https`.
 
 [automapal-orcie-be-2]
