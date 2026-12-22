@@ -26,7 +26,7 @@ describe("#633 audit: over-the-cap refusal says where to raise it", () => {
     page();
     const hints = await screen.findAllByTestId("audit-cap-hint");
     expect(hints).toHaveLength(1);
-    expect(hints[0]).toHaveTextContent("To allow bigger files, raise the per-file cap in Settings → Browser (up to 10240 MB).");
+    expect(hints[0]).toHaveTextContent("To allow bigger files, raise the per-file cap in Settings → Browser.");
     expect(screen.getAllByText("Browser download refused")).toHaveLength(2);
   });
 
@@ -34,7 +34,7 @@ describe("#633 audit: over-the-cap refusal says where to raise it", () => {
     act(() => setLocale("zh-CN"));
     page();
     const hint = await screen.findByTestId("audit-cap-hint");
-    expect(hint).toHaveTextContent("请在“设置 → 浏览器”中调高单个文件上限（最高 10240 MB）");
+    expect(hint).toHaveTextContent("请在“设置 → 浏览器”中调高单个文件上限。");
     expect(screen.getAllByText("浏览器下载被拒绝")).toHaveLength(2);
   });
 });

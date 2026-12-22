@@ -18,9 +18,11 @@ const session = { personId: "owner", displayName: "Owner", role: "owner", second
 
 describe("api client", () => {
   it("#633: the download cap throws when the server's answer has no number, so Settings shows it as unavailable", async () => {
-    const { f } = fake([{ body: { maxMb: 250 } }, { body: {} }, { body: { maxMb: "100" } }]);
+    const { f } = fake([{ body: { maxMb: 250, limitMb: 20480 } }, { body: { maxMb: 250 } }, { body: { maxMb: 250, limitMb: 0 } }, { body: {} }, { body: { maxMb: "100" } }]);
     const api = new Api({ fetch: f });
-    expect(await api.browserDownloadCap()).toBe(250);
+    expect(await api.browserDownloadCap()).toEqual({ maxMb: 250, limitMb: 20480 });
+    expect(await api.browserDownloadCap()).toEqual({ maxMb: 250, limitMb: 10240 }); // a server before #633 part 2
+    expect(await api.browserDownloadCap()).toEqual({ maxMb: 250, limitMb: 10240 });
     await expect(api.browserDownloadCap()).rejects.toThrow("invalid download cap");
     await expect(api.browserDownloadCap()).rejects.toThrow("invalid download cap");
   });
