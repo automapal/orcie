@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { BrowserPanel, DOWN_RETRY_MS, type BrowserPanelProps } from "../src/browser/BrowserPanel";
 import type { LiveDeps } from "../src/browser/live";
 import { Api, ApiError } from "../src/api";
@@ -80,6 +82,25 @@ describe("BrowserPanel (B3)", () => {
     await waitFor(() => expect(screen.getByTestId("browser-help-reason").textContent).toBe("Two-step code needed <script>"));
     expect(screen.getByTestId("browser-holder").textContent).toBe("Ada needs your help");
     expect(document.querySelector(".browser-panel script")).toBeNull();
+  });
+
+  it("#669: the screen and one side column holding the type field, the note and Hand back share bp-body", async () => {
+    const { api } = setup({}, view({ holder: "owner" }));
+    await waitFor(() => expect(api.browserView).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId("browser-release")).toBeInTheDocument());
+    const side = screen.getByTestId("browser-side");
+    const body = side.parentElement!;
+    expect(body.className).toBe("bp-body");
+    expect(body.querySelector(".bp-main > .bp-screen")).not.toBeNull();
+    for (const id of ["browser-type-text", "browser-type-enter", "browser-type-send", "browser-release-note", "browser-release"]) {
+      expect(side.contains(screen.getByTestId(id))).toBe(true);
+    }
+    // The column is the wide expanded view only; elsewhere the wrappers add no box, so the floating view and a phone stay stacked.
+    const css = readFileSync(join(__dirname, "..", "src", "styles.css"), "utf8");
+    expect(css).toContain(".bp-body, .bp-main, .bp-side { display: contents; }");
+    expect(css).toMatch(/\.browser-panel\.max \.bp-body \{ display: grid; grid-template-columns: minmax\(0, 1fr\) 320px;/);
+    // Only the row's own inputs fill the column width; the note's input inside .bp-field (a column flex) keeps its height.
+    expect(css).toContain(".browser-panel.max .bp-side .bp-row > input[type=text] { flex-basis: 100%; }");
   });
 
   it("restart asks first", async () => {
