@@ -88,10 +88,10 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree
           : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (busy ? busyState : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
         {report ? (
           <span className="row-main">
-            <span className="title">{c.title}</span>
+            <span className="title" title={c.title}>{c.title}</span>
             <span className="row-report" data-testid="row-report">{report.text}</span>
           </span>
-        ) : <span className="title">{c.title}</span>}
+        ) : <span className="title" title={c.title}>{c.title}</span>}
         {c.kind === "member-dm" && memberName(c) ? <span className="tag" data-testid="member-dm-tag">{memberName(c)}</span> : null}
         {pinned && c.title.trim().toUpperCase() !== "HR" ? <span className="tag">HR</span> : null}
         {agent?.host ? (() => { const t = hostTag(agent.host); return <span className={`tag host-tag${t.warn ? " warn" : ""}`} data-testid="host-tag" title={t.title}>{t.text}</span>; })() : null}
