@@ -2727,6 +2727,7 @@
  "local.err.unreachable": "Orcie couldn't reach that address. Check that the server is running and reachable from here.",
  "local.err.notAnthropic": "The server answered, but it doesn't speak the Anthropic API.",
  "local.err.openaiOnly": "This server only speaks the OpenAI API. Put a bridge such as LiteLLM in front of it and register the bridge.",
+ "local.bridgeLink": "How to set up a bridge",
  "local.err.generic": "That didn't work. Try again.",
  "local.usage": "Local models are free: priced at 0.",
  "local.toolsWarn": "{model} (no tool calls)",

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api, ApiError, normalizeLocalEndpoint, type LocalEndpoint, type ProviderModels } from "../src/api";
 import { HireForm } from "../src/HireForm";
-import { LocalModelCard, localErrorKey } from "../src/LocalModelCard";
+import { LocalModelCard, OPENAI_BRIDGE_DOC, localErrorKey } from "../src/LocalModelCard";
 import { setLocale } from "../src/i18n";
 import en from "../src/i18n/en.json";
 import zh from "../src/i18n/zh-CN.json";
@@ -63,7 +63,30 @@ describe("#558 Local model card", () => {
     fireEvent.click(screen.getByTestId("local-remove-confirm-acct_a"));
     await waitFor(() => expect(a.signOutProviderAccount).toHaveBeenCalledWith("local", "acct_a"));
   });
-  it("maps the three server refusals", () => {
+  it("#562: only the OpenAI-only refusal links to the bridge guide, on add and on check again (en + zh-CN)", async () => {
+    const a = fakeApi([ep("acct_a", "Office", ["qwen"])]);
+    a.addLocalEndpoint.mockRejectedValueOnce(new ApiError(502, "local_openai_only")).mockRejectedValueOnce(new ApiError(502, "local_not_anthropic_api"));
+    a.checkLocalEndpoint.mockRejectedValueOnce(new ApiError(502, "local_openai_only"));
+    mount(a);
+    fireEvent.click(await screen.findByTestId("local-add"));
+    fireEvent.change(screen.getByTestId("local-add-label"), { target: { value: "Lab" } });
+    fireEvent.change(screen.getByTestId("local-add-url"), { target: { value: "http://10.0.0.9:8000" } });
+    fireEvent.click(screen.getByTestId("local-add-save"));
+    const link = await screen.findByTestId("local-add-error-bridge");
+    expect(screen.getByTestId("local-add-error").textContent).toContain(en["local.err.openaiOnly"]);
+    expect(link.textContent).toBe(en["local.bridgeLink"]);
+    expect(link.getAttribute("href")).toBe(OPENAI_BRIDGE_DOC);
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    fireEvent.click(screen.getByTestId("local-add-save"));
+    await waitFor(() => expect(screen.getByTestId("local-add-error").textContent).toBe(en["local.err.notAnthropic"]));
+    expect(screen.queryByTestId("local-add-error-bridge")).toBeNull();
+    act(() => setLocale("zh-CN"));
+    fireEvent.click(screen.getByTestId("local-check-acct_a"));
+    expect((await screen.findByTestId("local-error-acct_a-bridge")).textContent).toBe(zh["local.bridgeLink"]);
+    expect(screen.getByTestId("local-error-acct_a").textContent).toContain(zh["local.err.openaiOnly"]);
+  });
+  it("maps the four server refusals", () => {
+    expect(localErrorKey(new ApiError(502, "local_unreachable", undefined))).toBe("local.err.unreachable");
     expect(localErrorKey(new ApiError(400, "local_bad_url", undefined))).toBe("local.err.badUrl");
     expect(localErrorKey(new ApiError(502, "local_not_anthropic_api", undefined))).toBe("local.err.notAnthropic");
     expect(localErrorKey(new ApiError(502, "local_openai_only", undefined))).toBe("local.err.openaiOnly");
