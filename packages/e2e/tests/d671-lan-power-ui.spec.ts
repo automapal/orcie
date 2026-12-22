@@ -12,8 +12,8 @@ const WHY = {
   "zh-CN": "无法通过家庭网络地址执行此操作，因为它没有加密。请在运行 Orcie 的电脑上直接打开，或通过 SSH 隧道打开。",
 } as const;
 const HINT = {
-  en: "On the computer running Orcie, open http://localhost:8088. If that doesn't load, run orcie status there: it shows the address.",
-  "zh-CN": "在运行 Orcie 的电脑上打开 http://localhost:8088。如果打不开，请在那台电脑上运行 orcie status，它会显示地址。",
+  en: "On the computer running Orcie, open http://localhost:8088. If that doesn't load, run orcie status (on a server install: sudo orcie status) there: it shows the address.",
+  "zh-CN": "在运行 Orcie 的电脑上打开 http://localhost:8088。如果打不开，请在那台电脑上运行 orcie status（服务器安装：sudo orcie status），它会显示地址。",
 } as const;
 const GENERIC = /That didn't work|没有成功/;
 const NOTICE = { id: 671, type: "browser.download", agentId: "echo", file: "report.pdf", createdAt: "2026-12-22T10:00:00.000Z" };

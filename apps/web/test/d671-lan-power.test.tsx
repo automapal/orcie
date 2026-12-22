@@ -12,7 +12,7 @@ import type { NoticeView } from "../src/notices-d94";
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const at = "2026-12-08T10:00:00.000Z";
 const dl: NoticeView = { id: 20, action: "browser_download", device: "", createdAt: at, download: { agentId: "ada", file: "report.pdf" } };
-const HINT_EN = "On the computer running Orcie, open http://localhost:8088. If that doesn't load, run orcie status there: it shows the address.";
+const HINT_EN = "On the computer running Orcie, open http://localhost:8088. If that doesn't load, run orcie status (on a server install: sudo orcie status) there: it shows the address.";
 const refuse = () => vi.fn(async () => { throw new ApiError(403, "lan_owner_power"); });
 
 function notices(over: Record<string, unknown> = {}, lan = false) {
@@ -32,7 +32,7 @@ describe("#671 the owner-power text", () => {
     expect(lanPowerText(new ApiError(500, "lan_owner_power"))).toBeUndefined();
     expect(lanPowerText(new Error("x"))).toBeUndefined();
     act(() => setLocale("zh-CN"));
-    expect(localHintText()).toBe("在运行 Orcie 的电脑上打开 http://localhost:8088。如果打不开，请在那台电脑上运行 orcie status，它会显示地址。");
+    expect(localHintText()).toBe("在运行 Orcie 的电脑上打开 http://localhost:8088。如果打不开，请在那台电脑上运行 orcie status（服务器安装：sudo orcie status），它会显示地址。");
   });
 });
 

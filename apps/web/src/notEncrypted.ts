@@ -3,6 +3,7 @@
 // plain http to a host that isn't this machine. The LAN listener (backend-dev-2's design, `via: "lan"` in GET /api/session)
 // is exactly that case; any other plain-http address that isn't loopback is unencrypted as well, so it says so too.
 // Author: automapal-frontend-dev.
+import { bothText } from "./commands";
 import { t } from "./i18n";
 
 /** D140: the English words (fixed strings); the page shows them in the current language through t(). */
@@ -63,9 +64,11 @@ export const LAN_REFUSAL_TEXT: Readonly<Record<"needs_encrypted_connection" | "l
 
 /** #671: Orcie's own address on the computer it runs on (the server's default port; `orcie status` there shows another one). */
 export const LOCAL_URL = "http://localhost:8088";
+/** #671: the command that prints Orcie's address; a command the owner types, never translated, shown with its server form. */
+const STATUS_CMD = "orcie status";
 /** #671: what to do instead, said next to a home-network refusal: open the local address on the computer itself. */
 export function localHintText(): string {
-  return t("settings.lan.localHint", { url: LOCAL_URL, cmd: "orcie status" });
+  return t("settings.lan.localHint", { url: LOCAL_URL, cmd: bothText(STATUS_CMD) });
 }
 /** #671: true for the LAN listener's owner-power refusal, which the local hint goes with. */
 export function isLanPower(e: unknown): boolean {

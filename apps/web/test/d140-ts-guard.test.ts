@@ -12,6 +12,7 @@ const SRC = join(__dirname, "../src");
 /** Words in plain .ts files that never reach the screen, by file. Keep the reason next to each. */
 const INTERNAL: Record<string, readonly string[]> = {
   "api.ts": ["orcie update"], // a command the owner types; commands are never translated
+  "notEncrypted.ts": ["orcie status"], // #671: a command the owner types; shown with its server form through bothText
   "send.ts": ["signed out"], // the outbox's reason code; unsentReason() turns codes into catalog words
   "themes.ts": ["(prefers-color-scheme: dark)"], // a CSS media query
   "motion.ts": ["(prefers-reduced-motion: reduce)"], // a CSS media query
