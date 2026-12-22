@@ -239,6 +239,101 @@ export const HOST_MCP_TOOLS: readonly HostMcpTool[] = [
     }
   },
   {
+    "name": "self_update",
+    "description": "Change your own instructions or skills (nothing else). Only when your autonomy is autonomous. In a turn that handled a member's message or the web, the change is held until the owner approves it. At most 10 self-edits a day.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "enum": [
+            "instructions",
+            "skills"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "description": "The new full text.",
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "field",
+        "value"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "runbook_list",
+    "description": "List your runbooks (named notes of how to do a job).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "runbook_read",
+    "description": "Read one of your runbooks.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Runbook name: a-z, 0-9 and -.",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "runbook_write",
+    "description": "Create or replace one of your runbooks. Only when your autonomy is autonomous; held for the owner in a turn that handled a member's message or the web. Counts toward the daily self-edit cap.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Runbook name: a-z, 0-9 and -.",
+          "maxLength": 40
+        },
+        "text": {
+          "type": "string",
+          "description": "The runbook text, at most 8192 bytes.",
+          "maxLength": 8192
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "runbook_delete",
+    "description": "Delete one of your runbooks. Only when your autonomy is autonomous; held for the owner in a turn that handled a member's message or the web.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Runbook name.",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "list_reminders",
     "description": "List your pending reminders.",
     "inputSchema": {

@@ -32,6 +32,11 @@ describe("#372 orcie-tool CLI: argument mapping", () => {
     expect(buildCall(["remind_me", "20m", "check the build"]).args).toEqual({ in: "20m", note: "check the build" });
     expect(buildCall(["remind_me", "2026-12-05T09:00Z", "check it"]).args).toEqual({ at: "2026-12-05T09:00Z", note: "check it" });
     expect(buildCall(["still_working", "15"]).args).toEqual({ minutes: 15 });
+    expect(buildCall(["self_update", "skills", "TypeScript"]).args).toEqual({ field: "skills", value: "TypeScript" });
+    expect(buildCall(["runbook_write", "deploy", "step one"]).args).toEqual({ name: "deploy", text: "step one" });
+    expect(buildCall(["runbook_read", "deploy"]).args).toEqual({ name: "deploy" });
+    expect(buildCall(["runbook_delete", "deploy"]).args).toEqual({ name: "deploy" });
+    expect(buildCall(["runbook_list"]).args).toEqual({});
     expect(buildCall(["task_add", "Fix #372", "Make the CLI"]).args).toEqual({ title: "Fix #372", text: "Make the CLI" });
     expect(buildCall(["task_add", "T", "body", "--dueAt", "2026-12-06T09:00Z"]).args).toEqual({ title: "T", text: "body", dueAt: "2026-12-06T09:00Z" });
     expect(buildCall(["task_finish", "t-1", "done"]).args).toEqual({ id: "t-1", ok: true, result: "done" });

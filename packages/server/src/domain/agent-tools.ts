@@ -4,6 +4,7 @@ import { BROWSER_LIMITS, cleanReportText, ROOM_PURPOSE_MAX, isValidId, PROMISE_L
 import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js";
 import type { VaultTools } from "./vault-tools.js";
 import type { FileTools } from "./file-tools.js";
+import type { SelfEdit } from "./self-edit.js";
 import type { TaskTools } from "./task-tools.js";
 
 
@@ -150,7 +151,7 @@ function guessedId(memory: MemoryStore, ctx: ToolContext, raw: unknown): unknown
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools, report?: (ctx: ToolContext, text: string) => string, audit?: AuditLog): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools, report?: (ctx: ToolContext, text: string) => string, audit?: AuditLog, selfEdit?: SelfEdit): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args, io) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (guarded(ctx) && GATED.has(name) && !(ctx.memberDm === true && MEMBER_DM_TOOLS.has(name))) throw new Error("not available while handling untrusted input");
@@ -319,6 +320,13 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
       case "task_finish":
         if (!taskTools) throw new Error("unknown tool");
         return taskTools.call(ctx, name, args);
+      case "self_update":
+      case "runbook_list":
+      case "runbook_read":
+      case "runbook_write":
+      case "runbook_delete":
+        if (!selfEdit) throw new Error("unknown tool");
+        return selfEdit.call(ctx, name, args);
       case "fetch_file":
       case "share_file":
         if (!files) throw new Error("unknown tool");
