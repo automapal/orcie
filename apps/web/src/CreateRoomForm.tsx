@@ -19,7 +19,7 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
 
   // #229 slice 2: each ticked connected agent is asked about in turn (the room's messages go to its service); Cancel on any
   // of them creates nothing and leaves the form as it was.
-  const connected = chosen.flatMap((id) => { const a = agents.find((x) => x.id === id); const c = connectorOf(a); return a && c ? [{ id, name: a.name, host: c.host }] : []; });
+  const connected = chosen.flatMap((id) => { const a = agents.find((x) => x.id === id); const c = connectorOf(a); return a && c ? [{ id, name: a.name, service: c.service }] : []; });
   const [asking, setAsking] = useState<number | undefined>(undefined);
   function submit(e?: FormEvent) {
     e?.preventDefault();
@@ -63,7 +63,7 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
         <button type="button" data-testid="room-create" disabled={!valid || busy} onClick={() => submit()}>{tr(busy ? "room.create.creating" : "room.create.submit")}</button>
         <button type="button" data-testid="form-cancel" onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
-      {ask ? <ConnectorConsent key={ask.id} agentName={ask.name} host={ask.host} where={{ kind: "room", name: title.trim() }}
+      {ask ? <ConnectorConsent key={ask.id} agentName={ask.name} service={ask.service} where={{ kind: "room", name: title.trim() }}
         onCancel={() => setAsking(undefined)}
         onConfirm={() => { if (asking! + 1 < connected.length) setAsking(asking! + 1); else void create(); }} /> : null}
       {!valid && !busy ? <p className="hint" data-testid="room-create-why">{title.length > ROOM_TITLE_MAX ? tr("room.create.tooLong", { max: ROOM_TITLE_MAX }) : tr("room.create.needName")}</p> : null}

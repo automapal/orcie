@@ -2853,9 +2853,15 @@
  "connected.untrusted": "untrusted reply",
  "connected.untrusted.title": "This reply comes from an outside service. Orcie cannot check it, so treat it as untrusted.",
  "connected.consent.title": "Send messages to a service",
- "connected.consent.dm": "Messages in your DM with {agent} will be sent to {host}. Continue?",
- "connected.consent.room": "Messages posted in {room} from now on will be sent to {host} for {agent}. Continue?",
+ "connected.consent.dm": "Messages in your DM with {agent} will be sent to the {service} service. Continue?",
+ "connected.consent.room": "Messages posted in {room} from now on will be sent to the {service} service for {agent}. Continue?",
  "connected.consent.hint": "Its replies are marked as untrusted. Orcie can't check what the service says.",
  "connected.consent.yes": "Allow",
- "connected.endpoint.placeholder": "https://agent.example.com/v1"
+ "connected.endpoint.placeholder": "https://agent.example.com/v1",
+ "connected.service": "Service name",
+ "connected.service.placeholder": "Acme Cloud",
+ "connected.credential.for": "New credential for {name}",
+ "connected.signin": "Sign in",
+ "connected.signinFailed": "{name} was added, but signing in to the service failed. Sign in again below.",
+ "connected.nameTaken": "An agent with that name already exists. Pick another name."
 }

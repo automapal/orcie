@@ -1521,7 +1521,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   hiddenNote={sharedPick(selected).hiddenNote}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
                   onAdd={async (id, opts) => { await api.addRoomMember(selected.id, id, opts); await refreshConversations(); }}
-                  connectorHost={(id) => connectorOf(allAgents.find((a) => a.id === id))?.host}
+                  connectorService={(id) => connectorOf(allAgents.find((a) => a.id === id))?.service}
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}
                   onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }}
                   trusted={(selected as { trusted?: boolean }).trusted === true}

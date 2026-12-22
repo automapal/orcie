@@ -81,7 +81,7 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
       )}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="safety-note">{note.text}</p> : null}
       <HostAgentsSection api={api} onSignedOut={onSignedOut} readOnly={readOnly} />
-      {"connectors" in api ? <ConnectedAgentsSection api={api as never} onSignedOut={onSignedOut} readOnly={readOnly} /> : null}
+      {"connectAgent" in api ? <ConnectedAgentsSection api={api as never} onSignedOut={onSignedOut} readOnly={readOnly} /> : null}
     </>
   );
 }

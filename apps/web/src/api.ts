@@ -1922,14 +1922,13 @@ export class Api {
   async setSafety(on: boolean): Promise<RelaxedView> {
     return relaxedOf(await this.call<unknown>("PUT", "/api/safety/relaxed", { on: on === true }));
   }
-  /** #229 (stub until the server contract lands): connected service agents. `undefined` when not served. */
-  async connectors(): Promise<readonly import("./ConnectedAgents").ConnectorView[] | undefined> {
-    try { return await this.call<import("./ConnectedAgents").ConnectorView[]>("GET", "/api/connectors"); }
-    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  /** #229: add a connected agent. `consent: true` records the owner's consent for its DM; the agent starts "login expired". */
+  async connectAgent(body: import("./ConnectedAgents").ConnectBody): Promise<AgentView> {
+    return (await this.call<{ agent: AgentView }>("POST", "/api/connectors", { name: body.name, service: body.service, url: body.url, consent: true })).agent;
   }
-  /** #229 (stub): the credential is sent once and never read back; the server answers with the name, host and status only. */
-  async connectAgent(body: import("./ConnectedAgents").ConnectBody): Promise<import("./ConnectedAgents").ConnectorView> {
-    return this.call("POST", "/api/connectors", body);
+  /** #229: the credential is sent once, as {token}, and never read back. */
+  async signInConnector(agentId: string, token: string): Promise<AgentView> {
+    return (await this.call<{ agent: AgentView }>("POST", `/api/connectors/${Api.id(agentId)}/signin`, { token })).agent;
   }
   /** D114: host agents (Claude Code in tmux on the owner's Mac, no container). Off by default; `undefined` when not served. */
   async hostAgents(): Promise<HostAgentsState | undefined> {
