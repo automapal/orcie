@@ -89,7 +89,11 @@ curl -s http://<bridge-host>:4000/v1/messages -H 'authorization: Bearer <bridge-
   Orcie is not `master_key`.
 - **Adding the bridge is refused as not the Anthropic API** (`local_not_anthropic_api`). Either `/v1/models` listed no
   model, or `/v1/messages` did not answer in the Anthropic shape. Run the two `curl` calls above to see which.
-- **Adding it is refused as a bad address** (`local_bad_url`). The URL is plain `http` to a public address, or a
-  link-local one. Use a private address or `https`.
+- **Adding it is refused as a bad address** (`local_bad_url`). One of these is the cause:
+  - The URL is plain `http` to a public address. Use `https`, or put the bridge on a private, loopback or `.local`
+    address.
+  - The address is link-local or a cloud metadata address (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`). These are
+    never allowed, not even over `https`. Bind the bridge to another address.
+  - The URL is malformed: it is not `http` or `https`, or it carries a user name, password, query string or `#` part.
 
 [automapal-orcie-be-2]
