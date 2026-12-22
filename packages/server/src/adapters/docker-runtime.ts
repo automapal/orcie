@@ -210,6 +210,12 @@ export function sudoUserScript(uid: string, gid: string): string {
 export const HOST_BLOCK_CHAIN = "ORCIE-HOSTBLOCK";
 /** The label saying a container was made with the host block's marker volume (recreated when it differs). */
 export const HOST_BLOCK_LABEL = "com.automapal.orcie.hostblock";
+/** #2700: set on the host block's helper container, with the agent's id (it names which agent's helper this is). */
+export const HOST_BLOCK_HELPER_LABEL = "com.automapal.orcie.hostblock-helper";
+/**
+ * #2700: the helper's container name. A "." can't be in an agent id (ID_PATTERN), so no agent's own container can have it.
+ */
+export const hostBlockHelperName = (workspaceId: string, agentId: string) => `${containerName(workspaceId, agentId)}.hostblock`;
 /** Where the agent sees the marker volume, read-only (packages/agent/src/host-block.ts). */
 export const HOST_BLOCK_DIR = "/run/orcie-hostblock";
 /** The host block failed or couldn't be checked: the agent waits and never starts (fail closed), and the start says why. */
@@ -487,7 +493,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   /**
    * D121: the host block's marker volume for this agent, ours by label (one named like it but not ours is refused). `fresh`
    * (before every `docker run` of the agent, QA on 93ebb907): the volume is removed and made again empty, so no marker from an
-   * earlier run is there when the new one starts. It is in no container's use at that point: the old agent is already gone.
+   * earlier run is there when the new one starts. The old agent is already gone at that point; a helper left over from an
+   * earlier start (#2700) is removed first, or the volume would stay in use and every later start would fail.
    */
   async function ensureHostBlockVolume(agentId: string, fresh = false): Promise<string> {
     const vol = `${nameOf(agentId)}-hostblock`;
@@ -495,10 +502,29 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     if (r.code === 0) {
       if (r.stdout.trim() !== opts.workspaceId) throw new Error("container runtime refused: a volume with this name is not ours (D34)");
       if (!fresh) return vol;
+      await clearHostBlockHelpers(agentId, vol);
       await must(["volume", "rm", vol]);
     }
     await must(["volume", "create", "--label", label, vol]);
     return vol;
+  }
+  /**
+   * #2700 (8089's fe outage): removes this agent's leftover host-block helpers. A helper whose run was cut off (the 60 s
+   * timeout kills only the CLI, so --rm never happens) can stay in Created or Exited, keep the marker volume in use and fail
+   * every later `volume rm`. Only helpers of ours: our workspace label (D34, re-read per container, not only the filter) and
+   * either the helper label naming this agent or, for one made before helpers had that label, this agent's marker volume at
+   * the helper's own mount point (/out; the agent mounts it elsewhere). Anything else using the volume is left alone.
+   */
+  async function clearHostBlockHelpers(agentId: string, vol: string): Promise<void> {
+    const r = await exec(["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
+    if (r.code !== 0) return;
+    for (const id of r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x))) {
+      const i = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}|{{index .Config.Labels "${HOST_BLOCK_HELPER_LABEL}"}}|{{range .Mounts}}{{.Name}}={{.Destination}}\t{{end}}`, id]);
+      if (i.code !== 0) continue;
+      const [ws, helper, mounts = ""] = i.stdout.trim().split("|");
+      if (ws !== opts.workspaceId) continue;
+      if (helper === agentId || mounts.split("\t").includes(`${vol}=/out`)) await exec(["rm", "--force", id]);
+    }
   }
   /**
    * D152: the read-only volumes of Orcie's own files for this image: one per directory that exists in it, named by the image id,
@@ -561,13 +587,17 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     const stamp = await runStampOf(id);
     if (!stamp) throw new HostBlockError();
     const vol = await ensureHostBlockVolume(agentId);
+    // #2700: one helper per agent, by name and label; one left from an earlier start goes first, and this one goes if it fails.
+    await clearHostBlockHelpers(agentId, vol);
     const r = await exec([
-      "run", "--rm", "--label", label, "--network", `container:${id}`, "--user", "0",
+      "run", "--rm", "--name", hostBlockHelperName(opts.workspaceId, agentId), "--label", label, "--label", `${HOST_BLOCK_HELPER_LABEL}=${agentId}`,
+      "--network", `container:${id}`, "--user", "0",
       "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW", "--security-opt", "no-new-privileges", "--read-only",
       // The stamp is the helper's only input, checked by its pattern here and again in the script.
       "--env", `ORCIE_HOSTBLOCK_STAMP=${stamp}`, "--env", `ORCIE_HOSTBLOCK_PORTS=${hostProbePorts(hb.ports)}`, "--env", `ORCIE_HOSTBLOCK_EXTRA=${extra}`,
       "--mount", `type=volume,src=${vol},dst=/out`, "--entrypoint", "node", "--", hb.image, "-e", HOST_BLOCK_SCRIPT,
     ], undefined, 60_000);
+    if (r.code !== 0) await clearHostBlockHelpers(agentId, vol);
     if (r.code === HOST_REACHABLE_EXIT) { console.error(`host block: an agent can still reach the host: ${r.stderr.trim().slice(0, 300)}`); throw new HostReachableError(); }
     if (r.code !== 0) { console.error(`host block failed for an agent: ${r.stderr.trim().slice(0, 300)}`); throw new HostBlockError(); }
     // Read back from the agent's side: the marker must now name this run, and the run must still be the same one.

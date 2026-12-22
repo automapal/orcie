@@ -1,7 +1,7 @@
 // D121, Docker Desktop: every agent container is blocked from the host before its service starts, on every start, fail closed.
 import { describe, it, expect } from "vitest";
 import { Script } from "node:vm";
-import { createDockerRuntime as createRuntimeOn, enginePlan, isDockerDesktop, DOCKER_DESKTOP_VM_RANGE, HOST_BLOCK_CHAIN, HOST_REACHABLE_EXIT, hostProbePorts, HOST_BLOCK_DIR, HOST_BLOCK_LABEL, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
+import { createDockerRuntime as createRuntimeOn, enginePlan, isDockerDesktop, DOCKER_DESKTOP_VM_RANGE, HOST_BLOCK_CHAIN, HOST_REACHABLE_EXIT, hostProbePorts, HOST_BLOCK_DIR, HOST_BLOCK_LABEL, HOST_BLOCK_HELPER_LABEL, hostBlockHelperName, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import { LINUX } from "./linux-platform.js";
 import type { ContainerSpec } from "../src/ports.js";
 import { withNets } from "./fake-nets.js";
@@ -142,6 +142,91 @@ describe("host block on Docker Desktop (D121)", () => {
     expect(probe).toBeLessThan(HOST_BLOCK_SCRIPT.indexOf('writeFileSync("/out/ready"'));
     expect(HOST_BLOCK_SCRIPT).toContain(`process.exit(${HOST_REACHABLE_EXIT})`);
     expect(HOST_BLOCK_SCRIPT).toContain("bad ports");
+  });
+});
+
+// #2700 (8089's fe outage): a helper whose run was cut off stayed in Created, kept the marker volume in use, and every later
+// start failed at `volume rm` ("volume is in use") for 38 turns.
+describe("a leftover host-block helper never blocks later starts (#2700)", () => {
+  const VOL = "automapal-orcie-default-alice-hostblock";
+  type C = { id: string; ws: string; helper?: string; mounts: string[] }; // mounts as "<volume>=<destination>"
+  /** docker() plus other containers that can hold the marker volume; `leave[i]` true: the i-th helper run is cut off and stays. */
+  function held(cs: C[], leave: boolean[] = []) {
+    const base = docker();
+    let n = 0;
+    const exec: Exec = async (a) => {
+      const out = (stdout = "", code = 0, stderr = "") => ({ code, stdout, stderr });
+      if (a[0] === "ps") {
+        base.calls.push([...a]);
+        const f = a.flatMap((x, i) => (a[i - 1] === "--filter" ? [x] : []));
+        const lab = f.find((x) => x.startsWith("label="))?.slice(6), vol = f.find((x) => x.startsWith("volume="))?.slice(7);
+        return out(cs.filter((c) => (!lab || lab === `${WORKSPACE_LABEL}=${c.ws}`) && (!vol || c.mounts.some((m) => m.startsWith(`${vol}=`)))).map((c) => c.id).join("\n"));
+      }
+      const c = cs.find((x) => x.id === a.at(-1));
+      if (a[0] === "container" && a[1] === "inspect" && c) { base.calls.push([...a]); return out(`${c.ws}|${c.helper ?? "<no value>"}|${c.mounts.map((m) => `${m}\t`).join("")}\n`); }
+      if (a[0] === "rm" && c) { base.calls.push([...a]); cs.splice(cs.indexOf(c), 1); return out(); }
+      if (a[0] === "volume" && a[1] === "rm" && cs.some((x) => x.mounts.some((m) => m.startsWith(`${a.at(-1)}=`)))) { base.calls.push([...a]); return out("", 1, `Error response from daemon: remove ${a.at(-1)}: volume is in use - [${cs[0]!.id}]`); }
+      if (a[0] === "run" && a.includes("--rm") && leave[n++]) {
+        base.calls.push([...a]);
+        const l = a[a.indexOf(`--label`, a.indexOf("--label") + 1) + 1]!;
+        cs.push({ id: `dead0000000${n}`, ws: "default", helper: l.slice(l.indexOf("=") + 1), mounts: [`${VOL}=/out`] });
+        return out("", 1, "signal: killed"); // the 60 s timeout: the CLI is killed, the container stays
+      }
+      return base.exec(a);
+    };
+    return { exec, calls: base.calls, helperRuns: base.helperRuns };
+  }
+  it("a helper stuck in Created (with or without the helper label) is removed before the volume is emptied, and the start succeeds", async () => {
+    const cs: C[] = [
+      { id: "c0ffee000001", ws: "default", mounts: [`${VOL}=/out`] }, // made before helpers had a name and label (as on 8089)
+      { id: "c0ffee000002", ws: "default", helper: "alice", mounts: [`${VOL}=/out`] },
+    ];
+    const d = held(cs);
+    await rt(d.exec).ensure(spec);
+    expect(cs).toEqual([]);
+    const rmAt = d.calls.findIndex((c) => c[0] === "volume" && c[1] === "rm");
+    for (const id of ["c0ffee000001", "c0ffee000002"]) {
+      const at = d.calls.findIndex((c) => c[0] === "rm" && c.includes("--force") && c.at(-1) === id);
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(at).toBeLessThan(rmAt);
+    }
+    // the listing only asks for ours (D34), and each one is read again before it is removed
+    const ps = d.calls.find((c) => c[0] === "ps")!;
+    expect(ps.filter((_, i) => ps[i - 1] === "--filter")).toEqual([`label=${WORKSPACE_LABEL}=default`]);
+    // the helper now has a name no agent can have, and says whose it is
+    const [h] = d.helperRuns();
+    expect(h).toEqual(expect.arrayContaining(["--name", `${hostBlockHelperName("default", "alice")}`, "--label", `${HOST_BLOCK_HELPER_LABEL}=alice`]));
+    expect(hostBlockHelperName("default", "alice")).toBe("automapal-orcie-default-alice.hostblock");
+  });
+  it("D34: a container that isn't ours, or ours but not a helper, is never removed (the start fails as before)", async () => {
+    const foreign: C[] = [{ id: "f0f0f0000001", ws: "other", helper: "alice", mounts: [`${VOL}=/out`] }];
+    const a = held(foreign);
+    await expect(rt(a.exec).ensure(spec)).rejects.toThrow(/volume/);
+    expect(foreign).toHaveLength(1);
+    expect(a.calls.some((c) => c[0] === "rm")).toBe(false);
+    // ours by label, but mounting the volume where the agent does, with no helper label: not a helper
+    const agentLike: C[] = [{ id: "a9e000000001", ws: "default", mounts: [`${VOL}=${HOST_BLOCK_DIR}`] }];
+    const b = held(agentLike);
+    await expect(rt(b.exec).ensure(spec)).rejects.toThrow(/volume/);
+    expect(agentLike).toHaveLength(1);
+    expect(b.calls.some((c) => c[0] === "rm")).toBe(false);
+    // another agent's helper (listed too, since the listing is by our label only) is left alone, and alice starts
+    const bob: C[] = [{ id: "b0b000000001", ws: "default", helper: "bob", mounts: ["automapal-orcie-default-bob-hostblock=/out"] }];
+    const c = held(bob);
+    await rt(c.exec).ensure(spec);
+    expect(bob).toHaveLength(1);
+    expect(c.calls.some((x) => x[0] === "rm")).toBe(false);
+  });
+  it("a helper run that is cut off is removed at once: that start fails closed, the next one works", async () => {
+    const cs: C[] = [];
+    const d = held(cs, [true]);
+    const r = rt(d.exec);
+    await expect(r.ensure(spec)).rejects.toMatchObject({ code: "host_block_failed" });
+    expect(cs).toEqual([]); // removed right after the failed run, not left for the next start
+    const runAt = d.calls.findIndex((c) => c[0] === "run" && c.includes("--rm"));
+    expect(d.calls.findIndex((c, i) => i > runAt && c[0] === "rm" && c.at(-1) === "dead00000001")).toBeGreaterThan(runAt);
+    await r.ensure(spec);
+    expect(d.helperRuns()).toHaveLength(2);
   });
 });
 
