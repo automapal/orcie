@@ -375,7 +375,9 @@ export async function collectWork({ token, releases, unreleased, head, now = Dat
   if (!token) return { error: "the work board needs GitHub access (the repo is private): set GH_TOKEN or run gh auth login" };
   if (workCache && now - workCache.at < 60_000) return workCache.work;
   const board = await gh(`/issues/${BOARD_ISSUE}`, token, fetchImpl);
-  const open = (await gh("/issues?state=open&per_page=100&sort=updated", token, fetchImpl)).map(itemOf);
+  // GitHub's issue list includes pull requests and pages at 100: read up to 5 pages so no open issue is cut off (#621).
+  const open = [];
+  for (let page = 1; page <= 5; page++) { const got = await gh(`/issues?state=open&per_page=100&sort=updated&page=${page}`, token, fetchImpl); open.push(...got.map(itemOf)); if (got.length < 100) break; }
   const pulls = (await gh("/pulls?state=open&per_page=100", token, fetchImpl)).map(itemOf);
   const byNum = new Map(open.map((i) => [i.number, i]));
   for (const p of pulls) byNum.set(p.number, { ...byNum.get(p.number), ...p, pr: true });
@@ -401,7 +403,7 @@ export async function collectWork({ token, releases, unreleased, head, now = Dat
     pulls: pulls.map((p) => ({ number: p.number, title: p.title, by: p.by, branch: p.branch, url: p.url, updatedAt: p.updatedAt, onBoard: rows.some((r) => pullsFor([r.now, ...r.next].join(" "), [p]).length > 0) })),
     counts: { on: team.filter((t) => t.track.state === "on").length, risk: team.filter((t) => t.track.state === "risk").length, off: team.filter((t) => t.track.state === "off").length } };
   const stageOfSha = (sha) => stageOf({ state: "closed" }, { shas: [sha], releases, unreleased, inRelease });
-  try { work.graph = await featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now }); } catch (e) { work.graphError = `feature map unavailable (${e.message})`; }
+  try { work.graph = await featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now, todo: unowned.map((i) => i.number) }); } catch (e) { work.graphError = `feature map unavailable (${e.message})`; }
   workCache = { at: now, work };
   return work;
 }
@@ -438,11 +440,14 @@ const short = (who) => String(who ?? "").replace(/^automapal-(?:orcie-)?/, "");
  *  ordered so its boxes sit under the boxes they link to (fewer crossing lines).
  *  item(n): an issue or PR with its stage; prCommits: Map(PR number -> [{ sha, message }], oldest first);
  *  stageOfSha(sha) -> { stage: "merged" | "released", version? }. */
-export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item, stageOfSha = () => ({ stage: "merged" }), maxCommits = MAP_COMMITS, maxMerged = MAP_MERGED, now = Date.now(), hideReleased = true }) {
+export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item, stageOfSha = () => ({ stage: "merged" }), maxCommits = MAP_COMMITS, maxMerged = MAP_MERGED, now = Date.now(), hideReleased = true, todo = [] }) {
   const isIssue = (n) => n !== BOARD_ISSUE && !pulls.some((p) => p.number === n) && !item(n).pr;
-  const features = new Set(); const tasks = new Map(); let commits = [];
+  const features = new Set(); const tasks = new Map(); let commits = []; const named = new Set();
   const cells = rows.flatMap((r) => [r.now, ...r.next].filter(Boolean).map((cell) => ({ who: r.who, cell })));
-  for (const { cell } of cells) for (const n of refsOf(cell)) if (isIssue(n)) features.add(n);
+  for (const { cell } of cells) for (const n of refsOf(cell)) if (isIssue(n)) { features.add(n); named.add(n); }
+  // Owner #621: "why are there no todo features in the dashboard, yet there are so many issues in github". Open issues the
+  // board does not name are features too: to do, nobody on them yet. [automapal-orcie-lead]
+  for (const n of todo) if (isIssue(n)) features.add(n);
   // Open pull requests: the ones a cell names (they belong to the cell's issues too) and the ones naming a feature.
   for (const p of pulls) {
     const via = cells.filter(({ cell }) => pullsFor(cell, [p]).length);
@@ -473,10 +478,11 @@ export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item,
   }
   // Owner #598: "for features that are already released, you can remove it from the map". A released feature with no open
   // pull request leaves the map (with its planned cells), and so do released tasks and their commits; the count stays.
+  // Owner #621: only a closed issue is done. An open one whose earlier slices shipped still has work left, so it stays.
   let releasedHidden = 0;
   if (hideReleased) {
     const openFor = new Set([...tasks.values()].filter((t) => t.stage === "pr").flatMap((t) => t.features));
-    for (const n of [...features]) if (item(n).stage === "released" && !openFor.has(n)) { features.delete(n); releasedHidden++; }
+    for (const n of [...features]) if (item(n).stage === "released" && !item(n).open && !openFor.has(n)) { features.delete(n); releasedHidden++; }
     for (const [id, t] of tasks) { t.features = t.features.filter((n) => features.has(n)); if (t.stage === "released" || !t.features.length) tasks.delete(id); }
     commits = commits.filter((c) => tasks.has(c.task) && c.stage !== "released");
   }
@@ -523,7 +529,8 @@ export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item,
   };
   return {
     releasedHidden,
-    features: F.map((n) => { const it = item(n); return { id: `f:${n}`, number: n, title: it.title, url: it.url, stage: it.stage, ...(it.version ? { version: it.version } : {}), ...(it.via ? { via: it.via } : {}), detail: featureDetail(n) }; }),
+    features: F.map((n) => { const it = item(n); const todoStill = it.open && !it.pr && (it.stage === "released" || it.stage === "merged");
+      return { id: `f:${n}`, number: n, title: it.title, url: it.url, stage: todoStill ? "issue" : it.stage, ...(it.version ? { version: it.version } : {}), ...(todoStill ? { shipped: it.stage } : {}), ...(!named.has(n) ? { unowned: true } : {}), ...(it.via ? { via: it.via } : {}), detail: featureDetail(n) }; }),
     tasks: tOrder.map((t) => ({ ...t, who: t.who ? short(t.who) : undefined, features: t.features.map((n) => `f:${n}`), detail: taskDetail(t) })),
     commits: cOrder.map(({ task, by, ...c }) => ({ ...c, tasks: [task], ...(by ? { agent: `a:${by}` } : {}) })),
     agents: [...aPos.keys()].sort((a, b) => mean(aPos.get(a)) - mean(aPos.get(b))).map((a) => ({ id: `a:${a}`, label: short(a), commits: aPos.get(a).length })),
@@ -531,14 +538,14 @@ export function buildGraph({ rows, pulls, prCommits = new Map(), log = [], item,
 }
 const prCommitCache = new Map();
 /** Fetches the open pull requests' commits (cached per head commit) and builds the map. */
-async function featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now }) {
+async function featureGraph({ rows, pulls, log, item, stageOfSha, token, fetchImpl, now, todo }) {
   const prCommits = new Map();
   for (const p of pulls.slice(0, 40)) {
     const key = `${p.number}@${p.head}`;
     if (!prCommitCache.has(key)) { try { prCommitCache.set(key, (await gh(`/pulls/${p.number}/commits?per_page=100`, token, fetchImpl)).map((c) => ({ sha: c.sha, message: c.commit?.message ?? "" }))); } catch { prCommitCache.set(key, []); } }
     prCommits.set(p.number, prCommitCache.get(key));
   }
-  return buildGraph({ rows, pulls, prCommits, log, item, stageOfSha, now });
+  return buildGraph({ rows, pulls, prCommits, log, item, stageOfSha, now, todo });
 }
 /** For tests: forget the cached board. */
 export const resetWorkCache = () => { workCache = undefined; itemCache = new Map(); };
@@ -673,7 +680,8 @@ function commitRow(c) {
   return row;
 }
 const STAGE = { issue: "issue open", pr: "PR open", merged: "on main, not released", released: "released", closed: "closed", unknown: "?" };
-const stageText = (i) => i.stage === "released" ? "released " + i.version : i.via?.length ? "PR " + i.via.map((n) => "#" + n).join(", ") + " open" : STAGE[i.stage] || i.stage;
+const stageText = (i) => (i.stage === "released" ? "released " + i.version : i.via?.length ? "PR " + i.via.map((n) => "#" + n).join(", ") + " open" : STAGE[i.stage] || i.stage)
+  + (i.shipped ? " (an earlier part " + (i.shipped === "released" ? "released " + (i.version || "") : "is on main") + ")" : "") + (i.unowned ? ", not on the board" : "");
 const chip = (i) => $("a", { class: "chip s-" + i.stage, href: i.url, target: "_blank", rel: "noopener", title: i.title || "" }, $("i", {}), "#" + i.number + " · " + stageText(i));
 const SVGNS = "http://www.w3.org/2000/svg";
 const CSTAGE = { issue: "planned, no PR yet", pr: "PR open", merged: "on main, not released", released: "released" };

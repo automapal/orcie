@@ -164,7 +164,7 @@ test("the work board: rows, item stages, PRs and open issues nobody has; no toke
   assert.match((await collectWork({ releases: [], unreleased: [] })).error, /GH_TOKEN/);
   const answers = {
     "/issues/232": { number: 232, body: BOARD, updated_at: "2026-12-22T00:58:00Z" },
-    "/issues?state=open&per_page=100&sort=updated": [
+    "/issues?state=open&per_page=100&sort=updated&page=1": [
       { number: 562, title: "[automapal-orcie-lead] OpenAI-only servers", state: "open", html_url: "u562", updated_at: "2026-12-22T00:00:00Z" },
       { number: 232, title: "board", state: "open", html_url: "u232" },
       { number: 300, title: "Nobody has me", state: "open", html_url: "u300", updated_at: "2026-12-20T00:00:00Z" },
@@ -302,4 +302,19 @@ test("commitHeat buckets commits per agent by UTC day and hour, merges apart, bo
   const page = html({ at: new Date(now).toISOString(), heat: h, unreleased: [], releases: [], notes: [], gate: { state: "open" }, testServer: {} });
   assert.match(page, /function heatmap\(app\)/); assert.match(page, /"be-4"/);
   assert.match(text({ at: "x", heat: h, unreleased: [], releases: [], notes: [], gate: { state: "open" }, testServer: {} }), /fe-3 .* QUIET/);
+});
+
+// [automapal-orcie-lead] owner #621: "why are there no todo features in the dashboard, yet there are so many issues in github".
+test("feature map (#621): an open issue whose earlier slices shipped stays as to-do; open issues off the board are features too", () => {
+  const rows = [{ who: "automapal-orcie-be", now: "#229 slice 2", next: ["#194"] }];
+  const log = [{ sha: "d".repeat(40), subject: "[automapal-orcie-be] #229: slice 1 (#600)", body: "" }, { sha: "e".repeat(40), subject: "[automapal-orcie-be] #194: walk (#613)", body: "" }];
+  const item = (n) => ({ number: n, title: `t${n}`, url: `u${n}`, stage: n === 229 || n === 194 ? "released" : "issue", version: "0.1.9", open: n !== 194, pr: false });
+  const g = buildGraph({ rows, pulls: [], log, item, todo: [300, 301], stageOfSha: () => ({ stage: "released", version: "0.1.9" }) });
+  const f = Object.fromEntries(g.features.map((x) => [x.id, x]));
+  assert.deepEqual(Object.keys(f).sort(), ["f:229", "f:300", "f:301"], "closed #194 is done; open #229 stays; #300 and #301 come from GitHub");
+  assert.equal(g.releasedHidden, 1);
+  assert.equal(f["f:229"].stage, "issue"); assert.equal(f["f:229"].shipped, "released"); assert.equal(f["f:229"].unowned, undefined);
+  assert.equal(f["f:300"].unowned, true);
+  assert.deepEqual(f["f:300"].detail.gap, ["nothing on the board works on it yet"]);
+  assert.ok(g.tasks.some((t) => t.id === "plan:229:automapal-orcie-be"), "the board's slice-2 cell is a planned task");
 });
