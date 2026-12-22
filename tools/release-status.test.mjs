@@ -232,3 +232,31 @@ test("feature map: features from the board, tasks from open and merged PRs, comm
   const page = html({ at: "x", releases: [], unreleased: [], gate: { state: "ok" }, testServer: { url: "x" }, notes: [], next: "", work: { team: [], unowned: [], pulls: [], counts: {}, graph: { ...g, features: [{ ...g.features[0], title: "</script><b>x" }] } } });
   assert.ok(!page.includes("</script><b>x"), "map text is escaped on the page");
 });
+
+test("feature map detail (#576): a click shows the gap, who is on it, and what blocks it, not a link away", () => {
+  const now = Date.parse("2026-12-22T06:00:00Z");
+  const rows = [{ who: "automapal-orcie-be", now: "#562 bridge (PR #580), waiting on commander", next: ["#455"] }, { who: "automapal-orcie-fe", now: "#568", next: [] }];
+  const pulls = [{ number: 580, title: "#562: bridge", url: "u580", by: "automapal-orcie-be", updatedAt: "2026-12-21T20:00:00Z" }];
+  const log = [{ sha: "c".repeat(40), subject: "[automapal-orcie-fe] #568: panel (#578)", body: "" }, { sha: "d".repeat(40), subject: "[automapal-orcie-be] #570: x (#571)", body: "" }];
+  const item = (n) => ({ number: n, title: `t${n}`, url: `u${n}`, stage: n === 570 ? "released" : "issue", version: n === 570 ? "0.1.9" : undefined, open: n !== 570, pr: n === 580 });
+  const rows2 = [...rows, { who: "automapal-orcie-be-2", now: "#570 follow-up", next: [] }];
+  const g = buildGraph({ rows: rows2, pulls, log, item, now, stageOfSha: (sha) => (sha.startsWith("d") ? { stage: "released", version: "0.1.9" } : { stage: "merged" }) });
+  const f = Object.fromEntries(g.features.map((x) => [x.id, x.detail]));
+  assert.deepEqual(f["f:562"].gap, ["PR #580 is open: waiting for review and merge"]);
+  assert.deepEqual(f["f:562"].people.map((p) => [p.who, p.slot]), [["be", "Now"]]);
+  assert.match(f["f:562"].blockers.join("\n"), /be \(Now\): waiting on, “#562 bridge/);
+  assert.match(f["f:562"].blockers.join("\n"), /PR #580 has not moved for 10 h/);
+  assert.deepEqual(f["f:568"].gap, ["PR #578 is on main: waiting for the next release", "more planned by fe: no new pull request yet"]);
+  assert.deepEqual(f["f:455"].gap, ["no pull request yet (planned by be)"]);
+  assert.deepEqual(f["f:455"].people.map((p) => [p.who, p.slot]), [["be", "Next"]]);
+  assert.deepEqual(f["f:455"].blockers, []);
+  assert.match(f["f:570"].gap[0], /^done: the issue is closed \(released 0\.1\.9\)/);
+  const t = Object.fromEntries(g.tasks.map((x) => [x.id, x.detail]));
+  assert.deepEqual(t["p:580"].people.map((p) => p.who), ["be"]);
+  assert.equal(t["p:580"].blockers.length, 2);
+  assert.deepEqual(t["p:578"].people.map((p) => [p.who, p.slot]), [["fe", "author"]]);
+  const page = html({ at: "x", releases: [], unreleased: [], gate: { state: "ok" }, testServer: { url: "x" }, notes: [], next: "", work: { team: [], unowned: [], pulls: [], counts: {}, graph: g } });
+  assert.match(page, /role: "button"/, "boxes are buttons that open the panel");
+  assert.ok(!/\$\(n\.url \? "a"/.test(page), "boxes no longer link away");
+  assert.match(page, /Open on GitHub/, "the GitHub link moved into the panel");
+});
