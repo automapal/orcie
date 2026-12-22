@@ -97,7 +97,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 
 ## 9. Tests
 1. Invite by identifier and accept; apply and approve; decline leaves nothing; an unanswered invite or application expires after 7 days; neither side alone, nor the cloud, joins an Orcie.
-2. Name statement: accepted only when signed by a key in a current root-signed list; refused for a key in no current list, a list not signed by the root, an expired statement, a statement for another name, a revoked instance, and a bare key with no statement. A later key change breaks the pairing and tells both owners.
+2. Name statement: accepted only when signed by a key in a current root-signed list; refused for a key in no current list, a list not signed by the root, an expired statement, a statement for another name, a revoked instance, and a bare key with no statement. A later key change is refused and audited and the pairing is left alone, so a new key at the peer's address can't cut a working pairing (peer-link.ts key pin; peers-relay key-pin test).
 3. Either side adds and removes its own agents with no consent and a notice on both sides; an `add` naming the other side's agent is refused and audited; a `remove` of the other side's agent is accepted only from the host and the copy says "removed by <host org>".
 4. Modes: the host's mode route answers 404 for a remote agent; a remote agent the guest set to listen only gets no turn when woken by the host, and its owner's own @mention in the copy wakes it.
 5. History before the join is never sent.

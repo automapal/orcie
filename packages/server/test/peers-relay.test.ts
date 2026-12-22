@@ -219,12 +219,18 @@ describe("D80: two Orcies pair and talk through the relay", () => {
     // Charlie (a different key) answers a stream meant for Alpha: Bravo's pairing with Alpha is pointed at Charlie, and
     // Charlie, for this test only, lets every header through its gate.
     await c.srv.peersForTest!.openGate();
+    const before = ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; state: string }[] }).peers.find((p) => p.id === ab.onAcceptor)?.state;
     const db = new DatabaseSync(join(b.dir, "orcie.db")); db.prepare("UPDATE peers SET address='relay:charlie' WHERE id=?").run(ab.onAcceptor); db.close();
     await b.srv.peersForTest!.reconnectNow();
-    const onB = ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean }[] }).peers;
+    const onB = ((await (await api(b, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean; state: string }[] }).peers;
     expect(onB.find((p) => p.id === ab.onAcceptor)?.connected).toBe(false);
     const a2 = openSqliteAudit(b.dir, "default"); const r = a2.recent(300); a2.close();
     expect(r.some((e) => e.kind === "peer.refused" && /relay:charlie presented a key other than the pinned one/.test(e.detail ?? ""))).toBe(true);
+    // C4 test 2: a key other than the pinned one is refused and audited, and the pairing is left alone: cutting it would let
+    // anyone who can answer at the peer's address end a working pairing. [automapal-orcie-be-3]
+    expect(before).toBeDefined();
+    expect(onB.find((p) => p.id === ab.onAcceptor)?.state).toBe(before);
+    expect(r.filter((e) => e.kind === "peer.cut")).toEqual([]);
   }, 40_000);
 
   it("a rename: the live peer gets the signed new address over the old tunnel, stores it and redials the new name", async () => {
