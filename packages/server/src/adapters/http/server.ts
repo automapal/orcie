@@ -4773,6 +4773,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             // #558: forgetting an endpoint drops its key and address; agents still on it fail their turns as unreachable, never move.
             if (!store.providerAccount("local", aid)) return send(res, 404, { error: "account_unknown", code: "account_unknown" });
             credentials.remove("provider", accountCredentialName("local", aid));
+            store.removeLocalEndpoint(aid); // always: an agent still on the account then fails as unreachable, never keeps calling the address
             if (store.agentsOnAccount("local", aid).length === 0) store.removeProviderAccount("local", aid);
             audit.record({ kind: "provider.account_removed", detail: `local ${aid}` }, clock.now());
             res.writeHead(204).end(); return;
@@ -5499,6 +5500,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           let hireAccount = typeof pickedAccount === "string" ? pickedAccount : undefined;
           if (hireAccount !== undefined) { const bad = await checkAccountPick(parsed.value.providerId, hireAccount); if (bad) return send(res, 400, bad); }
           else hireAccount = (await accountsOf(parsed.value.providerId)).find((x) => x.signedIn)?.id;
+          if (parsed.value.providerId === "local" && hireAccount !== undefined && !(store.localEndpoint(hireAccount)?.models ?? []).includes(hireModel)) return send(res, 400, { error: `that endpoint doesn't serve ${hireModel}`, code: "model_not_for_provider" });
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
           // Its own status per cap, so a client can tell "limit reached" from a bad body: 409 full, 429 too many this hour.
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);

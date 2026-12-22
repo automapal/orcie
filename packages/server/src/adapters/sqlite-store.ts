@@ -410,6 +410,9 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     setLocalEndpoint(accountId, e) {
       q("INSERT OR REPLACE INTO local_endpoints (workspace_id, account_id, base_url, has_key, models, tools_ok, last_check) VALUES (?,?,?,?,?,?,?)").run(workspaceId, accountId, e.baseUrl, e.hasKey ? 1 : 0, JSON.stringify(e.models), JSON.stringify(e.toolsOk), e.lastCheck);
     },
+    removeLocalEndpoint(accountId) {
+      q("DELETE FROM local_endpoints WHERE workspace_id=? AND account_id=?").run(workspaceId, accountId);
+    },
     removeProviderAccount(providerId, accountId) {
       if (providerId === "local") q("DELETE FROM local_endpoints WHERE workspace_id=? AND account_id=?").run(workspaceId, accountId);
       return Number(q("DELETE FROM provider_accounts WHERE workspace_id=? AND provider_id=? AND id=?").run(workspaceId, providerId, accountId).changes) > 0;

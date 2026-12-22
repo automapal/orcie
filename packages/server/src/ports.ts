@@ -137,6 +137,8 @@ export interface Store {
   /** #558: a local endpoint's address and last probe, by account id. */
   localEndpoint(accountId: string): LocalEndpointRow | undefined;
   setLocalEndpoint(accountId: string, e: LocalEndpointRow): void;
+  /** #558: drops the address (the account row stays while agents use it, then every turn fails as unreachable). */
+  removeLocalEndpoint(accountId: string): void;
   /** The active agents that run on this account. */
   agentsOnAccount(providerId: string, accountId: string): AgentRow[];
   /** The disk limit: the owner's size for /data. Undefined for an unknown or retired agent. */

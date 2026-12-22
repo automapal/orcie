@@ -13,7 +13,7 @@ import { ownerSession } from "./browser-auth.js";
 let dir = ""; let srv: RunningServer | undefined; const servers: http.Server[] = [];
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const s of servers.splice(0)) s.close(); if (dir) rmSync(dir, { recursive: true, force: true }); });
 
-async function upstream(ok = true) {
+async function upstream(ok = true, model = "qwen") {
   const seen: { path: string; headers: http.IncomingHttpHeaders }[] = [];
   const s = http.createServer((req, res) => {
     let t = ""; req.on("data", (d) => (t += d)); req.on("end", () => {
@@ -21,7 +21,7 @@ async function upstream(ok = true) {
       const b = t ? JSON.parse(t) : {};
       res.writeHead(ok ? 200 : 404, { "content-type": "application/json" });
       if (!ok) return void res.end("{}");
-      if (req.url === "/v1/models") return void res.end(JSON.stringify({ data: [{ id: "qwen" }] }));
+      if (req.url === "/v1/models") return void res.end(JSON.stringify({ data: [{ id: model }] }));
       const last = b.messages[b.messages.length - 1];
       const content = Array.isArray(last.content) ? [{ type: "text", text: "sunny" }] : b.tools ? [{ type: "tool_use", id: "t1", name: "get_weather", input: { city: "Paris" } }] : [{ type: "text", text: "hi" }];
       res.end(JSON.stringify({ type: "message", role: "assistant", content }));
@@ -103,5 +103,36 @@ describe("hiring onto a local endpoint (#558)", () => {
     expect([ok.status, await ok.text()].slice(0, 1)).toEqual([201]);
     const { usageCost } = await import("@orcie/contract");
     expect(usageCost("local", "qwen", 1000, 1000)).toBe(0);
+  });
+  const bootWithProvider = async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-local-"));
+    const providers = createProviderRegistry(); providers.register(new FakeProvider("claude"));
+    const { createLocalProvider } = await import("../src/adapters/local-provider.js");
+    const { FakeRuntime } = await import("../src/adapters/fake-runtime.js");
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude",
+      localProvider: (d) => createLocalProvider({ runtime: new FakeRuntime(), credentials: { get: () => undefined, put() {}, delete() {}, list: () => [] } as never, agentToken: () => undefined, ...d }) });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+    return (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  };
+
+  it("checks the hired model against the picked endpoint, not every endpoint", async () => {
+    const a = await upstream(true, "qwen"), b = await upstream(true, "llama");
+    const call = await bootWithProvider();
+    const ida = ((await (await call("POST", A, { label: "A", baseUrl: a.url })).json()) as { account: { id: string } }).account.id;
+    const idb = ((await (await call("POST", A, { label: "B", baseUrl: b.url })).json()) as { account: { id: string } }).account.id;
+    expect((await call("POST", "/api/agents", { name: "Zed", providerId: "local", model: "llama", providerAccountId: ida })).status).toBe(400);
+    expect((await call("POST", "/api/agents", { name: "Lin", providerId: "local", model: "llama", providerAccountId: idb })).status).toBe(201);
+    expect((await call("POST", "/api/agents", { name: "Kai", providerId: "local", model: "qwen", providerAccountId: ida })).status).toBe(201);
+  });
+
+  it("forgetting an endpoint in use drops its address; the account stays for its agents", async () => {
+    const up = await upstream();
+    const call = await bootWithProvider();
+    const id = ((await (await call("POST", A, { label: "A", baseUrl: up.url })).json()) as { account: { id: string } }).account.id;
+    expect((await call("POST", "/api/agents", { name: "Lin", providerId: "local", model: "qwen", providerAccountId: id })).status).toBe(201);
+    expect((await call("DELETE", `${A}/${id}`)).status).toBe(204);
+    const rows = ((await (await call("GET", A)).json()) as { accounts: { id: string; baseUrl?: string }[] }).accounts;
+    expect(rows.find((x) => x.id === id)?.baseUrl).toBeUndefined();
+    expect((await call("POST", `${A}/${id}/check`)).status).toBeGreaterThanOrEqual(400);
   });
 });
