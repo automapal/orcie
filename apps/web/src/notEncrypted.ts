@@ -18,6 +18,16 @@ export function notEncrypted(loc: Pick<Location, "protocol" | "hostname"> = wind
 }
 
 /**
+ * #2779 (owner): whether this page came in on the home-network listener, where owner-power routes such as the cloud link
+ * answer `lan_owner_power`. The server's `via` decides when it says one; the URL check is only the fallback for an older server.
+ * A plain-http name or address on the local or Tailscale listener (a .local name, a Tailscale IP) still shows the banner, but
+ * the server runs the route there, so the control stays enabled. [automapal-orcie-fe-2]
+ */
+export function onLanListener(listener: string | undefined, loc: Pick<Location, "protocol" | "hostname"> = window.location): boolean {
+  return listener !== undefined ? listener === "lan" : notEncrypted(loc);
+}
+
+/**
  * The fixed banner, above everything (not dismissable). Built with DOM calls and textContent only, outside React, so it is
  * there from the first paint, on the sign-in screen too. The body becomes a column: the banner, then the app below it.
  */
