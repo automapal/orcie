@@ -243,7 +243,10 @@ export const normalizeAccountLabel = (s: string): string | undefined => {
  * Owner only, CSRF, two-step passed. The endpoint is stored only when the probe passes; the address is fixed at registration.
  * POST /api/providers/local/accounts {label, baseUrl, key?} -> 200 {account: LocalEndpoint}. The probe: GET /v1/models, then a 1-token
  *   POST /v1/messages, then one tool-call round trip per model. 400 `local_bad_url` (address rules), 502 `local_unreachable`,
- *   502 `local_not_anthropic_api` (it answers, but not the Anthropic Messages API); 409 `label_taken`, 400 `bad_label`.
+ *   502 `local_not_anthropic_api` (it answers, but not the Anthropic Messages API); 502 `local_openai_only` (#562: /v1/messages fails
+ *   but /v1/models or /v1/chat/completions answers, as on NVIDIA NIM; the refusal text names the next step: put an Anthropic-API bridge
+ *   such as LiteLLM in front and register the bridge's address, see docs/local-models/openai-bridge.md); 409 `label_taken`, 400 `bad_label`.
+ *   There is no Codex-runner or built-in OpenAI translation path for local models: an OpenAI-only server is used through the owner's bridge.
  * POST /api/providers/local/accounts/:accountId/check -> 200 {account}: probe again (models and `toolsOk` refreshed); the same refusals.
  * GET /api/providers/local/accounts -> LocalEndpointsView; DELETE .../:accountId -> 204 (as #474). The key and the address are never
  *   sent to a container: the agent only knows the server's tunnel.
@@ -264,4 +267,4 @@ export interface LocalEndpoint extends ProviderAccount {
 }
 export interface LocalEndpointsView { readonly accounts: readonly LocalEndpoint[] }
 export interface AddLocalEndpointBody { readonly label: string; readonly baseUrl: string; readonly key?: string }
-export type LocalEndpointRefusal = "local_unreachable" | "local_not_anthropic_api" | "local_bad_url";
+export type LocalEndpointRefusal = "local_unreachable" | "local_not_anthropic_api" | "local_openai_only" | "local_bad_url";
