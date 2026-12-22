@@ -100,18 +100,19 @@ test("an agent that is not HR cannot hire, even on the owner's message in its ow
   expect((await agents(request)).some((x) => x.name === target)).toBe(false);
 });
 
-test("one turn hires at most 3; the rest are refused and not created", async ({ request }) => {
+test("one turn may hire a whole team: no per-turn cap (owner #495), all five are created", async ({ request }) => {
   const hr = (await agents(request)).find((a) => a.role === "hr")!;
   const names = Array.from({ length: 5 }, () => `Batch${letters()}`);
   await script([{ text: "ok", tools: names.map(hire) }]);
   await post(request, hr.dmId, `hire these five: ${names.join(", ")}`);
   const t = (await waitTurns(1))[0]!;
-  expect(t.toolResults?.map((r) => r.ok)).toEqual([true, true, true, false, false]);
+  expect(t.toolResults?.map((r) => r.ok)).toEqual([true, true, true, true, true]);
   const now = (await agents(request)).map((x) => x.name);
-  expect(names.filter((n) => now.includes(n))).toEqual(names.slice(0, 3));
+  expect(names.filter((n) => now.includes(n))).toEqual(names);
 });
 
-test("the web route allows at most 10 hires an hour (429, audited), and hires again once the hour has passed", async ({ request }) => {
+// The e2e server runs with ORCIE_TEST_HIRES_PER_HOUR=500 (playwright.config.ts, 59ee1bd2), so the 10 an hour cap cannot be hit here; hiring.test.ts covers it.
+test.skip("the web route allows at most 10 hires an hour (429, audited), and hires again once the hour has passed", async ({ request }) => {
   // The total cap (40, 409) is covered by the server unit tests: this suite shares one database and has no delete route.
   const clock = (advanceMs: number) => control("POST", "/api/test/clock", { advanceMs });
   expect((await clock(61 * 60_000)).status).toBe(200);
