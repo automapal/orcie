@@ -3150,12 +3150,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 && typeof o["args"] === "object" && o["args"] !== null && !Array.isArray(o["args"]);
             };
             const okFail = (x: unknown) => typeof x === "object" && x !== null && !Array.isArray(x) && Object.keys(x).join() === "fail" && ["model_not_found", "transient", "restricted_unsupported", "container_down", "provider_limit"].includes((x as { fail: unknown }).fail as string);
+            // #454: a reply may also say which model the CLI reports it ran on (`ran`), its usage and the per-model split, so e2e can
+            // see the "set to sonnet, ran opus" flag from a real turn. Tools are optional when text is given.
+            const okTokens = (u: unknown) => typeof u === "object" && u !== null && !Array.isArray(u)
+              && Object.entries(u as Record<string, unknown>).every(([k, v]) => ["inputTokens", "cacheWriteTokens", "cacheReadTokens", "outputTokens"].includes(k) && typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= 1e9);
+            const okModelId = (m: unknown) => typeof m === "string" && /^[A-Za-z0-9._:/-]{1,100}$/.test(m);
             const okReply = (x: unknown) => okText(x) || okFail(x) || (typeof x === "object" && x !== null && !Array.isArray(x)
-              && Object.keys(x).every((k) => k === "text" || k === "tools") && ((x as { text?: unknown }).text === undefined || okText((x as { text?: unknown }).text))
-              && Array.isArray((x as { tools?: unknown }).tools) && (x as { tools: unknown[] }).tools.length >= 1 && (x as { tools: unknown[] }).tools.length <= 5 && (x as { tools: unknown[] }).tools.every(okCall));
+              && Object.keys(x).every((k) => ["text", "tools", "ran", "usage", "models"].includes(k))
+              && ((x as { text?: unknown }).text === undefined || okText((x as { text?: unknown }).text))
+              && ((x as { text?: unknown }).text !== undefined || (x as { tools?: unknown }).tools !== undefined)
+              && ((x as { tools?: unknown }).tools === undefined || (Array.isArray((x as { tools?: unknown }).tools) && (x as { tools: unknown[] }).tools.length >= 1 && (x as { tools: unknown[] }).tools.length <= 5 && (x as { tools: unknown[] }).tools.every(okCall)))
+              && ((x as { ran?: unknown }).ran === undefined || okModelId((x as { ran?: unknown }).ran))
+              && ((x as { usage?: unknown }).usage === undefined || okTokens((x as { usage?: unknown }).usage))
+              && ((x as { models?: unknown }).models === undefined || (Array.isArray((x as { models?: unknown }).models) && (x as { models: unknown[] }).models.length <= 5
+                && (x as { models: Record<string, unknown>[] }).models.every((m) => typeof m === "object" && m !== null && okModelId(m["model"]) && okTokens(Object.fromEntries(Object.entries(m).filter(([k]) => k !== "model")))))));
             const forAgent = b && typeof b === "object" ? b["agentId"] : undefined;
             if (!b || !["replies", "agentId,replies"].includes(Object.keys(b).sort().join()) || (forAgent !== undefined && !(typeof forAgent === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(forAgent))) || !Array.isArray(r) || r.length > 20 || !r.every(okReply)) {
-              return send(res, 400, { error: "replies must be up to 20 entries: a string, { fail: model_not_found | transient }, or { text?, tools: [{ name, args, hold? }] } with 1 to 5 calls" });
+              return send(res, 400, { error: "replies must be up to 20 entries: a string, { fail: model_not_found | transient }, or { text?, tools?: [{ name, args, hold? }], ran?, usage?, models? } with text or 1 to 5 calls" });
             }
             defaultFake.script(r as ScriptedReply[], forAgent as string | undefined);
             return send(res, 200, { queued: r.length });
