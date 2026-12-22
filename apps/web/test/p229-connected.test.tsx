@@ -21,8 +21,11 @@ describe("#229 connected agents (web)", () => {
     expect(cred.type).toBe("password");
     fireEvent.change(cred, { target: { value: "sk-secret-123" } });
     fireEvent.click(screen.getByTestId("connect-submit"));
+    expect(api.connectAgent).not.toHaveBeenCalled(); // slice 2: nothing is sent until the owner allows the DM
+    expect(screen.getByTestId("connector-consent").textContent).toContain("agent.example.com");
+    fireEvent.click(screen.getByTestId("connector-consent-yes"));
     await screen.findByTestId("connector-card");
-    expect(api.connectAgent).toHaveBeenCalledWith({ name: "Acme", endpoint: "https://agent.example.com/v1", credential: "sk-secret-123" });
+    expect(api.connectAgent).toHaveBeenCalledWith({ name: "Acme", endpoint: "https://agent.example.com/v1", credential: "sk-secret-123", consent: { dm: true } });
     await waitFor(() => expect(cred.value).toBe(""));
     expect(document.body.textContent).not.toContain("sk-secret-123");
   });

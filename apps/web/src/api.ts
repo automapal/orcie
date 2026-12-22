@@ -1631,12 +1631,14 @@ export class Api {
     if (!(USAGE_RANGES as readonly string[]).includes(range)) throw new Error("invalid range");
     return agentActivityOf(await this.call<unknown>("GET", `/api/agents/activity?range=${range}`));
   }
-  async createRoom(body: CreateRoomBody): Promise<ConversationView> {
+  async createRoom(body: CreateRoomBody & { readonly connectorConsent?: readonly string[] }): Promise<ConversationView> {
     if (body.title.length < 1 || body.title.length > ROOM_TITLE_MAX) throw new Error("invalid room title");
     for (const a of body.agentIds) Api.id(a);
     // Only a non-default reply mode is sent, so a server that predates it keeps working.
     const mode = body.replyMode === "sequential" ? { replyMode: "sequential" as const } : {};
-    return this.call("POST", "/api/rooms", { title: body.title, agentIds: [...body.agentIds], ...mode });
+    // #229 slice 2 (stub): the connected agents the owner allowed this room's messages to go to; sent only when there are any.
+    const consent = body.connectorConsent && body.connectorConsent.length > 0 ? { connectorConsent: body.connectorConsent.map((a) => Api.id(a)) } : {};
+    return this.call("POST", "/api/rooms", { title: body.title, agentIds: [...body.agentIds], ...mode, ...consent });
   }
   async removeRoomMember(roomId: string, agentId: string): Promise<void> {
     await this.call("DELETE", `/api/rooms/${Api.id(roomId)}/members/${Api.id(agentId)}`);
@@ -1682,8 +1684,9 @@ export class Api {
     return normalizeConversation(await this.call<ConversationView>("PATCH", `/api/rooms/${Api.id(roomId)}`, body));
   }
 
-  async addRoomMember(roomId: string, agentId: string): Promise<void> {
-    return this.call("POST", `/api/rooms/${Api.id(roomId)}/members`, { agentId: Api.id(agentId) });
+  /** #229 slice 2 (stub): `consent` is sent only for a connected agent, after the owner allowed this room's messages to go to it. */
+  async addRoomMember(roomId: string, agentId: string, opts: { readonly consent?: true } = {}): Promise<void> {
+    return this.call("POST", `/api/rooms/${Api.id(roomId)}/members`, { agentId: Api.id(agentId), ...(opts.consent ? { consent: true } : {}) });
   }
   /** Owner only (U11): the audit log, newest first. `before` pages back; `kind` is an exact kind or a prefix ending in ".". */
   async audit(q: { limit?: number; before?: number; kind?: string } = {}): Promise<AuditEntry[]> {
