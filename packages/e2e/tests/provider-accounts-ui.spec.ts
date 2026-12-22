@@ -87,7 +87,7 @@ for (const loc of LOCALES) for (const [width, height] of WIDTHS) {
     const hr = ((await (await page.request.get("/api/agents")).json()).agents as { id: string; role: string }[]).find((a) => a.role === "hr")!;
     await stubModels(page);
     const accountRequests: string[] = [];
-    page.on("request", (r) => { if (/\/api\/providers\/[^/]+\/accounts/.test(r.url())) accountRequests.push(r.url()); });
+    page.on("request", (r) => { if (/\/api\/providers\/(?!local\/)[^/]+\/accounts/.test(r.url())) accountRequests.push(r.url()); });
     await page.goto(`/c/${hr.id}`);
     await page.getByTestId("hire-top").click();
     const form = page.getByTestId("hire-form");
