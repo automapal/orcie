@@ -7,6 +7,10 @@ here="$(cd "$(dirname "$0")/.." && pwd)"; walk="$here/scripts/walk-226-macos.sh"
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 fails=0
 TOKEN="s3cretOneTimeToken42"
+# Only node itself, linked into a folder of its own: node's real folder (Homebrew's /opt/homebrew/bin or /usr/local/bin on
+# a Mac) also holds the real orcie, colima and docker, which would shadow the stubs and fail step 1. [automapal-orcie-fe-2]
+node_bin="$(command -v node)" || { echo "walk-226 test FAILED: node is not on PATH"; exit 1; }
+mkdir -p "$t/nodebin"; ln -s "$node_bin" "$t/nodebin/node"
 
 stubs() { # writes the stub commands into $t/bin; brew install puts orcie on PATH, like the cask does
   rm -rf "$t/bin" "$t/fakehome" "$t/out" "$t/brewroot" "$t/opened"; mkdir -p "$t/bin" "$t/fakehome" "$t/brewbin"
@@ -86,7 +90,7 @@ EOF
 }
 run() { # run <answers> <walk args...>: runs the walk; leaves its exit code in $rc and its output in $t/log
   local answers="$1"; shift
-  printf '%b' "$answers" | env -i HOME="$t/fakehome" PATH="$t/bin:$t/brewroot/bin:$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin" TMPDIR="$t" \
+  printf '%b' "$answers" | env -i HOME="$t/fakehome" PATH="$t/bin:$t/brewroot/bin:$t/nodebin:/usr/bin:/bin" TMPDIR="$t" \
     STUB_SETUP_EXTRA="${STUB_SETUP_EXTRA:-}" STUB_CPUS="${STUB_CPUS:-}" STUB_DROP_AUTHS="${STUB_DROP_AUTHS:-}" \
     STUB_PROVIDERS="${STUB_PROVIDERS:-}" STUB_MACOS="${STUB_MACOS:-}" bash "$walk" --out "$t/out" "$@" > "$t/log" 2>&1
   rc=$?
