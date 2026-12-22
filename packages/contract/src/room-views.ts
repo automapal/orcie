@@ -127,7 +127,9 @@ export type RoomRouteRefusal =
   /** C4 r2, POST …/orcies: the name statement could not be checked right now; nothing was sent, the pairing is unchanged. */
   | "name_unchecked"
   /** D119: the agent is set to "Don't add to shared rooms" (or, for POST …/peers, one of the room's agents is); see AgentNotShareable. */
-  | "agent_not_shareable";
+  | "agent_not_shareable"
+  /** #229: the agent is a connected agent (or, for POST …/peers, one of the room's agents is): its service never gets another Orcie's messages. */
+  | "connected_not_shareable";
 
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
