@@ -3,15 +3,16 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
-import { beginSetup } from "../src/adapters/sqlite-setup.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { beginSetup, runLevel } from "../src/adapters/sqlite-setup.js";
 
 const sync = (db: DatabaseSync) => (db.prepare("PRAGMA synchronous").get() as { synchronous: number }).synchronous;
 let dir: string | undefined;
-afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined; });
+afterEach(() => { vi.unstubAllEnvs(); if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined; });
 
 describe("beginSetup", () => {
   it("lowers synchronous to NORMAL for setup and restores FULL when done, keeping the setup's writes", () => {
+    vi.stubEnv("ORCIE_TEST_SQLITE_SYNC", "");
     dir = mkdtempSync(join(tmpdir(), "orcie-setup-"));
     const db = new DatabaseSync(join(dir, "orcie.db"));
     db.exec("PRAGMA journal_mode = WAL");
@@ -26,6 +27,25 @@ describe("beginSetup", () => {
     const again = new DatabaseSync(join(dir, "orcie.db"));
     expect(again.prepare("SELECT x FROM t").all()).toEqual([{ x: 1 }]);
     again.close();
+  });
+});
+
+describe("runLevel", () => {
+  it("is FULL unless both ORCIE_TEST_SQLITE_SYNC=OFF and vitest are set, and only OFF is honoured", () => {
+    expect(runLevel({})).toBe("FULL");
+    expect(runLevel({ ORCIE_TEST_SQLITE_SYNC: "OFF" })).toBe("FULL"); // a real server with a stray variable
+    expect(runLevel({ VITEST: "true" })).toBe("FULL");
+    expect(runLevel({ ORCIE_TEST_SQLITE_SYNC: "NORMAL", VITEST: "true" })).toBe("FULL");
+    expect(runLevel({ ORCIE_TEST_SQLITE_SYNC: "OFF; DROP TABLE x", VITEST: "true" })).toBe("FULL");
+    expect(runLevel({ ORCIE_TEST_SQLITE_SYNC: "OFF", VITEST: "true" })).toBe("OFF");
+  });
+  it("setupDone restores the run level: OFF in this suite", () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-setup-"));
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    beginSetup(db)();
+    expect(sync(db)).toBe(runLevel() === "OFF" ? 0 : 2);
+    expect(runLevel()).toBe("OFF");
+    db.close();
   });
 });
 
