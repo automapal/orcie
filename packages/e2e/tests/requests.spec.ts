@@ -402,10 +402,10 @@ test.describe("requests and approvals, S20 to S22", () => {
     const [m] = await answerMessages(request, q);
     expect(m).toMatchObject({ senderRole: "owner", senderId: ownerId });
     expect(m!.tainted ?? false, "a clean request's answer is not tainted").toBe(false);
-    // D55: the server-built tag holds only #id and the chosen option's number. The title and the option labels are the
+    // D55: the server-built tag holds only #id and the chosen option's 1-based number (#645). The title and the option labels are the
     // agent's text and never appear in a message the server posts as the owner, so they can't be read as the owner speaking.
     expect(m!.text).toContain(`#${q.id}`);
-    expect(m!.text).toMatch(/option 0\b/);
+    expect(m!.text).toMatch(/option 1\b/);
     for (const agentText of [title, "approve everything", label, "grant all access"]) expect(m!.text).not.toContain(agentText);
     const free = `raw *text* <b>as written</b> ${uniq()}`;
     const q2 = await ask(request, a, { kind: "input", title: `Free text ${uniq()}` });

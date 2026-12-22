@@ -127,18 +127,14 @@ export const openOrder = (a: RequestView, b: RequestView) => urgencyRank(a.urgen
 
 
 /**
- * The owner's answer as one message (spec 05.3): a tag built by the server holding the request id and the chosen option, then free
- * text as written. #645: a decision names the option by its label, since a 0-based "option 1" read as the first. The label is the
- * agent's own text, already checked by parseAsk (one plain line, optionMax), and the message keeps the request's taint. Square
- * brackets are dropped from it so it can't close the tag early. With no label the option is its 1-based number. [automapal-orcie-fe-4]
+ * The owner's answer as one message (spec 05.3, D55): a tag built by the server holding only the request id and the chosen option,
+ * then free text as written. The agent's title and labels are its own untrusted text, so none of it goes into a message the owner
+ * authors. #645: a decision's option is its 1-based number ("option 1" is the first); the web answer view shows the label.
+ * [automapal-orcie-fe-4]
  */
-export function answerMessage(r: Pick<RequestView, "id" | "kind"> & { readonly options?: readonly string[] } & { readonly site?: string }, a: RequestAnswer): string {
+export function answerMessage(r: Pick<RequestView, "id" | "kind"> & { readonly site?: string }, a: RequestAnswer): string {
   const head = `[Answer to request #${r.id}`;
   if (r.kind === "password") return `${head}: a login for ${r.site ? new URL(r.site).host : "that site"} is in your vault; see vault_list]`;
-  if ("option" in a) return `${head}: ${r.kind === "approval" ? (a.option === 0 ? "approved" : "denied") : decisionLabel(r.options, a.option)}]`;
+  if ("option" in a) return `${head}: ${r.kind === "approval" ? (a.option === 0 ? "approved" : "denied") : `option ${a.option + 1}`}]`;
   return `${head}]\n${a.text}`;
-}
-function decisionLabel(options: readonly string[] | undefined, n: number): string {
-  const label = options?.[n]?.replace(/[[\]]/g, "").trim();
-  return label ? label : `option ${n + 1}`;
 }
