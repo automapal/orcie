@@ -160,6 +160,10 @@ export class SignedOutError extends Error {
 }
 /** C1 (GET /api/cloud): the instance's name, its address and the tunnel. `nameState` "pending" waits for the cloud's approve. */
 export type CloudNameState = "none" | "pending" | "active" | "refused";
+/** #2779: the home-network link, from POST /api/cloud/lan-link/start and GET /api/cloud/lan-link. */
+export interface LanLinkStart { userCode: string; linkUrl: string; expiresIn: number; keyPrefix?: string }
+export type LanLink = { state: "none" } | { state: "done" } | { state: "waiting"; userCode: string; linkUrl: string } | { state: "failed"; code: string }
+  | { state: "confirm"; email: string; name: string; codeNeeded: boolean; twoStep: boolean };
 /** D99: what POST /api/cloud/name answered. */
 export interface CloudClaim { state: "active" | "pending" | "refused"; approveUrl?: string; code?: string }
 export type CloudTunnel = "off" | "connecting" | "on" | "error";
@@ -204,6 +208,8 @@ export function safeHttpsUrl(v: unknown): string | undefined {
 
 /** An approve address: https on the Automapal cloud's own host only, so a bad answer can't send the owner to a look-alike page. */
 /** The domain the server says names live under: a lower-case DNS name or nothing (the fixed default then applies). */
+/** #2779: a device-code link code as the owner types it: upper-case letters and digits in groups, with inner dashes. */
+export const linkCode = (v: unknown): string | undefined => (typeof v === "string" && /^[A-Z0-9]{2,8}(?:-[A-Z0-9]{2,8}){0,3}$/.test(v) && v.length <= 24 ? v : undefined);
 export const domainOf = (v: unknown): string | undefined => (typeof v === "string" && v.length <= 200 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(v) ? v : undefined);
 export function cloudUrl(v: unknown): string | undefined {
   const u = safeHttpsUrl(v);
@@ -1807,6 +1813,45 @@ export class Api {
     const url = cloudUrl(r.approveUrl);
     if (!url) throw new ApiError(502, "cloud_unreachable");
     return url;
+  }
+  /**
+   * #2779 [automapal-orcie-fe-2]: Connect from the home-network page. The server asks the cloud for a short code; the owner types it
+   * at `linkUrl` on any device, and no secret crosses this plain-http page. Throws ApiError (already_registered, public_fixed,
+   * disconnect_pending, cloud_not_updated, cloud_unavailable, cloud_unreachable, rate_limited, first_owner_only; 404 on an older server).
+   */
+  async lanLinkStart(name: string): Promise<LanLinkStart> {
+    const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/lan-link/start", { name });
+    const userCode = linkCode(r.userCode);
+    const linkUrl = cloudUrl(r.linkUrl);
+    if (!userCode || !linkUrl) throw new ApiError(502, "cloud_unreachable");
+    const expiresIn = typeof r.expiresIn === "number" && Number.isFinite(r.expiresIn) ? Math.min(Math.max(Math.round(r.expiresIn), 0), 3600) : 600;
+    const keyPrefix = typeof r.keyPrefix === "string" && /^(?:[A-Za-z0-9_-]{8}|[A-Za-z0-9_-]{16})$/.test(r.keyPrefix) ? r.keyPrefix : undefined;
+    return { userCode, linkUrl, expiresIn, ...(keyPrefix ? { keyPrefix } : {}) };
+  }
+  /** #2779: where this page's LAN link stands; anything the page can't read is "none". */
+  async lanLink(): Promise<LanLink> {
+    let r: Record<string, unknown>;
+    // An older server has no LAN link: nothing to pick up.
+    try { r = await this.call<Record<string, unknown>>("GET", "/api/cloud/lan-link"); }
+    catch (e) { if (e instanceof ApiError && e.status === 404) return { state: "none" }; throw e; }
+    const text = (v: unknown) => (typeof v === "string" ? plainText(v).trim().slice(0, 200) : "");
+    if (r.state === "done") return { state: "done" };
+    if (r.state === "failed") return { state: "failed", code: typeof r.code === "string" && /^[a-z0-9_]{1,40}$/.test(r.code) ? r.code : "cloud_refused" };
+    if (r.state === "confirm") return { state: "confirm", email: text(r.email), name: text(r.name), codeNeeded: r.codeNeeded === true, twoStep: r.twoStep === true };
+    if (r.state === "waiting") {
+      const userCode = linkCode(r.userCode);
+      const linkUrl = cloudUrl(r.linkUrl);
+      if (userCode && linkUrl) return { state: "waiting", userCode, linkUrl };
+    }
+    return { state: "none" };
+  }
+  /** #2779: the owner says yes to the account the cloud approved; `code` is a fresh two-step code when the server asks for one. */
+  async lanLinkConfirm(code?: string): Promise<void> {
+    await this.call("POST", "/api/cloud/lan-link/confirm", code === undefined ? {} : { code });
+  }
+  /** #2779: stop the LAN link here and at the cloud. */
+  async lanLinkCancel(): Promise<void> {
+    await this.call("POST", "/api/cloud/lan-link/cancel", {});
   }
   /** D75: the Docker VM's warnings and free disk (any owner session); `detail` only with two-step sign-in. */
   async vmStatus(): Promise<VmStatus> {

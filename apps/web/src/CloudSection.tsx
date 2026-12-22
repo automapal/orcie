@@ -4,10 +4,11 @@
 // here, approves it at the cloud after signing in with Google there, and this page follows along until it is done. Shown only
 // when this build offers the cloud. The approve address is the server's, shown as a link only when it is plain https.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { tryAgainText, LAN_REFUSAL_TEXT } from "./notEncrypted";
+import { tryAgainText } from "./notEncrypted";
+import { twoFactorErrorText } from "./TwoFactor";
 import { copyText } from "./copyText";
 import type { NameAvailability } from "./api";
-import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus, type CloudCert } from "./api";
+import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus, type CloudCert, type LanLink } from "./api";
 import { maskAccount } from "./account";
 import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 import { connectErrorLine } from "./connectError";
@@ -170,10 +171,11 @@ function accessText(s: CloudStatus, tr: ReturnType<typeof useT>): string {
   return tr(s.tunnel === "on" ? "settings.cloud.access.exposed" : "settings.cloud.access.exposedNotYet");
 }
 
-export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = false }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudSetAccess" | "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; pollMs?: number;
+export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = false }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudSetAccess" | "cloudDisconnect" | "nameAvailability" | "lanLinkStart" | "lanLink" | "lanLinkConfirm" | "lanLinkCancel">>; onSignedOut: () => void; pollMs?: number;
   /** D99: the Google account this Orcie is linked to (from the session), shown masked. */
   account?: string | undefined;
-  /** D136: the page came in on the home-network listener, which refuses linking (lan_owner_power): say so before the click. */
+  /** D136: the page came in on the home-network listener. With the LAN link calls (#2779) it links by a short code and a
+   *  confirm; without them (an older server) linking is refused there (lan_owner_power): say so before the click. */
   lan?: boolean }) {
   const tr = useT();
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
@@ -215,10 +217,80 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     return () => clearTimeout(t);
   }, [follow, opening, waiting, s?.nameState, s?.disconnectPending, slowAfter, pollMs, load, tick]);
 
+  // #2779 [automapal-orcie-fe-2]: the home network's own link flow. The server holds it; this page shows the code, follows it while
+  // the owner types it at the cloud, then asks the owner to confirm the account (with a fresh two-step code over plain http).
+  const lanFlow = lan && api.lanLinkStart && api.lanLink ? api : undefined;
+  const [link, setLink] = useState<LanLink | undefined>(undefined);
+  const [twoStepCode, setTwoStepCode] = useState("");
+  const [needsTwoStep, setNeedsTwoStep] = useState(false);
+  const [linkMinutes, setLinkMinutes] = useState(10);
+  const linkEnded = useCallback(async (l: LanLink) => {
+    if (l.state === "done") { setLink(undefined); await load(); }
+    else if (l.state === "none") { setLink(undefined); }
+    else setLink(l);
+  }, [load]);
+  const followLink = useCallback(async () => {
+    if (!lanFlow?.lanLink) return;
+    try { await linkEnded(await lanFlow.lanLink()); } catch (e) { fail(e); }
+  }, [lanFlow, linkEnded, fail]);
+  // A reload picks the flow up where it was.
+  useEffect(() => { void followLink(); }, [followLink]);
+  const [linkTick, setLinkTick] = useState(0);
+  useEffect(() => {
+    if (link?.state !== "waiting" || pollMs <= 0) return;
+    const t = setTimeout(() => {
+      void (async () => {
+        try {
+          const l = await lanFlow!.lanLink!();
+          // The code ran out (or the flow went) without an approve: say so, like the approve link's expiry.
+          if (l.state === "none") setStarted(true);
+          await linkEnded(l);
+        } catch (e) { fail(e); }
+        setLinkTick((n) => n + 1);
+      })();
+    }, pollMs);
+    return () => clearTimeout(t);
+  }, [link?.state, pollMs, lanFlow, linkEnded, fail, linkTick]);
+
   async function connect() {
+    setBusy(true); setError(undefined); setNeedsTwoStep(false);
+    try {
+      if (lanFlow) {
+        // The server asks for the name up front on this path; the cloud still checks it.
+        const r = await lanFlow.lanLinkStart!(name);
+        setStarted(false); setTwoStepCode("");
+        setLinkMinutes(Math.max(1, Math.round(r.expiresIn / 60)));
+        setLink({ state: "waiting", userCode: r.userCode, linkUrl: r.linkUrl });
+      } else {
+        // D99: link first. The name is claimed afterwards, from the linked Orcie, with no Google step.
+        const approveUrl = await api.cloudRegister(); setStarted(true); setS((o) => ({ ...(o ?? { offered: true, registered: false, signInReady: false }), approveUrl }));
+      }
+    }
+    catch (e) {
+      // An older server has no LAN link: its home-network listener answers lan_owner_power, and refusal() shows those words.
+      fail(e, lanFlow !== undefined && e instanceof ApiError && (e.code ?? "").startsWith("name_"));
+    }
+    finally { setBusy(false); }
+  }
+  async function confirmLink() {
+    if (!lanFlow?.lanLinkConfirm || link?.state !== "confirm") return;
     setBusy(true); setError(undefined);
-    // D99: link first. The name is claimed afterwards, from the linked Orcie, with no Google step.
-    try { const approveUrl = await api.cloudRegister(); setStarted(true); setS((o) => ({ ...(o ?? { offered: true, registered: false, signInReady: false }), approveUrl })); }
+    try { await lanFlow.lanLinkConfirm(link.codeNeeded ? twoStepCode : undefined); setTwoStepCode(""); setLink(undefined); await load(); }
+    catch (e) {
+      if (e instanceof SignedOutError) { onSignedOut(); return; }
+      const code = e instanceof ApiError ? e.code : undefined;
+      if (code === "needs_two_step") setNeedsTwoStep(true);
+      else if (code === "request_expired" || code === "not_ready") { setLink(undefined); setStarted(true); }
+      else if (code === "code_required") setError({ text: t("twofa.code.lead") });
+      // A wrong code leaves the approval waiting: the owner types it again.
+      else if (e instanceof ApiError && (e.status === 400 || e.status === 429 || code === "bad_code" || code === "too_many_attempts")) { setTwoStepCode(""); setError({ text: twoFactorErrorText(e) }); }
+      else fail(e);
+    }
+    finally { setBusy(false); }
+  }
+  async function cancelLink() {
+    setBusy(true); setError(undefined); setNeedsTwoStep(false);
+    try { await lanFlow?.lanLinkCancel?.(); setLink(undefined); setTwoStepCode(""); }
     catch (e) { fail(e); }
     finally { setBusy(false); }
   }
@@ -340,6 +412,40 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
             <div className="row cloud-disconnect-row"><button type="button" className="cloud-disconnect" data-testid="cloud-disconnect" disabled={busy} onClick={() => { setError(undefined); setConfirming(true); }}>{tr("settings.cloud.disconnect.open")}</button></div>
           )) : null}
         </>
+      ) : link?.state === "waiting" ? (
+        <div data-testid="cloud-lan-waiting">
+          <div className="cloud-user-code-block" data-testid="cloud-user-code-block">
+            <p>{tr("settings.cloud.userCode.lead")}</p>
+            <p className="cloud-user-code" data-testid="cloud-user-code">{link.userCode}</p>
+          </div>
+          <p><a className="google-signin" data-testid="cloud-lan-open" href={link.linkUrl} target="_blank" rel="noopener noreferrer">{tr("settings.cloud.lan.open")}</a></p>
+          <p className="cloud-approve-url" data-testid="cloud-lan-url">{breakAtDots(link.linkUrl)}</p>
+          <p className="admin-sub">{tr("settings.cloud.lan.expires", { count: linkMinutes })}</p>
+          <div className="row"><button type="button" data-testid="cloud-lan-cancel" disabled={busy} onClick={() => void cancelLink()}>{tr("common.cancel")}</button></div>
+        </div>
+      ) : link?.state === "confirm" ? (
+        <div data-testid="cloud-lan-confirm">
+          <p>{tr("settings.cloud.lan.confirmLead")}</p>
+          <p><b data-testid="cloud-lan-account">{tr("settings.cloud.lan.confirm", { name: link.name, email: link.email })}</b></p>
+          {needsTwoStep || (link.codeNeeded && !link.twoStep) ? (
+            <div className="notice" role="status" data-testid="cloud-lan-needs-two-step">
+              <p><b>{tr("twostep.first.heading")}</b></p>
+              <p>{tr("settings.cloud.lan.needsTwoStep")}</p>
+              <p className="admin-sub">{tr("twostep.first.lan")}</p>
+            </div>
+          ) : link.codeNeeded ? (
+            <>
+              <p>{tr("settings.cloud.lan.codeLead")}</p>
+              <input data-testid="cloud-lan-code" className="code-input" value={twoStepCode} onChange={(e) => setTwoStepCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" aria-label={tr("twofa.code.label")} />
+            </>
+          ) : null}
+          <div className="row">
+            {link.codeNeeded && (!link.twoStep || needsTwoStep) ? null
+              : <button type="button" className="primary" data-testid="cloud-lan-confirm-yes" disabled={busy || (link.codeNeeded && twoStepCode.length !== 6)} onClick={() => void confirmLink()}>{tr(busy ? "settings.cloud.lan.confirming" : "settings.cloud.lan.confirmBtn")}</button>}
+            <button type="button" data-testid="cloud-lan-cancel" disabled={busy} onClick={() => void cancelLink()}>{tr("common.cancel")}</button>
+          </div>
+        </div>
       ) : waiting ? (
         <div data-testid="cloud-waiting">
           <p>{tr("settings.cloud.waiting")}</p>
@@ -358,10 +464,17 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
           <p className="admin-sub" data-testid="cloud-trust">{CLOUD_TEXT.relayTrust}</p>
           {/* D99: no name field until the Orcie is linked. */}
           {/* D110: the server's code says why; only our own words for it are shown. */}
-          {s.connectError ? <p className="error" role="alert" data-testid="cloud-connect-error">{connectErrorLine(s.connectError)}</p>
+          {link?.state === "failed" ? <p className="error" role="alert" data-testid="cloud-connect-error">{connectErrorLine(link.code)}</p>
+            : s.connectError ? <p className="error" role="alert" data-testid="cloud-connect-error">{connectErrorLine(s.connectError)}</p>
             : started ? <p className="error" role="alert" data-testid="cloud-expired">{tr("settings.cloud.expired")}</p> : null}
-          {lan ? <p className="admin-sub" data-testid="cloud-connect-lan">{LAN_REFUSAL_TEXT.lan_owner_power}</p> : null}
-          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || lan} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
+          {lanFlow ? (
+            <>
+              <p className="admin-sub" data-testid="cloud-connect-lan">{tr("settings.cloud.lanCode")}</p>
+              <p className="admin-sub">{tr("settings.cloud.lan.name")}</p>
+              <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-lan-name" availability={availability} domain={s.nameDomain ?? NAME_DOMAIN} />
+            </>
+          ) : lan ? <p className="admin-sub" data-testid="cloud-connect-lan">{tr("settings.lan.ownerPower")}</p> : null}
+          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || (lan && !lanFlow) || (lanFlow !== undefined && !nameOk)} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
         </>
       )}
       {error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}</p> : null}

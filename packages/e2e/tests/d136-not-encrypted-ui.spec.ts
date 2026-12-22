@@ -130,24 +130,29 @@ test("via public takes the URL check's banner away", async ({ page }) => {
 });
 
 // Owner bug on the home server (commander): over the LAN listener, Settings → Connections offered "Sign in … to link this
-// Orcie", and the click said only "That didn't work". The server refuses it there (lan_owner_power), so the button is off up
-// front with the reason, and a refused register would say the same. GET /api/cloud is mocked as offered, not linked.
+// Orcie", and the click said only "That didn't work". #2779: the home network now links by a short code, so the button is on
+// with that line; a server that still refuses the start (lan_owner_power) gets the reason. GET /api/cloud is mocked as offered,
+// not linked, and GET /api/cloud/lan-link as no flow. [automapal-orcie-fe-2]
 for (const [w, h] of [[1280, 800], [390, 844]] as const) {
-  test(`via lan: the cloud link is off, with the reason, at ${w}`, async ({ page }) => {
+  test(`via lan: the cloud link is on, with the short-code line; an older server's refusal says why, at ${w}`, async ({ page }) => {
     await signInAsOwner(page.request);
     await page.setViewportSize({ width: w, height: h });
     await asLan(page);
     await page.route("**/api/cloud", (route) => route.request().method() === "GET"
       ? route.fulfill({ json: { offered: true, registered: false, signInReady: false } }) : route.fallback());
     let registered = 0;
-    await page.route("**/api/cloud/register", (route) => { registered++; return route.fulfill({ status: 403, json: { error: "lan_owner_power" } }); });
+    await page.route("**/api/cloud/lan-link", (route) => route.fulfill({ json: { state: "none" } }));
+    await page.route("**/api/cloud/lan-link/start", (route) => { registered++; return route.fulfill({ status: 403, json: { error: "lan_owner_power", code: "lan_owner_power" } }); }); // the server sends both (server.ts, D136)
     await page.goto("/settings/connections");
     const go = page.getByTestId("cloud-connect");
     await expect(go).toBeVisible();
     await expect(go).toHaveText("Sign in to link this Orcie");
-    await expect(go).toBeDisabled();
-    await expect(page.getByTestId("cloud-connect-lan")).toHaveText("This can't be done over the home-network address, because it isn't encrypted. Open Orcie on the computer itself or through an SSH tunnel.");
-    expect(registered).toBe(0);
+    await expect(go).toBeEnabled();
+    await expect(page.getByTestId("cloud-connect-lan")).toContainText("linking uses a short code");
+    await expect(page.getByTestId("cloud-lan-name")).toBeVisible();
+    await go.click();
+    await expect(page.getByTestId("cloud-error")).toContainText("This can't be done over the home-network address, because it isn't encrypted.");
+    expect(registered).toBe(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: test.info().outputPath(`d136-cloud-lan-${w}.png`), fullPage: true });
   });
