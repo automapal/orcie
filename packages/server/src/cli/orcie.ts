@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { Writable } from "node:stream";
-import { createClaudeProvider, locateBin, claudeSignInPlan } from "../adapters/claude-provider.js";
+import { createClaudeProvider, locateBin, claudeSignInPlan, signInImage } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
 import { readSettings, imagesFor, browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, SETUP_HELP, uninstall, up, validPort, type Deps } from "./ops.js";
@@ -226,7 +226,7 @@ const deps: Deps = {
     const claudeBin = locateBin("claude", { ...found, ...(process.env["ORCIE_CLAUDE_BIN"] ? { override: process.env["ORCIE_CLAUDE_BIN"] } : {}) });
     const dockerBin = locateBin("docker", found);
     const st = readSettings(deps);
-    const image = st && st.mode === "docker" ? (st.image.startsWith("orcie-agent:") ? imagesFor(deps.buildId).agent : st.image) : undefined;
+    const image = signInImage(st, imagesFor(deps.buildId).agent);
     const sp = claudeSignInPlan({ paste: !!paste, ...(claudeBin ? { claudeBin } : {}), ...(dockerBin ? { dockerBin } : {}), ...(image ? { image } : {}) });
     if (sp.notice) console.log(sp.notice);
     return createClaudeProvider({

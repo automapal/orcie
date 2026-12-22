@@ -73,9 +73,13 @@ export interface ClaudeProviderOptions {
  */
 export function signInCommand(o: { claudeBin?: string; dockerBin?: string; image?: string }): { cmd: string; args: string[] } | undefined {
   if (o.claudeBin) return { cmd: o.claudeBin, args: ["setup-token"] };
-  if (o.image) return { cmd: o.dockerBin ?? "docker", args: ["run", "--rm", "-it", "--entrypoint", "claude", o.image, "setup-token"] };
+  if (o.image) return { cmd: o.dockerBin ?? "docker", args: ["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint", "claude", o.image, "setup-token"] };
   return undefined;
 }
+
+/** The image whose Claude CLI signs in: Docker mode only; a build-tagged image name (orcie-agent:...) is replaced by this build's agent image. */
+export const signInImage = (st: { mode: string; image: string } | undefined, buildAgentImage: string): string | undefined =>
+  st && st.mode === "docker" ? (st.image.startsWith("orcie-agent:") ? buildAgentImage : st.image) : undefined;
 
 /** What `orcie provider signin claude` runs: the host CLI, else the agent image, else (or with --paste) straight to the paste prompt. */
 export function claudeSignInPlan(o: { paste: boolean; claudeBin?: string; dockerBin?: string; image?: string }): { signInCmd?: { cmd: string; args: string[] }; skipRun: boolean; notice?: string } {
