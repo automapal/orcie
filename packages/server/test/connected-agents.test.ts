@@ -10,10 +10,10 @@ import { connectorMemoryBlock, CONNECTOR_NOTES_MAX_CHARS } from "../src/domain/c
 const SECRET = "tok_SECRET_do_not_leak_123";
 let dir: string; let srv: RunningServer;
 let calls: Array<{ ip: string; url: string; auth: string | undefined; body: any }> = [];
-let tokens = 3; let status = 200; let dnsAnswer = ["93.184.216.34"]; let hang = false; let aborted = 0;
+let tokens = 3; let status = 200; let dnsAnswer = ["93.184.216.34"]; let hang = false; let aborted = 0; let streamBody: string | undefined;
 const j = (r: Response) => r.json() as Promise<any>;
 beforeEach(async () => {
-  calls = []; tokens = 3; status = 200; dnsAnswer = ["93.184.216.34"]; hang = false; aborted = 0;
+  calls = []; tokens = 3; status = 200; dnsAnswer = ["93.184.216.34"]; hang = false; aborted = 0; streamBody = undefined;
   dir = mkdtempSync(join(tmpdir(), "orcie-conn-"));
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, enforceDailyLimits: true,
     connectorResolve: async () => dnsAnswer,
@@ -25,6 +25,7 @@ beforeEach(async () => {
         return new Promise((_ok, fail) => r.signal.addEventListener("abort", () => { aborted++; fail(new Error("aborted")); }, { once: true }));
       }
       if (r.url.pathname.endsWith("/probe") || r.url.pathname.endsWith("/end")) return { status: 200, body: "{}" };
+      if (streamBody !== undefined) return { status: 200, contentType: "application/x-ndjson", body: (async function* () { for (const l of streamBody!.split(/(?<=\n)/)) yield l; })() };
       return { status: 200, body: JSON.stringify({ reply: "hello from the service", session: "sess-1", usage: { inTokens: tokens, outTokens: 4 } }) };
     } });
 });
@@ -231,6 +232,38 @@ describe("connected agents (#229 slice 1)", () => {
     expect(body.memory).not.toContain("<b>");
     expect(body.memory).not.toContain(SECRET);
     expect(JSON.stringify(body.messages)).not.toContain("START-MARK"); // the record is in the memory block, not the messages
+  });
+});
+
+describe("connected agents, slice 4: streamed replies", () => {
+  const nd = (...o: unknown[]) => o.map((x) => JSON.stringify(x) + "\n").join("");
+  it("a streamed reply is posted once, whole and tainted, and its session is kept for the next turn", async () => {
+    const s = await login();
+    const a = await addSignedIn(s);
+    streamBody = nd({ delta: "streamed " }, { delta: "hello" }, { done: true, session: "sess-st", usage: { inTokens: 7, outTokens: 2 } });
+    await say(s, a.dmId, "hi");
+    const replies = (await msgs(s, a.dmId)).filter((m) => m.senderId === a.id);
+    expect(replies.map((m) => m.text)).toEqual(["streamed hello"]);
+    expect(replies[0].tainted).toBe(true);
+    expect(turnCalls()[0]!.body.session).toBe(null);
+    await say(s, a.dmId, "again");
+    expect(turnCalls()[1]!.body.session).toBe("sess-st");
+    const al = JSON.stringify(await get(s, "/api/audit?kind=connector.call"));
+    expect(al).not.toContain("streamed hello");
+    expect(al).not.toContain(SECRET);
+  });
+
+  it("a stream cut off before done fails the turn: the session is not kept and the call is audited as failed", async () => {
+    const s = await login();
+    const a = await addSignedIn(s);
+    streamBody = nd({ delta: "half a rep" });
+    await say(s, a.dmId, "hi");
+    const al = JSON.stringify(await get(s, "/api/audit?kind=connector.call"));
+    expect(al).toContain("failed (bad_reply)");
+    expect((await msgs(s, a.dmId)).some((m) => m.senderId === a.id && String(m.text).includes("half"))).toBe(false); // no partial post
+    streamBody = nd({ delta: "ok" }, { done: true, session: "s2" });
+    await say(s, a.dmId, "again");
+    expect(turnCalls()[1]!.body.session).toBe(null); // nothing kept from the cut-off turn
   });
 });
 
