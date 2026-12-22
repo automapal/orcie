@@ -72,7 +72,7 @@ describe.skipIf(why !== undefined)("per-agent disk on a Linux server box", () =>
 
   it("the disk survives a restart: detached (as when the engine restarts), then attached again with the files kept", async () => {
     const v = await disks.ensure({ agentId: "other", kind: "data", dir, gb: 1, user, image: IMAGE });
-    await sh(v, "/data", "echo kept > /data/k");
+    await sh(v, "/data", "echo kept > /data/k; echo fine > /data/ok"); // writes both files itself, so it runs on its own
     await disks.release("other", "data", dir, IMAGE);
     const again = await disks.ensure({ agentId: "other", kind: "data", dir, gb: 1, user, image: IMAGE });
     expect((await sh(again, "/data", "cat /data/k /data/ok")).stdout).toBe("kept\nfine\n");
