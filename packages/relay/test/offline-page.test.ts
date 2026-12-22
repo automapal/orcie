@@ -1,4 +1,5 @@
 // #644: the not-connected page, its three cases, two languages, and the headers. Author: automapal-orcie-fe-3.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { OFF_TEXT_EN, OFFLINE_CSP, offlineHeaders, offlinePage, pickLang, seenDay } from "../src/offline-page.js";
 
@@ -34,7 +35,7 @@ describe("#644 offline page", () => {
   it("tells the three cases apart, each with the right steps", () => {
     const off = offlinePage("off", "en");
     expect(off).toContain(OFF_TEXT_EN.replace("'", "&#39;"));
-    expect(off).toContain("turn on cloud access");
+    expect(off).toContain("Settings &gt; Automapal cloud");
     expect(off).not.toContain("orcie setup");
     const never = offlinePage("never", "en", DAY);
     expect(never).toContain("hasn&#39;t connected to the cloud yet");
@@ -82,5 +83,22 @@ describe("#644 offline page", () => {
     expect(Number(h["content-length"])).toBe(Buffer.byteLength(zh));
     expect(Number(h["content-length"])).toBeGreaterThan(zh.length); // bytes, not UTF-16 units
     expect(offlineHeaders(offlinePage("never", "en"))["content-language"]).toBe("en");
+  });
+
+  // #665: the step names the switch the owner actually sees; reading the web app's strings stops the two drifting apart.
+  // [automapal-orcie-be]
+  it("names the real Settings section and button, word for word from the web app's en and zh-CN strings", () => {
+    for (const lang of ["en", "zh-CN"] as const) {
+      const words = JSON.parse(readFileSync(new URL(`../../../apps/web/src/i18n/${lang}.json`, import.meta.url), "utf8")) as Record<string, string>;
+      const label = words["settings.cloud.access.expose"]!, heading = words["settings.cloud.heading"]!;
+      expect(label).toBeTruthy();
+      expect(heading).toBeTruthy();
+      for (const kind of ["off", "never", "offline"] as const) {
+        const p = offlinePage(kind, lang, DAY);
+        expect(p).toContain(`\u201c${label}\u201d`);
+        expect(p).toContain(heading);
+        expect(p).not.toContain(lang === "en" ? "turn on cloud access" : "开启云端访问");
+      }
+    }
   });
 });

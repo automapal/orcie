@@ -17,7 +17,8 @@ const T = {
     offline: "This Orcie isn't connected right now. It may be switched off or offline.",
     seen: (d: string) => `Last seen ${d}.`,
     owner: "If it's yours, to connect it:",
-    step1: "On your own network, open Orcie, go to Settings, and turn on cloud access.",
+    // #665: the real switch, word for word: Settings > Automapal cloud, the button apps/web/src/i18n/*.json call settings.cloud.access.expose.
+    step1: "On your own network, open Orcie, go to Settings > Automapal cloud, and click \u201cExpose it to the cloud\u201d.",
     step2: (cmd: string) => `Not linked yet? On the machine Orcie runs on, run ${cmd} and open the cloud link it prints.`,
   },
   "zh-CN": {
@@ -27,7 +28,7 @@ const T = {
     offline: "这个 Orcie 现在未连接，可能已关机或离线。",
     seen: (d: string) => `最近一次在线：${d}。`,
     owner: "如果这是你的 Orcie，按以下步骤连接：",
-    step1: "在你自己的网络中打开 Orcie，进入“设置”，开启云端访问。",
+    step1: "在你自己的网络中打开 Orcie，进入“设置”>“Automapal 云”，点击“向云端公开”。",
     step2: (cmd: string) => `还没有关联？在运行 Orcie 的机器上运行 ${cmd}，然后打开它显示的云端链接。`,
   },
 } as const;
