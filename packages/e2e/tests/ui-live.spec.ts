@@ -5,6 +5,7 @@ import { CSRF, ECHO_DM, raw, serviceToken, signInAsOwner } from "./helpers";
 // A turn is held open with the test controls so "Working…", the live row and Stop are deterministic.
 
 const control = (method: string, route: string, body?: unknown) => raw(method, route, { authorization: `Bearer ${serviceToken()}` }, body === undefined ? undefined : JSON.stringify(body));
+const heldTurns = async () => (JSON.parse((await control("GET", "/api/test/turns")).body) as { turns: Array<{ prompt: string }> }).turns.map((t) => t.prompt);
 const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 
 async function watch(page: Page) {
@@ -118,12 +119,17 @@ for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone"
     await expect(page.getByTestId("message-list")).toBeVisible();
     expect((await control("POST", "/api/test/block")).status).toBe(200);
     const before = (await echoReplies(page)).length;
-    await page.getByTestId("composer-input").fill(`stop this line ${letters()}`);
+    const text = `stop this line ${letters()}`;
+    await page.getByTestId("composer-input").fill(text);
     await page.getByTestId("composer-send").click();
+    // [automapal-orcie-fe-3] This test is about Stop, not speed (the test above checks "within a second"). Under load the
+    // server can take over 3 s to start the turn, so wait for the held turn to reach the provider, then for the row.
+    await expect.poll(async () => (await heldTurns()).filter((p) => p.includes(text)).length, { message: "the held turn started" }).toBe(1);
     const row = page.getByTestId("activity-row");
     const stop = row.getByTestId("activity-stop");
-    await expect(stop).toHaveCount(1, { timeout: 3000 });
+    await expect(stop).toHaveCount(1);
     await expect(stop).toHaveText("Stop");
+    await expect(stop).toBeEnabled();
     // The button sits inside the row, on screen, with no sideways scroll.
     const [r, b] = [await row.boundingBox(), await stop.boundingBox()];
     expect(b!.x + b!.width, "Stop inside the live row").toBeLessThanOrEqual(r!.x + r!.width);
@@ -133,8 +139,13 @@ for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone"
       await row.screenshot({ path: test.info().outputPath(`activity-stop-${vp.width}-${scheme}.png`) });
     }
     await page.emulateMedia({ colorScheme: null });
+    // The turn ends when the server has handled the stop, so wait for its answer rather than a fixed 3 s after the click.
+    const stopped = page.waitForResponse((res) => res.request().method() === "POST" && /\/api\/agents\/[^/]+\/stop$/.test(new URL(res.url()).pathname));
     await stop.click();
-    await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i, { timeout: 3000 });
+    const res = await stopped;
+    expect(res.status(), "stop request").toBe(200);
+    expect(((await res.json()) as { stopped: boolean }).stopped, "the server stopped a running turn").toBe(true);
+    await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i);
     await expect(row).toHaveCount(0);
     await control("POST", "/api/test/release");
     await page.waitForTimeout(1500);
