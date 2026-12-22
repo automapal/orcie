@@ -2,10 +2,10 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { signInAsOwner } from "./helpers";
 
-// #671 (owner report) [automapal-orcie-fe-3]: over the home-network address, "Allow agent to read" and "Sign in to link"
-// failed or were greyed out with no clear reason. Now both are off up front with the reason and what to do (open
-// http://localhost:8088 on the computer itself, or run `orcie status` there), and a refusal (lan_owner_power) says the same
-// instead of "That didn't work". The test server only listens on 127.0.0.1, so `via: "lan"` is mocked on top of the real
+// #671 (owner report) [automapal-orcie-fe-3]: over the home-network address, "Allow agent to read" failed with no clear
+// reason. Now it is off up front with the reason and what to do (open http://localhost:8088 on the computer itself, or run
+// `orcie status` there), and a refusal (lan_owner_power) says the same instead of "That didn't work". "Sign in to link"
+// works over the LAN since #2779 (a short code); only an older server's lan_owner_power refusal gets the note. The test server only listens on 127.0.0.1, so `via: "lan"` is mocked on top of the real
 // session, as in d136-not-encrypted-ui; the notice and the cloud status are mocked in their stated shapes.
 const WHY = {
   en: "This can't be done over the home-network address, because it isn't encrypted. Open Orcie on the computer itself or through an SSH tunnel.",
@@ -35,13 +35,16 @@ async function setUp(page: Page, locale: "en" | "zh-CN", via: "lan" | "local") {
     ? route.fulfill({ json: { offered: true, registered: false, signInReady: false } }) : route.fallback());
   let registered = 0;
   await page.route("**/api/cloud/register", (route) => { registered++; return route.fulfill({ status: 403, json: { code: "lan_owner_power", error: "refused" } }); });
+  // An older server: no flow, and its home-network listener refuses the start.
+  await page.route("**/api/cloud/lan-link", (route) => route.fulfill({ json: { state: "none" } }));
+  await page.route("**/api/cloud/lan-link/start", (route) => { registered++; return route.fulfill({ status: 403, json: { code: "lan_owner_power", error: "refused" } }); });
   return { cleared: () => cleared, registered: () => registered };
 }
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 for (const locale of ["en", "zh-CN"] as const) {
   for (const [w, h] of [[1280, 800], [390, 844]] as const) {
-    test(`via lan: Allow and Sign in to link are off with the reason and the local address (${locale}, ${w})`, async ({ page }) => {
+    test(`via lan: Allow is off with the reason and the local address; an older server's link refusal says the same (${locale}, ${w})`, async ({ page }) => {
       await page.setViewportSize({ width: w, height: h });
       const calls = await setUp(page, locale, "lan");
 
@@ -61,11 +64,13 @@ for (const locale of ["en", "zh-CN"] as const) {
       await page.goto("/settings/connections");
       const go = page.getByTestId("cloud-connect");
       await expect(go).toBeVisible();
-      await expect(go).toBeDisabled();
-      await expect(go).toHaveAttribute("aria-describedby", "cloud-connect-lan");
-      await expect(page.getByTestId("cloud-connect-lan-why")).toHaveText(WHY[locale]);
-      await expect(page.getByTestId("cloud-connect-lan-hint")).toHaveText(HINT[locale]);
-      expect(calls.registered()).toBe(0);
+      await expect(go).toBeEnabled(); // #2779: the short-code link
+      await expect(page.getByTestId("cloud-connect-lan-why")).toHaveCount(0);
+      await go.click();
+      await expect(page.getByTestId("cloud-error-why")).toHaveText(WHY[locale]);
+      await expect(page.getByTestId("cloud-error-hint")).toHaveText(HINT[locale]);
+      await expect(page.getByTestId("cloud-error")).not.toContainText(GENERIC);
+      expect(calls.registered()).toBe(1);
       expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
       await page.screenshot({ path: test.info().outputPath(`d671-cloud-lan-${locale}-${w}.png`), fullPage: true });
     });

@@ -7,6 +7,7 @@ import { setLocale } from "../src/i18n";
 import { LAN_REFUSAL_TEXT, lanPowerText, localHintText } from "../src/notEncrypted";
 import { SecurityNotices } from "../src/SecurityNotices";
 import { DownloadsSection } from "../src/browser/DownloadsSection";
+import { CloudSection } from "../src/CloudSection";
 import type { NoticeView } from "../src/notices-d94";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
@@ -79,5 +80,40 @@ describe("#671 Clear downloads", () => {
     fireEvent.click(screen.getByTestId("downloads-cap-save"));
     await waitFor(() => expect(screen.queryByTestId("downloads-error-hint")).toBeNull());
     expect(screen.getByTestId("downloads-error")).toBeInTheDocument();
+  });
+});
+
+// #2779 makes linking work over the LAN (a short code); the note is only for an older server that refuses it.
+describe("#671 Sign in to link over the LAN", () => {
+  const notLinked = { offered: true, registered: false, signInReady: false };
+  const cloud = (start: () => Promise<never> | Promise<{ userCode: string; linkUrl: string; expiresIn: number }>) => ({
+    cloudStatus: vi.fn(async () => notLinked), cloudRegister: vi.fn(async () => "https://orcie.automapal.com/approve/r1"), cloudClaimName: vi.fn(),
+    lanLinkStart: vi.fn(start), lanLink: vi.fn(async () => ({ state: "none" as const })), lanLinkCancel: vi.fn(async () => undefined), lanLinkConfirm: vi.fn(async () => undefined),
+  });
+  it("with the LAN link the button is on and no refusal is shown up front", async () => {
+    const a = cloud(async () => ({ userCode: "WDJB-MJHT", linkUrl: "https://orcie.automapal.com/link", expiresIn: 600 }));
+    render(<CloudSection api={a} onSignedOut={() => undefined} pollMs={0} lan />);
+    expect(await screen.findByTestId("cloud-connect")).toBeEnabled();
+    expect(screen.getByTestId("cloud-connect")).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByTestId("cloud-connect-lan-why")).toBeNull();
+    fireEvent.click(screen.getByTestId("cloud-connect"));
+    expect(await screen.findByTestId("cloud-user-code")).toHaveTextContent("WDJB-MJHT");
+    expect(screen.queryByTestId("cloud-error-why")).toBeNull();
+  });
+  it("an older server's lan_owner_power refusal says why and what to do, under the button", async () => {
+    const a = cloud(async () => { throw new ApiError(403, "lan_owner_power"); });
+    render(<CloudSection api={a} onSignedOut={() => undefined} pollMs={0} lan />);
+    fireEvent.click(await screen.findByTestId("cloud-connect"));
+    expect(await screen.findByTestId("cloud-error-why")).toHaveTextContent(LAN_REFUSAL_TEXT.lan_owner_power);
+    expect(screen.getByTestId("cloud-error-hint")).toHaveTextContent(HINT_EN);
+    expect(screen.getByTestId("cloud-error")).toHaveAttribute("role", "alert");
+    expect(screen.getByTestId("cloud-error")).not.toHaveTextContent("That didn't work");
+  });
+  it("without the LAN link calls at all, the button is off with the note", async () => {
+    const { lanLinkStart: _s, lanLink: _l, ...old } = cloud(async () => { throw new ApiError(403, "lan_owner_power"); });
+    render(<CloudSection api={old} onSignedOut={() => undefined} pollMs={0} lan />);
+    expect(await screen.findByTestId("cloud-connect")).toBeDisabled();
+    expect(screen.getByTestId("cloud-connect")).toHaveAttribute("aria-describedby", "cloud-connect-lan");
+    expect(screen.getByTestId("cloud-connect-lan-hint")).toHaveTextContent(HINT_EN);
   });
 });
