@@ -134,7 +134,9 @@ describe.skipIf(!ON)("#562 c3 on real containers: an egress-blocked Claude agent
     await rt.ensure({ agentId: AGENT, image: AGENT_IMAGE, storageDir: storage, env: { AGENT_TOKEN, AGENT_PORT: "7000" }, cpus: 1, memoryMb: 2048, servicePort: 7000, ...(user ? { user } : {}) });
     agentName = (await ok(["ps", "--filter", `label=com.automapal.orcie.workspace=${WS}`, "--format", "{{.Names}}"])).split("\n")[0]!;
     expect(agentName, "the agent container did not start").toBeTruthy();
-    const rules = ["iptables", "ip6tables"].map((t) => `${t} -P OUTPUT DROP && ${t} -A OUTPUT -o lo -j ACCEPT && ${t} -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT`).join(" && ");
+    // iptables is fatal; ip6tables runs only where the host has IPv6 netfilter (`ip6tables -L` works), so a host without it still sets up.
+    const block = (t: string) => `${t} -P OUTPUT DROP && ${t} -A OUTPUT -o lo -j ACCEPT && ${t} -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT`;
+    const rules = `${block("iptables")} && { if ip6tables -L >/dev/null 2>&1; then ${block("ip6tables")}; fi; }`;
     await ok(["run", "--rm", "--network", `container:${agentName}`, "--user", "0", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW", "--entrypoint", "sh", AGENT_IMAGE, "-c", rules]);
   }, 600_000);
 
