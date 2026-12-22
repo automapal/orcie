@@ -38,7 +38,7 @@ export async function probeLocal(f: LocalFetch, baseUrl: string, key?: string, t
   if (first.status !== 200 || !isMessage(first.json)) {
     // #562: /v1/messages fails; if /v1/chat/completions answers, it is an OpenAI-only server (NIM): say so, with the next step.
     const chat = await call("/v1/chat/completions", { model: models[0], max_tokens: 1, messages: [{ role: "user", content: "hi" }] });
-    if (typeof chat === "string") return fail(chat);
+    if (typeof chat === "string") return chat === "bad_url" ? fail(chat) : notApi; // a network error on the fallback only means it is not an OpenAI server either
     const choices = (chat.json as { choices?: unknown } | undefined)?.choices;
     return chat.status === 200 && Array.isArray(choices) ? ({ ok: false, code: "local_openai_only" } as const) : notApi;
   }
