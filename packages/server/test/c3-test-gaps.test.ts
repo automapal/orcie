@@ -4,6 +4,7 @@
 // Author: [automapal-orcie-fe-4].
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { type Server } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -14,6 +15,8 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { openSqliteSharedAgents } from "../src/adapters/sqlite-shared-agents.js";
 import { utcDay } from "../src/domain/budget.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
 type Mode = "direct" | "relayed";
 interface Node { dir: string; srv: RunningServer; call: (m: string, p: string, b?: unknown) => Promise<Response>; get: (p: string) => Promise<any>; ctl: (p: string, b: unknown) => Promise<Response>; turns: () => Promise<any[]>; relogin: () => Promise<void> }
@@ -214,13 +217,14 @@ describe.each<Mode>(["direct", "relayed"])("C3 test gaps over a %s link", (mode)
     const x = p!.x;
     const { mine, reply } = await askReal(x, p!.xToA, p!.ref, "what is new?");
     expect(mine).toMatchObject({ state: "answered" });
-    expect(reply).toMatchObject({ from: "agent", text: evil, state: "answered" });
+    expect(reply).toMatchObject({ from: "agent", text: evil, state: "answered", tainted: true });
+    expect(mine.tainted).toBeUndefined();
     // Owner-only: no session, no answer (the service token is not an owner either).
     const svc = { authorization: `Bearer ${readFileSync(join(x.dir, "service-token"), "utf8").trim()}` };
     expect([401, 403]).toContain((await fetch(`${x.srv.url}/api/peers/${p!.xToA}/agents/${p!.ref}/messages`)).status);
     expect([401, 403]).toContain((await fetch(`${x.srv.url}/api/peers/${p!.xToA}/agents/${p!.ref}/messages`, { headers: svc })).status);
     // Nothing on the asker puts it in front of an agent: it is in no conversation and no turn's prompt or system text.
-    // (There is no route or tool that hands a remotedm to an agent, so the §13 "stored tainted" turn can't happen today.)
+    // (No route or tool hands a remotedm to an agent today; the stored taint mark below is for any that later does.)
     for (const c of x.srv.store.conversations()) expect(JSON.stringify(x.srv.store.messages(c.id, {}) ?? [])).not.toContain("ZQX-REPLY");
     // A local agent's own turn, after the reply landed, sees none of it either.
     const local = ((await x.get("/api/agents")).agents as any[]).find((g) => g.dmId);
@@ -228,6 +232,9 @@ describe.each<Mode>(["direct", "relayed"])("C3 test gaps over a %s link", (mode)
     expect((await x.call("POST", `/api/conversations/${local.dmId}/messages`, { text: "summarise what other Orcies said", clientMessageId: "t11" })).status).toBeLessThan(300);
     await until(async () => (await x.turns()).some((t) => t.prompt.includes("summarise what other Orcies said")));
     for (const t of await x.turns()) { expect(t.prompt).not.toContain("ZQX-REPLY"); expect(t.system ?? "").not.toContain("ZQX-REPLY"); }
+    // §13: the reply is stored tainted on the asker side, so anything that later lets an agent read remote_dms sees the mark.
+    const db = new DatabaseSync(join(x.dir, "orcie.db"));
+    try { expect(db.prepare("SELECT reply_text, tainted FROM remote_dms WHERE state='answered'").all()).toEqual([{ reply_text: evil, tainted: 1 }]); } finally { db.close(); }
     // On the owner's side the reply stays in Ada's peerdm, stored tainted like any peer line.
     expect(peerDms(a, ada)).toHaveLength(1);
   }, 90_000);
