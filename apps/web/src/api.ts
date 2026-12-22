@@ -9,6 +9,7 @@ import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract"
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
+import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -257,13 +258,25 @@ export interface PendingRoomRequest { readonly id: number; readonly kind: "invit
 export interface BrowserDownload { readonly name: string; readonly size: number; readonly savedAt: string }
 export interface BrowserDownloads { readonly files: BrowserDownload[]; readonly maxMb: number }
 
+/** #642: one picked skill the server refused to copy (over a limit, a bad name, or gone). */
+export interface SkillRefusal { readonly name: string; readonly reason: string }
+function skillRefusalsOf(v: unknown): SkillRefusal[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 200).flatMap((x): SkillRefusal[] => {
+    const o = x as { name?: unknown; reason?: unknown } | null;
+    return o && typeof o.name === "string" && o.name !== "" && typeof o.reason === "string" ? [{ name: o.name.slice(0, 64), reason: o.reason.slice(0, 300) }] : [];
+  });
+}
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
     /** D119: with 409 `agent_agent_in_shared_rooms`, the shared rooms the agent is in (ids checked; titles shown as plain text). */
     readonly rooms?: readonly SharedRoomRef[],
     /** D125: with 409 `manager_confirm`, what the owner confirms; with 403 `room_members_not_granted`, who would gain the agent. */
-    readonly extra?: { readonly confirm?: ManagerConfirmView; readonly members?: readonly string[] }) { super(`request failed (${status})`); }
+    readonly extra?: { readonly confirm?: ManagerConfirmView; readonly members?: readonly string[];
+      /** #642: with 409 `skills_refused`, which picked skills can't be copied and why (the server's words, shown as plain text). */
+      readonly refused?: readonly SkillRefusal[] }) { super(`request failed (${status})`); }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -434,7 +447,7 @@ function peerBudgetOf(v: unknown): PeerBudgetView | undefined {
   return pctOk(n, SHARED_AGENT_LIMITS.peerBudgetTotalPctMax) ? { totalPct: n } : undefined;
 }
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[] } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[] } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -448,9 +461,33 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     const retryAfter = typeof body?.retryAfter === "number" && Number.isFinite(body.retryAfter) && body.retryAfter > 0 ? Math.min(body.retryAfter, 86_400) : undefined;
     const rooms = code === "agent_in_shared_rooms" ? sharedRoomsOf(body?.rooms) : undefined;
     const extra = code === "manager_confirm" ? { confirm: managerConfirmOf(body as Record<string, unknown>) }
-      : code === "room_members_not_granted" ? { members: namesOf(body?.members) } : undefined;
+      : code === "room_members_not_granted" ? { members: namesOf(body?.members) }
+      : code === "skills_refused" ? { refused: skillRefusalsOf((body as { refused?: unknown }).refused) } : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
+}
+
+const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+/** #642: the picker's view as the page may trust it; a malformed skill is dropped, never shown half-read. */
+export function localSkillsOf(v: unknown): LocalSkillsView {
+  const o = v as Partial<Record<keyof LocalSkillsView, unknown>> | null;
+  if (!o || !Array.isArray(o.skills)) throw new Error("invalid skills view");
+  const sourceOf = (x: unknown): SkillSourceView | undefined => {
+    const s = x as { kind?: unknown; plugin?: unknown; folder?: unknown } | null;
+    if (s?.kind === "user") return { kind: "user" };
+    if (s?.kind === "plugin" && typeof s.plugin === "string") return { kind: "plugin", plugin: s.plugin };
+    if (s?.kind === "folder" && typeof s.folder === "string") return { kind: "folder", folder: s.folder };
+    return undefined;
+  };
+  const skills = o.skills.flatMap((x): SkillView[] => {
+    const k = x as Partial<Record<keyof SkillView, unknown>> | null;
+    const source = sourceOf(k?.source);
+    if (!k || typeof k.name !== "string" || k.name === "" || !source) return [];
+    return [{ name: k.name, source, description: typeof k.description === "string" ? k.description : "", files: count(k.files), bytes: count(k.bytes), ...(typeof k.refused === "string" ? { refused: k.refused } : {}) }];
+  });
+  const d = o.diff as Partial<Record<keyof SkillsDiffView, unknown>> | undefined;
+  return { skills, picked: strList(o.picked), folders: strList(o.folders), ...(typeof o.hash === "string" ? { hash: o.hash } : {}),
+    ...(d && typeof d === "object" ? { diff: { added: strList(d.added), changed: strList(d.changed), removed: strList(d.removed) } } : {}) };
 }
 
 function closedOrg(o: Partial<AgentOrg>): Partial<AgentOrg> {
@@ -1902,6 +1939,23 @@ export class Api {
     const proposal = heldProposalOf(r?.proposal);
     if (!proposal || proposal.agentId !== agentId) throw new Error("bad proposal answer");
     return proposal;
+  }
+  /**
+   * #642: the owner's Claude Code skills as the server finds them, with this agent's saved pick. `folders` adds project folders to
+   * look in (absolute paths); `names` previews the diff for that pick instead of the saved one. Needs a passed two-step (403
+   * 2fa_setup_required).
+   */
+  async localSkills(agentId: string, opts: { folders?: readonly string[]; names?: readonly string[] } = {}): Promise<LocalSkillsView> {
+    const q = new URLSearchParams({ agentId: Api.id(agentId) });
+    for (const f of opts.folders ?? []) q.append("folder", f);
+    for (const n of opts.names ?? []) q.append("name", n);
+    return localSkillsOf(await this.call<unknown>("GET", `/api/local/skills?${q.toString()}`));
+  }
+  /** #642: save the agent's pick (a new read-only snapshot; the agent restarts with it). Empty `names` removes its skills. */
+  async setAgentSkills(agentId: string, names: readonly string[], folders: readonly string[] = []): Promise<AgentSkillsView> {
+    const body: SetAgentSkillsBody = { names: [...names], ...(folders.length > 0 ? { folders: [...folders] } : {}) };
+    const r = await this.call<Partial<AgentSkillsView> | null>("PUT", `/api/agents/${Api.id(agentId)}/skills`, body);
+    return { names: strList(r?.names), folders: strList(r?.folders), ...(typeof r?.hash === "string" ? { hash: r.hash } : {}), files: count(r?.files) };
   }
   /**
    * D71: the owner's sudo switch for one agent. An agent with sudo keeps its password grants (#455).
