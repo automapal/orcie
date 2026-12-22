@@ -2,6 +2,7 @@
 // (1 to 25), an expiry (1 to 30 days) and the D78 grants. A use is taken by one guarded statement, so two people racing for the last
 // use admit one.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -38,6 +39,7 @@ export interface InviteLinkStore {
 export function openSqliteInviteLinks(dataDir: string, workspaceId: string): InviteLinkStore {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -52,6 +54,7 @@ export function openSqliteInviteLinks(dataDir: string, workspaceId: string): Inv
   // A used-up link stays used up after its expiry date passes.
   const state = (r: R, now: Date): LinkRow["state"] => (r.revoked_at ? "revoked" : r.used >= r.uses ? "used_up" : Date.parse(r.expires_at) <= now.getTime() ? "expired" : "active");
   const view = (r: R, now: Date): LinkRow => ({ id: r.id, uses: r.uses, used: r.used, createdAt: r.created_at, expiresAt: r.expires_at, letInWithoutAsking: r.let_in === 1, state: state(r, now), grants: JSON.parse(r.grants) as InviteGrants });
+  setupDone();
   return {
     create(o, now) {
       const id = randomUUID(), token = randomBytes(32).toString("base64url");

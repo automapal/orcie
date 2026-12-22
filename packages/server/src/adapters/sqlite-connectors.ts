@@ -1,6 +1,7 @@
 // #229: connected agents' records (connectors, connector_sessions, connector_consents). The credential itself is only in a mode-600
 // file named by `credentialRef` under the data dir; no row and no API answer ever holds it. Author: automapal-orcie-be.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -35,6 +36,7 @@ export function openSqliteConnectors(dataDir: string, workspaceId: string): Conn
   const dir = join(dataDir, "connectors");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -48,6 +50,7 @@ export function openSqliteConnectors(dataDir: string, workspaceId: string): Conn
     return r ? { agentId: r["agent_id"]!, service: r["service"]!, url: r["url"]!, host: r["host"]!, credentialRef: r["credential_ref"]!, status: r["status"] as ConnectorStatusRow, createdBy: r["created_by"]!, createdAt: r["created_at"]! } : undefined;
   };
   const file = (ref: string) => join(dir, ref);
+  setupDone();
   return {
     add(r, now) {
       const credentialRef = `${randomBytes(12).toString("hex")}.cred`;

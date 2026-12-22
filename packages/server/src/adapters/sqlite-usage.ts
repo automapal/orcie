@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { UsageRow, UsageStore } from "../domain/usage.js";
@@ -11,6 +12,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 export function openSqliteUsage(dataDir: string, workspaceId: string): UsageStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS usage_names (workspace_id TEXT NOT NULL, person_key TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (workspace_id, person_key));`);
@@ -46,6 +48,7 @@ export function openSqliteUsage(dataDir: string, workspaceId: string): UsageStor
     cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens, cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
     output_tokens = output_tokens + excluded.output_tokens, est_turns = est_turns + excluded.est_turns`);
   type R = { day: string; person_key: string; agent_id: string; provider_id: string; model: string; provider_account_id: string; turns: number; input_tokens: number; cache_write_tokens: number; cache_read_tokens: number; output_tokens: number; est_turns: number };
+  setupDone();
   return {
     add(r: UsageRow) { add.run(workspaceId, r.day, r.personKey, r.agentId, r.providerId, r.model, r.providerAccountId ?? "default", r.turns, r.inputTokens, r.cacheWriteTokens, r.cacheReadTokens, r.outputTokens, r.estTurns); },
     rows(fromDay) {

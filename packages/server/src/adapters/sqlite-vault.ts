@@ -8,6 +8,7 @@
 // Nothing here logs. Errors carry fixed text only: never a secret, a service name the caller sent, or the key.
 // Secrets leave this module only through secretFor(), which the vault_get tool (1b/3) is the only caller of.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
@@ -137,8 +138,10 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
   const path = vaultDbPath(dataDir);
   const oldUmask = process.umask(0o077);
   let db: InstanceType<typeof DatabaseSync>;
+  let setupDone: () => void;
   try {
     db = new DatabaseSync(path);
+    setupDone = beginSetup(db);
     db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA busy_timeout = 5000;
@@ -209,6 +212,7 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
   const must = (id: string) => { const r = row(id); if (!r) throw new VaultRefused("not_found"); return r; };
   const text = (v: unknown, max = 512) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\0\r\n]/.test(v);
 
+  setupDone();
   return {
     list() { return (q(`SELECT ${COLS} FROM vault_entries WHERE workspace_id=? ORDER BY service_lc`).all(workspaceId) as unknown as Row[]).map(view); },
     get(id) { const r = row(id); return r ? view(r) : undefined; },

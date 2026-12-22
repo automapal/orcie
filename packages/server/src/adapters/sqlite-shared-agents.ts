@@ -2,6 +2,7 @@
 // under a random `ref` (new on every share, never derived from the agent id), and each agent's one total peer budget. Default: nothing
 // shared. Cutting a pairing drops that peer's shares, so re-pairing starts from none. Author: automapal-orcie-be.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -37,6 +38,7 @@ const newRef = () => randomBytes(12).toString("base64url");
 export function openSqliteSharedAgents(dataDir: string, workspaceId: string): SharedAgentStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -51,6 +53,7 @@ export function openSqliteSharedAgents(dataDir: string, workspaceId: string): Sh
   type R = { peer_id: string; agent_id: string; ref: string; shared_at: string; budget_pct: number };
   const view = (r: R): ShareRow => ({ peerId: r.peer_id, agentId: r.agent_id, ref: r.ref, sharedAt: r.shared_at, budgetPct: r.budget_pct });
   const one = (peerId: string, agentId: string) => q("SELECT * FROM peer_shared_agents WHERE workspace_id=? AND peer_id=? AND agent_id=?").get(workspaceId, peerId, agentId) as R | undefined;
+  setupDone();
   return {
     shares: (peerId) => (q("SELECT * FROM peer_shared_agents WHERE workspace_id=? AND peer_id=? ORDER BY shared_at, rowid").all(workspaceId, peerId) as R[]).map(view),
     share: (peerId, agentId) => { const r = one(peerId, agentId); return r ? view(r) : undefined; },

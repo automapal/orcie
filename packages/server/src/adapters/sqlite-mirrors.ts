@@ -2,6 +2,7 @@
 // the owner has added to each. One mirror per (pairing, host room). An ended mirror stays, read-only, and never comes back:
 // a new share of the same room after an end is refused, so "left" and "removed" are final (design test 16).
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { MirrorEnd, MirrorState, RoomRosterEntry } from "@orcie/contract";
@@ -54,6 +55,7 @@ export interface MirrorStore {
 export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`CREATE TABLE IF NOT EXISTS net_mirrors (
     workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL, peer_id TEXT NOT NULL, room_id TEXT NOT NULL, room_name TEXT NOT NULL,
     host_org TEXT NOT NULL, state TEXT NOT NULL, ended TEXT, created_at TEXT NOT NULL,
@@ -73,6 +75,7 @@ export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorS
     state: r.state === "active" ? "active" : "ended", ...(r.ended ? { ended: r.ended as MirrorEnd } : {}), createdAt: r.created_at,
   };
   const w = workspaceId;
+  setupDone();
   return {
     create(m) {
       const r = db.prepare(`INSERT OR IGNORE INTO net_mirrors (workspace_id, conversation_id, peer_id, room_id, room_name, host_org, state, created_at)

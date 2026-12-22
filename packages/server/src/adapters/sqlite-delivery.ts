@@ -1,4 +1,5 @@
 import { ensureVisibleMessages } from "./sqlite-visible.js";
+import { beginSetup } from "./sqlite-setup.js";
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 export function openSqliteDelivery(dataDir: string, workspaceId: string): DeliveryStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -66,6 +68,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       return [...keys].sort();
     },
   };
+  setupDone();
   return {
     review,
     kind: (c) => (q("SELECT kind FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, c) as { kind: "owner-dm" | "room" | "agent-pair" } | undefined)?.kind,

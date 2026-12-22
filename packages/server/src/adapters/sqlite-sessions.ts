@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionStore } from "../ports.js";
@@ -8,6 +9,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 export function openSqliteSessions(dataDir: string, workspaceId: string): SessionStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -62,6 +64,7 @@ export function openSqliteSessions(dataDir: string, workspaceId: string): Sessio
     if (!v) return [];
     try { const l = JSON.parse(v) as unknown; return Array.isArray(l) ? l.filter((x): x is string => typeof x === "string" && x !== "") : ["label:"]; } catch { return ["label:"]; }
   };
+  setupDone();
   return {
     get(agentId, conversationId, providerId) {
       const r = db.prepare("SELECT provider_id, session_ref, taint_fresh, profile_hash, taint_orgs, last_seq FROM sessions WHERE workspace_id=? AND agent_id=? AND conversation_id=? AND provider_id=?")

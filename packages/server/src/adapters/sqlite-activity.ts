@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ACTIVITY_DETAIL_MAX_BYTES, ACTIVITY_DETAIL_WITHHELD, ACTIVITY_MAX_ROWS, ACTIVITY_RETENTION_DAYS, isActivityEndReason, type ActivityDetailBody, type ActivityEntry } from "@orcie/contract";
@@ -11,6 +12,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 export function openSqliteActivity(dataDir: string, workspaceId: string): ActivityLog & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -44,6 +46,7 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
     db.prepare("DELETE FROM activity_detail WHERE workspace_id=? AND call_id NOT IN (SELECT call_id FROM activity_log WHERE workspace_id=?)").run(workspaceId, workspaceId);
   };
   type Row = { id: number; agent_id: string; conversation_id: string; tool: string; summary: string; started_at: string; ended_at: string | null; ok: number | null; reason: string | null; exit_code: number | null; signal: string | null; error_summary: string | null; reply_seq: number | null; tainted: number; has_detail: number };
+  setupDone();
   return {
     start(e, at) {
       db.prepare("INSERT INTO activity_log (workspace_id, call_id, turn_id, agent_id, conversation_id, tool, summary, started_at, args_hash, tainted) VALUES (?,?,?,?,?,?,?,?,?,?)")

@@ -1,5 +1,6 @@
 // Durable 2FA state (spec 04 section 2): the encrypted secret, the last used step, recovery-code hashes and failed attempts.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -27,6 +28,7 @@ export interface TwoFactorStore {
 export function openSqliteTwoFactor(dataDir: string, workspaceId: string): TwoFactorStore {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -41,6 +43,7 @@ export function openSqliteTwoFactor(dataDir: string, workspaceId: string): TwoFa
   const q = (sql: string) => db.prepare(sql);
   q("INSERT OR IGNORE INTO twofa (workspace_id) VALUES (?)").run(workspaceId);
   const tx = (f: () => void) => { db.exec("BEGIN IMMEDIATE"); try { f(); db.exec("COMMIT"); } catch (e) { try { db.exec("ROLLBACK"); } catch { /* gone */ } throw e; } };
+  setupDone();
   return {
     get() {
       const r = q("SELECT secret_enc, pending_enc, key_fp, enrolled, last_step FROM twofa WHERE workspace_id=?").get(workspaceId) as any;

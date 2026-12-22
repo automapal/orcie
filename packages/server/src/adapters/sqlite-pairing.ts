@@ -2,6 +2,7 @@
 // a commit (lead's ruling in the D98 row, 82f5bf23): a handshake does not resume after a restart (the adapter's sweepOnStart ends it).
 // It writes no audit rows: `pairing_approved` is the Accept route's (with the device), `peer.invite_accepted` the state machine's.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { InviteReceiverState, InviteRow, InviteSenderState, PairingRecord } from "../ports.js";
@@ -19,6 +20,7 @@ export type SqlitePairing = PairingRecord & { close(): void };
 export function openSqlitePairing(dataDir: string, workspaceId: string): SqlitePairing {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -38,6 +40,7 @@ export function openSqlitePairing(dataDir: string, workspaceId: string): SqliteP
     db.exec("BEGIN IMMEDIATE");
     try { const r = f(); db.exec("COMMIT"); return r; } catch (e) { db.exec("ROLLBACK"); throw e; }
   };
+  setupDone();
   return {
     put(row) {
       if ("code" in row) throw new Error("pairing: a code is live state only and never reaches disk");

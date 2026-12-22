@@ -1,6 +1,7 @@
 // D109: members' passwords and reset links, and the sign-in failure counters. Only hashes are stored (the password never, the reset token
 // as a SHA-256 hash like a D113 link). A reset is single use and lasts 24 hours.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -56,6 +57,7 @@ export interface PasswordStore {
 export function openSqlitePasswords(dataDir: string, workspaceId: string): PasswordStore {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -71,6 +73,7 @@ export function openSqlitePasswords(dataDir: string, workspaceId: string): Passw
   `);
   const q = (sql: string) => db.prepare(sql);
   const count = (scope: string, key: string, since: number) => Number((q("SELECT COUNT(*) AS n FROM password_failures WHERE workspace_id=? AND scope=? AND key=? AND at_ms>?").get(workspaceId, scope, key, since) as { n: number }).n);
+  setupDone();
   return {
     hashOf: (id) => (q("SELECT hash FROM member_passwords WHERE workspace_id=? AND person_id=?").get(workspaceId, id) as { hash: string } | undefined)?.hash,
     set(id, hash, at) { q("INSERT INTO member_passwords (workspace_id, person_id, hash, set_at) VALUES (?,?,?,?) ON CONFLICT (workspace_id, person_id) DO UPDATE SET hash=excluded.hash, set_at=excluded.set_at").run(workspaceId, id, hash, at.toISOString()); },

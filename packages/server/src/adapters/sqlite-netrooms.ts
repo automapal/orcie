@@ -2,6 +2,7 @@
 // answer, and the pairs that have left. All of it in the database, so "left" survives a restart (design test 16).
 // `agentRef` is the guest's opaque id for the agent (C3's `ref` once it exists); this file never interprets it.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -98,6 +99,7 @@ export interface ResendRow { peerId: string; roomId: string; roomSeq: number; bo
 export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoomStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -129,6 +131,7 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
   const rview = (r: R): ResendRow => ({ peerId: r.peer_id, roomId: r.room_id, roomSeq: Number(r.room_seq), body: r.body, bytes: Number(r.bytes), at: r.at });
   type P = { id: number; kind: string; identifier: string; room_id: string; created_at: string; expires_at: string; payload?: string | null };
   const pview = (r: P): NetPending => ({ id: r.id, kind: r.kind as PendingKind, identifier: r.identifier, roomId: r.room_id, createdAt: r.created_at, expiresAt: r.expires_at, ...(r.payload ? { payload: r.payload } : {}) });
+  setupDone();
   return {
     addPending(p, now, limits) {
       const iso = now.toISOString();

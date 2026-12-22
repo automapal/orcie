@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { beginSetup } from "./sqlite-setup.js";
 import { createRequire } from "node:module";
 import type { DatabaseSync as Db } from "node:sqlite";
 import { mkdirSync } from "node:fs";
@@ -52,6 +53,7 @@ function snippetOf(text: string, words: readonly string[]): { snippet: string; m
 export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: string, opts: { seedEcho?: boolean } = {}): Store {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db: Db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS conversations (
@@ -287,6 +289,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     }
   };
 
+  setupDone();
   return {
     agents() {
       return (q("SELECT * FROM agents WHERE workspace_id=? AND retired=0 ORDER BY id").all(workspaceId) as any[]).map(agentRow);

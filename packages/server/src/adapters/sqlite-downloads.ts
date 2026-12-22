@@ -1,6 +1,7 @@
 // #568: the manifest of files the browser sidecar handed to an agent's storage (downloads/). Taint is on while an agent has any
 // row; only the owner's Clear deletes them. Keyed on (agent_id, name). Never holds file bytes.
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -35,6 +36,7 @@ export const DEFAULT_DOWNLOAD_MAX_MB = 100;
 export function openSqliteDownloads(dataDir: string): DownloadStore {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -46,6 +48,7 @@ export function openSqliteDownloads(dataDir: string): DownloadStore {
   `);
   type AskRow = { request_id: number; agent_id: string; url: string; name: string; size: number };
   const askOf = (r: AskRow): DownloadAsk => ({ requestId: Number(r.request_id), agentId: r.agent_id, url: r.url, name: r.name, size: Number(r.size) });
+  setupDone();
   return {
     add: (a, f, at) => { db.prepare("INSERT OR REPLACE INTO browser_downloads (agent_id, name, size, sha256, saved_at) VALUES (?,?,?,?,?)").run(a, f.name, f.size, f.sha256, at.toISOString()); },
     list: (a) => (db.prepare("SELECT name, size, sha256, saved_at FROM browser_downloads WHERE agent_id=? ORDER BY saved_at, name").all(a) as Array<{ name: string; size: number; sha256: string; saved_at: string }>)

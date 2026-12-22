@@ -1,5 +1,6 @@
 // Reminders and promises (spec 03.3-03.4, U7). Times are UTC ISO strings, compared as text (same format, so order holds).
 import { createRequire } from "node:module";
+import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -14,6 +15,7 @@ type PRow = { id: string; agent_id: string; text: string; due_at: string | null;
 export function openSqliteReminders(dataDir: string, workspaceId: string): ReminderStore & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  const setupDone = beginSetup(db);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -32,6 +34,7 @@ export function openSqliteReminders(dataDir: string, workspaceId: string): Remin
   });
   const newId = (prefix: string) => `${prefix}-${randomBytes(6).toString("hex")}`;
   const agentFilter = (agentId?: string) => (agentId ? { sql: " AND agent_id=?", args: [agentId] } : { sql: "", args: [] as string[] });
+  setupDone();
   return {
     reminderConversation(id) { return (q("SELECT conversation_id FROM reminders WHERE workspace_id=? AND id=?").get(workspaceId, id) as { conversation_id: string | null } | undefined)?.conversation_id ?? undefined; },
     addReminder(agentId, note, dueAt, now, conversationId) {
