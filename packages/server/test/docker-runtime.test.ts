@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { BROWSER_APPARMOR_CURRENT, BROWSER_LABEL, containerName, createDockerRuntime as createRuntimeOn, sidecarSubnet, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, WORKSPACE_LABEL, sidecarInspectOk, sidecarStatusOk, type Exec, type SidecarInspect } from "../src/adapters/docker-runtime.js";
+import { BROWSER_APPARMOR_CURRENT, BROWSER_LABEL, containerName, createDockerRuntime as createRuntimeOn, sidecarSubnet, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, SIDECAR_STOP_S, WORKSPACE_LABEL, sidecarInspectOk, sidecarStatusOk, type Exec, type SidecarInspect } from "../src/adapters/docker-runtime.js";
 import { LINUX } from "./linux-platform.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { CONFINED_STATUS, withNets } from "./fake-nets.js";
@@ -148,8 +148,11 @@ describe("docker runtime", () => {
     // Stopping the agent removes its browser first (pause, halt); D62: removed, never paused.
     calls.length = 0;
     await rt.stop("alice");
-    expect(calls.filter((c) => c[0] === "stop")).toEqual([["stop", base]]);
-    expect(calls.findIndex((c) => c[0] === "rm" && c.includes("--force"))).toBeLessThan(calls.findIndex((c) => c[0] === "stop"));
+    // #635: the sidecar gets a graceful stop first (its Chromium writes the profile's cookies), then is removed.
+    expect(calls.filter((c) => c[0] === "stop")).toEqual([["stop", "--time", String(SIDECAR_STOP_S), "cid-1"], ["stop", base]]);
+    const at = (pred: (c: string[]) => boolean) => calls.findIndex(pred);
+    expect(at((c) => c[0] === "stop" && c.includes("--time"))).toBeLessThan(at((c) => c[0] === "rm" && c.includes("--force")));
+    expect(at((c) => c[0] === "rm" && c.includes("--force"))).toBeLessThan(at((c) => c[0] === "stop" && c.at(-1) === base));
   });
   it("browser off again: the agent is recreated without the socket, then the sidecar, its network and volume go", async () => {
     const calls: string[][] = [];

@@ -34,6 +34,8 @@ export const cliExec = (bin = "docker"): Exec => (argv, input, timeoutMs) =>
 const IMAGE_REF = /^[a-z0-9][a-z0-9._\-/:@]{0,254}$/i;
 // Host paths for mounts: platform.ts hostPathOk (absolute; ":" and "," would change a mount option; no control characters or
 // ".."; on Windows also C:\... for Docker Desktop, Windows audit B2).
+/** #635: how long `docker stop` lets the browser sidecar close Chromium (and write its cookies) before it is killed. */
+export const SIDECAR_STOP_S = 10;
 const PIDS_LIMIT = 256; // processes per container (D31); a fork bomb stops here
 const USER_SPEC = /^\d{1,10}:\d{1,10}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -782,14 +784,19 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   function removeSidecarOnly(agentId: string) { return serial(`b:${agentId}`, () => removeSidecarOnlyNow(agentId)); }
   async function removeSidecarOnlyNow(agentId: string) {
     const l = await lookup(agentId, "-browser");
-    if (l.kind === "ours") await removeSidecar(l.j.Id ?? `${nameOf(agentId)}-browser`, l.j.Id);
+    if (l.kind === "ours") { const target = l.j.Id ?? `${nameOf(agentId)}-browser`; await stopGracefully(target); await removeSidecar(target, l.j.Id); }
   }
+  /**
+   * #635: SIGTERM first, so Chromium closes and writes its cookies to the profile before the container goes (a bare rm --force
+   * is a SIGKILL: the last ~30 s of cookies were lost). Only for a sidecar that ran confined; a refused one is removed at once.
+   */
+  async function stopGracefully(target: string) { await exec(["stop", "--time", String(SIDECAR_STOP_S), target], undefined, (SIDECAR_STOP_S + 10) * 1000); }
   /** Removes the sidecar, its network and its socket volume; the browser storage stays on disk. */
   function removeBrowserAll(agentId: string) { return serial(`b:${agentId}`, () => removeBrowserAllNow(agentId)); }
   async function removeBrowserAllNow(agentId: string) {
     const base = nameOf(agentId);
     const l = await lookup(agentId, "-browser");
-    if (l.kind === "ours") { forget(l.j.Id); await exec(["rm", "--force", `${base}-browser`]); }
+    if (l.kind === "ours") { forget(l.j.Id); await stopGracefully(`${base}-browser`); await exec(["rm", "--force", `${base}-browser`]); }
     await serial("egress", async () => { if ((await lookupName(egressName)).kind === "ours") await exec(["network", "disconnect", "--force", `${base}-browser-net`, egressName]); });
     for (const [kind, n] of [["network", `${base}-browser-net`], ["volume", `${base}-browser-sock`]] as const) {
       const r = await exec([kind, "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, n]);

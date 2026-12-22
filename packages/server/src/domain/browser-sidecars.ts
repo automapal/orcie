@@ -34,6 +34,8 @@ export interface BrowserSidecars {
   lease(agentId: string): Promise<{ ok: boolean; release: () => void }>;
   /** One idle-stop pass at the clock's current time. */
   sweep(): Promise<void>;
+  /** The sidecar was just in use without a turn (the owner handed it back): its idle time starts now (#635). */
+  touch(agentId: string): void;
   /** Removes the agent's sidecar now (pause, browser switched off, laid off); waits for a start in progress. */
   remove(agentId: string): Promise<void>;
   /** The owner switched the browser off or on again: the sidecar goes, and a wrong_profile or no-room mark is forgotten. */
@@ -152,8 +154,15 @@ export function createBrowserSidecars(d: {
     },
     async sweep() {
       const now = d.clock.now().getTime();
-      for (const [id, s] of all) if (s.running && !isBusy(id, s) && now - s.lastUsed >= idleMs) await removeNow(id, s);
+      for (const [id, s] of all) {
+        if (!s.running) continue;
+        // #635: busy counts as use. Without this, a sidecar the owner held for longer than idleMs was removed by the first pass
+        // after the hand-back (idle counted from the help turn's end), and the sign-in they had just made went with it.
+        if (isBusy(id, s)) { s.lastUsed = now; continue; }
+        if (now - s.lastUsed >= idleMs) await removeNow(id, s);
+      }
     },
+    touch(id) { const s = all.get(id); if (s?.running) s.lastUsed = d.clock.now().getTime(); },
     async remove(id) {
       const s = all.get(id);
       if (!s) { await d.port.removeBrowser(id).catch(() => undefined); return; }
