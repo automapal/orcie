@@ -8,6 +8,8 @@ Written from the code on main (963bb598), not run: the Expected lines are what t
 
 ## 0. Before you start
 
+`scripts/walk-200.mjs` (added for #200) does the shell-side steps and pauses at the human ones: `up` (step 1), `link` (steps 2-4, with the code compared for you), `check` (peers on both sides), `down` (step 6). Written from the code, not run; the browser steps stay by hand. `node scripts/walk-200.mjs up walka200 walkb200`.
+
 - Two Google accounts, one per stack (A = `alice@…`, B = `bob@…`). One account for both may be refused, since the cloud binds an instance to the Google owner (`owner_linked_elsewhere`); if you try it, record the result.
 - Two **different** names, e.g. `walka200` and `walkb200` (3+ letters/digits, lowercase). The same name is refused; same instance name makes the room guest refuse with `own_org`.
 - Stacks are `--stack=<name>`. Each has its own data folder (`stack-<name>` beside the main one), its own ports and Docker namespace. The main Orcie (8088) is untouched. The server key is shared by all Orcies on the machine (expected, per D48).
@@ -40,13 +42,7 @@ For A, in the browser open `http://localhost:PA`, then Settings, the "Automapal 
 
 Repeat on `http://localhost:PB` as Bob with `walkb200`.
 
-Check from the shell (the port is the stack's):
-
-```
-curl -s http://localhost:PA/api/connect/name
-```
-
-Expected: JSON naming `walka200` and its address (*check* exact field names). Same on PB for `walkb200`. If a step fails, the page shows a plain reason; copy it.
+Check from the shell. `GET /api/connect/name` is only the "is this name free" check (it needs `?name=` and answers `available`), so it does not show your own name. Use `node scripts/walk-200.mjs link walka200 walkb200` (it signs in to each stack with `orcie signin` and reads `GET /api/cloud`: `registered: true` and an `instanceId`). The name itself shows on the page as the address above. If a step fails, the page shows a plain reason; copy it.
 
 ## 3. Request (A asks B)
 
@@ -58,10 +54,9 @@ On B: within a few seconds the Needs you bell shows 1, and Settings shows "walka
 
 ## 4. Approve with the check code
 
-1. On B click **Accept**. B shows "Waiting for walka200 to finish pairing."
-2. A and B each show a 6-digit code. "Check this code matches the one on their screen before you accept."
-3. **(you)** Compare the two codes. They must be identical. Note the digits.
-4. Confirm on the side that asks (the invite card), then wait.
+1. Before anyone accepts, A and B each show a 6-digit code. "Check this code matches the one on their screen before you accept."
+2. **(you)** Compare the two codes. They must be identical. Note the digits. (The code goes away once B accepts, so read it first.)
+3. On B click **Accept**. B shows "Waiting for walka200 to finish pairing.", then wait.
 
 Expected: both sides say "… linked with this Orcie. It's in the list of Other Orcies below." The other Orcie appears under Other Orcies on each page.
 
@@ -117,4 +112,4 @@ One line per step: `step N pass|fail: <what showed>`, then `#200 two-instance wa
 - Whether the second stack's Docker namespace and ports start with the first running (D48).
 - Whether the room guest side stays under the limits (5 invites/day) if you rerun: reruns the same day may hit 5/day. Use new names, not new accounts.
 
-[automapal-orcie-be-2]
+[automapal-orcie-be-2] (script and step 2 fix: [automapal-orcie-be-4])
