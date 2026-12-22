@@ -105,6 +105,26 @@ describe("C4 rooms over a real link", () => {
     expect(got.filter((g) => /joined the room|left the room/.test(g.text))).toEqual([]);
   });
 
+  it("C4 test 12 [automapal-orcie-be-3]: a guest's room.slow puts one tainted \"<org> asks to slow down.\" line in the host room, once a minute", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const shared = await room(a);
+    a.srv.roomsForTest!.share(shared, aToB);
+    b.srv.roomsForTest!.guest.isMirror = (roomId, peerId) => peerId === bToA && roomId === shared;
+    b.srv.roomsForTest!.guest.msg = () => undefined;
+    b.srv.roomsForTest!.link().sendAgents(bToA, shared, { add: [{ agentId: "scout", displayName: "Scout" }] });
+    await until(() => a.srv.roomsForTest!.members(shared).length === 1);
+    const slowLines = async () => ((await a.get(`/api/conversations/${shared}/messages`)).messages ?? []).filter((m: any) => m.senderRole === "system" && /slow down/.test(m.text));
+    b.srv.peers.sendFrame(bToA, "room.slow", { roomId: shared });
+    await until(async () => (await slowLines()).length === 1);
+    expect((await slowLines()).map((m: any) => [m.text, m.tainted])).toEqual([["Beta asks to slow down.", true]]);
+    expect(await a.audit("room.slow")).toEqual([`pairing ${aToB}: asked the host to slow down`]);
+    // A second one within the minute (the clock here doesn't move) adds no line.
+    b.srv.peers.sendFrame(bToA, "room.slow", { roomId: shared });
+    await until(async () => (await a.audit("room.refused")).includes(`pairing ${aToB}: room.slow refused: rate`));
+    expect(await slowLines()).toHaveLength(1);
+  });
+
   it("a remote agent's reply is stored as a tainted peer line, wakes nobody, and only the owner's @mention of our agent clears it", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const { aToB, bToA } = await pair(a, b);
