@@ -27,6 +27,7 @@ export function startSize(cur: VmSize): VmSize {
 export function vmWarningText(w: VmWarning, s: Pick<VmStatus, "diskFreeGiB">): string {
   if (w === "low_disk") return t("settings.vm.warn.lowDisk", { free: gib(s.diskFreeGiB) });
   if (w === "mem_near_vm") return t("settings.vm.warn.mem");
+  if (w === "host_mem_tight") return t("settings.vm.warn.hostMem");
   return t("settings.vm.warn.overcommit");
 }
 
@@ -165,6 +166,8 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
             <dt>{tr("settings.vm.thisMac")}</dt><dd>{tr("settings.vm.host", { cpus: d.host.cpus, mem: gib(d.host.memGiB) })}</dd>
             <dt>{tr("settings.vm.vm")}</dt><dd>{tr("settings.vm.size", { cpus: d.vm.cpus, mem: gib(d.vm.memGiB), memUsed: gib(d.vm.memUsedGiB), disk: gib(d.vm.diskGiB), diskUsed: gib(d.vm.diskUsedGiB) })}</dd>
             <dt>{tr("settings.vm.limits")}</dt><dd>{tr("settings.vm.ceiling", { cpus: d.agentsCeiling.cpus, mem: gib(d.agentsCeiling.memGiB) })}</dd>
+            {d.suggestedMemGiB > 0 ? <><dt>{tr("settings.vm.memFor")}</dt><dd data-testid="vm-mem-suggested">{tr("settings.vm.memSuggested", { mem: gib(d.suggestedMemGiB), limits: gib(d.agentsCeiling.memGiB), browsers: d.browsers, vm: gib(d.vm.memGiB) })}</dd></> : null}
+            {d.others.length > 0 ? <><dt>{tr("settings.vm.others")}</dt><dd><ul data-testid="vm-others">{d.others.map((o) => <li key={o.name}>{tr("settings.vm.other", { name: o.name, mem: gib(o.memGiB) })} <code>{o.stop}</code></li>)}</ul></dd></> : null}
           </dl>
           {s.runtime !== "colima" ? <p className="admin-sub" data-testid="vm-not-colima">{tr("settings.vm.err.notResizable")}</p> : want ? (
             <>

@@ -25,7 +25,7 @@ import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.
 import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type DoctorFacts, type LanTlsFacts, type ReachFacts, type VmFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
-import { maxVmSize, recommendedVmSize, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
+import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { BUNDLE_MAX_BYTES, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
@@ -2167,6 +2167,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
     return [...[...stacks].map(([name, count]): VmAlsoStops => ({ kind: "orcie-stack", name, count })), ...others];
   };
+  /** #641: the other Lima/Colima VMs on this Mac; a failed read is none. */
+  const vmOthers = async (): Promise<readonly VmOther[]> => opts.vm ? opts.vm.others().catch(() => [] as readonly VmOther[]) : [];
+  /** #641: agents with the browser on, each with a sidecar in the same VM. */
+  const vmBrowsers = () => store.agents().filter((a) => a.providerId !== EXTERNAL_PROVIDER && a.browser && browserAvailable).length;
   const vmDiskFreeGiB = (r: VmReading) => r.diskUsedGiB !== undefined ? Math.max(0, Math.round((r.size.diskGiB - r.diskUsedGiB) * 10) / 10) : r.size.diskGiB;
   /** #193: the doctor's Docker VM facts, only when Docker runs in Orcie's own Colima profile (the same reading GET /api/system/vm makes). */
   const vmFacts = async (): Promise<VmFacts | undefined> => {
@@ -2176,7 +2180,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const r = vmState.state === "restarting" ? undefined : await opts.vm.read().catch(() => undefined);
     if (!r) return st;
     const diskFreeGiB = vmDiskFreeGiB(r);
-    return { ...st, reading: { size: r.size, ...(r.memUsedGiB !== undefined ? { memUsedGiB: r.memUsedGiB } : {}), diskFreeGiB, warnings: vmWarnings(r.size, r.memUsedGiB, diskFreeGiB, vmAgentsCeiling().memGiB) } };
+    const others = await vmOthers();
+    return { ...st, reading: { size: r.size, ...(r.memUsedGiB !== undefined ? { memUsedGiB: r.memUsedGiB } : {}), diskFreeGiB, others,
+      warnings: vmWarnings(r.size, r.memUsedGiB, diskFreeGiB, vmAgentsCeiling().memGiB, { memGiB: vmHost().memGiB, others }) } };
   };
   const hostDiskFreeGiB = () => { try { const f = statfsSync(opts.dataDir); return Math.floor((f.bavail * f.bsize) / 1024 ** 3); } catch { return 0; } };
   const noteBrowserState = (agentId: string, st: BrowserState & { running: boolean }) => {
@@ -4168,7 +4174,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!r) return send(res, 200, { runtime, state: vmState.state, ...(vmState.reason ? { reason: vmState.reason } : {}), warnings: [], diskFreeGiB: hostDiskFreeGiB() } satisfies VmStatus);
           const diskFreeGiB = vmDiskFreeGiB(r);
           const ceiling = vmAgentsCeiling();
-          const warnings: VmWarning[] = vmWarnings(r.size, r.memUsedGiB, diskFreeGiB, ceiling.memGiB);
+          const others = await vmOthers();
+          const browsers = vmBrowsers();
+          const warnings: VmWarning[] = vmWarnings(r.size, r.memUsedGiB, diskFreeGiB, ceiling.memGiB, { memGiB: vmHost().memGiB, others });
           const body: VmStatus = {
             runtime, state: vmState.state, ...(vmState.reason ? { reason: vmState.reason } : {}), warnings, diskFreeGiB,
             // D94: every owner session has passed sign-in (and the owner's code where it applies), so it gets the details too.
@@ -4177,6 +4185,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               vm: { ...r.size, memUsedGiB: r.memUsedGiB ?? 0, diskUsedGiB: r.diskUsedGiB ?? 0 },
               defaults: recommendedVmSize(vmHost()), recommendedMax: maxVmSize(vmHost()),
               agentsCeiling: ceiling, alsoStops: await vmAlsoStops(),
+              others, browsers, suggestedMemGiB: suggestedVmMemGiB(ceiling.memGiB, browsers),
             },
           };
           return send(res, 200, body);

@@ -7,6 +7,7 @@ import { DOCTOR_CHECK_IDS, DOCTOR_CODES, type DoctorBody } from "@orcie/contract
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import { doctorChecks, vmCheck, vmWarnings, type DoctorFacts, type VmFacts } from "../src/domain/doctor.js";
+import { openColimaVm, type Exec } from "../src/adapters/colima-vm.js";
 import { trackStarts } from "../src/domain/start-tracking.js";
 
 const facts = (over: Partial<DoctorFacts> = {}): DoctorFacts => ({
@@ -42,6 +43,28 @@ describe("doctorChecks codes (D140d: the web says each sentence in the person's 
       const c = code({ lanTls: t }, "lan-https")!; expect(`${c.detail} ${c.fix}`).not.toMatch(/\d+\.\d+\.\d+|:\d{4}|lan\.orcie/);
     }
   });
+  it("#641: a fake `limactl list --json` with two VMs: both listed with memory and stop command; over 75% of the Mac warns", async () => {
+    const GiB = 1024 ** 3;
+    const lima = [JSON.stringify({ name: "colima", status: "Running", cpus: 8, memory: 32 * GiB, disk: 100 * GiB }),
+      JSON.stringify({ name: "colima-dev", status: "Running", cpus: 2, memory: 8 * GiB, disk: 60 * GiB })].join("\n");
+    const exec: Exec = async (_b, args, _t, env) => ({ code: 0, stdout: args[0] === "list" && env?.LIMA_HOME ? lima : "" });
+    const others = await openColimaVm({ platform: "darwin", exists: (p) => p.startsWith("/opt/homebrew/bin/"), exec, home: "/Users/o" }).others();
+    expect(others.map((o) => [o.name, o.memGiB, o.stop])).toEqual([["colima", 32, "colima stop"], ["colima-dev", 8, "colima stop dev"]]);
+    const size = { cpus: 4, memGiB: 8, diskGiB: 60 };
+    // 8 + 32 + 8 = 48 GiB: over 75% of a 64 GiB Mac (48 is not over 48), over it on a 63 GiB one.
+    expect(vmWarnings(size, 3, 40, 4, { memGiB: 64, others })).toEqual([]);
+    expect(vmWarnings(size, 3, 40, 4, { memGiB: 63, others })).toEqual(["host_mem_tight"]);
+    expect(vmWarnings(size, 3, 40, 4)).toEqual([]);
+    const warnings = vmWarnings(size, 3, 40, 4, { memGiB: 32, others });
+    const c = vmCheck({ state: "ok", reading: { size, memUsedGiB: 3, diskFreeGiB: 40, warnings, others } });
+    expect(c).toMatchObject({ code: "vm.warnings", level: "warn", params: { warnings: ["host_mem_tight"], others: ["colima", "colima-dev"], othersMemGiB: ["32.0", "8.0"], othersStop: ["colima stop", "colima stop dev"] } });
+    expect(c.detail).toBe("4 CPUs, 8 GB memory (3.0 GB in use), 60 GB disk (40.0 GB free); other VMs running: colima (32.0 GB, stop with `colima stop`), colima-dev (8.0 GB, stop with `colima stop dev`); this VM and the other VMs together ask for more than 75% of the Mac's memory");
+    expect(c.fix).toBe("Stop a VM you don't need now (`colima stop`, `colima stop dev`), or give Orcie's VM less memory in Settings → Docker VM.");
+    // Room to spare: still an ok row, and it still names the other VMs.
+    const ok = vmCheck({ state: "ok", reading: { size, diskFreeGiB: 40, warnings: [], others } });
+    expect(ok).toMatchObject({ code: "vm.ok", level: "ok", params: { others: ["colima", "colima-dev"] } });
+    expect(ok.detail).toContain("other VMs running: colima (32.0 GB");
+  });
   it("#193 Docker VM: no row off Orcie's own Colima; size and live use when fine; each warning, a restart, a failed resize, no answer", () => {
     expect(code({}, "vm")).toBeUndefined();
     const size = { cpus: 4, memGiB: 8, diskGiB: 60 };
@@ -55,14 +78,14 @@ describe("doctorChecks codes (D140d: the web says each sentence in the person's 
     expect(noMem.params).not.toHaveProperty("memUsedGiB");
     // Each warning alone: its sentence after the size, and its own fix.
     const fixes = new Set<string>();
-    for (const w of ["low_disk", "mem_near_vm", "overcommit"] as const) {
+    for (const w of ["low_disk", "mem_near_vm", "overcommit", "host_mem_tight"] as const) {
       const c = vmCheck({ state: "ok", reading: { size, memUsedGiB: 3, diskFreeGiB: 40, warnings: [w] } });
       expect(c).toMatchObject({ code: "vm.warnings", level: "warn", params: { warnings: [w] } });
       expect(c.detail.startsWith("4 CPUs, 8 GB memory")).toBe(true);
       expect(c.fix).toContain("Settings → Docker VM");
       fixes.add(c.fix!);
     }
-    expect(fixes.size).toBe(3);
+    expect(fixes.size).toBe(4);
     // Several: every sentence, and low disk's fix first (D75: the disk comes first).
     const all = vmCheck({ state: "ok", reading: { size, memUsedGiB: 7.5, diskFreeGiB: 5, warnings: ["low_disk", "mem_near_vm", "overcommit"] } });
     expect(all.detail.split("; ")).toHaveLength(4);

@@ -159,7 +159,7 @@ describe("D140 Settings sections in Chinese", () => {
     zh();
     const s: VmStatus = { runtime: "colima", state: "ok", warnings: ["low_disk"], diskFreeGiB: 3, detail: {
       host: { cpus: 10, memGiB: 32 }, vm: { cpus: 4, memGiB: 8, diskGiB: 100, memUsedGiB: 5.2, diskUsedGiB: 90 },
-      defaults: { cpus: 4, memGiB: 12, diskGiB: 200 }, recommendedMax: { cpus: 8, memGiB: 24, diskGiB: 400 }, agentsCeiling: { cpus: 12, memGiB: 20 }, alsoStops: [] } };
+      defaults: { cpus: 4, memGiB: 12, diskGiB: 200 }, recommendedMax: { cpus: 8, memGiB: 24, diskGiB: 400 }, agentsCeiling: { cpus: 12, memGiB: 20 }, alsoStops: [], others: [], browsers: 0, suggestedMemGiB: 0 } };
     render(<VmSection api={{ vmStatus: vi.fn(async () => s), vmResize: vi.fn() }} onSignedOut={noop} pollMs={0} />);
     expect(await screen.findByTestId("vm-section")).toHaveTextContent("所有智能体都运行在你 Mac 上的这台虚拟机里。磁盘剩余 3 GB。");
     expect(screen.getByTestId("vm-warning-low-disk")).toHaveTextContent("Docker 磁盘快满了：剩余 3 GB。");

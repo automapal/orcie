@@ -4,16 +4,17 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { maxVmSize, recommendedVmSize, type DoctorBody, type DoctorCheck, type SessionBody, type VmRuntime, type VmSize, type VmStatus } from "@orcie/contract";
+import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type DoctorBody, type VmOther, type DoctorCheck, type SessionBody, type VmRuntime, type VmSize, type VmStatus } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openColimaVm, type Exec, type VmEngine } from "../src/adapters/colima-vm.js";
+import { openColimaVm, parseLimaList, stopCommand, type Exec, type VmEngine } from "../src/adapters/colima-vm.js";
 import { ownerSession } from "./browser-auth.js";
 
 const HOST = { cpus: 10, memoryMb: 16 * 1024 };
-interface Fake extends VmEngine { slowRead?: number; rt: VmRuntime; size: VmSize; resized: VmSize[]; release?: () => void; fail?: boolean; names: string[] }
-function fakeVm(o: Partial<Pick<Fake, "rt" | "size" | "names">> = {}): Fake {
+interface Fake extends VmEngine { slowRead?: number; rt: VmRuntime; size: VmSize; resized: VmSize[]; release?: () => void; fail?: boolean; names: string[]; otherVms: VmOther[] }
+function fakeVm(o: Partial<Pick<Fake, "rt" | "size" | "names" | "otherVms">> = {}): Fake {
   const f: Fake = {
-    rt: o.rt ?? "colima", size: o.size ?? { cpus: 4, memGiB: 8, diskGiB: 60 }, resized: [], names: o.names ?? [],
+    rt: o.rt ?? "colima", size: o.size ?? { cpus: 4, memGiB: 8, diskGiB: 60 }, resized: [], names: o.names ?? [], otherVms: o.otherVms ?? [],
+    others: async () => f.otherVms,
     runtime: async () => f.rt,
     read: async () => { if (f.slowRead) await new Promise((r) => setTimeout(r, f.slowRead)); return { size: f.size, memUsedGiB: 3, diskUsedGiB: 20 }; },
     resize: (size) => new Promise((res) => { f.resized.push(size); f.release = () => { if (!f.fail) f.size = size; res(f.fail ? { ok: false, reason: "Orcie's engine didn't start again at the new size" } : { ok: true }); }; }),
@@ -24,9 +25,9 @@ function fakeVm(o: Partial<Pick<Fake, "rt" | "size" | "names">> = {}): Fake {
 
 let srv: RunningServer | undefined; let dir: string;
 afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); });
-async function start(vm?: VmEngine) {
+async function start(vm?: VmEngine, browserAvailable?: boolean) {
   dir = mkdtempSync(join(tmpdir(), "vm-"));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hostResources: HOST, workspaceId: "main", ...(vm ? { vm } : {}) });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hostResources: HOST, workspaceId: "main", ...(vm ? { vm } : {}), ...(browserAvailable !== undefined ? { browserAvailable } : {}) });
   return srv;
 }
 type Who = { cookie: string; csrf: string };
@@ -56,6 +57,31 @@ describe("GET /api/system/vm and features.vm (D79: the runtime setup chose)", ()
     expect(d.vm).toEqual({ cpus: 4, memGiB: 8, diskGiB: 60, memUsedGiB: 3, diskUsedGiB: 20 });
     // This Orcie's own containers are not listed; another stack is, by workspace, and any other container by name.
     expect(d.alsoStops).toEqual([{ kind: "orcie-stack", name: "acceptance", count: 2 }, { kind: "container", name: "postgres" }]);
+  });
+  it("#641: other Lima/Colima VMs with their stop command, the agents' limits with browsers, a suggested size, and host_mem_tight over 75% of the Mac", async () => {
+    const big: VmOther = { name: "colima", memGiB: 32, cpus: 8, stop: "colima stop" };
+    const s = await start(fakeVm({ otherVms: [big] }), true);
+    const who = await ownerSession(s.url, dir, true);
+    expect((await call("POST", "/api/agents", who, { name: "Cy", providerId: "fake", browser: true })).status).toBeLessThan(300);
+    expect((await call("POST", "/api/agents", who, { name: "Di", providerId: "fake", browser: false })).status).toBeLessThan(300);
+    const st = await status(who);
+    // 8 GiB of Orcie's VM + 32 GiB of the other one is over 75% of the 16 GiB Mac.
+    expect(st.warnings).toContain("host_mem_tight");
+    const d = st.detail!;
+    expect(d.others).toEqual([big]);
+    expect(d.browsers).toBe(1);
+    expect(d.suggestedMemGiB).toBe(suggestedVmMemGiB(d.agentsCeiling.memGiB, 1));
+    expect(d.suggestedMemGiB).toBe(Math.ceil(d.agentsCeiling.memGiB + 2 + 1));
+    const row = ((await (await call("GET", "/api/doctor", who)).json()) as DoctorBody).checks.find((c) => c.id === "vm")!;
+    expect(row).toMatchObject({ code: "vm.warnings", params: { others: ["colima"], othersMemGiB: ["32.0"], othersStop: ["colima stop"] } });
+    expect(row.detail).toContain("colima (32.0 GB, stop with `colima stop`)");
+  });
+  it("#641: no other VMs and room to spare: no host_mem_tight, others empty", async () => {
+    const s = await start(fakeVm());
+    const st = await status(await ownerSession(s.url, dir, true));
+    expect(st.warnings).toEqual([]);
+    expect(st.detail).toMatchObject({ others: [], browsers: 0 });
+    expect(st.detail!.suggestedMemGiB).toBe(Math.ceil(st.detail!.agentsCeiling.memGiB + 1));
   });
   it("Docker Desktop or OrbStack: features.vm off, no detail, and a resize is not_resizable before anything runs", async () => {
     const vm = fakeVm({ rt: "docker-desktop" });
@@ -241,6 +267,32 @@ describe("the Colima adapter: Orcie's own profile only", () => {
     const { exec } = run({ "list --json": list, ssh: { code: 0, stdout: "" } });
     const ex: Exec = async (b, a) => a[0] === "ssh" ? (a.includes("meminfo") || a.includes("/proc/meminfo") ? { code: 0, stdout: "MemTotal:  8000000 kB\nMemAvailable: 5000000 kB\n" } : { code: 0, stdout: "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/vdb1 62000000 20971520 41000000 34% /var/lib/docker\n" }) : exec(b, a, 0);
     expect(await openColimaVm({ platform: "darwin", exists, exec: ex }).read()).toEqual({ size: { cpus: 4, memGiB: 8, diskGiB: 60 }, memUsedGiB: 2.9, diskUsedGiB: 20 });
+  });
+  it("#641: other VMs come from limactl in both Lima's and Colima's LIMA_HOME, running only, never Orcie's own, once each", async () => {
+    const plain = [JSON.stringify({ name: "default", status: "Running", cpus: 4, memory: 4 * GiB }), JSON.stringify({ name: "old", status: "Stopped", cpus: 2, memory: 2 * GiB })].join("\n");
+    const colimaHome = [JSON.stringify({ name: "colima", status: "Running", cpus: 8, memory: 32 * GiB }), JSON.stringify({ name: "colima-orcie", status: "Running", cpus: 4, memory: 8 * GiB }),
+      JSON.stringify({ name: "colima-work", status: "Running", cpus: 2, memory: 6 * GiB }), JSON.stringify({ name: "default", status: "Running", cpus: 4, memory: 4 * GiB })].join("\n");
+    const calls: Array<{ bin: string; args: readonly string[]; env?: Readonly<Record<string, string>> }> = [];
+    const exec: Exec = async (bin, args, _t, env) => { calls.push({ bin, args, ...(env ? { env } : {}) }); return { code: 0, stdout: env?.LIMA_HOME ? colimaHome : plain }; };
+    const others = await openColimaVm({ platform: "darwin", exists, exec, home: "/Users/o" }).others();
+    expect(others).toEqual([
+      { name: "default", memGiB: 4, cpus: 4, stop: "limactl stop default" },
+      { name: "colima", memGiB: 32, cpus: 8, stop: "colima stop" },
+      { name: "colima-work", memGiB: 6, cpus: 2, stop: "colima stop work" },
+    ]);
+    expect(calls).toEqual([
+      { bin: "/opt/homebrew/bin/limactl", args: ["list", "--json"] },
+      { bin: "/opt/homebrew/bin/limactl", args: ["list", "--json"], env: { LIMA_HOME: "/Users/o/.colima/_lima" } },
+    ]);
+    // No limactl, not a Mac, or limactl failing: none, never an error.
+    expect(await openColimaVm({ platform: "darwin", exists: () => false, exec }).others()).toEqual([]);
+    expect(await openColimaVm({ platform: "linux", exists, exec }).others()).toEqual([]);
+    expect(await openColimaVm({ platform: "darwin", exists, exec: async () => ({ code: 1, stdout: "" }) }).others()).toEqual([]);
+  });
+  it("#641: parseLimaList skips bad lines, names that aren't plain, and no memory; stopCommand by instance name", () => {
+    const out = parseLimaList(["not json", JSON.stringify({ name: "a; rm -rf ~", status: "Running", memory: GiB }), JSON.stringify({ name: "x", status: "Running" }), JSON.stringify({ name: "ok", status: "Running", memory: 1.5 * GiB })].join("\n"));
+    expect(out).toEqual([{ name: "ok", memGiB: 1.5, stop: "limactl stop ok" }]);
+    expect([stopCommand("colima"), stopCommand("colima-dev"), stopCommand("docker")]).toEqual(["colima stop", "colima stop dev", "limactl stop docker"]);
   });
   it("a resize stops and starts profile orcie with argv only, never default", async () => {
     const { ran, exec } = run({});

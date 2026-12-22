@@ -19,7 +19,7 @@
 
 export type VmRuntime = "colima" | "docker-desktop" | "linux";
 export type VmState = "ok" | "restarting" | "failed";
-export type VmWarning = "low_disk" | "mem_near_vm" | "overcommit";
+export type VmWarning = "low_disk" | "mem_near_vm" | "overcommit" | "host_mem_tight";
 
 /** A machine size. Whole CPUs and whole GiB. */
 export interface VmSize {
@@ -42,6 +42,22 @@ export interface VmDetail {
   readonly agentsCeiling: { readonly cpus: number; readonly memGiB: number };
   /** What a resize would stop besides this Orcie's agents, so the confirm screen can name it before the owner confirms. */
   readonly alsoStops: readonly VmAlsoStops[];
+  /** #641: other Lima/Colima VMs running on this Mac (not Orcie's own), with their memory and the command that stops one. */
+  readonly others: readonly VmOther[];
+  /** #641: how many agents have the browser on (a sidecar each). */
+  readonly browsers: number;
+  /** #641: `suggestedVmMemGiB(agentsCeiling.memGiB, browsers)`. */
+  readonly suggestedMemGiB: number;
+}
+
+/** #641: another running Lima VM (a Colima profile or a plain Lima instance). Orcie never stops it; it only names the command. */
+export interface VmOther {
+  /** The Lima instance name, e.g. "colima" (Colima's default profile), "colima-work", or "default". */
+  readonly name: string;
+  readonly memGiB: number;
+  readonly cpus?: number;
+  /** The command the owner runs to stop it, e.g. `colima stop` or `colima stop work`. */
+  readonly stop: string;
 }
 
 export interface VmStatus {
@@ -78,6 +94,17 @@ export type VmError = "bad_size" | "disk_shrink" | "confirm_needed" | "not_resiz
 
 /** Free disk below this many GiB raises `low_disk`. */
 export const VM_LOW_DISK_GIB = 15;
+
+/** #641: memory each browser sidecar is given room for, and the headroom on top, in GiB. */
+export const VM_BROWSER_GIB = 2;
+export const VM_HEADROOM_GIB = 1;
+/** #641: the doctor warns when Orcie's VM plus the other VMs ask for more than this share of the Mac's memory. */
+export const VM_HOST_MEM_SHARE = 0.75;
+
+/** #641: the VM memory to suggest: every agent's memory limit, 2 GiB per browser sidecar and 1 GiB headroom, in whole GiB. */
+export function suggestedVmMemGiB(agentsMemGiB: number, browsers: number): number {
+  return Math.ceil(agentsMemGiB + VM_BROWSER_GIB * browsers + VM_HEADROOM_GIB);
+}
 
 /** D75/D79: the disk setup gives a new VM, in GiB. It can only grow later. */
 export const VM_DEFAULT_DISK_GIB = 60;

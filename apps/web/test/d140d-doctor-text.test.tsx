@@ -66,6 +66,15 @@ describe("D140d doctor rows in Chinese", () => {
       fix: "请在“设置 → Docker 虚拟机”中给它更多磁盘，或删除不再使用的镜像和容器。" });
     expect(doctorWords({ ...ROWS["vm.warnings"], params: { ...ROWS["vm.warnings"].params, warnings: ["mem_near_vm"] } }).fix).toContain("更多内存");
     expect(doctorWords({ ...ROWS["vm.warnings"], params: { ...ROWS["vm.warnings"].params, warnings: ["something_new"] } }).detail).toBe("server detail");
+    // #641: the other VMs follow the size, and when the Mac is short of memory the fix names their stop commands.
+    const others = { others: ["colima", "colima-dev"], othersMemGiB: ["32.0", "8.0"], othersStop: ["colima stop", "colima stop dev"] };
+    expect(doctorWords({ ...ROWS["vm.ok"], params: { ...ROWS["vm.ok"].params, ...others } }).detail).toBe(
+      "4 个 CPU，8 GB 内存（已用 3.2 GB），60 GB 磁盘（可用 40.0 GB）；正在运行的其他虚拟机：colima（32.0 GB，用 `colima stop` 停止）和colima-dev（8.0 GB，用 `colima stop dev` 停止）");
+    const tight = doctorWords({ ...ROWS["vm.warnings"], params: { ...ROWS["vm.warnings"].params, ...others, warnings: ["host_mem_tight"] } });
+    expect(tight.detail).toContain("；正在运行的其他虚拟机：colima（32.0 GB");
+    expect(tight.detail).toMatch(/；这台虚拟机和其他虚拟机加起来要用超过 75% 的 Mac 内存$/);
+    expect(tight.fix).toBe("请停掉现在不需要的虚拟机（`colima stop`和`colima stop dev`），或在“设置 → Docker 虚拟机”中给 Orcie 的虚拟机更少内存。");
+    expect(doctorWords({ ...ROWS["vm.ok"], params: { ...ROWS["vm.ok"].params, ...others, othersStop: ["colima stop"] } }).detail).toBe("server detail");
     expect(doctorWords(ROWS["vm.resize_failed"]).detail).toBe("上次调整大小没有完成（Orcie's engine didn't stop）");
   });
   it("each row's exact Chinese name", () => {
