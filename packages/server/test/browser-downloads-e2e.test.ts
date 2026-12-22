@@ -3,7 +3,7 @@
 // is tainted; after the owner's Clear it isn't. A file over the per-file cap is refused with a clear message and never written.
 // Author: automapal-orcie-be-3.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -44,7 +44,8 @@ function sidecar(files: Map<string, Buffer>) {
 
 describe("browser downloads land in the agent's storage as untrusted files (#568)", () => {
   it("saves, lists, audits and tells; taints the next shell turn until Clear; refuses a file over the cap", async () => {
-    dir = mkdtempSync(join(tmpdir(), "orcie-dle2e-"));
+    // realpath: the agent service refuses a downloads folder under a symlink, and macOS tmpdir (/var -> /private/var) is one.
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "orcie-dle2e-")));
     const storage = join(dir, "agent-storage"); mkdirSync(storage);
     const runner: TurnFn = async function* () { /* no turns run here */ };
     svc = createAgentService({ token: TOKEN, runner: withDecide(runner, toolAllowed), downloadsDir: join(storage, "downloads") });
