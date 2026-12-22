@@ -1,6 +1,6 @@
 // D136 slice 1: the LAN listener's address rules. Author: automapal-backend-dev-2.
 import { describe, expect, it } from "vitest";
-import { diffBinds, hostAllowed, ownAddresses, selectBinds, sourceAllowed, unwrap, type Ifaces, type LanBind } from "../src/domain/lan-net.js";
+import { defaultPeerHost, diffBinds, hostAllowed, ownAddresses, selectBinds, sourceAllowed, unwrap, type Ifaces, type LanBind } from "../src/domain/lan-net.js";
 
 const v4 = (address: string, netmask = "255.255.255.0", internal = false) => ({ address, netmask, family: "IPv4", internal });
 const v6 = (address: string, netmask = "ffff:ffff:ffff:ffff::", internal = false) => ({ address, netmask, family: "IPv6", internal });
@@ -98,5 +98,19 @@ describe("D136 the Host header", () => {
   it("anything else is refused: other IPs, localhost, wrong port, no port, two Hosts, a name not configured, junk", () => {
     for (const x of ["192.168.1.21:7787", "localhost:7787", "127.0.0.1:7787", "192.168.1.20:7788", "192.168.1.20", "my-mac.local:7787", "evil.example:7787", "192.168.1.20:7787, evil.example", "192.168.1.20:7787/x", "", undefined]) expect(h(x)).toBe(false);
     expect(h(["192.168.1.20:7787", "192.168.1.20:7787"])).toBe(false);
+  });
+});
+
+describe("C2 peer listener default host", () => {
+  it("is loopback without `lan on`, the LAN IPv4 address with it, and an explicit ORCIE_PEER_HOST always wins", () => {
+    expect(defaultPeerHost({}, MACHINE)).toBe("127.0.0.1");
+    expect(defaultPeerHost({ ORCIE_LAN_PORT: "7794" }, MACHINE)).toBe("192.168.1.20");
+    expect(defaultPeerHost({ ORCIE_LAN_PORT: "7794", ORCIE_PEER_HOST: "127.0.0.1" }, MACHINE)).toBe("127.0.0.1");
+    expect(defaultPeerHost({ ORCIE_LAN_PORT: "7794", ORCIE_PEER_HOST: "10.8.0.2" }, MACHINE)).toBe("10.8.0.2");
+  });
+  it("falls back to loopback when no LAN interface qualifies, or the port is not a number", () => {
+    expect(defaultPeerHost({ ORCIE_LAN_PORT: "7794" }, { lo0: MACHINE["lo0"], gce: [v4("10.128.0.2", "255.255.255.255")] })).toBe("127.0.0.1");
+    expect(defaultPeerHost({ ORCIE_LAN_PORT: "x" }, MACHINE)).toBe("127.0.0.1");
+    expect(defaultPeerHost({ ORCIE_LAN_PORT: "" }, MACHINE)).toBe("127.0.0.1");
   });
 });
