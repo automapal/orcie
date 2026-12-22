@@ -4091,7 +4091,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/update": return send(res, 200, opts.updateInfo?.() ?? { checked: false, available: false });
         case "GET /api/cloud": {
           // D94: the Connect in flight is polled here, and only by the session that pressed Connect; no other session sees its link.
-          const mine = connectFlow && connectFlow.sessionKey === session!.key ? connectFlow : undefined;
+          // A home-network link (#2787) is polled at /api/cloud/lan-link: its approve link is never shown on the page.
+          const mine = connectFlow && connectFlow.sessionKey === session!.key && !connectFlow.device ? connectFlow : undefined;
           if (mine) await pollConnect();
           const live = mine && connectFlow === mine && !mine.failed ? mine : undefined;
           return send(res, 200, {
@@ -4223,6 +4224,79 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           };
           void poll();
           return send(res, 200, { approveUrl: r.approveUrl });
+        }
+        case "POST /api/cloud/lan-link/start":
+        case "GET /api/cloud/lan-link":
+        case "POST /api/cloud/lan-link/confirm":
+        case "POST /api/cloud/lan-link/cancel": {
+          // #2787 [automapal-orcie-be-2]: Connect from the home network's plain-http page, device-code style, so no secret crosses
+          // plain http. This server starts the link with the cloud over HTTPS; the page shows only the short code and the cloud's
+          // /link address (no approve link, no nonce, no token); the owner approves on the cloud page (HTTPS); this server polls
+          // until the cloud says linked. The flow is this session's alone. On plain http a sniffed cookie and code could be approved
+          // with someone else's account, so the confirm there needs a fresh two-step code (single use), unless it re-links the
+          // account this Orcie already belongs to.
+          if (pub) { req.resume(); return notFound(res); }
+          if (!isFirstOwner(session!.person)) { req.resume(); return send(res, 403, { error: "first_owner_only", code: "first_owner_only" }); }
+          if (!cloud) { req.resume(); return send(res, 409, { error: "cloud_unavailable", code: "cloud_unavailable" }); }
+          const flow = connectFlow?.device && connectFlow.sessionKey === session!.key ? connectFlow : undefined;
+          if (key === "POST /api/cloud/lan-link/start") {
+            const body = await readJson(req);
+            const rb = body.ok ? body.value as Record<string, unknown> | null : undefined;
+            if (!rb || typeof rb !== "object" || Array.isArray(rb) || Object.keys(rb).some((k) => k !== "name") || typeof rb["name"] !== "string") return send(res, 400, { error: "bad_request", code: "bad_request" });
+            if (cloud.instanceId()) return send(res, 409, { error: "already_registered", code: "already_registered" });
+            if (staticPublic) return send(res, 409, { error: "public_fixed", code: "public_fixed" });
+            const check = checkName(rb["name"]);
+            if (check !== "ok") return send(res, 400, { error: check, code: check });
+            if (cloudStore.pendingDelete() && await c1Deregister() === "pending") return send(res, 409, { error: "disconnect_pending", code: "disconnect_pending" });
+            const nonce = randomBytes(32).toString("base64url");
+            const c = await cloud.connect(rb["name"], nonce);
+            if (!c.ok) { audit.record({ kind: "cloud.register_failed", detail: c.reason }, clock.now()); return send(res, c.reason === "cloud_unreachable" ? 502 : c.reason === "rate_limited" ? 429 : 409, { error: c.reason, code: c.reason }); }
+            if (!c.userCode || !c.linkUrl) return send(res, 409, { error: "cloud_not_updated", code: "cloud_not_updated" });
+            // A link approved at the cloud but not confirmed here is deleted at the cloud again before a new one replaces it.
+            const prev = connectFlow;
+            if (prev?.device?.confirm && !prev.failed) await undoConnect(prev, prev.device.confirm.instanceId, "cancelled", "replaced by a new link");
+            connectFlow = { sessionKey: session!.key, nonce, name: rb["name"], created: clock.now().getTime(), approveUrl: c.approveUrl, lastPoll: -Infinity, polling: false, finish: c.finish, device: { userCode: c.userCode, linkUrl: c.linkUrl } };
+            cloudPending = undefined;
+            audit.record({ kind: "cloud.lan_link_started", detail: `${rb["name"]} from ${viaOf(req)}` }, clock.now());
+            return send(res, 200, { userCode: c.userCode, linkUrl: c.linkUrl, keyPrefix: peerKeyPrefix, expiresIn: 600 });
+          }
+          if (key === "POST /api/cloud/lan-link/cancel") {
+            req.resume();
+            if (flow) {
+              connectFlow = undefined;
+              if (flow.device!.confirm && !flow.failed) await undoConnect(flow, flow.device!.confirm.instanceId, "cancelled", "cancelled on the page");
+              audit.record({ kind: "cloud.lan_link_cancelled", detail: "" }, clock.now());
+            }
+            return send(res, 200, { ok: true });
+          }
+          if (key === "GET /api/cloud/lan-link") {
+            if (!flow) return send(res, 200, { state: cloud.instanceId() ? "done" : "none" });
+            await pollConnect();
+            if (flow.failed) return send(res, 200, { state: "failed", code: flow.failed });
+            const cf = flow.device!.confirm;
+            if (cf) return send(res, 200, { state: "confirm", email: plainText(cf.email), name: plainText(cf.name), codeNeeded: lan && !isLanTls(req) && people.get(OWNER_ID)?.googleSub !== cf.sub, twoStep: twofa.enrolled() });
+            return send(res, 200, connectFlow === flow ? { state: "waiting", userCode: flow.device!.userCode, linkUrl: flow.device!.linkUrl } : { state: "done" });
+          }
+          // confirm: the owner saw the account the cloud approved and says yes.
+          const body = await readJson(req);
+          const rb = body.ok ? body.value as Record<string, unknown> | null : undefined;
+          if (!rb || typeof rb !== "object" || Array.isArray(rb) || Object.keys(rb).some((k) => k !== "code") || (rb["code"] !== undefined && typeof rb["code"] !== "string")) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const cf = flow?.device!.confirm;
+          if (!flow || flow.failed || !cf) return send(res, 409, { error: "not_ready", code: "not_ready" });
+          if (clock.now().getTime() - flow.created > CONNECT_MS) { await undoConnect(flow, cf.instanceId, "request_expired", "expired before confirm"); return send(res, 409, { error: "request_expired", code: "request_expired" }); }
+          const relink = people.get(OWNER_ID)?.googleSub === cf.sub;
+          if (lan && !isLanTls(req) && !relink) {
+            // A recovery code is never taken here: it is a long-lived secret, and this is plain http.
+            if (!twofa.enrolled()) return send(res, 403, { error: "needs_two_step", code: "needs_two_step" });
+            if (rb["code"] === undefined) return send(res, 403, { error: "code_required", code: "code_required" });
+            const v = twofa.verify({ code: rb["code"] }, { session: session!.key, client: clientAddress(req) });
+            if (!v.ok) return twofaRefuse(res, v.refusal); // the approval stays pending: the owner can type the code again
+          }
+          if (connectFlow !== flow || !flow.device!.confirm) return send(res, 409, { error: "not_ready", code: "not_ready" });
+          flow.device!.confirm = undefined;
+          await bindConnected(flow, cf.instanceId, cf.name, cf.sub, cf.email);
+          if (flow.failed) return send(res, 409, { error: flow.failed, code: flow.failed });
+          return send(res, 200, { state: "done", name: cf.name });
         }
         case "POST /api/test/cloud/connect": {
           const auth = req.headers.authorization ?? "";
@@ -4438,7 +4512,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // `orcie disconnect`: the same Disconnect as Settings (C1), for a link to the wrong account (owner, 2026-12-18).
           if (key === "POST /api/cloud/device/disconnect") { req.resume(); const r = await cloudDisconnect(); return send(res, r.status, r.body); }
           if (!cloud) { req.resume(); return send(res, 409, { error: "cloud_unavailable", code: "cloud_unavailable" }); }
-          const flow = connectFlow?.device ? connectFlow : undefined;
+          const flow = connectFlow?.device && connectFlow.sessionKey === "device" ? connectFlow : undefined; // the terminal's own, not a page's (#2787)
           if (key === "POST /api/cloud/device/name-check") {
             // Before the 10-minute code is spent: is the typed name free? Only the cloud's own public answer (free, taken, held, reserved,
             // invalid), or "unknown" when it can't say; approval re-checks, and that stays the real guard.
