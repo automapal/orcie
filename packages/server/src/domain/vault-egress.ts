@@ -6,7 +6,7 @@
 // - reach the web or the browser only at the https host of the entry it fetched (an entry without a URL allows none, and with
 //   several entries held, a host must be every entry's host); a browser step on the open page only if it acts as a user would
 //   or reads the page (no page script, request bodies, other tabs or going back);
-// - not use Bash, file writes or edits, its exec tool, web search, or `remember`;
+// - not use Bash (except to run request_browser_help alone, #634), file writes or edits, its exec tool, web search, or `remember`;
 // - use only tools known to be harmless (reading files, its own memory and rooms, sending messages, which are redacted).
 // The rule is agent-wide while a holding turn runs: every turn of an agent shares one container and one user, so another turn's
 // shell could read the holding turn's process. Refusals are audited as vault.egress_refused, with the tool name only.
@@ -31,6 +31,23 @@ export const BROWSER_SAFE_AFTER_GET: ReadonlySet<string> = new Set(["click", "ty
 // share_file (D63): a file is not redacted the way a message is, so after vault_get it is refused outright (its secret check also applies).
 const PLATFORM_REFUSED: ReadonlySet<string> = new Set(["remember", "exec", "share_file"]);
 const PLATFORM_PREFIX = "mcp__orcie__";
+/**
+ * #634: the one shell command allowed after a get. For the Claude runner request_browser_help is a shell command (#372), so a
+ * Bash refusal also refused handing the browser to the owner, which sends no secret. Only the command alone, with one quoted
+ * literal reason, is allowed: no second command, pipe, redirection, expansion or substitution. The command resolves to the
+ * root-owned /usr/local/bin link (root-owned directories come first on the container's PATH). The CLI's own platform call is
+ * decided again under its name. The agent service sends `{cli: "request_browser_help"}` for such a command (never the command
+ * itself, packages/agent/src/service.ts, the same pattern); the fake provider sends the call's own `{command}`.
+ */
+export const BROWSER_HELP_COMMAND = /^[ \t]*request_browser_help[ \t]+(?:"[^"$`\\!\r\n]*"|'[^'\r\n]*')[ \t]*$/;
+const BROWSER_HELP_COMMAND_MAX = 4000;
+export function isBrowserHelpCall(input: unknown): boolean {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return false;
+  const o = input as Record<string, unknown>;
+  if ("cli" in o) return o["cli"] === "request_browser_help";
+  const c = o["command"];
+  return typeof c === "string" && c.length <= BROWSER_HELP_COMMAND_MAX && BROWSER_HELP_COMMAND.test(c);
+}
 
 export interface Held {
   readonly service: string; readonly secret: string; readonly host: string | undefined;
@@ -120,6 +137,10 @@ export function createVaultEgress(o: { onClear?: (agentId: string) => void } = {
       if (tool.startsWith(PLATFORM_PREFIX) || /^[a-z_]+$/.test(tool)) {
         const name = tool.startsWith(PLATFORM_PREFIX) ? tool.slice(PLATFORM_PREFIX.length) : tool;
         return PLATFORM_REFUSED.has(name) ? refuse(`${name} is not allowed after vault_get`) : { allow: true };
+      }
+      if (tool === "Bash") {
+        return isBrowserHelpCall(input) ? { allow: true }
+          : refuse(`Bash is not allowed after vault_get; to hand your browser to the owner, run request_browser_help "<reason>" alone in one Bash call`);
       }
       return NATIVE_SAFE.has(tool) ? { allow: true } : refuse(`${tool.slice(0, 60)} is not allowed after vault_get`);
     },
