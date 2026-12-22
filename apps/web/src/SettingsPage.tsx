@@ -10,6 +10,7 @@ import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
 import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
+import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { SharedNameSection } from "./SharedNameSection";
 import { DoctorSection } from "./Doctor";
 import { UsageSection } from "./UsageSection";
@@ -153,6 +154,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     </>,
     providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} providerSetup={providerSetup} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
     agents: () => <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />,
+    browser: () => <BrowserSettingsSection api={api} onSignedOut={onSignedOut} />,
     safety: () => <SafetySection api={api} onSignedOut={onSignedOut} />,
     connections: () => <>
       <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} lan={api.lanListener || notEncrypted()} />

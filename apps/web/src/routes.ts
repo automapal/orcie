@@ -20,7 +20,7 @@ export type Location =
 const UNKNOWN: Location = { kind: "unknown" };
 
 /** D122: the Settings sections, in the sub-nav's order; each has its own address, /settings/<id>. */
-export const SETTINGS_SECTIONS = ["account", "providers", "agents", "safety", "connections", "usage", "export", "system"] as const;
+export const SETTINGS_SECTIONS = ["account", "providers", "agents", "browser", "safety", "connections", "usage", "export", "system"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export const isSettingsSection = (v: unknown): v is SettingsSection => typeof v === "string" && (SETTINGS_SECTIONS as readonly string[]).includes(v);
 

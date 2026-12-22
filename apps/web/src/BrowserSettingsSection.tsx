@@ -1,0 +1,61 @@
+// #633: Settings > Browser, the per-file download cap for every agent's browser (GET/PUT /api/browser/download-cap). The same
+// cap is in each agent's Downloads panel; here the owner finds it without opening a browser first. A file over the cap is
+// refused, and the agent is told to ask the owner to raise it here.
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ApiError, SignedOutError, type Api } from "./api";
+import { forbiddenText, tryAgainText } from "./notEncrypted";
+import { useT } from "./i18n";
+
+/** The server's bound on the cap today (contract browser.ts: 1..10240 MB). */
+export const DOWNLOAD_CAP_MAX_MB = 10240;
+export const capOk = (n: number): boolean => Number.isInteger(n) && n >= 1 && n <= DOWNLOAD_CAP_MAX_MB;
+
+export function BrowserSettingsSection({ api, onSignedOut }: { api: Pick<Api, "browserDownloadCap" | "setBrowserDownloadCap">; onSignedOut: () => void }) {
+  const tr = useT();
+  const [maxMb, setMaxMb] = useState<number | undefined | null>(null); // null: loading; undefined: could not read it
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
+  const fail = useCallback((e: unknown) => {
+    if (e instanceof SignedOutError) { onSignedOut(); return; }
+    if (e instanceof ApiError && e.code === "2fa_required") return; // the two-step prompt asks, then the owner tries again
+    if (e instanceof ApiError && e.code === "bad_cap") { setNote({ ok: false, text: tr("settings.browser.capRange", { max: DOWNLOAD_CAP_MAX_MB }) }); return; }
+    setNote({ ok: false, text: e instanceof ApiError && e.status === 403 ? forbiddenText(e) : tryAgainText(e) });
+  }, [onSignedOut, tr]);
+
+  useEffect(() => {
+    let live = true;
+    Promise.resolve().then(() => api.browserDownloadCap()).then((m) => { if (live) { setMaxMb(m); setValue(String(m)); } },
+      (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setMaxMb(undefined); });
+    return () => { live = false; };
+  }, [api, onSignedOut]);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const n = Number(value.trim());
+    if (value.trim() === "" || !capOk(n)) { setNote({ ok: false, text: tr("settings.browser.capRange", { max: DOWNLOAD_CAP_MAX_MB }) }); return; }
+    setBusy(true); setNote(undefined);
+    try { const m = await api.setBrowserDownloadCap(n); setMaxMb(m); setValue(String(m)); setNote({ ok: true, text: tr("settings.browser.capSaved", { mb: m }) }); }
+    catch (err) { fail(err); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <div data-testid="browser-settings">
+      <h2>{tr("settings.browser.heading")}</h2>
+      <p className="admin-sub">{tr("settings.browser.lead")}</p>
+      {maxMb === null ? <p>{tr("common.loading")}</p> : maxMb === undefined ? <p className="error" role="alert" data-testid="browser-cap-unavailable">{tr("settings.browser.unavailable")}</p> : (
+        <form className="browser-cap-form" noValidate onSubmit={(e) => void save(e)}>
+          <label className="browser-cap-field" htmlFor="browser-cap-input">{tr("settings.browser.cap")}</label>
+          <div className="browser-cap-row">
+            <input id="browser-cap-input" type="number" inputMode="numeric" data-testid="browser-cap" min={1} max={DOWNLOAD_CAP_MAX_MB} step={1}
+              aria-describedby="browser-cap-hint" value={value} onChange={(e) => { setValue(e.target.value); setNote(undefined); }} disabled={busy} />
+            <button type="submit" data-testid="browser-cap-save" disabled={busy || value.trim() === String(maxMb)}>{tr("settings.browser.capSave")}</button>
+          </div>
+          <p className="admin-sub" id="browser-cap-hint" data-testid="browser-cap-hint">{tr("settings.browser.capHint", { max: DOWNLOAD_CAP_MAX_MB })}</p>
+        </form>
+      )}
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="browser-cap-note">{note.text}</p> : null}
+    </div>
+  );
+}

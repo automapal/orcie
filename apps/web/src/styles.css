@@ -2163,3 +2163,8 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 
 /* Sidebar names wrap (two lines, breaking at hyphens) instead of cutting off, so "automapal-orcie-fe-2" is readable. */
 .sidebar .row .title { white-space: normal; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.25; }
+
+/* #633: Settings > Browser, the download cap. The row wraps on a phone so the field and Save never overflow 390 px. */
+.browser-cap-form { display: flex; flex-direction: column; gap: 6px; max-width: 28rem; }
+.browser-cap-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.browser-cap-row input { width: 9rem; max-width: 100%; }

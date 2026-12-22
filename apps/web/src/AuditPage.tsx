@@ -9,6 +9,7 @@ import { rowTitle } from "./PasswordsPage";
 import type { ReactNode } from "react";
 import { t, useT, type TKey } from "./i18n";
 import { formatDate, FULL } from "./i18n/dates";
+import { DOWNLOAD_CAP_MAX_MB } from "./BrowserSettingsSection";
 
 const PAGE = 100;
 
@@ -23,6 +24,7 @@ export const AUDIT_AREAS: readonly { id: string; label: TKey }[] = [
   { id: "session.", label: "audit.area.session" },
   { id: "2fa.", label: "audit.area.twofa" },
   { id: "google.", label: "audit.area.google" },
+  { id: "browser.", label: "audit.area.browser" },
 ];
 
 const WORDS: Readonly<Record<string, TKey>> = {
@@ -74,7 +76,19 @@ const WORDS: Readonly<Record<string, TKey>> = {
   "agent.runbook_write": "audit.kind.agent.runbook_write",
   "agent.runbook_delete": "audit.kind.agent.runbook_delete",
   "vault.refused": "audit.kind.vault.refused",
+  "browser.download_saved": "audit.kind.browser.download_saved",
+  "browser.download_refused": "audit.kind.browser.download_refused",
+  "browser.download_cap": "audit.kind.browser.download_cap",
 };
+
+/**
+ * #633: a download refused for being over the per-file cap says, in the owner's language, where to raise the cap
+ * (the server's detail is English). Undefined for any other entry.
+ */
+export function capHint(kind: string, detail: string): string | undefined {
+  if (kind !== "browser.download_refused" || !/per-file cap/.test(detail)) return undefined;
+  return t("audit.browser.capHint", { max: String(DOWNLOAD_CAP_MAX_MB) });
+}
 
 /** Plain words for a kind; an unknown kind is shown as it is, so nothing is hidden. */
 export function auditWords(kind: string): string {
@@ -180,6 +194,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
                 {agent ? <span className="audit-agent" title={e.agentId}> · {agent}</span> : null}
                 {e.conversationId && conv ? <> · <button type="button" className="gs-link" data-testid="audit-conversation" onClick={() => onOpenConversation(e.conversationId!)}>{conv}</button></> : null}
                 {e.detail ? <small data-testid="audit-detail">{renderDetailParts(detailParts(e.kind, e.detail, names))}</small> : null}
+                {e.detail && capHint(e.kind, e.detail) ? <small className="audit-hint" data-testid="audit-cap-hint">{capHint(e.kind, e.detail)}</small> : null}
               </span>
             </li>
           );
