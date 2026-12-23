@@ -694,6 +694,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     hookUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_HOOK_PATH),
     mcpUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_MCP_PATH),
     connectors: (id) => mcpOffered(id),
+    skills: (id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; },
     linked: (id) => control.hostLink?.(id),
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
   }) : undefined;
@@ -5514,10 +5515,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (folders.some((f) => !skillFolderOk(f))) return send(res, 400, { error: "a folder must be an absolute path", code: "bad_folder" });
           const a = store.agent(id ?? "");
           if (!a) return send(res, 404, { error: "not_found", code: "not_found" });
-          if (!hasContainer(a)) return send(res, 409, NO_CONTAINER(a));
+          // #642 slice 4 [automapal-orcie-be-4]: a host agent gets the snapshot through --plugin-dir at its next session start;
+          // a linked one runs the owner's own Claude Code (no hook, no plugin of Orcie's), so its skills are the owner's.
+          const host = a.providerId === HOST_PROVIDER;
+          if (!hasContainer(a) && !host) return send(res, 409, NO_CONTAINER(a));
+          if (host && control.hostLink?.(a.id)) return send(res, 409, { error: "this agent is linked to a tmux session you started, which uses your own skills", code: "host_linked" });
           const names = b["names"] as string[];
           const before = skillStore.get(a.id);
           const restart = (after: () => void) => {
+            if (host) {
+              router.stop(a.id);
+              const p = (hostSessions?.stop(a.id) ?? Promise.resolve()).catch(() => undefined).then(after).finally(() => pending.delete(p));
+              pending.add(p);
+              return;
+            }
             if (!opts.containers) { after(); return; }
             router.stop(a.id);
             const p = opts.containers.ensure(a.id).then(after, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));

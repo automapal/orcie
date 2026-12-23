@@ -10,7 +10,7 @@ import { createHostSessions, createTmuxBridge, listTmuxSessions, type TmuxSessio
 import { createHostProvider } from "./host-provider.js";
 import { createHostKeys, type HostTunnelDeps } from "./host-tunnel.js";
 import { createHostTurns, HOST_PRE_HOOK, hostConnectorServer, type HostHookDeps } from "./host-hook.js";
-import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostMcpConfig, writeHostSettings } from "./host-tmux.js";
+import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostMcpConfig, writeHostSettings, writeHostSkills } from "./host-tmux.js";
 import { anthropicRules, createModelLimiter } from "./model-proxy.js";
 import type { AiProvider, ConnectorTools } from "../ports.js";
 
@@ -42,6 +42,8 @@ export interface HostWiringDeps {
   mcpUrl?(): string;
   /** #642 [automapal-orcie-be-4]: the connector tools the agent has ticked now (an entry per connector in mcp.json at each start). */
   connectors?(agentId: string): ConnectorTools;
+  /** #642 slice 4 [automapal-orcie-be-4]: the agent's skills snapshot (folder and hash), or undefined when it has none. */
+  skills?(agentId: string): { dir: string; hash: string } | undefined;
   /** #195: the tmux session an agent is linked to (one the owner started), or undefined. */
   linked?(agentId: string): string | undefined;
   /** #195: where Claude Code keeps its transcripts for sessions the owner started (default: ~/.claude). */
@@ -82,7 +84,8 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
       const key = keys.issue(agentId); issued.add(agentId);
       seedClaudeConfig(join(dir, "config"), a.folder, key);
       const mcpConfigPath = d.mcpUrl ? writeHostMcpConfig(dir, { url: d.mcpUrl(), sessionKey: key, connectors: (d.connectors?.(agentId) ?? []).map((c) => c.server).filter(hostConnectorServer) }) : undefined;
-      const l = hostLaunch({ claude: d.cfg.claude, dir, settingsPath: settings(agentId), baseUrl: d.baseUrl(), sessionKey: key, model: a.model, hookUrl: d.hookUrl(), ...(mcpConfigPath ? { mcpConfigPath } : {}) });
+      const pluginDir = writeHostSkills(dir, d.skills?.(agentId));
+      const l = hostLaunch({ claude: d.cfg.claude, dir, settingsPath: settings(agentId), baseUrl: d.baseUrl(), sessionKey: key, model: a.model, hookUrl: d.hookUrl(), ...(mcpConfigPath ? { mcpConfigPath } : {}), ...(pluginDir ? { pluginDir } : {}) });
       return { folder: a.folder, command: l.command, env: l.env };
     },
     audit: (kind, agentId) => d.audit(kind, agentId),

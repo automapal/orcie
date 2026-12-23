@@ -49,7 +49,7 @@ export interface HostTurns {
    * conversations at once, but its one tmux session takes one turn at a time; a second begin while a turn is running returns
    * undefined and leaves the first turn's entry (its handler and decision) alone, so its calls never run in another's context.
    */
-  begin(agentId: string, decide: DecideTool | undefined, call?: ToolHandler, connectors?: ConnectorTools): (() => void) | undefined;
+  begin(agentId: string, decide: DecideTool | undefined, call?: ToolHandler, connectors?: ConnectorTools, skills?: readonly string[]): (() => void) | undefined;
   /** `call` is the turn's own tool handler (slice 2b: Orcie's tools over MCP run through it, as a container agent's do). */
   current(agentId: string): HostTurn | undefined;
 }
@@ -57,6 +57,18 @@ export interface HostTurn {
   readonly decide: DecideTool | undefined; readonly call: ToolHandler | undefined;
   /** #642 [automapal-orcie-be-4]: the full names (`mcp__<server>__<tool>`) of the connector tools the router offered this turn. */
   readonly connectors: ReadonlySet<string>;
+  /** #642 slice 4 [automapal-orcie-be-4]: the skills the router passed this turn (none on a restricted turn). */
+  readonly skills: readonly string[];
+}
+
+/** #642 slice 4: Claude Code's skill loader and the plugin name of Orcie's snapshot (domain/skills.ts PLUGIN_JSON). */
+export const HOST_SKILL_TOOL = "Skill";
+export const HOST_SKILLS_PLUGIN = "orcie-skills";
+/** Whether a Skill call names one of the turn's skills, as `orcie-skills:<name>` only (a bare name could be a bundled skill). */
+export function hostSkillAllowed(input: unknown, skills: readonly string[]): boolean {
+  const s = typeof input === "object" && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>)["skill"] : undefined;
+  if (typeof s !== "string" || !s.startsWith(`${HOST_SKILLS_PLUGIN}:`)) return false;
+  return skills.includes(s.slice(HOST_SKILLS_PLUGIN.length + 1));
 }
 
 /** The full connector tool names of a turn's list. */
@@ -67,9 +79,9 @@ export const hostConnectorServer = (s: string): boolean => connectorName(`mcp__$
 export function createHostTurns(): HostTurns {
   const running = new Map<string, HostTurn>();
   return {
-    begin(agentId, decide, call, connectors) {
+    begin(agentId, decide, call, connectors, skills) {
       if (running.has(agentId)) return undefined;
-      const entry: HostTurn = { decide, call, connectors: hostConnectorNames(connectors) };
+      const entry: HostTurn = { decide, call, connectors: hostConnectorNames(connectors), skills: [...(skills ?? [])] };
       running.set(agentId, entry);
       return () => { if (running.get(agentId) === entry) running.delete(agentId); };
     },
@@ -189,7 +201,10 @@ export function hostHookDecide(d: HostHookDeps, key: string | undefined, body: u
   // #642 [automapal-orcie-be-4]: an owner's connector tool only when the router offered it this turn (ticked, an allowed provider,
   // not a restricted turn); the call itself is re-checked by the router (still ticked) when it comes in over MCP.
   const isConnector = connectorName(tool) !== undefined && turn.connectors.has(tool);
-  if (!HOST_TOOLS.includes(tool) && !isConnector) return refuse(`${label} is not available to agents on this Mac`);
+  // #642 slice 4 [automapal-orcie-be-4]: Skill only for one of the turn's own skills (the CLI also offers its bundled ones).
+  if (tool === HOST_SKILL_TOOL) {
+    if (!hostSkillAllowed(b["input"], turn.skills)) return refuse("that skill is not one of this agent's skills");
+  } else if (!HOST_TOOLS.includes(tool) && !isConnector) return refuse(`${label} is not available to agents on this Mac`);
   const inp = (typeof b["input"] === "object" && b["input"] !== null && !Array.isArray(b["input"]) ? b["input"] : {}) as Record<string, unknown>;
   if (HOST_FILE_TOOLS.includes(tool) || HOST_SEARCH_TOOLS.includes(tool)) {
     const where = d.files(agentId);
