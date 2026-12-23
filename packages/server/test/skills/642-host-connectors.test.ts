@@ -4,10 +4,10 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ConnectorTools } from "../src/ports.js";
-import { createHostTurns, hostConnectorNames, hostConnectorServer, hostHookDecide, type HostHookDeps } from "../src/adapters/host-hook.js";
-import { hostMcpHandle } from "../src/adapters/host-mcp.js";
-import { writeHostMcpConfig } from "../src/adapters/host-tmux.js";
+import type { ConnectorTools } from "../../src/ports.js";
+import { createHostTurns, hostConnectorNames, hostConnectorServer, hostHookDecide, type HostHookDeps } from "../../src/adapters/host-hook.js";
+import { hostMcpHandle } from "../../src/adapters/host-mcp.js";
+import { writeHostMcpConfig } from "../../src/adapters/host-tmux.js";
 
 const notes: ConnectorTools = [
   { server: "my_notes", tools: [{ name: "search", description: "Search notes", inputSchema: { type: "object" } }, { name: "get_page", inputSchema: { type: "object" } }] },
