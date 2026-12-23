@@ -4,8 +4,8 @@
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { CONNECTORS_LABEL, containerName, createDockerRuntime as createRuntimeOn, ENV_LABEL, envLabel, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
-import { LINUX } from "./linux-platform.js";
-import { withNets } from "./fake-nets.js";
+import { LINUX } from "../test-support/linux-platform.js";
+import { withNets } from "../test-support/fake-nets.js";
 
 const base = containerName("default", "alice");
 const SC = `${base}-connectors`, NET = `${base}-connectors-net`, VOL = `${base}-connectors-cache`;
