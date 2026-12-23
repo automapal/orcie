@@ -73,7 +73,7 @@ else
       for ws in packages/* apps/*; do
         [ -f "$ws/$f" ] || continue; found=1
         echo "local CI: rerunning $ws/$f alone"
-        (cd "$ws" && npx vitest run "$f") || fail "$ws/$f failed again when run alone"
+        (cd "$ws" && npx vitest run "$f" </dev/null) || fail "$ws/$f failed again when run alone"   # </dev/null: it must not read the rest of the list
         reran="$reran $ws/$f"
       done
       [ "$found" = 1 ] || fail "unit tests failed in $f, which no package has"
