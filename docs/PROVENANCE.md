@@ -111,7 +111,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 
 ## ContainerRuntime: Docker CLI adapter and fake (automapal-backend-dev)
 - Basis: docs/ARCHITECTURE.md sections 3 (runtime), 4 (container agent), 13 (provider token mounted only into its own agent) and L1.3; docs/spec 02 sections 3 to 6 (resources, recreate, credentials an agent gets).
-- Files: `packages/server/src/{ports.ts,adapters/docker-runtime.ts,adapters/fake-runtime.ts}`, `packages/server/test/docker-runtime.test.ts`.
+- Files: `packages/server/src/{ports.ts,adapters/docker-runtime.ts,adapters/fake-runtime.ts}`, `packages/server/test/runtime/docker-runtime.test.ts`.
 - Written from the spec and architecture only. The container naming, hardening flags (non-root, no capabilities, no-new-privileges, loopback-only publish) and the private env file for secrets are new decisions.
 
 ## Agent service, agent image and Claude provider (automapal-backend-dev)
@@ -191,7 +191,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 - Basis: QA review of f5e1dd1 (F6) as recorded by automapal-lead; docs/spec 01 section 3 (messages arriving during a turn wait for the next turn; turns are never lost). The agent service now queues turns beyond its running limit (default 4) in arrival order, answers busy (429) only when 64 are already waiting, and drops a queued turn whose caller left without leaking a slot.
 - Files: `packages/agent/src/service.ts`, `packages/agent/test/tools.test.ts`.
 - `./orcie` entry point (automapal-backend-dev): D33 and docs/spec 09 section 1 (setup, up, down, status). File: `orcie` (bash bootstrap: checks Node, installs and builds for setup and up, then runs `packages/server/dist/cli/orcie.js`; `signin` runs `signin.js`), `packages/server/test/orcie-wrapper.test.ts`. User-facing hints in the CLI now say `./orcie ...`.
-- Agent roles and per-agent resources (automapal-backend-dev): D33 (HR agent, dedicated resources, 1 CPU and 2 GB default) and docs/spec 02 sections 3 and 4. Files: `packages/server/src/domain/resources.ts` (pure bounds), `agents.ts`, `adapters/sqlite-store.ts` (role, cpus, memory_mb columns with a migration), `adapters/http/server.ts` (`hrProviderId`, `hostResources`), `domain/agent-containers.ts` (`useLimits`), contract `AgentView.role` and `.resources`; tests in `packages/server/test/resources.test.ts`. Written from D33 and the spec only.
+- Agent roles and per-agent resources (automapal-backend-dev): D33 (HR agent, dedicated resources, 1 CPU and 2 GB default) and docs/spec 02 sections 3 and 4. Files: `packages/server/src/domain/resources.ts` (pure bounds), `agents.ts`, `adapters/sqlite-store.ts` (role, cpus, memory_mb columns with a migration), `adapters/http/server.ts` (`hrProviderId`, `hostResources`), `domain/agent-containers.ts` (`useLimits`), contract `AgentView.role` and `.resources`; tests in `packages/server/test/runtime/resources.test.ts`. Written from D33 and the spec only.
 
 ## Container ownership by label (D34)
 - Author: automapal-commander, 2026-12-03.
