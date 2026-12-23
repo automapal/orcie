@@ -1,7 +1,7 @@
 // D121: `orcie update` and the daily update line.
 import { describe, expect, it } from "vitest";
-import { currentVersion, waitHealthy, installKind, newer, npmPrefixOf, parseCache, update, updateNotice, validVersion, CHECK_EVERY_MS, type UpdateCache, type UpdateDeps } from "../src/cli/update.js";
-import { npmCommand } from "../src/cli/update-npm.js";
+import { currentVersion, waitHealthy, installKind, newer, npmPrefixOf, parseCache, update, updateNotice, validVersion, CHECK_EVERY_MS, type UpdateCache, type UpdateDeps } from "../../src/cli/update.js";
+import { npmCommand } from "../../src/cli/update-npm.js";
 
 const NPM_ROOT = "/opt/n/lib/node_modules/@automapal/orcie";
 

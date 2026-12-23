@@ -98,6 +98,10 @@ describe("server test groups", () => {
     expect(groups.tools).toHaveLength(13);
     expect(groups.tools).toEqual(expect.arrayContaining(["test/tools/memory.test.ts", "test/tools/self-edit-flow.test.ts", "test/tools/sqlite-activity.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(activity-|d124-|gpt-dm-ids|memory|profile|requests|search|self-edit|sqlite-activity|tasks)/.test(f))).toBe(false);
+    // Slice 20 [automapal-orcie-be-4]: the 17 install files (install.sh, launcher, server install, update) are in test/install/.
+    expect(groups.install).toHaveLength(17);
+    expect(groups.install).toEqual(expect.arrayContaining(["test/install/d187-install.test.ts", "test/install/orcie-wrapper.test.ts", "test/install/d121-update.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(autostart|d117-|d121-|d139-|d142-|d187-|d203-scenario30|d231-|launcher-commands|orcie-wrapper|p643-|safe-cwd|server-env-passthrough)/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
