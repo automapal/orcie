@@ -127,6 +127,8 @@ if [ "$live_rc" != 0 ] || ! grep -q "^browser-live (host) passed $sha" "$work/li
   echo "  Last lines:"; tail -8 "$work/live-host.log" | shown; exit 1
 fi
 echo "$short: $(tail -1 "$work/local-ci.log") [local: $local_src]; $(tail -1 "$work/docker-ci.log")"
+# Owner 2026-12-22: a run that reran failed test files alone (ORCIE_CI_RERUN_FAILED=1) names them; the release note carries the line.
+grep -m1 '^local CI reran alone and passed:' "$work/local-ci.log" || true
 grep "^browser-live (host) passed" "$work/live-host.log"
 # Both passed in full (the hook test included), so the commit counts as fully green for the vault gate below.
 strict="$sha"

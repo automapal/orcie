@@ -53,7 +53,33 @@ npm ci --ignore-scripts --silent
 rm -rf packages/*/dist apps/*/dist
 npm run -s build
 npm run -s typecheck
-npm test -s
+# Owner 2026-12-22: with ORCIE_CI_RERUN_FAILED=1 (the autorelease sets it), a unit or e2e run that fails only in whole test files
+# reruns those files alone, once (at most 5 files per step), and goes on only if every one passes. The files go on a
+# "local CI reran alone and passed: ..." line before the pass line, for the release note, and such a run is not recorded in the
+# CI ledger (docs/qa/ci-ledger.md), which keeps full passes only. A failure outside a test file (a crash, a build error) still fails.
+rerun="${ORCIE_CI_RERUN_FAILED:-0}"; reran=""; tmp_ci=$(mktemp -d); trap 'rm -f "$lock"; rm -rf "$tmp_ci"' EXIT
+if [ "$rerun" != 1 ]; then
+  npm test -s
+else
+  { if npm test -s 2>&1; then rc=0; else rc=$?; fi; echo "$rc" > "$tmp_ci/units.rc"; } | tee "$tmp_ci/units.out"   # `if`: set -e would end the group at the failure
+  if [ "$(cat "$tmp_ci/units.rc")" != 0 ]; then
+    # " FAIL  test/x.test.ts > a > b" (or " FAIL  test/x.test.ts [ ... ]"): the file, relative to its package. npm -s prints no
+    # package header, so the file reruns in every package that has it (a few test names repeat across packages).
+    sed 's/\x1b\[[0-9;]*m//g' "$tmp_ci/units.out" | sed -En 's/^ FAIL  ([^ ]+\.(test|spec)\.[a-z]+).*/\1/p' | sort -u > "$tmp_ci/units.files"
+    n=$(wc -l < "$tmp_ci/units.files" | tr -d ' ')
+    { [ "$n" -ge 1 ] && [ "$n" -le 5 ]; } || fail "unit tests failed ($n failed files to rerun; 1 to 5 are rerun)"
+    while read -r f; do
+      found=0
+      for ws in packages/* apps/*; do
+        [ -f "$ws/$f" ] || continue; found=1
+        echo "local CI: rerunning $ws/$f alone"
+        (cd "$ws" && npx vitest run "$f" </dev/null) || fail "$ws/$f failed again when run alone"   # </dev/null: it must not read the rest of the list
+        reran="$reran $ws/$f"
+      done
+      [ "$found" = 1 ] || fail "unit tests failed in $f, which no package has"
+    done < "$tmp_ci/units.files"
+  fi
+fi
 
 . tools/versions.env
 # The pinned, checksum-checked protoc from tools/fetch-protoc.sh comes first when it's there (QA, PR #35).
@@ -97,7 +123,20 @@ node --test tools/release-status.test.mjs > /dev/null || fail "the release-statu
 node --test tools/test-changed.test.mjs > /dev/null || fail "the changed-code test picker's own tests failed"
 
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
-  (ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser tools/e2e.sh)
+  if [ "$rerun" != 1 ]; then
+    (ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser tools/e2e.sh)
+  else
+    { if (ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser tools/e2e.sh) 2>&1; then rc=0; else rc=$?; fi; echo "$rc" > "$tmp_ci/e2e.rc"; } | tee "$tmp_ci/e2e.out"
+    if [ "$(cat "$tmp_ci/e2e.rc")" != 0 ]; then
+      # "  ✘  704 [desktop] › tests/ui-live.spec.ts:113:3 › ...": the spec files; Playwright's --last-failed reruns just the failed tests.
+      sed 's/\x1b\[[0-9;]*m//g' "$tmp_ci/e2e.out" | sed -En 's/^ *✘ +[0-9]+ \[[^]]*\] › (tests\/[^ :]+\.spec\.ts):.*/\1/p' | sort -u > "$tmp_ci/e2e.files"
+      n=$(wc -l < "$tmp_ci/e2e.files" | tr -d ' ')
+      { [ "$n" -ge 1 ] && [ "$n" -le 5 ]; } || fail "e2e failed ($n failed spec files to rerun; 1 to 5 are rerun)"
+      echo "local CI: rerunning the failed e2e tests alone: $(tr '\n' ' ' < "$tmp_ci/e2e.files")"
+      (ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser tools/e2e.sh --last-failed) || fail "e2e failed again when the failed tests ran alone"
+      reran="$reran $(sed 's#^#packages/e2e/#' "$tmp_ci/e2e.files" | tr '\n' ' ')"
+    fi
+  fi
   npm run -s test:browser -w @orcie/cloud   # the cloud's pages in a real Chromium (form-action and Origin rules fetch ignores)
 fi
 
@@ -105,5 +144,6 @@ fi
 [ "$(git rev-parse HEAD)" = "$sha" ] || fail "HEAD moved during the run (was $sha); nothing is proven for either commit"
 line=$(tools/ci-pass-line.sh "$sha" "$base")
 # A full Mac run with e2e goes into the CI ledger (docs/qa/ci-ledger.md); the pass line stays the last line printed.
-if [ "${ORCIE_CI_E2E:-0}" = "1" ] && [ -z "${ORCIE_CI_BASE:-}" ] && [ -x tools/ci-ledger.sh ]; then tools/ci-ledger.sh record "$sha" "$line" || true; fi
+if [ -z "$reran" ] && [ "${ORCIE_CI_E2E:-0}" = "1" ] && [ -z "${ORCIE_CI_BASE:-}" ] && [ -x tools/ci-ledger.sh ]; then tools/ci-ledger.sh record "$sha" "$line" || true; fi
+if [ -n "$reran" ]; then echo "local CI reran alone and passed:$reran"; fi
 echo "$line"
