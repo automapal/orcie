@@ -8,6 +8,8 @@
   },
   "overrides": {
     "tar": "^8.0.2",
-    "@modelcontextprotocol/server": "^2.3.0"
+    "@modelcontextprotocol/server": "^2.3.0",
+    "@modelcontextprotocol/client": "^2.3.0",
+    "fflate": "^0.8.3"
   }
 }
