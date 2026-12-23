@@ -1002,7 +1002,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const size = f.size > 0 ? humanSize(f.size) : "size unknown";
       const title = `Allow ${name} (${size}) from ${host}?`.slice(0, REQUEST_LIMITS.titleMax);
       const body = `${agent.name}'s browser downloaded a file over the ${downloads.maxMb()} MB per-file cap. Approve to let this one file from ${f.url.slice(0, 1500)} through, up to ${downloadLimitMb()} MB (the browser disk); it still counts against the agent's storage quota. The file name and address come from the web page.`;
-      const r = requests.ask(agentId, agent.dmId, { kind: "approval", title, body, urgency: "normal", action }, true, clock.now());
+      const r = requests.ask(agentId, agent.dmId, { kind: "approval", title, body, urgency: "normal", action,
+        download: { name, ...(f.size > 0 ? { bytes: f.size } : {}), host, capMb: downloads.maxMb(), limitMb: downloadLimitMb() } }, true, clock.now());
       if (!("request" in r) || !r.request) return false;
       if (!r.existing) downloads.addAsk(r.request.id, agentId, { url: f.url, name: clean, size: f.size });
       else if (!downloads.ask(r.request.id)) return false; // same title, but not a download ask of ours

@@ -206,6 +206,18 @@ describe("request store", () => {
       expect(results.sort()).toEqual(["already_used", "used"]);
     } finally { other.close(); }
   });
+  it("#633: keeps the server's download facts on an approval only; ask_owner can't set them [automapal-orcie-fe-2]", () => {
+    const d = { name: "big.iso", bytes: 3 * 1024 * 1024, host: "mirror.example", capMb: 1, limitMb: 16384 };
+    const a = st.ask("ann", "dm-ann", { kind: "approval", title: "Allow big.iso", urgency: "normal", action: "download https://mirror.example/big.iso", download: d }, true, T0);
+    expect(req(a).download).toEqual(d);
+    const reopened = openSqliteRequests(dir, "w");
+    try { expect(reopened.get(1)?.download).toEqual(d); } finally { reopened.close(); }
+    // Not on another kind, even if handed one.
+    expect(req(st.ask("ann", "dm-ann", { kind: "input", title: "Name?", urgency: "normal", download: d }, false, T0)).download).toBeUndefined();
+    // An agent's ask can't carry it.
+    expect(parseAsk({ kind: "approval", title: "Allow x", action: "download https://x.example/a", download: d })).toEqual(expect.any(String));
+    expect(req(ask("ann", { kind: "approval", title: "plain", action: "pay" })).download).toBeUndefined();
+  });
   it("keeps workspaces apart", () => {
     req(ask("ann", { kind: "input", title: "mine" }));
     const other = openSqliteRequests(dir, "other");

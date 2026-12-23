@@ -34,6 +34,14 @@ export const REQUEST_LIMITS = {
   openPerAgent: 10, asksPerHour: 20, snoozeMinMinutes: 5, snoozeMaxMinutes: 7 * 24 * 60, approvalHours: 24, historyMax: 200,
 } as const;
 
+/**
+ * #633: a big-download approval's facts. `name` is the file name the web page chose (control characters replaced, at most 48
+ * characters, cut with "…"), `bytes` its size when known, `host` the address's host, `capMb` the per-file cap it went over and
+ * `limitMb` how big it may be once allowed. Name and host come from the web page: show them as plain text only. The address
+ * is the approval's `action` ("download <url>"). The title and body still say the same in English, for older pages.
+ */
+export interface RequestDownload { readonly name: string; readonly bytes?: number; readonly host: string; readonly capMb: number; readonly limitMb: number }
+
 /** The owner's answer: one option by its position, or free text (input and decision only). */
 export type RequestAnswer = { readonly option: number } | { readonly text: string };
 
@@ -64,6 +72,8 @@ export interface RequestView {
    * "room_org_added", roomId, ... }` (c4-rooms.md). An agent can't set it.
    */
   readonly detail?: Readonly<Record<string, unknown>>;
+  /** approval only, written by the server alone on its big-download ask (#633): the facts, so the page can say the ask in the owner's language. */
+  readonly download?: RequestDownload;
   readonly tainted?: true;
   readonly createdAt: string;
   /** Open approvals expire 24 hours after creation. */
