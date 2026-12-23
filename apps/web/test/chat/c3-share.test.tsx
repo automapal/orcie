@@ -193,3 +193,30 @@ describe("C3 peer budget on the agent's profile", () => {
     expect((screen.getByTestId("profile-save") as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe("#858: the share box keeps focus while it saves [automapal-orcie-fe-2]", () => {
+  it("aria-disabled, not disabled, while the PUT is out; a second press is ignored; focus stays on the box", async () => {
+    let release: () => void = () => undefined;
+    const base = server();
+    let puts = 0;
+    const { api } = await apiWith(async (u, i) => {
+      if (i?.method === "PUT") { puts++; await new Promise<void>((r) => { release = r; }); }
+      return base(u, i);
+    });
+    render(<PeerSharesPanel api={api} peer={{ id: "peer_1", name: "Studio Mac" }} onClose={vi.fn()} onSignedOut={vi.fn()} />);
+    await screen.findAllByTestId("share-row");
+    const row = () => screen.getAllByTestId("share-row").find((r) => r.dataset["id"] === ADA.agentId)!;
+    const box = () => row().querySelector<HTMLInputElement>('[data-testid="share-toggle"]')!;
+    box().focus();
+    fireEvent.click(box());
+    await waitFor(() => expect(box()).toHaveAttribute("aria-disabled", "true"));
+    expect(box()).not.toBeDisabled();
+    expect(box()).toHaveFocus();
+    fireEvent.click(box());
+    expect(puts).toBe(1);
+    await act(async () => { release(); });
+    await waitFor(() => expect(box()).toBeChecked());
+    expect(box()).toHaveFocus();
+    expect(box()).not.toHaveAttribute("aria-disabled", "true");
+  });
+});

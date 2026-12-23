@@ -84,7 +84,7 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
           <div className="confirm-card" role="alert" data-testid="host-agents-confirm">
             <p>{HOST_TEXT.risk}</p>
             <div className="row">
-              <button type="button" className="danger" data-testid="host-agents-confirm-yes" disabled={busy} onClick={() => void set(true)}>{tr("settings.host.confirm")}</button>
+              <button type="button" className="danger" data-testid="host-agents-confirm-yes" aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.host.confirm")}</button>
               <button type="button" data-testid="host-agents-confirm-no" disabled={busy} onClick={closeConfirm}>{tr("common.cancel")}</button>
             </div>
           </div>

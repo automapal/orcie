@@ -45,8 +45,9 @@ function ShareRow({ a, peerName, busy, onShare, onUnshare, onBudget }: {
         {a.role ? <span className="muted"> · {a.role}</span> : null}
       </div>
       <label className="share-toggle">
-        <input type="checkbox" data-testid="share-toggle" checked={a.shared} disabled={busy || (!a.shared && pct === undefined)}
-          onChange={(e) => { if (e.target.checked) { if (pct !== undefined) onShare(pct); } else onUnshare(); }} />
+        {/* #858: aria-disabled while saving, so the box keeps keyboard focus; disabled only while the budget can't be sent. */}
+        <input type="checkbox" data-testid="share-toggle" checked={a.shared} disabled={!a.shared && pct === undefined} aria-disabled={busy}
+          onChange={(e) => { if (busy) return; if (e.target.checked) { if (pct !== undefined) onShare(pct); } else onUnshare(); }} />
         {tr("peerShare.share", { peer: peerName })}
       </label>
       <label className="share-budget">{tr("peerShare.budget")}
@@ -78,10 +79,13 @@ export function PeerSharesPanel({ api, peer, onClose, onSignedOut }: { api: Api;
   // #198 [automapal-orcie-fe-4]: the row's controls are disabled while busy, so focus fell to the page; it goes back to the control used
   // (the budget box after Save, whose button then hides).
   const focusAfter = useFocusAfter();
+  const running = useRef(false); // #858: a second press before the busy re-render is ignored
   async function run(row: OwnSharedAgent, f: () => Promise<OwnSharedAgent>, back = "share-toggle") {
+    if (running.current) return;
+    running.current = true;
     focusAfter({ testid: back, row: row.agentId, rowTestid: "share-row", rowAttr: "id" });
     setBusy(row.agentId); setError(undefined);
-    try { put(row, await f()); } catch (e) { fail(e); } finally { setBusy(undefined); }
+    try { put(row, await f()); } catch (e) { fail(e); } finally { running.current = false; setBusy(undefined); }
   }
   const share = (row: OwnSharedAgent, pct: number, back?: string) => run(row, async () => (await api.shareAgent(peer.id, row.agentId, pct)) ?? { ...row, shared: true, budgetPct: pct }, back);
   const unshare = (row: OwnSharedAgent) => run(row, async () => { await api.unshareAgent(peer.id, row.agentId); return { ...row, shared: false }; });
