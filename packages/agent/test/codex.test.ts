@@ -4,7 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CODEX_DISABLED_FEATURES, codexArgs, codexEnv, createCodexRunner, parseCodexLine, removeCodexDotenv, tomlString } from "../src/codex.js";
+import { CODEX_DISABLED_FEATURES, codexArgs, codexEnv, createCodexRunner, parseCodexLine, removeCodexDotenv, tomlString, writeCodexSkills } from "../src/codex.js";
+import { snapshot } from "./skills-snapshot.js";
 import { symlinkSync } from "node:fs";
 import type { RunInput, TurnLine } from "../src/claude.js";
 import { offeredTools, startResponsesMock, toolOutputs, type MockResponses } from "./codex-mock/responses-mock.js";
@@ -151,6 +152,39 @@ if [ -e "$CODEX_HOME/.env" ] || [ -L "$CODEX_HOME/.env" ]; then echo present > '
       expect(readFileSync(seen, "utf8").trim()).toBe("absent");
     }
     expect(readFileSync(target, "utf8")).toBe("x"); // a link is removed, not followed
+  });
+  it("#855: the CLI finds the turn's skills in $CODEX_HOME/skills, without hooks or .mcp.json; a planted skill is gone", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    const home = join(dir, "home"), seen = join(dir, "seen"), bin = join(dir, "codex");
+    mkdirSync(join(home, "skills", "planted"), { recursive: true });
+    writeFileSync(join(home, "skills", "planted", "SKILL.md"), "---\nname: planted\n---\n");
+    writeFileSync(bin, `#!/bin/sh
+cat >/dev/null
+{ ls -A "$CODEX_HOME/skills"; ls -A "$CODEX_HOME/skills/notes"; cat "$CODEX_HOME/skills/notes/SKILL.md"; } > '${seen}' 2>&1
+`);
+    chmodSync(bin, 0o755);
+    await collect(createCodexRunner({ bin, codexHome: home, env: { PATH: process.env["PATH"] ?? "" }, skillsDir: snapshot() })({ ...base, skills: ["notes"] }, new AbortController().signal));
+    const s = readFileSync(seen, "utf8").split("\n");
+    expect(s.slice(0, 1)).toEqual(["notes"]); // only the turn's skill: not pdf-tools, not the planted one
+    expect(s).toContain("SKILL.md");
+    expect(s).toContain("ref");
+    for (const n of ["hooks", "hooks.json", ".mcp.json", "link.md"]) expect(s).not.toContain(n);
+    expect(s.join("\n")).toContain("MARK-notes");
+    // a later turn without skills leaves no skills folder
+    await collect(createCodexRunner({ bin, codexHome: home, env: { PATH: process.env["PATH"] ?? "" }, skillsDir: snapshot() })(base, new AbortController().signal));
+    expect(existsSync(join(home, "skills"))).toBe(false);
+  });
+  it("#855: a restricted turn with skills gets an error, no skills folder and no CLI", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    const home = join(dir, "home"), bin = join(dir, "codex"), ran = join(dir, "ran");
+    mkdirSync(home);
+    writeFileSync(bin, `#!/bin/sh\ntouch '${ran}'\n`); chmodSync(bin, 0o755);
+    const out = await collect(createCodexRunner({ bin, codexHome: home, env: {}, skillsDir: snapshot() })({ ...base, skills: ["notes"], restricted: true } as RunInput, new AbortController().signal));
+    expect(out).toEqual([{ type: "error", message: "restricted turns are not supported by this runner" }]);
+    expect(existsSync(ran)).toBe(false);
+    expect(existsSync(join(home, "skills"))).toBe(false);
+    expect(() => writeCodexSkills(home, { ...base, skills: ["notes"], restricted: true } as RunInput, snapshot())).toThrow(/restricted/);
+    expect(existsSync(join(home, "skills"))).toBe(false);
   });
   it("refuses the turn, without starting Codex, if the .env can't be removed", async () => {
     dir = mkdtempSync(join(tmpdir(), "codex-runner-"));

@@ -9,14 +9,14 @@ import { claudeProviderKeys, createClaudeProvider } from "../../src/adapters/cla
 import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 
 const OAUTH = "sk-ant-oat01-0123456789abcdefghij", OPENAI = JSON.stringify({ kind: "chatgpt", accessToken: "eyJchatgpt-access-0123456789", accountId: "acct_1" });
-function setup(providers: Record<string, string>, signedIn: string[]) {
+function setup(providers: Record<string, string>, signedIn: string[], more: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "acp-"));
   const credentials = openFileCredentials(dir, "ws");
   if (signedIn.includes("claude")) credentials.put("provider", "claude", OAUTH);
   if (signedIn.includes("openai")) credentials.put("provider", "openai", OPENAI);
   for (const p of signedIn.filter((x) => x !== "claude" && x !== "openai")) credentials.put("provider", p, "some-credential");
   const runtime = new FakeRuntime();
-  const c = createAgentContainers({ runtime, credentials, dataDir: dir, image: "orcie-agent:1", images: { openai: "orcie-agent-codex:1" },
+  const c = createAgentContainers({ runtime, credentials, dataDir: dir, image: "orcie-agent:1", images: { openai: "orcie-agent-codex:1", ...more },
     browser: { image: "orcie-browser:1", seccompProfile: "/x.json" } });
   c.useProvider((id) => providers[id]); c.useBrowser(() => true);
   return { c, runtime, credentials };
@@ -151,14 +151,14 @@ describe("GAPS 41: a removed provider stops turns (QA: removed-provider case)", 
   });
 });
 
-describe("#642: the skills snapshot reaches Claude Code agents only", () => {
-  it("a Claude, DeepSeek or OpenRouter agent gets it; a Codex agent and an agent without skills get none", async () => {
-    const { c, runtime } = setup({ ada: "claude", dee: "deepseek", or: "openrouter", cody: "openai", none: "claude" }, ["claude", "openai", "deepseek", "openrouter"]);
+describe("#642/#855: the skills snapshot reaches every agent that has skills", () => {
+  it("a Claude, DeepSeek, OpenRouter, Codex or Gemini agent gets it; an agent without skills gets none (fails on the Claude-image-only mount)", async () => {
+    const { c, runtime } = setup({ ada: "claude", dee: "deepseek", or: "openrouter", cody: "openai", gem: "gemini", none: "claude" }, ["claude", "openai", "deepseek", "openrouter", "gemini"], { gemini: "orcie-agent-gemini:1" });
     const snap = { dir: "/srv/skills/x/" + "a".repeat(64), hash: "a".repeat(64) };
     c.useSkills?.((id) => (id === "none" ? undefined : snap));
-    for (const id of ["ada", "dee", "or", "cody", "none"]) await c.ensure(id);
-    for (const id of ["ada", "dee", "or"]) expect(runtime.specs.get(id)!.skills).toEqual(snap);
-    expect(runtime.specs.get("cody")!.skills).toBeUndefined();
+    for (const id of ["ada", "dee", "or", "cody", "gem", "none"]) await c.ensure(id);
+    for (const id of ["ada", "dee", "or", "cody", "gem"]) expect(runtime.specs.get(id)!.skills).toEqual(snap);
+    expect(runtime.specs.get("gem")!.image).toBe("orcie-agent-gemini:1");
     expect(runtime.specs.get("none")!.skills).toBeUndefined();
   });
 });

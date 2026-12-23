@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { claudeArgs, claudeEnv, createClaudeRunner, restrictedClaudeArgs, skillCallAllowed, SKILLS_DIR, toolAllowed, toolResultIds, type Runner, type TurnFn, withDecide, type HookAccess } from "../src/claude.js";
 import { codexToolAllowed, createCodexRunner } from "../src/codex.js";
 import { createAgentService } from "../src/service.js";
+import { geminiToolAllowed } from "../src/gemini.js";
 import { pidsToKill } from "../src/sweep.js";
 
 const TOKEN = "t".repeat(32);
@@ -190,6 +191,24 @@ describe("D39 hook endpoints on the agent service", () => {
     await h.ready;
     expect(await (await hookCall(url, "/decide", h.hook().token, { tool: "Skill", input: { skill: "orcie-skills:notes" } })).json()).toMatchObject({ allow: false });
     h.release(); await t;
+  });
+  it("#855: a Gemini turn allows activate_skill only for one of its own skills, and none without skills", async () => {
+    const h = holdingRunner();
+    const url = await start(h.runner, geminiToolAllowed);
+    const t = turn(url, { prompt: "x", model: "m", skills: ["notes"] });
+    await h.ready;
+    const tok = h.hook().token;
+    expect(await (await hookCall(url, "/decide", tok, { tool: "activate_skill", input: { name: "notes" } })).json()).toEqual({ allow: true });
+    for (const input of [{ name: "skill-creator" }, { name: "orcie-skills:notes" }, { name: 3 }, {}, null])
+      expect(await (await hookCall(url, "/decide", tok, { tool: "activate_skill", input })).json(), JSON.stringify(input)).toMatchObject({ allow: false });
+    h.release(); await t;
+    server?.close();
+    const h2 = holdingRunner();
+    const url2 = await start(h2.runner, geminiToolAllowed);
+    const t2 = turn(url2, { prompt: "x", model: "m" });
+    await h2.ready;
+    expect(await (await hookCall(url2, "/decide", h2.hook().token, { tool: "activate_skill", input: { name: "notes" } })).json()).toMatchObject({ allow: false });
+    h2.release(); await t2;
   });
   it("without serverDecides (an older caller, or the D39 hook test driving /turn itself), the local rule alone decides", async () => {
     const h = holdingRunner();
