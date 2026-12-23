@@ -1,6 +1,6 @@
 // #558: the local model address rules. Author: automapal-orcie-be.
 import { describe, expect, it } from "vitest";
-import { checkLocalAddress, isForbiddenIp } from "../src/adapters/local-address.js";
+import { checkLocalAddress, isForbiddenIp } from "../../src/adapters/local-address.js";
 
 const dns = (m: Record<string, string[]>) => async (h: string) => { const r = m[h]; if (!r) throw new Error("ENOTFOUND"); return r; };
 const ok = async (u: string, m: Record<string, string[]> = {}) => (await checkLocalAddress(u, dns(m))).ok;
