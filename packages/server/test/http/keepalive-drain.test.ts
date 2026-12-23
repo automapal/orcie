@@ -4,7 +4,7 @@ import { Agent, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 
 const HOST = "app.example.com";
 let dir = "", keyDir = "", srv: RunningServer | undefined;
