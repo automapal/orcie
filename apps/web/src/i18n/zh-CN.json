@@ -1876,6 +1876,7 @@
  "connectors.hint": "连接器是你自己 Claude Code 设置里的 MCP 服务器。连接一个即可列出它的工具，然后勾选 {name} 可以用的工具。每个工具一开始都不勾选。密钥存在你的密码库里，{name} 看不到。",
  "connectors.needs2fa": "选择连接器需要先设置并通过两步登录。设置好后再回到这里。",
  "connectors.none": "你的 Claude Code 设置里没有 MCP 服务器。",
+ "connectors.runner": "{name} 运行在 {runner} 上。Orcie 仍从你的 Claude Code 设置里读取这些服务器，并把你勾选的工具直接提供给 {runner}：不需要在 {runner} 里另外设置。",
  "connectors.claudeAi": "你在 claude.ai 上添加的连接器不能在这里使用：它们留在你的 claude.ai 账号里。",
  "connectors.save": "保存连接器",
  "connectors.saved": "已保存。{name} 下一轮就能用这些工具，无需重启。",

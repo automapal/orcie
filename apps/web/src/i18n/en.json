@@ -1916,6 +1916,7 @@
  "connectors.hint": "Connectors are the MCP servers in your own Claude Code setup. Connect one to list its tools, then tick the tools {name} may use. Every tool starts unticked. Orcie keeps the secrets in your vault; {name} never sees them.",
  "connectors.needs2fa": "Choosing connectors needs two-step sign-in set up and passed. Set it up, then come back here.",
  "connectors.none": "No MCP servers found in your Claude Code setup.",
+ "connectors.runner": "{name} runs on {runner}. Orcie still reads these servers from your Claude Code setup and serves the tools you tick to {runner} itself: you don't set them up in {runner}.",
  "connectors.claudeAi": "Connectors you added on claude.ai can't be used here: they stay with your claude.ai account.",
  "connectors.save": "Save connectors",
  "connectors.saved": "Saved. {name} gets these tools at its next turn, with no restart.",

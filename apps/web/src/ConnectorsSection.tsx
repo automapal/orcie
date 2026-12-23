@@ -7,11 +7,13 @@ import { useT } from "./i18n";
 import { ago } from "./relativeTime";
 
 /**
- * #642 slice 2: connector tools reach only a container agent on the Claude Code runner (the server is the MCP client and serves
- * them through the Orcie bridge). A limited provider never gets them: connectors hold vault secrets.
+ * #642 slice 2: connector tools reach a container agent through the Orcie bridge (the server is the MCP client). Slice 4
+ * [automapal-orcie-fe-4]: Codex (openai) and Gemini get the same bridge, so the form shows for them too (the server's
+ * CONNECTOR_PROVIDERS). A limited provider (OpenRouter, a local model) never gets them: connectors hold vault secrets.
  */
+export const CONNECTOR_RUNNERS: Readonly<Record<string, string>> = { claude: "Claude Code", openai: "Codex", gemini: "Gemini CLI" };
 export function connectorsLoadFor(agent: { readonly kind: string; readonly providerId: string }): boolean {
-  return agent.kind === "container" && agent.providerId === "claude";
+  return agent.kind === "container" && Object.hasOwn(CONNECTOR_RUNNERS, agent.providerId);
 }
 
 type HeaderMap = Record<string, { entry: string; bearer?: boolean }>;
@@ -36,10 +38,12 @@ export function commandLine(command: string, args: readonly string[] | undefined
  * Slice 3: a local (stdio) server shows its command and args; Connect maps each env name to a vault entry and probes it in this
  * agent's connector sidecar. A connected one whose config changed keeps its approved command until Refresh.
  */
-export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoFactor }: {
-  api: Api; agentId: string; name: string; onSignedOut?: (() => void) | undefined; onSetUpTwoFactor?: (() => void) | undefined;
+export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut, onSetUpTwoFactor }: {
+  api: Api; agentId: string; name: string; /** #642 slice 4: the agent's provider; Codex and Gemini get a note on where the tools come from. */
+  providerId?: string | undefined; onSignedOut?: (() => void) | undefined; onSetUpTwoFactor?: (() => void) | undefined;
 }) {
   const tr = useT();
+  const runner = providerId !== undefined && providerId !== "claude" && Object.hasOwn(CONNECTOR_RUNNERS, providerId) ? CONNECTOR_RUNNERS[providerId] : undefined;
   const [view, setView] = useState<LocalMcpView | undefined>(undefined);
   const [vault, setVault] = useState<readonly VaultEntryView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -181,6 +185,7 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
     <section ref={sectionRef} className="profile-skills" data-testid="connectors" aria-labelledby="connectors-title" aria-busy={loading || busy !== undefined || undefined}>
       {head}
       <p className="hint">{tr("connectors.hint", { name })}</p>
+      {runner ? <p className="hint" data-testid="connectors-runner" role="note">{tr("connectors.runner", { name, runner })}</p> : null}
       {loadError ? <p className="error" role="alert" data-testid="connectors-load-error">{loadError} <button type="button" className="link" onClick={() => void load()}>{tr("skills.retry")}</button></p> : null}
       {!view && loading ? <p className="hint" data-testid="connectors-loading">{tr("common.loading")}</p> : null}
       {view ? <>
