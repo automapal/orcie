@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openSqliteRequests } from "../src/adapters/sqlite-requests.js";
-import { actionHash, answerMessage, parseAnswer, parseAsk, parseSnooze } from "../src/domain/requests.js";
+import { actionHash, agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze } from "../src/domain/requests.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 
 const T0 = new Date("2026-12-05T10:00:00Z");
@@ -45,6 +45,16 @@ describe("parsing what an agent asks (contract: ask_owner)", () => {
     expect(answerMessage({ id: 3, kind: "decision" }, { option: 0 })).toBe("[Answer to request #3: option 1]");
     expect(answerMessage({ id: 4, kind: "approval" }, { option: 0 })).toBe("[Answer to request #4: approved]");
     expect(answerMessage({ id: 4, kind: "approval" }, { option: 1 })).toBe("[Answer to request #4: denied]");
+    // #645: what check_request gives the agent: option counted from 1, with the label; text and unanswered requests unchanged.
+    const v = (answer?: { option: number } | { text: string }, kind: "decision" | "approval" | "input" = "decision") =>
+      agentRequestView({ id: 3, kind, ...(kind === "decision" ? { options: ["A", "B"] } : {}), ...(answer ? { answer } : {}) } as never).answer;
+    expect(v({ option: 0 })).toEqual({ option: 1, label: "A" });
+    expect(v({ option: 1 })).toEqual({ option: 2, label: "B" });
+    // An approval has no options of its own (parseAsk refuses them): its labels come from APPROVAL_OPTIONS.
+    expect(v({ option: 0 }, "approval")).toEqual({ option: 1, label: "approve" });
+    expect(v({ option: 1 }, "approval")).toEqual({ option: 2, label: "deny" });
+    expect(v({ text: "hi" }, "input")).toEqual({ text: "hi" });
+    expect(v()).toBeUndefined();
     expect(answerMessage({ id: 5, kind: "input" }, { text: "Ada\nLovelace" })).toBe("[Answer to request #5]\nAda\nLovelace");
   });
 });
@@ -262,6 +272,9 @@ describe("Needs you end to end (spec 05)", () => {
     const audit = (await get(s, "/api/audit")).entries.filter((e: any) => e.kind.startsWith("request."));
     expect(audit.map((e: any) => [e.kind, e.detail])).toEqual(expect.arrayContaining([["request.asked", "#1 decision"], ["request.answered", "#1 decision"]]));
     for (const e of audit) expect(e.detail).not.toContain("colour"); // ids, kind and agent only (05.6)
+    // #645 (automapal-orcie-be): check_request says the same number, 1-based, with the label; the owner's view keeps the position.
+    const [chk] = await turn(s, "echo", [{ name: "check_request", args: { id: 1 } }], "a2");
+    expect(JSON.parse(chk!.out)).toMatchObject({ id: 1, state: "answered", answer: { option: 2, label: "Blue" } });
   });
 
   it("refuses bad owner input: 400 bad_answer, 404, bad snooze, bad state; members and agents cannot answer", async () => {
