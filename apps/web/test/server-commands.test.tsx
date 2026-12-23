@@ -44,6 +44,7 @@ const SOURCE: Readonly<Record<string, readonly string[]>> = {
   "src/Providers.tsx": ["orcie provider signin", "sudo orcie provider signin claude", "orcie provider signin claude", "orcie provider signin gemini"],
   "src/SettingsPage.tsx": ["orcie signin", "./orcie signin"],
   "src/SignedOut.tsx": ["orcie signin", "./orcie signin", "orcie lan link", "orcie signin", "sudo orcie signin"],
+  "src/notEncrypted.ts": ["orcie status"],
   "src/TailscaleSection.tsx": ["orcie public tailscale on", "orcie public tailscale link"],
   "src/TwoFactor.tsx": ["orcie 2fa-reset", "orcie 2fa setup-code"],
   // Only npm and brew installs check for updates (cli/update.ts checksUpdates): a server install never shows this notice.

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api, type PendingRoomRequest } from "./api";
 import { useT, t } from "./i18n";
+import { tryAgainText } from "./notEncrypted";
 import { until } from "./relativeTime";
 
 /** 403 `2fa_required` means "verify your two-step code": the app's two-step screen takes over, so no refusal line is left behind. */
@@ -15,7 +16,7 @@ export function roomApplyErrorText(e: unknown): string {
     if (e.code === "pending_full") return t("roomApply.err.total");
     if (e.code === "pending_not_found") return t("roomPending.gone");
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /** C4 §3 consent text. An invite names the host's claimed org list and says it is only a claim; an application says who will see the room. */

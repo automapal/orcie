@@ -9,6 +9,8 @@ import type { NoticeView } from "./notices-d94";
 import { shortFileName } from "./notices-d94";
 import { ago } from "./relativeTime";
 import { t } from "./i18n";
+import { isLanPower, tryAgainText } from "./notEncrypted";
+import { LanPowerNote } from "./LanPowerNote";
 
 /** The section's words, in the chosen language: read when used, so a language switch applies at once. */
 export const NOTICE_TEXT = {
@@ -18,13 +20,13 @@ export const NOTICE_TEXT = {
   get thisDevice() { return t("secNotice.thisDevice"); },
   get openRoom() { return t("secNotice.openRoom"); },
   get dismiss() { return t("secNotice.dismiss"); },
-  get failed() { return t("common.tryAgain"); },
   get headingAll() { return t("secNotice.headingAll"); },
+  get failed() { return t("common.tryAgain"); },
   get allow() { return t("secNotice.download.allow"); },
   download: (agent: string, file: string) => t("secNotice.download.text", { agent, file }),
 };
 
-export function SecurityNotices({ api, changes, rooms, agents = [], onCount, onOpenConversation, onSignedOut }: {
+export function SecurityNotices({ api, changes, rooms, agents = [], lan = false, onCount, onOpenConversation, onSignedOut }: {
   api: Pick<Api, "notices" | "dismissNotice" | "sessions" | "revokeSession" | "browserClearDownloads">;
   /** Bumps on every `notices` stream event, so the list reloads. */
   changes: number;
@@ -32,6 +34,8 @@ export function SecurityNotices({ api, changes, rooms, agents = [], onCount, onO
   rooms: readonly { id: string }[];
   /** #636: for the agent's name on a download notice. */
   agents?: readonly { id: string; name: string }[];
+  /** #671: the page came in on the home-network listener (`via: "lan"`), which refuses "Allow" (lan_owner_power): say so up front. */
+  lan?: boolean;
   onCount: (open: number) => void;
   onOpenConversation: (id: string) => void;
   onSignedOut: () => void;
@@ -61,7 +65,7 @@ export function SecurityNotices({ api, changes, rooms, agents = [], onCount, onO
       <h2 className="plans-h">{list.some((n) => n.download) ? NOTICE_TEXT.headingAll : NOTICE_TEXT.heading}</h2>
       {done ? <p className="admin-sub" role="status" data-testid="notices-done">{done}</p> : null}
       <ol className="needs-list">
-        {list.map((n) => n.download ? <DownloadCard key={n.id} n={n} d={n.download} agent={agents.find((a) => a.id === n.download!.agentId)?.name ?? n.download.agentId} api={api} onSignedOut={onSignedOut} reload={load} /> : <NoticeCard key={n.id} n={n} api={api} current={current} canOpenRoom={!!n.roomId && rooms.some((r) => r.id === n.roomId)} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} reload={load} onDone={setDone} />)}
+        {list.map((n) => n.download ? <DownloadCard key={n.id} n={n} d={n.download} agent={agents.find((a) => a.id === n.download!.agentId)?.name ?? n.download.agentId} api={api} lan={lan} onSignedOut={onSignedOut} reload={load} /> : <NoticeCard key={n.id} n={n} api={api} current={current} canOpenRoom={!!n.roomId && rooms.some((r) => r.id === n.roomId)} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} reload={load} onDone={setDone} />)}
       </ol>
     </section>
   );
@@ -72,12 +76,12 @@ function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSigned
   onOpenConversation: (id: string) => void; onSignedOut: () => void; reload: () => Promise<void>; onDone: (text: string | undefined) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | undefined>(undefined);
   const gone = (e: unknown) => e instanceof ApiError && e.status === 404;
   async function run(f: () => Promise<void>, done?: string) {
-    setBusy(true); setFailed(false); onDone(undefined);
+    setBusy(true); setFailed(undefined); onDone(undefined);
     try { await f(); onDone(done); await reload(); }
-    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed(true); }
+    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed(tryAgainText(e)); }
     finally { setBusy(false); }
   }
   // A session that has already ended (404) counts as signed out; the notice is dismissed once the device is out.
@@ -97,7 +101,7 @@ function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSigned
         {canOpenRoom ? <button type="button" className="gs-link" data-testid="notice-room" onClick={() => onOpenConversation(n.roomId!)}>{NOTICE_TEXT.openRoom}</button> : null}
         <button type="button" className="gs-link" data-testid="notice-dismiss" disabled={busy} onClick={() => void dismiss()}>{NOTICE_TEXT.dismiss}</button>
       </div>
-      {failed ? <p className="error" role="alert" data-testid="notice-error">{NOTICE_TEXT.failed}</p> : null}
+      {failed ? <p className="error" role="alert" data-testid="notice-error">{failed}</p> : null}
     </li>
   );
 }
@@ -105,31 +109,35 @@ function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSigned
 // #636: an agent's browser saved a file. Its file tools stay marked untrusted until the owner allows it to read the file; that
 // clears just this file's entry (the file stays in the agent's storage) and the server dismisses the notice. A file already
 // cleared or allowed (404) just drops the notice.
-function DownloadCard({ n, d, agent, api, onSignedOut, reload }: {
-  n: NoticeView; d: { agentId: string; file: string }; agent: string; api: Pick<Api, "dismissNotice" | "browserClearDownloads">;
+function DownloadCard({ n, d, agent, api, lan, onSignedOut, reload }: {
+  n: NoticeView; d: { agentId: string; file: string }; agent: string; api: Pick<Api, "dismissNotice" | "browserClearDownloads">; lan: boolean;
   onSignedOut: () => void; reload: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  // #671: the catch's own words (tryAgainText), and whether it was the home-network refusal, which also says what to do.
+  const [failed, setFailed] = useState<{ text: string; lanPower: boolean } | undefined>(undefined);
   async function allow() {
-    setBusy(true); setFailed(false);
+    setBusy(true); setFailed(undefined);
     try {
       try { await api.browserClearDownloads(d.agentId, d.file); } catch (e) {
         if (!(e instanceof ApiError && e.status === 404)) throw e;
         try { await api.dismissNotice(n.id); } catch (e2) { if (!(e2 instanceof ApiError && e2.status === 404)) throw e2; }
       }
       await reload();
-    } catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed(true); }
+    } catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed({ text: tryAgainText(e), lanPower: isLanPower(e) }); }
     finally { setBusy(false); }
   }
+  const noteId = `notice-lan-${n.id}`;
   return (
     <li className="req-card notice-card" data-testid="notice" data-id={n.id}>
       <p className="req-title" data-testid="notice-text" title={d.file}>{NOTICE_TEXT.download(agent, shortFileName(d.file))}</p>
       <p className="req-meta">{ago(n.createdAt)}</p>
       <div className="req-tools">
-        <button type="button" data-testid="notice-allow" disabled={busy} onClick={() => void allow()}>{NOTICE_TEXT.allow}</button>
+        <button type="button" data-testid="notice-allow" disabled={busy || lan} aria-describedby={lan ? noteId : undefined} onClick={() => void allow()}>{NOTICE_TEXT.allow}</button>
       </div>
-      {failed ? <p className="error" role="alert" data-testid="notice-error">{NOTICE_TEXT.failed}</p> : null}
+      {lan ? <LanPowerNote id={noteId} testId="notice-lan" /> : null}
+      {failed?.lanPower ? <LanPowerNote testId="notice-error" role="alert" />
+        : failed ? <p className="error" role="alert" data-testid="notice-error">{failed.text}</p> : null}
     </li>
   );
 }

@@ -151,7 +151,8 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await expect(page.getByTestId("cloud-connect-lan")).toContainText("linking uses a short code");
     await expect(page.getByTestId("cloud-lan-name")).toBeVisible();
     await go.click();
-    await expect(page.getByTestId("cloud-error")).toContainText("This can't be done over the home-network address, because it isn't encrypted.");
+    await expect(page.getByTestId("cloud-error-why")).toHaveText("This can't be done over the home-network address, because it isn't encrypted. Open Orcie on the computer itself or through an SSH tunnel.");
+    await expect(page.getByTestId("cloud-error-hint")).toContainText("http://localhost:8088"); // #671: an older server's refusal says what to do
     expect(registered).toBe(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: test.info().outputPath(`d136-cloud-lan-${w}.png`), fullPage: true });

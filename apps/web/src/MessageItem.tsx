@@ -12,6 +12,7 @@ import { sizeText } from "./MessageBox";
 import type { MessageView } from "./contract";
 import { ToolCalls } from "./ToolCalls";
 import { t, useT } from "./i18n";
+import { lanPowerText, lanRefusalText, tryAgainText } from "./notEncrypted";
 import { Icon } from "./Icons";
 import { retriable } from "./contract";
 import { unsentReason } from "./unsent";
@@ -204,7 +205,7 @@ export function DeliveryState({ m, onRetry, onDelete }: { m: MessageView; onRetr
   const act = (kind: "retry" | "delete", f: (m: MessageView) => Promise<void>) => {
     if (kind === "delete" && !window.confirm(t("delivery.confirmDelete"))) return;
     setBusy(kind); setError(undefined);
-    f(m).catch((e: unknown) => setError(e instanceof Error && e.message ? e.message : t("common.tryAgain"))).finally(() => setBusy(undefined));
+    f(m).catch((e: unknown) => setError(lanPowerText(e) ?? lanRefusalText(e) ?? (e instanceof Error && e.message ? e.message : tryAgainText(e)))).finally(() => setBusy(undefined));
   };
   if (m.delivery === "pending") return (
     <div className="post-delivery" data-testid="delivery-pending" role="status"><Icon name="clock" /><span>{tr("delivery.sending")}</span></div>
