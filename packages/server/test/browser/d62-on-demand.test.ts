@@ -2,13 +2,13 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { createClaudeProvider } from "../src/adapters/claude-provider.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { BrowserStartFailedError, WrongProfileError } from "../src/adapters/docker-runtime.js";
-import { createAgentContainers } from "../src/domain/agent-containers.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { createClaudeProvider } from "../../src/adapters/claude-provider.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { BrowserStartFailedError, WrongProfileError } from "../../src/adapters/docker-runtime.js";
+import { createAgentContainers } from "../../src/domain/agent-containers.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 
 // D62 part 2, written first by QA against the design agreed in #automapal (backend, 2026-12-05):
 // - the sidecar starts per turn (not with the agent), shared by turns that arrive together (one start, one profile check);

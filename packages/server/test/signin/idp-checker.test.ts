@@ -3,7 +3,7 @@
 // a padded copy, and the same token a second time.
 import { generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { checkIdpToken, createIdpChecker, isIdpToken } from "../src/adapters/idp-checker.js";
+import { checkIdpToken, createIdpChecker, isIdpToken } from "../../src/adapters/idp-checker.js";
 
 const kp = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const NOW = 1_800_000_000, P = "proj-test";
@@ -17,7 +17,7 @@ const keys = new Map([["k1", kp.publicKey]]);
 const check = (t: string) => checkIdpToken(t, { keys, project: P, nowS: NOW });
 
 describe("checkIdpToken", () => {
-  it("the project pinned in this release is the cloud's", async () => { expect((await import("../src/adapters/idp-checker.js")).IDP_PROJECT).toBe("automapal-orcie"); });
+  it("the project pinned in this release is the cloud's", async () => { expect((await import("../../src/adapters/idp-checker.js")).IDP_PROJECT).toBe("automapal-orcie"); });
   it("a good token gives the uid and the lower-cased email", () => expect(check(mk())).toEqual({ uid: "u1", email: "a@example.com" }));
   const bad: Array<[string, string]> = [
     ["wrong audience", mk({ aud: "other" })], ["wrong issuer", mk({ iss: "https://securetoken.google.com/other" })],
