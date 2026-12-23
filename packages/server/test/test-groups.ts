@@ -7,6 +7,7 @@
 //   server/core       test/core/ (server.e2e, turn-retry), server/cloud test/cloud/ (c1-instance), server/external test/external/
 //                     (connected agents and orcie-external), server/members test/members/ (member-* and members-*): the next
 //                     slowest flat files (server.e2e 54 s, c1-instance 48 s, turn-retry 47 s), slice 3 ([automapal-orcie-be-4])
+//   server/rooms      test/rooms/ (room-*: C4 room link, guest, receiver, pending, files, activity), slice 4 ([automapal-orcie-be])
 //   server/listeners  every flat test/ file that starts a server or a real listener
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
@@ -15,7 +16,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The groups that are a folder of test/ (its name), each its own project; a folder of test/ not listed here runs in no project. */
-export const GROUP_FOLDERS = ["peers", "signin", "core", "cloud", "external", "members"] as const;
+export const GROUP_FOLDERS = ["peers", "signin", "core", "cloud", "external", "members", "rooms"] as const;
 type FolderGroup = (typeof GROUP_FOLDERS)[number];
 export type ServerGroup = FolderGroup | "listeners" | "units";
 export const SERVER_GROUPS: readonly ServerGroup[] = [...GROUP_FOLDERS, "listeners", "units"];
