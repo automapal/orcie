@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import type { AgentContainers } from "../src/domain/agent-containers.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import type { AgentContainers } from "../../src/domain/agent-containers.js";
 
 let dir: string; let srv: RunningServer; let recreated: string[]; let failFor: string | undefined;
 beforeEach(async () => {

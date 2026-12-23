@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DOCTOR_CHECK_IDS, DOCTOR_CODES, type DoctorBody } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import type { AgentContainers } from "../src/domain/agent-containers.js";
-import { doctorChecks, vmCheck, vmWarnings, type DoctorFacts, type VmFacts } from "../src/domain/doctor.js";
-import { openColimaVm, type Exec } from "../src/adapters/colima-vm.js";
-import { trackStarts } from "../src/domain/start-tracking.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import type { AgentContainers } from "../../src/domain/agent-containers.js";
+import { doctorChecks, vmCheck, vmWarnings, type DoctorFacts, type VmFacts } from "../../src/domain/doctor.js";
+import { openColimaVm, type Exec } from "../../src/adapters/colima-vm.js";
+import { trackStarts } from "../../src/domain/start-tracking.js";
 
 const facts = (over: Partial<DoctorFacts> = {}): DoctorFacts => ({
   containers: true, signedIn: ["Claude"], signedOutAgents: [], startFailed: [], agentCount: 2, browserOff: [],
@@ -310,7 +310,7 @@ describe("D121 head 4: the host block in GET /api/doctor and /api/fleet", () => 
 
 describe("#176 reachChecks", () => {
   it("names each unreachable agent in plain words, offers a restart, and warns about Created strays", async () => {
-    const { reachChecks } = await import("../src/domain/doctor.js");
+    const { reachChecks } = await import("../../src/domain/doctor.js");
     const rows = reachChecks({ probed: 2, unreachable: [{ id: "a1", name: "HR", why: "the server couldn't connect to it on 127.0.0.1:4000" }], strays: [{ name: "a_b", image: "i" }, { name: "c_d", image: "i" }] });
     expect(rows[0]).toMatchObject({ id: "agents-reach", level: "fail", action: "restart-agents", agentIds: ["a1"] });
     expect(rows[0]!.detail).toContain("HR shows as running, but the server couldn't connect to it on 127.0.0.1:4000");
