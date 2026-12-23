@@ -5,8 +5,6 @@
 // ORCIE_PEER_HOST. Certificates are self-signed with openssl and interfaces faked, as d144-lan-tls.test.ts. [automapal-orcie-be-3]
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
 import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +16,6 @@ import { keyPath } from "../test-support/browser-auth.js";
 let dirs: string[] = []; let servers: RunningServer[] = [];
 afterEach(async () => { for (const s of servers) await s.stop(); for (const d of dirs) rmSync(d, { recursive: true, force: true }); servers = []; dirs = []; });
 const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); dirs.push(d); return d; };
-const freePort = () => new Promise<number>((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => ok(p)); }); });
 const until = async (f: () => Promise<boolean>, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
 
 interface Res { status: number; headers: Record<string, string | string[] | undefined>; body: string }
@@ -29,14 +26,19 @@ async function instance(label: string, ip: string, name: string) {
   const key = join(tlsDir, "k.key"), cert = join(tlsDir, "k.crt");
   execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", key, "-out", cert, "-subj", `/CN=${name}`, "-addext", `subjectAltName=DNS:${name}`, "-days", "2"], { stdio: "ignore" });
   chmodSync(key, 0o600);
-  const port = await freePort();
   const ifaces: Ifaces = { eth0: [{ address: ip, netmask: "255.255.255.0", family: "IPv4", internal: false, cidr: `${ip}/24` }] };
   const srv = await startServer({
     port: 0, dataDir: dir, serverKeyPath: keyPath(), testLogin: true, instanceName: label, peerTimers: false, sharedAgents: true,
     peer: { host: "127.0.0.1", port: 0 },
-    lan: { on: true, port, test: { ifaces: () => ifaces as never, listenOn: () => "127.0.0.1", sourceCheck: () => ({ ok: true }) }, tls: { name, keyFile: key, certFile: cert } },
+    lan: { on: true, port: 0, test: { ifaces: () => ifaces as never, listenOn: () => "127.0.0.1", sourceCheck: () => ({ ok: true }) }, tls: { name, keyFile: key, certFile: cert } },
   });
   servers.push(srv);
+  // The one-time link (`orcie lan link`), minted on this machine; LAN port 0 lets the system pick the listener's port (no probed
+  // port to race for), and the link says which. [automapal-orcie-be-2]
+  const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+  const link = (await (await fetch(`${srv.url}/api/local-signin/new?lan=1`, { method: "POST", headers: { authorization: `Bearer ${token}` } })).json() as { link: string }).link;
+  const port = Number(new URL(link).port);
+  expect(port).toBeGreaterThan(0);
   const host = `${name}:${port}`;
   const send = (method: string, path: string, headers: Array<[string, string]>, body?: string): Promise<Res> => new Promise((ok, bad) => {
     const r = httpsRequest({ host: "127.0.0.1", port, method, path, setHost: false, rejectUnauthorized: false, servername: name }, (res) => {
@@ -47,9 +49,7 @@ async function instance(label: string, ip: string, name: string) {
     for (const [k, v] of headers) r.appendHeader(k, v);
     if (body !== undefined) { r.setHeader("Content-Length", Buffer.byteLength(body)); r.end(body); } else r.end();
   });
-  // The one-time link (`orcie lan link`), minted on this machine and opened over the TLS listener.
-  const token = readFileSync(join(dir, "service-token"), "utf8").trim();
-  const link = (await (await fetch(`${srv.url}/api/local-signin/new?lan=1`, { method: "POST", headers: { authorization: `Bearer ${token}` } })).json() as { link: string }).link;
+  // The link is opened over the TLS listener.
   expect(link.startsWith(`https://${host}/`)).toBe(true);
   const u = new URL(link);
   const signin = await send("GET", u.pathname + u.search, []);
