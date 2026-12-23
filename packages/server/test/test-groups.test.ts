@@ -10,7 +10,7 @@ const START = "start" + "Server";
 const CREATE = "create" + "Server(";
 
 describe("server test groups", () => {
-  it("puts every test file under test/ in exactly one group, and every group has files", () => {
+  it("puts every test file under test/ in exactly one group, and every folder group has files", () => {
     const groups = serverTestGroups(serverDir);
     const all = SERVER_GROUPS.flatMap((g) => groups[g]);
     // Recursive: a test in a new folder that no group reads would run in no project of the root config.
@@ -18,7 +18,9 @@ describe("server test groups", () => {
       .filter((f) => f.endsWith(".test.ts")).map((f) => `test/${f}`).sort();
     expect([...all].sort()).toEqual(files);
     expect(new Set(all).size).toBe(all.length);
-    for (const g of SERVER_GROUPS) expect(groups[g].length, g).toBeGreaterThan(0);
+    for (const g of GROUP_FOLDERS) expect(groups[g].length, g).toBeGreaterThan(0);
+    // #680 [automapal-orcie-be]: after slice 18 only this file is flat, so listeners is empty; it and units stay for new flat files.
+    expect([...groups.listeners, ...groups.units]).toEqual(["test/test-groups.test.ts"]);
   });
 
   it("server/peers is the test/peers/ folder, and no c3-*/c4-* file is left in the flat test/", () => {
