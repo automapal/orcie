@@ -12,6 +12,7 @@ import { modelLabel } from "./ResourcesDialog";
 import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, type HirePlanView } from "./contract";
 import { ApiError, SignedOutError } from "./api";
 import { t, useT, type TKey } from "./i18n";
+import { lanPowerText } from "./notEncrypted";
 import { rich } from "./i18n/rich";
 import { formatDate } from "./i18n/dates";
 
@@ -33,6 +34,8 @@ export interface HostLinkHire {
 
 /** D114: the plain sentence for a refused host hire. */
 export function hostHireErrorText(e: unknown): string {
+  // #671 [automapal-orcie-fe-2]: a host hire over the home-network address is owner power (403 lan_owner_power): say why and where instead.
+  const lan = lanPowerText(e); if (lan !== undefined) return lan;
   const code = e instanceof ApiError ? e.code : undefined;
   const key = `hire.err.${code}` as TKey;
   return t(code !== undefined && HOST_ERRORS.includes(code) ? key : "hire.err.default");
