@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, SignedOutError, type Api, type SkillRefusal } from "./api";
-import type { LocalSkillsView, SkillSourceView, SkillsDiffView } from "./contract";
+import type { LocalSkillsView, SkillRefusedCode, SkillSourceView, SkillsDiffView } from "./contract";
 import { bytesText } from "./exportImport";
 import { useT } from "./i18n";
 
@@ -125,6 +125,8 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
       else { const text = failText(e); if (text) setSaveError(text); }
     } finally { setBusy(false); }
   }
+  /** #150: a refusal in the page's own words when the server sent its code; its English text otherwise. */
+  const whyText = (code: SkillRefusedCode | undefined, text: string) => code ? tr(`skills.refusedCode.${code}`) : text;
   const sourceText = (s: SkillSourceView) => s.kind === "user" ? tr("skills.src.user") : s.kind === "plugin" ? tr("skills.src.plugin", { plugin: s.plugin }) : tr("skills.src.folder", { folder: s.folder });
   const noEnter = (e: KeyboardEvent<HTMLInputElement>) => { if (e.key === "Enter") { e.preventDefault(); void addFolder(); } };
 
@@ -152,7 +154,7 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
                 </label>
                 {s.description ? <p className="hint skill-desc" title={s.description}>{s.description}</p> : null}
                 <p className="hint skill-meta" data-testid="skill-meta">{tr("skills.meta", { source: sourceText(s.source), files: s.files, size: bytesText(s.bytes) })}</p>
-                {s.refused !== undefined ? <p className="hint error" data-testid="skill-refused">{tr("skills.cantCopy", { reason: s.refused })}</p> : null}
+                {s.refused !== undefined ? <p className="hint error" data-testid="skill-refused">{tr("skills.cantCopy", { reason: whyText(s.refusedCode, s.refused) })}</p> : null}
               </li>
             ))}
             {gone.map((g) => (
@@ -203,7 +205,7 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
         ) : null}
         {saveError ? <p className="error" role="alert" data-testid="skills-error">{saveError}</p> : null}
         {refused.length > 0 ? (
-          <ul data-testid="skills-refused">{refused.map((r) => <li key={r.name}><strong>{r.name}</strong>: {r.reason}</li>)}</ul>
+          <ul data-testid="skills-refused">{refused.map((r) => <li key={r.name}>{r.code === "too_many_skills" ? whyText(r.code, r.reason) : <><strong>{r.name}</strong>: {whyText(r.code, r.reason)}</>}</li>)}</ul>
         ) : null}
         {saved ? <p className="hint" role="status" data-testid="skills-saved">{tr("skills.saved", { name })}</p> : null}
       </> : null}
