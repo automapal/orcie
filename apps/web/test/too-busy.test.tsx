@@ -29,7 +29,7 @@ describe("too many requests on the public address (PM's find)", () => {
     expect(screen.getByTestId("load-failed")).toHaveTextContent("Wait a minute and reload.");
   });
   it("index.html carries words of its own, so a page whose code can't load is never blank", () => {
-    const html = readFileSync(join(process.cwd(), "index.html"), "utf8");
+    const html = readFileSync(join(__dirname, "../index.html"), "utf8") // not the cwd: the root config runs it from the repo [automapal-orcie-be-2];
     expect(html).toMatch(/<div id="root">[^]*If this stays, wait a minute and reload\.[^]*<\/div>/);
   });
 });

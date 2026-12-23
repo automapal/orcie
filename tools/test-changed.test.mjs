@@ -14,26 +14,51 @@ test("reads the repo's packages and their @orcie dependencies", () => {
   assert.ok(packages.some((p) => p.dir === "apps/web"));
 });
 
-test("a server source file runs the server's three projects, related to that file only", () => {
+const names = (p) => p.targets.map((t) => t.project);
+
+test("a server source file runs the server's three projects in full", () => {
   const p = plan(["packages/server/src/domain/totp.ts"], packages, projects);
-  assert.deepEqual(p.projects, ["server/listeners", "server/peers", "server/units"]);
-  assert.deepEqual(p.files, ["packages/server/src/domain/totp.ts"]);
+  assert.deepEqual(p.targets, [{ project: "server/listeners" }, { project: "server/peers" }, { project: "server/units" }]);
+  assert.equal(p.full, undefined);
 });
 
-test("a contract source file runs contract and its direct dependents, who get it as its dist path", () => {
+test("a contract source file runs contract in full and its direct dependents related to its dist path", () => {
   const p = plan(["packages/contract/src/routes.ts"], packages, projects);
-  for (const x of ["contract", "relay", "cloud", "web", "server/units"]) assert.ok(p.projects.includes(x), x);
-  assert.ok(!p.projects.includes("agent"), "agent doesn't depend on contract");
-  assert.deepEqual(p.files, ["packages/contract/dist/src/routes.js", "packages/contract/src/routes.ts"]);
+  assert.deepEqual(p.targets.find((t) => t.project === "contract"), { project: "contract" });
+  for (const x of ["relay", "cloud", "web", "server/units"]) {
+    assert.deepEqual(p.targets.find((t) => t.project === x), { project: x, related: ["packages/contract/dist/src/routes.js"] }, x);
+  }
+  assert.ok(!names(p).includes("agent"), "agent doesn't depend on contract");
+});
+
+test("a dependent runs in full when the dist isn't built, or the changed file isn't under src", () => {
+  const p = plan(["packages/contract/src/routes.ts"], packages, projects, () => false);
+  assert.deepEqual(p.targets.find((t) => t.project === "relay"), { project: "relay" });
+  const q = plan(["packages/contract/test/x.test.ts"], packages, projects);
+  assert.deepEqual(q.targets.find((t) => t.project === "relay"), { project: "relay" });
+});
+
+test("a dependent that also changed itself runs in full, once", () => {
+  const p = plan(["packages/contract/src/routes.ts", "packages/relay/src/x.ts"], packages, projects);
+  assert.deepEqual(p.targets.filter((t) => t.project === "relay"), [{ project: "relay" }]);
+});
+
+test("root config or tools changes run every target", () => {
+  for (const f of ["vitest.config.mts", "package-lock.json", "package.json", "tsconfig.base.json", "tools/test-target.sh"]) {
+    const p = plan([f, "apps/web/src/a.tsx"], packages, projects);
+    assert.equal(p.full, f);
+    assert.deepEqual(p.targets, projects.map((project) => ({ project })), f);
+  }
+  assert.equal(plan(["packages/server/package.json"], packages, projects).full, undefined);
 });
 
 test("docs, a package with no project, and files outside packages run nothing", () => {
-  const p = plan(["docs/spec/01.md", "packages/server/README.md", "tools/e2e.sh", "packages/e2e/tests/x.spec.ts"], packages, projects);
-  assert.deepEqual(p, { touched: ["packages/e2e"], projects: [], files: [] });
+  const p = plan(["docs/spec/01.md", "packages/server/README.md", "packages/e2e/tests/x.spec.ts"], packages, projects);
+  assert.deepEqual(p.targets, []);
 });
 
 test("a web file runs only web", () => {
-  assert.deepEqual(plan(["apps/web/src/CloudSection.tsx"], packages, projects).projects, ["web"]);
+  assert.deepEqual(plan(["apps/web/src/CloudSection.tsx"], packages, projects).targets, [{ project: "web" }]);
 });
 
 test("dist paths keep the folder and map the extension", () => {

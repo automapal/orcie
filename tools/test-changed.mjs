@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// #680 slice 2 [automapal-orcie-be-2]: the tests a change needs, run on their own targets (rule 3, #677).
+// #680 slice 2 [automapal-orcie-be-2]: run only the test targets a change touches (rule 3, #677), through tools/test-target.sh.
 //   node tools/test-changed.mjs                      the commits since origin/main, plus what isn't committed
 //   node tools/test-changed.mjs --base A --head B    the files changed from A to B
-//   node tools/test-changed.mjs --dry                print the vitest command, don't run it
-// For each package folder a change touches, its projects of the root vitest.config.mts run `vitest related` on the changed files,
-// so only the tests whose import graph reaches them run. Its direct dependents (an @orcie/* dependency in their package.json) run
-// too: they import the package's built dist, so the changed source files are given to them as their dist paths.
+//   node tools/test-changed.mjs --dry                print the targets, don't run them
+// A package folder a change touches runs its projects of the root vitest.config.mts in full. Its direct dependents (an @orcie/*
+// dependency in their package.json) run only their tests that `vitest related` finds reaching the change; they import its built
+// dist, so the changed source files are given as their dist paths (not built: the dependent runs in full).
+// A change to the root config (package.json, the lockfile, vitest.config.mts, tsconfig*) or to tools/ runs every target.
 // ORCIE_TEST_WORKERS caps the workers (default 4), as in tools/test-target.sh.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -40,31 +41,40 @@ export function distPath(file) {
   return `${m[1]}/dist/${m[2]}.${ext}`;
 }
 
+const ROOT_CONFIG = /^(package\.json|package-lock\.json|vitest\.config\.[cm]?[jt]s|tsconfig[^/]*\.json|\.nvmrc|tools\/.+)$/;
+
 /**
- * What to run for a list of changed files (repo-relative): the projects (by name) and the files to give `vitest related`.
+ * The targets for a list of changed files (repo-relative): `[{ project, related? }]`, sorted by project. `related` (files for
+ * `vitest related`) is set when only a dependent's tests reaching them need to run; without it the project runs in full.
  * `projects` is every project name of the root config (tools/test-target.sh --list); a package's projects are the one named
  * after its folder, or the ones under `<folder>/` (server/peers, ...). A package with no project (e2e) adds nothing.
+ * `built(path)` says whether a dist file exists. `full` is true when a root config or tools change runs everything.
  */
-export function plan(changed, packages, projects) {
+export function plan(changed, packages, projects, built = () => true) {
   const of = (dir) => { const n = dir.split("/").pop(); return projects.filter((p) => p === n || p.startsWith(`${n}/`)); };
   const pkgOf = (f) => packages.find((p) => f.startsWith(`${p.dir}/`));
-  const pick = new Set(), files = new Set(), touched = new Set();
+  const whole = new Set(), related = new Map(), touched = new Set();
+  const fullBy = changed.find((f) => ROOT_CONFIG.test(f));
+  if (fullBy) return { full: fullBy, touched: [], targets: projects.map((project) => ({ project })) };
   for (const f of changed) {
     if (!CODE.test(f) || f.includes("/dist/") || f.includes("/node_modules/")) continue;
     const p = pkgOf(f);
     if (!p) continue;
     touched.add(p.dir);
-    const own = of(p.dir);
-    if (own.length) { own.forEach((x) => pick.add(x)); files.add(f); }
+    of(p.dir).forEach((x) => whole.add(x));
     const dist = distPath(f);
     for (const d of packages.filter((d) => d.deps.includes(p.name))) {
-      const theirs = of(d.dir);
-      if (!theirs.length) continue;
-      theirs.forEach((x) => pick.add(x));
-      files.add(dist ?? f);
+      for (const x of of(d.dir)) {
+        if (!dist || !built(dist)) { whole.add(x); continue; }
+        if (!related.has(x)) related.set(x, new Set());
+        related.get(x).add(dist);
+      }
     }
   }
-  return { touched: [...touched].sort(), projects: [...pick].sort(), files: [...files].sort() };
+  const targets = [...whole].map((project) => ({ project }));
+  for (const [project, files] of related) if (!whole.has(project)) targets.push({ project, related: [...files].sort() });
+  targets.sort((x, y) => x.project.localeCompare(y.project));
+  return { full: undefined, touched: [...touched].sort(), targets };
 }
 
 function changedFiles(root, base, head) {
@@ -83,19 +93,22 @@ function projectNames(root) {
 function main(argv) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const arg = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
-  const dry = argv.includes("--dry");
-  const workers = process.env.ORCIE_TEST_WORKERS ?? "4";
-  if (!/^[1-9][0-9]*$/.test(workers)) { console.error(`test-changed: ORCIE_TEST_WORKERS must be a positive number, not '${workers}'`); return 2; }
-  const vitest = join(root, "node_modules/.bin/vitest");
-  if (!existsSync(vitest)) { console.error("test-changed: node_modules/.bin/vitest is missing; run npm ci first"); return 2; }
-  const p = plan(changedFiles(root, arg("--base"), arg("--head")), readPackages(root), projectNames(root));
-  if (!p.files.length) { console.log("test-changed: no package code changed, no tests to run"); return 0; }
-  const missing = p.files.filter((f) => f.includes("/dist/") && !existsSync(join(root, f)));
-  if (missing.length) console.error(`test-changed: not built, so their dependents' tests can't be picked by them (npm run build -w <package>): ${missing.join(" ")}`);
-  const args = ["related", "--run", "--passWithNoTests", "--maxWorkers", workers, ...p.projects.flatMap((x) => ["--project", x]), ...p.files];
-  console.log(`test-changed: ${p.touched.join(", ")} → ${p.projects.join(", ")}`);
-  if (dry) { console.log(["vitest", ...args].join(" ")); return 0; }
-  return spawnSync(vitest, args, { cwd: root, stdio: "inherit" }).status ?? 1;
+  const target = join(root, "tools/test-target.sh");
+  const p = plan(changedFiles(root, arg("--base"), arg("--head")), readPackages(root), projectNames(root), (f) => existsSync(join(root, f)));
+  if (!p.targets.length) { console.log("test-changed: no package code changed, no tests to run"); return 0; }
+  console.log(p.full ? `test-changed: ${p.full} changed, every target runs` : `test-changed: ${p.touched.join(", ")} changed`);
+  const failed = [];
+  for (const t of p.targets) {
+    const args = [t.project, ...(t.related ? ["--related", ...t.related] : [])];
+    console.log(`test-changed: tools/test-target.sh ${t.related ? `${t.project} --related (${t.related.length} files)` : t.project}`);
+    if (argv.includes("--dry")) continue;
+    const started = Date.now();
+    const r = spawnSync(target, args, { cwd: root, stdio: "inherit" });
+    console.log(`test-changed: ${t.project} ${r.status === 0 ? "passed" : "FAILED"} in ${Math.round((Date.now() - started) / 1000)} s`);
+    if (r.status !== 0) failed.push(t.project);
+  }
+  if (failed.length) { console.error(`test-changed: failed: ${failed.join(", ")}`); return 1; }
+  return 0;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exit(main(process.argv.slice(2)));
