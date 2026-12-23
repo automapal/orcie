@@ -47,9 +47,11 @@ describe("parsing what an agent asks (contract: ask_owner)", () => {
     expect(answerMessage({ id: 4, kind: "approval" }, { option: 1 })).toBe("[Answer to request #4: denied]");
     // #645: what check_request gives the agent: option counted from 1, with the label; text and unanswered requests unchanged.
     const v = (answer?: { option: number } | { text: string }, kind: "decision" | "approval" | "input" = "decision") =>
-      agentRequestView({ id: 3, kind, options: kind === "approval" ? ["approve", "deny"] : ["A", "B"], ...(answer ? { answer } : {}) } as never).answer;
+      agentRequestView({ id: 3, kind, ...(kind === "decision" ? { options: ["A", "B"] } : {}), ...(answer ? { answer } : {}) } as never).answer;
     expect(v({ option: 0 })).toEqual({ option: 1, label: "A" });
     expect(v({ option: 1 })).toEqual({ option: 2, label: "B" });
+    // An approval has no options of its own (parseAsk refuses them): its labels come from APPROVAL_OPTIONS.
+    expect(v({ option: 0 }, "approval")).toEqual({ option: 1, label: "approve" });
     expect(v({ option: 1 }, "approval")).toEqual({ option: 2, label: "deny" });
     expect(v({ text: "hi" }, "input")).toEqual({ text: "hi" });
     expect(v()).toBeUndefined();
