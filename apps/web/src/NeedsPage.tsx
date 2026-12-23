@@ -3,6 +3,7 @@
 // text is the agent's, so it is shown as plain text. A tainted request is labelled, and an approval gets a warning by Approve.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { PasswordAsk } from "./PasswordsPage";
+import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { Avatar } from "./Avatar";
 import { REQUEST_LIMITS, type PromiseView, type RequestView } from "./contract";
@@ -182,15 +183,20 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
   const confirmApprove = armedFor === cardKey;
   const setConfirmApprove = (on: boolean) => setArmedFor(on ? cardKey : undefined);
   const open = r.state === "open" || r.state === "snoozed";
-  async function run(f: () => Promise<RequestView | undefined>) {
+  const focusAfter = useFocusAfter();
+  /** #857 [automapal-orcie-fe-4]: `back` set for an answer, which removes the options (or disables the box): focus goes to the card's
+   * answer line, or on an error back to what was used. Set before the busy flag clears, so the render that follows moves it. */
+  async function run(f: () => Promise<RequestView | undefined>, back?: FocusTo) {
     setBusy(true); setError(undefined);
     const err = await act(f);
+    if (back) focusAfter(err ? back : { testid: "request-answer", rowTestid: "request-card", row: String(r.id), rowAttr: "id" });
     setBusy(false); if (err) setError(err);
   }
+  const answer = (f: () => Promise<RequestView | undefined>, back: FocusTo) => void run(f, back);
   function sendText(e: FormEvent) {
     e.preventDefault();
     const t = text.trim();
-    if (t && t.length <= REQUEST_LIMITS.answerTextMax) void run(() => api.answerRequest(r.id, { text: t }));
+    if (t && t.length <= REQUEST_LIMITS.answerTextMax) answer(() => api.answerRequest(r.id, { text: t }), { testid: "request-text", rowTestid: "request-card", row: String(r.id), rowAttr: "id" });
   }
   const canText = open && (r.kind === "input" || r.kind === "decision");
   const said = requestText(r, agentName, tr);
@@ -222,14 +228,14 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
       ) : null}
       {r.state === "snoozed" && r.snoozedUntil ? <p className="req-meta">{tr("needs.snoozedBack", { when: until(r.snoozedUntil) })}</p> : null}
       {r.kind === "approval" && r.expiresAt && open ? <p className="req-meta">{tr("needs.expires", { when: until(r.expiresAt) })}</p> : null}
-      {!open ? <p className="req-answer" data-testid="request-answer">{answerWords(r)}{r.grant ? ` · ${r.grant.used ? tr("needs.grant.used") : tr("needs.grant.unused", { when: until(r.grant.expiresAt) })}` : ""}</p> : null}
+      {!open ? <p className="req-answer" data-testid="request-answer" tabIndex={-1}>{answerWords(r)}{r.grant ? ` · ${r.grant.used ? tr("needs.grant.used") : tr("needs.grant.unused", { when: until(r.grant.expiresAt) })}` : ""}</p> : null}
       {open && r.kind !== "fyi" && r.kind !== "password" ? (
         <div className="req-options">
           {(r.options ?? []).map((o, i) => (
             <button key={i} type="button" className={r.kind === "approval" ? (i === 0 ? (r.tainted ? "" : "primary") : "danger") : ""} data-testid="request-option" data-option={i} disabled={busy}
               onClick={() => {
                 if (r.kind === "approval" && i === 0 && r.tainted && !confirmApprove) { setConfirmApprove(true); return; }
-                void run(() => api.answerRequest(r.id, { option: i }));
+                answer(() => api.answerRequest(r.id, { option: i }), { testid: "request-option", rowTestid: "request-card", row: String(r.id), rowAttr: "id" });
               }}>{r.kind === "approval" ? (i === 0 ? (r.tainted && confirmApprove ? tr("needs.approveAnyway") : tr("needs.approve")) : tr("needs.deny")) : o}</button>
           ))}
           {r.kind === "approval" && r.tainted ? <span className="req-warn" data-testid="request-approve-warning">{tr("needs.approveWarning")}</span> : null}

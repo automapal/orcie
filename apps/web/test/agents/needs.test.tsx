@@ -57,6 +57,40 @@ describe("Needs you (U6)", () => {
     fireEvent.click(approve);
     await waitFor(() => expect(answerRequest).toHaveBeenCalledWith(7, { option: 0 }));
   });
+  // #857 [automapal-orcie-fe-4]: the options unmount on an answer; focus goes to the card's answer line, not to the page.
+  it("after an option, focus goes to the answered card", async () => {
+    let answered = false;
+    const answerRequest = vi.fn(async () => { answered = true; return undefined; });
+    const requests = vi.fn(async () => ({ requests: normalizeRequests([answered ? req({ kind: "approval", action: "deploy", options: undefined, state: "answered", answer: { option: 0 } }) : req({ kind: "approval", action: "deploy", options: undefined })]), openCount: answered ? 0 : 1 }));
+    page({ requests, answerRequest } as never);
+    const approve = (await screen.findAllByTestId("request-option"))[0]!;
+    approve.focus();
+    fireEvent.click(approve);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("request-answer")));
+    expect(screen.queryByTestId("request-option")).toBeNull();
+  });
+  it("on a refused answer, focus stays on the options", async () => {
+    const answerRequest = vi.fn(async () => { throw new ApiError(409); });
+    const requests = vi.fn(async () => ({ requests: normalizeRequests([req()]), openCount: 1 }));
+    page({ requests, answerRequest } as never);
+    const opt = (await screen.findAllByTestId("request-option"))[0]!;
+    opt.focus();
+    fireEvent.click(opt);
+    expect(await screen.findByTestId("request-error")).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByTestId("request-option")[0]));
+  });
+  it("after a free-text answer, focus goes to the answer line", async () => {
+    let answered = false;
+    const answerRequest = vi.fn(async () => { answered = true; return undefined; });
+    const requests = vi.fn(async () => ({ requests: normalizeRequests([answered ? req({ state: "answered", answer: { text: "neither" } }) : req()]), openCount: answered ? 0 : 1 }));
+    page({ requests, answerRequest } as never);
+    const box = await screen.findByTestId("request-text");
+    box.focus();
+    fireEvent.change(box, { target: { value: "neither" } });
+    fireEvent.submit(box.closest("form")!);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("request-answer")));
+    expect(screen.getByTestId("request-answer")).toHaveTextContent("neither");
+  });
   it("words refusals and a server that can't yet", async () => {
     page({ requests: vi.fn(async () => { throw new ApiError(501); }) } as never);
     expect(await screen.findByTestId("needs-error")).toHaveTextContent("This server can't show requests yet.");
