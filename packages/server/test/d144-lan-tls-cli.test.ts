@@ -56,6 +56,9 @@ describe("D144 setup waits for the HTTPS name", () => {
     // Not linked at all: said at once, no wait.
     const u = mk(() => ({ on: true, https: false, linked: false, tls: { state: "none" } }));
     expect(await ensureLanTls(u.deps)).toBe(false); expect(u.polls()).toBe(1); expect(u.out.join("\n")).toContain("needs this server linked");
+    // #180: setup's `lan on --wait` leaves that line to setup, which says it once after the link.
+    const q = mk(() => ({ on: true, https: false, linked: false, tls: { state: "none" } }));
+    expect(await ensureLanTls(q.deps, { quietUnlinked: true })).toBe(false); expect(q.out.join("\n")).not.toMatch(/orcie connect/);
     // Linked but "none" (the name is still being claimed): it waits.
     const k2 = mk(() => ({ on: true, https: false, linked: true, tls: { state: "none" } }));
     expect(await ensureLanTls(k2.deps, { timeoutS: 6 })).toBe(false); expect(k2.polls()).toBeGreaterThan(1);
