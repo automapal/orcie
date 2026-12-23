@@ -9,6 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants as fsc, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { SkillRefusedCode } from "@orcie/contract";
 
 export const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const SKILL_LIMITS = { filesPerSkill: 200, bytesPerSkill: 5 * 1024 * 1024, skillsPerAgent: 50, descriptionMax: 300 } as const;
@@ -26,6 +27,8 @@ export interface FoundSkill {
   readonly bytes: number;
   /** Why it can't be picked (a bad name, a symlinked folder, over a limit); undefined when it can. */
   readonly refused?: string;
+  /** The stable code for `refused` (SKILL_REFUSED_CODES in the contract). [automapal-orcie-be-3] */
+  readonly refusedCode?: SkillRefusedCode;
 }
 
 export interface SkillSources {
@@ -42,7 +45,7 @@ export function claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
 
 const lstatOrUndefined = (p: string): Stats | undefined => { try { return lstatSync(p); } catch { return undefined; } };
 
-interface Walk { readonly files: Array<{ rel: string; abs: string; size: number }>; readonly dropped: number; readonly over?: string }
+interface Walk { readonly files: Array<{ rel: string; abs: string; size: number }>; readonly dropped: number; readonly over?: string; readonly overCode?: SkillRefusedCode }
 /** The regular files under `dir`, never following a symlink; stops (with `over`) as soon as a limit is passed. */
 function walk(dir: string): Walk {
   const files: Array<{ rel: string; abs: string; size: number }> = []; let dropped = 0; let bytes = 0;
@@ -56,8 +59,8 @@ function walk(dir: string): Walk {
       if (!st.isFile()) { dropped++; continue; } // symlinks, devices, FIFOs, sockets
       files.push({ rel: relative(dir, abs).split(sep).join("/"), abs, size: st.size });
       bytes += st.size;
-      if (files.length > SKILL_LIMITS.filesPerSkill) return { files, dropped, over: `more than ${SKILL_LIMITS.filesPerSkill} files` };
-      if (bytes > SKILL_LIMITS.bytesPerSkill) return { files, dropped, over: `more than ${SKILL_LIMITS.bytesPerSkill / 1024 / 1024} MB` };
+      if (files.length > SKILL_LIMITS.filesPerSkill) return { files, dropped, over: `more than ${SKILL_LIMITS.filesPerSkill} files`, overCode: "too_many_files" };
+      if (bytes > SKILL_LIMITS.bytesPerSkill) return { files, dropped, over: `more than ${SKILL_LIMITS.bytesPerSkill / 1024 / 1024} MB`, overCode: "too_large" };
     }
   }
   files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
@@ -81,7 +84,7 @@ function readSkill(dir: string, name: string, source: SkillSource): FoundSkill |
   const st = lstatOrUndefined(dir);
   if (!st) return undefined;
   const base = { name, source, dir };
-  if (st.isSymbolicLink()) return { ...base, description: "", files: 0, bytes: 0, refused: "the folder is a symlink (symlinks are never followed)" };
+  if (st.isSymbolicLink()) return { ...base, description: "", files: 0, bytes: 0, refused: "the folder is a symlink (symlinks are never followed)", refusedCode: "symlink" };
   if (!st.isDirectory()) return undefined;
   const md = lstatOrUndefined(join(dir, "SKILL.md"));
   if (!md?.isFile()) return undefined; // not a skill
@@ -89,8 +92,9 @@ function readSkill(dir: string, name: string, source: SkillSource): FoundSkill |
   const bytes = w.files.reduce((n, f) => n + f.size, 0);
   let description = "";
   try { description = skillDescription(readRegular(join(dir, "SKILL.md"))?.toString("utf8") ?? ""); } catch { /* unreadable: no description */ }
-  const refused = !SKILL_NAME.test(name) ? "the name is not lower-case letters, digits and dashes (at most 64)" : w.over;
-  return { ...base, description, files: w.files.length, bytes, ...(refused ? { refused } : {}) };
+  const refused = !SKILL_NAME.test(name) ? { refused: "the name is not lower-case letters, digits and dashes (at most 64)", refusedCode: "bad_name" as const }
+    : w.over ? { refused: w.over, refusedCode: w.overCode! } : {};
+  return { ...base, description, files: w.files.length, bytes, ...refused };
 }
 
 function skillsIn(skillsDir: string, source: SkillSource): FoundSkill[] {
@@ -138,8 +142,10 @@ export function discoverSkills(src: SkillSources = {}): FoundSkill[] {
   return out;
 }
 
+/** One refused pick: `reason` is English for logs, `code` is what a screen shows (SKILL_REFUSED_CODES). */
+export interface SkillRefusal { readonly name: string; readonly reason: string; readonly code: SkillRefusedCode }
 export class SkillsRefused extends Error {
-  constructor(readonly refused: ReadonlyArray<{ readonly name: string; readonly reason: string }>) {
+  constructor(readonly refused: ReadonlyArray<SkillRefusal>) {
     super(`skills refused: ${refused.map((r) => `${r.name} (${r.reason})`).join(", ")}`.slice(0, 500));
   }
 }
@@ -176,19 +182,19 @@ export const snapshotDir = (dataDir: string, agentId: string, hash: string) => j
  */
 export function buildSnapshot(dataDir: string, agentId: string, picked: ReadonlyArray<{ readonly name: string; readonly dir: string }>): Snapshot {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(agentId)) throw new Error("bad agent id");
-  const refused: Array<{ name: string; reason: string }> = [];
+  const refused: SkillRefusal[] = [];
   const seen = new Set<string>();
-  if (picked.length > SKILL_LIMITS.skillsPerAgent) throw new SkillsRefused([{ name: "*", reason: `more than ${SKILL_LIMITS.skillsPerAgent} skills` }]);
+  if (picked.length > SKILL_LIMITS.skillsPerAgent) throw new SkillsRefused([{ name: "*", reason: `more than ${SKILL_LIMITS.skillsPerAgent} skills`, code: "too_many_skills" }]);
   const walks: Array<{ name: string; files: Walk["files"] }> = [];
   for (const p of picked) {
-    if (!SKILL_NAME.test(p.name)) { refused.push({ name: p.name.slice(0, 64), reason: "bad name" }); continue; }
-    if (seen.has(p.name)) { refused.push({ name: p.name, reason: "picked twice" }); continue; }
+    if (!SKILL_NAME.test(p.name)) { refused.push({ name: p.name.slice(0, 64), reason: "bad name", code: "bad_name" }); continue; }
+    if (seen.has(p.name)) { refused.push({ name: p.name, reason: "picked twice", code: "picked_twice" }); continue; }
     seen.add(p.name);
     const st = lstatOrUndefined(p.dir);
-    if (!st?.isDirectory()) { refused.push({ name: p.name, reason: st?.isSymbolicLink() ? "the folder is a symlink" : "the folder is gone" }); continue; }
+    if (!st?.isDirectory()) { refused.push(st?.isSymbolicLink() ? { name: p.name, reason: "the folder is a symlink", code: "symlink" } : { name: p.name, reason: "the folder is gone", code: "folder_gone" }); continue; }
     const w = walk(p.dir);
-    if (w.over) { refused.push({ name: p.name, reason: w.over }); continue; }
-    if (!w.files.some((f) => f.rel === "SKILL.md")) { refused.push({ name: p.name, reason: "no SKILL.md" }); continue; }
+    if (w.over) { refused.push({ name: p.name, reason: w.over, code: w.overCode! }); continue; }
+    if (!w.files.some((f) => f.rel === "SKILL.md")) { refused.push({ name: p.name, reason: "no SKILL.md", code: "no_skill_md" }); continue; }
     walks.push({ name: p.name, files: w.files });
   }
   if (refused.length) throw new SkillsRefused(refused);
@@ -201,7 +207,7 @@ export function buildSnapshot(dataDir: string, agentId: string, picked: Readonly
     let total = 0;
     for (const f of w.files) {
       const data = readRegular(f.abs, SKILL_LIMITS.bytesPerSkill - total);
-      if (!data) throw new SkillsRefused([{ name: w.name, reason: "a file changed while it was copied (swapped, no longer a regular file, or past the limit)" }]);
+      if (!data) throw new SkillsRefused([{ name: w.name, reason: "a file changed while it was copied (swapped, no longer a regular file, or past the limit)", code: "file_changed" }]);
       total += data.length;
       const rel = `skills/${w.name}/${f.rel}`;
       h.update(`\0${rel}\0${data.length}\0`).update(data);

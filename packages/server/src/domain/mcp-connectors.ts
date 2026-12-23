@@ -9,6 +9,7 @@
 import { readFileSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import type { ConnectorFailedCode, McpServerRefusedCode } from "@orcie/contract";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS, TOOL_NAME_MAX } from "./activity.js";
 
 export const MCP_LIMITS = { configBytes: 4 * 1024 * 1024, answerBytes: 4 * 1024 * 1024, tools: 500, pages: 10, schemaBytes: 32 * 1024, descriptionMax: 1024, outputChars: 100_000, headers: 8 } as const;
@@ -26,6 +27,8 @@ export interface FoundMcp {
   readonly source: McpSource;
   /** Why it can't be connected (shown, never hidden). */
   readonly refused?: string;
+  /** The stable code for `refused` (MCP_SERVER_REFUSED_CODES in the contract). [automapal-orcie-be-3] */
+  readonly refusedCode?: McpServerRefusedCode;
 }
 /** The server's own record of a found server: the URL never leaves the server. */
 export interface FoundMcpFull extends FoundMcp { readonly url?: string }
@@ -58,15 +61,16 @@ function oneServer(name: string, def: unknown, source: McpSource): FoundMcpFull 
   const transport: McpTransport = type === "sse" ? "sse" : type === "http" || type === "streamable-http" ? "http" : "stdio";
   const envNames = names(d["env"]), headerNames = names(d["headers"]);
   const base = { name, transport, envNames, headerNames, source };
-  const nameRefused = !CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") ? "a name must be lower-case letters, digits, - or _ (at most 32)"
-    : RESERVED_CONNECTORS.has(name) ? "this name is Orcie's own" : undefined;
-  if (transport === "stdio") return { ...base, refused: nameRefused ?? "local (stdio) servers come in a later step" };
+  const no = (refusedCode: McpServerRefusedCode, refused: string) => ({ refused, refusedCode });
+  const nameRefused = !CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") ? no("bad_name", "a name must be lower-case letters, digits, - or _ (at most 32)")
+    : RESERVED_CONNECTORS.has(name) ? no("reserved_name", "this name is Orcie's own") : undefined;
+  if (transport === "stdio") return { ...base, ...(nameRefused ?? no("stdio", "local (stdio) servers come in a later step")) };
   const u = connectorUrl(d["url"]);
-  if (!u) return { ...base, refused: nameRefused ?? "the URL must be https, without a user name or password" };
+  if (!u) return { ...base, ...(nameRefused ?? no("bad_url", "the URL must be https, without a user name or password")) };
   const withHost = { ...base, host: u.hostname.toLowerCase(), url: u.toString() };
-  if (nameRefused) return { ...withHost, refused: nameRefused };
-  if (transport === "sse") return { ...withHost, refused: "the older SSE transport isn't supported yet: use the server's streamable http URL" };
-  if (headerNames.length > MCP_LIMITS.headers) return { ...withHost, refused: `more than ${MCP_LIMITS.headers} headers` };
+  if (nameRefused) return { ...withHost, ...nameRefused };
+  if (transport === "sse") return { ...withHost, ...no("sse", "the older SSE transport isn't supported yet: use the server's streamable http URL") };
+  if (headerNames.length > MCP_LIMITS.headers) return { ...withHost, ...no("too_many_headers", `more than ${MCP_LIMITS.headers} headers`) };
   return withHost;
 }
 
@@ -81,7 +85,7 @@ export function discoverMcp(src: { claudeJson?: string; folders?: readonly strin
   const add = (servers: unknown, source: McpSource) => {
     for (const [name, def] of Object.entries(obj(servers) ?? {})) {
       const f = oneServer(name, def, source);
-      if (seen.has(name)) { out.push({ ...f, refused: "another server already uses this name" }); continue; }
+      if (seen.has(name)) { out.push({ ...f, refused: "another server already uses this name", refusedCode: "duplicate_name" }); continue; }
       seen.add(name);
       out.push(f);
     }
@@ -100,7 +104,10 @@ export const foundView = ({ url: _url, ...f }: FoundMcpFull): FoundMcp => f;
 
 // ---- the client ----
 
-export class McpError extends Error {}
+/** A connector failure: `message` is English (for logs and the agent), `code` is what a screen shows (CONNECTOR_FAILED_CODES). */
+export class McpError extends Error {
+  constructor(message: string, readonly code: ConnectorFailedCode) { super(message); }
+}
 export interface McpTool { readonly name: string; readonly description?: string; readonly inputSchema: unknown; readonly annotations?: unknown }
 export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: "error"; signal?: AbortSignal }) => Promise<Response>;
 
@@ -117,7 +124,7 @@ async function readCapped(res: Response): Promise<string> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MCP_LIMITS.answerBytes) { void reader.cancel(); throw new McpError("the connector's answer is too large"); }
+    if (size > MCP_LIMITS.answerBytes) { void reader.cancel(); throw new McpError("the connector's answer is too large", "too_large"); }
     parts.push(value);
   }
   return Buffer.concat(parts).toString("utf8");
@@ -132,12 +139,12 @@ function pickAnswer(text: string, eventStream: boolean, id: number): Record<stri
       if (data) { try { msgs.push(JSON.parse(data)); } catch { /* not JSON: skipped */ } }
     }
   } else {
-    try { const j = JSON.parse(text) as unknown; msgs.push(...(Array.isArray(j) ? j : [j])); } catch { throw new McpError("the connector's answer is not JSON"); }
+    try { const j = JSON.parse(text) as unknown; msgs.push(...(Array.isArray(j) ? j : [j])); } catch { throw new McpError("the connector's answer is not JSON", "not_json"); }
   }
   const m = msgs.map(obj).find((x) => x !== undefined && x["id"] === id);
-  if (!m) throw new McpError("the connector sent no answer");
+  if (!m) throw new McpError("the connector sent no answer", "no_answer");
   const err = obj(m["error"]);
-  if (err) throw new McpError(`the connector refused: ${typeof err["message"] === "string" ? err["message"].slice(0, 200) : "error"}`);
+  if (err) throw new McpError(`the connector refused: ${typeof err["message"] === "string" ? err["message"].slice(0, 200) : "error"}`, "rpc_error");
   return obj(m["result"]) ?? {};
 }
 
@@ -155,11 +162,11 @@ export async function openMcp(fetchFn: Fetch, url: string, headers: Readonly<Rec
     if (payload["method"] !== "initialize") h["mcp-protocol-version"] = MCP_PROTOCOL;
     let res: Response;
     try { res = await fetchFn(url, { method: "POST", headers: h, body: JSON.stringify({ jsonrpc: "2.0", ...payload }), redirect: "error", ...(signal ? { signal } : {}) }); } catch (e) {
-      if (signal?.aborted) throw new McpError("the connector timed out");
-      throw new McpError(`the connector can't be reached${e instanceof Error && /redirect/i.test(e.message) ? " (it redirected)" : ""}`);
+      if (signal?.aborted) throw new McpError("the connector timed out", "timeout");
+      throw new McpError(`the connector can't be reached${e instanceof Error && /redirect/i.test(e.message) ? " (it redirected)" : ""}`, "unreachable");
     }
-    if (res.status === 401 || res.status === 403) throw new McpError(`the connector refused the secret (HTTP ${res.status})`);
-    if (res.status >= 300) throw new McpError(`the connector answered HTTP ${res.status}`);
+    if (res.status === 401 || res.status === 403) throw new McpError(`the connector refused the secret (HTTP ${res.status})`, "secret_refused");
+    if (res.status >= 300) throw new McpError(`the connector answered HTTP ${res.status}`, "http_error");
     return res;
   };
   const request = async (method: string, params: unknown) => {
@@ -214,6 +221,6 @@ export async function callMcpTool(fetchFn: Fetch, url: string, headers: Readonly
   let text = parts.join("\n");
   if (!text && r["structuredContent"] !== undefined) text = JSON.stringify(r["structuredContent"]);
   text = cutChars(text, MCP_LIMITS.outputChars);
-  if (r["isError"] === true) throw new McpError(`the connector's tool failed: ${cutChars(text, 500) || "no detail"}`);
+  if (r["isError"] === true) throw new McpError(`the connector's tool failed: ${cutChars(text, 500) || "no detail"}`, "tool_failed");
   return text;
 }

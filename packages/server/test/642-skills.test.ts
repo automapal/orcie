@@ -11,6 +11,7 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { ownerSession } from "./browser-auth.js";
+import { SKILL_REFUSED_CODES, SKILLS_ERROR_CODES } from "@orcie/contract";
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "orcie-642-")); dirs.push(d); return d; };
@@ -51,6 +52,9 @@ describe("#642: finding the owner's skills", () => {
     expect(by["Bad_Name"]).toMatch(/lower-case/);
     expect(by["big"]).toMatch(/more than 200 files/);
     expect(by["linked"]).toMatch(/symlink/);
+    // [automapal-orcie-be-3] each refusal has a stable code next to the English text.
+    const codes = Object.fromEntries(discoverSkills({ configDir: cfg }).map((s) => [s.name, s.refusedCode]));
+    expect(codes).toEqual({ Bad_Name: "bad_name", big: "too_many_files", linked: "symlink" });
   });
   it("the description is the frontmatter line, cut and without control characters", () => {
     expect(skillDescription("no frontmatter")).toBe("");
@@ -94,6 +98,15 @@ describe("#642: the snapshot", () => {
     put(real, { "SKILL.md": md("r") });
     symlinkSync(real, join(src, "ln"));
     const tryPick = (p: Array<{ name: string; dir: string }>) => { try { buildSnapshot(data, "ag", p); return []; } catch (e) { expect(e).toBeInstanceOf(SkillsRefused); return (e as SkillsRefused).refused.map((r) => r.name); } };
+    // [automapal-orcie-be-3] the same picks, by code: every code is one the contract lists.
+    const codeOf = (p: Array<{ name: string; dir: string }>) => { try { buildSnapshot(data, "ag", p); return []; } catch (e) { const c = (e as SkillsRefused).refused.map((r) => r.code); for (const x of c) expect(SKILL_REFUSED_CODES).toContain(x); return c; } };
+    expect(codeOf([{ name: "big", dir: join(src, "big") }])).toEqual(["too_large"]);
+    expect(codeOf([{ name: "Bad", dir: join(src, "ok") }])).toEqual(["bad_name"]);
+    expect(codeOf([{ name: "ok", dir: join(src, "ok") }, { name: "ok", dir: join(src, "ok") }])).toEqual(["picked_twice"]);
+    expect(codeOf([{ name: "ln", dir: join(src, "ln") }])).toEqual(["symlink"]);
+    expect(codeOf([{ name: "nomd", dir: join(src, "nomd") }])).toEqual(["no_skill_md"]);
+    expect(codeOf([{ name: "gone", dir: join(src, "gone") }])).toEqual(["folder_gone"]);
+    expect(codeOf(Array.from({ length: SKILL_LIMITS.skillsPerAgent + 1 }, (_, i) => ({ name: `s${i}`, dir: join(src, "ok") })))).toEqual(["too_many_skills"]);
     expect(tryPick([{ name: "ok", dir: join(src, "ok") }, { name: "big", dir: join(src, "big") }])).toEqual(["big"]);
     expect(tryPick([{ name: "Bad", dir: join(src, "ok") }])).toEqual(["Bad"]);
     expect(tryPick([{ name: "ok", dir: join(src, "ok") }, { name: "ok", dir: join(src, "ok") }])).toEqual(["ok"]);
@@ -168,8 +181,30 @@ describe("#642: the owner's picker routes", () => {
 
   it("needs the second step passed", async () => {
     const s = await stack(false);
-    expect((await s.call("GET", `/api/local/skills?agentId=${s.agent.id}`)).status).toBe(403);
-    expect((await s.call("PUT", `/api/agents/${s.agent.id}/skills`, { names: ["pdf"] })).status).toBe(403);
+    for (const r of [await s.call("GET", `/api/local/skills?agentId=${s.agent.id}`), await s.call("PUT", `/api/agents/${s.agent.id}/skills`, { names: ["pdf"] })]) {
+      expect([r.status, r.body.code]).toEqual([403, "2fa_setup_required"]); // [automapal-orcie-be-3]
+    }
+  });
+
+  // [automapal-orcie-be-3] #642: every refusal of the skills routes carries a stable code the contract lists, so the UI can
+  // show it in the owner's language.
+  it("every refusal sends its code, and each code is in SKILLS_ERROR_CODES / SKILL_REFUSED_CODES", async () => {
+    const s = await stack();
+    const code = async (method: string, path: string, body?: unknown) => {
+      const r = await s.call(method, path, body);
+      expect(SKILLS_ERROR_CODES).toContain(r.body.code);
+      return [r.status, r.body.code];
+    };
+    expect(await code("GET", `/api/local/skills?agentId=${s.agent.id}&folder=rel`)).toEqual([400, "bad_folder"]);
+    expect(await code("GET", "/api/local/skills?agentId=nobody")).toEqual([404, "not_found"]);
+    expect(await code("PUT", `/api/agents/${s.agent.id}/skills`, { names: "pdf" })).toEqual([400, "bad_body"]);
+    expect(await code("PUT", `/api/agents/${s.agent.id}/skills`, { names: ["pdf"], folders: ["rel"] })).toEqual([400, "bad_folder"]);
+    expect(await code("PUT", "/api/agents/nobody/skills", { names: ["pdf"] })).toEqual([404, "not_found"]);
+    expect(await code("PUT", `/api/agents/${s.agent.id}/skills`, { names: ["Bad_Name", "nope"] })).toEqual([409, "skills_refused"]);
+    const r = await s.call("PUT", `/api/agents/${s.agent.id}/skills`, { names: ["Bad_Name", "nope"] });
+    expect(r.body.refused.map((x: any) => [x.name, x.code])).toEqual([["Bad_Name", "bad_name"], ["nope", "not_found"]]);
+    const g = (await s.call("GET", `/api/local/skills?agentId=${s.agent.id}`)).body;
+    expect(g.skills.map((x: any) => [x.name, x.refusedCode])).toEqual([["Bad_Name", "bad_name"], ["pdf", undefined]]);
   });
 
   it("lists the owner's skills without their folders, refuses bad bodies, names and folders", async () => {

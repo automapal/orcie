@@ -159,7 +159,7 @@ import { openSqliteMcpConnectors, type ConnectorRow, type HeaderSecret } from ".
 import { callMcpTool, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, McpError, MCP_LIMITS, type Fetch } from "../../domain/mcp-connectors.js";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS } from "../../domain/activity.js";
 import { CONNECTOR_TIMEOUT_MS } from "../../domain/tool-gate.js";
-import { buildSnapshot, claudeConfigDir, diffFiles, discoverSkills, pickFiles, pruneSnapshots, skillsRoot, SkillsRefused, snapshotDir, snapshotFiles, type FoundSkill } from "../../domain/skills.js";
+import { buildSnapshot, claudeConfigDir, diffFiles, discoverSkills, pickFiles, pruneSnapshots, skillsRoot, SkillsRefused, snapshotDir, snapshotFiles, type FoundSkill, type SkillRefusal } from "../../domain/skills.js";
 import { createDownloadPump, humanSize } from "../../domain/browser-downloads.js";
 import { REQUEST_LIMITS } from "@orcie/contract";
 import { openSqliteTasks } from "../sqlite-tasks.js";
@@ -657,10 +657,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const skillFolderOk = (f: string) => isAbsolute(f) && f.length <= 4096 && !/[\u0000-\u001f\u007f]/.test(f);
   /** #642: each picked name's folder (the first pickable skill found by that name); a name not found or refused is refused. */
   const skillPick = (found: readonly FoundSkill[], names: readonly string[]) => {
-    const ok: Array<{ name: string; dir: string }> = [], refused: Array<{ name: string; reason: string }> = [];
+    const ok: Array<{ name: string; dir: string }> = [], refused: SkillRefusal[] = [];
     for (const n of names) {
       const all = found.filter((s) => s.name === n), s = all.find((x) => !x.refused);
-      if (s) ok.push({ name: n, dir: s.dir }); else refused.push({ name: n.slice(0, 64), reason: all[0]?.refused ?? "not found" });
+      if (s) ok.push({ name: n, dir: s.dir });
+      else refused.push({ name: n.slice(0, 64), reason: all[0]?.refused ?? "not found", code: all[0]?.refusedCode ?? "not_found" });
     }
     return { ok, refused };
   };
@@ -786,11 +787,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   });
   /** The header values for a connector, from the vault at call time (a vault entry removed since: refused). */
   const mcpHeaders = (headers: Readonly<Record<string, HeaderSecret>>): { headers: Record<string, string>; secrets: string[] } => {
-    if (!vault) throw new McpError("the vault is not open");
+    if (!vault) throw new McpError("the vault is not open", "vault_closed");
     const out: Record<string, string> = {}, secrets: string[] = [];
     for (const [h, m] of Object.entries(headers)) {
       let secret: string;
-      try { secret = vault.secretFor(m.entry); } catch { throw new McpError(`the vault entry for the ${h} header can't be used`); }
+      try { secret = vault.secretFor(m.entry); } catch { throw new McpError(`the vault entry for the ${h} header can't be used`, "entry_unusable"); }
       out[h] = m.bearer ? `Bearer ${secret}` : secret;
       secrets.push(secret);
     }
@@ -5412,7 +5413,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/local/skills": {
           if (!secondStepPassed(session!)) return exportNeeds2fa(res);
           const a = store.agent(url.searchParams.get("agentId") ?? "");
-          if (!a) return notFound(res);
+          if (!a) return send(res, 404, { error: "not_found", code: "not_found" });
           const row = skillStore.get(a.id);
           const asked = url.searchParams.getAll("folder");
           if (asked.some((f) => !skillFolderOk(f))) return send(res, 400, { error: "a folder must be an absolute path", code: "bad_folder" });
@@ -5438,7 +5439,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const folders = [...new Set((b["folders"] as string[] | undefined) ?? [])];
           if (folders.some((f) => !skillFolderOk(f))) return send(res, 400, { error: "a folder must be an absolute path", code: "bad_folder" });
           const a = store.agent(id ?? "");
-          if (!a) return notFound(res);
+          if (!a) return send(res, 404, { error: "not_found", code: "not_found" });
           if (!hasContainer(a)) return send(res, 409, NO_CONTAINER(a));
           const names = b["names"] as string[];
           const before = skillStore.get(a.id);
@@ -5479,7 +5480,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (asked.length > SKILL_FOLDERS_MAX || asked.some((f) => !skillFolderOk(f))) return send(res, 400, { error: "a folder must be an absolute path", code: "bad_folder" });
           const agentId = url.searchParams.get("agentId");
           const a = agentId !== null ? store.agent(agentId) : undefined;
-          if (agentId !== null && !a) return notFound(res);
+          if (agentId !== null && !a) return send(res, 404, { error: "not_found", code: "not_found" });
           const view: LocalMcpView = { servers: mcpFound(asked).map(foundView), connectors: mcpStore.list().map(mcpConnectorView), ...(a ? { picked: mcpStore.agent(a.id) } : {}) };
           return send(res, 200, view);
         }
@@ -5501,7 +5502,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const found = mcpFound((folders as string[] | undefined) ?? []).find((f) => f.name === name); // the first is the one used
           let target: string | undefined;
           if (found) {
-            if (found.refused) return send(res, 409, { error: found.refused, code: "connector_refused" });
+            if (found.refused) return send(res, 409, { error: found.refused, code: "connector_refused", ...(found.refusedCode ? { reason: found.refusedCode } : {}) });
             if (b["url"] !== undefined) return send(res, 400, { error: "this server's URL comes from your config", code: "bad_url" });
             target = found.url;
           } else if (b["url"] !== undefined) {
@@ -5529,7 +5530,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           } catch (e) {
             if (!(e instanceof McpError)) throw e;
             audit.record({ kind: "connector.refreshed", detail: `${name}: error` }, clock.now());
-            return send(res, 502, { error: hideSecrets(e.message, secrets), code: "connector_failed" });
+            return send(res, 502, { error: hideSecrets(e.message, secrets), code: "connector_failed", reason: e.code });
           }
           const row: ConnectorRow = { name, url: target, headers: mapped, tools: listed.tools, refreshedAt: clock.now().toISOString() };
           mcpStore.put(row);
@@ -5544,7 +5545,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const name = hit.params["server"] ?? "";
           if (!CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") || RESERVED_CONNECTORS.has(name)) return send(res, 400, { error: "a connector name must be lower-case letters, digits, - or _ (at most 32), and not Orcie's own", code: "bad_name" });
           const had = mcpStore.remove(name);
-          if (!had) return notFound(res);
+          if (!had) return send(res, 404, { error: "not_found", code: "not_found" });
           for (const agentId of had) audit.record({ kind: "connector.removed", agentId, detail: `${name}: forgotten` }, clock.now());
           audit.record({ kind: "connector.forgotten", detail: `${name}: ${had.length} agent(s) lost its tools` }, clock.now());
           return send(res, 204);
@@ -5561,7 +5562,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             && typeof o["server"] === "string" && Array.isArray(o["tools"]) && o["tools"].length <= MCP_LIMITS.tools && o["tools"].every((t) => typeof t === "string" && CONNECTOR_TOOL.test(t)); };
           if (!Array.isArray(list) || list.length > 100 || !list.every(pickOk)) return send(res, 400, { error: "send {connectors: [{server, tools: string[]}]}", code: "bad_body" });
           const a = store.agent(id ?? "");
-          if (!a) return notFound(res);
+          if (!a) return send(res, 404, { error: "not_found", code: "not_found" });
           const pick = list as { server: string; tools: string[] }[];
           if (new Set(pick.map((c) => c.server)).size !== pick.length) return send(res, 400, { error: "a server is named twice", code: "bad_body" });
           for (const c of pick) {

@@ -426,7 +426,21 @@ export interface SetAgentSudoBody {
 /** #642: where a skill was found on the owner's box. A folder is one the owner named ("Add a folder"). */
 export type SkillSourceView = { readonly kind: "user" } | { readonly kind: "plugin"; readonly plugin: string } | { readonly kind: "folder"; readonly folder: string };
 /** #642: one skill in the owner's picker. Never the folder it was read from; `refused` says why it can't be picked. */
-export interface SkillView { readonly name: string; readonly source: SkillSourceView; readonly description: string; readonly files: number; readonly bytes: number; readonly refused?: string }
+/**
+ * #642 [automapal-orcie-be-3]: why a skill is refused, as a stable code next to the English `refused`/`reason` text (show the
+ * code's own words; the text is for logs). `bad_name`: not lower-case letters, digits and dashes (at most 64). `symlink`: the
+ * folder is a symlink. `too_many_files` / `too_large`: over SKILL_LIMITS. `not_found`: no skill by that name. `picked_twice`,
+ * `folder_gone`, `no_skill_md`, `too_many_skills` (name "*": over the per-agent limit) and `file_changed` (a file changed while
+ * it was copied) come only on PUT's 409.
+ */
+export const SKILL_REFUSED_CODES = ["bad_name", "symlink", "too_many_files", "too_large", "not_found", "picked_twice", "folder_gone", "no_skill_md", "too_many_skills", "file_changed"] as const;
+export type SkillRefusedCode = (typeof SKILL_REFUSED_CODES)[number];
+/** #642: one entry of PUT /api/agents/:id/skills's 409 `skills_refused`: `refused: SkillRefusalView[]`. */
+export interface SkillRefusalView { readonly name: string; readonly reason: string; readonly code: SkillRefusedCode }
+/** #642: the error codes of GET /api/local/skills and PUT /api/agents/:id/skills (`2fa_setup_required` is 403). */
+export const SKILLS_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "not_found", "no_container", "skills_refused"] as const;
+export type SkillsErrorCode = (typeof SKILLS_ERROR_CODES)[number];
+export interface SkillView { readonly name: string; readonly source: SkillSourceView; readonly description: string; readonly files: number; readonly bytes: number; readonly refused?: string; readonly refusedCode?: SkillRefusedCode }
 /** #642: the files the pick would add, change and remove against the agent's snapshot (shown before the owner confirms). */
 export interface SkillsDiffView { readonly added: readonly string[]; readonly changed: readonly string[]; readonly removed: readonly string[] }
 /**
@@ -446,7 +460,28 @@ export interface McpServerView {
   readonly envNames: readonly string[]; readonly headerNames: readonly string[];
   readonly source: { readonly kind: "user" } | { readonly kind: "folder"; readonly folder: string };
   readonly refused?: string;
+  /** The stable code for `refused` (MCP_SERVER_REFUSED_CODES); also Refresh's 409 `connector_refused` `reason`. */
+  readonly refusedCode?: McpServerRefusedCode;
 }
+/**
+ * #642 [automapal-orcie-be-3]: why a found MCP server can't be connected. `bad_name`: not lower-case letters, digits, - or _
+ * (at most 32). `reserved_name`: Orcie's own. `stdio`: a local server (a later step). `bad_url`: not https, or with a user name
+ * or password. `sse`: the older SSE transport. `too_many_headers`: over MCP_LIMITS.headers. `duplicate_name`: another server
+ * found earlier uses the name.
+ */
+export const MCP_SERVER_REFUSED_CODES = ["bad_name", "reserved_name", "stdio", "bad_url", "sse", "too_many_headers", "duplicate_name"] as const;
+export type McpServerRefusedCode = (typeof MCP_SERVER_REFUSED_CODES)[number];
+/**
+ * #642: Refresh's 502 `connector_failed` carries one of these as `reason`. `vault_closed` / `entry_unusable`: the vault, or the
+ * entry mapped to a header, can't give the secret. `unreachable` (a redirect too), `timeout`, `secret_refused` (HTTP 401/403),
+ * `http_error` (another status), `too_large`, `not_json`, `no_answer`, `rpc_error` (the connector answered a JSON-RPC error),
+ * `tool_failed` (a tool's result was an error; tool calls only).
+ */
+export const CONNECTOR_FAILED_CODES = ["vault_closed", "entry_unusable", "unreachable", "timeout", "secret_refused", "http_error", "too_large", "not_json", "no_answer", "rpc_error", "tool_failed"] as const;
+export type ConnectorFailedCode = (typeof CONNECTOR_FAILED_CODES)[number];
+/** #642: the error codes of GET /api/local/mcp, DELETE /api/local/mcp/:server and PUT /api/agents/:id/mcp-connectors. */
+export const MCP_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "bad_name", "not_found", "connector_unknown", "tool_unknown"] as const;
+export type McpErrorCode = (typeof MCP_ERROR_CODES)[number];
 /** A tool from a connector's last Refresh. The annotations are the connector's hints: shown, never used for gating. */
 export interface McpToolView { readonly name: string; readonly description?: string; readonly annotations?: Readonly<Record<string, boolean>> }
 /** A connector the owner connected (Refresh): its host, which header takes which vault entry, and its tools. */

@@ -12,6 +12,7 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { ownerSession } from "./browser-auth.js";
+import { CONNECTOR_FAILED_CODES, MCP_ERROR_CODES, MCP_SERVER_REFUSED_CODES } from "@orcie/contract";
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "orcie-642c-")); dirs.push(d); return d; };
@@ -67,6 +68,10 @@ describe("#642 slice 2: finding the owner's MCP servers", () => {
     const again = found.filter((f) => f.name === "notes");
     expect(again).toHaveLength(2);
     expect(again[1]!.refused).toMatch(/already uses this name/);
+    // [automapal-orcie-be-3] each refusal has a stable code the contract lists.
+    expect(Object.fromEntries(Object.entries(by).map(([n, f]) => [n, f.refusedCode]))).toEqual({ notes: undefined, local: "stdio", old: "sse", plain: "bad_url", orcie: "reserved_name", Bad_Name: "bad_name", many: "too_many_headers" });
+    expect(again[1]!.refusedCode).toBe("duplicate_name");
+    for (const f of found) if (f.refusedCode) expect(MCP_SERVER_REFUSED_CODES).toContain(f.refusedCode);
     expect(found.find((f) => f.name === "docs")).toMatchObject({ source: { kind: "folder", folder: proj }, host: "docs.example" });
     const shown = JSON.stringify(found.map(foundView));
     for (const leak of ["token=abc", "xyz", "Bearer", "/v1", "\"k\""]) expect(shown).not.toContain(leak);
@@ -103,6 +108,10 @@ describe("#642 slice 2: the server's MCP client", () => {
     await expect(callMcpTool(bad.fetchFn, "https://mcp.example/", {}, "search", {})).rejects.toThrow(/tool failed: no such note/);
     await expect(callMcpTool(fakeMcp({ status: 401 }).fetchFn, "https://mcp.example/", {}, "search", {})).rejects.toThrow(McpError);
     await expect(callMcpTool(fakeMcp({ status: 401 }).fetchFn, "https://mcp.example/", {}, "search", {})).rejects.toThrow(/refused the secret \(HTTP 401\)/);
+    // [automapal-orcie-be-3] the failure's stable code.
+    await expect(callMcpTool(fakeMcp({ status: 401 }).fetchFn, "https://mcp.example/", {}, "search", {})).rejects.toMatchObject({ code: "secret_refused" });
+    await expect(callMcpTool(fakeMcp({ status: 500 }).fetchFn, "https://mcp.example/", {}, "search", {})).rejects.toMatchObject({ code: "http_error" });
+    await expect(callMcpTool(bad.fetchFn, "https://mcp.example/", {}, "search", {})).rejects.toMatchObject({ code: "tool_failed" });
   });
 });
 
@@ -184,6 +193,32 @@ describe("#642 slice 2: routes and turns", () => {
     expect((await s.call("POST", "/api/mcp-connectors/notes/refresh", {})).status).toBe(403);
     expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [] })).status).toBe(403);
     expect((await s.call("DELETE", "/api/local/mcp/notes")).status).toBe(403);
+    expect((await s.call("GET", "/api/local/mcp")).body.code).toBe("2fa_setup_required"); // [automapal-orcie-be-3]
+    expect(MCP_ERROR_CODES).toContain("2fa_setup_required");
+  });
+
+  // [automapal-orcie-be-3] #642: every refusal of the MCP routes carries a stable code the contract lists, so the UI can show
+  // it in the owner's language.
+  it("every refusal sends its code, and each code is in MCP_ERROR_CODES", async () => {
+    const s = await setup();
+    const code = async (method: string, path: string, body?: unknown) => {
+      const r = await s.call(method, path, body);
+      expect(MCP_ERROR_CODES).toContain(r.body.code);
+      return [r.status, r.body.code];
+    };
+    expect(await code("GET", "/api/local/mcp?folder=rel")).toEqual([400, "bad_folder"]);
+    expect(await code("GET", "/api/local/mcp?agentId=nope")).toEqual([404, "not_found"]);
+    expect(await code("DELETE", "/api/local/mcp/Bad_Name")).toEqual([400, "bad_name"]);
+    expect(await code("DELETE", "/api/local/mcp/gone")).toEqual([404, "not_found"]);
+    const put = (id: string, connectors: unknown) => code("PUT", `/api/agents/${id}/mcp-connectors`, { connectors });
+    expect(await put(s.agent.id, "x")).toEqual([400, "bad_body"]);
+    expect(await put("nope", [])).toEqual([404, "not_found"]);
+    expect(await put(s.agent.id, [{ server: "gone", tools: ["search"] }])).toEqual([409, "connector_unknown"]);
+    await connect(s);
+    expect(await put(s.agent.id, [{ server: "notes", tools: ["nope"] }])).toEqual([409, "tool_unknown"]);
+    // Refresh of a found server that can't be connected says why, by code.
+    const r = await s.call("POST", "/api/mcp-connectors/local/refresh", {});
+    expect([r.status, r.body.code, r.body.reason]).toEqual([409, "connector_refused", "stdio"]);
   });
 
   // [automapal-orcie-be-3] #642: forgetting a connector.
@@ -254,6 +289,8 @@ describe("#642 slice 2: routes and turns", () => {
     expect(r.body.code).toBe("connector_failed");
     expect(r.text).toMatch(/refused the secret \(HTTP 401\)/);
     expect(r.text).not.toContain(SECRET);
+    expect(r.body.reason).toBe("secret_refused"); // [automapal-orcie-be-3]
+    expect(CONNECTOR_FAILED_CODES).toContain(r.body.reason);
     expect(await audits(s, "connector.refreshed")).toContain("connector.refreshed third: error");
     s.mcp.state.status = undefined;
     expect((await s.call("GET", "/api/local/mcp")).body.connectors.map((c: { name: string }) => c.name)).toEqual(["other"]);
