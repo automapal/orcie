@@ -4,9 +4,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { FakeProvider, type ScriptedReply } from "../src/adapters/fake-provider.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { FakeProvider, type ScriptedReply } from "../../src/adapters/fake-provider.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 
 let srv: RunningServer | undefined; const dirs: string[] = [];
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });

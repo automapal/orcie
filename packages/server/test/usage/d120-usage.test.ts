@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { openSqliteUsage } from "../src/adapters/sqlite-usage.js";
-import { createUsageCounter, fitUsageBuckets, usageFromDay, usagePersonName, usageView, type UsageRow } from "../src/domain/usage.js";
+import { openSqliteUsage } from "../../src/adapters/sqlite-usage.js";
+import { createUsageCounter, fitUsageBuckets, usageFromDay, usagePersonName, usageView, type UsageRow } from "../../src/domain/usage.js";
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "orcie-d120-")); dirs.push(d); return d; };

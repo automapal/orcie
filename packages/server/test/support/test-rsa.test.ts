@@ -1,7 +1,7 @@
 // [automapal-orcie-be-2] The test stand-ins' RSA keys are made once per process and role (they were 3 keygens per server boot).
 import { describe, expect, it } from "vitest";
-import { testRsaKey } from "../src/adapters/test-rsa.js";
-import { createFakeIdp } from "../src/adapters/google-idp.js";
+import { testRsaKey } from "../../src/adapters/test-rsa.js";
+import { createFakeIdp } from "../../src/adapters/google-idp.js";
 
 describe("testRsaKey", () => {
   it("gives the same RSA-2048 key for a role every time, and a different key to each role", () => {
