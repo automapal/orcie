@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
-import { createTestCloud } from "../src/adapters/test-cloud.js";
-import { createNameStatement, nameHeldBy } from "../src/adapters/name-statement.js";
+import { createTestCloud } from "../../src/adapters/test-cloud.js";
+import { createNameStatement, nameHeldBy } from "../../src/adapters/name-statement.js";
 
 const T = 1_800_000_000;
 function setup(over: { keyBytes?: number; tamperName?: string; list?: "none" | "stale"; status?: number } = {}) {

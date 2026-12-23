@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canSend, eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../src/domain/stream-filter.js";
+import { canSend, eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../../src/domain/stream-filter.js";
 
 // A member who can see room-a only, which has agent ada; bo works elsewhere.
 const member: Viewer = { role: "member", canSeeConversation: (c) => c === "room-a", sharesAgent: (a) => a === "ada" };

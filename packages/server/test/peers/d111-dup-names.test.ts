@@ -1,7 +1,7 @@
 // D111 (Author: automapal-backend-dev): duplicate agent names across Orcies. A plain @name reaches the sender's own Orcie's agent;
 // @name@<orcie> reaches that Orcie's agent. Rooms without a clash behave as before.
 import { describe, expect, it } from "vitest";
-import { addressing, clashNotice, guestWake, namedWithAt, wakeTargets } from "../src/domain/addressing.js";
+import { addressing, clashNotice, guestWake, namedWithAt, wakeTargets } from "../../src/domain/addressing.js";
 
 const HR = { id: "a-hr", name: "HR" };
 const BOB = { id: "a-bob", name: "Bob" };

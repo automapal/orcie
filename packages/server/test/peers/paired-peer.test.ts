@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { PEER_LIMITS } from "@orcie/contract";
-import { openSqlitePeers } from "../src/adapters/sqlite-peers.js";
-import { addPairedPeer, pairedPeerRefusal } from "../src/adapters/paired-peer.js";
+import { openSqlitePeers } from "../../src/adapters/sqlite-peers.js";
+import { addPairedPeer, pairedPeerRefusal } from "../../src/adapters/paired-peer.js";
 
 let dir = "", db: ReturnType<typeof openSqlitePeers> | undefined;
 const open = () => { dir = mkdtempSync(join(tmpdir(), "orcie-pp-")); db = openSqlitePeers(dir, "w"); return db; };
