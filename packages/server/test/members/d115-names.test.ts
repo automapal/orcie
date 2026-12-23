@@ -1,7 +1,7 @@
 // D115 follow-up: "owner" is a role, not a name. Author: automapal-backend-dev-2
 import { describe, expect, it } from "vitest";
-import { messageLine } from "../src/domain/turns.js";
-import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
+import { messageLine } from "../../src/domain/turns.js";
+import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,8 +26,8 @@ describe("D115 owner names", () => {
   });
 });
 
-import { OWNERS_NOTE, wakeNote, buildTurnPrompt } from "../src/domain/turns.js";
-import { platformRules } from "../src/domain/profile.js";
+import { OWNERS_NOTE, wakeNote, buildTurnPrompt } from "../../src/domain/turns.js";
+import { platformRules } from "../../src/domain/profile.js";
 describe("D115 prompt", () => {
   it("tells every agent that each owner is the boss, in the system frame's platform rules (not the per-turn note)", () => {
     expect(platformRules("ada")).toContain(OWNERS_NOTE);
@@ -40,7 +40,7 @@ describe("D115 prompt", () => {
   });
 });
 
-import { messageForViewer } from "../src/domain/stream-filter.js";
+import { messageForViewer } from "../../src/domain/stream-filter.js";
 describe("D115 old posts and quoting", () => {
   it("a viewer's named() replaces the stored placeholder on read, for owners and members alike", () => {
     const old = { senderId: "owner", senderName: "Owner", senderRole: "owner", text: "hi" };

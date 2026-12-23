@@ -34,6 +34,8 @@
 //                     ([automapal-orcie-be])
 //   server/router     test/router/ (conversation router: routing, wake cap, D87 claim and history, D140 locale and language,
 //                     notices, reply last block, full-history recall), slice 16 ([automapal-orcie-be])
+//                     Slice 17 ([automapal-orcie-be]): D115 owner, invite and display-name files joined members/; pairing,
+//                     guest, restricted and name files joined peers/
 //   server/listeners  every flat test/ file that starts a server or a real listener
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by

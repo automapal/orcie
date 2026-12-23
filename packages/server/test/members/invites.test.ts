@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { INVITE_TTL_MS, openSqliteInvites, type InviteStore } from "../src/adapters/sqlite-invites.js";
+import { INVITE_TTL_MS, openSqliteInvites, type InviteStore } from "../../src/adapters/sqlite-invites.js";
 
 let dir: string; let s: InviteStore;
 const t0 = new Date("2026-12-07T10:00:00Z");
