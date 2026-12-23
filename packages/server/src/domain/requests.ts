@@ -2,7 +2,7 @@
 // answers, the grant's action hash, list order and the answer's tag. Storage is in adapters/sqlite-requests.ts; wiring in
 // adapters/http/server.ts. Ported from the old Orcie's server/src/requests.ts, reshaped to packages/contract/src/requests.ts.
 import { createHash } from "node:crypto";
-import { ASK_KINDS, REQUEST_LIMITS, VAULT_REQUEST_REASON_MAX, REQUEST_URGENCIES, type RequestAnswer, type RequestKind, type RequestUrgency, type RequestView } from "@orcie/contract";
+import { ASK_KINDS, REQUEST_LIMITS, VAULT_REQUEST_REASON_MAX, REQUEST_URGENCIES, type RequestAnswer, type RequestDownload, type RequestKind, type RequestUrgency, type RequestView } from "@orcie/contract";
 
 export const APPROVAL_OPTIONS = ["approve", "deny"] as const;
 /** Open approvals expire, and unused grants lapse, this long after they start (spec 05.4). */
@@ -22,6 +22,8 @@ export interface Ask {
   readonly site?: string;
   /** Server-made notices only (agent "platform"), stored as JSON: never from parseAsk. */
   readonly detail?: Readonly<Record<string, unknown>>;
+  /** approval only, the server's big-download ask alone (#633); parseAsk never sets it. */
+  readonly download?: RequestDownload;
 }
 
 // Plain text only: no control characters but tab and line breaks in multi-line fields, no line or paragraph separators.
