@@ -6,12 +6,16 @@ import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
 import { ago } from "./relativeTime";
 
+/** The providers the server offers connector tools to (mirrors CONNECTOR_PROVIDERS in packages/server/src/domain/activity.ts). */
+export const CONNECTOR_PROVIDERS: readonly string[] = ["claude", "openai", "gemini"];
+
 /**
- * #642 slice 2: connector tools reach only a container agent on the Claude Code runner (the server is the MCP client and serves
- * them through the Orcie bridge). A limited provider never gets them: connectors hold vault secrets.
+ * #642 slice 3 (#756): connector tools reach a Claude Code, Codex or Gemini agent, and a host agent through /host-mcp (the
+ * server is the MCP client and serves them through the Orcie bridge). A limited provider never gets them: connectors hold vault
+ * secrets. Mirrors the server's offer rule in conversation-router.ts.
  */
 export function connectorsLoadFor(agent: { readonly kind: string; readonly providerId: string }): boolean {
-  return agent.kind === "container" && agent.providerId === "claude";
+  return CONNECTOR_PROVIDERS.includes(agent.providerId) || agent.providerId === "host";
 }
 
 type HeaderMap = Record<string, { entry: string; bearer?: boolean }>;
