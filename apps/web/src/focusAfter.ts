@@ -1,0 +1,30 @@
+import { useEffect, useRef, type RefObject } from "react";
+
+/**
+ * #748 [automapal-orcie-fe-3]: where keyboard focus goes after a control that hides itself (Change secrets, Cancel, Save,
+ * Remove...). `testid` is looked up inside the row whose `data-testid` is `rowTestid` and whose `data-name` is `row`, or inside
+ * `root` (the document if none) when `row` is left out.
+ */
+export type FocusTo = { readonly testid: string; readonly row?: string | undefined; readonly rowTestid?: string | undefined };
+
+/**
+ * Returns `focusAfter(to)`: after the next render that shows `to` enabled, focus moves there. Focus that is still on a control
+ * (the owner moved on, or the trigger stayed) is left alone; only focus that fell back to the page is moved.
+ */
+export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusTo) => void {
+  const want = useRef<FocusTo | undefined>(undefined);
+  useEffect(() => {
+    const to = want.current;
+    if (!to) return;
+    const base: ParentNode = root?.current ?? document;
+    const scope = to.row === undefined ? base
+      : [...base.querySelectorAll<HTMLElement>(`[data-testid="${to.rowTestid ?? ""}"]`)].find((e) => e.dataset["name"] === to.row);
+    const el = scope?.querySelector<HTMLElement>(`[data-testid="${to.testid}"]`);
+    if (!el || el.matches(":disabled")) return; // not shown yet (still busy): try again after the next render
+    want.current = undefined;
+    const now = document.activeElement;
+    if (now && now !== document.body && now !== el) return;
+    el.focus();
+  });
+  return (to) => { want.current = to; };
+}
