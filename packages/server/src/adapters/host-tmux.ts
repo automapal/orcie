@@ -77,7 +77,7 @@ export function writeHostMcpConfig(dir: string, o: { url: string; sessionKey: st
   const entry = (url: string) => ({ type: "http", url, headers: { Authorization: `Bearer ${o.sessionKey}` } });
   const servers: Record<string, ReturnType<typeof entry>> = { orcie: entry(o.url) };
   for (const s of o.connectors ?? []) {
-    if (!hostConnectorServer(s) || s in servers) throw new Error("invalid connector name");
+    if (!hostConnectorServer(s) || Object.hasOwn(servers, s)) throw new Error("invalid connector name");
     servers[s] = entry(`${o.url}/c/${s}`);
   }
   rmSync(p, { force: true });
