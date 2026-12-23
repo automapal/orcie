@@ -66,7 +66,9 @@ describe("Needs you (U6)", () => {
       const shown = all.filter((r) => state === "history" ? ["answered", "dismissed", "expired"].includes(r.state as string) : r.state === state);
       return { requests: normalizeRequests(shown), openCount: all.filter((r) => r.state === "open").length };
     });
-    return { requests, answerRequest };
+    const dismissRequest = vi.fn(async (id: number) => { all.find((x) => x.id === id)!.state = "dismissed"; return undefined; });
+    const snoozeRequest = vi.fn(async (id: number) => { const r = all.find((x) => x.id === id)!; r.state = "snoozed"; r.snoozedUntil = "2026-12-30T10:00:00Z"; return undefined; });
+    return { requests, answerRequest, dismissRequest, snoozeRequest };
   };
   const cardOf = (id: number) => screen.getAllByTestId("request-card").find((c) => c.dataset.id === String(id))!;
   it("on the Open tab, after an option, focus goes to the next card's first option", async () => {
@@ -99,6 +101,34 @@ describe("Needs you (U6)", () => {
     expect(api.requests).toHaveBeenLastCalledWith({ state: "open" });
     fireEvent.click(screen.getAllByTestId("needs-tab").find((b) => b.dataset.tab === "history")!);
     expect(await screen.findByTestId("request-answer")).toHaveTextContent("You approved");
+  });
+  it("on the Open tab, a dismiss moves focus to the next card", async () => {
+    page(server([{ id: 7 }, { id: 8 }]) as never);
+    await waitFor(() => expect(screen.getAllByTestId("request-card")).toHaveLength(2));
+    const dismiss = within(cardOf(7)).getByTestId("request-dismiss");
+    dismiss.focus();
+    fireEvent.click(dismiss);
+    await waitFor(() => expect(screen.getAllByTestId("request-card")).toHaveLength(1));
+    await waitFor(() => expect(document.activeElement).toBe(within(cardOf(8)).getAllByTestId("request-option")[0]));
+  });
+  it("on the Open tab, snoozing the only card moves focus to the empty note", async () => {
+    const api = server([{}]);
+    page(api as never);
+    fireEvent.click(await screen.findByTestId("request-snooze"));
+    const later = screen.getAllByTestId("request-snooze-for")[0]!;
+    later.focus();
+    fireEvent.click(later);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("needs-empty")));
+    expect(api.snoozeRequest).toHaveBeenCalledWith(7, 60);
+  });
+  it("on a refused dismiss, focus stays on Dismiss", async () => {
+    const api = server([{}]);
+    page({ ...api, dismissRequest: vi.fn(async () => { throw new ApiError(409); }) } as never);
+    const dismiss = await screen.findByTestId("request-dismiss");
+    dismiss.focus();
+    fireEvent.click(dismiss);
+    expect(await screen.findByTestId("request-error")).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("request-dismiss")));
   });
   it("where focus goes after an answer: the answer line if still listed, the selected tab if the list can't be read", () => {
     const [a, b] = normalizeRequests([req({ state: "answered", answer: { option: 0 } }), req({ id: 8 })]);
