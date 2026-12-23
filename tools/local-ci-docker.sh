@@ -9,7 +9,11 @@
 # makes carries the label orcie.local-ci=<run> and is removed by that label at the end. The runner image is built inside
 # that engine (QA and lead on ca60c74), so its base images and build cache live in the run's own engine volume and go with
 # it. The only thing this machine's Docker pulls is the engine image (pinned by digest), removed again at the end if it
-# wasn't here before the run. Nothing is kept. Before any pull or build, a run stops when the Docker disk has less than 12 GB free
+# wasn't here before the run. One thing is kept (#3846): the hook test's base image (packages/agent/Dockerfile), built in the
+# run's engine and saved to this machine as orcie-localci-hookci-base:<key>, labelled orcie.local-ci.cache=hookci-base (not
+# the run label, so the clean-up leaves it) and orcie.local-ci.key=<key>, a hash of that Dockerfile and the files it copies at
+# the commit. A run whose key matches loads it into its engine instead of building it from cold; a run that stores a new key
+# removes the older ones (never --force). Before any pull or build, a run stops when the Docker disk has less than 12 GB free
 # (ORCIE_LOCAL_CI_NEED_GB); if it can't measure the free space, it stops too.
 # The jobs' engine is docker-in-docker, --privileged: it runs the commit's own code with root over the Docker VM. So run it
 # only on commits already on main or approved for merge, never on an unreviewed PR head (release-brew.sh holds to that).
@@ -75,8 +79,30 @@ docker exec "$dind" docker run -d --name runner --network host --cap-add SYS_PTR
 rx() { docker exec -i "$dind" docker exec "$@"; }   # a command in the runner, through the engine
 rx -u 0 runner sh -c 'mkdir -p /work/src /work/tmp && chown runner:runner /work /work/src /work/tmp'
 git archive "$sha" | rx -i runner tar -x -C /work/src
+# The hook test's base image (#3846): a cold build passed the hook test's 30-minute build cap. It's reused while its key (the
+# Dockerfile and every file it copies, at this commit) is the same, and built here, in the run's engine, only when it changes.
+hb_key="" hb_cache="orcie.local-ci.cache=hookci-base"
+if git cat-file -e "$sha:packages/agent/Dockerfile" 2>/dev/null; then
+  hb_srcs=$(git show "$sha:packages/agent/Dockerfile" | awk '/^COPY / && !/--from=/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' | sort -u)
+  # shellcheck disable=SC2086 # one path per word
+  hb_key=$(git ls-tree -r "$sha" -- .dockerignore packages/agent/Dockerfile $hb_srcs | sha256sum | cut -c1-16)
+  hb_img="orcie-localci-hookci-base:$hb_key"
+  if [ "$(docker image inspect --format '{{index .Config.Labels "orcie.local-ci.key"}}' "$hb_img" 2>/dev/null)" = "$hb_key" ]; then
+    echo "docker CI: hook base image $hb_key from this machine's cache"
+    docker save "$hb_img" | docker exec -i "$dind" docker load -q >/dev/null || fail "the cached hook base image did not load"
+  else
+    echo "docker CI: building the hook base image $hb_key (kept on this machine while its Dockerfile and files stay the same)"
+    git archive "$sha" | docker exec -i "$dind" docker build -q -f packages/agent/Dockerfile --label "$hb_cache" \
+      --label "orcie.local-ci.key=$hb_key" -t "$hb_img" - >/dev/null || fail "the hook base image did not build"
+    docker exec "$dind" docker save "$hb_img" | docker load -q >/dev/null || fail "the hook base image could not be saved to this machine"
+    for old in $(docker image ls --filter "label=$hb_cache" --format '{{.Repository}}:{{.Tag}}' | grep -vxF "$hb_img" || true); do
+      docker image rm "$old" >/dev/null 2>&1 || true
+    done
+  fi
+  docker exec "$dind" docker tag "$hb_img" orcie-agent:hookci-base
+fi
 # `if !` so a failing job reaches the message below instead of ending the script under set -e (QA on cf11c63).
-if ! rx runner orcie-ci-jobs 2>&1 | tee "${TMPDIR:-/tmp}/orcie-local-ci-docker.log"; then
+if ! rx -e ORCIE_HOOKCI_BASE_KEY="$hb_key" runner orcie-ci-jobs 2>&1 | tee "${TMPDIR:-/tmp}/orcie-local-ci-docker.log"; then
   fail "a job failed (log: ${TMPDIR:-/tmp}/orcie-local-ci-docker.log)"
 fi
 arch=$(rx runner uname -m)
