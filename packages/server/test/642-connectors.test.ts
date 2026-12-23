@@ -120,6 +120,14 @@ describe("#642 slice 2: the connector store", () => {
       s.removeAgent("a2");
       expect(s.agent("a2")).toEqual([]);
       expect(s.list().map((r) => r.name)).toEqual(["notes"]);
+      // [automapal-orcie-be-3] forgetting takes the row and every agent's ticks; an unknown name is undefined.
+      s.setAgent("a1", [{ server: "notes", tools: ["search"] }]);
+      s.setAgent("a3", [{ server: "notes", tools: ["search"] }]);
+      expect(s.remove("notes")).toEqual(["a1", "a3"]);
+      expect(s.get("notes")).toBeUndefined();
+      expect(s.agent("a1")).toEqual([]);
+      expect(s.agent("a3")).toEqual([]);
+      expect(s.remove("notes")).toBeUndefined();
     } finally { s.close(); }
   });
 });
@@ -175,6 +183,32 @@ describe("#642 slice 2: routes and turns", () => {
     expect((await s.call("GET", "/api/local/mcp")).status).toBe(403);
     expect((await s.call("POST", "/api/mcp-connectors/notes/refresh", {})).status).toBe(403);
     expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [] })).status).toBe(403);
+    expect((await s.call("DELETE", "/api/local/mcp/notes")).status).toBe(403);
+  });
+
+  // [automapal-orcie-be-3] #642: forgetting a connector.
+  it("forgets a connector: 204, gone from the list, every agent's ticks removed, audited; bad and unknown names refused", async () => {
+    const s = await setup();
+    await connect(s);
+    const b = (await s.call("POST", "/api/agents", { name: "Bea", providerId: "claude" })).body as { id: string };
+    for (const id of [s.agent.id, b.id]) expect((await s.call("PUT", `/api/agents/${id}/mcp-connectors`, { connectors: [{ server: "notes", tools: ["search"] }] })).status).toBe(200);
+    expect((await s.call("DELETE", "/api/local/mcp/Bad_Name")).body.code).toBe("bad_name");
+    expect((await s.call("DELETE", "/api/local/mcp/orcie")).status).toBe(400);
+    expect((await s.call("DELETE", "/api/local/mcp/gone")).status).toBe(404);
+    const r = await s.call("DELETE", "/api/local/mcp/notes");
+    expect(r.status).toBe(204);
+    expect(r.text).toBe("");
+    const after = await s.call("GET", `/api/local/mcp?agentId=${s.agent.id}`);
+    expect(after.body.connectors).toEqual([]);
+    expect(after.body.picked).toEqual([]);
+    expect(after.body.servers.map((x: { name: string }) => x.name)).toContain("notes"); // still found in the owner's config
+    expect((await s.call("GET", `/api/local/mcp?agentId=${b.id}`)).body.picked).toEqual([]);
+    expect((await s.call("PUT", `/api/agents/${b.id}/mcp-connectors`, { connectors: [{ server: "notes", tools: ["search"] }] })).body.code).toBe("connector_unknown");
+    expect((await s.call("DELETE", "/api/local/mcp/notes")).status).toBe(404);
+    expect((await audits(s, "connector.removed")).filter((x) => x.endsWith("notes: forgotten"))).toHaveLength(2);
+    expect(await audits(s, "connector.forgotten")).toEqual(["connector.forgotten notes: 2 agent(s) lost its tools"]);
+    // Refresh connects it again from scratch: the stored mapping went with it.
+    expect((await s.call("POST", "/api/mcp-connectors/notes/refresh", {})).body.code).toBe("header_unmapped");
   });
 
   it("lists found servers without their URL, refreshes with a mapped vault entry, and audits", async () => {

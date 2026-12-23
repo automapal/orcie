@@ -458,6 +458,8 @@ export interface LocalMcpView { readonly servers: readonly McpServerView[]; read
 /** PUT /api/agents/:id/mcp-connectors, owner, second step, CSRF. Closed body: the agent's whole pick (empty removes it). Every tool starts unticked. */
 export interface SetAgentMcpBody { readonly connectors: readonly AgentMcpPick[] }
 export interface AgentMcpView { readonly connectors: readonly AgentMcpPick[] }
+// DELETE /api/local/mcp/:server, owner, second step, CSRF [automapal-orcie-be-3]: forgets a connector and every agent's ticks for it.
+// 204, no body; unknown is 404. Vault entries stay. (No type: a plain comment, so it isn't read as the refresh route's doc.)
 /**
  * POST /api/mcp-connectors/:name/refresh, owner, second step, CSRF. Maps each header to a vault entry (`bearer` sends
  * "Bearer <secret>"); every header the definition names must be mapped. `url` is for a server not in the owner's config
