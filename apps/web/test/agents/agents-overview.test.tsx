@@ -22,10 +22,10 @@ const AGENTS: OverviewAgent[] = [
 ];
 const days = ["2026-12-14", "2026-12-15", "2026-12-16"].map((day, i) => ({ day, pricedTokens: i * 1000 }));
 const ACTIVITY = [{ agentId: "a1", name: "Ada", retired: false, messages: 12, turns: 4, actions: 9, tasksDone: 3, noReplyTurns: 3, replyTurns: 4, noReplyRate: 0.75, agentOnlyRuns: 2, prsLinked: null }, { agentId: "a2", name: "Bo", retired: false, messages: 1, turns: 1, actions: 0, tasksDone: 0, prsLinked: 2 }];
-function setup(onSet = vi.fn(async () => undefined), agents = AGENTS) {
+function setup(onSet = vi.fn(async () => undefined), agents = AGENTS, providers = PROVIDERS) {
   const api = {
     usage: vi.fn(async (r: UsageReport["range"]) => report(r, r === "30d" ? [line("a1", "Ada", 9000), line("a2", "Bo", 100), line("gone", "Old", 50)] : r === "7d" ? [line("a1", "Ada", 3000, days)] : [])),
-    modelsByProvider: vi.fn(async () => PROVIDERS),
+    modelsByProvider: vi.fn(async () => providers),
     agentActivity: vi.fn(async () => ACTIVITY),
   };
   const onSignedOut = vi.fn();
@@ -132,6 +132,53 @@ describe("the page", () => {
     expect(screen.getByTestId("overview-work-a1")).toHaveTextContent(/[一-鿿]/);
     const work = screen.getByTestId("overview-work-text-a1");
     expect([...work.querySelectorAll(".ov-count")].map((x) => x.textContent)).toEqual(["消息 12", "回合 4", "操作 9", "完成任务 3", "关联的 PR —"]);
+  });
+  // #558: a local provider has one list per endpoint; the switch shows each endpoint's own models, marks tool-probe failures,
+  // and saves which endpoint was picked (providerAccountId), like the hire and edit pickers.
+  const LOCAL: ProviderModels = {
+    id: "local", name: "Local", signedIn: true, models: ["qwen3:8b", "llama/3.1", "gemma3"], defaultModel: "qwen3:8b",
+    byAccount: {
+      acct_lab: { label: "Lab", models: ["qwen3:8b", "llama/3.1"], toolsOk: { "qwen3:8b": true, "llama/3.1": false } },
+      acct_office: { label: "Office", models: ["qwen3:8b", "gemma3"], toolsOk: { "qwen3:8b": true, gemma3: true } },
+    },
+  };
+  const WITH_LOCAL = [...PROVIDERS, LOCAL];
+  const optionsOf = (g: HTMLElement) => [...g.querySelectorAll("option")].map((o) => [o.value, o.textContent]);
+  it("#558: local models are grouped by endpoint with the tools mark", async () => {
+    setup(undefined, AGENTS, WITH_LOCAL);
+    const lab = await screen.findByTestId("overview-endpoint-a1-acct_lab");
+    expect(lab).toHaveAttribute("label", "Local · Lab");
+    expect(optionsOf(lab)).toEqual([["local#acct_lab/qwen3:8b", "qwen3:8b"], ["local#acct_lab/llama/3.1", "llama/3.1 (no tool calls)"]]);
+    const office = screen.getByTestId("overview-endpoint-a1-acct_office");
+    expect(office).toHaveAttribute("label", "Local · Office");
+    expect(optionsOf(office)).toEqual([["local#acct_office/qwen3:8b", "qwen3:8b"], ["local#acct_office/gemma3", "gemma3"]]);
+  });
+  it("#558: moving to a local endpoint says which one and saves {providerId, model, providerAccountId}", async () => {
+    const { onSet } = setup(undefined, AGENTS, WITH_LOCAL);
+    const pick = await screen.findByTestId("overview-model-a1");
+    fireEvent.change(pick, { target: { value: "local#acct_office/qwen3:8b" } });
+    expect(screen.getByTestId("overview-confirm-a1")).toHaveTextContent("Local · Office");
+    fireEvent.click(screen.getByTestId("overview-save-a1"));
+    await waitFor(() => expect(onSet).toHaveBeenCalledWith("a1", { providerId: "local", model: "qwen3:8b", providerAccountId: "acct_office" }));
+  });
+  it("#558: a local agent shows its own endpoint; another endpoint saves {model, providerAccountId}, the same one {model}", async () => {
+    const lo: OverviewAgent[] = [{ id: "a3", name: "Cy", providerId: "local", providerAccountId: "acct_lab", model: "qwen3:8b" }];
+    const { onSet } = setup(undefined, lo, WITH_LOCAL);
+    const pick = (await screen.findByTestId("overview-model-a3")) as HTMLSelectElement;
+    expect(pick.value).toBe("local#acct_lab/qwen3:8b");
+    fireEvent.change(pick, { target: { value: "local#acct_office/gemma3" } });
+    fireEvent.click(screen.getByTestId("overview-save-a3"));
+    await waitFor(() => expect(onSet).toHaveBeenCalledWith("a3", { model: "gemma3", providerAccountId: "acct_office" }));
+    onSet.mockClear();
+    fireEvent.change(pick, { target: { value: "local#acct_lab/llama/3.1" } });
+    fireEvent.click(screen.getByTestId("overview-save-a3"));
+    await waitFor(() => expect(onSet).toHaveBeenCalledWith("a3", { model: "llama/3.1" }));
+  });
+  it("#558: the endpoint groups read in Chinese", async () => {
+    act(() => setLocale("zh-CN"));
+    setup(undefined, AGENTS, WITH_LOCAL);
+    const lab = await screen.findByTestId("overview-endpoint-a1-acct_lab");
+    expect(optionsOf(lab)[1]).toEqual(["local#acct_lab/llama/3.1", "llama/3.1（不支持工具调用）"]);
   });
   it("a usage failure says so", async () => {
     const api = { agentActivity: vi.fn(async () => []), usage: vi.fn(async () => { throw new Error("x"); }), modelsByProvider: vi.fn(async () => PROVIDERS) };
