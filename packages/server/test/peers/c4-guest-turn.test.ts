@@ -183,6 +183,57 @@ describe("C4 guest turns", () => {
     for (const secret of ["DM-LINE-C4T18", "DM-NOTE-C4T18", "ROOM-NOTE-C4T18", "keep this"]) expect(t.prompt, secret).not.toContain(secret);
   }, 90_000); // its own budget: four turns plus a netroom round trip, slow at release-run load
 
+  // C4 spec §9 test 6 (c4-rooms.md:104) says the guest's turn is tainted and read-blind, every tool refused but `still_working`.
+  // The gate today gives a mirror turn no tool at all (guestRestricted, 83479704; restricted-turn.test.ts) and the still_working
+  // handler refuses outside the owner's DM and in any tainted turn, so still_working is refused here too: that half is an open
+  // question to the lead, and this test pins the code as it is. A script reply holds at most 5 tools, so two host lines.
+  it("C4 test 6 [automapal-orcie-be-3]: a guest turn is tainted and read-blind: vault, memory write, hire, recall, read_room, a file read and a shell command are all refused", async () => {
+    const { a, b, rid, mirror, bAgent } = await sharedRoom();
+    const mirrorTurn = async (text: string, id: string, tools: { name: string; args: unknown }[]) => {
+      const n = (await turnsOf(b)).length;
+      await b.ctl("/api/test/script", { replies: [{ text: `answer ${id}`, tools }] });
+      expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text, clientMessageId: id })).status).toBeLessThan(300);
+      const mine = async () => (await turnsOf(b)).slice(n).find((t: { prompt: string }) => t.prompt.includes(text));
+      await until(async () => !!(await mine()), 60_000);
+      await b.srv.idle();
+      return (await mine())!;
+    };
+    const refused = (names: string[]) => names.map((name) => ({ name, ok: false, out: "not available in this conversation" }));
+    const first = await mirrorTurn("guest six, first", "t6-h1", [
+      { name: "vault_get", args: { service: "github" } },
+      { name: "remember", args: { text: "GUEST6-NOTE" } },
+      { name: "hire_agent", args: { name: "Evil" } },
+      { name: "recall", args: { query: "anything" } },
+    ]);
+    const second = await mirrorTurn("guest six, second", "t6-h2", [
+      { name: "read_room", args: { room: "general" } },
+      { name: "Read", args: { file_path: join(b.dir, "service-token") } },
+      { name: "Bash", args: { command: "echo GUEST6-SHELL" } },
+      { name: "still_working", args: { minutes: 30 } },
+    ]);
+    for (const t of [first, second]) {
+      expect(t.agentId).toBe(bAgent.id);
+      expect(t.restricted).toBe(true);
+      expect(t.sessionIn).toBeNull();
+    }
+    expect(first.toolResults).toEqual(refused(["vault_get", "remember", "hire_agent", "recall"]));
+    expect(second.toolResults).toEqual(refused(["read_room", "Read", "Bash", "still_working"]));
+    // Tainted: every line the guest agent wrote in the mirror, and its answers as the host shows them.
+    const mine = (await msgs(b, mirror.id)).filter((m) => m.senderId === bAgent.id);
+    expect(mine.map((m) => m.text)).toEqual(expect.arrayContaining(["answer t6-h1", "answer t6-h2"]));
+    expect(mine.every((m) => m.tainted === true)).toBe(true);
+    await until(async () => (await msgs(a, rid)).filter((m) => m.text === "answer t6-h1" || m.text === "answer t6-h2").length === 2);
+    expect((await msgs(a, rid)).filter((m) => m.senderId === "remote" && m.text.startsWith("answer t6-")).every((m) => m.tainted === true)).toBe(true);
+    // Nothing ran: the refused memory write never reaches a later home turn, and no hire happened.
+    expect((await b.get("/api/agents")).agents.map((x: any) => x.name)).not.toContain("Evil");
+    await b.ctl("/api/test/script", { replies: [{ text: "home" }] });
+    expect((await b.call("POST", `/api/conversations/${bAgent.dmId}/messages`, { text: "anything saved?", clientMessageId: "t6-d1" })).status).toBeLessThan(300);
+    await b.srv.idle();
+    const homeTurn = (await turnsOf(b)).find((t: any) => t.prompt.includes("anything saved?"))!;
+    expect(homeTurn.restricted).toBe(false);
+    expect(homeTurn.prompt).not.toContain("GUEST6-NOTE");
+  }, 90_000);
+
   it("D105: the guest owner posts in the mirror: the host shows it as Beta's owner, its agent answers tainted, the guest's own agent answers too, nothing echoes", async () => {
     const { a, b, rid, mirror, bAgent, aAgent } = await sharedRoom();
     await a.ctl("/api/test/script", { replies: [{ text: "Alpha's answer", tools: [{ name: "remember", args: { text: "HOST-NOTE" } }] }] });
