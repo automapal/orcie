@@ -42,6 +42,13 @@ describe("writeHostMcpConfig with connectors", () => {
     const p2 = writeHostMcpConfig(dir, { url: "http://127.0.0.1:9/host-mcp", sessionKey: KEY });
     expect(Object.keys((JSON.parse(readFileSync(p2, "utf8")) as { mcpServers: object }).mcpServers)).toEqual(["orcie"]);
   });
+  it("a connector named like an Object.prototype key (constructor) gets its own entry", () => {
+    const dir = mkdtempSync(join(tmpdir(), "h642-")); dirs.push(dir);
+    const p = writeHostMcpConfig(dir, { url: "http://127.0.0.1:9/host-mcp", sessionKey: KEY, connectors: ["constructor"] });
+    const cfg = JSON.parse(readFileSync(p, "utf8")) as { mcpServers: Record<string, { url: string }> };
+    expect(Object.keys(cfg.mcpServers)).toEqual(["orcie", "constructor"]);
+    expect(cfg.mcpServers["constructor"]!.url).toBe("http://127.0.0.1:9/host-mcp/c/constructor");
+  });
   it("a name breaking the connector rules, or a duplicate, throws", () => {
     const dir = mkdtempSync(join(tmpdir(), "h642-")); dirs.push(dir);
     for (const bad of ["orcie", "browser", "Bad", "a__b", "x_", "../x", "a/b", ""]) {
