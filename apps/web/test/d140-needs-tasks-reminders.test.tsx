@@ -43,7 +43,8 @@ describe("D140 Needs you in Chinese", () => {
   });
   it("answers and errors read in the current language", () => {
     act(() => setLocale("zh-CN"));
-    expect(answerWords(normalizeRequests([req({ state: "answered", answer: { option: 0 } })])[0]!)).toBe("你选择了：Postgres");
+    expect(answerWords(normalizeRequests([req({ state: "answered", answer: { option: 0 } })])[0]!)).toBe("你选择了第 1 项：Postgres");
+    expect(answerWords({ ...normalizeRequests([req({ state: "answered", answer: { option: 1 } })])[0]!, options: undefined })).toBe("你选择了第 2 项"); // #645 [automapal-orcie-fe-3]
     expect(answerWords(normalizeRequests([req({ kind: "approval", state: "answered", answer: { option: 1 } })])[0]!)).toBe("你已拒绝");
     expect(needsErrorText(new ApiError(409, "x"))).toBe("该请求已被回答或已关闭。");
     act(() => setLocale("en"));

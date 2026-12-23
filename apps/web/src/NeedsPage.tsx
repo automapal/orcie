@@ -40,7 +40,9 @@ export function answerWords(r: RequestView): string {
   if ("text" in r.answer) return t("needs.answer.wrote", { text: r.answer.text });
   const o = r.options?.[r.answer.option];
   if (r.kind === "approval") return r.answer.option === 0 ? t("needs.answer.approved") : t("needs.answer.denied");
-  return t("needs.answer.chose", { option: o ?? t("needs.answer.optionNumber", { n: r.answer.option + 1 }) }); // #645: 1-based when the label is missing
+  // #645: the number is 1-based, the same "option N" as the answer message in the chat, so the two can be matched. [automapal-orcie-fe-3]
+  const n = r.answer.option + 1;
+  return o === undefined ? t("needs.answer.chose", { n }) : t("needs.answer.choseLabel", { n, label: o });
 }
 
 export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, roomPendingChanges = 0, onInvitesCount, onRoomRequestsCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount }: {
