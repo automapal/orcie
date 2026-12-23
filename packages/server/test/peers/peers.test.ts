@@ -8,8 +8,8 @@ import tls from "node:tls";
 import { generateKeyPairSync, createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PEER_LIMITS, decodePairingCode, encodePairingCode, fromBase64Url, toBase64Url } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { selfSignedCert } from "../src/adapters/peer-identity.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { selfSignedCert } from "../../src/adapters/peer-identity.js";
 
 let dirs: string[] = []; let servers: RunningServer[] = [];
 let now = Date.parse("2026-12-04T12:00:00Z");

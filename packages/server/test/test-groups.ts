@@ -7,6 +7,7 @@
 //   server/core       test/core/ (server.e2e, turn-retry), server/cloud test/cloud/ (c1-instance), server/external test/external/
 //                     (connected agents and orcie-external), server/members test/members/ (member-* and members-*): the next
 //                     slowest flat files (server.e2e 54 s, c1-instance 48 s, turn-retry 47 s), slice 3 ([automapal-orcie-be-4])
+//                     Slice 4 ([automapal-orcie-be-4]): the flat peers*, peer-registry files joined peers/ and d116-*, d88a joined members/
 //   server/listeners  every flat test/ file that starts a server or a real listener
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
