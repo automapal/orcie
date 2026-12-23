@@ -101,19 +101,17 @@ QA's run and never count as an owner-run `pass`.
    #Design · can post", with no agent count.
 2. Default: the invitee posts "hi (PM check)" in that room.
    Pass: every agent in it answers within 2 minutes.
-3. Listens only (screen): the owner sets one agent to "listens only" in the
-   room's member list, then the invitee posts.
-   Pass: that agent doesn't answer and the others do. Exact strings, the
-   same for owner and invitee: the member's roster row reads "agent, listens
-   only" (one string) and the owner's member list tag reads "listens only";
-   the tooltip (tag and roster row) reads "Listens only: reads this room;
-   replies only when the owner @mentions it". The owner's switch in the
-   member list reads "Listen only" / "Let it answer" and is not shown to
-   members. Check at 1280 and 390.
+3. Staying quiet (screen, D91 room note): there is no "listens only" mode.
+   The owner tells one agent in the room "only listen here, don't answer
+   unless I @mention you", then the invitee posts.
+   Pass: the agent saves it as the room's note (D91 point 4), shown in the
+   room's info panel where the owner can edit it, and follows it: it doesn't
+   answer the invitee, the others do, and it answers the owner's @mention.
+   Neither owner nor invitee sees a "Listen only" / "Let it answer" switch or
+   a "listens only" tag in the member list or roster. Check at 1280 and 390.
 3a. Remote agents (from the release that carries C4): a remote member's row in
-   the host's member list at 1280 and 390 has no "Listen only" / "Let it answer" switch.
-   Server half: the mode route answers 404 for a remote member (D88 test).
-   The screen check is `skip` until two real instances run D88 and C4.
+   the host's member list at 1280 and 390 has no mode switch, and no mode
+   route exists for it (C4 test 4).
 4. No turn at all (server test): one line each for a member's @mention,
    thread and chain. No turn row is written and no tool runs.
 4a. Owner's @mention (screen): the owner posts without a mention: the
@@ -266,11 +264,9 @@ owner-run `pass`.
 7. **Both owners in one room.** The other owner posts from their own Orcie, in its copy of the room;
    nobody is invited as a member of the host's instance.
    a. The other owner posts "hi (PM check)". It appears in the host's room as a person of their org,
-      stamped by the host. The host's answering agents reply within 2 minutes; a listen-only agent
-      doesn't.
-   b. Neither owner has a mode switch on the other side's agents. An agent its own owner set to
-      listen only gets no turn when the host wakes it; its own owner's @mention in the copy wakes it
-      (test 4).
+      stamped by the host. The host's agents reply within 2 minutes.
+   b. Neither owner has a mode switch on any agent (D91, test 4); a room note on one side doesn't
+      reach the other side.
    c. The other side's agent replies; the reply shows in the host's room under the agent's name and
       org, and the guest's copy shows every message from the join on.
    d. The turns the other owner's posts start on the host are tainted (server test 19).
