@@ -1,16 +1,16 @@
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 // D115: co-owners. An owner invite makes a second owner who must enrol their own authenticator, on every address, and who can't do what only the first owner can.
-import { base32Decode, codeAt } from "../src/domain/totp.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { createFakeIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
-import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { createFakeIdp, type IdentityProvider } from "../../src/adapters/google-idp.js";
+import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 
 const HOST = "app.example.com";
 const ORIGIN = `https://${HOST}`;

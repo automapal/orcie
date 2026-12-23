@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { openSqlitePeers } from "../src/adapters/sqlite-peers.js";
+import { openSqlitePeers } from "../../src/adapters/sqlite-peers.js";
 
 let dir: string; let store: ReturnType<typeof openSqlitePeers>;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-pc-")); store = openSqlitePeers(dir, "w"); });

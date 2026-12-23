@@ -11,12 +11,12 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
 import { decodePairingCode, fromBase64Url, peerDialText, peerPairText, toBase64Url, PEER_RELAY_PATH } from "@orcie/contract";
-import { loadPeerIdentity } from "../src/adapters/peer-identity.js";
-import { acceptAddressFrame } from "../src/adapters/peer-link.js";
+import { loadPeerIdentity } from "../../src/adapters/peer-identity.js";
+import { acceptAddressFrame } from "../../src/adapters/peer-link.js";
 import { peerAddressText } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 const DOMAIN = "user.orcie.automapal.com";
 interface Node { dir: string; srv: RunningServer; cookie: string; csrf: string }
