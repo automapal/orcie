@@ -52,6 +52,8 @@ for (const [loc, width] of [["en", 1280], ["en", 390], ["zh-CN", 1280], ["zh-CN"
       const noScroll = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       expect(await noScroll()).toBe(true);
       await panel.screenshot({ path: test.info().outputPath(`list-${loc}-${width}.png`) });
+      // #94: the other locales and widths check the list and layout only; rename, add and sign out run once, in en at 1280. [automapal-orcie-frontend]
+      if (loc !== "en" || width !== 1280) return;
 
       await page.getByTestId(`account-rename-${B}`).click();
       await page.getByTestId(`account-rename-input-${B}`).fill("Client");

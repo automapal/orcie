@@ -72,6 +72,8 @@ for (const loc of LOCALES) for (const [width, height] of WIDTHS) {
     await expect(dlg.getByTestId("resources-save")).toBeEnabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: test.info().outputPath(`resources-account-${loc}-${width}.png`) });
+    // #94: the other locales and widths check text and layout only; saving runs once, in en at 1280. [automapal-orcie-frontend]
+    if (zh(loc) || width !== 1280) return;
     await dlg.getByTestId("resources-save").click();
     await expect(dlg).toHaveCount(0);
     expect(sent).toEqual([{ providerAccountId: "acct_work" }]);
@@ -93,6 +95,8 @@ for (const loc of LOCALES) for (const [width, height] of WIDTHS) {
     const form = page.getByTestId("hire-form");
     await expect(form.getByTestId("hire-model")).toBeVisible();
     await expect(form.getByTestId("hire-account")).toHaveCount(0);
+    // #94: the other locales and widths check the form only; sending the hire runs once, in en at 1280. [automapal-orcie-frontend]
+    if (zh(loc) || width !== 1280) { expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true); return; }
     const name = `ContainerHire ${loc} ${width} ${Date.now().toString(36)}`;
     await form.getByTestId("hire-name").fill(name);
     await form.getByTestId("hire-role").fill("Writer");

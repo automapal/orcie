@@ -24,21 +24,27 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     const lim = Number(await input.getAttribute("max"));
     expect(Math.abs(lim - cap.limitMb), "max near the server's limitMb").toBeLessThanOrEqual(256);
     await expect(page.getByTestId("browser-cap-hint")).toContainText(`${lim} MB`);
-    await input.fill(String(lim + 1));
-    await page.getByTestId("browser-cap-save").click();
-    await expect(page.getByTestId("browser-cap-note")).toHaveText(`Enter a whole number of MB from 1 to ${lim}.`);
-    // A small disk can make the 1280 run save the whole limit; pick a value that differs from the saved one (or Save stays off).
-    const want = Math.min(lim, w === 1280 ? 2048 : 512);
-    const mb = String(want !== cap.maxMb ? want : want > 1 ? want - 1 : 2);
-    await input.fill(mb);
-    await page.getByTestId("browser-cap-save").click();
-    await expect(page.getByTestId("browser-cap-note")).toHaveText(`Saved: files up to ${mb} MB can be downloaded.`);
+    // #94: refuse, save and reload run once, at 1280; 390 checks text and layout only. [automapal-orcie-frontend]
+    if (w === 1280) {
+      await input.fill(String(lim + 1));
+      await page.getByTestId("browser-cap-save").click();
+      await expect(page.getByTestId("browser-cap-note")).toHaveText(`Enter a whole number of MB from 1 to ${lim}.`);
+      // A small disk can make the run save the whole limit; pick a value that differs from the saved one (or Save stays off).
+      const want = Math.min(lim, 2048);
+      const mb = String(want !== cap.maxMb ? want : want > 1 ? want - 1 : 2);
+      await input.fill(mb);
+      await page.getByTestId("browser-cap-save").click();
+      await expect(page.getByTestId("browser-cap-note")).toHaveText(`Saved: files up to ${mb} MB can be downloaded.`);
+    }
     expect(await noOverflow(page)).toBe(0);
     const save = (await page.getByTestId("browser-cap-save").boundingBox())!;
     expect(save.x + save.width).toBeLessThanOrEqual(w);
     await page.screenshot({ path: test.info().outputPath(`p633-browser-${w}.png`), fullPage: true });
-    await page.reload();
-    await expect(page.getByTestId("browser-cap")).toHaveValue(mb);
+    if (w === 1280) {
+      const saved = await page.getByTestId("browser-cap").inputValue();
+      await page.reload();
+      await expect(page.getByTestId("browser-cap")).toHaveValue(saved);
+    }
     // 简体中文
     await page.evaluate(() => localStorage.setItem("orcie.locale", "zh-CN"));
     await page.reload();

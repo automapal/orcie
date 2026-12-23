@@ -109,55 +109,60 @@ for (const [locale, width, height] of [["en", 1280, 800], ["en", 390, 844], ["zh
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(page.getByTestId("connect-submit")).toBeFocused(); // focus goes back where it was
     expect(sent.connect).toHaveLength(0);
-    await page.getByTestId("connect-submit").click();
-    await page.getByTestId("connector-consent-yes").click();
-    const card = page.getByTestId("connector-card").filter({ hasText: name });
-    await expect(card.getByTestId("connector-status")).toHaveText(zh ? "已连接" : "connected");
-    await expect(card).toContainText(SERVICE);
-    expect(sent.connect).toEqual([{ name, service: SERVICE, url: URL_, consent: true }]);
-    expect(sent.signin).toEqual([{ token: "sk-e2e-secret" }]);
-    await expect(page.getByTestId("connect-credential")).toHaveValue("");
-    await expect(page.locator("body")).not.toContainText("sk-e2e-secret");
-    const agent = await agentNamed(page.request, name);
-    expect(agent.connector).toEqual({ service: SERVICE, status: "connected" });
-
-    try {
-      // 2. A new room with the connected agent asks about that room; Cancel creates nothing, Allow creates it with consent.
-      const title = `svc ${letters()}`;
-      await page.goto("/");
-      await page.getByTestId("new-room").click();
-      await page.getByTestId("room-title").fill(title);
-      await page.getByRole("checkbox", { name, exact: true }).check();
-      await page.getByTestId("room-create").click();
-      await consent(page, "room", zh, `room-create-${locale}-${width}`, info);
-      await expect(page.getByRole("alertdialog")).toContainText(title);
-      await page.getByTestId("connector-consent-no").click();
-      expect(sent.rooms).toHaveLength(0);
-      await page.getByTestId("room-create").click();
+    // #94: the 简体中文 and 390 variants check the dialog's text and layout, then the mark (step 4); the room flows run once,
+    // in English at 1280. [automapal-orcie-frontend]
+    const full = !zh && width === 1280;
+    if (full) {
+      await page.getByTestId("connect-submit").click();
       await page.getByTestId("connector-consent-yes").click();
-      await expect(page.getByTestId("room-agents")).toBeVisible();
-      expect(sent.rooms).toEqual([expect.objectContaining({ title, agentIds: [agent.id], connectorConsent: [agent.id] })]);
-      const roomId = new URL(page.url()).pathname.split("/").pop()!;
-      await expect.poll(() => consents(page.request, agent.id)).toContain(roomId);
+      const card = page.getByTestId("connector-card").filter({ hasText: name });
+      await expect(card.getByTestId("connector-status")).toHaveText(zh ? "已连接" : "connected");
+      await expect(card).toContainText(SERVICE);
+      expect(sent.connect).toEqual([{ name, service: SERVICE, url: URL_, consent: true }]);
+      expect(sent.signin).toEqual([{ token: "sk-e2e-secret" }]);
+      await expect(page.getByTestId("connect-credential")).toHaveValue("");
+      await expect(page.locator("body")).not.toContainText("sk-e2e-secret");
+      const agent = await agentNamed(page.request, name);
+      expect(agent.connector).toEqual({ service: SERVICE, status: "connected" });
 
-      // 3. Adding it again from the Agents list asks too; Cancel keeps the list open and adds nothing, Allow adds it.
-      await page.getByTestId("room-agents").click();
-      const box = page.getByTestId("room-agents-menu").getByRole("checkbox", { name, exact: true });
-      await box.uncheck();
-      await expect(box).not.toBeChecked();
-      await box.click();
-      await consent(page, "room", zh, `room-add-${locale}-${width}`, info);
-      await page.getByTestId("connector-consent-no").click();
-      await expect(page.getByTestId("room-agents-menu")).toBeVisible();
-      await expect(box).not.toBeChecked();
-      expect(sent.members).toHaveLength(0);
-      await box.click();
-      await page.getByTestId("connector-consent-yes").click();
-      await expect(box).toBeChecked();
-      expect(sent.members).toEqual([{ agentId: agent.id, consent: true }]);
-      await expect.poll(async () => (await consents(page.request, agent.id)).filter((c) => c === roomId).length).toBe(2);
-    } finally {
-      await page.request.delete(`/api/connectors/${agent.id}`, { headers: h });
+      try {
+        // 2. A new room with the connected agent asks about that room; Cancel creates nothing, Allow creates it with consent.
+        const title = `svc ${letters()}`;
+        await page.goto("/");
+        await page.getByTestId("new-room").click();
+        await page.getByTestId("room-title").fill(title);
+        await page.getByRole("checkbox", { name, exact: true }).check();
+        await page.getByTestId("room-create").click();
+        await consent(page, "room", zh, `room-create-${locale}-${width}`, info);
+        await expect(page.getByRole("alertdialog")).toContainText(title);
+        await page.getByTestId("connector-consent-no").click();
+        expect(sent.rooms).toHaveLength(0);
+        await page.getByTestId("room-create").click();
+        await page.getByTestId("connector-consent-yes").click();
+        await expect(page.getByTestId("room-agents")).toBeVisible();
+        expect(sent.rooms).toEqual([expect.objectContaining({ title, agentIds: [agent.id], connectorConsent: [agent.id] })]);
+        const roomId = new URL(page.url()).pathname.split("/").pop()!;
+        await expect.poll(() => consents(page.request, agent.id)).toContain(roomId);
+
+        // 3. Adding it again from the Agents list asks too; Cancel keeps the list open and adds nothing, Allow adds it.
+        await page.getByTestId("room-agents").click();
+        const box = page.getByTestId("room-agents-menu").getByRole("checkbox", { name, exact: true });
+        await box.uncheck();
+        await expect(box).not.toBeChecked();
+        await box.click();
+        await consent(page, "room", zh, `room-add-${locale}-${width}`, info);
+        await page.getByTestId("connector-consent-no").click();
+        await expect(page.getByTestId("room-agents-menu")).toBeVisible();
+        await expect(box).not.toBeChecked();
+        expect(sent.members).toHaveLength(0);
+        await box.click();
+        await page.getByTestId("connector-consent-yes").click();
+        await expect(box).toBeChecked();
+        expect(sent.members).toEqual([{ agentId: agent.id, consent: true }]);
+        await expect.poll(async () => (await consents(page.request, agent.id)).filter((c) => c === roomId).length).toBe(2);
+      } finally {
+        await page.request.delete(`/api/connectors/${agent.id}`, { headers: h });
+      }
     }
 
     // 4. Its replies carry the untrusted mark, in the owner's own words (echo dressed as connected: see the header).

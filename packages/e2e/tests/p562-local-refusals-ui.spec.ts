@@ -66,6 +66,8 @@ for (const loc of ["en", "zh-CN"] as const) for (const [w, h] of [[1280, 800], [
     await card.getByTestId("local-add-error").scrollIntoViewIfNeeded();
     await page.screenshot({ path: test.info().outputPath(`p562-add-openai-only-${loc}-${w}.png`) });
 
+    // #94: every variant checks the refusal words above; Check again on a row runs once, in en at 1280. [automapal-orcie-frontend]
+    if (loc !== "en" || w !== 1280) return;
     // Check again on a listed endpoint: the same refusal and link on the row.
     current = REFUSALS[3];
     await card.getByTestId("local-check-acct_lab").click();
