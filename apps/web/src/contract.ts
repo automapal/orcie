@@ -18,7 +18,7 @@ export type { AuditEntry, AuditListBody, ReminderView, PromiseView } from "@orci
 export { REMINDER_LIMITS, PROMISE_LIMITS } from "@orcie/contract";
 export type { AutonomyLevel, PauseState, ActivityEntry, ActivityEndReason } from "@orcie/contract";
 export { isActivityEndReason } from "@orcie/contract";
-export type { RequestView, RequestKind, RequestState, RequestUrgency, RequestAnswer } from "@orcie/contract";
+export type { RequestView, RequestKind, RequestState, RequestUrgency, RequestAnswer, RequestDownload } from "@orcie/contract";
 export { REQUEST_LIMITS } from "@orcie/contract";
 export type { UploadedFile, SearchHit, SearchBody } from "@orcie/contract";
 export { FILE_LIMITS, INLINE_IMAGE_TYPES, FILE_NAME_HEADER, SEARCH_LIMITS } from "@orcie/contract";
