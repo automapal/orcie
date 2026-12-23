@@ -520,10 +520,11 @@ export interface McpConnectorView {
 export const ARG_HIDDEN = "***";
 const SECRET_WORD = "(?:key|token|secret|passwd|password|pwd|credentials?|auth)";
 const SECRET_FLAG = new RegExp(`^-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0-9_.-]*$`, "i");
-const SECRET_FLAG_EQ = new RegExp(`^(-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0-9_.-]*=).+$`, "i");
-const SECRET_ASSIGN = new RegExp(`^([A-Za-z_][A-Za-z0-9_]*${SECRET_WORD}[A-Za-z0-9_]*=).+$`, "i");
+// The value runs to the end of the arg, across newlines too (`[\s\S]`; `.` stops at one) [automapal-orcie-be-3].
+const SECRET_FLAG_EQ = new RegExp(`^(-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0-9_.-]*=)[\\s\\S]+$`, "i");
+const SECRET_ASSIGN = new RegExp(`^([A-Za-z_][A-Za-z0-9_]*${SECRET_WORD}[A-Za-z0-9_]*=)[\\s\\S]+$`, "i");
 // `Name: value` (an optional `--flag=` before it), the name with a secret word or "cookie"; `:` then `//` is a URL's, not a header's.
-const SECRET_HEADER = new RegExp(`^((?:-{1,2}[A-Za-z0-9_.-]+=)?[A-Za-z0-9_-]*(?:${SECRET_WORD}|cookie)[A-Za-z0-9_-]*\\s*:(?!//)\\s*)\\S.*$`, "i");
+const SECRET_HEADER = new RegExp(`^((?:-{1,2}[A-Za-z0-9_.-]+=)?[A-Za-z0-9_-]*(?:${SECRET_WORD}|cookie)[A-Za-z0-9_-]*\\s*:(?!//)\\s*)\\S[\\s\\S]*$`, "i");
 const URL_IN_ARG = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#\s]*@)?([^?#\s]*)(\?[^#\s]*)?(#\S*)?/g;
 const hideUrls = (a: string) => a.replace(URL_IN_ARG, (_m, scheme: string, user: string | undefined, rest: string, q: string | undefined, frag: string | undefined) =>
   `${scheme}${user ? `${ARG_HIDDEN}@` : ""}${rest}${q ? `?${ARG_HIDDEN}` : ""}${frag ? `#${ARG_HIDDEN}` : ""}`);
@@ -535,6 +536,31 @@ export function hideArgSecrets(args: readonly string[]): string[] {
     if (eq) return `${eq[1]}${ARG_HIDDEN}`;
     return hideUrls(a);
   });
+}
+/**
+ * #191 [automapal-orcie-be-3]: the values hideArgSecrets hides, so text a server sends back (an error that echoes its argv) can
+ * be cleaned of them too: each whole value, a header value's part after its scheme (`Bearer x` → `x`), and a URL's user part,
+ * query, fragment and each query value.
+ */
+export function argSecretValues(args: readonly string[]): string[] {
+  const out: string[] = [];
+  const add = (v: string) => {
+    out.push(v);
+    const m = /^[A-Za-z]+\s+(\S[\s\S]*)$/.exec(v);
+    if (m) out.push(m[1]!);
+  };
+  args.forEach((a, i) => {
+    const prev = i > 0 ? args[i - 1]! : "";
+    if (SECRET_FLAG.test(prev) && !a.startsWith("-")) return add(a);
+    const eq = SECRET_FLAG_EQ.exec(a) ?? SECRET_ASSIGN.exec(a) ?? SECRET_HEADER.exec(a);
+    if (eq) return add(a.slice(eq[1]!.length));
+    for (const m of a.matchAll(URL_IN_ARG)) {
+      if (m[2]) { out.push(m[2].slice(0, -1)); for (const p of m[2].slice(0, -1).split(":")) out.push(p); }
+      if (m[4]) { out.push(m[4].slice(1)); for (const kv of m[4].slice(1).split("&")) out.push(kv, kv.slice(kv.indexOf("=") + 1)); }
+      if (m[5]) out.push(m[5].slice(1));
+    }
+  });
+  return [...new Set(out.filter((v) => v && v !== ARG_HIDDEN))].sort((x, y) => y.length - x.length);
 }
 /** One server and the tools ticked on it for an agent. */
 export interface AgentMcpPick { readonly server: string; readonly tools: readonly string[] }

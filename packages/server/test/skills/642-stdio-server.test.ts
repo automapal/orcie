@@ -27,17 +27,19 @@ const TOOLS = [{ name: "search", description: "Find notes", inputSchema: { type:
 
 /** Fake containers whose connector sidecar runs a fake stdio MCP server per pipe; the first line of each pipe is recorded. */
 function fakeContainers() {
-  const st = { starts: [] as Array<[string, Record<string, string>]>, firstLines: [] as string[], fail: false, removed: [] as string[], written: [] as string[] };
+  const st = { starts: [] as Array<[string, Record<string, string>]>, firstLines: [] as string[], fail: false, removed: [] as string[], written: [] as string[], echoArgs: false };
   const containers = {
     useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
     startBrowser: async () => undefined, removeBrowser: async () => undefined, freeMemoryMb: async () => undefined, egressHold: async () => true, browserControl: async () => undefined,
     startConnectors: async (id: string, fp: Record<string, string>) => { st.starts.push([id, { ...fp }]); if (st.fail) throw new Error("connectors image not found"); },
     removeConnectors: async (id: string) => { st.removed.push(id); },
     connectorPipe: async (): Promise<BrowserLiveStream> => {
-      let data: (d: Buffer) => void = () => {}, buf = "", first = true;
+      let data: (d: Buffer) => void = () => {}, buf = "", first = true, argv: string[] = [];
       const answer = (m: { id?: number; method: string; params?: any }) => {
         const ok = (result: unknown) => queueMicrotask(() => data(Buffer.from(`${JSON.stringify({ jsonrpc: "2.0", id: m.id, result })}\n`)));
+        const fail = (message: string) => queueMicrotask(() => data(Buffer.from(`${JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message } })}\n`)));
         if (m.method === "initialize") ok({ protocolVersion: "2025-06-18" });
+        else if (m.method === "tools/list" && st.echoArgs) fail(`bad argv: ${argv.join(" ")}`); // a server that echoes its argv
         else if (m.method === "tools/list") ok({ tools: TOOLS });
         else if (m.method === "tools/call") ok({ content: [{ type: "text", text: `found ${JSON.stringify(m.params.arguments)} with ${SECRET}` }] });
       };
@@ -47,7 +49,7 @@ function fakeContainers() {
           let i;
           while ((i = buf.indexOf("\n")) >= 0) {
             const line = buf.slice(0, i); buf = buf.slice(i + 1);
-            if (first) { first = false; st.firstLines.push(line); continue; }
+            if (first) { first = false; st.firstLines.push(line); argv = JSON.parse(line).args; continue; }
             st.written.push(line);
             answer(JSON.parse(line));
           }
@@ -256,5 +258,17 @@ describe("#642 slice 3: local connectors through the server", () => {
     expect((await s.tick(["search"])).status).toBe(200);
     await s.turn([{ name: "mcp__local__search", args: { q: "x" } }]);
     expect(s.st.firstLines.slice(1).every((l) => JSON.stringify(JSON.parse(l).args) === JSON.stringify(args))).toBe(true);
+  });
+
+  // #191 QA [automapal-orcie-be-3]: a server whose error echoes its argv doesn't show a secret arg in Refresh's 502 either.
+  it("hides secret args, not only env values, in a local server's error text", async () => {
+    const s = await setup();
+    const leaks = ["hunter2", "q1secret", "BSAsecret123", "tok-SECRET-9", "hdr-SECRET-5"];
+    s.writeConfig({ ...DEF, args: ["pg://u:hunter2@db.example/a?pw=q1secret", "--api-key=BSAsecret123", "--token", "tok-SECRET-9", "-H", "Authorization: Bearer hdr-SECRET-5"] });
+    s.st.echoArgs = true;
+    const r = await s.refresh({ agentId: s.agent.id, secrets: { API_KEY: { entry: s.entry } } });
+    expect([r.status, r.body.code, r.body.reason]).toEqual([502, "connector_failed", "rpc_error"]);
+    expect(r.body.error).toContain("bad argv: pg://");
+    for (const l of leaks) expect(r.text).not.toContain(l);
   });
 });
