@@ -7,11 +7,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import { CLOUD_URL, RELAY_URL } from "../src/adapters/cloud-client.js";
-import { cloudWiring, startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { localCloudCerts, parseLocalCloud } from "../src/adapters/local-cloud.js";
+import { CLOUD_URL, RELAY_URL } from "../../src/adapters/cloud-client.js";
+import { cloudWiring, startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { localCloudCerts, parseLocalCloud } from "../../src/adapters/local-cloud.js";
 import { generateKeyPairSync } from "node:crypto";
-import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
+import { openSqliteCloud } from "../../src/adapters/sqlite-cloud.js";
 
 let dir = "", srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; vi.restoreAllMocks(); if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
@@ -104,7 +104,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
  * nested key (peer.host) does not count as set (QA).
  */
 function optionsMainPasses(): Set<string> {
-  const text = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  const text = readFileSync(new URL("../../src/main.ts", import.meta.url), "utf8");
   const file = ts.createSourceFile("main.ts", text, ts.ScriptTarget.Latest, true);
   const assigned = new Map<string, ts.Expression[]>();
   let call: ts.CallExpression | undefined;
@@ -134,7 +134,7 @@ function optionsMainPasses(): Set<string> {
 
 describe("what an install resolves to (D76: options only tests pass must not be missing in production)", () => {
   it("main.ts passes no cloud client and no relay, so an install gets the pinned root, RELAY_URL and its own peer key", () => {
-    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    const main = readFileSync(new URL("../../src/main.ts", import.meta.url), "utf8");
     const call = main.slice(main.indexOf("await startServer({"), main.indexOf("});", main.indexOf("await startServer({")));
     expect(call).not.toMatch(/\bcloudSignIn\b/);
     expect(call).not.toMatch(/\brelay\b/);
@@ -143,7 +143,7 @@ describe("what an install resolves to (D76: options only tests pass must not be 
     expect(RELAY_URL).toMatch(/^https:\/\/[a-z0-9.-]+\.orcie\.automapal\.com$/);
   });
   it("every option main.ts leaves unset is listed on purpose, and nothing listed is set", () => {
-    const src = readFileSync(new URL("../src/adapters/http/server.ts", import.meta.url), "utf8");
+    const src = readFileSync(new URL("../../src/adapters/http/server.ts", import.meta.url), "utf8");
     const from = src.indexOf("export interface ServerOptions {");
     const block = src.slice(from, src.indexOf("\n}\n", from));
     const fields = [...block.matchAll(/^  readonly (\w+)\??:/gm)].map((m) => m[1]!);

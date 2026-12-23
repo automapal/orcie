@@ -1,4 +1,4 @@
-import { KEY_LIST_MIN_VERSION } from "../src/domain/cloud-signin.js";
+import { KEY_LIST_MIN_VERSION } from "../../src/domain/cloud-signin.js";
 // C0 (D40): the instance's cloud client and store: key list fetched only from the cloud and taken only with the root's
 // signature, no rollback (also across a restart), the code exchange signed with the instance key, single-use assertions that
 // survive a restart, and google offered only while a live key is held.
@@ -7,9 +7,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CLOUD_ROOT_PUBLIC, createCloudSignIn, pinnedCloudRoot, SIGN_DELETE, SIGN_EXCHANGE, SIGN_REGISTER } from "../src/adapters/cloud-client.js";
-import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
-import { createTestCloud } from "../src/adapters/test-cloud.js";
+import { CLOUD_ROOT_PUBLIC, createCloudSignIn, pinnedCloudRoot, SIGN_DELETE, SIGN_EXCHANGE, SIGN_REGISTER } from "../../src/adapters/cloud-client.js";
+import { openSqliteCloud } from "../../src/adapters/sqlite-cloud.js";
+import { createTestCloud } from "../../src/adapters/test-cloud.js";
 
 const T0 = 1_800_000_000;
 const NONCE = "n".repeat(32);
@@ -260,7 +260,7 @@ describe("deregister (Disconnect's signed delete)", () => {
 
 describe("D97: the cloud name `orcie status` reads", () => {
   it("is the active name, nothing for a pending claim, and nothing (no database made) when the folder is empty", async () => {
-    const { readCloudName } = await import("../src/adapters/sqlite-cloud.js");
+    const { readCloudName } = await import("../../src/adapters/sqlite-cloud.js");
     const { existsSync } = await import("node:fs");
     const dir = mkdtempSync(join(tmpdir(), "orcie-d97-"));
     try {
