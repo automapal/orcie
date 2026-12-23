@@ -684,7 +684,8 @@ export function createRouter(d: RouterDeps): Router {
       // #642 slice 2 [automapal-orcie-be-3]: the owner's connector tools, offered only to a normal Claude Code turn (not restricted,
       // not a limited or host runtime: slices 3 and 4). Slice 4 [automapal-orcie-be-4]: Codex and Gemini turns too (CONNECTOR_PROVIDERS). A call is run here, not by the platform tools: refused unless it was offered
       // this turn and is still ticked now; its output taints the turn and is vault-redacted before the model sees it.
-      let offered: ConnectorTools = rt === undefined && CONNECTOR_PROVIDERS.has(agent.providerId) ? (d.connectors?.offered(agentId) ?? []) : [];
+      // #642 [automapal-orcie-be-4]: a host agent's Claude Code too, through its per-connector entries on /host-mcp/c/<server>.
+      let offered: ConnectorTools = rt === undefined && (CONNECTOR_PROVIDERS.has(agent.providerId) || agent.providerId === "host") ? (d.connectors?.offered(agentId) ?? []) : [];
       // #642 slice 3 [automapal-orcie-be-2]: local connectors need the agent's connector sidecar (§6: if it can't start, their
       // tools are left out for this turn and the agent is told once why).
       if (offered.length > 0 && d.connectors?.local) {
