@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { builtinSummary } from "../src/domain/activity.js";
-import { precompressed } from "../src/adapters/http/static-files.js";
-import { autostart, type AutostartDeps } from "../src/cli/autostart.js";
+import { builtinSummary } from "../../src/domain/activity.js";
+import { precompressed } from "../../src/adapters/http/static-files.js";
+import { autostart, type AutostartDeps } from "../../src/cli/autostart.js";
 
 describe("m7: the path shown for a tool call", () => {
   it("keeps the last three parts of a POSIX path", () => {

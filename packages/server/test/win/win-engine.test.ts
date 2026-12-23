@@ -1,7 +1,7 @@
 // Windows audit B6: Docker Desktop on Windows. `docker.exe` is found on PATH (;-separated, PATHEXT) or in Docker Desktop's own
 // folder; when it doesn't answer, an installed Docker Desktop is started detached and waited for. Nothing installs or asks.
 import { describe, expect, it } from "vitest";
-import { APP_START_MS, ensureEngine, findCommand, type EngineEnv, type EngineIo } from "../src/cli/engine.js";
+import { APP_START_MS, ensureEngine, findCommand, type EngineEnv, type EngineIo } from "../../src/cli/engine.js";
 
 const PF = "C:\\Program Files";
 const CLI = `${PF}\\Docker\\Docker\\resources\\bin`;

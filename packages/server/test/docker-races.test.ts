@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
-import { CONFINED_STATUS, withNets } from "./fake-nets.js";
+import { CONFINED_STATUS, withNets } from "../test-support/fake-nets.js";
 
 const spec = (agentId: string): ContainerSpec => ({ agentId, image: "orcie-agent:1", storageDir: `/srv/${agentId}`, env: { AGENT_TOKEN: "t" }, cpus: 1, memoryMb: 512, servicePort: 7000 });
 const bspec = (agentId: string) => ({ agentId, cpus: 1, image: "orcie-browser:1", storageDir: `/srv/browser/${agentId}`, seccompProfile: "/opt/x/chromium.json" });

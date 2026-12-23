@@ -46,6 +46,9 @@ describe("server test groups", () => {
     expect(groups.browser.filter((f) => /^test\/browser\/browser-/.test(f))).toHaveLength(16);
     expect(groups.browser.filter((f) => /^test\/browser\/vault-/.test(f))).toHaveLength(6);
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(browser|vault)-/.test(f))).toBe(false);
+    // Slice 6 [automapal-orcie-be]: the 12 win-* files are in test/win/ and nowhere in the flat test/.
+    expect(groups.win.filter((f) => /^test\/win\/win-/.test(f))).toHaveLength(12);
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/win-/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
