@@ -12,6 +12,7 @@ import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { failureReason } from "../src/domain/conversation-router.js";
 import { ConnectorError } from "../src/adapters/https-connector.js"; // re-exported from ports (#229 s8)
+import { CONNECTOR_RATE } from "../src/adapters/connected-provider.js";
 import { guestRestricted } from "../src/domain/guest-restricted.js";
 import { createBrowserOffNotice } from "../src/domain/browser-off.js";
 import { ownerSession } from "./browser-auth.js";
@@ -93,7 +94,7 @@ describe("#183 the reason helpers and ports", () => {
   });
   it("#229 failureReason: each connector error code has its own reason in fixed words; Stop and look-alikes have none", () => {
     const want = {
-      rate_limited: "its service allows 20 calls a minute; try again shortly",
+      rate_limited: `its service allows ${CONNECTOR_RATE.calls} calls a minute; try again shortly`,
       login_expired: "sign in to its service again in Settings → Safety",
       bad_reply: "could not read", timeout: "took too long", egress_refused: "not one Orcie may send to",
       unreachable: "could not be reached", service_error: "answered with an error", redirect: "somewhere else",
