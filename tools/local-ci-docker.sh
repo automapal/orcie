@@ -8,11 +8,13 @@
 # other container on this machine. Everything it
 # makes carries the label orcie.local-ci=<run> and is removed by that label at the end. The runner image is built inside
 # that engine (QA and lead on ca60c74), so its base images and build cache live in the run's own engine volume and go with
-# it. The only thing this machine's Docker pulls is the engine image (pinned by digest), removed again at the end if it
-# wasn't here before the run. Nothing is kept. Before any pull or build, a run stops when the Docker disk has less than 12 GB free
+# it. This machine's Docker pulls the engine image (pinned by digest), removed again at the end if it wasn't here before the
+# run, and builds one image it keeps: the hook test's orcie-agent:hookci-base-<hash> (#3848, below), with its base image and
+# build cache. Nothing else is kept. Before any pull or build, a run stops when the Docker disk has less than 12 GB free
 # (ORCIE_LOCAL_CI_NEED_GB); if it can't measure the free space, it stops too.
 # The jobs' engine is docker-in-docker, --privileged: it runs the commit's own code with root over the Docker VM. So run it
-# only on commits already on main or approved for merge, never on an unreviewed PR head (release-brew.sh holds to that).
+# only on commits already on main or approved for merge, never on an unreviewed PR head (release-brew.sh holds to that). The
+# same goes for the hook test's agent image, which the commit's packages/agent/Dockerfile builds on this machine's Docker.
 # Nothing from this machine's home folder is mounted: the jobs get the commit's files (git archive into a fresh volume) and
 # the throwaway engine, never this machine's Docker socket.
 # The last line names the commit and the architecture the jobs ran on.
@@ -50,6 +52,7 @@ cleanup() {
   ids=$(docker volume ls -q --filter "label=$label") && { [ -z "$ids" ] || docker volume rm $ids >/dev/null 2>&1 || true; }
   # The engine image, only if this run pulled it; never --force, so one something else uses stays.
   [ "$had_dind" = 1 ] || docker image rm "$DIND_IMAGE" >/dev/null 2>&1 || true
+  [ -z "${ctx:-}" ] || rm -rf "$ctx"
 }
 trap cleanup EXIT
 
@@ -69,6 +72,30 @@ for i in $(seq 60); do docker exec "$dind" docker version >/dev/null 2>&1 && bre
 # Checked again inside the engine (the same disk as this machine's own containers).
 free_kb=$(docker exec "$dind" df -Pk /var/lib/docker | awk 'NR==2 {print $4}')
 [ "${free_kb:-0}" -ge $((NEED_GB * 1024 * 1024)) ] || fail "only $((free_kb / 1024 / 1024)) GB free on the Docker disk; the run needs ${NEED_GB} GB. Nothing was cleaned: freeing space is the owner's call"
+# #3848: the hook test's agent image (orcie-agent:hookci-base, packages/agent/Dockerfile) is the one thing kept between runs.
+# Built from cold in the jobs' engine it passed run.mjs's 30-minute build cap, so it is built here on this machine's Docker
+# from the commit's files, labelled and tagged with the hash of the Dockerfile and its context (tools/hookci-base-hash.sh), and
+# reused while that hash matches; then loaded into the jobs' engine, where run.mjs finds the label matching and builds nothing.
+# A new hash replaces the image it kept before (by that label only, never --force). Commits without the hash script skip this.
+ctx="$(mktemp -d "${TMPDIR:-/tmp}/orcie-localci-ctx.XXXXXX")"
+git archive "$sha" | tar -x -C "$ctx"
+if [ -f "$ctx/tools/hookci-base-hash.sh" ]; then
+  base_hash=$(sh "$ctx/tools/hookci-base-hash.sh" "$ctx") || fail "tools/hookci-base-hash.sh failed on $sha"
+  base_img="orcie-agent:hookci-base-${base_hash:0:12}"
+  if [ "$(docker image inspect --format '{{index .Config.Labels "orcie.hookci-base"}}' "$base_img" 2>/dev/null)" = "$base_hash" ]; then
+    echo "docker CI: hookci-base reused, no rebuild ($base_img)"
+  else
+    echo "docker CI: hookci-base building ($base_img)"
+    git archive "$sha" | docker build -q -f packages/agent/Dockerfile --label "orcie.hookci-base=$base_hash" -t "$base_img" - >/dev/null \
+      || fail "the hook test's agent image (packages/agent/Dockerfile) did not build"
+  fi
+  docker save "$base_img" | docker exec -i "$dind" docker load -q >/dev/null || fail "could not load $base_img into the jobs' engine"
+  docker exec "$dind" docker tag "$base_img" orcie-agent:hookci-base
+  for old in $(docker image ls --filter label=orcie.hookci-base --format '{{.Repository}}:{{.Tag}}'); do
+    [ "$old" = "$base_img" ] || docker image rm "$old" >/dev/null 2>&1 || true
+  done
+fi
+rm -rf "$ctx"; ctx=""
 tar -C tools/ci-docker -c . | docker exec -i "$dind" docker build -q -t orcie-localci-runner - >/dev/null || fail "the runner image did not build"
 docker exec "$dind" docker run -d --name runner --network host --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
   -v /work:/work -e DOCKER_HOST=tcp://127.0.0.1:2375 orcie-localci-runner sleep infinity >/dev/null

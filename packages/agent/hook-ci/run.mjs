@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { ensureBase } from "./base-image.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const HERE = import.meta.dirname;
@@ -86,7 +87,9 @@ async function serveModel(base, l) {
 let fakeUrl = "";
 
 before(async () => {
-  docker("build", "-f", "packages/agent/Dockerfile", "-t", "orcie-agent:hookci-base", ROOT);
+  // #3848: reused while its label matches the Dockerfile and context (tools/local-ci-docker.sh loads the one it keeps).
+  const base = ensureBase(ROOT, docker, tryDocker);
+  console.log(`hookci-base: ${base.built ? "built" : "reused, no rebuild"} (${base.hash.slice(0, 12)})`);
   docker("build", "-f", join(HERE, "Dockerfile.test"), "-t", "orcie-agent:hookci", HERE);
   docker("network", "create", NET);
   const uid = String(process.getuid()), gid = String(process.getgid());
