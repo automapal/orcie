@@ -81,9 +81,17 @@ rx -u 0 runner sh -c 'mkdir -p /work/src /work/tmp && chown runner:runner /work 
 git archive "$sha" | rx -i runner tar -x -C /work/src
 # The hook test's base image (#3846): a cold build passed the hook test's 30-minute build cap. It's reused while its key (the
 # Dockerfile and every file it copies, at this commit) is the same, and built here, in the run's engine, only when it changes.
-hb_key="" hb_cache="orcie.local-ci.cache=hookci-base"
+hb_key="" hb_ok=0 hb_cache="orcie.local-ci.cache=hookci-base"
 if git cat-file -e "$sha:packages/agent/Dockerfile" 2>/dev/null; then
   hb_srcs=$(git show "$sha:packages/agent/Dockerfile" | awk '/^COPY / && !/--from=/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' | sort -u)
+  # A source that isn't a path in the commit (a pattern, or one that's gone) would drop out of the key without a word, so then
+  # nothing is cached and the hook test builds its base image itself, as before (#3846 review [automapal-orcie-be-4]).
+  hb_ok=1
+  while IFS= read -r s; do
+    git cat-file -e "$sha:$s" 2>/dev/null || { hb_ok=0; echo "docker CI: hook base image not cached: COPY source $s is not a path at this commit"; break; }
+  done <<< "$hb_srcs"
+fi
+if [ "$hb_ok" = 1 ]; then
   # shellcheck disable=SC2086 # one path per word
   hb_key=$(git ls-tree -r "$sha" -- .dockerignore packages/agent/Dockerfile $hb_srcs | sha256sum | cut -c1-16)
   hb_img="orcie-localci-hookci-base:$hb_key"
