@@ -155,8 +155,9 @@ import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteDownloads } from "../sqlite-downloads.js";
 import { openSqliteSkills } from "../sqlite-skills.js";
-import { openSqliteMcpConnectors, type ConnectorRow, type HeaderSecret } from "../sqlite-mcp-connectors.js";
-import { callMcpTool, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, McpError, MCP_LIMITS, type Fetch } from "../../domain/mcp-connectors.js";
+import { openSqliteMcpConnectors, type ConnectorRow, type HeaderSecret, type StdioDef } from "../sqlite-mcp-connectors.js";
+import { callMcpTool, callToolOn, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, listToolsOn, McpError, MCP_LIMITS, openStdioMcp, stdioPin, stdioRefusal, type Fetch, type McpSession } from "../../domain/mcp-connectors.js";
+import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS } from "../../domain/activity.js";
 import { CONNECTOR_TIMEOUT_MS } from "../../domain/tool-gate.js";
 import { buildSnapshot, claudeConfigDir, diffFiles, discoverSkills, pickFiles, pruneSnapshots, skillsRoot, SkillsRefused, snapshotDir, snapshotFiles, type FoundSkill } from "../../domain/skills.js";
@@ -799,15 +800,52 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** The connector's own secret never comes back in its output (it may not be in the agent's redaction list). */
   const hideSecrets = (text: string, secrets: readonly string[]) => secrets.filter((x) => x.length >= 4).reduce((t, x) => t.split(x).join("[hidden]"), text);
-  const mcpCall = async (server: string, tool: string, args: unknown): Promise<string> => {
+  // #642 slice 3 [automapal-orcie-be-2]: local (stdio) connectors run in the agent's connector sidecar. The env values come from
+  // the vault at each start and travel on the exec's stdin (never argv, the container's env or a label); output is cleaned of them.
+  const stdioEnv = (env: StdioDef["env"]): { env: Record<string, string>; secrets: string[] } => {
+    if (!vault) throw new McpError("the vault is not open");
+    const out: Record<string, string> = {}, secrets: string[] = [];
+    for (const [n, m] of Object.entries(env)) {
+      let secret: string;
+      try { secret = vault.secretFor(m.entry); } catch { throw new McpError(`the vault entry for ${n} can't be used`); }
+      out[n] = secret; secrets.push(secret);
+    }
+    return { env: out, secrets };
+  };
+  /** The sidecar's fingerprint part for one server: its pin and env values, hashed (the runtime HMACs the whole into a label). */
+  const stdioPrint = (def: StdioDef, env: Readonly<Record<string, string>>) =>
+    createHash("sha256").update(JSON.stringify([def.pin, Object.keys(env).sort().map((k) => [k, env[k]])])).digest("hex");
+  /** Starts one server process in the agent's sidecar, runs `fn` on its session, and ends it. Errors never carry a secret. */
+  const stdioRun = async <T>(agentId: string, def: StdioDef, e: { env: Record<string, string>; secrets: string[] }, fn: (s: McpSession) => Promise<T>): Promise<T> => {
+    let session: (McpSession & { close(): void }) | undefined;
+    try {
+      const pipe = await opts.containers?.connectorPipe?.(agentId);
+      if (!pipe) throw new McpError("the agent's connector sidecar is not running");
+      pipe.write(Buffer.from(`${JSON.stringify({ command: def.command, args: def.args, env: e.env })}\n`));
+      session = await openStdioMcp({ write: (d) => pipe.write(Buffer.from(d)), onData: (fn) => pipe.onData(fn), onEnd: (fn) => pipe.onEnd(fn), close: () => pipe.close() }, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS));
+      return await fn(session);
+    } catch (err) {
+      throw new McpError(hideSecrets(err instanceof McpError ? err.message : "the connector did not answer", e.secrets));
+    } finally { session?.close(); }
+  };
+  /** A stdio row is used only while its pin still matches what it holds and it would still pass the refusal rules. */
+  const stdioStillOk = (d: StdioDef) => stdioPin(d.command, d.args, Object.keys(d.env)) === d.pin && stdioRefusal(d.command, d.args, Object.keys(d.env)) === undefined;
+  const mcpCall = async (agentId: string, server: string, tool: string, args: unknown): Promise<string> => {
     const row = mcpStore.get(server);
     if (!row || !row.tools.some((t) => t.name === tool)) throw new Error("this connector tool is not turned on for this agent");
+    if (row.stdio) {
+      if (!stdioStillOk(row.stdio)) throw new Error("this local connector's approved definition doesn't check out: press Refresh");
+      const env = stdioEnv(row.stdio.env);
+      try { return hideSecrets(await stdioRun(agentId, row.stdio, env, (s) => callToolOn(s, tool, args)), env.secrets); }
+      catch (e) { throw new Error(e instanceof McpError ? e.message : "the connector did not answer"); }
+    }
     const h = mcpHeaders(row.headers);
     try { return hideSecrets(await callMcpTool(mcpFetch, row.url, h.headers, tool, args, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS)), h.secrets); }
     catch (e) { throw new Error(hideSecrets(e instanceof McpError ? e.message : "the connector did not answer", h.secrets)); }
   };
-  const mcpConnectorView = (r: ConnectorRow): McpConnectorView => ({
-    name: r.name, host: new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
+  const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => ({
+    name: r.name, host: r.stdio ? "" : new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
+    ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: r.stdio.args, env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
     tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}) })),
   });
   opts.containers?.useSkills?.((id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; });
@@ -994,6 +1032,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   });
   const sidecarSweep = setInterval(() => { void sidecars.sweep().catch(() => undefined); }, 30_000);
   sidecarSweep.unref();
+  // #642 slice 3 [automapal-orcie-be-2]: the per-agent connector sidecar for local (stdio) connectors, leased per turn and
+  // stopped once idle, like the browser sidecar (docs/design/agent-skills-mcp.md §2.2, §6).
+  const connectorSidecars = createConnectorSidecars({
+    port: {
+      startConnectors: (id, fp) => (opts.containers?.startConnectors ? opts.containers.startConnectors(id, fp) : Promise.reject(new Error("this runtime can't run local connectors"))),
+      removeConnectors: (id) => opts.containers?.removeConnectors?.(id) ?? Promise.resolve(),
+    },
+    clock,
+  });
+  const connectorSweep = setInterval(() => { void connectorSidecars.sweep().catch(() => undefined); }, 30_000);
+  connectorSweep.unref();
+  /** For one turn: leases the sidecar for the agent's offered stdio servers; a server whose vault entry fails is left out. */
+  const connectorsLocal = async (agentId: string, servers: readonly string[]) => {
+    const drop = new Set<string>(), fp: Record<string, string> = {};
+    for (const sv of servers) {
+      const d = mcpStore.get(sv)?.stdio;
+      if (!d) continue;
+      if (!stdioStillOk(d)) { drop.add(sv); continue; }
+      try { fp[sv] = stdioPrint(d, stdioEnv(d.env).env); } catch { drop.add(sv); }
+    }
+    if (Object.keys(fp).length === 0) return { drop, release: () => undefined };
+    const l = await connectorSidecars.lease(agentId, fp);
+    if (!l.ok) for (const sv of Object.keys(fp)) drop.add(sv);
+    return { drop, release: l.release, ...(l.note ? { note: l.note } : {}) };
+  };
   opts.containers?.useDownloadMaxMb?.(() => downloads.maxMb());
   opts.containers?.useBrowserOff?.((agentId, off) => {
     dropThumbs(agentId);
@@ -2227,7 +2290,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -5483,7 +5546,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const agentId = url.searchParams.get("agentId");
           const a = agentId !== null ? store.agent(agentId) : undefined;
           if (agentId !== null && !a) return notFound(res);
-          const view: LocalMcpView = { servers: mcpFound(asked).map(foundView), connectors: mcpStore.list().map(mcpConnectorView), ...(a ? { picked: mcpStore.agent(a.id) } : {}) };
+          const found = mcpFound(asked);
+          // #642 slice 3: a local connector whose definition in the owner's config no longer matches its pin is "changed" (the pin
+          // stays in use until Refresh). Gone or refused there: also changed.
+          const changed = (r: ConnectorRow) => !!r.stdio && found.find((f) => f.name === r.name)?.pin !== r.stdio.pin;
+          const view: LocalMcpView = { servers: found.map(foundView), connectors: mcpStore.list().map((r) => mcpConnectorView(r, changed(r))), ...(a ? { picked: mcpStore.agent(a.id) } : {}) };
           return send(res, 200, view);
         }
         // #642 slice 2: connects (or reconnects) a connector: maps each header to a vault entry, lists its tools with that secret,
@@ -5495,16 +5562,54 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.value as Record<string, unknown> | null;
           const name = hit.params["name"] ?? "";
           if (!CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") || RESERVED_CONNECTORS.has(name)) return send(res, 400, { error: "a connector name must be lower-case letters, digits, - or _ (at most 32), and not Orcie's own", code: "bad_name" });
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => k !== "secrets" && k !== "url" && k !== "folders")) return send(res, 400, { error: "send {secrets?, url?, folders?}", code: "bad_body" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => k !== "secrets" && k !== "url" && k !== "folders" && k !== "agentId")) return send(res, 400, { error: "send {secrets?, url?, folders?, agentId?}", code: "bad_body" });
           const folders = b["folders"];
           if (folders !== undefined && (!Array.isArray(folders) || folders.length > SKILL_FOLDERS_MAX || !folders.every((f) => typeof f === "string" && skillFolderOk(f)))) return send(res, 400, { error: "a folder must be an absolute path", code: "bad_folder" });
           const rawSecrets = b["secrets"];
           if (rawSecrets !== undefined && (typeof rawSecrets !== "object" || rawSecrets === null || Array.isArray(rawSecrets))) return send(res, 400, { error: "secrets maps a header to {entry, bearer?}", code: "bad_body" });
           const before = mcpStore.get(name);
           const found = mcpFound((folders as string[] | undefined) ?? []).find((f) => f.name === name); // the first is the one used
+          if (found?.refused) return send(res, 409, { error: found.refused, code: "connector_refused" });
+          // #642 slice 3 [automapal-orcie-be-2]: a local (stdio) server. The owner approves the pin (command, args, env names) shown
+          // in the picker; every env name maps to a vault entry; the tools are listed by a probe in the named agent's sidecar.
+          if (found?.transport === "stdio") {
+            if (b["url"] !== undefined) return send(res, 400, { error: "a local server has no URL", code: "bad_url" });
+            const agentIdRaw = b["agentId"];
+            const agent = typeof agentIdRaw === "string" ? store.agent(agentIdRaw) : undefined;
+            if (agentIdRaw === undefined) return send(res, 400, { error: "a local connector is connected through an agent's connector sidecar: send agentId", code: "agent_needed" });
+            if (!agent) return notFound(res);
+            const env: Record<string, { entry: string }> = {};
+            for (const [n, m] of Object.entries((rawSecrets as Record<string, unknown> | undefined) ?? before?.stdio?.env ?? {})) {
+              const o = m as Record<string, unknown> | null;
+              if (!found.envNames.includes(n) || !o || typeof o !== "object" || Array.isArray(o) || Object.keys(o).some((k) => k !== "entry" && k !== "bearer") || typeof o["entry"] !== "string") return send(res, 400, { error: `${n.slice(0, 64)} is not an env value this server reads`, code: "bad_env" });
+              env[n] = { entry: o["entry"] };
+            }
+            const unmappedEnv = found.envNames.filter((n) => !env[n]);
+            if (unmappedEnv.length) return send(res, 409, { error: "map every env value the server reads to a vault entry", code: "env_unmapped", env: unmappedEnv });
+            if (!vault) return send(res, 503, { error: vaultDown ?? "the vault is not open", code: "vault_unavailable" });
+            if (Object.values(env).some((m) => !vault!.get(m.entry))) return send(res, 409, { error: "a vault entry was not found", code: "entry_not_found" });
+            const def: StdioDef = { command: found.command!, args: found.args ?? [], env, pin: found.pin! };
+            let listed: { tools: import("../../domain/mcp-connectors.js").McpTool[]; dropped: string[] };
+            let lease: { ok: boolean; release: () => void } | undefined;
+            try {
+              const e = stdioEnv(env);
+              lease = await connectorSidecars.lease(agent.id, { [name]: stdioPrint(def, e.env) });
+              if (!lease.ok) throw new McpError("the agent's connector sidecar could not start");
+              listed = await stdioRun(agent.id, def, e, (s) => listToolsOn(s, name));
+            } catch (e) {
+              if (!(e instanceof McpError)) throw e;
+              audit.record({ kind: "connector.refreshed", detail: `${name}: error` }, clock.now());
+              return send(res, 502, { error: e.message, code: "connector_failed" });
+            } finally { lease?.release(); }
+            const row: ConnectorRow = { name, url: "", headers: {}, tools: listed.tools, refreshedAt: clock.now().toISOString(), stdio: def };
+            mcpStore.put(row);
+            audit.record({ kind: "connector.refreshed", detail: `${name} (local ${def.command}): ${listed.tools.length} tools${listed.dropped.length ? `, ${listed.dropped.length} dropped` : ""}` }, clock.now());
+            const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
+            return send(res, 200, view);
+          }
+          if (b["agentId"] !== undefined) return send(res, 400, { error: "agentId is only for a local connector", code: "bad_body" });
           let target: string | undefined;
           if (found) {
-            if (found.refused) return send(res, 409, { error: found.refused, code: "connector_refused" });
             if (b["url"] !== undefined) return send(res, 400, { error: "this server's URL comes from your config", code: "bad_url" });
             target = found.url;
           } else if (b["url"] !== undefined) {
@@ -6552,6 +6657,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!store.retire(a.id)) return notFound(res);
             endAgentGrants({ agentId: a.id });
             mcpStore.removeAgent(a.id); // #642 slice 2: its connector ticks go (the owner's connectors stay)
+            void connectorSidecars.remove(a.id); // #642 slice 3: its connector sidecar goes too
             skillStore.remove(a.id); rmSync(skillsRoot(opts.dataDir, a.id), { recursive: true, force: true }); // #642: its skills snapshot goes with it
             downloads.clear(a.id); // #568: a retired agent has no downloads listed (its storage is archived or removed with it)
             if (notices.dismissDownloads(a.id) > 0) store.publishEvent({ type: "notices", open: notices.open().length }); // #636: nor an "Allow agent to read" notice
@@ -7759,7 +7865,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       sweepCredentialless();
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
-      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
+      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(connectorSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
       await peers?.stop();
       roomFiles.close(); offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();

@@ -57,8 +57,10 @@ describe("#642 slice 2: finding the owner's MCP servers", () => {
     const by = Object.fromEntries(found.filter((f) => f.source.kind === "user").map((f) => [f.name, f]));
     expect(by["notes"]).toMatchObject({ transport: "http", host: "mcp.notes.example", headerNames: ["Authorization", "X-Team"] });
     expect(by["notes"]!.refused).toBeUndefined();
-    expect(by["local"]).toMatchObject({ transport: "stdio", envNames: ["API_KEY"] });
-    expect(by["local"]!.refused).toMatch(/stdio/);
+    // #642 slice 3 [automapal-orcie-be-2]: a stdio server from the image's own node is now offered, with its pin.
+    expect(by["local"]).toMatchObject({ transport: "stdio", envNames: ["API_KEY"], command: "node", args: ["s.js"] });
+    expect(by["local"]!.refused).toBeUndefined();
+    expect(by["local"]!.pin).toMatch(/^[0-9a-f]{64}$/);
     expect(by["old"]!.refused).toMatch(/SSE/);
     expect(by["plain"]!.refused).toMatch(/https/);
     expect(by["orcie"]!.refused).toMatch(/Orcie's own/);

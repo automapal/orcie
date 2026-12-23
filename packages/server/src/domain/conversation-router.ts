@@ -39,7 +39,12 @@ export interface RouterConnectors {
   /** Whether the agent's current ticked set holds this tool (read again at call time: the container's list can be stale). */
   ticked(agentId: string, server: string, tool: string): boolean;
   /** Calls the tool on the connector with the owner's mapped secret; resolves to the result text, rejects with a short reason. */
-  call(server: string, tool: string, args: unknown): Promise<string>;
+  call(agentId: string, server: string, tool: string, args: unknown): Promise<string>;
+  /**
+   * #642 slice 3 [automapal-orcie-be-2]: leases the agent's connector sidecar for the turn when it has local (stdio) connectors.
+   * `drop` names the servers whose tools are left out this turn (the sidecar could not start); `note` is told to the agent once.
+   */
+  local?(agentId: string, servers: readonly string[]): Promise<{ drop: ReadonlySet<string>; note?: string; release(): void }>;
 }
 
 export interface RouterDeps {
@@ -566,6 +571,7 @@ export function createRouter(d: RouterDeps): Router {
     const memberTurn = rt?.member === true;
     let rowKey: string | undefined; // the turn's in-flight row (G4), deleted however the turn ends in this process
     let browserRelease: (() => void) | undefined;
+    let connectorRelease: (() => void) | undefined;
     try {
       // G4: one turn key for every attempt, so the activity log tells a retry what its earlier attempts did. The row (and a retry's
       // attempt number) is stored before anything slow (backend on #63): a kill while the container starts is retried too, and a
@@ -638,7 +644,7 @@ export function createRouter(d: RouterDeps): Router {
       wakeWhy.delete(wakeKey);
       const run = kind === "room" || kind === "agent-pair" ? agentRun(conversationId) : { count: 0 };
       const senseRun = run.count >= AGENT_RUN_SENSE ? { count: run.count, ...(run.lastPersonAt ? { since: run.lastPersonAt.slice(0, 16).replace("T", " ") + " UTC" } : {}) } : undefined;
-      const prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}) });
+      let prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}) });
       let usedTools = false;
       let refusedRestricted = false;
       let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home
@@ -676,16 +682,24 @@ export function createRouter(d: RouterDeps): Router {
       const full = d.toolsFor?.(ctx);
       const inner: typeof full = full && rt !== undefined ? ((n, a, io) => (allowed(n) ? full(n, a, io) : (refusedGuestTool = true, Promise.reject(new Error("not available in this conversation"))))) : full;
       // #642 slice 2 [automapal-orcie-be-3]: the owner's connector tools, offered only to a normal Claude Code turn (not restricted,
-      // not a limited or host runtime: slices 3 and 4). Slice 4 [automapal-orcie-be-4]: Codex and Gemini turns too (CONNECTOR_PROVIDERS). A call is run here, not by the platform tools: refused unless it was offered
+      // not a limited runtime). Slice 4 [automapal-orcie-be-4]: Codex and Gemini turns too (CONNECTOR_PROVIDERS). A call is run here, not by the platform tools: refused unless it was offered
       // this turn and is still ticked now; its output taints the turn and is vault-redacted before the model sees it.
       // #642 [automapal-orcie-be-4]: a host agent's Claude Code too, through its per-connector entries on /host-mcp/c/<server>.
-      const offered: ConnectorTools = rt === undefined && (CONNECTOR_PROVIDERS.has(agent.providerId) || agent.providerId === "host") ? (d.connectors?.offered(agentId) ?? []) : [];
+      let offered: ConnectorTools = rt === undefined && (CONNECTOR_PROVIDERS.has(agent.providerId) || agent.providerId === "host") ? (d.connectors?.offered(agentId) ?? []) : [];
+      // #642 slice 3 [automapal-orcie-be-2]: local connectors need the agent's connector sidecar (§6: if it can't start, their
+      // tools are left out for this turn and the agent is told once why).
+      if (offered.length > 0 && d.connectors?.local) {
+        const l = await d.connectors.local(agentId, offered.map((c) => c.server));
+        connectorRelease = l.release;
+        if (l.drop.size > 0) offered = offered.filter((c) => !l.drop.has(c.server));
+        if (l.note) prompt = `${prompt}\n\n${l.note}`;
+      }
       const offeredNames = new Set(offered.flatMap((c) => c.tools.map((t) => `mcp__${c.server}__${t.name}`)));
       const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
         const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
         if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }
         taintNow(); // its result is outside text (a page, a ticket, an email), whatever it says
-        try { const out = await d.connectors!.call(server, tool, a); audit("ok"); return redactor.quiet(out); }
+        try { const out = await d.connectors!.call(agentId, server, tool, a); audit("ok"); return redactor.quiet(out); }
         catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `connector ${server} did not answer`)); }
       };
       const withConnectors: ToolHandler | undefined = inner ? (n, a, io) => { const c = connectorName(n); return c ? connectorCall(n, c.server, c.tool, a) : inner(n, a, io); } : undefined;
@@ -1045,6 +1059,7 @@ export function createRouter(d: RouterDeps): Router {
       if (rt !== undefined && refusedGuestTool) notice(conversationId, ["guest.tools_refused", { agent: agent.name }], `${agent.name} can't use its tools in another Orcie's shared room. Ask it in your own Orcie, in its DM.`, "guest-tools-refused", true, agent.id);
     } finally {
       browserRelease?.();
+      connectorRelease?.();
       if (rowKey) d.turns?.end(rowKey); // ended in this process: done, stopped, failed or cancelled; only a kill leaves the row
       d.store.publishEvent({ type: "typing", conversationId, agentId, on: false });
       aborts.get(agentId)?.delete(abort);

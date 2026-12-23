@@ -52,6 +52,12 @@ export interface AgentContainers {
   freeMemoryMb(): Promise<number | undefined>;
   /** A raw RFB stream to the agent's browser (live view); undefined when it has none running. */
   browserLive(agentId: string): Promise<import("../ports.js").BrowserLiveStream | undefined>;
+  /** #642 slice 3: starts (or keeps) the agent's connector sidecar; fingerprint is the pinned servers and their env values (HMAC label only). Author: [automapal-orcie-be-2] */
+  startConnectors?(agentId: string, fingerprint: Readonly<Record<string, string>>): Promise<void>;
+  /** One stdio pipe to a fresh `ctl.mjs` in the connector sidecar; undefined when it isn't running. */
+  connectorPipe?(agentId: string): Promise<import("../ports.js").BrowserLiveStream | undefined>;
+  /** Removes the connector sidecar, its network and its cache volume. */
+  removeConnectors?(agentId: string): Promise<void>;
   /** The sidecar container's own state (running, exited or missing); undefined when the runtime can't tell. */
   inspectBrowser(agentId: string): Promise<{ state: "running" | "exited" | "missing" } | undefined>;
   /** One control command to the agent's browser sidecar; undefined when it has none. */
@@ -105,6 +111,8 @@ export function createAgentContainers(opts: {
   cpus?: number; memoryMb?: number; user?: string;
   /** The browser sidecar's image and seccomp profile; without them no agent gets a browser. */
   browser?: { image: string; seccompProfile: string };
+  /** #642 slice 3: the connector sidecar's image, and the egress proxy's image (the browser image runs it). */
+  connectors?: { image: string; egressImage: string };
   /**
    * This server's build ("<version>+<commit>", from `orcie up`). When set, an image whose build label differs is refused:
    * an upgrade without setup must not run agents on images that lack the fixes since (lead on 0.0.37).
@@ -220,6 +228,14 @@ export function createAgentContainers(opts: {
     async freeMemoryMb() { try { return await opts.runtime.freeMemoryMb?.(); } catch { return undefined; } },
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
     async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
+    async startConnectors(agentId, fingerprint) {
+      if (!opts.connectors) throw new Error("this server has no connectors image; run setup again");
+      if (!opts.runtime.startConnectors) throw new Error("this runtime can't run local connectors");
+      await requireBuild(opts.connectors.image);
+      await opts.runtime.startConnectors({ agentId, image: opts.connectors.image, egressImage: opts.connectors.egressImage, fingerprint, ...(opts.user ? { user: opts.user } : {}) });
+    },
+    async connectorPipe(agentId) { return opts.runtime.connectorPipe?.(agentId); },
+    async removeConnectors(agentId) { await opts.runtime.removeConnectors?.(agentId); },
     async inspectBrowser(agentId) { try { return await opts.runtime.inspectBrowser?.(agentId); } catch { return undefined; } },
     async browserControl(agentId, command, timeoutMs) { return opts.runtime.browserControl?.(agentId, command, timeoutMs); },
     async egressHold(agentId, hosts) { return opts.runtime.egressHold ? opts.runtime.egressHold(agentId, hosts).catch(() => false) : true; },

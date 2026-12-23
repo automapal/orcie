@@ -446,11 +446,22 @@ export interface McpServerView {
   readonly envNames: readonly string[]; readonly headerNames: readonly string[];
   readonly source: { readonly kind: "user" } | { readonly kind: "folder"; readonly folder: string };
   readonly refused?: string;
+  /** #642 slice 3, stdio only: the command and args the owner approves on Refresh. [automapal-orcie-be-2] */
+  readonly command?: string; readonly args?: readonly string[];
 }
 /** A tool from a connector's last Refresh. The annotations are the connector's hints: shown, never used for gating. */
 export interface McpToolView { readonly name: string; readonly description?: string; readonly annotations?: Readonly<Record<string, boolean>> }
 /** A connector the owner connected (Refresh): its host, which header takes which vault entry, and its tools. */
-export interface McpConnectorView { readonly name: string; readonly host: string; readonly headers: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly tools: readonly McpToolView[]; readonly refreshedAt: string }
+export interface McpConnectorView {
+  readonly name: string; readonly host: string; readonly headers: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly tools: readonly McpToolView[]; readonly refreshedAt: string;
+  /**
+   * #642 slice 3: a local connector run in the agent's connector sidecar: `host` is "", `command`/`args` are the approved pin,
+   * `env` maps each env name to its vault entry, and `changed` is true when ~/.claude.json no longer matches the pin (the pin
+   * stays in use until Refresh). [automapal-orcie-be-2]
+   */
+  readonly transport?: "http" | "stdio"; readonly command?: string; readonly args?: readonly string[];
+  readonly env?: Readonly<Record<string, { readonly entry: string }>>; readonly changed?: boolean;
+}
 /** One server and the tools ticked on it for an agent. */
 export interface AgentMcpPick { readonly server: string; readonly tools: readonly string[] }
 /** GET /api/local/mcp?agentId=…&folder=… (owner, second step): what was found, what is connected, and the agent's ticks (with agentId). */
@@ -466,7 +477,11 @@ export interface AgentMcpView { readonly connectors: readonly AgentMcpPick[] }
  * (a claude.ai connector), https only. The answer is the McpConnectorView plus `dropped`: tool names refused (odd, or over 64
  * characters as mcp__<server>__<tool>).
  */
-export interface RefreshMcpBody { readonly secrets?: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly url?: string; readonly folders?: readonly string[] }
+/**
+ * For a stdio server, `secrets` maps each env name to a vault entry (`bearer` is ignored); every env name must be mapped, and
+ * `agentId` is required: the probe runs in that agent's connector sidecar. [automapal-orcie-be-2]
+ */
+export interface RefreshMcpBody { readonly secrets?: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly url?: string; readonly folders?: readonly string[]; readonly agentId?: string }
 export interface RefreshMcpView extends McpConnectorView { readonly dropped: readonly string[] }
 
 /** #229: a connected agent's service sign-in as the owner sees it. Nothing else about the credential is ever shown. */
