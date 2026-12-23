@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { openrouterModelsReader, parseOpenRouterModels } from "../src/adapters/openrouter-models.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { openrouterModelsReader, parseOpenRouterModels } from "../../src/adapters/openrouter-models.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
 
 // D112: the picker lists OpenRouter's own models: the ones that take tools, with ids the agent can run.
 const entry = (id: unknown, sp: unknown = ["tools", "temperature"]) => ({ id, supported_parameters: sp });

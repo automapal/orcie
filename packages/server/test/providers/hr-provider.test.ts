@@ -1,7 +1,7 @@
 // D138c: HR's first provider. Author: automapal-backend-dev-2.
 import { describe, expect, it } from "vitest";
 import { defaultModel, firstSignedIn, PROVIDER_ORDER, PROVIDERS } from "@orcie/contract";
-import { hrFollowTarget, hrProviderFor } from "../src/domain/hr-provider.js";
+import { hrFollowTarget, hrProviderFor } from "../../src/domain/hr-provider.js";
 
 const has = (...ids: string[]) => (id: string) => ids.includes(id);
 describe("hrProviderFor", () => {
@@ -49,7 +49,7 @@ describe("D148 firstSignedIn (contract): the one order the server and the web pi
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 describe("main.ts HR wiring", () => {
-  const main = readFileSync(fileURLToPath(new URL("../src/main.ts", import.meta.url)), "utf8");
+  const main = readFileSync(fileURLToPath(new URL("../../src/main.ts", import.meta.url)), "utf8");
   it("chooses HR's provider and model with hrProviderFor, from the stored sign-ins", () => {
     expect(main).toMatch(/const hrStart = real \? hrProviderFor\(\(id\) => openFileCredentials\(dataDir, workspaceId\)\.get\("provider", id\) !== undefined, /);
   });

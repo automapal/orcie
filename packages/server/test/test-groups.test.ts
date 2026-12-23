@@ -67,6 +67,11 @@ describe("server test groups", () => {
     expect(groups.lan.filter((f) => /^test\/lan\/d144-/.test(f))).toHaveLength(4);
     expect(groups.peers).toContain("test/peers/pairing.test.ts");
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d229-|d144-|pairing\.test)/.test(f))).toBe(false);
+    // Slice 12 [automapal-orcie-be-4]: the model provider tests (claude, openai, openrouter, gemini, deepseek, hr, provider-*) are in
+    // test/providers/ and none is left flat.
+    expect(groups.providers).toHaveLength(17);
+    expect(groups.providers).toEqual(expect.arrayContaining(["test/providers/providers.test.ts", "test/providers/claude-provider.test.ts", "test/providers/d103-gemini.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(providers?[-.]|(claude|openai|deepseek|hr)-provider|openai-rules|openrouter-|gemini-|d103-|d112-|d138b-)/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
