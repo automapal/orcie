@@ -515,6 +515,8 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .pop-inline input { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; font-size: 14px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .pop-inline button, .pop-action { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
 .pop-action { width: calc(100% - 12px); margin: 4px 6px; text-align: left; }
+.pop-note { width: 100%; box-sizing: border-box; min-height: 88px; max-height: 40vh; resize: vertical; padding: 6px 8px; font: inherit; font-size: 14px; line-height: 1.4; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
+.pop-note-actions { justify-content: flex-end; padding: 0 6px; margin-top: -4px; }
 .pop-action.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
 .pop .error { margin: 6px; font-size: 13px; }
 .archived-tag { margin-left: 8px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--muted); vertical-align: middle; }

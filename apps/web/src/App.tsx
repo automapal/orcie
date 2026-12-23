@@ -54,7 +54,7 @@ import { EnrollScreen } from "./TwoFactor";
 import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode, SetupTwoStepFirstScreen } from "./SignedOut";
 import { RoomSharing, sharingOf, withRemoteActivity, type PendingInvite, type RemoteMember, type SharedOrg } from "./RoomSharing";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
-import { RoomControls, roomPurpose } from "./RoomControls";
+import { RoomControls, roomNote, roomPurpose } from "./RoomControls";
 import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
@@ -1522,7 +1522,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                     archived={(selected as { archived?: boolean }).archived === true}
                     onArchive={async (archived) => { await api.updateRoom(selected.id, { archived }); await refreshConversations(); }} />
                 ) : (
-                <RoomControls title={selected.title} purpose={roomPurpose(selected)} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
+                <RoomControls title={selected.title} purpose={roomPurpose(selected)} note={roomNote(selected)} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
                   agents={sharedPick(selected).agents}
                   hiddenNote={sharedPick(selected).hiddenNote}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
