@@ -7,6 +7,7 @@ import { commandLine, connectorsLoadFor } from "./ConnectorsSection";
 import { bytesText } from "./exportImport";
 import { ClipText } from "./ClipText";
 import { useT } from "./i18n";
+import { useFocusAfter } from "./focusAfter";
 
 /** An agent's saved pick: skill names, or the MCP servers it has at least one tool ticked on. */
 type Use = { readonly agent: AgentView; readonly names: readonly string[] };
@@ -32,8 +33,11 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
   const [skills, setSkills] = useState<Skills | undefined>(undefined);
   const [mcp, setMcp] = useState<Mcp | undefined>(undefined);
   const [state, setState] = useState<"ok" | "needs2fa" | "error">("ok");
+  const focusAfter = useFocusAfter();
 
-  const load = useCallback(async () => {
+  /** `retried`: the owner pressed Try again, which goes away while loading, so focus is put on what shows next (#822). */
+  const load = useCallback(async (retried = false) => {
+    const land = (testid: string) => { if (retried) focusAfter({ testid }); };
     setState("ok");
     try {
       const agents = await api.agents();
@@ -62,12 +66,16 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
           return { view, uses: got.filter((u): u is Use => u !== undefined) };
         })(),
       ]);
+      land("skills-settings-heading");
       setSkills(s); setMcp(m);
     } catch (e) {
       if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { onSignedOut(); return; }
-      if (e instanceof ApiError && (e.code === "2fa_setup_required" || e.code === "not_enrolled")) { setState("needs2fa"); return; }
+      if (e instanceof ApiError && (e.code === "2fa_setup_required" || e.code === "not_enrolled")) { land(onSetUpTwoFactor ? "skills-settings-setup-2fa" : "skills-settings-heading"); setState("needs2fa"); return; }
+      land("skills-settings-retry");
       setState("error");
     }
+    // focusAfter is a new function each render but only sets a ref; onSetUpTwoFactor is only checked for being there.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, onSignedOut]);
   // useT() is a new function each render: load once on mount.
   useEffect(() => { void load(); }, [load]);
@@ -79,7 +87,7 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
   const sourceText = (s: SkillSourceView) => s.kind === "user" ? tr("skills.src.user") : s.kind === "plugin" ? tr("skills.src.plugin", { plugin: s.plugin }) : tr("skills.src.folder", { folder: s.folder });
   const where = (sv: McpServerView) => sv.transport === "stdio" ? (sv.command ? commandLine(sv.command, sv.args) : tr("connectors.local")) : sv.host ?? "";
 
-  const heading = <><h2>{tr("skills.settings.heading")}</h2><p className="admin-sub">{tr("skills.settings.lead")}</p></>;
+  const heading = <><h2 tabIndex={-1} data-testid="skills-settings-heading">{tr("skills.settings.heading")}</h2><p className="admin-sub">{tr("skills.settings.lead")}</p></>;
   if (state === "needs2fa") {
     return <>{heading}
       <p className="admin-sub" role="note" data-testid="skills-settings-needs2fa">{tr("skills.settings.needs2fa")}</p>
@@ -87,7 +95,7 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
     </>;
   }
   if (state === "error") {
-    return <>{heading}<p className="error" role="alert" data-testid="skills-settings-error">{tr("common.tryAgain")} <button type="button" className="link" data-testid="skills-settings-retry" onClick={() => void load()}>{tr("skills.retry")}</button></p></>;
+    return <>{heading}<p className="error" role="alert" data-testid="skills-settings-error">{tr("skills.settings.loadFailed")}{tr("common.sentenceSep")}<button type="button" className="link" data-testid="skills-settings-retry" onClick={() => void load(true)}>{tr("skills.retry")}</button></p></>;
   }
   if (skills === undefined || mcp === undefined) return <>{heading}<p data-testid="skills-settings-loading">{tr("common.loading")}</p></>;
 
