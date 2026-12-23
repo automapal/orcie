@@ -39,6 +39,9 @@ describe("server test groups", () => {
     expect(groups.external).toHaveLength(5);
     expect(groups.members).toHaveLength(10);
     expect(groups.listeners.some((f) => /^test\/(server\.e2e|c1-instance|turn-retry|external-|members?-)/.test(f))).toBe(false);
+    // Slice 4 [automapal-orcie-be]: the room-* files are in test/rooms/ and nowhere in the flat test/.
+    expect(groups.rooms).toHaveLength(9);
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/room-/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
