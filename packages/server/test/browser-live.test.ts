@@ -4,7 +4,7 @@ import { keyPath, ownerSession } from "./browser-auth.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import type { BrowserLiveStream } from "../src/ports.js";
@@ -46,9 +46,10 @@ let dir = ""; let srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 function fakes() {
-  const st = { down: false, holder: "agent" as "agent" | "human", received: [] as Buffer[], opened: 0, closed: 0, pipes: [] as Array<(d: Buffer) => void> };
+  const st = { down: false, holder: "agent" as "agent" | "human", received: [] as Buffer[], opened: 0, closed: 0, removed: 0, ensured: 0, pipes: [] as Array<(d: Buffer) => void> };
   const containers = {
-    useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
+    useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => { st.ensured++; }, stopBrowser: async () => undefined,
+    removeBrowser: async () => { st.removed++; }, // [automapal-orcie-be-2] the browser switch resets the sidecar through it
     browserControl: async (_id: string, c: Record<string, unknown>) => {
       if (st.down) return undefined;
       if (c["cmd"] === "take") st.holder = "human";
@@ -168,7 +169,7 @@ describe("RfbClientFilter: the encoding and message-type allow-lists (lead and Q
 
 describe("the live view over WebSocket (B3)", () => {
   it("refuses without a session, with a wrong Origin, for an unknown agent or a browser that is off", async () => {
-    const { cookie, host, call } = await boot();
+    const { cookie, host, call, st } = await boot();
     const url = `${srv!.url}/api/agents/cy/browser/live`;
     expect((await open(url, { origin: `http://${host}` })).status).toBe(401);
     expect((await open(url, { cookie, origin: "http://evil.example" })).status).toBe(403);
@@ -176,7 +177,10 @@ describe("the live view over WebSocket (B3)", () => {
     expect((await open(`${srv!.url}/api/agents/nobody/browser/live`, { cookie, origin: `http://${host}` })).status).toBe(404);
     expect((await open(url, { cookie, origin: `http://${host}`, "sec-websocket-protocol": "chat" })).status).toBe(400);
     expect((await call("GET", "/api/agents/cy/browser/live")).status).toBe(426);
+    const ensuredBefore = st.ensured;
     await call("PATCH", "/api/agents/cy", { browser: false });
+    // [automapal-orcie-be-2] the switch resets the sidecar, then recreates the container (a failed reset skipped it and logged).
+    await vi.waitFor(() => { expect(st.removed).toBe(1); expect(st.ensured).toBe(ensuredBefore + 1); });
     expect((await open(url, { cookie, origin: `http://${host}` })).status).toBe(409);
   });
 
