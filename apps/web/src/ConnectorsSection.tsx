@@ -5,6 +5,7 @@ import { formatDate } from "./i18n/dates";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
 import { ago } from "./relativeTime";
+import { ClipText, labelGap } from "./ClipText";
 
 /** The providers the server offers connector tools to (mirrors CONNECTOR_PROVIDERS in packages/server/src/domain/activity.ts). */
 export const CONNECTOR_PROVIDERS: readonly string[] = ["claude", "openai", "gemini"];
@@ -208,9 +209,9 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
                   <p className="connector-head"><strong id={nameId}>{row}</strong>
                     <span className="hint" data-testid="connector-meta"> · {tr(`connectors.transport.${server?.transport ?? conn?.transport ?? "http"}`)}{(server?.host ?? conn?.host) ? ` · ${server?.host ?? conn?.host}` : ""}
                       {server?.source.kind === "folder" ? ` · ${tr("skills.src.folder", { folder: server.source.folder })}` : ""}</span></p>
-                  {stdio && (pin ?? found) !== undefined ? <p className="hint" data-testid="connector-command">{tr("connectors.command")} <code>{pin ?? found}</code></p> : null}
+                  {stdio && (pin ?? found) !== undefined ? <p className="hint" data-testid="connector-command">{labelGap(tr("connectors.command"))}<code>{pin ?? found}</code></p> : null}
                   {stdio && conn?.changed ? <p className="hint" role="note" data-testid="connector-changed">{found !== undefined && found !== pin
-                    ? <>{tr("connectors.changed", { name })} {tr("connectors.changedTo")} <code>{found}</code></> : tr("connectors.changedGone", { name })}</p> : null}
+                    ? <>{tr("connectors.changed", { name })} {labelGap(tr("connectors.changedTo"))}<code>{found}</code></> : tr("connectors.changedGone", { name })}</p> : null}
                   {stdio && server?.refused === undefined && !conn ? <p className="hint" data-testid="connector-local">{tr("connectors.localHint", { name })}</p> : null}
                   {server && server.envNames.length > 0 ? <p className="hint" data-testid="connector-env">{tr("connectors.envNames", { list: server.envNames.join(tr("common.listSep")) })}</p> : null}
                   {headers.length > 0 ? <p className="hint" data-testid="connector-headers">{tr("connectors.headerNames", { list: headers.join(tr("common.listSep")) })}</p> : null}
@@ -264,7 +265,7 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
                                 <code id={`${nameId}-tool-${ti}`}>{t.name}</code>
                               </label>
                               {hints.length > 0 ? <span className="hint" data-testid="connector-tool-hints">{` ${hints.join(" · ")}`}</span> : null}
-                              {t.description ? <ToolDescription text={t.description} toolId={`${nameId}-tool-${ti}`} /> : null}
+                              {t.description ? <ClipText text={t.description} labelId={`${nameId}-tool-${ti}`} testid="connector-tool-desc" className="hint connector-tool-desc" more="connectors.descMore" less="connectors.descLess" /> : null}
                             </li>
                           );
                         })}
@@ -296,19 +297,3 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
   );
 }
 
-/** #750 [automapal-orcie-fe-3]: descriptions past {@link DESC_SHORT} characters show their start and a More/Less toggle (readable by keyboard and touch). */
-const DESC_SHORT = 140;
-function ToolDescription({ text, toolId }: { text: string; toolId: string }) {
-  const tr = useT();
-  const [open, setOpen] = useState(false);
-  const descId = `${toolId}-desc`;
-  if (text.length <= DESC_SHORT) return <p className="hint connector-tool-desc" data-testid="connector-tool-desc">{text}</p>;
-  const cut = text.slice(0, DESC_SHORT).replace(/\s+\S*$/, "");
-  return (
-    <p className="hint connector-tool-desc" data-testid="connector-tool-desc">
-      <span id={descId}>{open ? text : `${cut}…`}</span>{" "}
-      <button type="button" className="link" data-testid="connector-tool-desc-more" aria-expanded={open} aria-controls={descId} aria-describedby={toolId}
-        onClick={() => setOpen(!open)}>{tr(open ? "connectors.descLess" : "connectors.descMore")}</button>
-    </p>
-  );
-}

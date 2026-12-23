@@ -1579,7 +1579,9 @@ select:disabled { opacity: .55; cursor: default; }
 .skills-list li, .profile-skills .hint { overflow-wrap: anywhere; }
 .create-form .skills-list li > p.hint { margin: 2px 0 0 26px; }
 .skills-folder { margin-top: 6px; }
-.skill-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* #750 [automapal-orcie-fe-3]: skill descriptions wrap; long ones get a More/Less toggle that is a 24px target. */
+.skill-desc { margin: 0; overflow-wrap: anywhere; }
+.skill-desc button.link { min-height: 24px; min-width: 24px; padding: 0 4px; }
 /* #642 slice 2 connectors [automapal-orcie-fe-4] */
 .connectors-list .connector { display: grid; gap: 4px; min-width: 0; }
 .connector-head { margin: 0; overflow-wrap: anywhere; }
