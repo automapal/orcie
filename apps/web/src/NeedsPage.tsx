@@ -162,10 +162,6 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   );
 }
 
-/**
- * #633 [automapal-orcie-fe-2]: a big-download approval said in the owner's language from the server's facts; the address is the
- * approval's action ("download <url>"). Anything else, or a request without the facts, keeps its own title and body. All plain text.
- */
 /** A card's first control, or the card's answer line once it is closed. */
 function cardFocus(r: RequestView): FocusTo {
   const open = r.state === "open" || r.state === "snoozed";
@@ -187,6 +183,10 @@ export function focusAfterAnswer(id: number, before: readonly RequestView[], row
   return card ? cardFocus(card) : { testid: "needs-empty" };
 }
 
+/**
+ * #633 [automapal-orcie-fe-2]: a big-download approval said in the owner's language from the server's facts; the address is the
+ * approval's action ("download <url>"). Anything else, or a request without the facts, keeps its own title and body. All plain text.
+ */
 export function requestText(r: RequestView, agentName: string, tr: (k: TKey, v?: TVars) => string): { title: string; body?: string } {
   const d = r.kind === "approval" ? r.download : undefined;
   if (!d) return { title: r.title, ...(r.body ? { body: r.body } : {}) };
@@ -215,8 +215,9 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
   const setConfirmApprove = (on: boolean) => setArmedFor(on ? cardKey : undefined);
   const open = r.state === "open" || r.state === "snoozed";
   const focusAfter = useFocusAfter();
-  /** #857 [automapal-orcie-fe-4]: `back` set for an answer. The page moves focus on success (this card may leave the list);
-   * on an error focus goes back to what was used, set before the busy flag clears so the render that follows moves it. */
+  /** #857 [automapal-orcie-fe-4]: `back` set for an answer, a dismiss or a snooze. The page moves focus on success (this card
+   * may leave the list); on an error focus goes back to what was used, set before the busy flag clears so the render that
+   * follows moves it. */
   async function run(f: () => Promise<RequestView | undefined>, back?: FocusTo) {
     setBusy(true); setError(undefined);
     const err = await act(f, back ? r.id : undefined);
@@ -224,6 +225,7 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
     setBusy(false); if (err) setError(err);
   }
   const answer = (f: () => Promise<RequestView | undefined>, back: FocusTo) => void run(f, back);
+  const here = (testid: string): FocusTo => ({ testid, rowTestid: "request-card", row: String(r.id), rowAttr: "id" });
   function sendText(e: FormEvent) {
     e.preventDefault();
     const t = text.trim();
@@ -283,15 +285,15 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
           {r.state === "open" ? (
             snooze ? (
               <span className="req-snooze" role="group" aria-label={tr("needs.snoozeFor")}>
-                {SNOOZES.map((s) => <button key={s.minutes} type="button" className="gs-link" data-testid="request-snooze-for" disabled={busy} onClick={() => void run(() => api.snoozeRequest(r.id, s.minutes))}>{tr(s.key)}</button>)}
+                {SNOOZES.map((s) => <button key={s.minutes} type="button" className="gs-link" data-testid="request-snooze-for" disabled={busy} onClick={() => answer(() => api.snoozeRequest(r.id, s.minutes), here("request-snooze-for"))}>{tr(s.key)}</button>)}
                 <button type="button" className="gs-link" onClick={() => setSnooze(false)}>{tr("common.cancel")}</button>
               </span>
             ) : <button type="button" className="gs-link" data-testid="request-snooze" onClick={() => setSnooze(true)}>{tr("needs.snooze")}</button>
           ) : null}
-          <button type="button" className="gs-link" data-testid="request-dismiss" disabled={busy} onClick={() => void run(() => api.dismissRequest(r.id))}>{tr("needs.dismiss")}</button>
+          <button type="button" className="gs-link" data-testid="request-dismiss" disabled={busy} onClick={() => answer(() => api.dismissRequest(r.id), here("request-dismiss"))}>{tr("needs.dismiss")}</button>
         </div>
       ) : r.kind === "fyi" && r.state === "fyi" ? (
-        <div className="req-tools"><button type="button" className="gs-link" data-testid="request-dismiss" disabled={busy} onClick={() => void run(() => api.dismissRequest(r.id))}>{tr("needs.dismiss")}</button></div>
+        <div className="req-tools"><button type="button" className="gs-link" data-testid="request-dismiss" disabled={busy} onClick={() => answer(() => api.dismissRequest(r.id), here("request-dismiss"))}>{tr("needs.dismiss")}</button></div>
       ) : null}
       {error ? <p className="error" role="alert" data-testid="request-error">{error}</p> : null}
     </li>
