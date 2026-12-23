@@ -3,10 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { CODEX_CLIENT_ID, createDeviceSignIns, credentialFrom, freshChatGPTCredential, startChatGPTLogin, testOpenAIIssuer } from "../src/adapters/chatgpt-login.js";
-import { createOpenAIProvider, openaiKind } from "../src/adapters/openai-provider.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { CODEX_CLIENT_ID, createDeviceSignIns, credentialFrom, freshChatGPTCredential, startChatGPTLogin, testOpenAIIssuer } from "../../src/adapters/chatgpt-login.js";
+import { createOpenAIProvider, openaiKind } from "../../src/adapters/openai-provider.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });

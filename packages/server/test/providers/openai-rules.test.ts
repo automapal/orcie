@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { allowedOpenAI, allowedOpenAIModel, openaiBodyRefusal, openaiRules, parseOpenAICredential } from "../src/adapters/openai-rules.js";
-import { anthropicRules, createModelLimiter, proxyModelCall, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
+import { allowedOpenAI, allowedOpenAIModel, openaiBodyRefusal, openaiRules, parseOpenAICredential } from "../../src/adapters/openai-rules.js";
+import { anthropicRules, createModelLimiter, proxyModelCall, type ModelProxyDeps } from "../../src/adapters/model-proxy.js";
 
 const enc = (o: unknown) => new TextEncoder().encode(JSON.stringify(o)).buffer as ArrayBuffer;
 /** The shape the pinned Codex sends (measured), with one of each measured item. */
