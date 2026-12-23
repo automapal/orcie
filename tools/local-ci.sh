@@ -128,12 +128,14 @@ if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
   else
     { if (ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser tools/e2e.sh) 2>&1; then rc=0; else rc=$?; fi; echo "$rc" > "$tmp_ci/e2e.rc"; } | tee "$tmp_ci/e2e.out"
     if [ "$(cat "$tmp_ci/e2e.rc")" != 0 ]; then
-      # "  ✘  704 [desktop] › tests/ui-live.spec.ts:113:3 › ...": the spec files; Playwright's --last-failed reruns just the failed tests.
+      # "  ✘  704 [desktop] › tests/ui-live.spec.ts:113:3 › ...": the spec files. Each whole file reruns, not --last-failed: a serial
+      # file's later tests need the earlier ones (3729c48: --last-failed ran ui-live's 113 and then 157 without its setup).
       sed 's/\x1b\[[0-9;]*m//g' "$tmp_ci/e2e.out" | sed -En 's/^ *✘ +[0-9]+ \[[^]]*\] › (tests\/[^ :]+\.spec\.ts):.*/\1/p' | sort -u > "$tmp_ci/e2e.files"
       n=$(wc -l < "$tmp_ci/e2e.files" | tr -d ' ')
       { [ "$n" -ge 1 ] && [ "$n" -le 5 ]; } || fail "e2e failed ($n failed spec files to rerun; 1 to 5 are rerun)"
-      echo "local CI: rerunning the failed e2e tests alone: $(tr '\n' ' ' < "$tmp_ci/e2e.files")"
-      (ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser tools/e2e.sh --last-failed) || fail "e2e failed again when the failed tests ran alone"
+      echo "local CI: rerunning the failed e2e spec files alone: $(tr '\n' ' ' < "$tmp_ci/e2e.files")"
+      # shellcheck disable=SC2046 # the spec paths have no spaces
+      (ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser tools/e2e.sh $(cat "$tmp_ci/e2e.files")) || fail "e2e failed again when the failed spec files ran alone"
       reran="$reran $(sed 's#^#packages/e2e/#' "$tmp_ci/e2e.files" | tr '\n' ' ')"
     fi
   fi
