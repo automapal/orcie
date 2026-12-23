@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
 
 // A scripted reply with an agent is taken only by that agent's turn, so a stray turn of another agent that starts first can't
 // eat it (release flake 786be1a on requests.spec). Unscripted-for replies keep their order for everyone.

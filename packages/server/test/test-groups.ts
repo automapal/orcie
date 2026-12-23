@@ -40,6 +40,10 @@
 //                     slice 21 ([automapal-orcie-be-4])
 //   server/http       test/http/ (the contract, the route table, static files, keep-alive and drain, release-check routes,
 //                     test switches), slice 22 ([automapal-orcie-be-4])
+//   server/hiring     test/hiring/ (hiring and its caps, hire plans, managers, the HR org), slice 23 ([automapal-orcie-be-4])
+//   server/files      test/files/ (uploads, file tools, orphan file bytes), slice 23 ([automapal-orcie-be-4])
+//   server/usage      test/usage/ (D120 usage and its route, usage buckets, by-model), slice 23 ([automapal-orcie-be-4])
+//   server/support    test/support/ (checks of the test helpers: the fake provider, the test RSA key), slice 23 ([automapal-orcie-be-4])
 //   server/listeners  every flat test/ file that starts a server or a real listener
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
@@ -48,7 +52,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The groups that are a folder of test/ (its name), each its own project; a folder of test/ not listed here runs in no project. */
-export const GROUP_FOLDERS = ["peers", "signin", "core", "cloud", "external", "members", "rooms", "browser", "win", "agent", "host", "local", "lan", "connectors", "providers", "runtime", "instance", "skills", "security", "tools", "router", "install", "ops", "http"] as const;
+export const GROUP_FOLDERS = ["peers", "signin", "core", "cloud", "external", "members", "rooms", "browser", "win", "agent", "host", "local", "lan", "connectors", "providers", "runtime", "instance", "skills", "security", "tools", "router", "install", "ops", "http", "hiring", "files", "usage", "support"] as const;
 type FolderGroup = (typeof GROUP_FOLDERS)[number];
 export type ServerGroup = FolderGroup | "listeners" | "units";
 export const SERVER_GROUPS: readonly ServerGroup[] = [...GROUP_FOLDERS, "listeners", "units"];
