@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { createHostTurns, hostFileRefusal, hostHookDecide, hostSearchRefusal, HOST_PRE_HOOK, type HostHookDeps } from "../src/adapters/host-hook.js";
+import { createHostTurns, hostFileRefusal, hostHookDecide, hostSearchRefusal, HOST_PRE_HOOK, type HostHookDeps } from "../../src/adapters/host-hook.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });

@@ -4,9 +4,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
-import type { HostSessions } from "../src/domain/host-agents.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
+import type { HostSessions } from "../../src/domain/host-agents.js";
 
 let srv: RunningServer; let dir: string; const stopped: string[] = [];
 const sessions: HostSessions = { state: () => "running", start: async () => "running", stop: async (id) => { stopped.push(id); }, check: async () => "running", known: () => ["h1", "h2"] };
