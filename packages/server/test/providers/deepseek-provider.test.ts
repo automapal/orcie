@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEEPSEEK_API, DEEPSEEK_KEY, deepseekRules, proxyModelCall, createModelLimiter } from "../src/adapters/model-proxy.js";
-import { cleanDeepSeekKey, deepseekProviderKeys } from "../src/adapters/deepseek-provider.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { DEEPSEEK_API, DEEPSEEK_KEY, deepseekRules, proxyModelCall, createModelLimiter } from "../../src/adapters/model-proxy.js";
+import { cleanDeepSeekKey, deepseekProviderKeys } from "../../src/adapters/deepseek-provider.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { PROVIDERS, defaultModel } from "@orcie/contract";
 import { usageCost } from "@orcie/contract";
-import { RELAXED_BROWSER_PROVIDERS } from "../src/domain/relaxed.js";
-import { crossProviderModels } from "../src/domain/provider-models.js";
-import { providerCommand } from "../src/cli/ops.js";
+import { RELAXED_BROWSER_PROVIDERS } from "../../src/domain/relaxed.js";
+import { crossProviderModels } from "../../src/domain/provider-models.js";
+import { providerCommand } from "../../src/cli/ops.js";
 
 // D138: what a DeepSeek agent's model calls may do on the way out, and what the owner's key does and doesn't touch.
 const KEY = "sk-" + "a1B2c3D4".repeat(4);

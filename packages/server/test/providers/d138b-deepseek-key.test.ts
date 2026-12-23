@@ -4,14 +4,14 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { deepseekProviderKeys, DEEPSEEK_KEY_HINT } from "../src/adapters/deepseek-provider.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { LAN_SECRET } from "../src/domain/lan-routes.js";
-import type { CredentialStore } from "../src/ports.js";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { deepseekProviderKeys, DEEPSEEK_KEY_HINT } from "../../src/adapters/deepseek-provider.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { LAN_SECRET } from "../../src/domain/lan-routes.js";
+import type { CredentialStore } from "../../src/ports.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 class StoreBackedDeepSeek extends FakeProvider {
   constructor(private readonly creds: CredentialStore) { super("deepseek"); }

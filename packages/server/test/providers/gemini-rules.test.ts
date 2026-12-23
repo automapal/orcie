@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { allowedGemini, geminiBodyRefusal, geminiRules, parseGeminiPath, parseGoogleCredential, unwrapCodeAssistLine, wrapForCodeAssist } from "../src/adapters/gemini-rules.js";
-import { createModelLimiter, proxyModelCall } from "../src/adapters/model-proxy.js";
+import { allowedGemini, geminiBodyRefusal, geminiRules, parseGeminiPath, parseGoogleCredential, unwrapCodeAssistLine, wrapForCodeAssist } from "../../src/adapters/gemini-rules.js";
+import { createModelLimiter, proxyModelCall } from "../../src/adapters/model-proxy.js";
 
 const buf = (o: unknown) => { const b = new TextEncoder().encode(JSON.stringify(o)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
 const CRED = JSON.stringify({ kind: "google", accessToken: "ya29.REAL-GOOGLE-ACCESS-TOKEN-abcdefghijk", refreshToken: "1//REAL-REFRESH-TOKEN-abcdefghijklmnop", projectId: "proj-1" });

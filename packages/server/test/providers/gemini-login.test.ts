@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { createGeminiSignIns, freshGoogleCredential, GEMINI_PROVIDER_ID } from "../src/adapters/gemini-login.js";
-import { createGeminiProvider } from "../src/adapters/gemini-provider.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import type { CredentialStore } from "../src/ports.js";
+import { createGeminiSignIns, freshGoogleCredential, GEMINI_PROVIDER_ID } from "../../src/adapters/gemini-login.js";
+import { createGeminiProvider } from "../../src/adapters/gemini-provider.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import type { CredentialStore } from "../../src/ports.js";
 
 const store = (): CredentialStore & { map: Map<string, string> } => {
   const map = new Map<string, string>();

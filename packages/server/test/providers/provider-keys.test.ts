@@ -3,14 +3,14 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { createOpenAIProvider, openaiProviderKeys } from "../src/adapters/openai-provider.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { ownerSession } from "../test-support/browser-auth.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { createOpenAIProvider, openaiProviderKeys } from "../../src/adapters/openai-provider.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 /** Signs in as the owner; enrols 2FA (first time) or passes it, so a second session can be the same owner's on another device. */
 let secret: Buffer | undefined; let step = Math.floor(Date.now() / 30_000);

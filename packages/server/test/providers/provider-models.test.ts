@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { PROVIDERS } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { checkModelFor, crossProviderModels } from "../src/domain/provider-models.js";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { checkModelFor, crossProviderModels } from "../../src/domain/provider-models.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 // P0 (plan row P): the model is one of the agent's provider's. D100 (test/d100-switch.test.ts): the provider can be switched.
 
@@ -204,7 +204,7 @@ describe("P0 over HTTP", () => {
 
 describe("provider_not_signed_in says where to sign in (lead, 2026-12-05)", () => {
   it("OpenAI points to Settings → AI providers; Claude to orcie setup", async () => {
-    const { providerNotSignedIn } = await import("../src/domain/provider-models.js");
+    const { providerNotSignedIn } = await import("../../src/domain/provider-models.js");
     expect(providerNotSignedIn("openai")).toEqual({ code: "provider_not_signed_in", error: "OpenAI isn't signed in: the owner can sign in under Settings → AI providers" });
     expect(providerNotSignedIn("claude").error).toBe("Claude isn't signed in: the owner can sign in under Settings → AI providers or with orcie provider signin claude");
   });
