@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { AgentMcpPick, LocalMcpView, McpConnectorView, McpServerView, McpToolView, VaultEntryView } from "./contract";
 import { formatDate } from "./i18n/dates";
+import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
 import { ago } from "./relativeTime";
 
@@ -57,6 +58,11 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
   const [saved, setSaved] = useState(false);
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
   const words = useRef(tr); words.current = tr;
+  /** #748: focus moves to the first new control when a button hides itself; each row's buttons are described by its name. */
+  const sectionRef = useRef<HTMLElement>(null);
+  const focusAfter = useFocusAfter(sectionRef);
+  const inRow = (row: string, testid: string) => focusAfter({ row, rowTestid: "connector", testid });
+  const idBase = useId();
 
   /** Errors every call can get; returns the text to show, or undefined when handled. */
   const failText = useCallback((e: unknown): string | undefined => {
@@ -143,9 +149,11 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
       setDropped((d) => ({ ...d, [row]: gone }));
       if (gone.length) setPick((p) => { const t = new Set(p.get(row) ?? []); gone.forEach((g) => t.delete(g)); return new Map(p).set(row, t); });
       setRemap((s) => { const n = new Set(s); n.delete(row); return n; });
+      inRow(row, "connector-refresh");
     } catch (e) {
       const text = stdio && e instanceof ApiError && e.code === "connector_failed" && !e.extra?.failedReason ? tr("connectors.err.failedLocal") : failText(e);
-      if (e instanceof ApiError && (e.code === "header_unmapped" || e.code === "env_unmapped" || e.code === "secrets_needed")) setRemap((s) => new Set(s).add(row));
+      if (e instanceof ApiError && (e.code === "header_unmapped" || e.code === "env_unmapped" || e.code === "secrets_needed")) { setRemap((s) => new Set(s).add(row)); inRow(row, "connector-entry"); }
+      else inRow(row, withSecrets ? "connector-connect" : "connector-refresh");
       if (text) setRowError((r) => ({ ...r, [row]: text }));
     } finally { setBusy(undefined); }
   };
@@ -156,9 +164,11 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
       const got = await api.setAgentMcp(agentId, picksOf(pick));
       setView((v) => v && { ...v, picked: got });
       setPick(pickMap(got)); touched.current = false; setSaved(true);
+      focusAfter({ testid: "connectors-saved" });
     } catch (e) {
       const text = failText(e);
       if (text) setSaveError(text);
+      focusAfter({ testid: "connectors-save" });
     } finally { setBusy(undefined); }
   };
 
@@ -168,7 +178,7 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
   ].filter((x): x is string => x !== undefined);
 
   return (
-    <section className="profile-skills" data-testid="connectors" aria-labelledby="connectors-title" aria-busy={loading || busy !== undefined || undefined}>
+    <section ref={sectionRef} className="profile-skills" data-testid="connectors" aria-labelledby="connectors-title" aria-busy={loading || busy !== undefined || undefined}>
       {head}
       <p className="hint">{tr("connectors.hint", { name })}</p>
       {loadError ? <p className="error" role="alert" data-testid="connectors-load-error">{loadError} <button type="button" className="link" onClick={() => void load()}>{tr("skills.retry")}</button></p> : null}
@@ -176,7 +186,8 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
       {view ? <>
         {rows.length === 0 ? <p className="hint" data-testid="connectors-none">{tr("connectors.none")}</p> : (
           <ul className="skills-list connectors-list" data-testid="connectors-list">
-            {rows.map(({ name: row, server, conn }) => {
+            {rows.map(({ name: row, server, conn }, i) => {
+              const nameId = `${idBase}-connector-${i}`;
               const stdio = (server?.transport ?? conn?.transport) === "stdio";
               const headers = server?.headerNames ?? Object.keys(conn?.headers ?? {});
               /** What Connect maps to vault entries: the headers of a remote server, the env names of a local one. */
@@ -190,7 +201,7 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
               const ticked = pick.get(row) ?? new Set<string>();
               return (
                 <li key={row} data-testid="connector" data-name={row} className="connector">
-                  <p className="connector-head"><strong>{row}</strong>
+                  <p className="connector-head"><strong id={nameId}>{row}</strong>
                     <span className="hint" data-testid="connector-meta"> · {tr(`connectors.transport.${server?.transport ?? conn?.transport ?? "http"}`)}{(server?.host ?? conn?.host) ? ` · ${server?.host ?? conn?.host}` : ""}
                       {server?.source.kind === "folder" ? ` · ${tr("skills.src.folder", { folder: server.source.folder })}` : ""}</span></p>
                   {stdio && (pin ?? found) !== undefined ? <p className="hint" data-testid="connector-command">{tr("connectors.command")} <code>{pin ?? found}</code></p> : null}
@@ -223,10 +234,10 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
                       ))}
                       {names.length > 0 && vault.length === 0 ? <p className="hint" data-testid="connector-no-vault">{tr("connectors.noVault")}</p> : null}
                       <div className="row">
-                        <button type="button" data-testid="connector-connect" disabled={busy !== undefined || !ready} onClick={() => void connect(row, names, true, stdio)}>
+                        <button type="button" data-testid="connector-connect" aria-describedby={nameId} disabled={busy !== undefined || !ready} onClick={() => void connect(row, names, true, stdio)}>
                           {busy === row ? tr("connectors.connecting") : tr("connectors.connect")}</button>
-                        {conn ? <button type="button" data-testid="connector-remap-cancel" disabled={busy !== undefined}
-                          onClick={() => setRemap((s) => { const n = new Set(s); n.delete(row); return n; })}>{tr("common.cancel")}</button> : null}
+                        {conn ? <button type="button" data-testid="connector-remap-cancel" aria-describedby={nameId} disabled={busy !== undefined}
+                          onClick={() => { setRemap((s) => { const n = new Set(s); n.delete(row); return n; }); inRow(row, "connector-remap"); }}>{tr("common.cancel")}</button> : null}
                       </div>
                       {!ready && names.length > 0 ? <p className="hint" data-testid="connector-unmapped">{tr(stdio ? "connectors.mapAllEnv" : "connectors.mapAll")}</p> : null}
                     </div>
@@ -235,21 +246,21 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
                     {Object.keys(mapped).length > 0 && !mapping ? <p className="hint" data-testid="connector-secrets">
                       {tr("connectors.secrets", { list: Object.entries(mapped).map(([h, m]) => `${h} → ${entryLabel(m.entry)}`).join(tr("common.listSep")) })}</p> : null}
                     <p className="hint" data-testid="connector-refreshed">
-                      {tr("connectors.refreshed", { n: conn.tools.length })} <time dateTime={conn.refreshedAt} title={conn.refreshedAt ? formatDate(conn.refreshedAt, FULL) : undefined}>{conn.refreshedAt ? ago(conn.refreshedAt) : ""}</time></p>
+                      {tr("connectors.refreshed", { n: conn.tools.length })}{conn.refreshedAt ? <> · <time dateTime={conn.refreshedAt} title={formatDate(conn.refreshedAt, FULL)}>{ago(conn.refreshedAt)}</time></> : null}</p>
                     {(dropped[row] ?? []).length > 0 ? <p className="hint" role="status" data-testid="connector-dropped">{tr("connectors.dropped", { list: dropped[row]!.join(tr("common.listSep")) })}</p> : null}
                     {conn.tools.length === 0 ? <p className="hint" data-testid="connector-no-tools">{tr("connectors.noTools")}</p> : (
                       <ul className="connector-tools" data-testid="connector-tools" aria-label={tr("connectors.toolsLabel", { server: row })}>
-                        {conn.tools.map((t) => {
+                        {conn.tools.map((t, ti) => {
                           const hints = toolHints(t);
                           return (
                             <li key={t.name} data-testid="connector-tool" data-name={t.name}>
                               <label className="check">
                                 <input type="checkbox" data-testid="connector-tool-pick" checked={ticked.has(t.name)} disabled={busy !== undefined}
                                   onChange={(e) => toggle(row, t.name, e.target.checked)} />
-                                <code>{t.name}</code>
+                                <code id={`${nameId}-tool-${ti}`}>{t.name}</code>
                               </label>
                               {hints.length > 0 ? <span className="hint" data-testid="connector-tool-hints">{` ${hints.join(" · ")}`}</span> : null}
-                              {t.description ? <p className="hint skill-desc" title={t.description}>{t.description}</p> : null}
+                              {t.description ? <ToolDescription text={t.description} toolId={`${nameId}-tool-${ti}`} /> : null}
                             </li>
                           );
                         })}
@@ -257,10 +268,10 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
                     )}
                     {!mapping && server?.refused === undefined ? (
                       <div className="row">
-                        <button type="button" data-testid="connector-refresh" disabled={busy !== undefined} onClick={() => void connect(row, names, false, stdio)}>
+                        <button type="button" data-testid="connector-refresh" aria-describedby={nameId} disabled={busy !== undefined} onClick={() => void connect(row, names, false, stdio)}>
                           {busy === row ? tr("connectors.connecting") : tr("connectors.refresh")}</button>
-                        {names.length > 0 ? <button type="button" data-testid="connector-remap" disabled={busy !== undefined}
-                          onClick={() => { setDrafts((d) => ({ ...d, [row]: { ...mapped } })); setRemap((s) => new Set(s).add(row)); }}>{tr("connectors.remap")}</button> : null}
+                        {names.length > 0 ? <button type="button" data-testid="connector-remap" aria-describedby={nameId} disabled={busy !== undefined}
+                          onClick={() => { setDrafts((d) => ({ ...d, [row]: { ...mapped } })); setRemap((s) => new Set(s).add(row)); inRow(row, "connector-entry"); }}>{tr("connectors.remap")}</button> : null}
                       </div>
                     ) : null}
                   </> : null}
@@ -275,8 +286,25 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
           <button type="button" data-testid="connectors-save" disabled={busy !== undefined} onClick={() => void save()}>{busy === "save" ? tr("profile.saving") : tr("connectors.save")}</button>
         ) : null}
         {saveError ? <p className="error" role="alert" data-testid="connectors-error">{saveError}</p> : null}
-        {saved ? <p className="hint" role="status" data-testid="connectors-saved">{tr("connectors.saved", { name })}</p> : null}
+        {saved ? <p className="hint" role="status" tabIndex={-1} data-testid="connectors-saved">{tr("connectors.saved", { name })}</p> : null}
       </> : null}
     </section>
+  );
+}
+
+/** #750 [automapal-orcie-fe-3]: descriptions past {@link DESC_SHORT} characters show their start and a More/Less toggle (readable by keyboard and touch). */
+const DESC_SHORT = 140;
+function ToolDescription({ text, toolId }: { text: string; toolId: string }) {
+  const tr = useT();
+  const [open, setOpen] = useState(false);
+  const descId = `${toolId}-desc`;
+  if (text.length <= DESC_SHORT) return <p className="hint connector-tool-desc" data-testid="connector-tool-desc">{text}</p>;
+  const cut = text.slice(0, DESC_SHORT).replace(/\s+\S*$/, "");
+  return (
+    <p className="hint connector-tool-desc" data-testid="connector-tool-desc">
+      <span id={descId}>{open ? text : `${cut}…`}</span>{" "}
+      <button type="button" className="link" data-testid="connector-tool-desc-more" aria-expanded={open} aria-controls={descId} aria-describedby={toolId}
+        onClick={() => setOpen(!open)}>{tr(open ? "connectors.descLess" : "connectors.descMore")}</button>
+    </p>
   );
 }
