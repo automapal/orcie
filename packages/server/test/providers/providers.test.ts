@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { openSqliteSessions } from "../../src/adapters/sqlite-sessions.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "orcie-")); dirs.push(d); return d; };

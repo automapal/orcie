@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { OPENROUTER_KEY, openrouterRules, proxyModelCall, createModelLimiter } from "../src/adapters/model-proxy.js";
-import { cleanOpenRouterKey, openrouterProviderKeys } from "../src/adapters/openrouter-provider.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { OPENROUTER_KEY, openrouterRules, proxyModelCall, createModelLimiter } from "../../src/adapters/model-proxy.js";
+import { cleanOpenRouterKey, openrouterProviderKeys } from "../../src/adapters/openrouter-provider.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
