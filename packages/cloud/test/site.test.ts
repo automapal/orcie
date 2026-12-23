@@ -62,4 +62,10 @@ describe("site/index.html downloads", () => {
     expect(html).not.toMatch(/<script|\son[a-z]+=|javascript:/i);
     expect(html).not.toContain("Coming soon");
   });
+  it("says it runs on your own computer, macOS or Linux, not only a Mac", () => {
+    const html = page();
+    expect(html).toContain("<h1>A team of AI agents, running on your own computer.</h1>");
+    expect(html).toContain("Early access · macOS and Linux");
+    expect(html).not.toMatch(/<title>[^<]*Mac<\/title>|<h1>[^<]*Mac[^<]*<\/h1>/);
+  });
 });
