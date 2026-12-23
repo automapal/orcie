@@ -38,8 +38,9 @@ DIND_IMAGE="docker:29.5.2-dind@sha256:6b9cd914eb9c6b342c040a49a27a5eb3804453bae6
 free_kb=""
 case "$(docker context show 2>/dev/null)" in
   colima*) prof="$(docker context show)"; prof="${prof#colima}"; prof="${prof#-}"
-    free_kb=$(colima ssh ${prof:+--profile "$prof"} -- df -Pk /var/lib/docker 2>/dev/null | awk 'NR==2 {print $4}') ;;
-  *) root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)
+    # `|| free_kb=""`: under pipefail a failed ssh would end the run here without a word, not with the message below.
+    free_kb=$(colima ssh ${prof:+--profile "$prof"} -- df -Pk /var/lib/docker 2>/dev/null | awk 'NR==2 {print $4}') || free_kb="" ;;
+  *) root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null) || root=""
     [ "$(uname -s)" = Linux ] && [ -d "$root" ] && free_kb=$(df -Pk "$root" | awk 'NR==2 {print $4}') ;;
 esac
 case "$free_kb" in ''|*[!0-9]*) fail "couldn't measure free space on the Docker disk, so nothing was pulled or built" ;; esac

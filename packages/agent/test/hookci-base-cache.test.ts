@@ -31,7 +31,7 @@ if [ "$1" = exec ]; then
 fi
 case "$1 $2" in
   "version "*) echo 29.5.2 ;;
-  "context show") echo default ;;
+  "context show") echo colima-ci ;;
   "info "*) echo "$s" ;;
   "image inspect") [ "$3" = --format ] || exit 1; [ -f "$(f $eng "$5")" ] && cat "$(f $eng "$5")" || exit 1 ;;
   "image ls") for x in "$s/$eng"/*; do [ -f "$x" ] && basename "$x" | sed 's/_/:/'; done; true ;;
@@ -43,6 +43,15 @@ case "$1 $2" in
   "load "*) read -r t k; printf '%s' "$k" > "$(f $eng "$t")" ;;
 esac
 exit 0
+`;
+// The free-space check (#3846, commander on a Mac): the fake docker names a colima context, so the script measures the Docker
+// disk with `colima ssh -- df`, answered here. It never reaches this machine's own docker context or its df, and the default-context
+// branch (Linux only, the DockerRootDir on this machine) isn't taken, so the run is the same on Linux and macOS.
+// $FAKE_STATE/colima-fail makes the measurement fail.
+const FAKE_COLIMA = `#!/bin/bash
+s="$FAKE_STATE"; echo "colima $*" >> "$s/calls"
+[ -f "$s/colima-fail" ] && exit 1
+printf 'Filesystem 1K-blocks Used Available Use%% Mounted\\nx 1 1 999999999 1%% /var/lib/docker\\n'
 `;
 
 function copyTree(to: string) {
@@ -72,6 +81,7 @@ beforeAll(() => {
   state = join(tmp, "state"); mkdirSync(join(state, "host"), { recursive: true });
   const bin = join(tmp, "bin"); mkdirSync(bin);
   writeFileSync(join(bin, "docker"), FAKE_DOCKER, { mode: 0o755 });
+  writeFileSync(join(bin, "colima"), FAKE_COLIMA, { mode: 0o755 });
   git("init", "-q"); git("add", "-A"); git("commit", "-qm", "c");
   const work = join(tmp, "work"); mkdirSync(work);
   env = { ...process.env, PATH: `${bin}:${process.env["PATH"]}`, FAKE_STATE: state, TMPDIR: work, ORCIE_LOCAL_CI_NEED_GB: "0" };
@@ -82,6 +92,7 @@ describe("tools/local-ci-docker.sh keeps the hook base image on this machine", (
   let key = "";
   it("cold: builds it in the run's engine, labelled with its key, saves it here, and hands the key to the jobs", () => {
     const { out, calls } = run();
+    expect(calls[calls.findIndex((c) => c.startsWith("colima "))]).toBe("colima ssh --profile ci -- df -Pk /var/lib/docker");
     key = /building the hook base image ([0-9a-f]{16}) /.exec(out)?.[1] ?? "";
     expect(key).toMatch(/^[0-9a-f]{16}$/);
     const img = `orcie-localci-hookci-base:${key}`;
@@ -134,6 +145,18 @@ describe("tools/local-ci-docker.sh keeps the hook base image on this machine", (
     expect(out).not.toContain("hook base image");
     expect(calls.filter((c) => c.includes("hookci-base"))).toEqual([]);
     expect(out).toContain("ORCIE_HOOKCI_BASE_KEY= runner orcie-ci-jobs");
+  });
+});
+
+describe("tools/local-ci-docker.sh stops when it can't measure the Docker disk", () => {
+  it("fails before any pull, build or run, and says so", () => {
+    reset(); writeFileSync(join(state, "colima-fail"), "");
+    try {
+      const r = spawnSync("bash", [join(repo, "tools/local-ci-docker.sh")], { cwd: repo, env, encoding: "utf8" });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("docker CI FAILED: couldn't measure free space on the Docker disk, so nothing was pulled or built");
+      expect(calls().filter((c) => /^(run|pull|build|volume|network) /.test(c))).toEqual([]);
+    } finally { rmSync(join(state, "colima-fail")); }
   });
 });
 
