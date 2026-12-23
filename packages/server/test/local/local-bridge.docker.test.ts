@@ -14,12 +14,12 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cliExec, createDockerRuntime } from "../src/adapters/docker-runtime.js";
-import { createLocalProvider } from "../src/adapters/local-provider.js";
-import { createLocalFetch } from "../src/adapters/local-fetch.js";
-import { probeLocal } from "../src/adapters/local-probe.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { accountCredentials } from "../src/domain/provider-accounts.js";
+import { cliExec, createDockerRuntime } from "../../src/adapters/docker-runtime.js";
+import { createLocalProvider } from "../../src/adapters/local-provider.js";
+import { createLocalFetch } from "../../src/adapters/local-fetch.js";
+import { probeLocal } from "../../src/adapters/local-probe.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { accountCredentials } from "../../src/domain/provider-accounts.js";
 
 const AGENT_IMAGE = process.env["ORCIE_LOCAL_AGENT_IMAGE"] ?? "";
 const LITELLM_IMAGE = process.env["ORCIE_LITELLM_IMAGE"] ?? "";
