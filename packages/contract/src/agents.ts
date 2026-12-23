@@ -516,8 +516,24 @@ export interface McpConnectorView {
  * `--header=Authorization: Bearer x`, as mcp-remote setups pass them; the name stays) become ARG_HIDDEN. Only the view: the
  * stored row and its pin keep the real args, which the sidecar runs. Hiding twice gives the same result, so the web can hide
  * again what the server already hid.
+ *
+ * #885 [automapal-orcie-be-4]: also hidden are
+ * - a secret flag's value that starts with "-" (`--api-key -abc123`), unless it reads as the next flag: `--word`, `-x` or
+ *   `--word=v`, letters and "-" only (so `--token --verbose` keeps `--verbose`);
+ * - the value of a short flag on the opt-in list `secretShortFlags` (`-k v`, `-k=v`). None is on it by default, since the same
+ *   letter is a secret for one tool and not for another (`-p 5432` is a port);
+ * - a URL path segment that reads as a token: 20 or more letters, digits, `_ - : ~ %`, with at least one letter and one digit
+ *   (a Slack or Discord webhook's last segment, Telegram's `bot<id>:<token>`); shorter or all-letter segments stay;
+ * - the login of a URL with no scheme (`user:pw@db.example.com`, also after `--flag=`);
+ * - a JSON arg's string value under a key with a secret word or "cookie" (`{"apiKey":"v"}`), the rest as written;
+ * - a well-known token on its own or after `NAME=` (`ghp_…`, `github_pat_…`, `xox?-…`, `sk-…`, `sk_live_…`, `glpat-…`, `AKIA…`,
+ *   `AIza…`, a JWT). Other bare strings stay: there is no telling a random-looking token from a random-looking name.
  */
 export const ARG_HIDDEN = "***";
+export interface HideArgSecretsOptions {
+  /** Short flags whose next arg (or `=` value) is a secret for this tool, e.g. ["-k"]. Opt-in: none by default. */
+  readonly secretShortFlags?: readonly string[];
+}
 const SECRET_WORD = "(?:key|token|secret|passwd|password|pwd|credentials?|auth)";
 const SECRET_FLAG = new RegExp(`^-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0-9_.-]*$`, "i");
 // The value runs to the end of the arg, across newlines too (`[\s\S]`; `.` stops at one) [automapal-orcie-be-3].
@@ -525,16 +541,32 @@ const SECRET_FLAG_EQ = new RegExp(`^(-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0
 const SECRET_ASSIGN = new RegExp(`^([A-Za-z_][A-Za-z0-9_]*${SECRET_WORD}[A-Za-z0-9_]*=)[\\s\\S]+$`, "i");
 // `Name: value` (an optional `--flag=` before it), the name with a secret word or "cookie"; `:` then `//` is a URL's, not a header's.
 const SECRET_HEADER = new RegExp(`^((?:-{1,2}[A-Za-z0-9_.-]+=)?[A-Za-z0-9_-]*(?:${SECRET_WORD}|cookie)[A-Za-z0-9_-]*\\s*:(?!//)\\s*)\\S[\\s\\S]*$`, "i");
+// #885: what reads as the next flag rather than a value that starts with "-".
+const FLAG_LIKE = /^(?:--[A-Za-z][A-Za-z-]*[A-Za-z]|-[A-Za-z])(?:=.*)?$/;
 const URL_IN_ARG = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#\s]*@)?([^?#\s]*)(\?[^#\s]*)?(#\S*)?/g;
+const PATH_TOKEN = /^(?=[^/]*[0-9])(?=[^/]*[A-Za-z])[A-Za-z0-9_\-:~%]{20,}$/;
+const hidePath = (rest: string) => rest.split("/").map((seg, i) => (i > 0 && PATH_TOKEN.test(seg) ? ARG_HIDDEN : seg)).join("/");
 const hideUrls = (a: string) => a.replace(URL_IN_ARG, (_m, scheme: string, user: string | undefined, rest: string, q: string | undefined, frag: string | undefined) =>
-  `${scheme}${user ? `${ARG_HIDDEN}@` : ""}${rest}${q ? `?${ARG_HIDDEN}` : ""}${frag ? `#${ARG_HIDDEN}` : ""}`);
-export function hideArgSecrets(args: readonly string[]): string[] {
+  `${scheme}${user ? `${ARG_HIDDEN}@` : ""}${hidePath(rest)}${q ? `?${ARG_HIDDEN}` : ""}${frag ? `#${ARG_HIDDEN}` : ""}`);
+// `user:pw@host` with no scheme, at the start or after `=`: the login goes, the host stays. `://` never matches (no "/" before "@").
+const SCHEMELESS_LOGIN = /(^|=)[^\s:/@=]+:[^\s/@]+@(?=[A-Za-z0-9[])/;
+const JSON_SECRET = new RegExp(`("[^"]*(?:${SECRET_WORD}|cookie)[^"]*"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"`, "gi");
+const KNOWN_TOKEN = /^(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abposr]-[\w-]{10,}|sk-[\w-]{16,}|[sr]k_(?:live|test)_\w{10,}|glpat-[\w-]{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|eyJ[\w-]+\.[\w-]+\.[\w-]+)$/;
+const ASSIGN = /^([A-Za-z_][A-Za-z0-9_.-]*=|-{1,2}[A-Za-z0-9_.-]+=)(.+)$/;
+
+export function hideArgSecrets(args: readonly string[], opts: HideArgSecretsOptions = {}): string[] {
+  const short = new Set(opts.secretShortFlags ?? []);
+  const secretFlag = (f: string) => SECRET_FLAG.test(f) || short.has(f);
   return args.map((a, i) => {
     const prev = i > 0 ? args[i - 1]! : "";
-    if (SECRET_FLAG.test(prev) && !a.startsWith("-")) return ARG_HIDDEN; // `--token v`: the value of the flag before
+    if (secretFlag(prev) && !FLAG_LIKE.test(a)) return ARG_HIDDEN; // `--token v`, `--api-key -abc123`: the value of the flag before
     const eq = SECRET_FLAG_EQ.exec(a) ?? SECRET_ASSIGN.exec(a) ?? SECRET_HEADER.exec(a);
     if (eq) return `${eq[1]}${ARG_HIDDEN}`;
-    return hideUrls(a);
+    const kv = ASSIGN.exec(a);
+    if (kv && short.has(kv[1]!.slice(0, -1))) return `${kv[1]}${ARG_HIDDEN}`; // `-k=v`
+    if (KNOWN_TOKEN.test(a)) return ARG_HIDDEN;
+    if (kv && KNOWN_TOKEN.test(kv[2]!)) return `${kv[1]}${ARG_HIDDEN}`;
+    return hideUrls(a).replace(SCHEMELESS_LOGIN, `$1${ARG_HIDDEN}@`).replace(JSON_SECRET, `$1"${ARG_HIDDEN}"`);
   });
 }
 /**
@@ -542,23 +574,36 @@ export function hideArgSecrets(args: readonly string[]): string[] {
  * be cleaned of them too: each whole value, a header value's part after its scheme (`Bearer x` → `x`), and a URL's user part,
  * query, fragment and each query value.
  */
-export function argSecretValues(args: readonly string[]): string[] {
+export function argSecretValues(args: readonly string[], opts: HideArgSecretsOptions = {}): string[] {
+  const short = new Set(opts.secretShortFlags ?? []);
+  const secretFlag = (f: string) => SECRET_FLAG.test(f) || short.has(f);
   const out: string[] = [];
   const add = (v: string) => {
     out.push(v);
     const m = /^[A-Za-z]+\s+(\S[\s\S]*)$/.exec(v);
     if (m) out.push(m[1]!);
   };
+  const login = (l: string) => { out.push(l); for (const p of l.split(":")) out.push(p); };
+  // The same branches, in the same order, as hideArgSecrets (#885 [automapal-orcie-be-4]: dash-leading values, opt-in short
+  // flags, well-known tokens, URL path tokens, scheme-less logins and JSON values too).
   args.forEach((a, i) => {
     const prev = i > 0 ? args[i - 1]! : "";
-    if (SECRET_FLAG.test(prev) && !a.startsWith("-")) return add(a);
+    if (secretFlag(prev) && !FLAG_LIKE.test(a)) return add(a);
     const eq = SECRET_FLAG_EQ.exec(a) ?? SECRET_ASSIGN.exec(a) ?? SECRET_HEADER.exec(a);
     if (eq) return add(a.slice(eq[1]!.length));
+    const kv = ASSIGN.exec(a);
+    if (kv && short.has(kv[1]!.slice(0, -1))) return add(kv[2]!);
+    if (KNOWN_TOKEN.test(a)) return add(a);
+    if (kv && KNOWN_TOKEN.test(kv[2]!)) return add(kv[2]!);
     for (const m of a.matchAll(URL_IN_ARG)) {
-      if (m[2]) { out.push(m[2].slice(0, -1)); for (const p of m[2].slice(0, -1).split(":")) out.push(p); }
+      if (m[2]) login(m[2].slice(0, -1));
+      m[3]!.split("/").forEach((seg, j) => { if (j > 0 && PATH_TOKEN.test(seg)) out.push(seg); });
       if (m[4]) { out.push(m[4].slice(1)); for (const kv of m[4].slice(1).split("&")) out.push(kv, kv.slice(kv.indexOf("=") + 1)); }
       if (m[5]) out.push(m[5].slice(1));
     }
+    const sl = SCHEMELESS_LOGIN.exec(a);
+    if (sl) login(sl[0].slice(sl[1]!.length, -1));
+    for (const m of a.matchAll(JSON_SECRET)) out.push(m[0].slice(m[1]!.length + 1, -1));
   });
   return [...new Set(out.filter((v) => v && v !== ARG_HIDDEN))].sort((x, y) => y.length - x.length);
 }
