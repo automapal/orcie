@@ -1,8 +1,9 @@
 // C3 (D82) part 1, the owner's share screen over real HTTP and a real pairing (docs/design/c3-shared-agents.md §5, tests 8–10):
 // a fresh pairing shares nothing; PUT shares with a new random ref and is idempotent; DELETE unshares and a re-share makes a new ref;
-// a pairing not yet confirmed can't be shared with; cutting drops the shares; the per-agent total peer budget is 1..99.
+// a pairing not yet confirmed can't be shared with; cutting drops the shares; the per-agent total peer budget is 1..99; an owner
+// session without two-step and a member are refused (test 8, [automapal-orcie-be-2]).
 // Author: automapal-orcie-be.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -92,6 +93,37 @@ describe("C3 share routes", () => {
     expect((await a.call("GET", `/api/peers/00000000-0000-4000-8000-000000000000/shared-agents`)).status).toBe(404);
     expect((await a.call("PUT", `/api/peers/${p}/shared-agents/00000000-0000-4000-8000-000000000000`, {})).status).toBe(404);
     expect((await a.call("PUT", `/api/peers/${p}/shared-agents/${ada}`, {}, { "x-csrf-token": "wrong" })).status).toBe(403);
+  });
+
+  it("§13 test 8 [automapal-orcie-be-2]: the share routes refuse an owner session without two-step and a member's session", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const p = await pair(a, b);
+    const ada = await agent(a, "Ada");
+    const token = readFileSync(join(a.dir, "service-token"), "utf8").trim();
+    const login = async (as: Record<string, string>) => {
+      const l = await fetch(`${a.srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(as) });
+      const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
+      const csrf = ((await (await fetch(`${a.srv.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+      return { cookie, csrf };
+    };
+    const as = (s: { cookie: string; csrf: string }, method: string, path: string) =>
+      fetch(`${a.srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(method === "GET" ? {} : { body: "{}" }) });
+    // A member, approved by the owner.
+    const mem = await login({ as: "person", email: "m@example.com" });
+    const people = (await a.get("/api/people")).people as Array<{ id: string; email: string }>;
+    expect((await a.call("POST", `/api/people/${people.find((x) => x.email === "m@example.com")!.id}/approve`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
+    // The owner signed in again, two-step not passed in this session (the owner has it set up).
+    const half = await login({ as: "owner" });
+    // Two-step missing: 403 2fa_required. A member: 404, since owner-only routes are not shown to members at all.
+    for (const [s, status, error] of [[half, 403, "2fa_required"], [mem, 404, "not_found"]] as const) {
+      for (const [m, path] of [["GET", `/api/peers/${p}/shared-agents`], ["PUT", `/api/peers/${p}/shared-agents/${ada}`], ["DELETE", `/api/peers/${p}/shared-agents/${ada}`]] as const) {
+        const r = await as(s, m, path);
+        expect([r.status, (await j(r)).error], `${m} ${path}`).toEqual([status, error]);
+      }
+    }
+    expect(refOf(a, p, ada)).toBeUndefined(); // nothing was shared by the refused calls
+    // The same routes work for the owner's two-step session, so the refusals above are the session's, not the route's.
+    expect((await a.call("PUT", `/api/peers/${p}/shared-agents/${ada}`, {})).status).toBe(200);
   });
 
   it("cutting the pairing drops its shares", async () => {
