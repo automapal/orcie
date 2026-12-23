@@ -6,16 +6,16 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { NOTICE_REASONS, cleanNoticeParams, isNoticeReason } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { failureReason } from "../src/domain/conversation-router.js";
-import { ConnectorError } from "../src/adapters/https-connector.js"; // re-exported from ports (#229 s8)
-import { CONNECTOR_RATE } from "../src/adapters/connected-provider.js";
-import { guestRestricted } from "../src/domain/guest-restricted.js";
-import { createBrowserOffNotice } from "../src/domain/browser-off.js";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { failureReason } from "../../src/domain/conversation-router.js";
+import { ConnectorError } from "../../src/adapters/https-connector.js"; // re-exported from ports (#229 s8)
+import { CONNECTOR_RATE } from "../../src/adapters/connected-provider.js";
+import { guestRestricted } from "../../src/domain/guest-restricted.js";
+import { createBrowserOffNotice } from "../../src/domain/browser-off.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 const dirs: string[] = [];
 let srv: RunningServer | undefined;
@@ -132,7 +132,7 @@ describe("#183 the reason helpers and ports", () => {
 // "system") names its reason, except the three that are not notices: wake-ups and help resumes are prompts to the agent, and a
 // reminder is the agent's own note. Every code in the contract is used somewhere, so none is dead.
 describe("#183 guard: no notice without a reason", () => {
-  const src = join(__dirname, "..", "src");
+  const src = join(__dirname, "..", "..", "src");
   const files = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? files(p) : p.endsWith(".ts") ? [p] : []; });
   const all = files(src).map((p) => ({ p, s: readFileSync(p, "utf8") }));
   it("every senderRole \"system\" message in src carries noticeReason (or reasonFields), apart from wake, help-resume and reminder", () => {

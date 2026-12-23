@@ -2,20 +2,20 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { addressing, wakeTargets } from "../src/domain/addressing.js";
-import { createScheduler } from "../src/domain/scheduler.js";
-import { IMITATION_PLACEHOLDER, classifyAsk, messageLine, nameOnly, replyToPost, wakeNote } from "../src/domain/turns.js";
-import { createRouter, type Router } from "../src/domain/conversation-router.js";
-import { platformRules } from "../src/domain/profile.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { agentPairResolver, createToolHandlers } from "../src/domain/agent-tools.js";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
-import { openSqliteMirrors } from "../src/adapters/sqlite-mirrors.js";
-import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
-import type { AiProvider, SessionRef, Store, TurnEvent, ToolHandler } from "../src/ports.js";
+import { addressing, wakeTargets } from "../../src/domain/addressing.js";
+import { createScheduler } from "../../src/domain/scheduler.js";
+import { IMITATION_PLACEHOLDER, classifyAsk, messageLine, nameOnly, replyToPost, wakeNote } from "../../src/domain/turns.js";
+import { createRouter, type Router } from "../../src/domain/conversation-router.js";
+import { platformRules } from "../../src/domain/profile.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { agentPairResolver, createToolHandlers } from "../../src/domain/agent-tools.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { openSqliteMemory } from "../../src/adapters/sqlite-memory.js";
+import { openSqliteMirrors } from "../../src/adapters/sqlite-mirrors.js";
+import { openSqliteSessions } from "../../src/adapters/sqlite-sessions.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
+import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
+import type { AiProvider, SessionRef, Store, TurnEvent, ToolHandler } from "../../src/ports.js";
 
 const members = [{ id: "ada", name: "Ada" }, { id: "bo", name: "Bo" }, { id: "cy", name: "Cy Young" }];
 
@@ -1494,7 +1494,7 @@ describe("activity events (web-ui design §8.3)", () => {
     expect(seen.filter((e) => e.update).map((e) => e.update.ok)).toEqual([false]);
   });
   it("keeps summaries to 120 characters and plain text", async () => {
-    const { activitySummary } = await import("../src/domain/activity.js");
+    const { activitySummary } = await import("../../src/domain/activity.js");
     const s = activitySummary("mcp__orcie__recall", { query: "a\u0000b\u2028c " + "y".repeat(500) });
     expect([...s].length).toBeLessThanOrEqual(120);
     expect(s.startsWith('recall "a b c y')).toBe(true);
@@ -2384,8 +2384,8 @@ describe("D93: full context everywhere; taint, not hiding, protects (owner 2026-
 
 describe("room discipline is generic (owner #100: for any owner's agents, not only a software team)", () => {
   it("names no commits, CI, branches or pushes, in the rules or the wake line", async () => {
-    const { ROOM_RULES } = await import("../src/domain/profile.js");
-    const { ROOM_WAKE_RULE } = await import("../src/domain/turns.js");
+    const { ROOM_RULES } = await import("../../src/domain/profile.js");
+    const { ROOM_WAKE_RULE } = await import("../../src/domain/turns.js");
     for (const t of [ROOM_RULES, ROOM_WAKE_RULE]) expect(t).not.toMatch(/\b(commit|CI|branch|push|PR|hash)\b/i);
     expect(ROOM_RULES).toContain("NO_REPLY");
     expect(ROOM_RULES).toContain("at most 5 lines");
@@ -2394,7 +2394,7 @@ describe("room discipline is generic (owner #100: for any owner's agents, not on
 
 describe("signed work, but not in chat (owner, 2026-12-09: the room already shows the sender)", () => {
   it("asks for a signature outside the chat and tells the agent not to sign chat replies", async () => {
-    const { signRules } = await import("../src/domain/profile.js");
+    const { signRules } = await import("../../src/domain/profile.js");
     const t = signRules("Ada");
     expect(t).toContain("outside this chat");
     expect(t).toContain("Chat messages need no signature");
