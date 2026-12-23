@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { builtinSummary } from "../src/domain/activity.js";
-import { createRedactor } from "../src/domain/redact.js";
+import { builtinSummary } from "../../src/domain/activity.js";
+import { createRedactor } from "../../src/domain/redact.js";
 
 // QA on 4f5a2ab: the agent used to cut a tool's detail to 100 characters before the server's vault redactor saw it, so a
 // secret across the cut arrived as a fragment that never matched. The agent now sends it whole; the server redacts, then cuts.

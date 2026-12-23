@@ -6,18 +6,18 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRedactor, REDACT_MAX_DEPTH, REDACTED, redactDeep, type RedactSecret } from "../src/domain/redact.js";
-import { createRouter, type Router } from "../src/domain/conversation-router.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { createToolHandlers } from "../src/domain/agent-tools.js";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
-import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
-import { openSqliteVault, type VaultStore } from "../src/adapters/sqlite-vault.js";
-import { openServerKey } from "../src/adapters/server-key.js";
-import type { AiProvider, SessionRef, Store, ToolHandler, TurnEvent } from "../src/ports.js";
+import { createRedactor, REDACT_MAX_DEPTH, REDACTED, redactDeep, type RedactSecret } from "../../src/domain/redact.js";
+import { createRouter, type Router } from "../../src/domain/conversation-router.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { createToolHandlers } from "../../src/domain/agent-tools.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { openSqliteMemory } from "../../src/adapters/sqlite-memory.js";
+import { openSqliteSessions } from "../../src/adapters/sqlite-sessions.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
+import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
+import { openSqliteVault, type VaultStore } from "../../src/adapters/sqlite-vault.js";
+import { openServerKey } from "../../src/adapters/server-key.js";
+import type { AiProvider, SessionRef, Store, ToolHandler, TurnEvent } from "../../src/ports.js";
 
 const G = "GrantedPass-1234";          // granted to the agent
 const U = "UngrantedPass-5678";        // in the workspace, not granted
@@ -265,7 +265,7 @@ describe("vault store: redactionSecrets", () => {
     expect(vault.redactionSecrets("someone-else").every((s) => !s.granted)).toBe(true);
   });
   it("the server wires it into the router (wiring)", () => {
-    const server = readFileSync(join(__dirname, "../src/adapters/http/server.ts"), "utf8");
+    const server = readFileSync(join(__dirname, "../../src/adapters/http/server.ts"), "utf8");
     expect(server).toContain("redactionFor: (id) => vault?.redactionSecrets(id) ?? [],");
   });
 });
