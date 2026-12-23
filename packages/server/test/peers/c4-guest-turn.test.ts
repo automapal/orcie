@@ -183,11 +183,10 @@ describe("C4 guest turns", () => {
     for (const secret of ["DM-LINE-C4T18", "DM-NOTE-C4T18", "ROOM-NOTE-C4T18", "keep this"]) expect(t.prompt, secret).not.toContain(secret);
   }, 90_000); // its own budget: four turns plus a netroom round trip, slow at release-run load
 
-  // C4 spec §9 test 6 (c4-rooms.md:104) says the guest's turn is tainted and read-blind, every tool refused but `still_working`.
-  // The gate today gives a mirror turn no tool at all (guestRestricted, 83479704; restricted-turn.test.ts) and the still_working
-  // handler refuses outside the owner's DM and in any tainted turn, so still_working is refused here too: that half is an open
-  // question to the lead, and this test pins the code as it is. A script reply holds at most 5 tools, so two host lines.
-  it("C4 test 6 [automapal-orcie-be-3]: a guest turn is tainted and read-blind: vault, memory write, hire, recall, read_room, a file read and a shell command are all refused", async () => {
+  // C4 spec §9 test 6 (c4-rooms.md:104): the guest's turn is tainted and read-blind, so every tool is refused, still_working too.
+  // The gate gives a mirror turn no tool at all (guestRestricted, 83479704; restricted-turn.test.ts) and the still_working handler
+  // refuses in any tainted turn (lead's ruling, #3498). A script reply holds at most 5 tools, so two host lines.
+  it("C4 test 6 [automapal-orcie-be-3]: a guest turn is tainted and read-blind: vault, memory write, hire, recall, read_room, a file read, a shell command and still_working are all refused", async () => {
     const { a, b, rid, mirror, bAgent } = await sharedRoom();
     const mirrorTurn = async (text: string, id: string, tools: { name: string; args: unknown }[]) => {
       const n = (await turnsOf(b)).length;
