@@ -3,11 +3,11 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { createProviderSetup, plainError, type SetupReport } from "../src/domain/provider-setup.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { createProviderSetup, plainError, type SetupReport } from "../../src/domain/provider-setup.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
 import type { ProviderSetupStatus } from "@orcie/contract";
 
 describe("createProviderSetup (the state machine)", () => {

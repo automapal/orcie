@@ -2,7 +2,7 @@
 // ORCIE_SUDO_IMAGE (a local agent image built from packages/agent/Dockerfile). The fake-engine tests passed while sudo was broken
 // (commander on acceptance, cee94d0: no /etc/shadow line, so pam_unix refused the account); this runs the real thing.
 import { afterAll, describe, expect, it } from "vitest";
-import { agentSecurityFlags, cliExec, createDockerRuntime, SUDO_RO_DIRS, sudoUserScript } from "../src/adapters/docker-runtime.js";
+import { agentSecurityFlags, cliExec, createDockerRuntime, SUDO_RO_DIRS, sudoUserScript } from "../../src/adapters/docker-runtime.js";
 
 const ON = process.env["ORCIE_SUDO_DOCKER"] === "1";
 const IMAGE = process.env["ORCIE_SUDO_IMAGE"] ?? "";

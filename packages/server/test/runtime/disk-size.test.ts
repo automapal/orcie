@@ -3,14 +3,14 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { createClaudeProvider } from "../src/adapters/claude-provider.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { DiskTooSmall } from "../src/adapters/agent-disks.js";
-import { createAgentContainers } from "../src/domain/agent-containers.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { checkResourceChange } from "../src/domain/resources.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { createClaudeProvider } from "../../src/adapters/claude-provider.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { DiskTooSmall } from "../../src/adapters/agent-disks.js";
+import { createAgentContainers } from "../../src/domain/agent-containers.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { checkResourceChange } from "../../src/domain/resources.js";
 
 const HOST = { cpus: 8, memoryMb: 16384 };
 
