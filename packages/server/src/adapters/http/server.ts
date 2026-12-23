@@ -5581,6 +5581,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const agent = typeof agentIdRaw === "string" ? store.agent(agentIdRaw) : undefined;
             if (agentIdRaw === undefined) return send(res, 400, { error: "a local connector is connected through an agent's connector sidecar: send agentId", code: "agent_needed" });
             if (!agent) return send(res, 404, { error: "not_found", code: "not_found" });
+            // [automapal-orcie-be-2] As with an http connector's origin: the stored env mapping hands vault values to the pinned
+            // command only. A changed pin (another command, args or env names) needs the mapping sent again.
+            if (before?.stdio && rawSecrets === undefined && before.stdio.pin !== found.pin && found.envNames.length > 0) return send(res, 409, { error: "this local connector now runs another command: map its env values to vault entries again", code: "secrets_needed" });
             const env: Record<string, { entry: string }> = {};
             for (const [n, m] of Object.entries((rawSecrets as Record<string, unknown> | undefined) ?? before?.stdio?.env ?? {})) {
               const o = m as Record<string, unknown> | null;
@@ -5621,8 +5624,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           } else target = before?.url;
           if (!target) return send(res, 404, { error: "no MCP server with this name was found: give its https URL", code: "not_found" });
           // [automapal-orcie-be-3] #642: the stored mapping sends a vault secret, so it is reused only at the origin it was given for.
-          // A new origin (an edited ~/.claude.json, a body url) needs the secrets sent again.
-          if (before && rawSecrets === undefined && new URL(target).origin !== new URL(before.url).origin) return send(res, 409, { error: "this connector now points at another server: map its headers to vault entries again", code: "secrets_needed" });
+          // A new origin (an edited ~/.claude.json, a body url) needs the secrets sent again. A stored local connector has no URL
+          // and no header mapping to reuse [automapal-orcie-be-2].
+          if (before && !before.stdio && rawSecrets === undefined && new URL(target).origin !== new URL(before.url).origin) return send(res, 409, { error: "this connector now points at another server: map its headers to vault entries again", code: "secrets_needed" });
           const mapped: Record<string, HeaderSecret> = {};
           for (const [h, m] of Object.entries((rawSecrets as Record<string, unknown> | undefined) ?? before?.headers ?? {})) {
             const o = m as Record<string, unknown> | null;

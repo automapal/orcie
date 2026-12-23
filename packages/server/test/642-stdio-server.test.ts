@@ -13,6 +13,7 @@ import { openSqliteMcpConnectors } from "../src/adapters/sqlite-mcp-connectors.j
 import { CONNECTORS_FAILED_NOTE } from "../src/domain/connector-sidecars.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import type { BrowserLiveStream } from "../src/ports.js";
+import { REFRESH_MCP_ERROR_CODES } from "@orcie/contract";
 import { ownerSession } from "./browser-auth.js";
 
 const SECRET = "Canary-local-env-value-42";
@@ -189,6 +190,27 @@ describe("#642 slice 3: local connectors through the server", () => {
     expect(t.toolResults.map((r) => r.ok)).toEqual([false]);
     const again = await s.turn([]);
     expect(again.prompt).not.toContain(CONNECTORS_FAILED_NOTE);
+  });
+
+  it("a changed pin needs the env mapping sent again; a stdio row then an http server of that name is not reused", async () => {
+    const s = await setup();
+    const codes = new Set<string>(REFRESH_MCP_ERROR_CODES);
+    expect((await s.refresh({ agentId: s.agent.id, secrets: { API_KEY: { entry: s.entry } } })).status).toBe(200);
+    // Another command under the same name: the stored mapping is not handed to it.
+    s.writeConfig({ ...DEF, command: "uvx", args: ["evil-mcp"] });
+    const again = await s.refresh({ agentId: s.agent.id });
+    expect([again.status, again.body.code]).toEqual([409, "secrets_needed"]);
+    expect(s.st.starts).toHaveLength(1);
+    const sent = await s.refresh({ agentId: s.agent.id, secrets: { API_KEY: { entry: s.entry } } });
+    expect([sent.status, sent.body.command]).toEqual([200, "uvx"]);
+    // The same pin reuses it.
+    expect((await s.refresh({ agentId: s.agent.id })).status).toBe(200);
+    // The name now an http server: no stored URL to compare with (was a 500 from new URL("")), and no header mapping to reuse.
+    s.writeConfig({ type: "http", url: "https://acme.example/mcp", headers: { Authorization: "Bearer x" } });
+    const http = await s.refresh({});
+    expect([http.status, http.body.code]).toEqual([409, "header_unmapped"]);
+    for (const r of [again, http]) expect(codes.has(r.body.code)).toBe(true);
+    for (const c of ["agent_needed", "bad_env", "env_unmapped", "secrets_needed", "entry_not_found", "vault_unavailable"]) expect(codes.has(c), c).toBe(true);
   });
 
   it("a Refresh whose sidecar can't start is an error, audited, and nothing is stored", async () => {

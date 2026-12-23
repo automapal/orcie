@@ -525,8 +525,11 @@ export interface RefreshMcpView extends McpConnectorView { readonly dropped: rea
  * Refresh's refusal codes [automapal-orcie-be-3]. `secrets_needed` (409): the target's origin is not the stored one (the URL
  * changed in the owner's config, the body or neither) and no `secrets` were sent, so the stored mapping is not reused there:
  * send `secrets` again for the new server.
+ * A local (stdio) server [automapal-orcie-be-2]: `agent_needed` (400) no agentId was sent; `bad_env` (400) a mapped name is not
+ * one the server reads; `env_unmapped` (409, with `env`) an env value has no vault entry; `secrets_needed` (409) the pin changed
+ * and no `secrets` were sent.
  */
-export const REFRESH_MCP_ERROR_CODES = ["bad_name", "bad_body", "bad_folder", "bad_url", "bad_header", "connector_refused", "not_found", "secrets_needed", "header_unmapped", "vault_unavailable", "entry_not_found", "connector_failed"] as const;
+export const REFRESH_MCP_ERROR_CODES = ["bad_name", "bad_body", "bad_folder", "bad_url", "bad_header", "connector_refused", "not_found", "secrets_needed", "header_unmapped", "vault_unavailable", "entry_not_found", "connector_failed", "agent_needed", "bad_env", "env_unmapped"] as const;
 export type RefreshMcpErrorCode = (typeof REFRESH_MCP_ERROR_CODES)[number];
 
 /** #229: a connected agent's service sign-in as the owner sees it. Nothing else about the credential is ever shown. */
