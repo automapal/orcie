@@ -1,0 +1,28 @@
+// #191: a local MCP server's args as shown hide a URL's login and query and a key/token/secret/password flag's value.
+// Author: [automapal-orcie-be-3]
+import { describe, expect, it } from "vitest";
+import { ARG_HIDDEN as H, hideArgSecrets } from "../src/index.js";
+
+describe("#191 hideArgSecrets", () => {
+  it("hides a URL's user name, password, query and fragment, keeping its scheme, host and path", () => {
+    expect(hideArgSecrets(["postgresql://app:hunter2@db.example:5432/app?sslmode=require#x"])).toEqual([`postgresql://${H}@db.example:5432/app?${H}#${H}`]);
+    expect(hideArgSecrets(["https://api.example/v1?key=abc"])).toEqual([`https://api.example/v1?${H}`]);
+    expect(hideArgSecrets(["--db=redis://:pw@cache.example"])).toEqual([`--db=redis://${H}@cache.example`]);
+    expect(hideArgSecrets(["https://api.example/v1"])).toEqual(["https://api.example/v1"]);
+  });
+  it("hides the value of a key/token/secret/password flag, in --flag=v and --flag v form", () => {
+    expect(hideArgSecrets(["--api-key=BSA1", "--token", "t0k", "-p", "5432", "--client-secret", "s", "--password=x", "--auth", "Bearer z"]))
+      .toEqual([`--api-key=${H}`, "--token", H, "-p", "5432", "--client-secret", H, `--password=${H}`, "--auth", H]);
+    expect(hideArgSecrets(["--accessToken=a", "--GITHUB_TOKEN", "b"])).toEqual([`--accessToken=${H}`, "--GITHUB_TOKEN", H]);
+  });
+  it("hides an env-style NAME=value whose name is a secret's", () => {
+    expect(hideArgSecrets(["DB_PASSWORD=pw", "API_KEY=k", "LOG_LEVEL=debug"])).toEqual([`DB_PASSWORD=${H}`, `API_KEY=${H}`, "LOG_LEVEL=debug"]);
+  });
+  it("leaves a flag that takes no value, and the next flag after a secret one, as they are", () => {
+    expect(hideArgSecrets(["-y", "@acme/mcp@1", "--token", "--verbose", "--port", "8080"])).toEqual(["-y", "@acme/mcp@1", "--token", "--verbose", "--port", "8080"]);
+  });
+  it("hiding twice gives the same result (the web hides what the server already hid)", () => {
+    const args = ["postgresql://a:b@h/d?x=1", "--token", "t", "--key=k", "SECRET=s"];
+    expect(hideArgSecrets(hideArgSecrets(args))).toEqual(hideArgSecrets(args));
+  });
+});

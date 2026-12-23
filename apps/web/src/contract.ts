@@ -5,6 +5,7 @@ export type { AgentActivityRow, AgentActivityView } from "@orcie/contract";
 export type { MessageView, StreamEvent, AgentStatus, NoticeCode, ConversationView, ThreadSummary } from "@orcie/contract";
 export { connectErrorText, CONNECT_ERROR_CODES } from "@orcie/contract";
 export { retriable } from "@orcie/contract"; // D128
+export { hideArgSecrets, ARG_HIDDEN } from "@orcie/contract"; // #191
 export { ID_PATTERN, isValidId, isValidSeq, assertNever, noticeVisibleToMembers, countsTowardOwnerUnread, CSRF_HEADER } from "@orcie/contract";
 export type { SessionBody, PostMessageBody, MessagesQuery, AgentView, CreateAgentBody, CreateRoomBody } from "@orcie/contract";
 export { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, ROOM_NOTE_MAX } from "@orcie/contract";

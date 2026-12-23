@@ -80,6 +80,16 @@ describe("#642 Settings → Skills", () => {
     expect(within(files).getByTestId("skills-settings-mcp-meta").querySelector("code")!.textContent).toBe('node server.js --root "My Files" ""');
   });
 
+  it("hides a URL's login and query and a token flag's value in a stdio server's command line", async () => {
+    // #191 [automapal-orcie-be-3]: the server hides them too; commandLine() hides them again so the screen never shows one.
+    const { api } = fakeApi((u) => u === "/api/local/mcp" ? json({ servers: [server("db", { transport: "stdio", host: undefined, command: "npx", args: ["db-mcp", "postgresql://app:hunter2@db.example/app?sslmode=require", "--api-key=BSAsecret123", "--token", "tok-9"] })], connectors: [] }) : happy(u));
+    await mount(api);
+    const db = await rowOf("skills-settings-mcp-row", "db");
+    const shown = within(db).getByTestId("skills-settings-mcp-meta").querySelector("code")!.textContent;
+    expect(shown).toBe("npx db-mcp postgresql://***@db.example/app?*** --api-key=*** --token ***");
+    for (const l of ["hunter2", "sslmode", "BSAsecret123", "tok-9"]) expect(document.body.textContent).not.toContain(l);
+  });
+
   it("says so when no agent can load skills, and doesn't ask the server for them", async () => {
     const { api, urls } = fakeApi((u) => {
       if (u === "/api/agents") return json({ agents: [{ id: "h1", name: "Hal", kind: "container", providerId: "openai", dmId: "dm-h1", profile: {}, org: {} }] });
