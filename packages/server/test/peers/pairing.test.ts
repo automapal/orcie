@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { generateKeyPairSync, sign, verify, randomBytes, createPublicKey, type KeyObject } from "node:crypto";
-import { createPairing, PairingError, type FrameKind, type NameKey, type PairingPorts } from "../src/domain/pairing.js";
+import { createPairing, PairingError, type FrameKind, type NameKey, type PairingPorts } from "../../src/domain/pairing.js";
 
 interface Frame { inviteId: string; kind: FrameKind; from: string; payload: Record<string, string> }
 const raw = (k: KeyObject) => (k.export({ format: "der", type: "spki" }) as Buffer).subarray(-32);

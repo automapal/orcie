@@ -1,10 +1,10 @@
 // #229 slice 5 (d229 Billing): every connector turn is metered (the service's count, else estimateTokens) and `connector.call`
 // records token counts and duration, never message text. Author: automapal-orcie-be.
 import { describe, expect, it } from "vitest";
-import { connectorTurnTokens, createConnectedProvider } from "../src/adapters/connected-provider.js";
-import { ConnectorError, type AgentConnector, type ConnectorTurnResult } from "../src/adapters/https-connector.js";
-import type { ConnectorStore } from "../src/adapters/sqlite-connectors.js";
-import type { AuditEvent } from "../src/ports.js";
+import { connectorTurnTokens, createConnectedProvider } from "../../src/adapters/connected-provider.js";
+import { ConnectorError, type AgentConnector, type ConnectorTurnResult } from "../../src/adapters/https-connector.js";
+import type { ConnectorStore } from "../../src/adapters/sqlite-connectors.js";
+import type { AuditEvent } from "../../src/ports.js";
 
 function setup(answer: () => Promise<ConnectorTurnResult>) {
   const audits: AuditEvent[] = []; let t = 1000;

@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createCloudSignIn, SIGN_CERT, SIGN_LAN_ADDRESS } from "../src/adapters/cloud-client.js";
-import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
+import { createCloudSignIn, SIGN_CERT, SIGN_LAN_ADDRESS } from "../../src/adapters/cloud-client.js";
+import { openSqliteCloud } from "../../src/adapters/sqlite-cloud.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
