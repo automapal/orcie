@@ -186,7 +186,7 @@ describe("#642 connectors: Settings page", () => {
     expect(within(rows[0]!).getByTestId("connectors-settings-users").textContent).toContain("No agent");
   });
 
-  // [automapal-orcie-fe-2] #642 "Forget connector": DELETE /api/local/mcp/:server, stubbed until be-3's route lands.
+  // [automapal-orcie-fe-2] #642 "Forget connector": DELETE /api/local/mcp/:server (be-3, PR #725), stubbed here.
   const forgetting = (onDelete: (server: string) => Response) => {
     let gone = false;
     return fakeApi((m, u) => {
@@ -223,15 +223,20 @@ describe("#642 connectors: Settings page", () => {
     expect(within(rows[0]!).getByTestId("connectors-settings-forget")).toBeTruthy();
   });
 
-  it("a 404 hides forget and keeps the page; another failure says so and keeps the connector", async () => {
+  it("a 404 (already gone, stale list) reloads and says so, Forget stays on the other rows; another failure says so and keeps the connector", async () => {
+    let gets = 0;
     const { api, calls } = forgetting(() => json({ error: "missing" }, 404));
+    const call = api.localMcp.bind(api);
+    api.localMcp = (id?: string) => { if (id === undefined) gets++; return call(id); };
     await api.session();
     const r = render(<ConnectorsSettingsSection api={api} onSignedOut={() => undefined} />);
     fireEvent.click(within(await rowOf("gh")).getByTestId("connectors-settings-forget"));
     fireEvent.click(screen.getByTestId("connectors-settings-forget-yes"));
-    await waitFor(() => expect(screen.queryByTestId("connectors-settings-forget")).toBeNull());
+    expect((await screen.findByTestId("connectors-settings-note")).textContent).toBe("gh was already forgotten. The list is up to date now.");
+    expect(gets).toBe(2);
     expect(screen.queryByTestId("connectors-settings-unserved")).toBeNull();
     expect(screen.getAllByTestId("connectors-settings-row")).toHaveLength(2);
+    expect(screen.getAllByTestId("connectors-settings-forget")).toHaveLength(2);
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
     r.unmount();
 

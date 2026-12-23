@@ -12,7 +12,7 @@ type Uses = { agent: AgentView; picked: readonly AgentMcpPick[] };
  * #642 slice 2, Settings → Connectors (docs/design/agent-skills-mcp.md §4): every connector the owner connected and which agents
  * use it. "Remove from all agents" takes it away from each of them (their other connectors stay); it stays connected.
  * "Forget connector" (after a confirm step) asks the server to drop it and every agent's ticks (DELETE /api/local/mcp/:server),
- * then reloads the page. A server without that route answers 404, and the button is hidden from then on.
+ * then reloads the page. A 404 means it was already gone (the list was stale): the page reloads and says so.
  */
 export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
   api: Api; onSignedOut: () => void; onSetUpTwoFactor?: (() => void) | undefined;
@@ -25,7 +25,6 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   const [confirm, setConfirm] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [forgetting, setForgetting] = useState<string | undefined>(undefined);
-  const [canForget, setCanForget] = useState(true);
 
   const fail = useCallback((e: unknown): boolean => {
     if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { onSignedOut(); return true; }
@@ -77,8 +76,8 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
     } catch (e) {
       setBusy(false); setForgetting(undefined);
       if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { onSignedOut(); return; }
-      // No route yet (or the connector is already gone): hide the button and show the list as the server has it now.
-      if (e instanceof ApiError && e.status === 404) { setCanForget(false); await load(); return; }
+      // Already gone (the list was stale): show the list as the server has it now, and say so.
+      if (e instanceof ApiError && e.status === 404) { await load(); setNote({ ok: true, text: tr("connectors.settings.alreadyGone", { server }) }); return; }
       setNote({ ok: false, text: tr("connectors.settings.forgetFailed", { server }) });
       return;
     }
@@ -120,10 +119,10 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
                     </div>
                   </div>
                 ) : null}
-                {canForget && confirm !== c.name && forgetting !== c.name ? (
+                {confirm !== c.name && forgetting !== c.name ? (
                   <button type="button" data-testid="connectors-settings-forget" disabled={busy} onClick={() => { setConfirm(undefined); setForgetting(c.name); }}>{tr("connectors.settings.forget")}</button>
                 ) : null}
-                {canForget && forgetting === c.name ? (
+                {forgetting === c.name ? (
                   <div className="confirm-card" role="note" data-testid="connectors-settings-forget-confirm">
                     <p>{users.length ? tr("connectors.settings.forgetConfirm", { server: c.name, names: users.map((u) => u.agent.name).join(", ") }) : tr("connectors.settings.forgetConfirmUnused", { server: c.name })}</p>
                     <div className="row">
