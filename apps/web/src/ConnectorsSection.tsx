@@ -61,9 +61,10 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
       switch (e.code) {
         case "header_unmapped": return w("connectors.err.unmapped", { headers: (e.extra?.headers ?? []).join(", ") });
         case "entry_not_found": return w("connectors.err.entryGone");
-        case "connector_failed": return w("connectors.err.failed");
+        case "connector_failed": return e.extra?.failedReason ? w(`connectors.failedCode.${e.extra.failedReason}`) : w("connectors.err.failed");
         case "vault_unavailable": return w("connectors.err.vault");
-        case "connector_refused": return w("connectors.err.refused");
+        case "connector_refused": return e.extra?.refusedReason ? w("connectors.err.refusedWhy", { reason: w(`connectors.refusedCode.${e.extra.refusedReason}`) }) : w("connectors.err.refused");
+        case "secrets_needed": return w("connectors.err.secretsNeeded");
         case "not_found": return w("connectors.err.notFound");
         case "tool_unknown": return w("connectors.err.toolGone", { tools: (e.extra?.tools ?? []).join(", ") });
         case "connector_unknown": return w("connectors.err.serverGone");
@@ -135,7 +136,7 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
       setRemap((s) => { const n = new Set(s); n.delete(row); return n; });
     } catch (e) {
       const text = failText(e);
-      if (e instanceof ApiError && e.code === "header_unmapped") setRemap((s) => new Set(s).add(row));
+      if (e instanceof ApiError && (e.code === "header_unmapped" || e.code === "secrets_needed")) setRemap((s) => new Set(s).add(row));
       if (text) setRowError((r) => ({ ...r, [row]: text }));
     } finally { setBusy(undefined); }
   };
@@ -179,7 +180,7 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
                       {server?.source.kind === "folder" ? ` · ${tr("skills.src.folder", { folder: server.source.folder })}` : ""}</span></p>
                   {server && server.envNames.length > 0 ? <p className="hint" data-testid="connector-env">{tr("connectors.envNames", { list: server.envNames.join(", ") })}</p> : null}
                   {headers.length > 0 ? <p className="hint" data-testid="connector-headers">{tr("connectors.headerNames", { list: headers.join(", ") })}</p> : null}
-                  {server?.refused !== undefined ? <p className="hint error" data-testid="connector-refused">{tr("connectors.cantUse", { reason: server.refused })}</p> : null}
+                  {server?.refused !== undefined ? <p className="hint error" data-testid="connector-refused">{tr("connectors.cantUse", { reason: server.refusedCode ? tr(`connectors.refusedCode.${server.refusedCode}`) : server.refused })}</p> : null}
                   {!server && conn ? <p className="hint" data-testid="connector-not-found">{tr("connectors.notInConfig")}</p> : null}
                   {mapping ? (
                     <div className="connector-map" data-testid="connector-map">
