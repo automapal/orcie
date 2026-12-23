@@ -1387,6 +1387,11 @@ a.vault-site { color: var(--accent); }
 .connector-status { white-space: nowrap; }
 .connector-hint { margin: 8px 0 0; }
 .connector-card .connect-form { margin: 8px 0 0; }
+.connector-actions { margin: 8px 0 0; min-width: 0; }
+.connector-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.connector-confirm p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.connector-actions > p { margin: 8px 0 0; }
+.connector-actions button { min-height: 44px; } /* tap size at every width [automapal-orcie-frontend] */
 /* Tasks: the add form and its button sit between the filters and the list, like the Passwords page's. */
 .tasks-add-row { display: flex; gap: 8px; margin: 16px 0; }
 .tasks-add { margin: 16px 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; }

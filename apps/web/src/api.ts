@@ -2113,6 +2113,15 @@ export class Api {
   async signInConnector(agentId: string, token: string): Promise<AgentView> {
     return (await this.call<{ agent: AgentView }>("POST", `/api/connectors/${Api.id(agentId)}/signin`, { token })).agent;
   }
+  /** #229: check the service again; its status on the agent is refreshed. `probe` is the service's answer, never its text. */
+  async probeConnector(agentId: string): Promise<{ readonly probe: "ok" | "login_expired" | "unreachable"; readonly agent: AgentView }> {
+    const r = await this.call<{ probe?: unknown; agent: AgentView }>("POST", `/api/connectors/${Api.id(agentId)}/probe`, {});
+    return { probe: r.probe === "ok" || r.probe === "login_expired" ? r.probe : "unreachable", agent: r.agent };
+  }
+  /** #229: disconnect: the server removes the credential and the service sessions. The agent record stays, with no service. */
+  async removeConnector(agentId: string): Promise<AgentView> {
+    return (await this.call<{ agent: AgentView }>("DELETE", `/api/connectors/${Api.id(agentId)}`)).agent;
+  }
   /** D114: host agents (Claude Code in tmux on the owner's Mac, no container). Off by default; `undefined` when not served. */
   async hostAgents(): Promise<HostAgentsState | undefined> {
     try { return hostAgentsOf(await this.call<unknown>("GET", "/api/safety/host-agents")); }
