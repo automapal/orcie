@@ -3,7 +3,7 @@ import type { AgentView } from "@orcie/contract";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { LocalMcpView, McpServerView, SkillSourceView, SkillView } from "./contract";
 import { skillsLoadFor } from "./SkillsSection";
-import { connectorsLoadFor } from "./ConnectorsSection";
+import { commandLine, connectorsLoadFor } from "./ConnectorsSection";
 import { bytesText } from "./exportImport";
 import { ClipText } from "./ClipText";
 import { useT } from "./i18n";
@@ -77,7 +77,7 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
     return who.length ? tr("connectors.settings.usedBy", { names: who.join(tr("common.listSep")) }) : tr("connectors.settings.unused");
   };
   const sourceText = (s: SkillSourceView) => s.kind === "user" ? tr("skills.src.user") : s.kind === "plugin" ? tr("skills.src.plugin", { plugin: s.plugin }) : tr("skills.src.folder", { folder: s.folder });
-  const where = (sv: McpServerView) => sv.transport === "stdio" ? [sv.command, ...(sv.args ?? [])].filter(Boolean).join(" ") || tr("connectors.local") : sv.host ?? "";
+  const where = (sv: McpServerView) => sv.transport === "stdio" ? (sv.command ? commandLine(sv.command, sv.args) : tr("connectors.local")) : sv.host ?? "";
 
   const heading = <><h2>{tr("skills.settings.heading")}</h2><p className="admin-sub">{tr("skills.settings.lead")}</p></>;
   if (state === "needs2fa") {

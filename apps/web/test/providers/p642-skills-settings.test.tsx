@@ -72,6 +72,14 @@ describe("#642 Settings → Skills", () => {
     expect(container.querySelectorAll("input, select, textarea")).toHaveLength(0); // read only
   });
 
+  it("quotes a stdio server's args that have spaces, as the agent's profile does", async () => {
+    // [automapal-orcie-frontend] #642 follow-up: the command is shown by commandLine(), not a plain join.
+    const { api } = fakeApi((u) => u === "/api/local/mcp" ? json({ servers: [server("files", { transport: "stdio", host: undefined, command: "node", args: ["server.js", "--root", "My Files", ""] })], connectors: [] }) : happy(u));
+    await mount(api);
+    const files = await rowOf("skills-settings-mcp-row", "files");
+    expect(within(files).getByTestId("skills-settings-mcp-meta").querySelector("code")!.textContent).toBe('node server.js --root "My Files" ""');
+  });
+
   it("says so when no agent can load skills, and doesn't ask the server for them", async () => {
     const { api, urls } = fakeApi((u) => {
       if (u === "/api/agents") return json({ agents: [{ id: "h1", name: "Hal", kind: "container", providerId: "openai", dmId: "dm-h1", profile: {}, org: {} }] });
