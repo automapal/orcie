@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type DoctorBody, type VmOther, type DoctorCheck, type SessionBody, type VmRuntime, type VmSize, type VmStatus } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openColimaVm, parseLimaList, stopCommand, type Exec, type VmEngine } from "../src/adapters/colima-vm.js";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openColimaVm, parseLimaList, stopCommand, type Exec, type VmEngine } from "../../src/adapters/colima-vm.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 const HOST = { cpus: 10, memoryMb: 16 * 1024 };
 interface Fake extends VmEngine { slowRead?: number; rt: VmRuntime; size: VmSize; resized: VmSize[]; release?: () => void; fail?: boolean; names: string[]; otherVms: VmOther[] }

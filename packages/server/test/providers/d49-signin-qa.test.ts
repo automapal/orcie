@@ -10,13 +10,13 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import * as openaiProvider from "../src/adapters/openai-provider.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import * as openaiProvider from "../../src/adapters/openai-provider.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 const ISSUER = "https://auth.openai.com";
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -163,7 +163,7 @@ describe("QA D49: OpenAI signs in with a ChatGPT account by device code only", (
   });
 
   it("check 2: a refresh sends the refresh token to auth.openai.com/oauth/token and nowhere else", async () => {
-    const mod = (await import("../src/adapters/chatgpt-login.js" as string)) as {
+    const mod = (await import("../../src/adapters/chatgpt-login.js" as string)) as {
       freshChatGPTCredential(c: unknown, o: { fetch: typeof fetch; now(): number }): Promise<string | undefined>;
     };
     const d = mkdtempSync(join(tmpdir(), "qa-d49-refresh-"));

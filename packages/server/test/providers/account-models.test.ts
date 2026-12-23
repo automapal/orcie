@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { PROVIDERS } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { accountModelsReader, CODEX_CLIENT_VERSION, parseCodexModels } from "../src/adapters/openai-models.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { offeredModels } from "../src/domain/provider-models.js";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { accountModelsReader, CODEX_CLIENT_VERSION, parseCodexModels } from "../../src/adapters/openai-models.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { offeredModels } from "../../src/domain/provider-models.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 const BUILT_IN = PROVIDERS["openai"]!.models; // gpt-6-luna, gpt-5.6-luna
 const cred = (account = "acct-1") => JSON.stringify({ kind: "chatgpt", accessToken: "x".repeat(40), accountId: account });
@@ -35,7 +35,7 @@ describe("the account's list", () => {
     expect(offeredModels(["a", "b"], ["zzz"])).toEqual(["a", "b"]);
   });
   it("asks as the pinned CLI version", () => {
-    const pinned = /^CODEX_VERSION=(.+)$/m.exec(readFileSync(join(__dirname, "../../../tools/versions.env"), "utf8"))?.[1]?.trim();
+    const pinned = /^CODEX_VERSION=(.+)$/m.exec(readFileSync(join(__dirname, "../../../../tools/versions.env"), "utf8"))?.[1]?.trim();
     expect(CODEX_CLIENT_VERSION).toBe(pinned);
   });
 });
