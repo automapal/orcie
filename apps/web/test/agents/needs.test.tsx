@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { NeedsPage, answerWords } from "../../src/NeedsPage";
+import { NeedsPage, answerWords, focusAfterAnswer } from "../../src/NeedsPage";
 import { ApiError, normalizeRequests, type Api } from "../../src/api";
 import { applyEvent, initialState } from "../../src/stream-state";
 
@@ -56,6 +56,83 @@ describe("Needs you (U6)", () => {
     expect(approve).toHaveClass("primary");
     fireEvent.click(approve);
     await waitFor(() => expect(answerRequest).toHaveBeenCalledWith(7, { option: 0 }));
+  });
+  // #857 [automapal-orcie-fe-4]: an answered card leaves the Open tab (the server lists state='open' only), so focus goes to
+  // the next card, the one before, or the empty note; never to the page. The fake server honours `{ state }`.
+  const server = (rows: Record<string, unknown>[]) => {
+    const all: Record<string, unknown>[] = rows.map((r) => req(r));
+    const answerRequest = vi.fn(async (id: number, answer: object) => { const r = all.find((x) => x.id === id)!; r.state = "answered"; r.answer = answer; return undefined; });
+    const requests = vi.fn(async ({ state }: { state: string }) => {
+      const shown = all.filter((r) => state === "history" ? ["answered", "dismissed", "expired"].includes(r.state as string) : r.state === state);
+      return { requests: normalizeRequests(shown), openCount: all.filter((r) => r.state === "open").length };
+    });
+    return { requests, answerRequest };
+  };
+  const cardOf = (id: number) => screen.getAllByTestId("request-card").find((c) => c.dataset.id === String(id))!;
+  it("on the Open tab, after an option, focus goes to the next card's first option", async () => {
+    page(server([{ id: 7, kind: "approval", action: "deploy", options: undefined }, { id: 8 }]) as never);
+    await waitFor(() => expect(screen.getAllByTestId("request-card")).toHaveLength(2));
+    const approve = within(cardOf(7)).getAllByTestId("request-option")[0]!;
+    approve.focus();
+    fireEvent.click(approve);
+    await waitFor(() => expect(screen.getAllByTestId("request-card")).toHaveLength(1));
+    await waitFor(() => expect(document.activeElement).toBe(within(cardOf(8)).getAllByTestId("request-option")[0]));
+  });
+  it("on the Open tab, answering the last card moves focus to the card before it", async () => {
+    page(server([{ id: 7 }, { id: 8, kind: "input", options: undefined }]) as never);
+    await waitFor(() => expect(screen.getAllByTestId("request-card")).toHaveLength(2));
+    const box = within(cardOf(8)).getByTestId("request-text");
+    box.focus();
+    fireEvent.change(box, { target: { value: "ok" } });
+    fireEvent.submit(box.closest("form")!);
+    await waitFor(() => expect(screen.getAllByTestId("request-card")).toHaveLength(1));
+    await waitFor(() => expect(document.activeElement).toBe(within(cardOf(7)).getAllByTestId("request-option")[0]));
+  });
+  it("on the Open tab, answering the only card moves focus to the empty note", async () => {
+    const api = server([{ kind: "approval", action: "deploy", options: undefined }]);
+    page(api as never);
+    const approve = (await screen.findAllByTestId("request-option"))[0]!;
+    approve.focus();
+    fireEvent.click(approve);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("needs-empty")));
+    expect(screen.queryByTestId("request-card")).toBeNull();
+    expect(api.requests).toHaveBeenLastCalledWith({ state: "open" });
+    fireEvent.click(screen.getAllByTestId("needs-tab").find((b) => b.dataset.tab === "history")!);
+    expect(await screen.findByTestId("request-answer")).toHaveTextContent("You approved");
+  });
+  it("where focus goes after an answer: the answer line if still listed, the selected tab if the list can't be read", () => {
+    const [a, b] = normalizeRequests([req({ state: "answered", answer: { option: 0 } }), req({ id: 8 })]);
+    expect(focusAfterAnswer(7, [a!, b!], [a!, b!], "history")).toEqual({ testid: "request-answer", rowTestid: "request-card", row: "7", rowAttr: "id" });
+    expect(focusAfterAnswer(7, [a!, b!], undefined, "open")).toEqual({ testid: "needs-tab", rowTestid: "needs-tab", row: "open", rowAttr: "tab" });
+    expect(focusAfterAnswer(7, [a!], [b!], "open")).toEqual({ testid: "request-option", rowTestid: "request-card", row: "8", rowAttr: "id" });
+  });
+  it("on a refused answer, focus stays on the options", async () => {
+    const answerRequest = vi.fn(async () => { throw new ApiError(409); });
+    const requests = vi.fn(async () => ({ requests: normalizeRequests([req()]), openCount: 1 }));
+    page({ requests, answerRequest } as never);
+    const opt = (await screen.findAllByTestId("request-option"))[0]!;
+    opt.focus();
+    fireEvent.click(opt);
+    expect(await screen.findByTestId("request-error")).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByTestId("request-option")[0]));
+  });
+  it("on the Snoozed tab, after a free-text answer the card leaves and focus goes to the empty note", async () => {
+    page(server([{ state: "snoozed", snoozedUntil: "2026-12-30T10:00:00Z" }]) as never);
+    fireEvent.click(screen.getAllByTestId("needs-tab").find((b) => b.dataset.tab === "snoozed")!);
+    const box = await screen.findByTestId("request-text");
+    box.focus();
+    fireEvent.change(box, { target: { value: "neither" } });
+    fireEvent.submit(box.closest("form")!);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("needs-empty")));
+  });
+  it("when the reload fails after an answer, focus goes to the selected tab", async () => {
+    const api = server([{}]);
+    page({ ...api, requests: vi.fn(async (q: { state: string }) => { if (api.answerRequest.mock.calls.length) throw new ApiError(500); return api.requests(q); }) } as never);
+    const opt = (await screen.findAllByTestId("request-option"))[0]!;
+    opt.focus();
+    fireEvent.click(opt);
+    expect(await screen.findByTestId("needs-error")).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByTestId("needs-tab").find((b) => b.dataset.tab === "open")));
   });
   it("words refusals and a server that can't yet", async () => {
     page({ requests: vi.fn(async () => { throw new ApiError(501); }) } as never);
