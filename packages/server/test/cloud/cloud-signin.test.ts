@@ -1,8 +1,8 @@
 // C0 (D40): the instance's checks on the cloud's key list and sign-in assertion, every refusal QA's design names.
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { createTestCloud, jws } from "../src/adapters/test-cloud.js";
-import { acceptsKeyList, CLOUD_ISSUER, DRIFT_S, KEY_LIST_MAX_AGE_S, KEY_LIST_MIN_VERSION, liveKeys, verifyAssertion, verifyKeyList, type KeyList } from "../src/domain/cloud-signin.js";
+import { createTestCloud, jws } from "../../src/adapters/test-cloud.js";
+import { acceptsKeyList, CLOUD_ISSUER, DRIFT_S, KEY_LIST_MAX_AGE_S, KEY_LIST_MIN_VERSION, liveKeys, verifyAssertion, verifyKeyList, type KeyList } from "../../src/domain/cloud-signin.js";
 
 const T0 = 1_800_000_000;
 const INSTANCE = "inst_abc123";

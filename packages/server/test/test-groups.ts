@@ -25,6 +25,7 @@
 //                     ([automapal-orcie-be-4])
 //   server/instance   test/instance/ (d97a-*: the instance key, cert and order; d107-*: the CLI, listener and tailscale), slice 14
 //                     ([automapal-orcie-be-4])
+//   server/cloud      also cloud-* (C0/D40 cloud client, sign-in, routes, wiring, D92 conformance, #388 switch), slice 12 ([automapal-orcie-be])
 //   server/listeners  every flat test/ file that starts a server or a real listener
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
