@@ -1700,6 +1700,13 @@ export class Api {
     if (!e) throw new Error("unexpected endpoint answer");
     return e;
   }
+  /** #558: edit an endpoint's label and/or key (key "" removes it). A key change is probed first; same refusals as adding. The address is fixed. */
+  async editLocalEndpoint(accountId: string, body: { label?: string; key?: string }): Promise<LocalEndpoint> {
+    const r = await this.call<{ account?: unknown }>("PATCH", `/api/providers/local/accounts/${Api.id(accountId)}`, body);
+    const e = normalizeLocalEndpoint(r?.account);
+    if (!e) throw new Error("unexpected endpoint answer");
+    return e;
+  }
   /** #474: rename one account. 409 label_taken, 400 bad_label, 404 account_unknown. */
   async renameProviderAccount(providerId: string, accountId: string, label: string): Promise<void> {
     await this.call("PATCH", `/api/providers/${Api.id(providerId)}/accounts/${Api.id(accountId)}`, { label });

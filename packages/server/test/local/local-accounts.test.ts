@@ -13,12 +13,14 @@ import { ownerSession } from "../../test-support/browser-auth.js";
 let dir = ""; let srv: RunningServer | undefined; const servers: http.Server[] = [];
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const s of servers.splice(0)) s.close(); if (dir) rmSync(dir, { recursive: true, force: true }); });
 
-async function upstream(ok = true, model = "qwen") {
+async function upstream(ok = true, model = "qwen", needKey?: () => string | undefined) {
   const seen: { path: string; headers: http.IncomingHttpHeaders }[] = [];
   const s = http.createServer((req, res) => {
     let t = ""; req.on("data", (d) => (t += d)); req.on("end", () => {
       seen.push({ path: req.url ?? "", headers: req.headers });
       const b = t ? JSON.parse(t) : {};
+      const want = needKey?.();
+      if (want !== undefined && req.headers["x-api-key"] !== want) { res.writeHead(401, { "content-type": "application/json" }); return void res.end("{}"); }
       res.writeHead(ok ? 200 : 404, { "content-type": "application/json" });
       if (!ok) return void res.end("{}");
       if (req.url === "/v1/models") return void res.end(JSON.stringify({ data: [{ id: model }] }));
@@ -105,6 +107,46 @@ describe("local endpoints over HTTP (#558)", () => {
     expect(((await again.json()) as { code?: string }).code).toBe("local_openai_only");
     const list = await (await call("GET", A)).json() as { accounts: { label: string; models: string[] }[] };
     expect(list.accounts.map((x) => [x.label, x.models])).toEqual([["Later", ["qwen"]]]);
+  });
+
+  it("edits the label and key in place; a new key is probed first and a refused edit changes nothing; the address stays", async () => {
+    let want: string | undefined = "old-key-111";
+    const up = await upstream(true, "qwen", () => want); const { call } = await boot();
+    const code = async (r: Response) => [r.status, ((await r.json()) as { code?: string }).code];
+    const id = ((await (await call("POST", A, { label: "Lab", baseUrl: up.url, key: "old-key-111" })).json()) as { account: { id: string } }).account.id;
+    expect((await call("POST", A, { label: "Office", baseUrl: up.url, key: "old-key-111" })).status).toBe(200);
+    const row = async () => ((await (await call("GET", A)).json()) as { accounts: { id: string; label: string; hasKey: boolean; baseUrl: string }[] }).accounts.find((x) => x.id === id)!;
+    // Refusals: bad body, the address, taken label, unknown id, a key the server rejects. Nothing changes.
+    expect(await code(await call("PATCH", `${A}/${id}`, {}))).toEqual([400, "bad_request"]);
+    expect(await code(await call("PATCH", `${A}/${id}`, { baseUrl: "http://10.0.0.9:8000" }))).toEqual([400, "bad_request"]);
+    expect(await code(await call("PATCH", `${A}/${id}`, { label: " " }))).toEqual([400, "bad_label"]);
+    expect(await code(await call("PATCH", `${A}/${id}`, { label: "office" }))).toEqual([409, "label_taken"]);
+    expect(await code(await call("PATCH", `${A}/nope`, { label: "X" }))).toEqual([404, "account_unknown"]);
+    want = "new-key-222";
+    expect((await call("PATCH", `${A}/${id}`, { label: "Renamed", key: "wrong-key-333" })).status).toBe(502);
+    expect(await row()).toMatchObject({ label: "Lab", hasKey: true, baseUrl: up.url });
+    // Rename alone, then a new key: stored and used by the next check; the old key is no longer sent.
+    const r1 = await call("PATCH", `${A}/${id}`, { label: "Lab 2" });
+    expect(r1.status).toBe(200);
+    expect(((await r1.json()) as { account: { label: string } }).account.label).toBe("Lab 2");
+    const r2 = await call("PATCH", `${A}/${id}`, { key: "new-key-222" });
+    expect(r2.status).toBe(200);
+    expect(JSON.stringify(await r2.json())).not.toContain("new-key");
+    up.seen.length = 0;
+    expect((await call("POST", `${A}/${id}/check`)).status).toBe(200);
+    expect(up.seen.every((x) => x.headers["x-api-key"] === "new-key-222")).toBe(true);
+    // "" removes the key; the check then sends none.
+    want = undefined;
+    expect((await call("PATCH", `${A}/${id}`, { key: "" })).status).toBe(200);
+    expect(await row()).toMatchObject({ label: "Lab 2", hasKey: false, baseUrl: up.url });
+    up.seen.length = 0;
+    expect((await call("POST", `${A}/${id}/check`)).status).toBe(200);
+    expect(up.seen.length).toBeGreaterThan(0);
+    expect(up.seen.every((x) => x.headers["x-api-key"] === undefined)).toBe(true);
+    expect((await call("PATCH", `${A}/${id}`, { label: "x" }, false)).status).toBe(403);
+    const audit = JSON.stringify(await (await call("GET", "/api/audit")).json());
+    expect(audit).toContain("provider.local_edited");
+    expect(audit).not.toContain("new-key"); expect(audit).not.toContain("wrong-key"); expect(audit).not.toContain(up.url);
   });
 
   it("is owner-only and CSRF-protected", async () => {
