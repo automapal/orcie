@@ -123,7 +123,7 @@ describe("#198 pending room invite: Needs-you card", () => {
     render(<PendingRoomRequests api={api} onSignedOut={() => undefined} />);
     const row = await screen.findByTestId("room-pending-row");
     expect(row.textContent).toContain("Bob Co (bob.user.orcie.automapal.com) 邀请你加入房间“Plans”");
-    expect(screen.getByTestId("room-pending-consent")).toHaveTextContent("Bob Co, Gamma 的成员及其 Orcie 从现在起将看到此房间中的每条消息。该名单由房主发送，我们无法核实。");
+    expect(screen.getByTestId("room-pending-consent")).toHaveTextContent("Bob Co、Gamma 的成员及其 Orcie 从现在起将看到此房间中的每条消息。该名单由房主发送，我们无法核实。");
     expect(screen.getByTestId("room-pending-pairs")).toHaveTextContent("这也会将你的 Orcie 与 Bob Co 配对。");
     expect(screen.getByTestId("room-pending-expires")).toHaveTextContent("等待你的答复，3 天后过期。");
     expect(screen.getByTestId("room-pending-accept")).toHaveTextContent("接受");

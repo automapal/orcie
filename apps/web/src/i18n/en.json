@@ -2886,6 +2886,7 @@
  "roomPending.decline": "Decline",
  "roomPending.gone": "That request has already been answered or has expired.",
  "roomPending.consentInvite": "People at {orgs} and their Orcies will see every message in this room from now on. The host sent this list; we can’t verify it.",
+ "roomPending.orgSep": ", ",
  "roomPending.consentInviteNone": "{who} and its Orcies will see every message in this room from now on. The host didn’t send a list of who else is in it.",
  "roomPending.consentApply": "{who} and its Orcies will see every message in this room from now on.",
  "roomPending.pairs": "This also pairs your Orcie with {org}.",
