@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
-import type { AgentMcpPick, LocalMcpView, McpConnectorView, McpServerView, McpToolView, VaultEntryView } from "./contract";
+import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolView, type VaultEntryView } from "./contract";
 import { formatDate } from "./i18n/dates";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
@@ -31,9 +31,12 @@ export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string>>): AgentMc
 }
 const pickMap = (p: readonly AgentMcpPick[] | undefined) => new Map((p ?? []).map((c) => [c.server, new Set(c.tools)] as const));
 const sameKey = (p: readonly AgentMcpPick[]) => JSON.stringify(p);
-/** #642 slice 3: a local connector's command line as shown (an arg with a space or quote is shown quoted). Never an env value. */
+/**
+ * #642 slice 3: a local connector's command line as shown (an arg with a space or quote is shown quoted). Never an env value.
+ * #191 [automapal-orcie-be-3]: a URL's login and query, and a key/token/secret/password flag's value, are hidden (hideArgSecrets).
+ */
 export function commandLine(command: string, args: readonly string[] | undefined): string {
-  return [command, ...(args ?? [])].map((a) => (a === "" || /[\s"'\\]/.test(a) ? JSON.stringify(a) : a)).join(" ");
+  return [command, ...hideArgSecrets(args ?? [])].map((a) => (a === "" || /[\s"'\\]/.test(a) ? JSON.stringify(a) : a)).join(" ");
 }
 
 /**
