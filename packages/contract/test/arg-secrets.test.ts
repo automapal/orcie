@@ -1,4 +1,4 @@
-// #191: a local MCP server's args as shown hide a URL's login and query and a key/token/secret/password flag's value.
+// #191: a local MCP server's args as shown hide a URL's login and query, a key/token/secret/password flag's value and an auth header's value.
 // Author: [automapal-orcie-be-3]
 import { describe, expect, it } from "vitest";
 import { ARG_HIDDEN as H, hideArgSecrets } from "../src/index.js";
@@ -21,8 +21,21 @@ describe("#191 hideArgSecrets", () => {
   it("leaves a flag that takes no value, and the next flag after a secret one, as they are", () => {
     expect(hideArgSecrets(["-y", "@acme/mcp@1", "--token", "--verbose", "--port", "8080"])).toEqual(["-y", "@acme/mcp@1", "--token", "--verbose", "--port", "8080"]);
   });
+  it("hides an auth/key/token/cookie header's value and keeps its name (--header, -H, --header=, mcp-remote style)", () => {
+    expect(hideArgSecrets(["-y", "mcp-remote", "https://mcp.example/sse", "--header", "Authorization: Bearer x"]))
+      .toEqual(["-y", "mcp-remote", "https://mcp.example/sse", "--header", `Authorization: ${H}`]);
+    expect(hideArgSecrets(["-H", "X-Api-Key: k", "--header=Authorization: Bearer x", "--header", "Authorization:${AUTH_HEADER}"]))
+      .toEqual(["-H", `X-Api-Key: ${H}`, `--header=Authorization: ${H}`, "--header", `Authorization:${H}`]);
+    expect(hideArgSecrets(["--header", "x-access-token:  t", "-H", "Cookie: sid=1", "--header", "Proxy-Authorization: Basic YTpi=="]))
+      .toEqual(["--header", `x-access-token:  ${H}`, "-H", `Cookie: ${H}`, "--header", `Proxy-Authorization: ${H}`]);
+  });
+  it("leaves other headers, and a URL whose scheme has a secret word, as they are", () => {
+    expect(hideArgSecrets(["--header", "Content-Type: application/json", "-H", "Accept: */*", "--header=User-Agent: x"]))
+      .toEqual(["--header", "Content-Type: application/json", "-H", "Accept: */*", "--header=User-Agent: x"]);
+    expect(hideArgSecrets(["tokenhub://h/p"])).toEqual(["tokenhub://h/p"]);
+  });
   it("hiding twice gives the same result (the web hides what the server already hid)", () => {
-    const args = ["postgresql://a:b@h/d?x=1", "--token", "t", "--key=k", "SECRET=s"];
+    const args = ["postgresql://a:b@h/d?x=1", "--token", "t", "--key=k", "SECRET=s", "--header", "Authorization: Bearer x", "--header=X-Api-Key: k"];
     expect(hideArgSecrets(hideArgSecrets(args))).toEqual(hideArgSecrets(args));
   });
 });

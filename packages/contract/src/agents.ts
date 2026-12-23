@@ -512,14 +512,18 @@ export interface McpConnectorView {
 /**
  * #191 [automapal-orcie-be-3]: a stdio server's args as shown (GET /api/local/mcp, Refresh, the web's command line): a URL's
  * user name, password, query and fragment, and the value of a key/token/secret/password-style flag (`--api-key=v`, `--token v`,
- * `API_KEY=v`) become ARG_HIDDEN. Only the view: the stored row and its pin keep the real args, which the sidecar runs. Hiding
- * twice gives the same result, so the web can hide again what the server already hid.
+ * `API_KEY=v`), and the value of an auth/key/token/cookie-style header (`--header "Authorization: Bearer x"`, `-H "X-Api-Key: k"`,
+ * `--header=Authorization: Bearer x`, as mcp-remote setups pass them; the name stays) become ARG_HIDDEN. Only the view: the
+ * stored row and its pin keep the real args, which the sidecar runs. Hiding twice gives the same result, so the web can hide
+ * again what the server already hid.
  */
 export const ARG_HIDDEN = "***";
 const SECRET_WORD = "(?:key|token|secret|passwd|password|pwd|credentials?|auth)";
 const SECRET_FLAG = new RegExp(`^-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0-9_.-]*$`, "i");
 const SECRET_FLAG_EQ = new RegExp(`^(-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0-9_.-]*=).+$`, "i");
 const SECRET_ASSIGN = new RegExp(`^([A-Za-z_][A-Za-z0-9_]*${SECRET_WORD}[A-Za-z0-9_]*=).+$`, "i");
+// `Name: value` (an optional `--flag=` before it), the name with a secret word or "cookie"; `:` then `//` is a URL's, not a header's.
+const SECRET_HEADER = new RegExp(`^((?:-{1,2}[A-Za-z0-9_.-]+=)?[A-Za-z0-9_-]*(?:${SECRET_WORD}|cookie)[A-Za-z0-9_-]*\\s*:(?!//)\\s*)\\S.*$`, "i");
 const URL_IN_ARG = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#\s]*@)?([^?#\s]*)(\?[^#\s]*)?(#\S*)?/g;
 const hideUrls = (a: string) => a.replace(URL_IN_ARG, (_m, scheme: string, user: string | undefined, rest: string, q: string | undefined, frag: string | undefined) =>
   `${scheme}${user ? `${ARG_HIDDEN}@` : ""}${rest}${q ? `?${ARG_HIDDEN}` : ""}${frag ? `#${ARG_HIDDEN}` : ""}`);
@@ -527,7 +531,7 @@ export function hideArgSecrets(args: readonly string[]): string[] {
   return args.map((a, i) => {
     const prev = i > 0 ? args[i - 1]! : "";
     if (SECRET_FLAG.test(prev) && !a.startsWith("-")) return ARG_HIDDEN; // `--token v`: the value of the flag before
-    const eq = SECRET_FLAG_EQ.exec(a) ?? SECRET_ASSIGN.exec(a);
+    const eq = SECRET_FLAG_EQ.exec(a) ?? SECRET_ASSIGN.exec(a) ?? SECRET_HEADER.exec(a);
     if (eq) return `${eq[1]}${ARG_HIDDEN}`;
     return hideUrls(a);
   });
