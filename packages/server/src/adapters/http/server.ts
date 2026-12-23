@@ -5862,6 +5862,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               audit.record({ kind: "peer.unshare", agentId: agent.id, detail: `${agent.name} no longer shared with pairing ${peer.id}` }, clock.now());
               sharedAgentLink?.changed(peer.id);
               for (const cid of peerDms?.drop(peer.id, agent.id) ?? []) cancelPeerTurn(agent.id, cid, `pairing ${peer.id} unshared`); // a turn running now is cancelled: no reply, no more usage (C3 test 2)
+              // §11 Q6 [automapal-orcie-be-2]: the owner keeps the peerdm, but a turn after a re-share reads only what comes after it.
+              // A cancelled (or never run) turn left its message unseen; the agent's position moves to the end so it is never sent again.
+              const pdm = store.peerDmsOfAgent(agent.id).find((c) => c.peerId === peer.id);
+              if (pdm) delivery.advance(agent.id, pdm.conversationId, store.conversation(pdm.conversationId)?.lastSeq ?? 0);
             }
             return send(res, 204);
           }
