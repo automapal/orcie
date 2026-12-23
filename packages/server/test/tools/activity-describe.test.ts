@@ -1,7 +1,7 @@
 // Owner (activity visibility): every activity line says what the call is for, and a token in the shown value is scrubbed even
 // when it is not a vault entry. Author: automapal-orcie-fe-2.
 import { describe, expect, it } from "vitest";
-import { activitySummary, builtinSummary } from "../src/domain/activity.js";
+import { activitySummary, builtinSummary } from "../../src/domain/activity.js";
 
 const GHP = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
 
