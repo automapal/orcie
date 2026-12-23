@@ -50,6 +50,8 @@ async function consent(page: Page, where: "dm" | "room", zh: boolean, shot: stri
   if (zh) await expect(dlg).not.toContainText(/Allow|Cancel|untrusted|Continue/);
   // The dialog fits the screen: both buttons visible without scrolling sideways.
   for (const id of ["connector-consent-no", "connector-consent-yes"]) await expect(page.getByTestId(id)).toBeInViewport();
+  // #229 sweep: both are a 44px tap target at every width (they were 40px at 1280). [automapal-orcie-frontend]
+  for (const id of ["connector-consent-no", "connector-consent-yes"]) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await info.attach(shot, { body: await page.screenshot(), contentType: "image/png" });
 }

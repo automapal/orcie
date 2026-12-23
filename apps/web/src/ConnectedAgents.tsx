@@ -71,7 +71,7 @@ export function ConnectorConsent({ agentName, service, where, onConfirm, onCance
   };
   return (
     <div className="modal-backdrop" data-testid="connector-consent-backdrop">
-      <div className="modal" role="alertdialog" aria-modal="true" onKeyDown={(e) => { if (!escape(e)) trapTab(e); }}
+      <div className="modal connector-consent" role="alertdialog" aria-modal="true" onKeyDown={(e) => { if (!escape(e)) trapTab(e); }}
         aria-labelledby="connector-consent-title" aria-describedby="connector-consent-text" data-testid="connector-consent" data-where={where.kind}>
         <h2 id="connector-consent-title">{tr("connected.consent.title")}</h2>
         <p id="connector-consent-text">{where.kind === "dm" ? tr("connected.consent.dm", { agent: agentName, service }) : tr("connected.consent.room", { agent: agentName, service, room: where.name })}</p>
@@ -192,7 +192,12 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
     setList((l) => (l ?? []).filter((x) => x.id !== id));
     if (gone) setNote({ ok: true, text: tr("connected.removed", { name: gone.name, service: gone.tag.service }) });
   };
-  const put = (a: AgentView) => setList((l) => { const c = cardsOf([a]); const rest = (l ?? []).filter((x) => x.id !== a.id); return [...rest, ...c]; });
+  // An updated card keeps its place, so Check or Sign in never moves it (and the focused button) to the end; a new one goes last.
+  // [automapal-orcie-frontend]
+  const put = (a: AgentView) => setList((l) => {
+    const c = cardsOf([a]); const old = l ?? [];
+    return old.some((x) => x.id === a.id) ? old.flatMap((x) => (x.id === a.id ? c : [x])) : [...old, ...c];
+  });
   // Connect asks first (the DM goes to the service); Cancel there leaves the form as it was, credential included.
   function submit(e: FormEvent) {
     e.preventDefault();
