@@ -186,6 +186,78 @@ describe("#642 connectors: Settings page", () => {
     expect(within(rows[0]!).getByTestId("connectors-settings-users").textContent).toContain("No agent");
   });
 
+  // [automapal-orcie-fe-2] #642 "Forget connector": DELETE /api/local/mcp/:server, stubbed until be-3's route lands.
+  const forgetting = (onDelete: (server: string) => Response) => {
+    let gone = false;
+    return fakeApi((m, u) => {
+      if (u === "/api/agents") return json(agents);
+      if (m === "DELETE" && u.startsWith("/api/local/mcp/")) { const r = onDelete(decodeURIComponent(u.slice("/api/local/mcp/".length))); gone = r.status === 204; return r; }
+      if (u === "/api/local/mcp") return json({ servers: [], connectors: gone ? [conn("gh", [tool("pr")])] : [conn("linear", [tool("a")]), conn("gh", [tool("pr")])] });
+      if (u === "/api/local/mcp?agentId=a1") return json({ servers: [], connectors: [], picked: gone ? [] : [{ server: "linear", tools: ["a"] }] });
+      if (u === "/api/local/mcp?agentId=a2") return json({ servers: [], connectors: [], picked: [] });
+      return undefined;
+    });
+  };
+  const rowOf = async (name: string) => (await screen.findAllByTestId("connectors-settings-row")).find((r) => r.getAttribute("data-name") === name)!;
+
+  it("forget asks first, then sends DELETE and reloads the list", async () => {
+    const { api, calls } = forgetting(() => new Response(null, { status: 204 }));
+    await api.session();
+    render(<ConnectorsSettingsSection api={api} onSignedOut={() => undefined} />);
+    const row = await rowOf("linear");
+    await waitFor(() => expect(within(row).getByTestId("connectors-settings-users").textContent).toContain("Ada"));
+    fireEvent.click(within(row).getByTestId("connectors-settings-forget"));
+    expect(within(row).getByTestId("connectors-settings-forget-confirm").textContent).toContain("Ada");
+    expect(within(row).queryByTestId("connectors-settings-remove")).toBeNull();
+    // Cancel sends nothing.
+    fireEvent.click(within(row).getByTestId("connectors-settings-forget-no"));
+    expect(within(row).queryByTestId("connectors-settings-forget-confirm")).toBeNull();
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    fireEvent.click(within(row).getByTestId("connectors-settings-forget"));
+    fireEvent.click(within(row).getByTestId("connectors-settings-forget-yes"));
+    expect((await screen.findByTestId("connectors-settings-note")).textContent).toBe("linear is forgotten.");
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual(["/api/local/mcp/linear"]);
+    expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
+    const rows = screen.getAllByTestId("connectors-settings-row");
+    expect(rows.map((r) => r.getAttribute("data-name"))).toEqual(["gh"]);
+    expect(within(rows[0]!).getByTestId("connectors-settings-forget")).toBeTruthy();
+  });
+
+  it("a 404 hides forget and keeps the page; another failure says so and keeps the connector", async () => {
+    const { api, calls } = forgetting(() => json({ error: "missing" }, 404));
+    await api.session();
+    const r = render(<ConnectorsSettingsSection api={api} onSignedOut={() => undefined} />);
+    fireEvent.click(within(await rowOf("gh")).getByTestId("connectors-settings-forget"));
+    fireEvent.click(screen.getByTestId("connectors-settings-forget-yes"));
+    await waitFor(() => expect(screen.queryByTestId("connectors-settings-forget")).toBeNull());
+    expect(screen.queryByTestId("connectors-settings-unserved")).toBeNull();
+    expect(screen.getAllByTestId("connectors-settings-row")).toHaveLength(2);
+    expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+    r.unmount();
+
+    const failing = forgetting(() => json({ error: "boom" }, 500));
+    await failing.api.session();
+    render(<ConnectorsSettingsSection api={failing.api} onSignedOut={() => undefined} />);
+    fireEvent.click(within(await rowOf("linear")).getByTestId("connectors-settings-forget"));
+    fireEvent.click(screen.getByTestId("connectors-settings-forget-yes"));
+    expect((await screen.findByTestId("connectors-settings-note")).textContent).toBe("linear couldn't be forgotten. Try again.");
+    expect(screen.getAllByTestId("connectors-settings-row")).toHaveLength(2);
+    expect(screen.getAllByTestId("connectors-settings-forget")).toHaveLength(2);
+  });
+
+  it("forget signs out on a 401, and a bad name never leaves", async () => {
+    const { api, calls } = forgetting(() => json({ error: "signed out" }, 401));
+    await api.session();
+    const out = vi.fn();
+    render(<ConnectorsSettingsSection api={api} onSignedOut={out} />);
+    fireEvent.click(within(await rowOf("gh")).getByTestId("connectors-settings-forget"));
+    fireEvent.click(screen.getByTestId("connectors-settings-forget-yes"));
+    await waitFor(() => expect(out).toHaveBeenCalled());
+    const before = calls.length;
+    await expect(api.forgetMcpConnector("../x")).rejects.toMatchObject({ code: "bad_name" });
+    expect(calls).toHaveLength(before);
+  });
+
   it("says so on a 404", async () => {
     const { api } = fakeApi((_m, u) => u === "/api/agents" ? json(agents) : undefined);
     await api.session();
