@@ -2,9 +2,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { createLocalFetch } from "../src/adapters/local-fetch.js";
-import { probeLocal } from "../src/adapters/local-probe.js";
-import { localRules, NO_LOCAL_KEY } from "../src/adapters/model-proxy.js";
+import { createLocalFetch } from "../../src/adapters/local-fetch.js";
+import { probeLocal } from "../../src/adapters/local-probe.js";
+import { localRules, NO_LOCAL_KEY } from "../../src/adapters/model-proxy.js";
 
 const servers: http.Server[] = [];
 afterEach(() => { for (const s of servers.splice(0)) s.close(); });
