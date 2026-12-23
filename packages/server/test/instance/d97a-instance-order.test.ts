@@ -6,10 +6,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { CertOrderAnswer, CertPollAnswer } from "../src/adapters/cloud-client.js";
-import { buildCsr } from "../src/adapters/instance-tls-csr.js";
-import { ensureInstanceTlsKey } from "../src/adapters/instance-tls-key.js";
-import { createCertOrderer } from "../src/adapters/instance-tls-order.js";
+import type { CertOrderAnswer, CertPollAnswer } from "../../src/adapters/cloud-client.js";
+import { buildCsr } from "../../src/adapters/instance-tls-csr.js";
+import { ensureInstanceTlsKey } from "../../src/adapters/instance-tls-key.js";
+import { createCertOrderer } from "../../src/adapters/instance-tls-order.js";
 
 let ssl = true; try { execFileSync("openssl", ["version"]); } catch { ssl = false; }
 const DOM = "user.orcie.automapal.com", HOST = `ann.${DOM}`;

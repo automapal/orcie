@@ -6,10 +6,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { publicCommand, readSettings, type Deps } from "../src/cli/ops.js";
-import { findTailscale, MAC_APP_CLI } from "../src/adapters/tailscale-cli.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { publicCommand, readSettings, type Deps } from "../../src/cli/ops.js";
+import { findTailscale, MAC_APP_CLI } from "../../src/adapters/tailscale-cli.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 
 const NAME = "box.tail1234.ts.net";
 let root: string, dataDir: string, fake: string, bin: string;
