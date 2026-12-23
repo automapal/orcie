@@ -692,6 +692,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     folderRefusal: (folder) => hostFolderRefusal(folder, { home: opts.hostHome ?? homedir(), dataDir: opts.dataDir, realpath: hostRealDir }),
     hookUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_HOOK_PATH),
     mcpUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_MCP_PATH),
+    connectors: (id) => mcpOffered(id),
     linked: (id) => control.hostLink?.(id),
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
   }) : undefined;
@@ -2964,13 +2965,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         return send(res, r.status, r.allow ? { allow: true } : { allow: false, reason: r.reason ?? "refused" });
       }
       // Slice 2b: Orcie's tools over MCP, under the same rules. No event stream: a GET (or a DELETE) answers 405, as the transport allows.
-      if (path === HOST_MCP_PATH) {
+      // #642 [automapal-orcie-be-4]: and one entry per connector, /host-mcp/c/<server>, under the same rules.
+      const connectorEntry = path.startsWith(`${HOST_MCP_PATH}/c/`) ? path.slice(HOST_MCP_PATH.length + 3) : undefined;
+      if (path === HOST_MCP_PATH || connectorEntry !== undefined) {
         if (pub || ts || lan || !hostHook || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
         if (req.method !== "POST") { req.resume(); res.writeHead(405, { Allow: "POST", "Content-Length": 0 }); res.end(); return; }
         const auth = req.headers.authorization ?? "";
         const body = await readJson(req);
         if (!body.ok) return send(res, body.status, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "the request could not be read" } });
-        const r = await hostMcpHandle(hostHook, auth.startsWith("Bearer ") ? auth.slice(7) : undefined, body.value);
+        const r = await hostMcpHandle(hostHook, auth.startsWith("Bearer ") ? auth.slice(7) : undefined, body.value, connectorEntry);
         return send(res, r.status, r.body);
       }
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
