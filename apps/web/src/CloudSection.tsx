@@ -324,7 +324,8 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     finally { setBusy(false); }
   }
   async function setAccess(on: boolean) {
-    if (!api.cloudSetAccess || accessBusy.current) return;
+    // #858: `busy` is shared with connect, claim and disconnect; the button is only aria-disabled, so check it here too.
+    if (!api.cloudSetAccess || busy || accessBusy.current) return;
     accessBusy.current = true; setBusy(true); setError(undefined);
     try { await api.cloudSetAccess(on); await load(); }
     catch (e) { fail(e); }

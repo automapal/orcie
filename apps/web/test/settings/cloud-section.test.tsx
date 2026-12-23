@@ -481,4 +481,17 @@ describe("the cloud address wraps at a dot on a phone", () => {
     expect(screen.getByTestId("cloud-access")).toHaveFocus();
     expect(screen.getByTestId("cloud-access")).not.toHaveAttribute("aria-disabled", "true");
   });
+  it("#858: cloud-access is ignored while an unlink is in flight [automapal-orcie-fe-2]", async () => {
+    const base = { offered: true, registered: true, signInReady: true, nameState: "active", name: "ann", address: ADDR, tunnel: "on", cloudAccess: false } as const;
+    let done: (v: { cloud: "deleted" }) => void = () => undefined;
+    const set = vi.fn(async (_on: boolean) => true);
+    const api = { ...fake([base]), cloudSetAccess: set, cloudDisconnect: vi.fn(() => new Promise<{ cloud: "deleted" }>((r) => { done = r; })) };
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("cloud-disconnect"));
+    fireEvent.click(screen.getByTestId("cloud-disconnect-yes"));
+    await waitFor(() => expect(screen.getByTestId("cloud-access")).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("cloud-access"));
+    expect(set).not.toHaveBeenCalled();
+    await act(async () => { done({ cloud: "deleted" }); });
+  });
 });
