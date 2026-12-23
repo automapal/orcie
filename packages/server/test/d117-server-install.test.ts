@@ -315,7 +315,7 @@ describe("#187 setup --server ends with the service answering and one home-netwo
     const w = world({ fail: (c, a) => c === "runuser" && a.includes("connect") });
     expect(await serverSetup(w.io, { name: "alice" })).toBe(0);
     const enable = w.ran.indexOf("systemctl enable --now orcie.service");
-    const wait = asOrcie(w, " wait --timeout=60"), connect = asOrcie(w, " connect --name=alice"), on = asOrcie(w, " lan on --wait"), link = asOrcie(w, " lan link --url");
+    const wait = asOrcie(w, " wait --timeout=60"), connect = asOrcie(w, " connect --from-setup --name=alice"), on = asOrcie(w, " lan on --wait"), link = asOrcie(w, " lan link --url");
     expect(enable).toBeGreaterThan(-1);
     expect(wait).toBeGreaterThan(enable); // nothing is made before the service answers: no dead link, no "Could not reach the server"
     expect(connect).toBeGreaterThan(wait);
@@ -323,7 +323,7 @@ describe("#187 setup --server ends with the service answering and one home-netwo
     expect(link).toBeGreaterThan(on);
     const out = w.out.join("\n");
     expect(w.out.filter((l) => l.includes(LINE))).toEqual([`\n${LINE}http://192.168.1.20:7787/api/local-signin?token=abc`]);
-    expect(out).toMatch(/Not linked: the link below is plain http\. `sudo orcie connect` adds https later\./);
+    expect(out).toMatch(/Not linked to the cloud; setup goes on with a plain-http link\./);
     expect(out).not.toMatch(/2fa enroll|no link until|\.\/orcie |this machine only/);
   });
   it("#180: option 2 with the device code expired, or with the link skipped, says the two-step line zero times (it is optional since #187), the connect hint once, and ends on the Next line", async () => {
@@ -335,6 +335,7 @@ describe("#187 setup --server ends with the service answering and one home-netwo
       expect(out.split("Two-step sign-in is needed").length - 1).toBe(0);
       expect(out.split("sudo orcie connect").length - 1).toBe(1);
       expect(w.out.at(-1)).toMatch(/^Next: sign in to an AI provider/);
+      expect(w.out.at(-2)).toBe("Not linked to the cloud, so the link is plain http: run `sudo orcie connect` to get the https link."); // after the link, not before it
     }
   });
   it("linked: the https <name>.lan link, and no 'connect' upgrade offered", async () => {
@@ -349,7 +350,7 @@ describe("#187 setup --server ends with the service answering and one home-netwo
       expect(await serverSetup(w.io, o.flags)).toBe(0);
       expect(w.ran.some((c) => c.includes(" connect"))).toBe(false);
       expect(w.out.some((l) => l.includes(LINE))).toBe(true);
-      expect(w.out.join("\n")).toMatch(/Optional later: `sudo orcie connect` for an https address/);
+      expect(w.out.join("\n")).toMatch(/run `sudo orcie connect` to get the https link/);
     }
   });
   it("setup asks no reach question of its own", async () => {

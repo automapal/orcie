@@ -9,7 +9,8 @@ const dataDir = resolve(process.env["ORCIE_DATA_DIR"] ?? ".data/local");
 const saved = (() => { try { return String((JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")) as { port?: number }).port ?? ""); } catch { return ""; } })();
 const port = process.env["ORCIE_PORT"] ?? (saved || "8088");
 const nameArg = process.argv.slice(2).find((a) => a.startsWith("--name="))?.slice(7);
-const unknown = process.argv.slice(2).find((a) => !a.startsWith("--name="));
+const fromSetup = process.argv.slice(2).includes("--from-setup"); // #180: `setup --server` prints the retry hint itself
+const unknown = process.argv.slice(2).find((a) => !a.startsWith("--name=") && a !== "--from-setup");
 if (unknown !== undefined) { console.error(`orcie connect: unknown option '${unknown}' (only --name=NAME)`); process.exit(2); }
 
 let token: string;
@@ -34,7 +35,7 @@ try {
   process.exitCode = await runConnect({
     post, ask, log: (l) => console.log(l), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now(), tty,
     enroll: () => runEnroll({ post: (p, b) => post(p, b), ask, log: (l) => console.log(l) }),
-  }, nameArg !== undefined ? { name: nameArg } : {});
+  }, { ...(nameArg !== undefined ? { name: nameArg } : {}), fromSetup });
 } catch {
   console.error(`Could not reach the server on 127.0.0.1:${port}. Is it running? Start it with \`./orcie up\`.`);
   process.exitCode = 1;
