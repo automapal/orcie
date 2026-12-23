@@ -5,9 +5,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
-import { createInviteClient } from "../src/adapters/invite-client.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteCloud } from "../../src/adapters/sqlite-cloud.js";
+import { createInviteClient } from "../../src/adapters/invite-client.js";
 
 const BASE = "http://127.0.0.1:1", RELAY = "http://127.0.0.1:2", CERTS = "http://127.0.0.1:3/certs";
 let srv: RunningServer | undefined, dir = "";

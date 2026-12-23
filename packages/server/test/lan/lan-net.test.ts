@@ -1,7 +1,7 @@
 // D136 slice 1: the LAN listener's address rules. Author: automapal-backend-dev-2.
 import { describe, expect, it } from "vitest";
 import { parsePeerAddress } from "@orcie/contract";
-import { defaultPeerHost, tailnetAddress, diffBinds, hostAllowed, ownAddresses, selectBinds, sourceAllowed, unwrap, type Ifaces, type LanBind } from "../src/domain/lan-net.js";
+import { defaultPeerHost, tailnetAddress, diffBinds, hostAllowed, ownAddresses, selectBinds, sourceAllowed, unwrap, type Ifaces, type LanBind } from "../../src/domain/lan-net.js";
 
 const v4 = (address: string, netmask = "255.255.255.0", internal = false) => ({ address, netmask, family: "IPv4", internal });
 const v6 = (address: string, netmask = "ffff:ffff:ffff:ffff::", internal = false) => ({ address, netmask, family: "IPv6", internal });

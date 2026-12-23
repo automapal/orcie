@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { M1_ROUTES } from "@orcie/contract";
-import { LAN_SECRET, LAN_POWER, LAN_OK, lanClassOf, lanRefusal } from "../src/domain/lan-routes.js";
+import { LAN_SECRET, LAN_POWER, LAN_OK, lanClassOf, lanRefusal } from "../../src/domain/lan-routes.js";
 
 // Author: automapal-backend-dev-2. Platform-neutral (table only).
 describe("D136 LAN route classes", () => {

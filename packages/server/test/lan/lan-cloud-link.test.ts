@@ -8,11 +8,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ownerSession } from "../test-support/browser-auth.js";
-import { runEnroll } from "../src/cli/twofa-enroll-core.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import type { Ifaces } from "../src/domain/lan-net.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
+import { runEnroll } from "../../src/cli/twofa-enroll-core.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import type { Ifaces } from "../../src/domain/lan-net.js";
 
 const IP = "192.168.1.20";
 const FAKE: Ifaces = { eth0: [{ address: IP, netmask: "255.255.255.0", family: "IPv4", internal: false, cidr: `${IP}/24` }] };
