@@ -321,6 +321,12 @@ export interface UpdateRoomBody {
    * it, and the earliest-joined agent member answers.
    */
   readonly ownerFacing?: string | null;
+  /**
+   * D91 point 4 [automapal-orcie-be-3]: the room note, the owner's standing instructions for the room's agents ("only listen
+   * here"). At most ROOM_NOTE_MAX characters (code points, after trimming); line breaks allowed, other control characters not.
+   * "" clears it. It is kept on this Orcie only (never sent to another one) and shown in every turn in the room, tainted or not.
+   */
+  readonly note?: string;
 }
 
 // DELETE /api/rooms/:id/members/:agentId, owner only, CSRF: removes the agent from the room. Its earlier messages stay; it is no
@@ -358,6 +364,9 @@ export const AGENT_NAME_PATTERN = /^[A-Za-z0-9 _-]{1,40}$/;
 export const ROOM_TITLE_MAX = 60;
 /** D106: a room's purpose line, at most this many characters. */
 export const ROOM_PURPOSE_MAX = 200;
+/** D91 point 4: a room note, at most this many characters; one line an agent adds with room_note, at most ROOM_NOTE_LINE_MAX. */
+export const ROOM_NOTE_MAX = 2000;
+export const ROOM_NOTE_LINE_MAX = 300;
 
 export interface AgentListBody { readonly agents: readonly AgentView[] }
 export type RoomView = ConversationView;

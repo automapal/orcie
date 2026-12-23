@@ -51,6 +51,9 @@ export function createToolGate(deps: { clock: Clock; audit: AuditLog; limits?: P
           // tainted turn never reaches one, relaxed or not (stricter than GATED: relaxing lifts the taint rule for Orcie's own tools only).
           const conn = connectorName(name) !== undefined;
           if (conn && (ctx.tainted || deps.agentTainted?.(ctx.agentId) === true)) return refuse(name, "not available while handling untrusted input");
+          // D91 point 4 [automapal-orcie-be-3]: the room note goes into every later turn of the room, tainted or not, so a tainted turn
+          // never writes it, relaxed or not (a web page could otherwise plant a standing instruction).
+          if (name === "room_note" && (ctx.tainted || deps.agentTainted?.(ctx.agentId) === true)) return refuse(name, "not available while handling untrusted input");
           let size = 0;
           try { size = Buffer.byteLength(JSON.stringify(args ?? null)); } catch { return refuse(name, "arguments are not valid data"); }
           if (size > L.maxArgBytes) return refuse(name, "arguments too large");

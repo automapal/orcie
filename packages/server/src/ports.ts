@@ -167,7 +167,11 @@ export interface Store {
    * archived; undefined when there is no such room.
    */
   deleteRoom?(roomId: string): { fileIds: string[]; messages: number } | "not-archived" | undefined;
-  updateRoom(roomId: string, patch: { title?: string; purpose?: string; replyMode?: ReplyMode; archived?: boolean; ownerFacing?: string | null }): ConversationView | "not-member" | undefined;
+  updateRoom(roomId: string, patch: { title?: string; purpose?: string; replyMode?: ReplyMode; archived?: boolean; ownerFacing?: string | null; note?: string }): ConversationView | "not-member" | undefined;
+  /** D91 point 4: the room's note ("" when none or not a room). Local to this Orcie: never put in a C4 frame. */
+  roomNote?(roomId: string): string;
+  /** D91 point 4: adds one line to the room's note (the room_note tool). "full" when the note would pass `max` characters (nothing is changed); undefined when there is no such room. */
+  appendRoomNote?(roomId: string, line: string, max: number): "ok" | "full" | undefined;
   /** The agent leaves the room; its messages stay. */
   removeRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "not-member";
   addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
@@ -658,6 +662,8 @@ export interface PromptBlockHashes {
   readonly notes?: string;
   readonly roster?: string;
   readonly rooms?: string;
+  /** D91 point 4: the room note block. */
+  readonly note?: string;
 }
 
 /** Long-term memory (spec 03.2). The journal is derived from the stored messages, never copied, so it cannot drift. */

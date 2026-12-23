@@ -28,6 +28,8 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
       notes_hash TEXT, roster_hash TEXT, rooms_hash TEXT, PRIMARY KEY (workspace_id, agent_id, conversation_id));
   `);
   ensureVisibleMessages(db); // D128
+  // D91 point 4 [automapal-orcie-be-3]: the room note block's hash, sent like the roster and rooms blocks (#373).
+  if (!(db.prepare("PRAGMA table_info(agent_block_hashes)").all() as { name: string }[]).some((c) => c.name === "note_hash")) db.exec("ALTER TABLE agent_block_hashes ADD COLUMN note_hash TEXT");
   // Counts how many of the (lowercase) keywords a text contains, as a plain substring test: `%` and `_` in a keyword are
   // literal and need no escaping, and Unicode case folds the way JS does (SQLite's own lower() and LIKE fold ASCII only).
   db.function("orcie_hits", { deterministic: true }, (text, wordsJson) => {
@@ -158,19 +160,20 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
       q("INSERT INTO agent_cursors (workspace_id, agent_id, conversation_id, looked_at) VALUES (?,?,?,?) ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET looked_at=excluded.looked_at").run(workspaceId, agentId, conversationId, at.toISOString());
     },
     blockHashes(agentId, conversationId) {
-      const r = q("SELECT notes_hash, roster_hash, rooms_hash FROM agent_block_hashes WHERE workspace_id=? AND agent_id=? AND conversation_id=?")
-        .get(workspaceId, agentId, conversationId) as { notes_hash: string | null; roster_hash: string | null; rooms_hash: string | null } | undefined;
+      const r = q("SELECT notes_hash, roster_hash, rooms_hash, note_hash FROM agent_block_hashes WHERE workspace_id=? AND agent_id=? AND conversation_id=?")
+        .get(workspaceId, agentId, conversationId) as { notes_hash: string | null; roster_hash: string | null; rooms_hash: string | null; note_hash: string | null } | undefined;
       if (!r) return {};
-      return { ...(r.notes_hash !== null ? { notes: r.notes_hash } : {}), ...(r.roster_hash !== null ? { roster: r.roster_hash } : {}), ...(r.rooms_hash !== null ? { rooms: r.rooms_hash } : {}) };
+      return { ...(r.notes_hash !== null ? { notes: r.notes_hash } : {}), ...(r.roster_hash !== null ? { roster: r.roster_hash } : {}), ...(r.rooms_hash !== null ? { rooms: r.rooms_hash } : {}), ...(r.note_hash !== null ? { note: r.note_hash } : {}) };
     },
     saveBlockHashes(agentId, conversationId, h) {
-      if (h.notes === undefined && h.roster === undefined && h.rooms === undefined) return;
-      q(`INSERT INTO agent_block_hashes (workspace_id, agent_id, conversation_id, notes_hash, roster_hash, rooms_hash) VALUES (?,?,?,?,?,?)
+      if (h.notes === undefined && h.roster === undefined && h.rooms === undefined && h.note === undefined) return;
+      q(`INSERT INTO agent_block_hashes (workspace_id, agent_id, conversation_id, notes_hash, roster_hash, rooms_hash, note_hash) VALUES (?,?,?,?,?,?,?)
         ON CONFLICT (workspace_id, agent_id, conversation_id) DO UPDATE SET
           notes_hash=COALESCE(excluded.notes_hash, agent_block_hashes.notes_hash),
           roster_hash=COALESCE(excluded.roster_hash, agent_block_hashes.roster_hash),
-          rooms_hash=COALESCE(excluded.rooms_hash, agent_block_hashes.rooms_hash)`)
-        .run(workspaceId, agentId, conversationId, h.notes ?? null, h.roster ?? null, h.rooms ?? null);
+          rooms_hash=COALESCE(excluded.rooms_hash, agent_block_hashes.rooms_hash),
+          note_hash=COALESCE(excluded.note_hash, agent_block_hashes.note_hash)`)
+        .run(workspaceId, agentId, conversationId, h.notes ?? null, h.roster ?? null, h.rooms ?? null, h.note ?? null);
     },
     close: () => db.close(),
   };

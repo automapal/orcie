@@ -206,6 +206,8 @@ export const ALLOWED_TOOLS: readonly string[] = [
   // the model loads them with ToolSearch. Loading unlocks nothing: every call still goes through this list and the hook.
   "ToolSearch",
   "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__list_rooms", "mcp__orcie__send_message",
+  // D91 point 4: refused by the server in a tainted turn, relaxed or not.
+  "mcp__orcie__room_note",
   // Reminders and promises (spec 03.3-03.4): the caller's own only; refused while handling untrusted input.
   "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__task_next", "mcp__orcie__task_add", "mcp__orcie__task_finish",  "mcp__orcie__self_update", "mcp__orcie__runbook_list", "mcp__orcie__runbook_read", "mcp__orcie__runbook_write", "mcp__orcie__runbook_delete", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
   "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
@@ -228,7 +230,7 @@ export const CLAUDE_MCP_TOOLS: readonly string[] = [...VAULT_TOOL_NAMES, ...(VAU
 /** #372: the CLI's own built-in tools; every other platform tool is a shell command (orcie-tool), so no schema rides in the session. */
 export const CLAUDE_BUILTIN_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "ToolSearch"];
 /** #372: one-line list of the shell commands the Claude runner offers, appended to its system prompt (legacy harness/orcie-tool way). */
-export const CLI_TOOLS_NOTE = "Platform tools are shell commands in your PATH (not MCP tools): remember, recall, list_rooms, read_room, send_message, remind_me, still_working, task_next, task_add, task_finish, self_update, runbook_list, runbook_read, runbook_write, runbook_delete, list_reminders, cancel_reminder, promise_add, promise_list, promise_done, promise_cancel, ask_owner, check_request, use_approval, report_status, fetch_file, share_file, request_browser_help, hire_agent, propose_plan, set_agent_org, create_room. Run `orcie-tool` for every command's usage, or `<command> --help` for one (e.g. remember \"a durable note\", read_room \"#room\", send_message owner \"text\"). Vault tools stay MCP tools: mcp__orcie__vault_list, mcp__orcie__vault_get, mcp__orcie__vault_request.";
+export const CLI_TOOLS_NOTE = "Platform tools are shell commands in your PATH (not MCP tools): remember, recall, list_rooms, read_room, send_message, room_note, remind_me, still_working, task_next, task_add, task_finish, self_update, runbook_list, runbook_read, runbook_write, runbook_delete, list_reminders, cancel_reminder, promise_add, promise_list, promise_done, promise_cancel, ask_owner, check_request, use_approval, report_status, fetch_file, share_file, request_browser_help, hire_agent, propose_plan, set_agent_org, create_room. Run `orcie-tool` for every command's usage, or `<command> --help` for one (e.g. remember \"a durable note\", read_room \"#room\", send_message owner \"text\"). Vault tools stay MCP tools: mcp__orcie__vault_list, mcp__orcie__vault_get, mcp__orcie__vault_request.";
 
 /**
  * #642 slice 1: the owner's Claude Code skills, copied by the server into a read-only snapshot (a plugin named SKILLS_PLUGIN)
