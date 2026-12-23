@@ -38,6 +38,8 @@ describe("D140 People page in Chinese", () => {
     expect(screen.getAllByTestId("person-disable")[0]!.textContent).toBe("停用");
     expect(screen.getByRole("heading", { name: "登录" })).toBeTruthy();
     expect(screen.getAllByTestId("session-revoke")[0]!.textContent).toBe("结束登录");
+    // #190 [automapal-orcie-fe-3]: label then full-width colon, so a Chinese time ("刚刚") gets no stray space before it.
+    expect(screen.getAllByTestId("session-row")[0]!.querySelector(".admin-sub")!.textContent).toMatch(/^登录：[^ ]+ · 最近使用：[^ ]/);
     expect(screen.getByText("此浏览器")).toBeTruthy();
     // Invites and invite links, which render on this page.
     expect(await screen.findByTestId("invite-status")).toHaveTextContent("未使用");
