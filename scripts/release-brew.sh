@@ -214,6 +214,13 @@ if [ -x "$work/src/tools/publish-mirror.sh" ] && [ -f "$work/assets/orcie-$ver.t
   "$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh" 2>&1 | shown \
     || echo "note: orcie $ver is not on the mirror; run tools/publish-mirror.sh $ver by hand."
 else echo "note: no mirror upload for $ver (no tools/publish-mirror.sh at $short, or no release tarball)."; fi
+# #643: the home page's download section is written from the latest release (tools/site-downloads.mjs). Checked here, right
+# after the release above, against this release's own site/index.html; a stale page only prints the command, nothing is
+# committed. [automapal-orcie-frontend]
+if [ -f "$work/src/tools/site-downloads.mjs" ]; then
+  node "$work/src/tools/site-downloads.mjs" --check 2>&1 | shown \
+    || echo "note: site/index.html doesn't show orcie $ver yet; run node tools/site-downloads.mjs in $SRC_REPO, then commit site/index.html."
+fi
 git worktree remove --force "$work/src"
 
 gh repo clone "$TAP_REPO" "$work/tap" -- -q
