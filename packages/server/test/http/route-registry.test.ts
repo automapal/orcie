@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRouteRegistry, isLocalRequest, isSafePath } from "../src/route-registry.js";
+import { createRouteRegistry, isLocalRequest, isSafePath } from "../../src/route-registry.js";
 
 describe("default-deny route registry", () => {
   it("answers owner-only for a route nobody registered", () => {

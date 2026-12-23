@@ -3,8 +3,8 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { KEEP_ALIVE_MS } from "../src/adapters/http/keep-alive.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { KEEP_ALIVE_MS } from "../../src/adapters/http/keep-alive.js";
 
 let dir = "", srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); });
