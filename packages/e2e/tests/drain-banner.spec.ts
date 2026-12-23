@@ -88,8 +88,10 @@ const LANGS = [
   }],
 ] as const;
 
+// #280: en at 1280 is covered by unit tests in apps/web/test/drain.test.tsx (:61, :97, :141); zh-CN and 390 stay here for layout. [automapal-orcie-fe-4]
 for (const [lang, words] of LANGS) {
   for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+    if (lang === "en" && w === 1280) continue;
     test(`upgrade drain banner: live count and names, Update now at ${w} (${lang})`, async ({ page }, info) => {
       await signInAsOwner(page.request);
       await page.setViewportSize({ width: w, height: h });
@@ -156,10 +158,10 @@ for (const [lang, words] of LANGS) {
 
 // 409 `not_draining` from POST /api/drain/skip means the drain ended before the click: no error, clear the banner and
 // read GET /api/drain again (here served from the initial GET, with no SSE event needed).
+// #280: the en 1280 case is covered by apps/web/test/drain.test.tsx:187. [automapal-orcie-fe-4]
 const CONFLICT_CASES = [
-  [LANGS[0][0], 1280, 800, LANGS[0][1]],
   [LANGS[1][0], 390, 844, LANGS[1][1]],
-] as const;
+] as ReadonlyArray<readonly [string, number, number, (typeof LANGS)[number][1]]>;
 for (const [lang, w, h, words] of CONFLICT_CASES) {
   test(`upgrade drain banner: 409 not_draining clears and rereads GET at ${w} (${lang})`, async ({ page }) => {
     await signInAsOwner(page.request);

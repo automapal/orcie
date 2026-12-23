@@ -42,8 +42,10 @@ async function setUp(page: Page, locale: "en" | "zh-CN", via: "lan" | "local") {
 }
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
+// #280: en at 1280 is covered by unit tests in apps/web/test/d671-lan-power.test.tsx (:41, :52, :71, :93, :103); zh-CN and 390 stay here for layout. [automapal-orcie-fe-4]
 for (const locale of ["en", "zh-CN"] as const) {
   for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+    if (locale === "en" && w === 1280) continue;
     test(`via lan: Allow is off with the reason and the local address; an older server's link refusal says the same (${locale}, ${w})`, async ({ page }) => {
       await page.setViewportSize({ width: w, height: h });
       const calls = await setUp(page, locale, "lan");
@@ -76,17 +78,20 @@ for (const locale of ["en", "zh-CN"] as const) {
     });
   }
 
-  // When the page doesn't know it came in over the LAN (an older server, a proxy), the refusal itself still says why.
-  test(`a lan_owner_power refusal says why and what to do, not the generic error (${locale})`, async ({ page }) => {
-    const calls = await setUp(page, locale, "local");
-    await page.goto("/needs");
-    const allow = page.getByTestId("notice-allow");
-    await expect(allow).toBeEnabled();
-    await allow.click();
-    await expect(page.getByTestId("notice-error-why")).toHaveText(WHY[locale]);
-    await expect(page.getByTestId("notice-error-hint")).toHaveText(HINT[locale]);
-    await expect(page.getByTestId("notices")).not.toContainText(GENERIC);
-    expect(calls.cleared()).toBe(1);
-    await page.screenshot({ path: test.info().outputPath(`d671-notice-refused-${locale}.png`), fullPage: true });
-  });
+  // The en case is covered by d671-lan-power.test.tsx:52 and :71 (#280).
+  if (locale !== "en") {
+    // When the page doesn't know it came in over the LAN (an older server, a proxy), the refusal itself still says why.
+    test(`a lan_owner_power refusal says why and what to do, not the generic error (${locale})`, async ({ page }) => {
+      const calls = await setUp(page, locale, "local");
+      await page.goto("/needs");
+      const allow = page.getByTestId("notice-allow");
+      await expect(allow).toBeEnabled();
+      await allow.click();
+      await expect(page.getByTestId("notice-error-why")).toHaveText(WHY[locale]);
+      await expect(page.getByTestId("notice-error-hint")).toHaveText(HINT[locale]);
+      await expect(page.getByTestId("notices")).not.toContainText(GENERIC);
+      expect(calls.cleared()).toBe(1);
+      await page.screenshot({ path: test.info().outputPath(`d671-notice-refused-${locale}.png`), fullPage: true });
+    });
+  }
 }
