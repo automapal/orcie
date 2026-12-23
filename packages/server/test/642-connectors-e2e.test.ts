@@ -19,7 +19,7 @@ import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import type { Fetch } from "../src/domain/mcp-connectors.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 const SECRET = "mcp-Canary-e2e-7Qx-long-secret";
 let out: string; let dir: string; let keyDir: string; let srv: RunningServer | undefined; let svc: Server | undefined;

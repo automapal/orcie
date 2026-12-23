@@ -4,8 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { REPLY_CUT_MARKER, SHARED_AGENT_LIMITS } from "@orcie/contract";
-import { createPeerDmDesk } from "../src/domain/shared-agent-dm.js";
-import type { PeerFrameHandler } from "../src/adapters/peer-link.js";
+import { createPeerDmDesk } from "../../src/domain/shared-agent-dm.js";
+import type { PeerFrameHandler } from "../../src/adapters/peer-link.js";
 
 function rig() {
   let handler: PeerFrameHandler | undefined, now = 1_000_000, seq = 1;

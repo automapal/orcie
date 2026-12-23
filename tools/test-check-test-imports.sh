@@ -1,11 +1,11 @@
 #!/bin/sh
 # [automapal-orcie-fe-2] #680 step 3: proves tools/check-test-imports.sh passes a server test that imports from its own folder,
-# test-support and packages by name, and refuses one that imports another folder, another package, or a stale allow entry.
+# test-support and packages by name, and refuses one that imports another folder (or, step 4, another test/ group folder), another package, or a stale allow entry.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"; git init -q
-mkdir -p packages/server/src/vault/store packages/server/src/cloud packages/server/test packages/server/test-support packages/agent/src tools
+mkdir -p packages/server/src/vault/store packages/server/src/cloud packages/server/test/peers packages/server/test/units packages/server/test-support packages/agent/src tools
 check() { sh "$here/check-test-imports.sh" >"$tmp/out" 2>&1; }
 pass() { check || { echo "FAIL: $1 was refused:" >&2; cat "$tmp/out" >&2; exit 1; }; }
 refuse() { if check; then echo "FAIL: $1 was accepted" >&2; exit 1; fi; grep -qF -- "$2" "$tmp/out" || { echo "FAIL: $1: no '$2' in:" >&2; cat "$tmp/out" >&2; exit 1; }; }
@@ -24,7 +24,22 @@ add packages/server/test/flat.test.ts 'import { startServer } from "../src/adapt
 import { owner } from "./browser-auth.js";
 import "../test-support/setup.js";
 export { x } from "../src/domain/x.js";'
+add packages/server/test/peers/c3-x.test.ts 'import { startServer } from "../../src/adapters/http/server.js";
+import { owner } from "../../test-support/browser-auth.js";
+import { link } from "./link.js";'
 pass "a clean tree"
+
+add packages/server/test/units/u.test.ts 'import { link } from "../peers/link.js";'
+refuse "a group test importing another group" '"../peers/link.js" is outside packages/server/test/units and packages/server/src'
+git rm -qf packages/server/test/units/u.test.ts
+
+add packages/server/test/peers/up.test.ts 'import { x } from "../flat-helper.js";'
+refuse "a group test importing the flat test folder" '"../flat-helper.js" is outside packages/server/test/peers and packages/server/src'
+git rm -qf packages/server/test/peers/up.test.ts
+
+add packages/server/test/into.test.ts 'import { link } from "./peers/link.js";'
+refuse "a flat test importing a group folder" '"./peers/link.js" is in a group folder of packages/server/test'
+git rm -qf packages/server/test/into.test.ts
 
 add packages/server/src/cloud/cloud.test.ts 'import { open } from "../vault/index.js";'
 refuse "a leaf test importing a sibling leaf" 'packages/server/src/cloud/cloud.test.ts: "../vault/index.js" is outside packages/server/src/cloud'

@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 import { runEnroll } from "../src/cli/twofa-enroll-core.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";

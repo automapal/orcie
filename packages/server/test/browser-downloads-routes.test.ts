@@ -7,7 +7,7 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { openSqliteDownloads } from "../src/adapters/sqlite-downloads.js";
 import { openSqliteNotices } from "../src/adapters/sqlite-notices.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
-import { keyPath, ownerSession } from "./browser-auth.js";
+import { keyPath, ownerSession } from "../test-support/browser-auth.js";
 
 // #568: the owner's Downloads routes: list, Clear (deletes via the agent service, lifts the taint, audited) and the per-file cap.
 let dir = ""; let srv: RunningServer | undefined; let svc: Server | undefined;

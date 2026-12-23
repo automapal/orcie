@@ -11,7 +11,7 @@ import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { CONNECTORS_FAILED_NOTE } from "../src/domain/connector-sidecars.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import type { BrowserLiveStream } from "../src/ports.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 const SECRET = "Canary-agent-side-value-77";
 const dirs: string[] = [];

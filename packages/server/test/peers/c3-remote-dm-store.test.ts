@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteRemoteDms, type RemoteDmStore } from "../src/adapters/sqlite-remote-dms.js";
+import { openSqliteRemoteDms, type RemoteDmStore } from "../../src/adapters/sqlite-remote-dms.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 const taint = (d: string) => { const db = new DatabaseSync(join(d, "orcie.db")); try { return db.prepare("SELECT dm_id, tainted FROM remote_dms ORDER BY dm_id").all(); } finally { db.close(); } };
