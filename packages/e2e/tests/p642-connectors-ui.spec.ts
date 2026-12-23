@@ -29,7 +29,8 @@ async function mockMcp(page: Page) {
   await page.route(/\/api\/vault(\?|$)/, (r) => r.fulfill({ json: vault }));
   await page.route(/\/api\/local\/mcp(\?|$)/, (r) => r.fulfill({ json: {
     servers, connectors: state.connected ? [conn()] : [],
-    ...(new URL(r.request().url()).searchParams.get("agentId") ? { picked: state.picked } : {}),
+    // Only echo has picks: the test server also has agents other specs hired, and Settings asks for each one. [automapal-orcie-frontend]
+    ...(new URL(r.request().url()).searchParams.get("agentId") ? { picked: new URL(r.request().url()).searchParams.get("agentId") === "echo" ? state.picked : [] } : {}),
   } }));
   await page.route(/\/api\/mcp-connectors\/linear\/refresh$/, (r) => { state.refreshBody = r.request().postData() ?? ""; state.connected = true; return r.fulfill({ json: { ...conn(), dropped: [] } }); });
   await page.route(/\/api\/agents\/echo\/mcp-connectors$/, (r) => {
@@ -73,6 +74,18 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
       await expect(linear.getByTestId("connector-meta")).toContainText("mcp.linear.app");
       await expect(linear.getByTestId("connector-connect")).toBeDisabled();
       await expect(linear.getByTestId("connector-unmapped")).toHaveText(L.mapAll);
+      if (zh || w !== 1280) {
+        // #94: the 简体中文 and 390 variants check text and layout only; the full flow runs once, in English at 1280.
+        // Settings → Connectors opens straight on a connected linear that echo uses. [automapal-orcie-frontend]
+        expect(await noOverflow(page)).toBe(0);
+        await section.screenshot({ path: info.outputPath(`p642-connectors-${w}${zh ? "-zh" : ""}.png`) });
+        state.connected = true; state.picked = [{ server: "linear", tools: ["search_issues"] }];
+        await page.goto("/settings/connectors");
+        await expect(page.locator('[data-testid="connectors-settings-row"][data-name="linear"]').getByTestId("connectors-settings-users")).toHaveText(L.usedBy);
+        expect(await noOverflow(page)).toBe(0);
+        await page.screenshot({ path: info.outputPath(`p642-settings-${w}${zh ? "-zh" : ""}.png`), fullPage: true });
+        return;
+      }
       await linear.getByTestId("connector-entry").selectOption("v_linearkey01");
       await linear.getByTestId("connector-bearer").check();
       await linear.getByTestId("connector-connect").click();

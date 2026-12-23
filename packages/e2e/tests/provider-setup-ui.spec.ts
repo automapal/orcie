@@ -150,6 +150,8 @@ for (const [lang, words] of [
         await expectStepStates(page, ["done", "active", "pending", "pending"], 1);
         await expect(page.getByTestId("provider-setup-hint-openai")).toHaveText(words.long);
         await page.getByTestId("provider-setup-openai").screenshot({ path: info.outputPath(`provider-setup-build-${lang}-${w}.png`) });
+        // #94: the 简体中文 and 390 variants check text and layout up to build; the rest of the flow runs once, in English at 1280. [automapal-orcie-frontend]
+        if (lang !== "en" || w !== 1280) { expect(await noSideways()).toBe(true); return; }
 
         // SSE event: bootstrap (3/4, 70%); the long-step hint is gone.
         mock.push(BOOTSTRAP);

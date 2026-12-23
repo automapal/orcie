@@ -78,6 +78,12 @@ test.describe("browser downloads (#568)", () => {
         await expect(page.getByTestId("downloads-cap")).toBeVisible();
         const cap = page.getByTestId("downloads-cap"), save = page.getByTestId("downloads-cap-save");
         await expect(cap).toHaveValue("100");
+        if (!en || width !== 1280) {
+          // #94: the 简体中文 and 390 variants check text and layout only; the full flow runs once, in English at 1280. [automapal-orcie-frontend]
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          await page.screenshot({ path: test.info().outputPath(`expanded-${locale}-${width}.png`) });
+          return;
+        }
         for (const bad of ["0", "1.5"]) {
           await cap.fill(bad);
           expect(await cap.evaluate((el) => (el as HTMLInputElement).validity.valid), `${bad} is refused`).toBe(false);

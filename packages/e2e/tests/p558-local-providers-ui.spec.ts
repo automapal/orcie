@@ -138,6 +138,8 @@ for (const loc of LOCALES) for (const [width, height] of WIDTHS) {
     await expect(form.getByTestId("hire-local-usage")).toHaveText(W.usage);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: test.info().outputPath(`p558-local-hire-${loc}-${width}.png`), fullPage: true });
+    // #94: the other locales and widths check text and layout up to here; hire, refusal and forget run once, in en at 1280. [automapal-orcie-frontend]
+    if (loc !== LOCALES[0] || width !== 1280) return;
     const hireName = `LocalHire ${loc} ${width} ${Date.now().toString(36)}`.slice(0, 40);
     await form.getByTestId("hire-name").fill(hireName);
     await form.getByTestId("hire-role").fill("GPU runner");

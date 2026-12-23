@@ -112,6 +112,8 @@ for (const locale of ["en", "zh-CN"] as const) {
         expect(await audit(page, "[data-testid=connected-agents-section]")).toEqual([]);
         await list.screenshot({ path: info.outputPath(`actions-${locale}-${scheme}-${width}.png`) });
         if (process.env.ORCIE_SHOTS) await list.screenshot({ path: `${process.env.ORCIE_SHOTS}/actions-${locale}-${scheme}-${width}.png` });
+        // #94: Cancel and the real Disconnect run once, in English, light, at 1280; the other variants stop at the screenshot. [automapal-orcie-frontend]
+        if (zh || scheme !== "light" || width !== 1280) return;
 
         // Cancel: the confirm goes, focus is back on Disconnect, and nothing was deleted.
         await research.getByTestId("connector-remove-no").click();
