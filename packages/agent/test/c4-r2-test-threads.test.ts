@@ -3,7 +3,7 @@
 // Author: automapal-orcie-be-2.
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const linux = process.platform === "linux";
 const childThreads = (): number => {
@@ -23,5 +23,21 @@ describe("c4-r2 small thread pools in tests", () => {
   it.runIf(linux)("a node a test spawns starts at most 6 threads (it was 11: four V8 and four libuv workers)", () => {
     expect(readdirSync("/proc/self/task").length).toBeGreaterThan(0);
     expect(childThreads()).toBeLessThanOrEqual(6);
+  });
+});
+
+describe("c4-r2 ORCIE_TEST_WORKERS", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const maxWorkers = async (v: string | undefined): Promise<unknown> => {
+    vi.stubEnv("ORCIE_TEST_WORKERS", v);
+    vi.resetModules();
+    return ((await import(new URL("../vitest.config.ts", import.meta.url).href)).default as { test?: { maxWorkers?: unknown } }).test?.maxWorkers;
+  };
+
+  it("sets the worker count, and anything but a whole number from 1 keeps 4", async () => {
+    expect(await maxWorkers(undefined)).toBe(4);
+    expect(await maxWorkers("1")).toBe(1);
+    expect(await maxWorkers("12")).toBe(12);
+    for (const bad of ["", "0", "-2", "1.5", "4x", "08", " 2"]) expect(await maxWorkers(bad), bad).toBe(4);
   });
 });
