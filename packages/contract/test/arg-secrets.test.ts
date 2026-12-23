@@ -51,3 +51,64 @@ describe("#191 hideArgSecrets", () => {
     expect(argSecretValues(hideArgSecrets(["--token", "t", "--key=k"]))).toEqual([]);
   });
 });
+
+// #885: the gaps QA found in #191's heuristics. Author: [automapal-orcie-be-4]
+describe("#885 hideArgSecrets", () => {
+  it("hides a secret flag's value that starts with \"-\", and keeps what reads as the next flag", () => {
+    expect(hideArgSecrets(["--api-key", "-abc123", "--port", "8080"])).toEqual(["--api-key", H, "--port", "8080"]);
+    expect(hideArgSecrets(["--token", "-_x9", "--secret", "--x-y"])).toEqual(["--token", H, "--secret", "--x-y"]);
+    expect(hideArgSecrets(["--token", "--verbose", "--token", "-v", "--token", "--port=1"])).toEqual(["--token", "--verbose", "--token", "-v", "--token", "--port=1"]);
+  });
+  it("hides a short flag's value only when the flag is on the opt-in list, so -p 5432 stays by default", () => {
+    expect(hideArgSecrets(["-p", "5432", "-k", "sk-live-xxx"])).toEqual(["-p", "5432", "-k", "sk-live-xxx"]);
+    expect(hideArgSecrets(["-p", "hunter2", "-k", "-x1", "-k=v", "-p", "-v"], { secretShortFlags: ["-p", "-k"] }))
+      .toEqual(["-p", H, "-k", H, `-k=${H}`, "-p", "-v"]);
+    expect(hideArgSecrets(["-k", "v", "-p", "5432"], { secretShortFlags: ["-k"] })).toEqual(["-k", H, "-p", "5432"]);
+  });
+  it("hides a URL path segment that reads as a token, and keeps short or all-letter ones", () => {
+    expect(hideArgSecrets(["https://hooks.example.com/services/T0123ABCD/B0123ABCD/abcdEFGH1234ijklMNOP5678"]))
+      .toEqual([`https://hooks.example.com/services/T0123ABCD/B0123ABCD/${H}`]);
+    expect(hideArgSecrets(["https://api.example.com/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/getMe?x=1"]))
+      .toEqual([`https://api.example.com/${H}/getMe?${H}`]);
+    expect(hideArgSecrets(["--url=https://h.example/api/webhooks/123/abcdefghijklmnopqrstuvwxyz0123456789"])).toEqual([`--url=https://h.example/api/webhooks/123/${H}`]);
+    expect(hideArgSecrets(["https://api.example/v1/repos/acme/some-quite-long-repository-name", "https://h.example:8443/a/b"]))
+      .toEqual(["https://api.example/v1/repos/acme/some-quite-long-repository-name", "https://h.example:8443/a/b"]);
+  });
+  it("hides the login of a URL with no scheme, keeping the host", () => {
+    expect(hideArgSecrets(["user:pw@db.example.com", "--db=app:hunter2@10.0.0.5:5432/app"])).toEqual([`${H}@db.example.com`, `--db=${H}@10.0.0.5:5432/app`]);
+    expect(hideArgSecrets(["-y", "@acme/mcp@1", "git@github.com:acme/repo.git", "a:b"])).toEqual(["-y", "@acme/mcp@1", "git@github.com:acme/repo.git", "a:b"]);
+  });
+  it("hides a JSON arg's string values under secret keys, the rest as written", () => {
+    expect(hideArgSecrets(['{"apiKey":"k1", "region": "eu", "auth": {"bearer_token" : "t\\"x"}, "Cookie":"s"}']))
+      .toEqual([`{"apiKey":"${H}", "region": "eu", "auth": {"bearer_token" : "${H}"}, "Cookie":"${H}"}`]);
+    expect(hideArgSecrets(['{"url":"https://u:p@h.example/x","name":"n"}'])).toEqual([`{"url":"https://${H}@h.example/x","name":"n"}`]);
+  });
+  it("hides a well-known token on its own or after NAME=, and keeps other bare strings", () => {
+    const gh = "ghp_" + "a1".repeat(18), jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln";
+    expect(hideArgSecrets([gh, "sk-proj-abcdefghijklmnop", "xoxb-123-456-abc", "AKIA" + "ABCDEFGHIJKLMNOP", jwt, "--foo=" + gh, "TEAM=" + jwt]))
+      .toEqual([H, H, H, H, H, `--foo=${H}`, `TEAM=${H}`]);
+    expect(hideArgSecrets(["mcp-server-github", "sk-short", "skeleton-key-loader", "/data/x.json"])).toEqual(["mcp-server-github", "sk-short", "skeleton-key-loader", "/data/x.json"]);
+  });
+  it("hiding twice gives the same result for each new case", () => {
+    const opts = { secretShortFlags: ["-k"] };
+    const args = ["--api-key", "-abc123", "-k", "v", "-k=v", "https://h.example/services/T1/B1/abcdEFGH1234ijklMNOP5678", "u:p@h.example",
+      '{"apiKey": "k", "u": "https://a:b@h.example/x?y"}', "ghp_" + "a1".repeat(18), "X=sk-proj-abcdefghijklmnop", "--db=u:p@h.example"];
+    expect(hideArgSecrets(hideArgSecrets(args, opts), opts)).toEqual(hideArgSecrets(args, opts));
+    expect(hideArgSecrets(hideArgSecrets(args))).toEqual(hideArgSecrets(args));
+  });
+});
+
+// #885 on #191: the error-text cleaner gets every value the view now hides. Author: [automapal-orcie-be-4]
+describe("#885 argSecretValues", () => {
+  it("gives the values of each #885 case, and none of what stays shown", () => {
+    const tok = "ghp_" + "a1".repeat(12);
+    const seg = "T00000000B00000000XXXXXXXXXXXXXXXX1";
+    const args = ["--api-key", "-abc123", "--token", "--verbose", "-k", "kv1", "-p", "5432", `https://hooks.example/services/${seg}`,
+      "u2:pw2@db.example", '{"apiKey":"jv1","name":"n"}', tok, `GH=${tok}x`];
+    const v = argSecretValues(args, { secretShortFlags: ["-k"] });
+    expect(v).toEqual(expect.arrayContaining(["-abc123", "kv1", seg, "u2:pw2", "pw2", "jv1", tok, `${tok}x`]));
+    for (const x of ["--verbose", "5432", "services", "db.example", "n", "hooks.example"]) expect(v).not.toContain(x);
+    expect(argSecretValues(["-k", "kv1"])).not.toContain("kv1");
+    expect(argSecretValues(hideArgSecrets(args, { secretShortFlags: ["-k"] }), { secretShortFlags: ["-k"] })).toEqual([]);
+  });
+});
