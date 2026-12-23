@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { signInAsOwner } from "./helpers";
+import { CSRF, signInAsOwner } from "./helpers";
 
 // D128 part 2 on the page (Author: automapal-frontend-dev). A shared room mirrored from another Orcie, answered by route mocks (the
 // server's delivery has its own tests; the two-Orcie walk is the commander's gate): the owner's stored post that the host hasn't
@@ -11,11 +11,11 @@ const noOverflow = (p: Page) => p.evaluate(() => document.documentElement.scroll
 for (const w of [1280, 390]) {
   test(`a failed post to a shared room: reason, Retry, Delete, at ${w}`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
-    await signInAsOwner(page.request);
-    const list = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string }[] };
-    const room = list.conversations.find((c) => c.kind === "room");
-    test.skip(!room, "this server has no room");
-    const id = room!.id;
+    const session = await signInAsOwner(page.request);
+    // Its own empty room: the first room on a shared e2e server depends on which specs ran before (#232).
+    const made = await page.request.post("/api/rooms", { data: { title: `D128 delivery ${w} ${Date.now().toString(36)}`, agentIds: ["echo"] }, headers: { [CSRF]: session.csrfToken } });
+    expect(made.status()).toBe(201);
+    const id = ((await made.json()) as { id: string }).id;
     await page.route("**/api/conversations", async (r) => {
       if (r.request().method() !== "GET") return r.fallback();
       const res = await r.fetch();
