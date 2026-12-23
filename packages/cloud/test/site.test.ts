@@ -45,3 +45,21 @@ describe("site/download.html", () => {
     for (const p of ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"]) expect(html).toContain(`orcie-X.Y.Z-${p}`);
   });
 });
+
+// #643: the home page's download section, written by tools/site-downloads.mjs from the latest release. [automapal-orcie-frontend]
+describe("site/index.html downloads", () => {
+  const repo = join(__dirname, "../../..");
+  const page = () => String(loadSite(join(repo, "site")).get("/")?.body ?? "");
+  it("has the one-liner, the four machines and a sha256 for each file it offers, with no script", () => {
+    const html = page();
+    const s = html.slice(html.indexOf("<!-- downloads:start"), html.indexOf("<!-- downloads:end -->"));
+    expect(s).toContain("curl -fsSL https://orcie.automapal.com/releases/install.sh | sh");
+    for (const l of ["macOS, Apple silicon", "macOS, Intel", "Linux, x86_64", "Linux, arm64"]) expect(s).toContain(l);
+    const links = [...s.matchAll(/<a class="btn dl-btn" href="([^"]+)"[^>]*>.*?<\/a><span class="dl-sum">.*?<code>([0-9a-f]{64})<\/code>/g)];
+    expect(links.length).toBeGreaterThan(0);
+    for (const [, href] of links) expect(href).toMatch(/^https:\/\/github\.com\/automapal\/orcie-releases\/releases\/download\/v\d+\.\d+\.\d+\/orcie-\d+\.\d+\.\d+(\.tar\.gz|-(darwin|linux)-(arm64|x64))$/);
+    expect(links.length).toBe((s.match(/class="btn dl-btn"/g) ?? []).length); // every button has its sha256
+    expect(html).not.toMatch(/<script|\son[a-z]+=|javascript:/i);
+    expect(html).not.toContain("Coming soon");
+  });
+});
