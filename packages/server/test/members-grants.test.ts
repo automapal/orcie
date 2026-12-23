@@ -102,12 +102,15 @@ describe("L2.3 member posting (S11, taint)", () => {
     expect(seen.every((x) => x.tainted === undefined)).toBe(true);
   });
 
-  it("the body cannot name the sender, role or taint; text only (no thread parent, no attachments)", async () => {
+  it("the body cannot name the sender, role or taint; text only (no attachments; #157: a thread reply is allowed)", async () => {
     const w = await world();
     for (const extra of [{ senderRole: "owner" }, { senderId: "owner" }, { tainted: false }, { sender: "owner" }, { role: "owner" }]) {
       expect((await post(w, w.granted, { text: "x", clientMessageId: "b1", ...extra })).status).toBe(400);
     }
-    expect((await post(w, w.granted, { text: "x", clientMessageId: "b2", parentSeq: 1 })).status).toBe(400);
+    const parent = (await json(await call(w.owner, "POST", `/api/conversations/${w.granted}/messages`, { text: "parent", clientMessageId: "p1" }))).message.seq;
+    await srv!.idle();
+    expect((await post(w, w.granted, { text: "x", clientMessageId: "b2", parentSeq: parent })).status).toBe(201);
+    await srv!.idle();
     expect((await post(w, w.granted, { text: "x", clientMessageId: "b3", attachmentIds: ["f_" + "A".repeat(22)] })).status).toBe(400);
   });
 
