@@ -63,7 +63,7 @@ describe("server test groups", () => {
     expect(groups.local.filter((f) => /^test\/local\/local-/.test(f))).toHaveLength(7);
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/local-/.test(f))).toBe(false);
     // Slice 10 [automapal-orcie-be]: lan-* and pairing-* are in test/lan/ and nowhere in the flat test/.
-    expect(groups.lan.filter((f) => /^test\/lan\/lan-/.test(f))).toHaveLength(5);
+    expect(groups.lan.filter((f) => /^test\/lan\/lan-/.test(f))).toHaveLength(6); // + lan-manager-port (flaky-load-waits r2) [automapal-orcie-be-2]
     expect(groups.lan.filter((f) => /^test\/lan\/pairing-/.test(f))).toHaveLength(3);
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(lan|pairing)-/.test(f))).toBe(false);
     // Slice 11 [automapal-orcie-be]: d229-* in test/connectors/, d144-* in test/lan/, pairing.test in test/peers/, none left flat.

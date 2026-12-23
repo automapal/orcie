@@ -61,6 +61,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   hostResources: "defaults to this machine's own CPUs and memory",
   sessionIdleMs: "defaults to 14 days (spec 04)",
   sessionMaxMs: "defaults to 30 days (spec 04)",
+  passwordLogN: "tests only: a lower scrypt cost (logN) so password tests stay fast under load; production uses the default cost",
   relay: "cloudWiring resolves an install's relay to RELAY_URL",
   serverKeyPath: "defaults to the platform's config folder",
   roomPostResendMs: "tests only: D128, when the same room.post is sent again while pending",
