@@ -4,13 +4,15 @@ import { createRequire } from "node:module";
 import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { downloadType } from "../domain/browser-downloads.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-export interface DownloadRow { readonly name: string; readonly size: number; readonly sha256: string; readonly savedAt: string }
+/** #568: `type` is guessed from the file name's extension (the bytes are never parsed); `url` is the http(s) address the file came from, when known. */
+export interface DownloadRow { readonly name: string; readonly size: number; readonly sha256: string; readonly savedAt: string; readonly type: string; readonly url?: string }
 export interface DownloadStore {
   /** Records (or replaces) a file for the agent. */
-  add(agentId: string, f: { name: string; size: number; sha256: string }, at: Date): void;
+  add(agentId: string, f: { name: string; size: number; sha256: string; url?: string }, at: Date): void;
   list(agentId: string): DownloadRow[];
   has(agentId: string): boolean;
   /** Deletes all of the agent's rows; returns how many. Used by the owner's Clear and when the agent is deleted. */
@@ -46,13 +48,15 @@ export function openSqliteDownloads(dataDir: string): DownloadStore {
     CREATE TABLE IF NOT EXISTS browser_download_asks (request_id INTEGER PRIMARY KEY, agent_id TEXT NOT NULL, url TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS browser_download_asks_agent ON browser_download_asks (agent_id);
   `);
+  const cols = (db.prepare("PRAGMA table_info(browser_downloads)").all() as Array<{ name: string }>).map((c) => c.name);
+  if (!cols.includes("url")) db.exec("ALTER TABLE browser_downloads ADD COLUMN url TEXT");
   type AskRow = { request_id: number; agent_id: string; url: string; name: string; size: number };
   const askOf = (r: AskRow): DownloadAsk => ({ requestId: Number(r.request_id), agentId: r.agent_id, url: r.url, name: r.name, size: Number(r.size) });
   setupDone();
   return {
-    add: (a, f, at) => { db.prepare("INSERT OR REPLACE INTO browser_downloads (agent_id, name, size, sha256, saved_at) VALUES (?,?,?,?,?)").run(a, f.name, f.size, f.sha256, at.toISOString()); },
-    list: (a) => (db.prepare("SELECT name, size, sha256, saved_at FROM browser_downloads WHERE agent_id=? ORDER BY saved_at, name").all(a) as Array<{ name: string; size: number; sha256: string; saved_at: string }>)
-      .map((r) => ({ name: r.name, size: Number(r.size), sha256: r.sha256, savedAt: r.saved_at })),
+    add: (a, f, at) => { db.prepare("INSERT OR REPLACE INTO browser_downloads (agent_id, name, size, sha256, saved_at, url) VALUES (?,?,?,?,?,?)").run(a, f.name, f.size, f.sha256, at.toISOString(), f.url ?? null); },
+    list: (a) => (db.prepare("SELECT name, size, sha256, saved_at, url FROM browser_downloads WHERE agent_id=? ORDER BY saved_at, name").all(a) as Array<{ name: string; size: number; sha256: string; saved_at: string; url: string | null }>)
+      .map((r) => ({ name: r.name, size: Number(r.size), sha256: r.sha256, savedAt: r.saved_at, type: downloadType(r.name), ...(r.url ? { url: r.url } : {}) })),
     has: (a) => db.prepare("SELECT 1 FROM browser_downloads WHERE agent_id=? LIMIT 1").get(a) !== undefined,
     clear: (a) => Number(db.prepare("DELETE FROM browser_downloads WHERE agent_id=?").run(a).changes),
     clearOne: (a, n) => Number(db.prepare("DELETE FROM browser_downloads WHERE agent_id=? AND name=?").run(a, n).changes) === 1,

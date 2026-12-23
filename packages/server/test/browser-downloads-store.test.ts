@@ -16,7 +16,14 @@ describe("download manifest", () => {
   it("records a file and reports it", () => {
     s.add("a1", { name: "r.pdf", size: 10, sha256: "ab" }, at);
     expect(s.has("a1")).toBe(true); expect(s.has("a2")).toBe(false);
-    expect(s.list("a1")).toEqual([{ name: "r.pdf", size: 10, sha256: "ab", savedAt: at.toISOString() }]);
+    expect(s.list("a1")).toEqual([{ name: "r.pdf", size: 10, sha256: "ab", savedAt: at.toISOString(), type: "application/pdf" }]);
+  });
+  it("#568: lists the source URL when known and a type from the extension (unknown is octet-stream)", () => {
+    s.add("a1", { name: "r.CSV", size: 1, sha256: "a", url: "https://ex.test/r.csv" }, at); s.add("a1", { name: "blob", size: 1, sha256: "b" }, at);
+    expect(s.list("a1")).toEqual([
+      { name: "blob", size: 1, sha256: "b", savedAt: at.toISOString(), type: "application/octet-stream" },
+      { name: "r.CSV", size: 1, sha256: "a", savedAt: at.toISOString(), type: "text/csv", url: "https://ex.test/r.csv" },
+    ]);
   });
   it("keys on (agent, name): the same name twice is one row, another agent is separate", () => {
     s.add("a1", { name: "r.pdf", size: 10, sha256: "ab" }, at);

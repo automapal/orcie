@@ -23,8 +23,10 @@
 //                                                pointer and clipboard messages (RFB client types 4, 5, 6) while the agent holds
 //                                                control, so the page must not rely on its own state. At most one live view per
 //                                                agent per session; a second closes the first (code 4001).
-// GET  /api/agents/:id/browser/downloads     -> {files: [{name, size, sha256, savedAt}], maxMb}. What the browser saved into the agent's
+// GET  /api/agents/:id/browser/downloads     -> {files: [{name, size, sha256, savedAt, type, url?}], maxMb}. What the browser saved into the agent's
 //                                                downloads/ folder. While there are any, the agent's file and shell turns are marked untrusted.
+//                                                type is guessed from the extension (else application/octet-stream); url is the
+//                                                http(s) address it came from, when known (never data: or blob:). Both come from the web page.
 // POST /api/agents/:id/browser/downloads/clear {} -> {removed}. Deletes the files and the list; this (and only this) lifts that mark.
 //   #636: {name} -> {removed:1} (404 when not listed) is "Allow agent to read" for one file: its row goes, the file stays.
 // GET /api/notices also has {type:"browser.download", agentId, file} for each saved file until it is allowed or cleared.
