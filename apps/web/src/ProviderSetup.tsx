@@ -138,7 +138,13 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
     if (!pressed.current || starting) return;
     const id = provider.id;
     if (progress?.state === "ready") focusAfter({ testid: `provider-setup-done-${id}` });
-    else if (failedNow) focusAfter({ testid: `provider-setup-retry-${id}` });
+    else if (failedNow) {
+      // #190 QA-2 [automapal-orcie-fe]: a build that fails after Add or Retry left focus on the heading put there while it
+      // built, and focusAfter leaves focus that is still on an element alone, so Retry never got it. Let go of our heading.
+      const head = document.querySelector<HTMLElement>(`[data-testid="provider-setup-head-${id}"]`);
+      if (head && document.activeElement === head) head.blur();
+      focusAfter({ testid: `provider-setup-retry-${id}` });
+    }
     else if (progress?.state === "building") focusAfter({ testid: `provider-setup-head-${id}` });
   }, [progress?.state, failedNow, starting, provider.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const focusAfter = useFocusAfter();

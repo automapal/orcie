@@ -80,6 +80,18 @@ describe("#269 Providers: Add and Retry keep focus on the setup block", () => {
     await waitFor(() => expect(focused()).toBe(screen.getByTestId("providers-note")));
     expect(screen.queryByTestId("provider-setup-openai")).toBeNull();
   });
+  it("#190 QA-2: a build that fails after Add moves focus from the heading to Retry", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let polls = 0;
+      const api = mk({ providerSetupStatus: vi.fn(async () => (polls++ === 0 ? IDLE : { state: "failed", steps: [...STEPS], step: 2, percent: 70 })) });
+      render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
+      fireEvent.click(await screen.findByTestId("provider-add-openai"));
+      await waitFor(() => expect(focused()).toBe(screen.getByTestId("provider-setup-head-openai")));
+      await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+      await waitFor(() => expect(focused()).toBe(screen.getByTestId("provider-setup-retry-openai")));
+    } finally { vi.useRealTimers(); }
+  });
   it("arriving on a build already running never moves focus", async () => {
     render(<ProvidersSection api={mk({ providerSetupStatus: vi.fn(async () => ({ state: "building", steps: [...STEPS], step: 1, percent: 40 })) })} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("provider-setup-head-openai")).toBeInTheDocument();

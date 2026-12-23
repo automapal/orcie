@@ -222,27 +222,34 @@ test("provider setup failure in Chinese at 390 with Retry, then ready", async ({
   try {
     await page.goto("/settings/providers");
     await expect(page.getByTestId("provider-setup-openai")).toBeVisible();
-    await page.getByTestId("provider-add-openai").click();
+    // #190 QA-2 [automapal-orcie-fe]: by keyboard, focus follows the block (#269): the heading while it builds, Retry on a
+    // failure, the "ready" note once the sign-in takes the block's place.
+    await page.getByTestId("provider-add-openai").focus();
+    await page.keyboard.press("Enter");
     await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+    await expect(page.getByTestId("provider-setup-head-openai")).toBeFocused();
 
     // A failure without a code or a server reason shows the translated generic line only.
     mock.push(progress({ state: "failed", step: 2, percent: 70 }));
     await expect(page.getByTestId("provider-state-openai")).toHaveText("设置失败");
     await expect(page.getByTestId("provider-setup-error-openai")).toContainText("设置未完成。");
     await expect(page.getByTestId("provider-setup-retry-openai")).toHaveText("重试");
+    await expect(page.getByTestId("provider-setup-retry-openai")).toBeFocused();
     expect(await noSideways()).toBe(true);
     await page.getByTestId("provider-setup-openai").screenshot({ path: info.outputPath("provider-setup-failed-zh-CN-390.png") });
 
     // Retry: POST starts again, the error clears, then a ready event offers sign-in.
-    await page.getByTestId("provider-setup-retry-openai").click();
+    await page.keyboard.press("Enter");
     await expect(page.getByTestId("provider-setup-error-openai")).toHaveCount(0);
     await expect(page.getByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "5");
+    await expect(page.getByTestId("provider-setup-head-openai")).toBeFocused();
     await expect(page.getByTestId("provider-state-openai")).toHaveText("正在设置…");
     expect(mock.seen.starts).toBe(2);
     mock.push(READY);
     await expect(page.getByTestId("provider-signin-openai")).toHaveText("用 ChatGPT 登录");
     await expect(page.getByTestId("provider-setup-openai")).toHaveCount(0);
     await expect(page.getByTestId("providers-note")).toHaveText("OpenAI 已就绪，请登录后使用。");
+    await expect(page.getByTestId("providers-note")).toBeFocused();
     expect(await noSideways()).toBe(true);
   } finally { await mock.close(); }
 });
