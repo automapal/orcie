@@ -30,10 +30,11 @@ describe.skipIf(why !== undefined)("per-agent disk on a Linux server box", () =>
     root = mkdtempSync(join(base, "orcie-disk-linux-"));
     dir = join(root, "disks");
   });
+  // Each release is its own volume, file and loop device, so they run in parallel; detaching still takes minutes on a small box.
   afterAll(async () => {
-    for (const a of ["big", "full", "other"]) for (const k of ["data", "browser"] as const) await disks.release(a, k, dir, IMAGE).catch(() => undefined);
+    await Promise.all(["big", "full", "other"].flatMap((a) => (["data", "browser"] as const).map((k) => disks.release(a, k, dir, IMAGE).catch(() => undefined))));
     rmSync(root, { recursive: true, force: true });
-  });
+  }, 180_000);
 
   it("the defaults are 20 GB for /data and 2 GB for the browser profile, as real ext4 mounts", async () => {
     expect(DISK_DEFAULT_GB).toEqual({ data: 20, browser: 2 });
