@@ -76,6 +76,10 @@ describe("server test groups", () => {
     expect(groups.runtime).toHaveLength(7);
     expect(groups.runtime).toEqual(expect.arrayContaining(["test/runtime/docker-runtime.test.ts", "test/runtime/vm-wiring.test.ts", "test/runtime/resources.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(docker-|vm-|resources[-.])/.test(f))).toBe(false);
+    // Slice 14 [automapal-orcie-be-4]: d97a-* (instance key, cert, order) and d107-* (CLI, listener, tailscale) are in test/instance/.
+    expect(groups.instance.filter((f) => /^test\/instance\/d97a-/.test(f))).toHaveLength(3);
+    expect(groups.instance.filter((f) => /^test\/instance\/d107-/.test(f))).toHaveLength(3);
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d97a-|d107-)/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {

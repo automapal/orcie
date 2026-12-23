@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultTlsKeyPath, ensureInstanceTlsKey, TLS_KEY_FILE } from "../src/adapters/instance-tls-key.js";
+import { defaultTlsKeyPath, ensureInstanceTlsKey, TLS_KEY_FILE } from "../../src/adapters/instance-tls-key.js";
 
 let dir: string | undefined;
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined; });

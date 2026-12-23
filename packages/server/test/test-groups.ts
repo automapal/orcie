@@ -22,6 +22,8 @@
 //                     models), slice 12 ([automapal-orcie-be-4])
 //   server/runtime    test/runtime/ (docker-*, vm-*, resources*: the container runtime, the VM and agent resources), slice 13
 //                     ([automapal-orcie-be-4])
+//   server/instance   test/instance/ (d97a-*: the instance key, cert and order; d107-*: the CLI, listener and tailscale), slice 14
+//                     ([automapal-orcie-be-4])
 //   server/listeners  every flat test/ file that starts a server or a real listener
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
@@ -30,7 +32,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The groups that are a folder of test/ (its name), each its own project; a folder of test/ not listed here runs in no project. */
-export const GROUP_FOLDERS = ["peers", "signin", "core", "cloud", "external", "members", "rooms", "browser", "win", "agent", "host", "local", "lan", "connectors", "providers", "runtime"] as const;
+export const GROUP_FOLDERS = ["peers", "signin", "core", "cloud", "external", "members", "rooms", "browser", "win", "agent", "host", "local", "lan", "connectors", "providers", "runtime", "instance"] as const;
 type FolderGroup = (typeof GROUP_FOLDERS)[number];
 export type ServerGroup = FolderGroup | "listeners" | "units";
 export const SERVER_GROUPS: readonly ServerGroup[] = [...GROUP_FOLDERS, "listeners", "units"];

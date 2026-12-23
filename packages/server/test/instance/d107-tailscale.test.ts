@@ -1,6 +1,6 @@
 // D107: the pure Tailscale pieces (design docs/design/d107-tailscale.md). Author: automapal-backend-dev.
 import { describe, expect, it } from "vitest";
-import { clientFromForwarded, createSigninCap, createStatusGate, funnelReaches, pointsHere, proxyPort } from "../src/domain/tailscale.js";
+import { clientFromForwarded, createSigninCap, createStatusGate, funnelReaches, pointsHere, proxyPort } from "../../src/domain/tailscale.js";
 
 const NAME = "box.tail1234.ts.net", PORT = 41641;
 /** A serve config as `tailscale serve status --json` writes it. */
