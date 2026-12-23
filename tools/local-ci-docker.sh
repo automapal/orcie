@@ -13,7 +13,8 @@
 # run's engine and saved to this machine as orcie-localci-hookci-base:<key>, labelled orcie.local-ci.cache=hookci-base (not
 # the run label, so the clean-up leaves it) and orcie.local-ci.key=<key>, a hash of that Dockerfile and the files it copies at
 # the commit. A run whose key matches loads it into its engine instead of building it from cold; a run that stores a new key
-# removes the older ones (never --force). Before any pull or build, a run stops when the Docker disk has less than 12 GB free
+# removes the older ones (never --force). The key also holds the ISO week, so it is rebuilt
+# fresh at least weekly; a Dockerfile form the key's parser doesn't read caches nothing. Before any pull or build, a run stops when the Docker disk has less than 12 GB free
 # (ORCIE_LOCAL_CI_NEED_GB); if it can't measure the free space, it stops too.
 # The jobs' engine is docker-in-docker, --privileged: it runs the commit's own code with root over the Docker VM. So run it
 # only on commits already on main or approved for merge, never on an unreviewed PR head (release-brew.sh holds to that).
@@ -84,17 +85,35 @@ git archive "$sha" | rx -i runner tar -x -C /work/src
 # Dockerfile and every file it copies, at this commit) is the same, and built here, in the run's engine, only when it changes.
 hb_key="" hb_ok=0 hb_cache="orcie.local-ci.cache=hookci-base"
 if git cat-file -e "$sha:packages/agent/Dockerfile" 2>/dev/null; then
-  hb_srcs=$(git show "$sha:packages/agent/Dockerfile" | awk '/^COPY / && !/--from=/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' | sort -u)
+  hb_df=$(git show "$sha:packages/agent/Dockerfile")
+  # The key's parser reads only one form: an unindented, uppercase, one-line `COPY <paths> <dest>`. A Dockerfile line it can't
+  # read (ADD, a lowercase or indented copy, a continued or heredoc COPY, ONBUILD, RUN --mount, an escape directive) could take
+  # files the key leaves out, so a change to them would reuse a stale image: then nothing is cached (QA-1 on cff06c90).
+  hb_odd=$(awk '{ l = $0; sub(/^[ \t]+/, "", l); u = toupper(l) }
+    u ~ /^#[ \t]*ESCAPE[ \t]*=/ { print "an escape directive"; exit }
+    u ~ /^(ADD|ONBUILD)([ \t]|$)/ { split(u, w, /[ \t]/); print "an " w[1] " line"; exit }
+    /--mount/ { print "a RUN --mount"; exit }
+    u ~ /^COPY([ \t]|$)/ && substr($0, 1, 5) != "COPY " { print "a COPY that is indented or not uppercase"; exit }
+    u ~ /^COPY / && l ~ /\\[ \t]*$/ { print "a COPY continued on the next line"; exit }
+    u ~ /^COPY / && l ~ /<</ { print "a heredoc COPY"; exit }' <<< "$hb_df")
+  hb_srcs=$(awk '/^COPY / && !/--from=/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' <<< "$hb_df" | sort -u)
   # A source that isn't a path in the commit (a pattern, or one that's gone) would drop out of the key without a word, so then
   # nothing is cached and the hook test builds its base image itself, as before (#3846 review [automapal-orcie-be-4]).
   hb_ok=1
-  while IFS= read -r s; do
-    git cat-file -e "$sha:$s" 2>/dev/null || { hb_ok=0; echo "docker CI: hook base image not cached: COPY source $s is not a path at this commit"; break; }
-  done <<< "$hb_srcs"
+  if [ -n "$hb_odd" ]; then
+    hb_ok=0; echo "docker CI: hook base image not cached: packages/agent/Dockerfile has $hb_odd, which the key doesn't read"
+  else
+    while IFS= read -r s; do
+      git cat-file -e "$sha:$s" 2>/dev/null || { hb_ok=0; echo "docker CI: hook base image not cached: COPY source $s is not a path at this commit"; break; }
+    done <<< "$hb_srcs"
+  fi
 fi
 if [ "$hb_ok" = 1 ]; then
   # shellcheck disable=SC2086 # one path per word
-  hb_key=$(git ls-tree -r "$sha" -- .dockerignore packages/agent/Dockerfile $hb_srcs | sha256sum | cut -c1-16)
+  # The ISO week is part of the key (QA-1 on cff06c90): the apt-get and npm layers aren't pinned, so the image is built fresh
+  # at least once a week and the hook test still checks a fresh build. ORCIE_HOOKCI_BASE_WEEK sets it (tests only).
+  hb_week="${ORCIE_HOOKCI_BASE_WEEK:-$(date -u +%G-W%V)}"
+  hb_key=$( { echo "week $hb_week"; git ls-tree -r "$sha" -- .dockerignore packages/agent/Dockerfile $hb_srcs; } | sha256sum | cut -c1-16)
   hb_img="orcie-localci-hookci-base:$hb_key"
   if [ "$(docker image inspect --format '{{index .Config.Labels "orcie.local-ci.key"}}' "$hb_img" 2>/dev/null)" = "$hb_key" ]; then
     echo "docker CI: hook base image $hb_key from this machine's cache"

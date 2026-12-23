@@ -84,7 +84,7 @@ beforeAll(() => {
   writeFileSync(join(bin, "colima"), FAKE_COLIMA, { mode: 0o755 });
   git("init", "-q"); git("add", "-A"); git("commit", "-qm", "c");
   const work = join(tmp, "work"); mkdirSync(work);
-  env = { ...process.env, PATH: `${bin}:${process.env["PATH"]}`, FAKE_STATE: state, TMPDIR: work, ORCIE_LOCAL_CI_NEED_GB: "0" };
+  env = { ...process.env, PATH: `${bin}:${process.env["PATH"]}`, FAKE_STATE: state, TMPDIR: work, ORCIE_LOCAL_CI_NEED_GB: "0", ORCIE_HOOKCI_BASE_WEEK: "2026-W52" };
 });
 afterAll(() => { rmSync(tmp, { recursive: true, force: true }); });
 
@@ -128,6 +128,43 @@ describe("tools/local-ci-docker.sh keeps the hook base image on this machine", (
     expect(calls).toContain(`image rm orcie-localci-hookci-base:${key}`);
     expect(images("host")).toEqual([`orcie-localci-hookci-base_${k2}`]);
     key = k2;
+  });
+
+  it("a new ISO week builds under a new key, so the unpinned apt and npm layers are rebuilt at least weekly", () => {
+    const week = env["ORCIE_HOOKCI_BASE_WEEK"];
+    env["ORCIE_HOOKCI_BASE_WEEK"] = "2026-W53";
+    try {
+      const { out } = run();
+      const k2 = /building the hook base image ([0-9a-f]{16}) /.exec(out)?.[1] ?? "";
+      expect(k2).toMatch(/^[0-9a-f]{16}$/);
+      expect(k2).not.toBe(key);
+      expect(images("host")).toEqual([`orcie-localci-hookci-base_${k2}`]);
+    } finally { env["ORCIE_HOOKCI_BASE_WEEK"] = week; }
+    const { out } = run();   // back in the first week: built again, under the first key
+    expect(out).toContain(`building the hook base image ${key} `);
+  });
+
+  // QA-1 on cff06c90: the key's parser reads only an unindented, uppercase, one-line COPY. Any other form could take files the
+  // key leaves out, so it caches nothing. Each form is added on its own, at a commit, and then reverted.
+  it.each([
+    ["ADD packages/agent/x /x/", "an ADD line"],
+    ["copy packages/agent/x /x/", "a COPY that is indented or not uppercase"],
+    ["  COPY packages/agent/x /x/", "a COPY that is indented or not uppercase"],
+    ["COPY tools/docker-mirrors.sh \\\n  packages/agent/x /x/", "a COPY continued on the next line"],
+    ["COPY <<EOF /x\nhi\nEOF", "a heredoc COPY"],
+    ["RUN --mount=type=bind,source=packages/agent/x,target=/x true", "a RUN --mount"],
+    ["ONBUILD COPY packages/agent/x /x/", "an ONBUILD line"],
+    ["# escape=`", "an escape directive"],
+  ])("a Dockerfile with %j caches nothing", (line, what) => {
+    const df = join(repo, "packages/agent/Dockerfile"), before = readFileSync(df, "utf8");
+    writeFileSync(df, `${before}${line}\n`); git("commit", "-qam", "odd");
+    try {
+      const { out, calls } = run();
+      expect(out).toContain(`hook base image not cached: packages/agent/Dockerfile has ${what}, which the key doesn't read`);
+      expect(calls.filter((c) => c.includes("hookci-base"))).toEqual([]);
+      expect(out).toContain("ORCIE_HOOKCI_BASE_KEY= runner orcie-ci-jobs");
+      expect(images("host")).toEqual([`orcie-localci-hookci-base_${key}`]);
+    } finally { writeFileSync(df, before); git("commit", "-qam", "revert odd"); }
   });
 
   it("a COPY source that isn't a path at the commit (a pattern) caches nothing, so the hook test builds as before", () => {
