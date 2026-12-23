@@ -5,12 +5,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import { openSqliteVault, plusTagBase, serviceKey, type VaultStore } from "../src/adapters/sqlite-vault.js";
-import { openServerKey } from "../src/adapters/server-key.js";
-import { vaultToolOkOutsideRelaxed } from "../src/domain/relaxed.js";
-import { createVaultTools, VAULT_NOT_GRANTED, VAULT_OFF } from "../src/domain/vault-tools.js";
-import { createToolHandlers, GATED } from "../src/domain/agent-tools.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
+import { openSqliteVault, plusTagBase, serviceKey, type VaultStore } from "../../src/adapters/sqlite-vault.js";
+import { openServerKey } from "../../src/adapters/server-key.js";
+import { vaultToolOkOutsideRelaxed } from "../../src/domain/relaxed.js";
+import { createVaultTools, VAULT_NOT_GRANTED, VAULT_OFF } from "../../src/domain/vault-tools.js";
+import { createToolHandlers, GATED } from "../../src/domain/agent-tools.js";
 
 let dir: string; let keyDir: string; let vault: VaultStore; let audit: ReturnType<typeof openSqliteAudit>;
 const clock = { now: () => new Date(Date.UTC(2026, 11, 5, 12)) };
@@ -38,9 +38,9 @@ describe("vault tools while VAULT_ENABLED is off", () => {
     expect(rows().map((r) => [r.kind, r.detail])).toEqual(expect.arrayContaining([["vault.off", "vault_list"], ["vault.off", "vault_get"]]));
   });
   it("the server passes the literal VAULT_ENABLED and nothing else (wiring)", () => {
-    const flag = readFileSync(join(__dirname, "../src/vault-flag.ts"), "utf8");
+    const flag = readFileSync(join(__dirname, "../../src/vault-flag.ts"), "utf8");
     expect(flag).toContain("\nexport const VAULT_ENABLED = true;\n");
-    const server = readFileSync(join(__dirname, "../src/adapters/http/server.ts"), "utf8");
+    const server = readFileSync(join(__dirname, "../../src/adapters/http/server.ts"), "utf8");
     expect(server.match(/createVaultTools\(/g)).toHaveLength(1);
     // The flag is the literal constant, first; V 1c adds the egress hooks after it (serverDecides, onGet), never another "enabled".
     expect(server).toMatch(/createVaultTools\(\{ enabled: VAULT_ENABLED, fillEnabled: (?:opts\.vaultFill \?\? )?VAULT_FILL_ENABLED, vault: \(\) => vault, audit, clock(,\s| \}\))/);
@@ -144,7 +144,7 @@ describe("QA, D65: an agent whose provider the server doesn't decide for (Codex)
     expect(t.call(ctx("ada"), "vault_get", { service: "github" })).toContain(SECRET);
   });
   it("the server's wiring decides only for Claude and the fake provider, or any container agent in relaxed mode (D102 #102) (wiring)", () => {
-    const src = readFileSync(join(__dirname, "../src/adapters/http/server.ts"), "utf8");
+    const src = readFileSync(join(__dirname, "../../src/adapters/http/server.ts"), "utf8");
     // D122: the condition is one function, used by the vault tools and by vault_request alike.
     expect(src.split("\n").filter((l) => l.includes("serverDecides:")).map((l) => l.trim())).toEqual(["serverDecides: vaultProviderOk,"]);
     expect(src.match(/vaultProviderOk\(ctx\.agentId, "vault_request"\)/g)).toHaveLength(1); // vault_request's check
@@ -204,7 +204,7 @@ describe("D151 Part A: Codex outside relaxed mode gets vault_fill, vault_list an
     const t = createVaultTools({ enabled: true, fillEnabled: false, vault: () => vault, audit, clock, serverDecides: (_id, tool) => ok("openai", tool), fill: async () => { sidecar++; return {}; } });
     await expect(t.call(ctx("cody"), "vault_fill", { service: "github" })).rejects.toThrow("disabled");
     expect(sidecar).toBe(0);
-    expect(readFileSync(join(__dirname, "../src/vault-flag.ts"), "utf8")).toMatch(/VAULT_FILL_ENABLED\s*=\s*false/);
+    expect(readFileSync(join(__dirname, "../../src/vault-flag.ts"), "utf8")).toMatch(/VAULT_FILL_ENABLED\s*=\s*false/);
   });
 });
 
@@ -250,7 +250,7 @@ describe("D122: last used", () => {
     const e = add("old");
     vault.close();
     const { DatabaseSync } = await import("node:sqlite");
-    const { vaultDbPath } = await import("../src/adapters/sqlite-vault.js");
+    const { vaultDbPath } = await import("../../src/adapters/sqlite-vault.js");
     const db = new DatabaseSync(vaultDbPath(dir));
     db.exec("ALTER TABLE vault_entries DROP COLUMN last_used_at"); db.exec("ALTER TABLE vault_entries DROP COLUMN last_used_by"); db.close();
     vault = openSqliteVault({ dataDir: dir, workspaceId: "w", serverKey: openServerKey({ dataDir: dir, path: join(keyDir, "server.key") }), now: at });

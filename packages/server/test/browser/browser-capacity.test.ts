@@ -2,7 +2,7 @@
 // LIMIT from the engine's memory. Limits of 8+4+2+2 GB on a 16 GB engine left "0 free" while the agents used ~60 MB, so no
 // browser could start. It now counts real usage (docker stats) plus 512 MB headroom per agent.
 import { describe, expect, it } from "vitest";
-import { createDockerRuntime, memUsages, type Exec } from "../src/adapters/docker-runtime.js";
+import { createDockerRuntime, memUsages, type Exec } from "../../src/adapters/docker-runtime.js";
 
 const GB = 1024 ** 3;
 function engine(o: { stats: "ok" | "fails" }) {

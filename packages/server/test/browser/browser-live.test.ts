@@ -1,14 +1,14 @@
 import { request } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
-import { keyPath, ownerSession } from "../test-support/browser-auth.js";
+import { keyPath, ownerSession } from "../../test-support/browser-auth.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import type { AgentContainers } from "../src/domain/agent-containers.js";
-import type { BrowserLiveStream } from "../src/ports.js";
-import { RfbClientFilter, RfbRefused } from "../src/domain/rfb-filter.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import type { AgentContainers } from "../../src/domain/agent-containers.js";
+import type { BrowserLiveStream } from "../../src/ports.js";
+import { RfbClientFilter, RfbRefused } from "../../src/domain/rfb-filter.js";
 import { RFB_ALLOWED_ENCODINGS, RFB_CLIENT_TYPES, RFB_FALLBACK_ENCODING } from "@orcie/contract";
 
 // The live view (agent-browser B3): the server checks everything, VNC checks nothing, and input passes only while the owner

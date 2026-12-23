@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { keyPath, ownerSession } from "../test-support/browser-auth.js";
+import { keyPath, ownerSession } from "../../test-support/browser-auth.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { browserStateOf } from "../src/domain/browser-state.js";
-import type { AgentContainers } from "../src/domain/agent-containers.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { browserStateOf } from "../../src/domain/browser-state.js";
+import type { AgentContainers } from "../../src/domain/agent-containers.js";
 
 // The owner's browser routes (agent-browser B3, contract ca8cd07) over a fake sidecar: the answers it gives are untrusted.
 let dir = ""; let srv: RunningServer | undefined;

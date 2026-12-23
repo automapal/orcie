@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteDownloads, type DownloadStore } from "../src/adapters/sqlite-downloads.js";
+import { openSqliteDownloads, type DownloadStore } from "../../src/adapters/sqlite-downloads.js";
 
 let dir: string; let s: DownloadStore;
 const at = new Date("2026-12-21T10:00:00Z");

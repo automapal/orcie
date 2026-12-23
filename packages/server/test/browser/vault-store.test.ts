@@ -7,10 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { openServerKey } from "../src/adapters/server-key.js";
+import { openServerKey } from "../../src/adapters/server-key.js";
 import {
   openSqliteVault, vaultDbPath, VaultRefused, VaultUnavailable, VAULT_ENTRY_UNREADABLE, VAULT_FP_MISSING, VAULT_ID_MISSING, VAULT_KEY_CHANGED, type VaultStore,
-} from "../src/adapters/sqlite-vault.js";
+} from "../../src/adapters/sqlite-vault.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 

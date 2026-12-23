@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
-import { openServerKey } from "../src/adapters/server-key.js";
-import { openSqliteVault } from "../src/adapters/sqlite-vault.js";
-import { scanForSecrets, vaultLeaks } from "../src/cli/vault-leaks.js";
+import { openServerKey } from "../../src/adapters/server-key.js";
+import { openSqliteVault } from "../../src/adapters/sqlite-vault.js";
+import { scanForSecrets, vaultLeaks } from "../../src/cli/vault-leaks.js";
 
 let dir = "";
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });

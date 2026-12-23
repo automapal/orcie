@@ -42,6 +42,10 @@ describe("server test groups", () => {
     // Slice 4 [automapal-orcie-be]: the room-* files are in test/rooms/ and nowhere in the flat test/.
     expect(groups.rooms).toHaveLength(9);
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/room-/.test(f))).toBe(false);
+    // Slice 5 [automapal-orcie-be]: browser-* and vault-* are in test/browser/ and nowhere in the flat test/.
+    expect(groups.browser.filter((f) => /^test\/browser\/browser-/.test(f))).toHaveLength(16);
+    expect(groups.browser.filter((f) => /^test\/browser\/vault-/.test(f))).toHaveLength(6);
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(browser|vault)-/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
