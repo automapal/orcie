@@ -20,7 +20,10 @@ const TOOL = resolve(__dirname, "../../../../tools/cloud-root.mjs");
 const DAY = 86400;
 let dirs: string[] = [];
 afterEach(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); dirs = []; });
-const fresh = () => { const d = realpathSync(mkdtempSync(join(tmpdir(), "orcie-root-"))); dirs.push(d); return d; };
+// The tool refuses any folder under /data (an agent's storage), and the dev container's TMPDIR is /data/tmp (its /tmp is noexec);
+// the key folders only hold files, so they go to /tmp there. Otherwise every case failed on `init` in local CI [automapal-orcie-be-2].
+const tmpBase = /^\/data(\/|$)/.test(tmpdir()) ? "/tmp" : tmpdir();
+const fresh = () => { const d = realpathSync(mkdtempSync(join(tmpBase, "orcie-root-"))); dirs.push(d); return d; };
 const tool = (d: string, ...args: string[]) => spawnSync(process.execPath, [TOOL, ...args], { env: { ...process.env, ORCIE_CLOUD_ROOT_DIR: join(d, "mac") }, encoding: "utf8" });
 const now = () => Math.floor(Date.now() / 1000);
 

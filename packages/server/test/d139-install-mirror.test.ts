@@ -1,13 +1,20 @@
 // D139(b): install.sh through the Orcie mirror, and tools/sign-release.sh that signs what the mirror serves. Runs the real
 // scripts (a copy with a test key pinned) against a local mirror folder: a fake release, a fake Node build, and a PATH that
 // holds only the tools named per case. Author: automapal-backend-dev.
-import { execFileSync, spawnSync } from "node:child_process";
+import * as cp from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+// Every child here has a bound (a call's own timeout wins). spawnSync blocks the worker, so the describe's 60 s can't end a
+// hung child: a `node -e` in release-key-fp.sh that couldn't start its threads at the container's pid cap held this file
+// for an hour and the whole run with it. Now that is one failed test after 30 s [automapal-orcie-be-2].
+const BOUND = { timeout: 30_000, killSignal: "SIGKILL" as const };
+const spawnSync = ((c: string, a: readonly string[], o: cp.SpawnSyncOptions = {}) => cp.spawnSync(c, a, { ...BOUND, ...o })) as typeof cp.spawnSync;
+const execFileSync = ((f: string, a?: readonly string[] | cp.ExecFileSyncOptions, o?: cp.ExecFileSyncOptions) =>
+  Array.isArray(a) ? cp.execFileSync(f, a, { ...BOUND, ...o }) : cp.execFileSync(f, { ...BOUND, ...(a as cp.ExecFileSyncOptions | undefined) })) as typeof cp.execFileSync;
 const repo = join(__dirname, "../../..");
 const NODE_VERSION = /^NODE_VERSION="\$\{ORCIE_NODE_VERSION:-([0-9.]+)\}"/m.exec(readFileSync(join(repo, "scripts/install.sh"), "utf8"))![1]!;
 const plat = process.platform === "darwin" ? "darwin" : "linux";

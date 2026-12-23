@@ -2,4 +2,10 @@ import { defineConfig } from "vitest/config";
 
 // 15 s per test and hook (the default is 5 s): release runs load the machine and tests that start real processes (ffmpeg, a fake
 // CLI) went past 5 s, holding 0.1.105-0.1.107. A deadline, not a speed. Tests that check timing keep their own explicit limits.
-export default defineConfig({ test: { testTimeout: 15_000, hookTimeout: 15_000 } });
+// Threads (c4-r2) [automapal-orcie-be-2]: the dev container caps processes and threads together (pids.max 256, shared by every
+// agent in it). At the cap a test's fake CLI or child can't fork and the test fails with no output. Four workers, and one V8 and two
+// libuv threads in every node the suite starts (workers and, through the env, their children); see packages/server/vitest.config.ts.
+const small = "--v8-pool-size=1";
+process.env["UV_THREADPOOL_SIZE"] ??= "2";
+if (!(process.env["NODE_OPTIONS"] ?? "").includes("--v8-pool-size")) process.env["NODE_OPTIONS"] = `${process.env["NODE_OPTIONS"] ?? ""} ${small}`.trim();
+export default defineConfig({ test: { testTimeout: 15_000, hookTimeout: 15_000, maxWorkers: 4, execArgv: [small] } });
