@@ -13,6 +13,8 @@ export type TakeResult = { ok: true; code: CodeRow } | { ok: false; reason: "spo
 export interface PeerRow {
   id: string; instanceId: string; name: string; key: Buffer; address: string; state: PeerState;
   confirmedByMe: boolean; confirmedByPeer: boolean; createdAt: string; lastSeenAt?: string;
+  /** C4 test 11 [automapal-orcie-be-3]: cut here while no session was up, and the other instance hasn't been told yet. */
+  cutNotice?: boolean;
 }
 
 export interface PeerStore {
@@ -37,7 +39,7 @@ export interface PeerStore {
   byKey(key: Uint8Array): PeerRow | undefined;
   byInstance(instanceId: string): PeerRow | undefined;
   addPeer(p: PeerRow): void;
-  update(id: string, change: Partial<Pick<PeerRow, "state" | "confirmedByMe" | "confirmedByPeer" | "name" | "lastSeenAt" | "address">>): void;
+  update(id: string, change: Partial<Pick<PeerRow, "state" | "confirmedByMe" | "confirmedByPeer" | "name" | "lastSeenAt" | "address" | "cutNotice">>): void;
 }
 
 export function openSqlitePeers(dataDir: string, workspaceId: string): PeerStore & { close(): void } {
@@ -53,10 +55,11 @@ export function openSqlitePeers(dataDir: string, workspaceId: string): PeerStore
       address TEXT NOT NULL, state TEXT NOT NULL, confirmed_me INTEGER NOT NULL DEFAULT 0, confirmed_peer INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL, last_seen TEXT, PRIMARY KEY (workspace_id, id));
   `);
+  if (!(db.prepare("PRAGMA table_info(peers)").all() as Array<{ name: string }>).some((c) => c.name === "cut_notice")) db.exec("ALTER TABLE peers ADD COLUMN cut_notice INTEGER NOT NULL DEFAULT 0");
   const q = (sql: string) => db.prepare(sql);
-  type R = { id: string; instance_id: string; name: string; pub_key: Uint8Array; address: string; state: string; confirmed_me: number; confirmed_peer: number; created_at: string; last_seen: string | null };
+  type R = { id: string; instance_id: string; name: string; pub_key: Uint8Array; address: string; state: string; confirmed_me: number; confirmed_peer: number; created_at: string; last_seen: string | null; cut_notice: number };
   const view = (r: R): PeerRow => ({ id: r.id, instanceId: r.instance_id, name: r.name, key: Buffer.from(r.pub_key), address: r.address, state: r.state as PeerState,
-    confirmedByMe: r.confirmed_me === 1, confirmedByPeer: r.confirmed_peer === 1, createdAt: r.created_at, ...(r.last_seen ? { lastSeenAt: r.last_seen } : {}) });
+    confirmedByMe: r.confirmed_me === 1, confirmedByPeer: r.confirmed_peer === 1, createdAt: r.created_at, ...(r.last_seen ? { lastSeenAt: r.last_seen } : {}), ...(r.cut_notice === 1 ? { cutNotice: true } : {}) });
   const KEEP = 60 * 60_000;
   // An expired waiting code loses its secret; any ended code is dropped an hour after it ended or expired.
   const purge = (now: Date) => {
@@ -114,8 +117,8 @@ export function openSqlitePeers(dataDir: string, workspaceId: string): PeerStore
     update(id, c) {
       const cur = this.peer(id); if (!cur) return;
       const n = { ...cur, ...c };
-      q("UPDATE peers SET state=?, confirmed_me=?, confirmed_peer=?, name=?, last_seen=?, address=? WHERE workspace_id=? AND id=?")
-        .run(n.state, n.confirmedByMe ? 1 : 0, n.confirmedByPeer ? 1 : 0, n.name, n.lastSeenAt ?? null, n.address, workspaceId, id);
+      q("UPDATE peers SET state=?, confirmed_me=?, confirmed_peer=?, name=?, last_seen=?, address=?, cut_notice=? WHERE workspace_id=? AND id=?")
+        .run(n.state, n.confirmedByMe ? 1 : 0, n.confirmedByPeer ? 1 : 0, n.name, n.lastSeenAt ?? null, n.address, n.cutNotice ? 1 : 0, workspaceId, id);
     },
     close: () => db.close(),
   };
