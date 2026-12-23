@@ -5,8 +5,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parsePostBody } from "../src/domain/messages.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { parsePostBody } from "../../src/domain/messages.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 
 const SAVED = "Correct-Horse-42"; // a password with no token shape: only the vault knows it
 

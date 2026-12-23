@@ -4,9 +4,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { findCredential } from "../src/domain/scrub-tokens.js";
-import { parsePostBody } from "../src/domain/messages.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { findCredential } from "../../src/domain/scrub-tokens.js";
+import { parsePostBody } from "../../src/domain/messages.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 
 // Built here, so no credential shape is written out in the repository.
 const FAKE = {

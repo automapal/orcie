@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import type { AddressInfo, Server } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain JS module without types
-import { createEgress, egressCommand, holdVerdict, holds, told } from "../../browser/src/egress.mjs";
+import { createEgress, egressCommand, holdVerdict, holds, told } from "../../../browser/src/egress.mjs";
 
 const ME = "127.0.0.1";
 let srv: Server | undefined;
