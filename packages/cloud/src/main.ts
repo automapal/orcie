@@ -19,7 +19,7 @@ import { Invites } from "./invites.js";
 import { Registry } from "./registry.js";
 import { newWrappingKey } from "./seal.js";
 import { createCloudServer } from "./server.js";
-import { loadSite } from "./site.js";
+import { watchSite } from "./site.js";
 
 export function initWrappingKey(path: string): { id: string; publicKey: string } {
   const k = newWrappingKey();
@@ -69,7 +69,7 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
   if (!googleSecret) throw new ConfigError("google_not_configured");
   const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
-  const { server } = createCloudServer({ store, registry, names, invites, activity, ...(certs ? { certs } : {}), ...(lanDns ? { lanDns } : {}), google, ...(cfg.idp ? { idp: { check: createIdpChecker({ project: cfg.idp.project }).check, api: createIdpApi({ apiKey: cfg.idp.apiKey }) } } : {}), subSecret: subSecret(cfg.dataDir), ...(adminSub ? { adminSub } : {}), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}), ...(cfg.releasesDir ? { releasesDir: cfg.releasesDir } : {}) });
+  const { server } = createCloudServer({ store, registry, names, invites, activity, ...(certs ? { certs } : {}), ...(lanDns ? { lanDns } : {}), google, ...(cfg.idp ? { idp: { check: createIdpChecker({ project: cfg.idp.project }).check, api: createIdpApi({ apiKey: cfg.idp.apiKey }) } } : {}), subSecret: subSecret(cfg.dataDir), ...(adminSub ? { adminSub } : {}), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: watchSite(cfg.siteDir) } : {}), ...(cfg.releasesDir ? { releasesDir: cfg.releasesDir } : {}) });
   server.listen(cfg.port, cfg.host);
   return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); activity.close(); clearInterval(activityTimer); clearTimeout(revokeTimer); certs?.close(); } };
 }

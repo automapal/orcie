@@ -1,11 +1,14 @@
 // D74: the cloud serves the official website (`site/`) on its own host, so sign-in and the site share one origin and nothing
-// sits between the browser and the cloud but the relay on the same machine. The files are read once at start, from one flat
-// folder: no path from a request ever reaches the file system.
+// sits between the browser and the cloud but the relay on the same machine. The files are read from one flat folder: no path
+// from a request ever reaches the file system. #845: `watchSite` reads the folder again when its files change (a release
+// deploys a new site/index.html), so a new page is served with no restart. [automapal-orcie-be-2]
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export interface SiteFile { readonly body: Buffer; readonly type: string }
 export type Site = ReadonlyMap<string, SiteFile>;
+/** What the server serves the site from: a loaded `Site`, or a `watchSite` that follows the folder. */
+export interface SiteSource { get(path: string): SiteFile | undefined }
 
 const TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", txt: "text/plain; charset=utf-8", svg: "image/svg+xml",
@@ -17,15 +20,54 @@ const MAX_FILES = 200;
 
 /** The site's files by request path (`/` is `index.html`, `/x` is `x.html`). Hidden files, folders and unknown types are left out. */
 export function loadSite(dir: string): Site {
-  const out = new Map<string, SiteFile>();
+  return build(dir, files(dir));
+}
+
+/** The names `loadSite` may read, with each one's size and mtime (the folder's state, to tell when it changed). */
+function files(dir: string): { name: string; type: string; size: number; mtimeMs: number }[] {
+  const out: { name: string; type: string; size: number; mtimeMs: number }[] = [];
   for (const name of readdirSync(dir).sort()) {
-    if (out.size >= MAX_FILES) break;
+    if (out.length >= MAX_FILES) break;
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) continue;
     const type = TYPES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()];
-    const path = join(dir, name);
-    const st = statSync(path);
-    if (!type || !st.isFile() || st.size > MAX_FILE) continue;
-    out.set(`/${name}`, { body: readFileSync(path), type });
+    if (!type) continue;
+    const st = statSync(join(dir, name));
+    if (!st.isFile() || st.size > MAX_FILE) continue;
+    out.push({ name, type, size: st.size, mtimeMs: st.mtimeMs });
+  }
+  return out;
+}
+
+/**
+ * #845: the site in `dir`, read again when it changes. At most once per `everyMs` (default 5 s), a request looks at the names,
+ * sizes and mtimes of the folder's files; if any differ from the last read, the folder is read again. A read that fails (the
+ * folder is gone, or a file went away mid-deploy) keeps the last good site and is tried again on the next look. rsync and
+ * `mv` put a file in place by renaming a hidden temp file, and hidden names are never read, so a half-copied file isn't served.
+ */
+export function watchSite(dir: string, o: { everyMs?: number; nowMs?: () => number } = {}): SiteSource {
+  const everyMs = o.everyMs ?? 5000, nowMs = o.nowMs ?? Date.now;
+  const stamp = (l: ReturnType<typeof files>) => l.map((f) => `${f.name}\0${f.size}\0${f.mtimeMs}`).join("\n");
+  let list = files(dir), seen = stamp(list), site = build(dir, list), next = nowMs() + everyMs;
+  return {
+    get(path) {
+      if (nowMs() >= next) {
+        next = nowMs() + everyMs;
+        try {
+          list = files(dir);
+          const s = stamp(list);
+          if (s !== seen) { site = build(dir, list); seen = s; }
+        } catch { /* keep the last good site; seen is unchanged, so the next look tries again */ }
+      }
+      return site.get(path);
+    },
+  };
+}
+
+function build(dir: string, list: readonly { name: string; type: string }[]): Site {
+  const out = new Map<string, SiteFile>();
+  for (const { name, type } of list) {
+    const body = readFileSync(join(dir, name));
+    if (body.length <= MAX_FILE) out.set(`/${name}`, { body, type });
   }
   const index = out.get("/index.html");
   if (index) out.set("/", index);
