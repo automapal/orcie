@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
+import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
 
 describe("D116 takeDmTurn", () => {
   it("counts per member and day, notifies once past the cap, and starts fresh the next day", () => {
