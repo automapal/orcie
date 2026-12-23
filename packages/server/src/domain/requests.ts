@@ -7,7 +7,7 @@ import { ASK_KINDS, REQUEST_LIMITS, VAULT_REQUEST_REASON_MAX, REQUEST_URGENCIES,
 export const APPROVAL_OPTIONS = ["approve", "deny"] as const;
 /** Open approvals expire, and unused grants lapse, this long after they start (spec 05.4). */
 export const APPROVAL_TTL_MS = REQUEST_LIMITS.approvalHours * 3600_000;
-/** A fyi at most once a minute per agent, the last 20 kept (spec 05.2). */
+/** A fyi at most once a minute per agent, the last 20 kept (spec 05.2). Server-made notices (agent "platform") skip the minute. */
 export const FYI_LIMITS = { perMinute: 1, kept: 20 } as const;
 
 export interface Ask {
@@ -20,6 +20,8 @@ export interface Ask {
   readonly conversationId?: string;
   /** password only: the origin. */
   readonly site?: string;
+  /** Server-made notices only (agent "platform"), stored as JSON: never from parseAsk. */
+  readonly detail?: Readonly<Record<string, unknown>>;
 }
 
 // Plain text only: no control characters but tab and line breaks in multi-line fields, no line or paragraph separators.

@@ -1155,7 +1155,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     notice: (conversationId, text, reason) => roomLine(conversationId, text, reason, true),
     selfOrg: () => selfOrgLabel(),
     notifyOrgAdded: ({ conversationId, roomId, roomName, hostOrg, newOrg }) => {
-      const r = requests.ask("platform", conversationId, { kind: "fyi", title: `${hostOrg} shared this room with ${newOrg}`, urgency: "normal", conversationId, detail: { kind: "room_org_added", roomId, roomName, hostOrg, newOrg, createdAt: clock.now().toISOString(), state: "open" } } as never, true, clock.now());
+      const r = requests.ask("platform", conversationId, { kind: "fyi", title: `${hostOrg} shared this room with ${newOrg}`, urgency: "normal", conversationId, detail: { kind: "room_org_added", roomId, roomName, hostOrg, newOrg, createdAt: clock.now().toISOString(), state: "open" } }, true, clock.now());
       if ("request" in r && r.request) publishRequest(r.request);
     },
     // C4 guest turns: the host named these of our agents; each runs the mirror's turn (no tools, tainted, guestHook below).
@@ -7813,7 +7813,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     roomChanged: (roomId) => roomChanged(roomId),
     notify: (item) => {
       const inv = item.kind === "invite";
-      const r = requests.ask("platform", item.roomId, { kind: "fyi", title: inv ? `${item.identifier} wants to share the room "${item.title ?? "a room"}" with you` : `${item.identifier} asks to join this room`, urgency: "normal", ...(inv ? {} : { conversationId: item.roomId }), detail: { kind: inv ? "room_invite" : "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } } as never, true, clock.now());
+      const r = requests.ask("platform", item.roomId, { kind: "fyi", title: inv ? `${item.identifier} wants to share the room "${item.title ?? "a room"}" with you` : `${item.identifier} asks to join this room`, urgency: "normal", ...(inv ? {} : { conversationId: item.roomId }), detail: { kind: inv ? "room_invite" : "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } }, true, clock.now());
       if ("request" in r && r.request) { publishRequest(r.request); return String(r.request.id); }
       return undefined;
     },
