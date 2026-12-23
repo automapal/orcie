@@ -84,6 +84,26 @@ describe("setup never signs in to an AI provider (#234, owner 2026-12-18)", () =
     expect(await setup(main.deps, { yes: true })).toBe(0);
     expect(main.logs.find((l) => l.startsWith("Later:"))).toBe("Later: `./orcie status`, `./orcie down`, `./orcie up`, `./orcie signin`.");
   });
+  it("lead #200: an installed release (RELEASE) prints plain `orcie …` hints; only a repo checkout prints ./orcie", async () => {
+    const inst = world({ prebuilt: true, testBuild: true, buildId: "0.1.247+abc1234" });
+    expect(await setup(inst.deps, { yes: true, fake: true })).toBe(0);
+    expect(inst.logs.find((l) => l.startsWith("Later:"))).toBe("Later: `orcie status`, `orcie down`, `orcie up`, `orcie signin`.");
+    expect(inst.logs.join("\n")).not.toContain("./orcie");
+  });
+  it("lead #200: an installed release's `up` before setup points to plain `orcie setup`", async () => {
+    const notSetUp = world({ prebuilt: true });
+    expect(await up(notSetUp.deps)).toBe(1);
+    expect(notSetUp.logs.join("\n")).toContain("Run `orcie setup`");
+    expect(notSetUp.logs.join("\n")).not.toContain("./orcie");
+  });
+  it("lead #200: the single binary (ownNode) has no Node.js check line; the package and a checkout keep it", async () => {
+    const bin = world({ prebuilt: true, ownNode: true, nodeVersion: "v20.1.0" });
+    expect((await checkPrerequisites(bin.deps, "docker")).map((c) => c.name)).toEqual(["git"]);
+    expect((await checkPrerequisites(world({ prebuilt: true }).deps, "docker")).map((c) => c.name)).toEqual(["Node.js 22 or newer", "git"]);
+    const inst = world({ prebuilt: true, ownNode: true, testBuild: true, buildId: "0.1.247+abc1234" });
+    expect(await setup(inst.deps, { yes: true, fake: true })).toBe(0);
+    expect(inst.logs.join("\n")).not.toContain("Node.js 22");
+  });
   it("#192: every hint that names an orcie command carries --stack=<name> on a stack, and none does on the main install", async () => {
     const st = world({ stack: { name: "trial", port: 18226, peerPort: 18227 } });
     expect(await up(st.deps)).toBe(1); // not set up yet
