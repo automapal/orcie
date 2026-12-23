@@ -7696,6 +7696,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     files: roomFiles,
     host: { joined: (j) => {
       audit.record({ kind: "room.agent_joined", detail: `pairing ${j.peerId}: an agent joined a shared room` }, clock.now());
+      // The guest's first add is its acceptance too (an Orcie that sends no room.answer): the share no longer lapses with the invite's 7 days.
+      orgJoined(j.peerId, j.org, j.roomId);
       // A system line on the host (labels are already cleaned by the strict parse); it is a system message, so it is never forwarded back.
       roomLine(j.roomId, `${j.name} (${j.org}) joined the room.`, ["room.guest_joined", { name: j.name, org: j.org }], true); // the name is the guest's own text: stored tainted
       // D111: a same-named agent already here (ours, or another Orcie's) gets the one-line hint; nobody is renamed.
@@ -7703,8 +7705,6 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const clash = localAgentsOf(j.roomId).some((x) => nameKey(x.name) === k)
         || netRooms.members(j.roomId).some((x) => !(x.peerId === j.peerId && x.agentRef === j.agentRef) && nameKey(x.name) === k);
       if (clash) roomLine(j.roomId, clashNotice(cleanPeerName(j.name).slice(0, 60), cleanPeerName(j.org).slice(0, 60)), ["room.name_clash", { name: cleanPeerName(j.name).slice(0, 60), org: cleanPeerName(j.org).slice(0, 60) }], true);
-      // The guest's first add is its acceptance: the share no longer lapses with the invite's 7 days, so later adds are not refused.
-      netRooms.addInvite({ roomId: j.roomId, peerId: j.peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + 365 * 86_400_000).toISOString() });
       roomLink!.sendRoster(j.peerId, { roomId: j.roomId, roster: roomRosterOf(j.roomId) }); // #357: on join/accept
     }, acked: (a) => roomOutbox?.acked(a), slow: (s) => {
       audit.record({ kind: "room.slow", detail: `pairing ${s.peerId}: asked the host to slow down` }, clock.now());
@@ -7756,8 +7756,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       router.onMessage(r.roomId, { senderId: "remote", senderRole: "member", text: r.text, ...(res.thread ? { parentSeq: res.thread.parentSeq } : {}), addressable: c ? [...c.memberIds] : [], ...(qualifiedOnly.size > 0 ? { qualifiedOnly } : {}) });
       return true;
     } },
+    accepted: (a) => { if (orgJoined(a.peerId, a.org, a.roomId)) { roomChanged(a.roomId); roomLink!.sendRoster(a.peerId, { roomId: a.roomId, roster: roomRosterOf(a.roomId) }); } },
     guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r), roster: (r) => guestTap.roster(r), postResult: (r) => guestTap.postResult(r), activity: (r) => guestTap.activity(r) },
   });
+  // Design §3 step 4: the guest accepted a share (its room.answer, or its first agent): the share stops lapsing and the host room gets
+  // "<org> joined" once, a system line stored tainted (never forwarded). True when this was the first acceptance [automapal-orcie-be-2].
+  function orgJoined(peerId: string, org: string, roomId: string): boolean {
+    if (!roomHost.accepted(roomId, peerId)) return false;
+    const label = cleanPeerName(org).slice(0, 60);
+    audit.record({ kind: "room.org_joined", detail: `pairing ${peerId}: accepted shared room ${roomId}` }, clock.now());
+    roomLine(roomId, `${label} joined the room.`, ["room.org_joined", { org: label }], true);
+    return true;
+  }
   let appendingFromPeer: string | undefined; // C4: set only while the host's reply hook stores a pairing's room.reply
   // C3 #359: this Orcie's own agents' live state in every shared room (as host) and mirror (as guest), from the same events the
   // owner's live activity row uses: turn start/end, tool-call start/end and whether the call is a web or browser tool.
@@ -7821,7 +7831,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     adoptBlock: (peerId, roomId) => roomGuest.blocked(peerId, roomId),
     adopt: (peerId, inv) => {
       const { roster, ...rest } = inv;
-      void Promise.resolve(guestTap.invited({ peerId, ...rest })).then(() => roster ? guestTap.roster({ peerId, org: inv.org, roomId: inv.roomId, roster: roster as any }) : undefined)
+      // §3 step 4: once the copy exists the host is told it was accepted, so it posts "<org> joined" [automapal-orcie-be-2].
+      void Promise.resolve(guestTap.invited({ peerId, ...rest })).then(() => { if (guestTap.isMirror(inv.roomId, peerId)) roomLink!.sendAnswer(peerId, inv.roomId, true); }).then(() => roster ? guestTap.roster({ peerId, org: inv.org, roomId: inv.roomId, roster: roster as any }) : undefined)
         .catch(() => audit.record({ kind: "room.refused", detail: `pairing ${peerId}: adopting invite ${inv.roomId} failed` }, clock.now()));
     },
     share: (roomId, peerId) => { const r = roomHost.share(roomId, peerId); if (r.ok) pushRoster(roomId); return r.ok; },
