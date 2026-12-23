@@ -3,6 +3,7 @@ import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import { DownloadRefused, clearDownloads, FETCH_MAX_BYTES, openShared, writeDownloadStream, decodeDownloadName, writeFetched } from "./files.js";
 import { SKILL_TOOL, skillCallAllowed, validModel, validSession, validSkills, validSystem, type Runner } from "./claude.js";
 import { type ConnectorTools, connectorListing, connectorToolNames, validConnectorTools } from "./connectors.js";
+import { GEMINI_SKILL_TOOL, geminiSkillCallAllowed } from "./gemini.js";
 import { createModelTunnel } from "./model-tunnel.js";
 import type { ProcId } from "./sweep.js";
 
@@ -220,6 +221,8 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       if (!ht.decide(b["tool"], ht.web, ht.browser, ht.relaxed, ht.limited, ht.skills.length > 0, ht.connectors)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
       // #642: the CLI offers its own bundled skills too; only the turn's own (orcie-skills:<name>) may load.
       if (b["tool"] === SKILL_TOOL && !skillCallAllowed(b["input"], ht.skills)) return json(200, { allow: false, reason: "only the skills the owner gave this agent may be loaded" });
+      // #855: Gemini's loader, likewise (its bundled skills are not the owner's).
+      if (b["tool"] === GEMINI_SKILL_TOOL && !geminiSkillCallAllowed(b["input"], ht.skills)) return json(200, { allow: false, reason: "only the skills the owner gave this agent may be loaded" });
       if (ht.ask) {
         const d = await ht.ask(b["tool"], decisionInput(b["tool"], b["input"]));
         if (!d.allow) return json(200, { allow: false, reason: (d.reason ?? "refused by the platform").slice(0, 300) });
