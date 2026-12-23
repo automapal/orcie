@@ -21,6 +21,10 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   const tr = useT();
   const [connectors, setConnectors] = useState<readonly McpConnectorView[] | undefined>(undefined);
   const [uses, setUses] = useState<readonly Uses[]>([]);
+  /** #856 [automapal-orcie-fe-4]: false until the agents' picks are read the first time; until then a row says it is loading and
+   * offers neither Remove nor Forget, instead of "No agent uses it" next to a Forget that would warn about no one. Not reset on a
+   * reload, so the rows don't flicker after Remove or Forget. */
+  const [usesLoaded, setUsesLoaded] = useState(false);
   const [state, setState] = useState<"ok" | "unserved" | "needs2fa">("ok");
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [confirm, setConfirm] = useState<string | undefined>(undefined);
@@ -49,7 +53,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
       const got = await Promise.all(mine.map(async (agent) => {
         try { return { agent, picked: (await api.localMcp(agent.id)).picked ?? [] }; } catch (e) { if (e instanceof SignedOutError) throw e; return undefined; }
       }));
-      setUses(got.filter((u): u is Uses => u !== undefined));
+      setUses(got.filter((u): u is Uses => u !== undefined)); setUsesLoaded(true);
     } catch (e) {
       if (!fail(e)) setNote({ ok: false, text: tr("common.tryAgain") });
     }
@@ -113,8 +117,8 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
             return (
               <li key={c.name} data-testid="connectors-settings-row" data-name={c.name}>
                 <p><strong id={nameId}>{c.name}</strong> <span className="admin-sub">· {c.transport === "stdio" ? tr("connectors.local") : c.host} · {tr("connectors.refreshed", { n: c.tools.length })}{c.refreshedAt ? ` · ${ago(c.refreshedAt)}` : ""}</span></p>
-                <p className="admin-sub" data-testid="connectors-settings-users">{users.length ? tr("connectors.settings.usedBy", { names: users.map((u) => u.agent.name).join(tr("common.listSep")) }) : tr("connectors.settings.unused")}</p>
-                {users.length > 0 && confirm !== c.name && forgetting !== c.name ? (
+                <p className="admin-sub" data-testid="connectors-settings-users">{!usesLoaded ? tr("common.loading") : users.length ? tr("connectors.settings.usedBy", { names: users.map((u) => u.agent.name).join(tr("common.listSep")) }) : tr("connectors.settings.unused")}</p>
+                {usesLoaded && users.length > 0 && confirm !== c.name && forgetting !== c.name ? (
                   <button type="button" data-testid="connectors-settings-remove" aria-describedby={nameId} disabled={busy} onClick={() => { setForgetting(undefined); setConfirm(c.name); inRow(c.name, "connectors-settings-confirm-no"); }}>{tr("connectors.settings.remove")}</button>
                 ) : null}
                 {confirm === c.name ? (
@@ -126,7 +130,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
                     </div>
                   </div>
                 ) : null}
-                {confirm !== c.name && forgetting !== c.name ? (
+                {usesLoaded && confirm !== c.name && forgetting !== c.name ? (
                   <button type="button" data-testid="connectors-settings-forget" aria-describedby={nameId} disabled={busy} onClick={() => { setConfirm(undefined); setForgetting(c.name); inRow(c.name, "connectors-settings-forget-no"); }}>{tr("connectors.settings.forget")}</button>
                 ) : null}
                 {forgetting === c.name ? (
