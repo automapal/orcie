@@ -1,7 +1,7 @@
 // #568: the server's hand-off of finished browser downloads to the agent's storage. Author: automapal-orcie-be-4.
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { capText, createDownloadPump, humanSize, type PumpPorts } from "../src/domain/browser-downloads.js";
+import { capText, createDownloadPump, humanSize, type PumpPorts } from "../../src/domain/browser-downloads.js";
 
 const MB = 1024 * 1024;
 function rig(files: Record<string, Buffer>, o: { put?: PumpPorts["put"]; maxMb?: number; chunk?: number; report?: Record<string, number>; limitMb?: number; urls?: Record<string, string>;
