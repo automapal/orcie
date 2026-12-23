@@ -4632,12 +4632,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // Owner decision #142: two-step is optional. A typed skip at the terminal is kept (a file in the data folder), and the cloud
           // address then lets that owner in on the account alone, until they enrol; enrolling deletes it (see local-confirm).
           const cb = await readJson(req);
-          if (cb.ok && typeof cb.value === "object" && cb.value !== null && (cb.value as Record<string, unknown>)["twoStep"] === "skip" && !twofa.enrolled()) {
+          const skip = cb.ok && typeof cb.value === "object" && cb.value !== null && (cb.value as Record<string, unknown>)["twoStep"] === "skip" && !twofa.enrolled();
+          if (skip) {
             writeFileSync(twoStepSkipFile, "skip\n", { mode: 0o600 });
             audit.record({ kind: "2fa.skipped_at_connect", detail: "owner chose cloud sign-in without two-step" }, clock.now());
           }
           await bindConnected(flow, cf.instanceId, cf.name, cf.sub, cf.email);
-          if (flow.failed) return send(res, 409, { error: flow.failed, code: flow.failed });
+          // #180: a refused bind keeps nothing, the skip included; a later Connect from the web would otherwise inherit it.
+          if (flow.failed) { if (skip) rmSync(twoStepSkipFile, { force: true }); return send(res, 409, { error: flow.failed, code: flow.failed }); }
           return send(res, 200, { state: "done", name: cf.name });
         }
         case "POST /api/2fa/local-status": {
