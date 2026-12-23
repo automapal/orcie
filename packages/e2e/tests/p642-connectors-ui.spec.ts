@@ -49,8 +49,8 @@ async function mockMcp(page: Page) {
 for (const [w, h] of [[1280, 800], [390, 844]] as const) {
   for (const zh of [false, true]) {
     const L = zh
-      ? { title: "连接器", stdio: "在你的电脑上运行", claudeAi: "claude.ai", mapAll: "为每个请求头选好条目后才能连接。", ro: "只读", destructive: "可能修改或删除内容", saved: "下一轮就能用这些工具", usedBy: "使用者：echo", removed: "已从所有智能体移除 linear。", forgotten: "已忘记 linear。", gone: "linear 已经被忘记了。列表现在是最新的。" }
-      : { title: "Connectors", stdio: "Runs on your machine", claudeAi: "claude.ai", mapAll: "Pick an entry for every header to connect.", ro: "read only", destructive: "can change or delete things", saved: "gets these tools at its next turn", usedBy: "Used by: echo", removed: "linear is removed from every agent.", forgotten: "linear is forgotten.", gone: "linear was already forgotten. The list is up to date now." };
+      ? { title: "连接器", stdio: "本地命令", claudeAi: "claude.ai", mapAll: "为每个请求头选好条目后才能连接。", ro: "只读", destructive: "可能修改或删除内容", saved: "下一轮就能用这些工具", usedBy: "使用者：echo", removed: "已从所有智能体移除 linear。", forgotten: "已忘记 linear。", gone: "linear 已经被忘记了。列表现在是最新的。" }
+      : { title: "Connectors", stdio: "Local command", claudeAi: "claude.ai", mapAll: "Pick an entry for every header to connect.", ro: "read only", destructive: "can change or delete things", saved: "gets these tools at its next turn", usedBy: "Used by: echo", removed: "linear is removed from every agent.", forgotten: "linear is forgotten.", gone: "linear was already forgotten. The list is up to date now." };
     test(`connectors: agent section and Settings at ${w}${zh ? " in 简体中文" : ""}`, async ({ page }, info) => {
       await signInAsOwner(page.request);
       await page.setViewportSize({ width: w, height: h });
@@ -130,6 +130,47 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
       expect(await noOverflow(page)).toBe(0);
     });
   }
+}
+
+// #642 slice 3 (Author: automapal-orcie-fe-4): a local (stdio) server from the owner's Claude Code setup. The form shows the
+// command it will approve, maps each setting to a vault entry (never a value) and connects through the agent's container.
+for (const [w, h, zh] of [[1280, 800, false], [390, 844, true]] as const) {
+  test(`connectors: a local command connects with settings from the vault at ${w}${zh ? " in 简体中文" : ""}`, async ({ page }, info) => {
+    await signInAsOwner(page.request);
+    await page.setViewportSize({ width: w, height: h });
+    if (zh) await page.addInitScript(() => { try { localStorage.setItem("orcie.locale", "zh-CN"); } catch { /* none */ } });
+    const L = zh ? { meta: "本地命令", cmd: "命令：", mapAll: "为每个设置选好条目后才能连接。" } : { meta: "Local command", cmd: "Command:", mapAll: "Pick an entry for every setting to connect." };
+    const state = { connected: false, refreshBody: "" };
+    const notes = { name: "notes", transport: "stdio", envNames: ["NOTES_KEY"], headerNames: [], source: { kind: "user" }, command: "npx", args: ["-y", "@acme/notes-mcp", "--label", "my notes"] };
+    const conn = () => ({ name: "notes", host: "", transport: "stdio", command: "npx", args: notes.args, env: { NOTES_KEY: { entry: "v_linearkey01" } }, headers: {}, tools, refreshedAt: new Date().toISOString() });
+    await page.route(/\/api\/agents(\?|$)/, async (r: Route) => {
+      const res = await r.fetch();
+      const body = (await res.json()) as { agents: { id: string; kind: string; providerId: string }[] };
+      for (const a of body.agents) if (a.id === "echo") { a.kind = "container"; a.providerId = "claude"; }
+      await r.fulfill({ response: res, json: body });
+    });
+    await page.route(/\/api\/vault(\?|$)/, (r) => r.fulfill({ json: vault }));
+    await page.route(/\/api\/local\/mcp(\?|$)/, (r) => r.fulfill({ json: { servers: [notes], connectors: state.connected ? [conn()] : [], picked: [] } }));
+    await page.route(/\/api\/mcp-connectors\/notes\/refresh$/, (r) => { state.refreshBody = r.request().postData() ?? ""; state.connected = true; return r.fulfill({ json: { ...conn(), dropped: [] } }); });
+    const { agents } = (await (await page.request.get("/api/agents")).json()) as { agents: { id: string; dmId: string }[] };
+    await page.goto(`/c/${agents.find((a) => a.id === "echo")!.dmId}`);
+    await page.getByTestId("agent-menu").click();
+    await page.getByTestId("edit-profile").click();
+
+    const row = page.getByTestId("connectors").locator('[data-testid="connector"][data-name="notes"]');
+    await expect(row.getByTestId("connector-meta")).toContainText(L.meta);
+    await expect(row.getByTestId("connector-command")).toHaveText(`${L.cmd} npx -y @acme/notes-mcp --label "my notes"`);
+    await expect(row.getByTestId("connector-local")).toBeVisible();
+    await expect(row.getByTestId("connector-bearer")).toHaveCount(0);
+    await expect(row.getByTestId("connector-unmapped")).toHaveText(L.mapAll);
+    await row.getByTestId("connector-entry").selectOption("v_linearkey01");
+    await row.getByTestId("connector-connect").click();
+    await expect(row.getByTestId("connector-tool-pick")).toHaveCount(2);
+    expect(JSON.parse(state.refreshBody)).toEqual({ secrets: { NOTES_KEY: { entry: "v_linearkey01" } }, agentId: "echo" });
+    await expect(row.getByTestId("connector-local")).toHaveCount(0);
+    expect(await noOverflow(page)).toBe(0);
+    await row.screenshot({ path: info.outputPath(`p642-local-${w}${zh ? "-zh" : ""}.png`) });
+  });
 }
 
 test("the connectors section is hidden when the server has no connector routes", async ({ page }) => {
