@@ -152,7 +152,9 @@ describe("#642 slice 2: routes and turns", () => {
     writeFileSync(cj, JSON.stringify({ mcpServers: { notes: { type: "http", url: "https://mcp.notes.example/v1", headers: { Authorization: "Bearer from-config" } }, local: { command: "x" } } }));
     const fake = new FakeProvider("claude");
     const other = new FakeProvider("fake");
-    const providers = createProviderRegistry(); providers.register(fake); providers.register(other);
+    // #642 slice 4 [automapal-orcie-be-4]: Codex (openai) and Gemini are offered connectors, DeepSeek is not.
+    const extra = Object.fromEntries(["openai", "gemini", "deepseek"].map((p) => [p, new FakeProvider(p)]));
+    const providers = createProviderRegistry(); providers.register(fake); providers.register(other); for (const p of Object.values(extra)) providers.register(p);
     const mcp = fakeMcp();
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", serverKeyPath: join(keyDir, "server.key"), mcpClaudeJson: cj, mcpFetch: mcp.fetchFn });
     const { cookie, csrf } = await ownerSession(srv.url, dir, enroll);
@@ -163,7 +165,7 @@ describe("#642 slice 2: routes and turns", () => {
       return { status: r.status, body: (text ? JSON.parse(text) : undefined) as any, text };
     };
     const agent = (await call("POST", "/api/agents", { name: "Conny", providerId: "claude" })).body as { id: string; dmId: string };
-    return { call, agent, fake, other, mcp, dir };
+    return { call, agent, fake, other, extra, mcp, dir };
   }
   const audits = async (s: Awaited<ReturnType<typeof setup>>, kind: string) => ((await s.call("GET", `/api/audit?kind=${kind}`)).body.entries as Array<{ kind: string; detail: string; agentId?: string }>).map((e) => `${e.kind} ${e.detail}`);
   async function connect(s: Awaited<ReturnType<typeof setup>>) {
@@ -320,5 +322,20 @@ describe("#642 slice 2: routes and turns", () => {
     const t = s.other.turns.at(-1)!;
     expect(t.connectorTools).toBeUndefined();
     expect(t.toolResults.map((r) => r.ok)).toEqual([false]);
+  });
+
+  it("#642 slice 4: Codex and Gemini agents are offered their ticked connector tools; DeepSeek is not", async () => {
+    const s = await setup();
+    await connect(s);
+    for (const [p, offered] of [["openai", true], ["gemini", true], ["deepseek", false]] as const) {
+      const a = (await s.call("POST", "/api/agents", { name: `A${p}`, providerId: p })).body as { id: string; dmId: string };
+      expect((await s.call("PUT", `/api/agents/${a.id}/mcp-connectors`, { connectors: [{ server: "notes", tools: ["search"] }] })).status, p).toBe(200);
+      s.extra[p]!.script([{ text: "done", tools: [] }]);
+      expect((await s.call("POST", `/api/conversations/${a.dmId}/messages`, { text: "go", clientMessageId: `x-${p}` })).status, p).toBe(201);
+      await srv!.idle();
+      const t = s.extra[p]!.turns.at(-1)!;
+      if (offered) expect(t.connectorTools?.map((k) => [k.server, k.tools.map((x) => x.name)]), p).toEqual([["notes", ["search"]]]);
+      else expect(t.connectorTools, p).toBeUndefined();
+    }
   });
 });

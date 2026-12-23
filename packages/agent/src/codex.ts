@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, BROWSER_PIPE_PATH, BROWSER_HELP_TOOL, isBrowserTool, withDecide, validModel, validSession, ranId, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { type ConnectorTools, connectorsNote, validConnectorTools } from "./connectors.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -38,13 +39,16 @@ export const CODEX_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((
  * VAULT_FILL_ENABLED (ALLOWED_TOOLS); the server decides every call, whatever this list says.
  */
 export const CODEX_VAULT_TOOLS: readonly string[] = ALLOWED_TOOLS.filter((t) => t === "mcp__orcie__vault_list" || t === "mcp__orcie__vault_request" || t === "mcp__orcie__vault_fill");
+const NO_CONNECTORS: ReadonlySet<string> = new Set();
 /**
  * D129: with web and browser on, the browser tools (the same named list as Claude's, never a prefix) and request_browser_help,
  * in any mode: the guard after vault_get is the sidecar's (hold.mjs, egress.mjs), not this runtime's. D102 relaxed mode
  * (owner's #102 and the row's (c)) adds the vault tools. The server still decides every call (/decide).
  */
-export const codexToolAllowed = (tool: string, web = false, browser = false, relaxed = false) => CODEX_ALLOWED_TOOLS.includes(tool)
+export const codexToolAllowed = (tool: string, web = false, browser = false, relaxed = false, _limited = false, _skills = false, connectors: ReadonlySet<string> = NO_CONNECTORS) => CODEX_ALLOWED_TOOLS.includes(tool)
   || tool === "apply_patch"
+  // #642 slice 4: the turn's ticked connector tools (`mcp__<server>__<tool>`, the name Codex reports), and no others.
+  || connectors.has(tool)
   || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL))
   || (relaxed && VAULT_TOOL_NAMES.includes(tool))
   || CODEX_VAULT_TOOLS.includes(tool);
@@ -69,7 +73,11 @@ export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; 
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
   if (input.system !== undefined && !validSystem(input.system)) throw new Error("invalid system text");
   if (!input.modelAccess) throw new Error("the Codex runner needs the model tunnel");
+  if (input.connectorTools !== undefined && !validConnectorTools(input.connectorTools)) throw new Error("invalid connector tools");
   const c = (kv: string) => ["-c", kv];
+  // #642 slice 4: one bridge per connector, as claudeArgs: mcp.ts in connector mode, listing only the ticked tools. It gets the
+  // turn's tool URL and token only: no ORCIE_LOCAL_EXEC (exec is orcie's) and no hook token. Never without tools.
+  const connectors: ConnectorTools = input.tools ? input.connectorTools ?? [] : [];
   const mcpEnv: Record<string, string> = { ORCIE_LOCAL_EXEC: "1", ...(opts.reaper ? { ORCIE_EXEC_REAPER: opts.reaper } : {}), ...(opts.execCwd ? { ORCIE_EXEC_CWD: opts.execCwd } : {}),
     ...(input.tools ? { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } : {}),
     // exec asks /decide itself before it runs (fails closed without these).
@@ -87,13 +95,19 @@ export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; 
     ...c(`mcp_servers.orcie={command=${tomlString(NODE_BIN)},args=[${tomlString(opts.mcpPath ?? MCP_SERVER_PATH)}],env={${env}}}`),
     // D129: the browser, as Claude's (the pipe to the sidecar's socket), with web and browser on, in any mode.
     ...(input.web === true && input.browser === true ? c(`mcp_servers.browser={command=${tomlString(NODE_BIN)},args=[${tomlString(BROWSER_PIPE_PATH)}]}`) : []),
-    ...(input.system !== undefined ? c(`developer_instructions=${tomlString(input.system)}`) : []),
+    ...connectors.flatMap((k) => c(`mcp_servers.${k.server}={command=${tomlString(NODE_BIN)},args=[${tomlString(opts.mcpPath ?? MCP_SERVER_PATH)}],env={${connectorEnv(input.tools!.url, input.tools!.token, k.server, k.tools.map((t) => t.name))}}}`)),
+    ...(input.system !== undefined || connectors.length > 0
+      ? c(`developer_instructions=${tomlString([input.system, connectors.length > 0 ? connectorsNote(connectors) : undefined].filter((x) => x !== undefined).join("\n\n"))}`) : []),
     "-m", input.model,
     // D63: the turn's images, given to the model as image input (view_image stays off).
     ...(input.images ?? []).flatMap((p) => ["-i", p]),
     ...(input.sessionId ? ["resume", input.sessionId] : []),
     "-"]; // the prompt, from stdin
 }
+
+/** A connector bridge's env, as a TOML inline table body. Server names are bare-key safe (CONNECTOR_SERVER); values are quoted. */
+const connectorEnv = (url: string, token: string, server: string, tools: readonly string[]) =>
+  Object.entries({ ORCIE_TOOL_URL: url, ORCIE_TURN_TOKEN: token, ORCIE_CONNECTOR: server, ORCIE_TOOL_ALLOW: tools.join(",") }).map(([k, v]) => `${k}=${tomlString(v)}`).join(",");
 
 /** The CLI's environment: no provider key (D46), the turn's model key, the hook's port and token, Codex's home. */
 export function codexEnv(src: NodeJS.ProcessEnv, codexHome: string, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
@@ -182,5 +196,5 @@ export function createCodexRunner(opts: { bin?: string; cwd?: string; codexHome:
       signal.removeEventListener("abort", kill);
       kill();
     }
-  }, codexToolAllowed);
+  }, codexToolAllowed, { connectorsWhenLimited: true });
 }
