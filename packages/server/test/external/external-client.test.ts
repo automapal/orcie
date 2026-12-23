@@ -5,13 +5,13 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 // @ts-expect-error a plain .mjs tool with no types
-import { plainHttpWarning, render } from "../../../tools/orcie-external.mjs";
+import { plainHttpWarning, render } from "../../../../tools/orcie-external.mjs";
 // the slowest end-to-end files: these start real servers, so a loaded host needs more than the 20 s default
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const TOOL = resolve(__dirname, "../../../tools/orcie-external.mjs");
+const TOOL = resolve(__dirname, "../../../../tools/orcie-external.mjs");
 let dir: string; let srv: RunningServer; let child: ChildProcess | undefined;
 const j = (r: Response) => r.json() as Promise<any>;
 beforeEach(async () => {

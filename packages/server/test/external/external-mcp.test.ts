@@ -5,10 +5,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const TOOL = resolve(__dirname, "../../../tools/orcie-external.mjs");
+const TOOL = resolve(__dirname, "../../../../tools/orcie-external.mjs");
 let dir: string; let srv: RunningServer; let kids: ChildProcessWithoutNullStreams[] = [];
 const j = (r: Response) => r.json() as Promise<any>;
 beforeEach(async () => { dir = mkdtempSync(join(tmpdir(), "orcie-mcp-")); srv = await startServer({ port: 0, dataDir: join(dir, "data"), testLogin: true, external: { host: "127.0.0.1", port: 0 } }); });
