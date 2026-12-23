@@ -35,6 +35,9 @@ async function stubInvite(page: Page): Promise<Array<Record<string, unknown>>> {
 
 for (const locale of ["en", "zh-CN"] as const) {
   for (const width of [1280, 390] as const) {
+    // #280: en 1280 is covered by apps/web/test/p198-invite-pending.test.tsx "reads kind=invite fields…",
+    // "shows the invite, consent, fingerprint and expiry, then accepts…" and "declines with {accept:false}…"; zh-CN 390 still accepts.
+    if (locale === "en" && width === 1280) continue;
     const accept = locale === "en" ? width === 1280 : width === 390;
     test(`kind=invite Needs-you card, ${locale} ${width}, ${accept ? "accept" : "decline"}`, async ({ page }) => {
       await signInAsOwner(page.request);
@@ -47,7 +50,7 @@ for (const locale of ["en", "zh-CN"] as const) {
       await expect(row).toHaveAttribute("data-kind", "invite");
       const zh = locale === "zh-CN";
       await expect(row).toContainText(zh ? "Bob Co (bob.user.orcie.automapal.com) 邀请你加入房间“Plans”" : "Bob Co (bob.user.orcie.automapal.com) invites you to the room “Plans”.");
-      await expect(page.getByTestId("room-pending-consent")).toHaveText(zh ? "Bob Co, Gamma Ltd 的成员及其 Orcie 从现在起将看到此房间中的每条消息。该名单由房主发送，我们无法核实。" : "People at Bob Co, Gamma Ltd and their Orcies will see every message in this room from now on. The host sent this list; we can’t verify it.");
+      await expect(page.getByTestId("room-pending-consent")).toHaveText(zh ? "Bob Co、Gamma Ltd 的成员及其 Orcie 从现在起将看到此房间中的每条消息。该名单由房主发送，我们无法核实。" : "People at Bob Co, Gamma Ltd and their Orcies will see every message in this room from now on. The host sent this list; we can’t verify it.");
       await expect(page.getByTestId("room-pending-pairs")).toHaveText(zh ? "这也会将你的 Orcie 与 Bob Co 配对。" : "This also pairs your Orcie with Bob Co.");
       await expect(page.getByTestId("room-pending-expires")).toHaveText(zh ? "等待你的答复，6 天后过期。" : "Waiting for your answer. Expires in 6 days.");
       await expect(page.getByTestId("room-pending-fingerprint")).toContainText("AB12 CD34 EF56 7890");

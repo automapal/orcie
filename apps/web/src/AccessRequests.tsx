@@ -8,6 +8,7 @@ import type { AccessRequest } from "./contract";
 import { GrantsPicker, useGrants } from "./GrantsPicker";
 import { ago, until } from "./relativeTime";
 import { t, useT } from "./i18n";
+import { tryAgainText } from "./notEncrypted";
 
 export function accessErrorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -15,7 +16,7 @@ export function accessErrorText(e: unknown): string {
     if (e.status === 404) return t("access.err.gone");
     if (e.code === "bad_grants" || e.status === 400) return t("access.err.badGrants");
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 export function AccessRequests({ api, rooms, changes, onCount, onSignedOut }: {

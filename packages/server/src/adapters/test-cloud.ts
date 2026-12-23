@@ -7,6 +7,7 @@ import { CLOUD_ISSUER, KEY_LIST_MIN_VERSION, type Purpose } from "../domain/clou
 import { GOOGLE_CLIENT_ID, verifyGoogleIdToken } from "../domain/google-idtoken.js";
 import type { GoogleKeys } from "./google-keys.js";
 import { createIdpChecker } from "./idp-checker.js";
+import { testRsaKey } from "./test-rsa.js";
 
 /** The Identity Platform project the in-process cloud's email tokens belong to. */
 export const TEST_IDP_PROJECT = "orcie-test-idp";
@@ -90,14 +91,14 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
   const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string; idToken?: string }>();
   const requests = new Map<string, { pk: string; challenge: string; d94?: { name: string; nonce: string; idToken?: string; taken?: boolean } }>();
   // D94: Google's stand-in. ID tokens are RS256 with this key, as Google signs them; the instance gets the key through `googleKeys`.
-  const google = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const google = testRsaKey("cloud-google");
   const googleKid = randomBytes(8).toString("hex");
   const googleKeys: GoogleKeys = {
     check: async (token, c) => verifyGoogleIdToken(token, { keys: new Map([[googleKid, google.publicKey]]), clientId: c.clientId, nonce: c.nonce, nowS: c.nowS }),
     fetches: () => 0,
   };
   // D143: Identity Platform (email account) tokens, signed by their own key, as Google's securetoken keys would.
-  const securetoken = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const securetoken = testRsaKey("cloud-securetoken");
   const idpKid = randomBytes(8).toString("hex");
   const idpToken = (claims: Record<string, unknown>) => {
     const head = b64u({ alg: "RS256", kid: idpKid, typ: "JWT" }), body = b64u(claims);

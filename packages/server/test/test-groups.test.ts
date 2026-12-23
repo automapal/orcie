@@ -1,0 +1,54 @@
+// [automapal-orcie-be-2] #680 slice 1: the three server projects of the root vitest.config.mts cover packages/server/test once.
+// #680 step 4 [automapal-orcie-fe-2]: server/peers is the test/peers/ folder; the flat test/ splits by content.
+import { readdirSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { GROUP_FOLDERS, SERVER_GROUPS, groupOf, serverTestGroups } from "./test-groups.js";
+
+const serverDir = new URL("../", import.meta.url).pathname;
+// Built from pieces so this file's own source doesn't look like a listener test and stays in units.
+const START = "start" + "Server";
+const CREATE = "create" + "Server(";
+
+describe("server test groups", () => {
+  it("puts every test file under test/ in exactly one group, and every group has files", () => {
+    const groups = serverTestGroups(serverDir);
+    const all = SERVER_GROUPS.flatMap((g) => groups[g]);
+    // Recursive: a test in a new folder that no group reads would run in no project of the root config.
+    const files = readdirSync(new URL("./", import.meta.url), { recursive: true }).map(String)
+      .filter((f) => f.endsWith(".test.ts")).map((f) => `test/${f}`).sort();
+    expect([...all].sort()).toEqual(files);
+    expect(new Set(all).size).toBe(all.length);
+    for (const g of SERVER_GROUPS) expect(groups[g].length, g).toBeGreaterThan(0);
+  });
+
+  it("server/peers is the test/peers/ folder, and no c3-*/c4-* file is left in the flat test/", () => {
+    const groups = serverTestGroups(serverDir);
+    expect(groups.peers.every((f) => f.startsWith("test/peers/"))).toBe(true);
+    expect([...groups.listeners, ...groups.units].filter((f) => /^test\/c[34]-/.test(f))).toEqual([]);
+  });
+
+  it("each group folder is its own group, and every folder of test/ is a group (#680 step 4, [automapal-orcie-be-4])", () => {
+    const groups = serverTestGroups(serverDir);
+    for (const g of GROUP_FOLDERS) expect(groups[g].every((f) => f.startsWith(`test/${g}/`)), g).toBe(true);
+    const folders = readdirSync(new URL("./", import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(folders).toEqual([...GROUP_FOLDERS].sort());
+    expect(groups.signin).toContain("test/signin/d109-password.test.ts");
+    // Slice 3 [automapal-orcie-be-4]: the moved files are in their folders' groups and no longer in listeners.
+    expect(groups.core).toEqual(["test/core/server.e2e.test.ts", "test/core/turn-retry.test.ts"]);
+    expect(groups.cloud).toEqual(["test/cloud/c1-instance.test.ts"]);
+    expect(groups.external).toHaveLength(5);
+    expect(groups.members).toHaveLength(10);
+    expect(groups.listeners.some((f) => /^test\/(server\.e2e|c1-instance|turn-retry|external-|members?-)/.test(f))).toBe(false);
+  });
+
+  it("sorts a flat test/ file by whether it starts a listener", () => {
+    expect(groupOf(`const s = await ${START}({})`)).toBe("listeners");
+    expect(groupOf(`const h = ${CREATE}handler); h.lis` + "ten(0)")).toBe("listeners");
+    expect(groupOf("new DatabaseSync(path)")).toBe("units");
+    expect(groupOf("restartServerish()")).toBe("units");
+  });
+
+  it("keeps this file itself in units", () => {
+    expect(serverTestGroups(serverDir).units).toContain("test/test-groups.test.ts");
+  });
+});

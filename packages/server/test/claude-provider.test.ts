@@ -295,6 +295,18 @@ describe("claude provider", () => {
     await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", relaxed: true }));
     expect(JSON.parse(calls[0]!.init.body as string)).toMatchObject({ relaxed: true });
   });
+  it("#642: sends the agent's picked skills on a normal turn, none when there are none (and never on a restricted turn)", async () => {
+    const { provider, calls } = await setup((url) => (String(url).includes("/capabilities") ? new Response('{"restricted":true}', { headers: { "content-type": "application/json" } })
+      : new Response(`${JSON.stringify({ type: "session", id: "s-1" })}\n`, { headers: { "content-type": "application/x-ndjson", "x-orcie-restricted": "1" } })));
+    await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", skills: ["pdf", "deploy"] }));
+    expect(JSON.parse(calls[0]!.init.body as string).skills).toEqual(["pdf", "deploy"]);
+    await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", skills: [] }));
+    expect(JSON.parse(calls.at(-1)!.init.body as string)).not.toHaveProperty("skills");
+    await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", restricted: true, skills: ["pdf"] }));
+    const turn = calls.filter((c) => String(c.url).endsWith("/turn")).at(-1)!;
+    expect(JSON.parse(turn.init.body as string)).toMatchObject({ restricted: true });
+    expect(JSON.parse(turn.init.body as string)).not.toHaveProperty("skills");
+  });
   it("handles lines split across chunks", async () => {
     const enc = new TextEncoder(); const line = JSON.stringify({ type: "text", text: "split" }) + "\n" + JSON.stringify({ type: "session", id: "s-2" }) + "\n";
     const body = new ReadableStream({ start(c) { c.enqueue(enc.encode(line.slice(0, 10))); c.enqueue(enc.encode(line.slice(10))); c.close(); } });
@@ -445,5 +457,25 @@ describe("turn stream: cancelled on every early stop (D61, QA)", () => {
       expect(calls.map((c) => c.url.replace(/^.*:\d+/, ""))).toEqual(["/turn"]);
       expect(JSON.parse(String(calls[0]!.init.body)).restricted).toBeUndefined();
     });
+  });
+});
+
+// #642 slice 4 [automapal-orcie-be-4]: the container turn carries the connector tools for Claude, Codex and Gemini only.
+describe("connector tools in the container turn", () => {
+  const notes = [{ server: "notes", tools: [{ name: "search", inputSchema: { type: "object" } }] }];
+  async function sent(providerId: string) {
+    const runtime = new FakeRuntime(); await runtime.ensure(spec);
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body))); return ndjson({ type: "session", id: "s-1" }, { type: "text", text: "ok" });
+    }) as unknown as typeof fetch;
+    await drain(await runContainerTurn({ providerId, runtime, agentToken: () => "agent-token-1234567890", fetch: fetchFn,
+      limiter: { take: () => true } as never, credential: () => OAUTH, rules: {} as never, idleMs: 5_000 },
+    { agentId: "alice", sessionRef: undefined, prompt: "x", model: "m", connectorTools: notes }));
+    return bodies[0]!;
+  }
+  it("sent for claude, openai (Codex) and gemini; not for deepseek, openrouter or local", async () => {
+    for (const p of ["claude", "openai", "gemini"]) expect((await sent(p)).connectorTools, p).toEqual(notes);
+    for (const p of ["deepseek", "openrouter", "local"]) expect((await sent(p)).connectorTools, p).toBeUndefined();
   });
 });

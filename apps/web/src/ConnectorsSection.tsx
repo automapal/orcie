@@ -1,0 +1,306 @@
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ApiError, SignedOutError, type Api } from "./api";
+import type { AgentMcpPick, LocalMcpView, McpConnectorView, McpServerView, McpToolView, VaultEntryView } from "./contract";
+import { formatDate } from "./i18n/dates";
+import { useFocusAfter } from "./focusAfter";
+import { useT } from "./i18n";
+import { ago } from "./relativeTime";
+import { ClipText, labelGap } from "./ClipText";
+
+/** The providers the server offers connector tools to (mirrors CONNECTOR_PROVIDERS in packages/server/src/domain/activity.ts). */
+export const CONNECTOR_PROVIDERS: readonly string[] = ["claude", "openai", "gemini"];
+
+/**
+ * #642 slice 3 (#756): connector tools reach a Claude Code, Codex or Gemini agent, and a host agent through /host-mcp (the
+ * server is the MCP client and serves them through the Orcie bridge). A limited provider never gets them: connectors hold vault
+ * secrets. Mirrors the server's offer rule in conversation-router.ts.
+ */
+export function connectorsLoadFor(agent: { readonly kind: string; readonly providerId: string }): boolean {
+  return CONNECTOR_PROVIDERS.includes(agent.providerId) || agent.providerId === "host";
+}
+
+/** #642 slice 4 [automapal-orcie-fe-4]: the runner named in the note for a Codex or Gemini agent (Claude needs no note). */
+export const CONNECTOR_RUNNERS: Readonly<Record<string, string>> = { claude: "Claude Code", openai: "Codex", gemini: "Gemini CLI" };
+
+type HeaderMap = Record<string, { entry: string; bearer?: boolean }>;
+const FULL = { dateStyle: "medium", timeStyle: "short" } as const;
+
+/** The tools ticked per server, as sent: a server with no tool ticked is left out (the server takes it away). */
+export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string>>): AgentMcpPick[] {
+  return [...pick].filter(([, t]) => t.size > 0).map(([server, t]) => ({ server, tools: [...t].sort() })).sort((a, b) => a.server.localeCompare(b.server));
+}
+const pickMap = (p: readonly AgentMcpPick[] | undefined) => new Map((p ?? []).map((c) => [c.server, new Set(c.tools)] as const));
+const sameKey = (p: readonly AgentMcpPick[]) => JSON.stringify(p);
+/** #642 slice 3: a local connector's command line as shown (an arg with a space or quote is shown quoted). Never an env value. */
+export function commandLine(command: string, args: readonly string[] | undefined): string {
+  return [command, ...(args ?? [])].map((a) => (a === "" || /[\s"'\\]/.test(a) ? JSON.stringify(a) : a)).join(" ");
+}
+
+/**
+ * #642 slice 2 (docs/design/agent-skills-mcp.md §4): the connectors half of the agent's "Skills and connectors" section. The
+ * owner's MCP servers are listed as found (name, transport, host, env and header names: never a URL or a value). Connect maps
+ * each header to a vault entry and lists the tools; every tool starts unticked and is ticked one by one. Saving takes effect at
+ * the agent's next turn, with no restart. Hidden when the server has no connector routes (404).
+ * Slice 3: a local (stdio) server shows its command and args; Connect maps each env name to a vault entry and probes it in this
+ * agent's connector sidecar. A connected one whose config changed keeps its approved command until Refresh.
+ */
+export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut, onSetUpTwoFactor }: {
+  api: Api; agentId: string; name: string; /** #642 slice 4: the agent's provider; Codex and Gemini get a note on where the tools come from. */
+  providerId?: string | undefined; onSignedOut?: (() => void) | undefined; onSetUpTwoFactor?: (() => void) | undefined;
+}) {
+  const tr = useT();
+  const runner = providerId !== undefined && providerId !== "claude" && Object.hasOwn(CONNECTOR_RUNNERS, providerId) ? CONNECTOR_RUNNERS[providerId] : undefined;
+  const [view, setView] = useState<LocalMcpView | undefined>(undefined);
+  const [vault, setVault] = useState<readonly VaultEntryView[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | undefined>(undefined);
+  const [needs2fa, setNeeds2fa] = useState(false);
+  const [unserved, setUnserved] = useState(false);
+  const [pick, setPick] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
+  const touched = useRef(false);
+  /** Header mappings being edited, per server; a connected server opens this only on "Change secrets" or header_unmapped. */
+  const [drafts, setDrafts] = useState<Record<string, HeaderMap>>({});
+  const [remap, setRemap] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState<string | undefined>(undefined);
+  const [rowError, setRowError] = useState<Record<string, string>>({});
+  const [dropped, setDropped] = useState<Record<string, readonly string[]>>({});
+  const [saveError, setSaveError] = useState<string | undefined>(undefined);
+  const [saved, setSaved] = useState(false);
+  const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
+  const words = useRef(tr); words.current = tr;
+  /** #748: focus moves to the first new control when a button hides itself; each row's buttons are described by its name. */
+  const sectionRef = useRef<HTMLElement>(null);
+  const focusAfter = useFocusAfter(sectionRef);
+  const inRow = (row: string, testid: string) => focusAfter({ row, rowTestid: "connector", testid });
+  const idBase = useId();
+
+  /** Errors every call can get; returns the text to show, or undefined when handled. */
+  const failText = useCallback((e: unknown): string | undefined => {
+    const w = words.current;
+    if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { signedOut.current?.(); return undefined; }
+    if (e instanceof ApiError && (e.code === "2fa_setup_required" || e.code === "not_enrolled")) { setNeeds2fa(true); return undefined; }
+    if (e instanceof ApiError) {
+      switch (e.code) {
+        case "header_unmapped": return w("connectors.err.unmapped", { headers: (e.extra?.headers ?? []).join(w("common.listSep")) });
+        case "env_unmapped": return w("connectors.err.unmapped", { headers: (e.extra?.env ?? []).join(w("common.listSep")) });
+        case "entry_not_found": return w("connectors.err.entryGone");
+        case "connector_failed": return e.extra?.failedReason ? w(`connectors.failedCode.${e.extra.failedReason}`) : w("connectors.err.failed");
+        case "vault_unavailable": return w("connectors.err.vault");
+        case "connector_refused": return e.extra?.refusedReason ? w("connectors.err.refusedWhy", { reason: w(`connectors.refusedCode.${e.extra.refusedReason}`) }) : w("connectors.err.refused");
+        case "secrets_needed": return w("connectors.err.secretsNeeded");
+        case "not_found": return w("connectors.err.notFound");
+        case "tool_unknown": return w("connectors.err.toolGone", { tools: (e.extra?.tools ?? []).join(w("common.listSep")) });
+        case "connector_unknown": return w("connectors.err.serverGone");
+        default: break;
+      }
+    }
+    return w("common.tryAgain");
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true); setLoadError(undefined);
+    try {
+      const [v, entries] = await Promise.all([api.localMcp(agentId), api.vaultList().catch(() => [] as VaultEntryView[])]);
+      setView(v); setVault(entries);
+      if (!touched.current) setPick(pickMap(v.picked));
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) { setUnserved(true); return; }
+      const text = failText(e);
+      if (text) setLoadError(text);
+    } finally { setLoading(false); }
+  }, [api, agentId, failText]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  if (unserved) return null;
+  const head = <h2 className="form-section" id="connectors-title">{tr("connectors.title")}</h2>;
+  if (needs2fa) {
+    return (
+      <section className="profile-skills" data-testid="connectors" aria-labelledby="connectors-title">
+        {head}
+        <p className="hint" data-testid="connectors-needs2fa" role="note">{tr("connectors.needs2fa")}</p>
+        {onSetUpTwoFactor ? <button type="button" data-testid="connectors-setup-2fa" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}
+      </section>
+    );
+  }
+
+  const servers = view?.servers ?? [];
+  const connectors = view?.connectors ?? [];
+  const rows: { name: string; server?: McpServerView; conn?: McpConnectorView }[] = [
+    ...servers.map((s) => ({ name: s.name, server: s, ...(connectors.find((c) => c.name === s.name) ? { conn: connectors.find((c) => c.name === s.name)! } : {}) })),
+    ...connectors.filter((c) => !servers.some((s) => s.name === c.name)).map((c) => ({ name: c.name, conn: c })),
+  ];
+  const dirty = view !== undefined && sameKey(picksOf(pick)) !== sameKey(picksOf(pickMap(view.picked)));
+  const entryLabel = (id: string) => { const v = vault.find((x) => x.id === id); return v ? `${v.service} (${v.account})` : tr("connectors.entryMissing"); };
+
+  const toggle = (server: string, tool: string, on: boolean) => {
+    touched.current = true; setSaved(false); setSaveError(undefined);
+    setPick((p) => {
+      const next = new Map(p); const t = new Set(next.get(server) ?? []);
+      if (on) t.add(tool); else t.delete(tool);
+      next.set(server, t); return next;
+    });
+  };
+  const setDraft = (server: string, header: string, m: { entry: string; bearer?: boolean } | undefined) => setDrafts((d) => {
+    const cur = { ...(d[server] ?? {}) };
+    if (m && m.entry !== "") cur[header] = m; else delete cur[header];
+    return { ...d, [server]: cur };
+  });
+
+  /** `names` are the headers (remote) or env names (stdio) to send; a stdio probe runs in this agent's sidecar, so it names the agent. */
+  const connect = async (row: string, names: readonly string[], withSecrets: boolean, stdio: boolean) => {
+    setBusy(row); setRowError((r) => { const { [row]: _, ...rest } = r; return rest; });
+    try {
+      const draft = drafts[row] ?? {};
+      const secrets = withSecrets ? Object.fromEntries(names.map((h) => [h, stdio ? { entry: draft[h]!.entry } : draft[h]!])) : undefined;
+      const got = await api.refreshMcpConnector(row, secrets, stdio ? agentId : undefined);
+      const { dropped: gone, ...conn } = got;
+      setView((v) => v && { ...v, connectors: [...v.connectors.filter((c) => c.name !== row), conn] });
+      setDropped((d) => ({ ...d, [row]: gone }));
+      if (gone.length) setPick((p) => { const t = new Set(p.get(row) ?? []); gone.forEach((g) => t.delete(g)); return new Map(p).set(row, t); });
+      setRemap((s) => { const n = new Set(s); n.delete(row); return n; });
+      inRow(row, "connector-refresh");
+    } catch (e) {
+      const text = stdio && e instanceof ApiError && e.code === "connector_failed" && !e.extra?.failedReason ? tr("connectors.err.failedLocal") : failText(e);
+      if (e instanceof ApiError && (e.code === "header_unmapped" || e.code === "env_unmapped" || e.code === "secrets_needed")) { setRemap((s) => new Set(s).add(row)); inRow(row, "connector-entry"); }
+      else inRow(row, withSecrets ? "connector-connect" : "connector-refresh");
+      if (text) setRowError((r) => ({ ...r, [row]: text }));
+    } finally { setBusy(undefined); }
+  };
+
+  const save = async () => {
+    setBusy("save"); setSaveError(undefined); setSaved(false);
+    try {
+      const got = await api.setAgentMcp(agentId, picksOf(pick));
+      setView((v) => v && { ...v, picked: got });
+      setPick(pickMap(got)); touched.current = false; setSaved(true);
+      focusAfter({ testid: "connectors-saved" });
+    } catch (e) {
+      const text = failText(e);
+      if (text) setSaveError(text);
+      focusAfter({ testid: "connectors-save" });
+    } finally { setBusy(undefined); }
+  };
+
+  const toolHints = (t: McpToolView) => [
+    t.annotations?.["readOnlyHint"] === true ? tr("connectors.readOnly") : undefined,
+    t.annotations?.["destructiveHint"] === true ? tr("connectors.destructive") : undefined,
+  ].filter((x): x is string => x !== undefined);
+
+  return (
+    <section ref={sectionRef} className="profile-skills" data-testid="connectors" aria-labelledby="connectors-title" aria-busy={loading || busy !== undefined || undefined}>
+      {head}
+      <p className="hint">{tr("connectors.hint", { name })}</p>
+      {runner ? <p className="hint" data-testid="connectors-runner" role="note">{tr("connectors.runner", { name, runner })}</p> : null}
+      {loadError ? <p className="error" role="alert" data-testid="connectors-load-error">{loadError} <button type="button" className="link" onClick={() => void load()}>{tr("skills.retry")}</button></p> : null}
+      {!view && loading ? <p className="hint" data-testid="connectors-loading">{tr("common.loading")}</p> : null}
+      {view ? <>
+        {rows.length === 0 ? <p className="hint" data-testid="connectors-none">{tr("connectors.none")}</p> : (
+          <ul className="skills-list connectors-list" data-testid="connectors-list">
+            {rows.map(({ name: row, server, conn }, i) => {
+              const nameId = `${idBase}-connector-${i}`;
+              const stdio = (server?.transport ?? conn?.transport) === "stdio";
+              const headers = server?.headerNames ?? Object.keys(conn?.headers ?? {});
+              /** What Connect maps to vault entries: the headers of a remote server, the env names of a local one. */
+              const names = stdio ? (server?.envNames ?? Object.keys(conn?.env ?? {})) : headers;
+              const mapped = stdio ? (conn?.env ?? {}) : (conn?.headers ?? {});
+              const mapping = server?.refused === undefined && (!conn || remap.has(row));
+              const draft = drafts[row] ?? {};
+              const ready = names.every((h) => (draft[h]?.entry ?? "") !== "");
+              const pin = conn?.command !== undefined ? commandLine(conn.command, conn.args) : undefined;
+              const found = server?.command !== undefined ? commandLine(server.command, server.args) : undefined;
+              const ticked = pick.get(row) ?? new Set<string>();
+              return (
+                <li key={row} data-testid="connector" data-name={row} className="connector">
+                  <p className="connector-head"><strong id={nameId}>{row}</strong>
+                    <span className="hint" data-testid="connector-meta"> · {tr(`connectors.transport.${server?.transport ?? conn?.transport ?? "http"}`)}{(server?.host ?? conn?.host) ? ` · ${server?.host ?? conn?.host}` : ""}
+                      {server?.source.kind === "folder" ? ` · ${tr("skills.src.folder", { folder: server.source.folder })}` : ""}</span></p>
+                  {stdio && (pin ?? found) !== undefined ? <p className="hint" data-testid="connector-command">{labelGap(tr("connectors.command"))}<code>{pin ?? found}</code></p> : null}
+                  {stdio && conn?.changed ? <p className="hint" role="note" data-testid="connector-changed">{found !== undefined && found !== pin
+                    ? <>{tr("connectors.changed", { name })} {labelGap(tr("connectors.changedTo"))}<code>{found}</code></> : tr("connectors.changedGone", { name })}</p> : null}
+                  {stdio && server?.refused === undefined && !conn ? <p className="hint" data-testid="connector-local">{tr("connectors.localHint", { name })}</p> : null}
+                  {server && server.envNames.length > 0 ? <p className="hint" data-testid="connector-env">{tr("connectors.envNames", { list: server.envNames.join(tr("common.listSep")) })}</p> : null}
+                  {headers.length > 0 ? <p className="hint" data-testid="connector-headers">{tr("connectors.headerNames", { list: headers.join(tr("common.listSep")) })}</p> : null}
+                  {server?.refused !== undefined ? <p className="hint error" data-testid="connector-refused">{tr("connectors.cantUse", { reason: server.refusedCode ? tr(`connectors.refusedCode.${server.refusedCode}`) : server.refused })}</p> : null}
+                  {!server && conn ? <p className="hint" data-testid="connector-not-found">{tr("connectors.notInConfig")}</p> : null}
+                  {mapping ? (
+                    <div className="connector-map" data-testid="connector-map">
+                      {names.length > 0 ? <p className="hint">{tr(stdio ? "connectors.mapEnvHint" : "connectors.mapHint")}</p> : null}
+                      {names.map((h) => (
+                        <div key={h} className="connector-header" data-testid="connector-header" data-header={h}>
+                          <label className="profile-field">
+                            <span className="label-row">{tr(stdio ? "connectors.envLabel" : "connectors.headerLabel", { header: h })}</span>
+                            <select data-testid="connector-entry" value={draft[h]?.entry ?? ""} disabled={busy !== undefined}
+                              onChange={(e) => setDraft(row, h, { entry: e.target.value, ...(draft[h]?.bearer ? { bearer: true } : {}) })}>
+                              <option value="">{tr("connectors.pickEntry")}</option>
+                              {vault.map((v) => <option key={v.id} value={v.id}>{`${v.service} (${v.account})`}</option>)}
+                            </select>
+                          </label>
+                          {stdio ? null : <label className="check">
+                            <input type="checkbox" data-testid="connector-bearer" checked={draft[h]?.bearer === true} disabled={busy !== undefined || !draft[h]}
+                              onChange={(e) => setDraft(row, h, { entry: draft[h]?.entry ?? "", ...(e.target.checked ? { bearer: true } : {}) })} />
+                            {tr("connectors.bearer")}
+                          </label>}
+                        </div>
+                      ))}
+                      {names.length > 0 && vault.length === 0 ? <p className="hint" data-testid="connector-no-vault">{tr("connectors.noVault")}</p> : null}
+                      <div className="row">
+                        <button type="button" data-testid="connector-connect" aria-describedby={nameId} disabled={busy !== undefined || !ready} onClick={() => void connect(row, names, true, stdio)}>
+                          {busy === row ? tr("connectors.connecting") : tr("connectors.connect")}</button>
+                        {conn ? <button type="button" data-testid="connector-remap-cancel" aria-describedby={nameId} disabled={busy !== undefined}
+                          onClick={() => { setRemap((s) => { const n = new Set(s); n.delete(row); return n; }); inRow(row, "connector-remap"); }}>{tr("common.cancel")}</button> : null}
+                      </div>
+                      {!ready && names.length > 0 ? <p className="hint" data-testid="connector-unmapped">{tr(stdio ? "connectors.mapAllEnv" : "connectors.mapAll")}</p> : null}
+                    </div>
+                  ) : null}
+                  {conn ? <>
+                    {Object.keys(mapped).length > 0 && !mapping ? <p className="hint" data-testid="connector-secrets">
+                      {tr("connectors.secrets", { list: Object.entries(mapped).map(([h, m]) => `${h} → ${entryLabel(m.entry)}`).join(tr("common.listSep")) })}</p> : null}
+                    <p className="hint" data-testid="connector-refreshed">
+                      {tr("connectors.refreshed", { n: conn.tools.length })}{conn.refreshedAt ? <> · <time dateTime={conn.refreshedAt} title={formatDate(conn.refreshedAt, FULL)}>{ago(conn.refreshedAt)}</time></> : null}</p>
+                    {(dropped[row] ?? []).length > 0 ? <p className="hint" role="status" data-testid="connector-dropped">{tr("connectors.dropped", { list: dropped[row]!.join(tr("common.listSep")) })}</p> : null}
+                    {conn.tools.length === 0 ? <p className="hint" data-testid="connector-no-tools">{tr("connectors.noTools")}</p> : (
+                      <ul className="connector-tools" data-testid="connector-tools" aria-label={tr("connectors.toolsLabel", { server: row })}>
+                        {conn.tools.map((t, ti) => {
+                          const hints = toolHints(t);
+                          return (
+                            <li key={t.name} data-testid="connector-tool" data-name={t.name}>
+                              <label className="check">
+                                <input type="checkbox" data-testid="connector-tool-pick" checked={ticked.has(t.name)} disabled={busy !== undefined}
+                                  onChange={(e) => toggle(row, t.name, e.target.checked)} />
+                                <code id={`${nameId}-tool-${ti}`}>{t.name}</code>
+                              </label>
+                              {/* #793 [automapal-orcie-fe-3]: its own line, indented under the tool name like the description (a span wrapped to the item's left edge). */}
+                              {hints.length > 0 ? <p className="hint" data-testid="connector-tool-hints">{hints.join(" · ")}</p> : null}
+                              {t.description ? <ClipText text={t.description} labelId={`${nameId}-tool-${ti}`} testid="connector-tool-desc" className="hint connector-tool-desc" more="connectors.descMore" less="connectors.descLess" /> : null}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                    {!mapping && server?.refused === undefined ? (
+                      <div className="row">
+                        <button type="button" data-testid="connector-refresh" aria-describedby={nameId} disabled={busy !== undefined} onClick={() => void connect(row, names, false, stdio)}>
+                          {busy === row ? tr("connectors.connecting") : tr("connectors.refresh")}</button>
+                        {names.length > 0 ? <button type="button" data-testid="connector-remap" aria-describedby={nameId} disabled={busy !== undefined}
+                          onClick={() => { setDrafts((d) => ({ ...d, [row]: { ...mapped } })); setRemap((s) => new Set(s).add(row)); inRow(row, "connector-entry"); }}>{tr("connectors.remap")}</button> : null}
+                      </div>
+                    ) : null}
+                  </> : null}
+                  {rowError[row] ? <p className="error" role="alert" data-testid="connector-error">{rowError[row]}</p> : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <p className="hint" data-testid="connectors-claudeai" role="note">{tr("connectors.claudeAi")}</p>
+        {dirty || busy === "save" ? (
+          <button type="button" data-testid="connectors-save" disabled={busy !== undefined} onClick={() => void save()}>{busy === "save" ? tr("profile.saving") : tr("connectors.save")}</button>
+        ) : null}
+        {saveError ? <p className="error" role="alert" data-testid="connectors-error">{saveError}</p> : null}
+        {saved ? <p className="hint" role="status" tabIndex={-1} data-testid="connectors-saved">{tr("connectors.saved", { name })}</p> : null}
+      </> : null}
+    </section>
+  );
+}
+

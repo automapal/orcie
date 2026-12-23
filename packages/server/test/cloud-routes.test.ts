@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
 import { loadPeerIdentity } from "../src/adapters/peer-identity.js";
 

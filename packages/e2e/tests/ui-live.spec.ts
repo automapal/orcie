@@ -5,6 +5,7 @@ import { CSRF, ECHO_DM, raw, serviceToken, signInAsOwner } from "./helpers";
 // A turn is held open with the test controls so "Working…", the live row and Stop are deterministic.
 
 const control = (method: string, route: string, body?: unknown) => raw(method, route, { authorization: `Bearer ${serviceToken()}` }, body === undefined ? undefined : JSON.stringify(body));
+const heldTurns = async () => (JSON.parse((await control("GET", "/api/test/turns")).body) as { turns: Array<{ prompt: string }> }).turns.map((t) => t.prompt);
 const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 
 async function watch(page: Page) {
@@ -23,8 +24,11 @@ async function watch(page: Page) {
 }
 const noSideScroll = async (page: Page, where: string) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `horizontal scroll on ${where}`).toBeLessThanOrEqual(0);
-const echoReplies = async (page: Page) =>
-  ((await (await page.request.get(`/api/conversations/${ECHO_DM}/messages`)).json()) as { messages: Array<{ senderId: string; text: string }> }).messages.filter((m) => m.senderId === "echo");
+// [automapal-orcie-fe-3] #704: echo's replies to this prompt (the fake answers "echo: <prompt>"). Not a count of all replies: the
+// route returns the newest 100 messages, so the owner's own post pushes the oldest out and a reply count can drop by one.
+const echoRepliesTo = async (page: Page, prompt: string) =>
+  ((await (await page.request.get(`/api/conversations/${ECHO_DM}/messages`)).json()) as { messages: Array<{ senderId: string; text: string }> }).messages
+    .filter((m) => m.senderId === "echo" && m.text.includes(prompt));
 
 test.describe.configure({ mode: "serial" });
 test.beforeEach(async () => { expect((await control("POST", "/api/test/reset")).status).toBe(200); });
@@ -43,8 +47,8 @@ for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone"
     await noSideScroll(page, "conversation");
 
     expect((await control("POST", "/api/test/block")).status).toBe(200);
-    const before = (await echoReplies(page)).length;
-    await page.getByTestId("composer-input").fill(`work please ${letters()}`);
+    const text = `work please ${letters()}`;
+    await page.getByTestId("composer-input").fill(text);
     await page.getByTestId("composer-send").click();
     // The target is "within a second" (the owner's journey checks it on a real install). Here 3 s: with two CI jobs on one
     // machine (load ~12) the status took just over 1 s once, which says nothing about the page. It still fails if the status
@@ -80,7 +84,7 @@ for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone"
     await noSideScroll(page, "conversation while working");
 
     await control("POST", "/api/test/release");
-    await expect.poll(async () => (await echoReplies(page)).length, { timeout: 10_000 }).toBe(before + 1);
+    await expect.poll(async () => (await echoRepliesTo(page, text)).length, { timeout: 10_000 }).toBe(1);
     await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i, { timeout: 2000 });
     await expect(page.getByTestId("activity-row")).toHaveCount(0);
     await expect(page.getByTestId("stop")).toHaveCount(0);
@@ -95,15 +99,15 @@ test("Stop in the header ends a held turn, and nothing from it is posted", async
   await page.goto(`/c/${ECHO_DM}`);
   await expect(page.getByTestId("message-list")).toBeVisible();
   expect((await control("POST", "/api/test/block")).status).toBe(200);
-  const before = (await echoReplies(page)).length;
-  await page.getByTestId("composer-input").fill(`stop this ${letters()}`);
+  const text = `stop this ${letters()}`;
+  await page.getByTestId("composer-input").fill(text);
   await page.getByTestId("composer-send").click();
   await page.getByTestId("stop").click({ timeout: 2000 });
   await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i, { timeout: 3000 });
   await expect(page.getByTestId("activity-row")).toHaveCount(0);
   await control("POST", "/api/test/release");
   await page.waitForTimeout(1500);
-  expect((await echoReplies(page)).length, "no reply from the stopped turn").toBe(before);
+  expect(await echoRepliesTo(page, text), "no reply from the stopped turn").toEqual([]);
   await clean();
 });
 
@@ -117,13 +121,17 @@ for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone"
     await page.goto(`/c/${ECHO_DM}`);
     await expect(page.getByTestId("message-list")).toBeVisible();
     expect((await control("POST", "/api/test/block")).status).toBe(200);
-    const before = (await echoReplies(page)).length;
-    await page.getByTestId("composer-input").fill(`stop this line ${letters()}`);
+    const text = `stop this line ${letters()}`;
+    await page.getByTestId("composer-input").fill(text);
     await page.getByTestId("composer-send").click();
+    // [automapal-orcie-fe-3] This test is about Stop, not speed (the test above checks "within a second"). Under load the
+    // server can take over 3 s to start the turn, so wait for the held turn to reach the provider, then for the row.
+    await expect.poll(async () => (await heldTurns()).filter((p) => p.includes(text)).length, { message: "the held turn started" }).toBe(1);
     const row = page.getByTestId("activity-row");
     const stop = row.getByTestId("activity-stop");
-    await expect(stop).toHaveCount(1, { timeout: 3000 });
+    await expect(stop).toHaveCount(1);
     await expect(stop).toHaveText("Stop");
+    await expect(stop).toBeEnabled();
     // The button sits inside the row, on screen, with no sideways scroll.
     const [r, b] = [await row.boundingBox(), await stop.boundingBox()];
     expect(b!.x + b!.width, "Stop inside the live row").toBeLessThanOrEqual(r!.x + r!.width);
@@ -133,12 +141,17 @@ for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone"
       await row.screenshot({ path: test.info().outputPath(`activity-stop-${vp.width}-${scheme}.png`) });
     }
     await page.emulateMedia({ colorScheme: null });
+    // The turn ends when the server has handled the stop, so wait for its answer rather than a fixed 3 s after the click.
+    const stopped = page.waitForResponse((res) => res.request().method() === "POST" && /\/api\/agents\/[^/]+\/stop$/.test(new URL(res.url()).pathname));
     await stop.click();
-    await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i, { timeout: 3000 });
+    const res = await stopped;
+    expect(res.status(), "stop request").toBe(200);
+    expect(((await res.json()) as { stopped: boolean }).stopped, "the server stopped a running turn").toBe(true);
+    await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i);
     await expect(row).toHaveCount(0);
     await control("POST", "/api/test/release");
     await page.waitForTimeout(1500);
-    expect((await echoReplies(page)).length, "no reply from the stopped turn").toBe(before);
+    expect(await echoRepliesTo(page, text), "no reply from the stopped turn").toEqual([]);
     await clean();
   });
 }

@@ -2,26 +2,17 @@
 // Docker engine. Opt-in: ORCIE_DISK_DOCKER=1 and ORCIE_DISK_IMAGE (a local agent image). It skips itself (with the reason) where
 // loop mounts can't work: not Linux, no /dev/loop-control, or rootless Docker. Walk: docs/walks/194-linux-disk.md.
 // The disk files are sparse, so the 20 GB and 2 GB checks take almost no host space; the "full disk" checks use a 1 GB disk.
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDisks, DISK_DEFAULT_GB } from "../src/adapters/agent-disks.js";
 import { cliExec } from "../src/adapters/docker-runtime.js";
+import { linuxLoopUnsupported, noteSkip } from "../test-support/disk-loop.js";
 
 const IMAGE = process.env["ORCIE_DISK_IMAGE"] ?? "";
-/** Why loop mounts can't work here, or undefined when they can. */
-function loopUnsupported(): string | undefined {
-  if (process.platform !== "linux") return "not Linux";
-  if (!existsSync("/dev/loop-control")) return "no /dev/loop-control (modprobe loop)";
-  try {
-    if (/rootless/.test(execFileSync("docker", ["info", "--format", "{{json .SecurityOptions}}"], { encoding: "utf8", timeout: 20_000 }))) return "Docker is rootless";
-  } catch { return "docker info failed"; }
-  return undefined;
-}
-const why = process.env["ORCIE_DISK_DOCKER"] !== "1" ? "ORCIE_DISK_DOCKER=1 not set" : IMAGE === "" ? "ORCIE_DISK_IMAGE not set" : loopUnsupported();
-if (why !== undefined) console.warn(`agent-disks-linux: skipped: ${why}`);
+const why = process.env["ORCIE_DISK_DOCKER"] !== "1" ? "ORCIE_DISK_DOCKER=1 not set" : IMAGE === "" ? "ORCIE_DISK_IMAGE not set" : process.platform !== "linux" ? "not Linux" : linuxLoopUnsupported();
+noteSkip("agent-disks-linux", why);
 
 const exec = cliExec();
 const ws = `disklinux${process.pid}`;

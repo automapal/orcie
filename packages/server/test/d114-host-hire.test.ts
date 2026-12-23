@@ -9,7 +9,7 @@ import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { parseCreateAgent } from "../src/domain/agents.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 let srv: RunningServer | undefined; let dir: string | undefined; let home: string | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, home]) if (d) rmSync(d, { recursive: true, force: true }); });

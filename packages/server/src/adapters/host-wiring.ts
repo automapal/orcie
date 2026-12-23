@@ -9,10 +9,10 @@ import { join } from "node:path";
 import { createHostSessions, createTmuxBridge, listTmuxSessions, type TmuxSessionInfo, type HostRunner, type HostSessions, type HostTurnDeps } from "../domain/host-agents.js";
 import { createHostProvider } from "./host-provider.js";
 import { createHostKeys, type HostTunnelDeps } from "./host-tunnel.js";
-import { createHostTurns, HOST_PRE_HOOK, type HostHookDeps } from "./host-hook.js";
-import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostMcpConfig, writeHostSettings } from "./host-tmux.js";
+import { createHostTurns, HOST_PRE_HOOK, hostConnectorServer, type HostHookDeps } from "./host-hook.js";
+import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostMcpConfig, writeHostSettings, writeHostSkills } from "./host-tmux.js";
 import { anthropicRules, createModelLimiter } from "./model-proxy.js";
-import type { AiProvider } from "../ports.js";
+import type { AiProvider, ConnectorTools } from "../ports.js";
 
 export interface HostAgentsConfig {
   /** Absolute paths: the Claude Code CLI and the node that runs the hook scripts. */
@@ -40,6 +40,10 @@ export interface HostWiringDeps {
   hookUrl(): string;
   /** Slice 2b: Orcie's MCP endpoint on the same listener. Absent: the session gets no Orcie tools. */
   mcpUrl?(): string;
+  /** #642 [automapal-orcie-be-4]: the connector tools the agent has ticked now (an entry per connector in mcp.json at each start). */
+  connectors?(agentId: string): ConnectorTools;
+  /** #642 slice 4 [automapal-orcie-be-4]: the agent's skills snapshot (folder and hash), or undefined when it has none. */
+  skills?(agentId: string): { dir: string; hash: string } | undefined;
   /** #195: the tmux session an agent is linked to (one the owner started), or undefined. */
   linked?(agentId: string): string | undefined;
   /** #195: where Claude Code keeps its transcripts for sessions the owner started (default: ~/.claude). */
@@ -79,8 +83,9 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
       const dir = hostAgentDir(d.dataDir, agentId);
       const key = keys.issue(agentId); issued.add(agentId);
       seedClaudeConfig(join(dir, "config"), a.folder, key);
-      const mcpConfigPath = d.mcpUrl ? writeHostMcpConfig(dir, { url: d.mcpUrl(), sessionKey: key }) : undefined;
-      const l = hostLaunch({ claude: d.cfg.claude, dir, settingsPath: settings(agentId), baseUrl: d.baseUrl(), sessionKey: key, model: a.model, hookUrl: d.hookUrl(), ...(mcpConfigPath ? { mcpConfigPath } : {}) });
+      const mcpConfigPath = d.mcpUrl ? writeHostMcpConfig(dir, { url: d.mcpUrl(), sessionKey: key, connectors: (d.connectors?.(agentId) ?? []).map((c) => c.server).filter(hostConnectorServer) }) : undefined;
+      const pluginDir = writeHostSkills(dir, d.skills?.(agentId));
+      const l = hostLaunch({ claude: d.cfg.claude, dir, settingsPath: settings(agentId), baseUrl: d.baseUrl(), sessionKey: key, model: a.model, hookUrl: d.hookUrl(), ...(mcpConfigPath ? { mcpConfigPath } : {}), ...(pluginDir ? { pluginDir } : {}) });
       return { folder: a.folder, command: l.command, env: l.env };
     },
     audit: (kind, agentId) => d.audit(kind, agentId),
@@ -121,6 +126,6 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
     limiter: createModelLimiter(),
     audit: (id, detail) => d.audit("model.call", id, detail),
   };
-  const hook: HostHookDeps = { keys, turns, files: (id) => { const a = d.agent(id); return a ? { folder: a.folder, dataDir: d.dataDir } : undefined; }, enabled: d.enabled, isHost: (id) => d.agent(id) !== undefined, audit: (id, detail) => d.audit("host.tool", id, detail) };
+  const hook: HostHookDeps = { keys, turns, files: (id) => { const a = d.agent(id); return a ? { folder: a.folder, dataDir: d.dataDir } : undefined; }, enabled: d.enabled, isHost: (id) => d.agent(id) !== undefined, audit: (id, detail) => d.audit("host.tool", id, detail), ...(d.connectors ? { connectors: (id: string) => d.connectors!(id) } : {}) };
   return { tmux: { list: () => listTmuxSessions(runner, d.cfg.tmux) }, sessions, provider, tunnel, hook };
 }

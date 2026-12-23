@@ -83,6 +83,22 @@ describe("D143: the device routes", () => {
     expect(existsSync(join(dir, "twofa-skipped"))).toBe(kept);
   });
 
+  for (const state of ["approved", "disabled"] as const) it(`#180: a skip at the terminal whose bind is refused (the account of a person who is ${state}) leaves no twofa-skipped file`, async () => {
+    const p = openSqlitePeople(dir, "default", new Date());
+    const v = p.create({ displayName: "Visitor", email: "owner@example.com", googleSub: "111222333" }, new Date());
+    p.markRequested(v.id, new Date()); p.setState(v.id, state, new Date()); p.close();
+    const w = await boot();
+    await dev("start", { name: "alice" });
+    await poll();
+    w.names.approveConnect({ sub: "111222333", email: "owner@example.com" });
+    await poll();
+    const c = await dev("confirm", { twoStep: "skip" });
+    expect(c.status).toBe(409);
+    expect(existsSync(join(dir, "twofa-skipped"))).toBe(false);
+    expect((await w.get("/api/session"))["owner"]).toBeUndefined();
+    expect((await w.get("/api/cloud"))["registered"]).toBe(false);
+  });
+
   it("name-check: free, taken, reserved, invalid; service token only; nothing is started", async () => {
     const w = await boot();
     w.names.take("walktest");

@@ -6,9 +6,12 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDisks, DiskTooSmall } from "../src/adapters/agent-disks.js";
 import { cliExec } from "../src/adapters/docker-runtime.js";
+import { linuxLoopUnsupported, noteSkip } from "../test-support/disk-loop.js";
 
-const ON = process.env["ORCIE_DISK_DOCKER"] === "1";
 const IMAGE = process.env["ORCIE_DISK_IMAGE"] ?? "";
+// #194: skips (with the reason) where loop mounts can't work, as agent-disks-linux.docker.test.ts does, instead of failing.
+const why = process.env["ORCIE_DISK_DOCKER"] !== "1" ? "ORCIE_DISK_DOCKER=1 not set" : IMAGE === "" ? "ORCIE_DISK_IMAGE not set" : linuxLoopUnsupported();
+noteSkip("agent-disks", why);
 const exec = cliExec();
 let root: string;
 const ws = `disktest${process.pid}`;
@@ -17,7 +20,7 @@ const disks = createDisks({ exec, workspaceId: ws, containerName: (a) => `automa
 const user = "1000:1000";
 const run = async (vol: string, cmd: string) => exec(["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", user, "--mount", `type=volume,src=${vol},dst=/data`, "--entrypoint", "sh", "--", IMAGE, "-c", cmd], undefined, 120_000);
 
-describe.skipIf(!ON)("per-agent disk on real Docker", () => {
+describe.skipIf(why !== undefined)("per-agent disk on real Docker", () => {
   beforeAll(() => {
     const base = process.env["ORCIE_DISK_TEST_DIR"] ?? join(homedir(), ".cache");
     mkdirSync(base, { recursive: true });

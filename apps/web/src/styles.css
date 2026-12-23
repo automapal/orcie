@@ -89,9 +89,11 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
   --ok: #2fb36d; --warn: #e0a106; --off: #8a8a8a;
   /* a11y sweep [automapal-orcie-fe-3]: --bad is red text and red fills alike, so each scheme picks a red that reads 4.5:1 as
      text on --bg, and --on-bad is the text on a red fill (white here, navy in dark like --on-accent). --ok-text is green text. */
-  --bad: #c53030; --on-bad: #fff; --ok-text: #1e7e34; --warn-text: #8a6700; }
+  --bad: #c53030; --on-bad: #fff; --ok-text: #1e7e34; --warn-text: #8a6700;
+  /* [automapal-orcie-frontend] #229: --mark-text is the trust marks' amber, 4.5:1 as 11px text on --bg (and on a hovered post). */
+  --mark-text: #8a5a00; }
 @media (prefers-color-scheme: dark) { :root { --side-bg: #16151f; --side-hover: #232131;
-  --bad: #f06a6a; --on-bad: #0b1430; --ok-text: #4cc38a; --warn-text: #a77d00; } }
+  --bad: #f06a6a; --on-bad: #0b1430; --ok-text: #4cc38a; --warn-text: #a77d00; --mark-text: #e3b04b; } }
 .sidebar { background: var(--side-bg); color: var(--side-fg); border-right: 0; padding: 0; display: flex; flex-direction: column; min-height: 0; }
 .sidebar-head { padding: 14px 12px 8px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--side-line); }
 .sidebar .workspace { margin: 0; font-weight: 700; font-size: 16px; color: var(--side-title); }
@@ -211,16 +213,28 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .notice-action { min-height: 32px; padding: 0; font-size: 13px; }
 @media (max-width: 640px) { .notice-action { min-height: 44px; } }
 .from-system { grid-template-columns: 44px 1fr; }
-.post-tainted { font-size: 11px; color: #b7791f; }
+/* [automapal-orcie-frontend] #229: the trust marks are buttons that show their explanation as a note (a tooltip alone never
+   reached touch or keyboard). The ::after pad gives the small mark a 44px tall hit area without making the line taller. */
+.post-tainted { position: relative; min-height: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 11px; color: var(--mark-text); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+.post-tainted::after { content: ""; position: absolute; inset: -14px -4px; }
+.post-tainted:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.post-mark-note { display: block; flex-basis: 100%; margin: 2px 0; padding: 4px 8px; border-left: 3px solid var(--mark-text); border-radius: 4px;
+  background: color-mix(in srgb, var(--mark-text) 10%, transparent); font-size: 13px; color: var(--fg); }
 .post-files { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .post-files li { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
 .post-worklog { font-size: 13px; color: var(--muted); margin-top: 2px; }
 .post-thread-link { margin-top: 2px; padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .post-thread-when { font-weight: 400; color: var(--muted); }
-.post-tools { position: absolute; top: -10px; right: 20px; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); box-shadow: 0 2px 8px rgba(0,0,0,.12); opacity: 0; pointer-events: none; }
+/* [automapal-orcie-frontend] #229: the bar sits just above its post (bottom: 100%), not over the post's own first lines. Its
+   44px buttons would otherwise cover the header, and a narrow window's mark under it could not be pressed. */
+.post-tools { position: absolute; bottom: 100%; right: 20px; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); box-shadow: 0 2px 8px rgba(0,0,0,.12); opacity: 0; pointer-events: none; }
 .post-actions-open .post-tools, .post-tools:focus-within { opacity: 1; pointer-events: auto; }
 @media (hover: hover) { .post:hover .post-tools, .post:focus-within .post-tools { opacity: 1; pointer-events: auto; } }
-.post-tools button { padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+/* [automapal-orcie-frontend] #229: the first post of a list has nothing above it, so a bar above it is cut off by the scroller at the top.
+   Its bar opens below the post instead, over the next post (z-index), and never over its own header. */
+.pane-items > .post:nth-child(1 of .post) .post-tools { bottom: auto; top: 100%; z-index: 2; }
+/* #229: each action is at least 44px square, the smallest target a finger or a shaky hand can hit (it was 25px tall). */
+.post-tools button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .post-tools button:hover, .post-tools button:focus-visible { background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .post-outgoing { opacity: .75; }
 .post-unsent { opacity: 1; }
@@ -1387,6 +1401,11 @@ a.vault-site { color: var(--accent); }
 .connector-status { white-space: nowrap; }
 .connector-hint { margin: 8px 0 0; }
 .connector-card .connect-form { margin: 8px 0 0; }
+.connector-actions { margin: 8px 0 0; min-width: 0; }
+.connector-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.connector-confirm p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.connector-actions > p { margin: 8px 0 0; }
+.connector-actions button { min-height: 44px; } /* tap size at every width [automapal-orcie-frontend] */
 /* Tasks: the add form and its button sit between the filters and the list, like the Passwords page's. */
 .tasks-add-row { display: flex; gap: 8px; margin: 16px 0; }
 .tasks-add { margin: 16px 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; }
@@ -1566,6 +1585,38 @@ select:disabled { opacity: .55; cursor: default; }
 .confirm-card { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--bad) 5%, var(--bg)); display: grid; gap: 10px; max-width: 760px; }
 .confirm-card p { margin: 0; font-size: 14px; line-height: 1.45; }
 .confirm-card .row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* #642: the agent's Claude Code skills picker (SkillsSection). [automapal-orcie-fe-4] */
+.profile-skills { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 760px; }
+.profile-skills > button, .profile-skills .confirm-card > button { justify-self: start; }
+.skills-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+/* #228: a long skill name, plugin or folder path wraps at 390 instead of pushing the page sideways. [automapal-orcie-fe-3] */
+.skills-list li, .profile-skills .hint { overflow-wrap: anywhere; }
+.create-form .skills-list li > p.hint { margin: 2px 0 0 26px; }
+.skills-folder { margin-top: 6px; }
+/* #750 [automapal-orcie-fe-3]: skill descriptions wrap; long ones get a More/Less toggle that is a 24px target. */
+.skill-desc { margin: 0; overflow-wrap: anywhere; }
+.skill-desc button.link { min-height: 24px; min-width: 24px; padding: 0 4px; }
+/* #642 slice 2 connectors [automapal-orcie-fe-4] */
+.connectors-list .connector { display: grid; gap: 4px; min-width: 0; }
+.connector-head { margin: 0; overflow-wrap: anywhere; }
+.connector .hint { margin: 0; overflow-wrap: anywhere; }
+/* #750 [automapal-orcie-fe-3]: long tool descriptions wrap, with a More/Less toggle that is a 24px target. */
+.connector-tool-desc button.link { min-height: 24px; min-width: 24px; padding: 0 4px; }
+.connector-map { display: grid; gap: 8px; padding: 8px 0 0 12px; border-left: 2px solid var(--border, #ddd); }
+.connector-header { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: end; }
+.connector-header .profile-field { flex: 1 1 220px; min-width: 0; }
+.connector-header select { width: 100%; max-width: 100%; }
+.connector-tools { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.connector-tools li { min-width: 0; }
+.connector-tools code { overflow-wrap: anywhere; }
+.connector .row, .connectors-settings .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.connectors-settings li { overflow-wrap: anywhere; }
+.skills-folder { display: grid; gap: 6px; }
+.skills-folder > button { justify-self: start; }
+.skills-diff { margin: 0; display: grid; gap: 8px; }
+.skills-diff dd { margin: 0; }
+.skills-diff ul { margin: 4px 0 0; padding-left: 18px; max-height: 240px; overflow: auto; }
+.skills-diff code { font-size: 12px; overflow-wrap: anywhere; }
 /* C1: the name field and the address in Settings → Automapal cloud. */
 .cloud-name { display: grid; gap: 4px; margin: 8px 0; max-width: 420px; }
 .cloud-name label { font-weight: 600; }
@@ -1587,6 +1638,8 @@ select:disabled { opacity: .55; cursor: default; }
 /* A text-link button inside small muted text (Settings → Passwords, "Open passwords") is still a full tap target on a phone. */
 @media (max-width: 700px) { .admin-sub button.link { display: inline-flex; align-items: center; min-height: 44px; } }
 .cloud-key { font-size: 1.05em; letter-spacing: .04em; white-space: nowrap; }
+.cloud-user-code { font: 600 1.6em/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; margin: 4px 0 8px; user-select: all; }
+.cloud-approve-url { overflow-wrap: anywhere; }
 /* Tool-call timers: the running call's elapsed time and the turn total, readable on a phone. */
 .activity .elapsed { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .activity .count { font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -168,7 +168,7 @@ describe("D144 the TLS listener", () => {
     const r = await send(true, "POST", "/api/vault", [hostName(), ["Cookie", sc], ["Origin", `https://${NAME}:${port}`], ["x-csrf-token", csrf], ["content-type", "application/json"]], JSON.stringify({ name: "x" }));
     expect(r.status).not.toBe(403); expect(r.body).not.toContain("2fa_setup_required"); expect(r.body).not.toContain("needs_encrypted_connection"); expect(r.body).not.toContain("bad_origin");
     // Enabling two-step later (from Settings or `orcie 2fa enroll`) turns the code on for this address too: the link-only session is now asked.
-    const { ownerSession } = await import("./browser-auth.js");
+    const { ownerSession } = await import("../test-support/browser-auth.js");
     await ownerSession(srv!.url, dir, true);
     expect((await send(true, "GET", "/api/agents", [hostName(), ["Cookie", sc]])).status).toBe(401); // enrolling ends the sessions made before it
     const u2 = new URL(await mint());
@@ -241,7 +241,7 @@ describe("D144 the TLS listener", () => {
     expect((await signIn({ sub: "pairwise-e", email: "eve@example.com", idp_uid: "uid-eve" }))["personId"]).not.toBe(OWNER_ID);
   });
   // D149 PR 2: the owner's own email with no Orcie password is told which button to use, on the https home-network address only
-  // (lead nit on e5022c2b); the local page says bad_credentials (the public one: d109-password.test.ts). Author: automapal-orcie-be-3.
+  // (lead nit on e5022c2b); the local page says bad_credentials (the public one: signin/d109-password.test.ts). Author: automapal-orcie-be-3.
   it("D149 PR 2: signs_in_with_automapal / signs_in_with_google answer only on the TLS listener", async () => {
     const { openSqlitePeople, OWNER_ID } = await import("../src/adapters/sqlite-people.js");
     const ppl = openSqlitePeople(dir, "default", new Date()); ppl.setSub(OWNER_ID, "idp:uid-own", "owner@example.com"); ppl.close();

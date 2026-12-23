@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SUDO_CAPS, SUDO_LABEL } from "./sudo-policy.js";
 import { isValidId } from "@orcie/contract";
-import type { BrowserOff, BrowserLiveStream, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
+import type { BrowserOff, BrowserLiveStream, ConnectorStartSpec, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
 import { createDisks, type DiskEvent } from "./agent-disks.js";
+import { runProbe } from "./docker-probe.js";
 import { dockerMountKey, hostPathOk, hostPlatform, type Platform } from "./platform.js";
 
 // Every container we start gets a capped json-file log (QA, 2026-12-05): Docker keeps all output by default, so
@@ -49,6 +50,17 @@ export const WORKSPACE_LABEL = "com.automapal.orcie.workspace";
 export const containerName = (workspaceId: string, agentId: string) => `automapal-orcie-${workspaceId}-${agentId}`.toLowerCase();
 /** Set on an agent container that has its browser socket mounted, so turning the browser on or off recreates it. */
 export const BROWSER_LABEL = "com.automapal.orcie.browser";
+/** #642: the hash of the skills snapshot mounted at SKILLS_MOUNT ("none" without one), so a new snapshot recreates the container. */
+export const SKILLS_LABEL = "com.automapal.orcie.skills";
+export const SKILLS_MOUNT = "/opt/orcie-skills";
+/**
+ * #642 slice 3 (Author: [automapal-orcie-be-2]): set on the connector sidecar. Its ENV_LABEL is the HMAC of the image id, the
+ * owner's pins and the vault values the servers get, so a change to any of them recreates it; the values themselves never
+ * reach its args, env or labels (they go to each server on its stdin).
+ */
+export const CONNECTORS_LABEL = "com.automapal.orcie.connectors";
+const CONNECTORS_PIDS_LIMIT = 256;
+const SKILLS_HASH = /^[0-9a-f]{64}$/;
 export { SUDO_LABEL, SUDO_CAPS } from "./sudo-policy.js";
 /**
  * D71: the security flags of an agent container. Without sudo: no capabilities, no-new-privileges, a read-only root. With sudo
@@ -548,8 +560,10 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         }
         // For each directory: absent in the image -> "-"; else copied once (marker), then listed.
         const script = vols.map(([, d], i) => `if [ -d ${d} ]; then if [ ! -e /ro/${i}/.orcie-ro ]; then cp -a ${d}/. /ro/${i}/ && touch /ro/${i}/.orcie-ro; fi; echo ${i}; fi`).join("; ");
-        const run = await must(["run", "--rm", "--network", "none", "--user", "0", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--cap-add", "CHOWN", "--cap-add", "FOWNER", "--entrypoint", "sh",
+        // #176: named and labelled, removed if it fails, so a refused start leaves no `Created` container behind.
+        const run = await runProbe(exec, ["--network", "none", "--user", "0", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--cap-add", "CHOWN", "--cap-add", "FOWNER", "--entrypoint", "sh",
           ...vols.flatMap(([v], i) => ["--mount", `type=volume,src=${v},dst=/ro/${i}`]), "--", image, "-c", script]);
+        if (run.code !== 0) throw new Error(`container runtime failed: run (${run.stderr.trim().split("\n")[0] ?? ""})`);
         const present = new Set(run.stdout.split("\n").map((x) => x.trim()).filter((x) => /^\d+$/.test(x)).map(Number));
         return vols.filter((_, i) => present.has(i));
       })();
@@ -751,7 +765,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     return undefined;
   }
   /** D69: an --internal network on a free /28 of the pool (the first try by the name's hash; an overlap tries the next). */
-  async function createSidecarNet(net: string) {
+  async function createSidecarNet(net: string, what = "browser") {
     const start = createHash("sha256").update(net).digest().readUInt16BE(0);
     let last = "";
     for (let k = 0; k < 64; k++) {
@@ -761,7 +775,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       last = r.stderr;
       if (!/overlap/i.test(r.stderr)) break;
     }
-    throw new Error(`the browser's network could not be made${last ? `: ${last.trim().slice(0, 200)}` : ""}`);
+    throw new Error(`the ${what}'s network could not be made${last ? `: ${last.trim().slice(0, 200)}` : ""}`);
   }
   /**
    * D69: sets (hosts) or lifts (null) the egress proxy's hold for this agent's sidecar, by its fixed address. True once the proxy
@@ -834,8 +848,104 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     }
   }
 
+  /**
+   * #642 slice 3 (Author: [automapal-orcie-be-2]): the connector sidecar, built like the browser's (D62): its own --internal
+   * network where only the egress proxy joins, no /data, no agent env, a read-only root, a tmpfs and a cache volume. A running
+   * one is reused only from the same image, with the same HMAC label, at its fixed address.
+   */
+  async function ensureConnectorsNow(spec: ConnectorStartSpec, user: string) {
+    if (!IMAGE_REF.test(spec.image) || !IMAGE_REF.test(spec.egressImage)) throw new Error("invalid connectors image reference");
+    const base = nameOf(spec.agentId), sc = `${base}-connectors`, net = `${base}-connectors-net`, vol = `${base}-connectors-cache`;
+    const l = await lookup(spec.agentId, "-connectors");
+    if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
+    const want = await exec(["image", "inspect", "--format", "{{.Id}}", spec.image]);
+    if (want.code !== 0) throw new Error("connectors image not found; run setup again to build it");
+    const wantId = want.stdout.trim();
+    const hmac = envLabel(envKey, wantId, spec.fingerprint);
+    const fixed = await sidecarAddr(net);
+    const atFixed = l.kind === "ours" && fixed !== undefined && l.j.NetworkSettings?.Networks?.[net]?.IPAddress === fixed;
+    const sameLabels = l.kind === "ours" && l.j.Config?.Labels?.[ENV_LABEL] === hmac && l.j.Config?.Labels?.[CONNECTORS_LABEL] === "sidecar";
+    if (l.kind === "ours" && l.j.State?.Running === true && l.j.Image === wantId && sameLabels && atFixed) {
+      // The proxy forgets every source when it restarts: tell it this one again on each start.
+      await ensureEgress(spec.egressImage, user, net);
+      await connectorsUnhold(fixed!);
+      return;
+    }
+    if (l.kind === "ours") { forget(l.j.Id); await must(["rm", "--force", sc]); }
+    const ni = await exec(["network", "inspect", "--format", `{{.Internal}} {{index .Labels "${WORKSPACE_LABEL}"}}`, net]);
+    const good = ni.code === 0 && ni.stdout.trim() === `true ${opts.workspaceId}` && fixed !== undefined;
+    if (ni.code === 0 && !good) {
+      if (!ni.stdout.trim().endsWith(` ${opts.workspaceId}`)) throw new Error("container runtime refused: a network with this name is not ours (D34)");
+      await serial("egress", () => exec(["network", "disconnect", "--force", net, egressName]));
+      await must(["network", "rm", net]);
+    }
+    if (!good) await createSidecarNet(net, "connector sidecar");
+    const addr = await sidecarAddr(net);
+    if (!addr) throw new Error("the connector sidecar's network has no fixed address for it");
+    await ensureEgress(spec.egressImage, user, net);
+    if ((await exec(["volume", "inspect", vol])).code !== 0) await must(["volume", "create", "--label", label, vol]);
+    await must([
+      "run", "--detach", "--init", ...LOG_LIMIT, "--name", sc, "--label", label, "--label", `${CONNECTORS_LABEL}=sidecar`, "--label", `${ENV_LABEL}=${hmac}`,
+      "--network", net, "--ip", addr,
+      "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+      "--cpus", "1", "--memory", "1024m", "--memory-swap", "1024m", "--pids-limit", String(CONNECTORS_PIDS_LIMIT),
+      "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m",
+      "--mount", `type=volume,src=${vol},dst=/cache`,
+      "--restart", "no",
+      "--", spec.image,
+    ]);
+    const started = await lookup(spec.agentId, "-connectors");
+    if (started.kind !== "ours" || started.j.State?.Running !== true) {
+      if (started.kind === "ours") { forget(started.j.Id); await exec(["rm", "--force", started.j.Id ?? sc]); }
+      throw new Error("the connector sidecar stopped right after it started; see its log");
+    }
+    await connectorsUnhold(addr);
+  }
+  /** The egress proxy refuses a source it wasn't told about: registers the connector sidecar's address, with no hold. */
+  async function connectorsUnhold(addr: string) {
+    const e = await lookupName(egressName);
+    if (e.kind !== "ours" || e.j.State?.Running !== true) throw new Error("the egress proxy isn't running");
+    const r = await exec(["exec", "-i", e.j.Id!, "node", "/app/src/ctl.mjs", "egress"], `${JSON.stringify({ cmd: "unhold", addr })}\n`, 10_000);
+    let ok = false;
+    try { ok = (JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { held?: unknown }).held === false; } catch { /* no answer */ }
+    if (!ok) throw new Error("the egress proxy didn't take the connector sidecar's address");
+  }
+  async function removeConnectorsNow(agentId: string) {
+    const base = nameOf(agentId);
+    const l = await lookup(agentId, "-connectors");
+    if (l.kind === "ours") { forget(l.j.Id); await exec(["rm", "--force", l.j.Id ?? `${base}-connectors`]); }
+    await serial("egress", async () => { if ((await lookupName(egressName)).kind === "ours") await exec(["network", "disconnect", "--force", `${base}-connectors-net`, egressName]); });
+    for (const [kind, n] of [["network", `${base}-connectors-net`], ["volume", `${base}-connectors-cache`]] as const) {
+      const r = await exec([kind, "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, n]);
+      if (r.code === 0 && r.stdout.trim() === opts.workspaceId) await exec([kind, "rm", n]);
+    }
+  }
+
   return {
     inspect,
+    startConnectors(spec: ConnectorStartSpec) {
+      const user = spec.user ?? "1000:1000";
+      if (!USER_SPEC.test(user)) return Promise.reject(new Error("invalid container user"));
+      return serial(`c:${spec.agentId}`, () => ensureConnectorsNow(spec, user));
+    },
+    removeConnectors(agentId: string) { return serial(`c:${agentId}`, () => removeConnectorsNow(agentId)); },
+    async connectorPipe(agentId: string): Promise<BrowserLiveStream | undefined> {
+      const l = await lookup(agentId, "-connectors");
+      if (l.kind !== "ours" || l.j.State?.Running !== true || l.j.Config?.Labels?.[CONNECTORS_LABEL] !== "sidecar") return undefined;
+      const p = (opts.spawn ?? cliSpawn)(["exec", "-i", l.j.Id!, "node", "/app/ctl.mjs"]); // by id: the container that was checked
+      let ended = false;
+      const ends: Array<() => void> = [];
+      const end = () => { if (ended) return; ended = true; for (const f of ends) f(); };
+      p.on("exit", end);
+      p.stdout.on("end", end);
+      p.stdin.on("error", end);
+      return {
+        write: (d) => { if (!ended) p.stdin.write(d); },
+        onData: (fn) => { p.stdout.on("data", (d: Buffer) => fn(d)); },
+        onEnd: (fn) => { ends.push(fn); },
+        close: () => { try { p.stdin.end(); p.kill(); } catch { /* gone */ } end(); },
+      };
+    },
     async listCreated() {
       // Read-only and no --filter (D34: every filter is on our label; these strays may have no label): the state and image are matched here.
       const r = await exec(["ps", "--all", "--format", "{{.Names}}\t{{.Image}}\t{{.State}}"]);
@@ -889,6 +999,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       for (const v of Object.values(spec.env)) if (/[\r\n\0]/.test(v)) throw new Error("invalid environment value");
       if (!IMAGE_REF.test(spec.image)) throw new Error("invalid image reference");
       if (!hostPathOk(spec.storageDir, platform)) throw new Error("invalid storage folder");
+      if (spec.skills && (!SKILLS_HASH.test(spec.skills.hash) || !hostPathOk(spec.skills.dir, platform))) throw new Error("invalid skills snapshot");
       const user = spec.user ?? "1000:1000";
       if (!USER_SPEC.test(user)) throw new Error("invalid user");
       if (user.split(":").some((n) => Number(n) === 0)) throw new Error("containers must not run as root (uid or gid 0)");
@@ -921,7 +1032,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const restartNo = block || platform.os === "darwin";
       const blockWant = block ? "1" : restartNo ? "2" : "0";
       const sameBlock = l.kind === "ours" && (l.j.Config?.Labels?.[HOST_BLOCK_LABEL] ?? "0") === blockWant;
-      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv && sameDisk && sameSudo && sameBlock) {
+      const skillsWant = spec.skills?.hash ?? "none";
+      const sameSkills = l.kind === "ours" && (l.j.Config?.Labels?.[SKILLS_LABEL] ?? "none") === skillsWant;
+      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv && sameDisk && sameSudo && sameBlock && sameSkills) {
         // D121: a running agent is checked too, since Docker may have restarted it (a fresh namespace) without us.
         if (block) await hostBlockNow(spec.agentId);
         return browserOff ? { ...current, browserOff } : current;
@@ -955,6 +1068,10 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
           ...(withBrowser ? ["--label", `${BROWSER_LABEL}=1`, "--mount", `type=volume,src=${nameOf(spec.agentId)}-browser-sock,dst=/browser-sock`] : []),
           // D121: the host block's marker, read-only here; the service waits for it (ORCIE_HOST_BLOCK=1).
           "--label", `${HOST_BLOCK_LABEL}=${blockWant}`,
+          // #642: the owner's picked skills, a snapshot only Orcie writes; read-only, and root in a sudo container can't remount it
+          // (no SYS_ADMIN, D152).
+          "--label", `${SKILLS_LABEL}=${skillsWant}`,
+          ...(spec.skills ? ["--mount", `type=bind,src=${spec.skills.dir},dst=${SKILLS_MOUNT},readonly`] : []),
           ...(block ? ["--env", "ORCIE_HOST_BLOCK=1", "--mount", `type=volume,src=${await ensureHostBlockVolume(spec.agentId, true)},dst=${HOST_BLOCK_DIR},readonly`] : []),
           // D152: a sudo container's Orcie files are read-only (root can't remount: no SYS_ADMIN), and git reads its system config from there.
           ...(spec.sudo === true ? [...(await ensureRoVolumes(spec.image)).flatMap(([v, d]) => ["--mount", `type=volume,src=${v},dst=${d},readonly`]), "--env", `GIT_CONFIG_SYSTEM=${SUDO_GITCONFIG}`] : []),

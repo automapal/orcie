@@ -12,15 +12,14 @@ import { sizeText } from "./MessageBox";
 import type { MessageView } from "./contract";
 import { ToolCalls } from "./ToolCalls";
 import { t, useT } from "./i18n";
+import { lanPowerText, lanRefusalText, tryAgainText } from "./notEncrypted";
 import { Icon } from "./Icons";
 import { retriable } from "./contract";
 import { unsentReason } from "./unsent";
 import { attachmentHref, displayFileName } from "./fileName";
 import type { ActivityEntry } from "./contract";
 import { UntrustedReplyMark } from "./ConnectedAgents";
-
-/** The owner's word for a tainted message (never the internal "tainted"): what it means and what to do. */
-const taintedTitle = () => t("msg.tainted.title");
+import { TrustMark } from "./TrustMark";
 
 // As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
 const roleWord = (r: MessageView["senderRole"]): string => (r === "member" ? t("msg.role.member") : "");
@@ -121,7 +120,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
             {/* D105: a person from another Orcie holds no role in this org, so the org label stands alone. */}
             {roleWord(m.senderRole) && !m.senderOrg ? <span className="post-role" data-testid="post-role">{roleWord(m.senderRole)}</span> : null}
             <time dateTime={m.createdAt}>{time}</time>
-            {showTainted ? <span className="post-tainted" data-testid="post-tainted" title={taintedTitle()}>{tr("msg.tainted")}</span> : null}
+            {showTainted ? <TrustMark testId="post-tainted" label={tr("msg.tainted")} note={tr("msg.tainted.title")} /> : null}
             {fromService ? <UntrustedReplyMark /> : null}
           </div>
         ) : null}
@@ -131,7 +130,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               onClick={() => onNoticeAction(action)}>{noticeActionLabel(action, m.noticeCode, "agentId" in action ? agentName?.(action.agentId) : undefined)}</button> : null}</>
           : <div className="post-body"><MessageText text={m.text} /></div>}
         {isOwner && (m.delivery === "pending" || m.delivery === "failed") ? <DeliveryState m={m} onRetry={onDeliveryRetry} onDelete={onDeliveryDelete} /> : null}
-        {!showHeader && showTainted ? <span className="post-tainted" data-testid="post-tainted" title={taintedTitle()}>{tr("msg.tainted")}</span> : null}
+        {!showHeader && showTainted ? <TrustMark testId="post-tainted" label={tr("msg.tainted")} note={tr("msg.tainted.title")} /> : null}
         {!showHeader && fromService ? <UntrustedReplyMark /> : null}
         {m.attachments.length > 0 ? (
           <ul className="post-files">
@@ -204,7 +203,7 @@ export function DeliveryState({ m, onRetry, onDelete }: { m: MessageView; onRetr
   const act = (kind: "retry" | "delete", f: (m: MessageView) => Promise<void>) => {
     if (kind === "delete" && !window.confirm(t("delivery.confirmDelete"))) return;
     setBusy(kind); setError(undefined);
-    f(m).catch((e: unknown) => setError(e instanceof Error && e.message ? e.message : t("common.tryAgain"))).finally(() => setBusy(undefined));
+    f(m).catch((e: unknown) => setError(lanPowerText(e) ?? lanRefusalText(e) ?? (e instanceof Error && e.message ? e.message : tryAgainText(e)))).finally(() => setBusy(undefined));
   };
   if (m.delivery === "pending") return (
     <div className="post-delivery" data-testid="delivery-pending" role="status"><Icon name="clock" /><span>{tr("delivery.sending")}</span></div>

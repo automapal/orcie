@@ -9,7 +9,7 @@ import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "../src/adapters/openai-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
 
 /** Signs in as the owner; enrols 2FA (first time) or passes it, so a second session can be the same owner's on another device. */

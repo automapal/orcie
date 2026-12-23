@@ -15,7 +15,7 @@ import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import { createAgentService } from "../../agent/src/service.js";
 import { toolAllowed, withDecide, type TurnFn } from "../../agent/src/claude.js";
-import { keyPath, ownerSession } from "./browser-auth.js";
+import { keyPath, ownerSession } from "../test-support/browser-auth.js";
 
 const TOKEN = "t".repeat(32);
 const MB = 1024 * 1024;
@@ -146,7 +146,8 @@ describe("browser downloads land in the agent's storage as untrusted files (#568
     expect(existsSync(join(storage, "downloads", "big.iso"))).toBe(false); expect(files.size).toBe(0);
     expect(texts.some((t) => t.includes(`download refused, file name "big.iso"`) && t.includes("the owner was asked to allow this one file"))).toBe(true);
     const open = (await (await call("GET", "/api/requests")).json()) as { requests: Array<{ id: number; title: string; kind: string; action?: string }> };
-    expect(open.requests).toEqual([expect.objectContaining({ kind: "approval", title: "Allow big.iso (3.0 MB) from mirror.example?", action: `download ${src}` })]);
+    expect(open.requests).toEqual([expect.objectContaining({ kind: "approval", title: "Allow big.iso (3.0 MB) from mirror.example?", action: `download ${src}`,
+      download: { name: "big.iso", bytes: 3 * MB, host: "mirror.example", capMb: 1, limitMb: 16384 } })]); // #633: the facts, for the page's own language
     const rid = open.requests[0]!.id;
 
     // A second refusal of the same file before the owner answers asks nothing new.

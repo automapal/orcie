@@ -265,12 +265,35 @@ describe("orcie doctor", () => {
     w.deps.credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
     expect(await doctor(w.deps)).toBe(0);
     expect(w.out.join("\n")).toMatch(/ok {4}Browser sandbox: orcie-browser AppArmor profile in enforce/);
-    expect(probes).toEqual(["run --rm --security-opt apparmor=orcie-browser --entrypoint cat orcie-browser:0.0.71-bbb /proc/self/attr/current"]);
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).toMatch(/^run --rm --name orcie-probe-[a-f0-9]{12} --label orcie\.probe=1 --security-opt apparmor=orcie-browser --entrypoint cat orcie-browser:0\.0\.71-bbb \/proc\/self\/attr\/current$/);
     const w2 = mk(false);
     await doctor(w2.deps);
     expect(probes).toHaveLength(1);
     expect(w2.out.join("\n")).not.toMatch(/Browser sandbox/);
     expect(w2.out.join("\n")).toMatch(/warn {2}Browser image: orcie-browser:0\.0\.71-bbb is missing/);
+  });
+  it("#176: an AppArmor probe whose start fails is removed by name, so no Created container stays behind [automapal-orcie-be-4]", async () => {
+    settings("docker");
+    const calls: string[][] = [];
+    const w = world({
+      buildId: "0.0.71+bbb", statuses: [["idle"]],
+      run: async (cmd, args) => {
+        if (cmd === "docker") calls.push([...args]);
+        if (cmd === "docker" && args[0] === "image") return { code: 0, stdout: "0.0.71+bbb\n", stderr: "" };
+        if (cmd === "docker" && args[0] === "run") return { code: 125, stdout: "", stderr: "docker: Error response from daemon: AppArmor enabling failed" };
+        if (cmd === "df") return { code: 0, stdout: "F\n/dev/x 1 1 52428800\n", stderr: "" };
+        return { code: 0, stdout: "1.0\n", stderr: "" };
+      },
+    });
+    w.deps.credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
+    await doctor(w.deps);
+    expect(w.out.join("\n")).toMatch(/warn {2}Browser sandbox: the orcie-browser AppArmor profile is not loaded/);
+    const run = calls.find((a) => a[0] === "run")!;
+    const name = run[run.indexOf("--name") + 1]!;
+    expect(name).toMatch(/^orcie-probe-[a-f0-9]{12}$/);
+    expect(run.slice(0, 6)).toEqual(["run", "--rm", "--name", name, "--label", "orcie.probe=1"]);
+    expect(calls).toContainEqual(["rm", "-f", name]);
   });
   it.each([true, false])("D121 head 4: on Windows doctor doesn't probe AppArmor; it checks a confined container and shows the isolation note (confined %s)", async (confined) => {
     settings("docker");

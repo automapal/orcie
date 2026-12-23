@@ -1,9 +1,11 @@
 // C4 r2: joining a shared room by Orcie identifier. Guest: a form (Settings → Other Orcies) that asks another Orcie to let this one
 // into a room. Host: the waiting invites and applications (Needs you), each with Accept and Decline. Plain JSX, text only.
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api, type PendingRoomRequest } from "./api";
 import { useT, t } from "./i18n";
+import { tryAgainText } from "./notEncrypted";
 import { until } from "./relativeTime";
+import { useFocusAfter } from "./focusAfter";
 
 /** 403 `2fa_required` means "verify your two-step code": the app's two-step screen takes over, so no refusal line is left behind. */
 const twoStep = (e: unknown) => e instanceof ApiError && e.code === "2fa_required";
@@ -15,15 +17,16 @@ export function roomApplyErrorText(e: unknown): string {
     if (e.code === "pending_full") return t("roomApply.err.total");
     if (e.code === "pending_not_found") return t("roomPending.gone");
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /** C4 §3 consent text. An invite names the host's claimed org list and says it is only a claim; an application says who will see the room. */
 export function consentText(r: PendingRoomRequest): string {
   const who = r.org ?? r.identifier;
   if (r.kind === "apply") return t("roomPending.consentApply", { who });
+  // #198 [automapal-orcie-fe-4]: the list joins the language's way ("Acme, Beta" / "Acme、Beta"), not a bare ", " in Chinese.
   const orgs = (Array.isArray(r.orgs) ? r.orgs : []).filter((o) => typeof o === "string" && o !== "");
-  return orgs.length > 0 ? t("roomPending.consentInvite", { orgs: orgs.join(", ") }) : t("roomPending.consentInviteNone", { who });
+  return orgs.length > 0 ? t("roomPending.consentInvite", { orgs: orgs.join(t("roomPending.orgSep")) }) : t("roomPending.consentInviteNone", { who });
 }
 
 export function RoomApplyForm({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
@@ -33,15 +36,19 @@ export function RoomApplyForm({ api, onSignedOut }: { api: Api; onSignedOut: () 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [sent, setSent] = useState(false);
+  // #198 [automapal-orcie-fe-4]: Send is disabled while sending, so focus fell to the page. After a send the cleared form starts
+  // again at the first box; after a refusal focus goes back to Send.
+  const box = useRef<HTMLFormElement>(null);
+  const focusAfter = useFocusAfter(box);
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true); setError(undefined); setSent(false);
-    try { await api.applyToRoom(identifier.trim(), roomId.trim()); setSent(true); setIdentifier(""); setRoomId(""); }
-    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else if (!twoStep(err)) setError(roomApplyErrorText(err)); }
+    try { await api.applyToRoom(identifier.trim(), roomId.trim()); focusAfter({ testid: "room-apply-identifier" }); setSent(true); setIdentifier(""); setRoomId(""); }
+    catch (err) { focusAfter({ testid: "room-apply-send" }); if (err instanceof SignedOutError) onSignedOut(); else if (!twoStep(err)) setError(roomApplyErrorText(err)); }
     finally { setBusy(false); }
   }
   return (
-    <form className="invite-form" data-testid="room-apply-form" onSubmit={(e) => void submit(e)}>
+    <form className="invite-form" data-testid="room-apply-form" ref={box} onSubmit={(e) => void submit(e)}>
       <h3 className="room-apply-heading">{tr("roomApply.heading")}</h3>
       <label htmlFor="room-apply-identifier">{tr("roomApply.identifier")}</label>
       <input id="room-apply-identifier" data-testid="room-apply-identifier" value={identifier} autoComplete="off" autoCapitalize="none" spellCheck={false}
@@ -64,6 +71,7 @@ export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onS
   const [rows, setRows] = useState<readonly PendingRoomRequest[]>([]);
   const [busy, setBusy] = useState<{ id: number; accept: boolean } | undefined>(undefined);
   const [error, setError] = useState<{ id: number; text: string } | undefined>(undefined);
+  const focusAfter = useFocusAfter();
   const load = useCallback(async () => {
     try { setRows((await api.pendingRoomRequests()) ?? []); }
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); }
@@ -76,12 +84,21 @@ export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onS
   }, [load, pollMs]);
   useEffect(() => { onCount?.(rows.length); }, [rows.length, onCount]);
   async function answer(r: PendingRoomRequest, accept: boolean) {
+    // #198 [automapal-orcie-fe-4]: both buttons are disabled while answering and the row goes once answered, so focus fell to the
+    // page. An answered row hands focus to the next row's Accept (the previous one's for the last row); a refusal keeps it on the
+    // button pressed.
+    const i = rows.findIndex((x) => x.id === r.id);
+    const near = rows[i + 1] ?? rows[i - 1];
+    const gone = () => { if (near) focusAfter({ testid: "room-pending-accept", row: String(near.id), rowTestid: "room-pending-row", rowAttr: "id" }); };
     setBusy({ id: r.id, accept }); setError(undefined);
-    try { await api.answerRoomRequest(r.id, accept); await load(); }
+    try { await api.answerRoomRequest(r.id, accept); gone(); await load(); }
     catch (e) {
       if (e instanceof SignedOutError) onSignedOut();
-      else if (e instanceof ApiError && e.code === "pending_not_found") await load();
-      else if (!twoStep(e)) setError({ id: r.id, text: roomApplyErrorText(e) });
+      else if (e instanceof ApiError && e.code === "pending_not_found") { gone(); await load(); }
+      else {
+        focusAfter({ testid: accept ? "room-pending-accept" : "room-pending-decline", row: String(r.id), rowTestid: "room-pending-row", rowAttr: "id" });
+        if (!twoStep(e)) setError({ id: r.id, text: roomApplyErrorText(e) });
+      }
     } finally { setBusy(undefined); }
   }
   /** #198: a valid future expiry shows in words ("in 7 days"); a missing or past one is left out. Numbers are epoch ms. */

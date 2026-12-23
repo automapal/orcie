@@ -9,6 +9,9 @@ import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract"
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
+import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
+import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
+import type { AgentMcpPick, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -17,7 +20,7 @@ import { checkName, NAME_DOMAIN } from "./contract";
 import { BUNDLE_MAX_BYTES, type ExportRequest, type ExportView } from "./contract";
 import { normalizeExportList, normalizeExportView, normalizePreview, normalizeResult, type ImportDone, type Preview } from "./exportImport";
 import {
-  AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
+  AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, type RequestDownload, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -160,6 +163,10 @@ export class SignedOutError extends Error {
 }
 /** C1 (GET /api/cloud): the instance's name, its address and the tunnel. `nameState` "pending" waits for the cloud's approve. */
 export type CloudNameState = "none" | "pending" | "active" | "refused";
+/** #2779: the home-network link, from POST /api/cloud/lan-link/start and GET /api/cloud/lan-link. */
+export interface LanLinkStart { userCode: string; linkUrl: string; expiresIn: number; keyPrefix?: string }
+export type LanLink = { state: "none" } | { state: "done" } | { state: "waiting"; userCode: string; linkUrl: string } | { state: "failed"; code: string }
+  | { state: "confirm"; email: string; name: string; codeNeeded: boolean; twoStep: boolean };
 /** D99: what POST /api/cloud/name answered. */
 export interface CloudClaim { state: "active" | "pending" | "refused"; approveUrl?: string; code?: string }
 export type CloudTunnel = "off" | "connecting" | "on" | "error";
@@ -204,6 +211,8 @@ export function safeHttpsUrl(v: unknown): string | undefined {
 
 /** An approve address: https on the Automapal cloud's own host only, so a bad answer can't send the owner to a look-alike page. */
 /** The domain the server says names live under: a lower-case DNS name or nothing (the fixed default then applies). */
+/** #2779: a device-code link code as the owner types it: upper-case letters and digits in groups, with inner dashes. */
+export const linkCode = (v: unknown): string | undefined => (typeof v === "string" && /^[A-Z0-9]{2,8}(?:-[A-Z0-9]{2,8}){0,3}$/.test(v) && v.length <= 24 ? v : undefined);
 export const domainOf = (v: unknown): string | undefined => (typeof v === "string" && v.length <= 200 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(v) ? v : undefined);
 export function cloudUrl(v: unknown): string | undefined {
   const u = safeHttpsUrl(v);
@@ -257,13 +266,37 @@ export interface PendingRoomRequest { readonly id: number; readonly kind: "invit
 export interface BrowserDownload { readonly name: string; readonly size: number; readonly savedAt: string }
 export interface BrowserDownloads { readonly files: BrowserDownload[]; readonly maxMb: number }
 
+/** #642: one picked skill the server refused to copy (over a limit, a bad name, or gone). */
+export interface SkillRefusal { readonly name: string; readonly reason: string; readonly code?: SkillRefusedCode }
+/** #150: a refusal code only when it is one the contract lists, so the page shows its own words for it (or the text when not). */
+const codeIn = <T extends string>(codes: readonly T[], v: unknown): T | undefined => codes.find((c) => c === v);
+function skillRefusalsOf(v: unknown): SkillRefusal[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 200).flatMap((x): SkillRefusal[] => {
+    const o = x as { name?: unknown; reason?: unknown; code?: unknown } | null;
+    const code = codeIn(SKILL_REFUSED_CODES, o?.code);
+    return o && typeof o.name === "string" && o.name !== "" && typeof o.reason === "string" ? [{ name: o.name.slice(0, 64), reason: o.reason.slice(0, 300), ...(code ? { code } : {}) }] : [];
+  });
+}
+
+/** #633: the cap's upper bound when the server does not say (it sends `limitMb` since #633 part 2). */
+export const DOWNLOAD_CAP_FALLBACK_MB = 10240;
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
     /** D119: with 409 `agent_agent_in_shared_rooms`, the shared rooms the agent is in (ids checked; titles shown as plain text). */
     readonly rooms?: readonly SharedRoomRef[],
     /** D125: with 409 `manager_confirm`, what the owner confirms; with 403 `room_members_not_granted`, who would gain the agent. */
-    readonly extra?: { readonly confirm?: ManagerConfirmView; readonly members?: readonly string[] }) { super(`request failed (${status})`); }
+    readonly extra?: { readonly confirm?: ManagerConfirmView; readonly members?: readonly string[];
+      /** #642: with 409 `skills_refused`, which picked skills can't be copied and why (the server's words, shown as plain text). */
+      readonly refused?: readonly SkillRefusal[];
+      /** #642 slice 2: with 409 `header_unmapped`, the headers still without a vault entry; with 409 `tool_unknown`, the tools gone. */
+      readonly headers?: readonly string[]; readonly tools?: readonly string[];
+      /** #642 slice 3: with 409 `env_unmapped`, the env names of a local connector still without a vault entry. */
+      readonly env?: readonly string[];
+      /** #150: why, as a contract code (the server's `reason`; anything else is dropped): with 409 `connector_refused`, and with 502 `connector_failed`. */
+      readonly refusedReason?: McpServerRefusedCode; readonly failedReason?: ConnectorFailedCode }) { super(`request failed (${status})`); }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -434,7 +467,7 @@ function peerBudgetOf(v: unknown): PeerBudgetView | undefined {
   return pctOk(n, SHARED_AGENT_LIMITS.peerBudgetTotalPctMax) ? { totalPct: n } : undefined;
 }
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[] } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -448,9 +481,114 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     const retryAfter = typeof body?.retryAfter === "number" && Number.isFinite(body.retryAfter) && body.retryAfter > 0 ? Math.min(body.retryAfter, 86_400) : undefined;
     const rooms = code === "agent_in_shared_rooms" ? sharedRoomsOf(body?.rooms) : undefined;
     const extra = code === "manager_confirm" ? { confirm: managerConfirmOf(body as Record<string, unknown>) }
-      : code === "room_members_not_granted" ? { members: namesOf(body?.members) } : undefined;
+      : code === "room_members_not_granted" ? { members: namesOf(body?.members) }
+      : code === "skills_refused" ? { refused: skillRefusalsOf((body as { refused?: unknown }).refused) }
+      : code === "header_unmapped" ? { headers: wordsOf((body as { headers?: unknown }).headers) }
+      : code === "tool_unknown" ? { tools: wordsOf((body as { tools?: unknown }).tools) }
+      : code === "env_unmapped" ? { env: wordsOf((body as { env?: unknown }).env) }
+      : code === "connector_refused" ? reasonOf("refusedReason", MCP_SERVER_REFUSED_CODES, (body as { reason?: unknown }).reason)
+      : code === "connector_failed" ? reasonOf("failedReason", CONNECTOR_FAILED_CODES, (body as { reason?: unknown }).reason)
+      : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
+}
+
+/** #150: `{[key]: reason}` when the reason is a code the contract lists for this refusal, else nothing. */
+function reasonOf<K extends string, T extends string>(key: K, codes: readonly T[], v: unknown): Record<K, T> | undefined {
+  const reason = codeIn(codes, v);
+  return reason ? ({ [key]: reason } as Record<K, T>) : undefined;
+}
+
+/** #642 slice 2: header or tool names from a refusal, shown as plain text: short strings only, at most 64. */
+const wordsOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 128).slice(0, 64) : []);
+const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+/** #642: the picker's view as the page may trust it; a malformed skill is dropped, never shown half-read. */
+/** #150: `{refusedCode}` when the server sent one the contract lists. */
+function codeOf<T extends string>(codes: readonly T[], v: unknown): { refusedCode: T } | Record<string, never> {
+  const refusedCode = codeIn(codes, v);
+  return refusedCode ? { refusedCode } : {};
+}
+export function localSkillsOf(v: unknown): LocalSkillsView {
+  const o = v as Partial<Record<keyof LocalSkillsView, unknown>> | null;
+  if (!o || !Array.isArray(o.skills)) throw new Error("invalid skills view");
+  const sourceOf = (x: unknown): SkillSourceView | undefined => {
+    const s = x as { kind?: unknown; plugin?: unknown; folder?: unknown } | null;
+    if (s?.kind === "user") return { kind: "user" };
+    if (s?.kind === "plugin" && typeof s.plugin === "string") return { kind: "plugin", plugin: s.plugin };
+    if (s?.kind === "folder" && typeof s.folder === "string") return { kind: "folder", folder: s.folder };
+    return undefined;
+  };
+  const skills = o.skills.flatMap((x): SkillView[] => {
+    const k = x as Partial<Record<keyof SkillView, unknown>> | null;
+    const source = sourceOf(k?.source);
+    if (!k || typeof k.name !== "string" || k.name === "" || !source) return [];
+    return [{ name: k.name, source, description: typeof k.description === "string" ? k.description : "", files: count(k.files), bytes: count(k.bytes), ...(typeof k.refused === "string" ? { refused: k.refused } : {}), ...codeOf(SKILL_REFUSED_CODES, k.refusedCode) }];
+  });
+  const d = o.diff as Partial<Record<keyof SkillsDiffView, unknown>> | undefined;
+  return { skills, picked: strList(o.picked), folders: strList(o.folders), ...(typeof o.hash === "string" ? { hash: o.hash } : {}),
+    ...(d && typeof d === "object" ? { diff: { added: strList(d.added), changed: strList(d.changed), removed: strList(d.removed) } } : {}) };
+}
+
+/** #642 slice 2: a connector tool pick, servers named once; anything malformed is dropped. */
+function mcpPicksOf(v: unknown): AgentMcpPick[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  return v.flatMap((x): AgentMcpPick[] => {
+    const c = x as { server?: unknown; tools?: unknown } | null;
+    if (!c || typeof c.server !== "string" || c.server === "" || seen.has(c.server)) return [];
+    seen.add(c.server);
+    return [{ server: c.server, tools: [...new Set(strList(c.tools))] }];
+  });
+}
+function mcpToolOf(x: unknown): McpToolView | undefined {
+  const t = x as { name?: unknown; description?: unknown; annotations?: unknown } | null;
+  if (!t || typeof t.name !== "string" || t.name === "") return undefined;
+  const a = t.annotations && typeof t.annotations === "object" && !Array.isArray(t.annotations)
+    ? Object.fromEntries(Object.entries(t.annotations as Record<string, unknown>).filter((e): e is [string, boolean] => typeof e[1] === "boolean")) : undefined;
+  return { name: t.name, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}), ...(a && Object.keys(a).length ? { annotations: a } : {}) };
+}
+/** A connected connector as the page may show it: its host only, header names mapped to vault entry ids, never a value. */
+export function mcpConnectorOf(x: unknown): McpConnectorView | undefined {
+  const c = x as { name?: unknown; host?: unknown; headers?: unknown; tools?: unknown; refreshedAt?: unknown; transport?: unknown; command?: unknown; args?: unknown; env?: unknown; changed?: unknown } | null;
+  if (!c || typeof c.name !== "string" || c.name === "" || typeof c.host !== "string") return undefined;
+  const headers: Record<string, { entry: string; bearer?: boolean }> = {};
+  if (c.headers && typeof c.headers === "object" && !Array.isArray(c.headers)) {
+    for (const [h, m] of Object.entries(c.headers as Record<string, unknown>)) {
+      const o = m as { entry?: unknown; bearer?: unknown } | null;
+      if (o && typeof o.entry === "string") headers[h] = { entry: o.entry, ...(o.bearer === true ? { bearer: true } : {}) };
+    }
+  }
+  const tools = Array.isArray(c.tools) ? c.tools.map(mcpToolOf).filter((t): t is McpToolView => t !== undefined) : [];
+  // #642 slice 3: a local (stdio) connector carries its approved pin (command, args) and env name → vault entry; never a value.
+  const env: Record<string, { entry: string }> = {};
+  if (c.env && typeof c.env === "object" && !Array.isArray(c.env)) {
+    for (const [n, m] of Object.entries(c.env as Record<string, unknown>)) {
+      const o = m as { entry?: unknown } | null;
+      if (o && typeof o.entry === "string") env[n] = { entry: o.entry };
+    }
+  }
+  const stdio = c.transport === "stdio";
+  return { name: c.name, host: c.host, headers, tools, refreshedAt: typeof c.refreshedAt === "string" ? c.refreshedAt : "",
+    ...(stdio ? { transport: "stdio" as const } : c.transport === "http" ? { transport: "http" as const } : {}),
+    ...(stdio && typeof c.command === "string" ? { command: c.command, args: strList(c.args) } : {}),
+    ...(stdio ? { env } : {}), ...(c.changed === true ? { changed: true } : {}) };
+}
+function mcpServerOf(x: unknown): McpServerView | undefined {
+  const s = x as { name?: unknown; transport?: unknown; host?: unknown; envNames?: unknown; headerNames?: unknown; source?: unknown; refused?: unknown; refusedCode?: unknown; command?: unknown; args?: unknown } | null;
+  if (!s || typeof s.name !== "string" || s.name === "" || (s.transport !== "http" && s.transport !== "sse" && s.transport !== "stdio")) return undefined;
+  const src = s.source as { kind?: unknown; folder?: unknown } | null;
+  const source: McpServerView["source"] = src?.kind === "folder" && typeof src.folder === "string" ? { kind: "folder", folder: src.folder } : { kind: "user" };
+  return { name: s.name, transport: s.transport, ...(typeof s.host === "string" && s.host !== "" ? { host: s.host } : {}), envNames: strList(s.envNames), headerNames: strList(s.headerNames),
+    source, ...(typeof s.refused === "string" ? { refused: s.refused } : {}), ...codeOf(MCP_SERVER_REFUSED_CODES, s.refusedCode),
+    ...(s.transport === "stdio" && typeof s.command === "string" ? { command: s.command, args: strList(s.args) } : {}) };
+}
+/** #642 slice 2: the connectors view; a malformed server or connector is dropped, never shown half-read. */
+export function localMcpOf(v: unknown): LocalMcpView {
+  const o = v as { servers?: unknown; connectors?: unknown; picked?: unknown } | null;
+  if (!o || !Array.isArray(o.servers) || !Array.isArray(o.connectors)) throw new Error("invalid connectors view");
+  return { servers: o.servers.map(mcpServerOf).filter((s): s is McpServerView => s !== undefined),
+    connectors: o.connectors.map(mcpConnectorOf).filter((c): c is McpConnectorView => c !== undefined),
+    ...(o.picked !== undefined ? { picked: mcpPicksOf(o.picked) } : {}) };
 }
 
 function closedOrg(o: Partial<AgentOrg>): Partial<AgentOrg> {
@@ -686,6 +824,18 @@ export function originOf(url: string | undefined): string | undefined {
 const ISO = (v: unknown): v is string => typeof v === "string" && !Number.isNaN(Date.parse(v));
 
 /** Requests as the page may trust them (U6): known kind, state and urgency, valid ids and times, text cut to the contract limits. */
+/** #633 [automapal-orcie-fe-2]: a big-download approval's facts, or undefined when any part is off (the card then shows the title and body). */
+export function requestDownloadOf(v: unknown): RequestDownload | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const d = v as Record<string, unknown>;
+  const name = d["name"], host = d["host"], bytes = d["bytes"], capMb = d["capMb"], limitMb = d["limitMb"];
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+  if (typeof name !== "string" || name.trim() === "" || name.length > 64) return undefined;
+  if (typeof host !== "string" || host.trim() === "" || host.length > 260) return undefined;
+  if (!count(capMb) || !count(limitMb) || (bytes !== undefined && !count(bytes))) return undefined;
+  return { name, ...(bytes !== undefined ? { bytes } : {}), host, capMb, limitMb };
+}
+
 export function normalizeRequests(v: unknown): RequestView[] {
   if (!Array.isArray(v)) return [];
   const out: RequestView[] = [];
@@ -701,6 +851,7 @@ export function normalizeRequests(v: unknown): RequestView[] {
     // D122: a password request is shown only with a plain https origin for its site; anything else drops the request.
     const site = kind === "password" ? requestSiteOf(r["site"]) : undefined;
     if (kind === "password" && !site) continue;
+    const download = kind === "approval" ? requestDownloadOf(r["download"]) : undefined;
     const urgency = typeof r["urgency"] === "string" && URG.includes(r["urgency"]) ? r["urgency"] as RequestView["urgency"] : "normal";
     let options: string[] | undefined;
     if (kind === "approval") options = ["approve", "deny"];
@@ -720,6 +871,7 @@ export function normalizeRequests(v: unknown): RequestView[] {
       ...(options ? { options } : {}),
       ...(kind === "approval" && typeof r["action"] === "string" ? { action: r["action"].slice(0, REQUEST_LIMITS.actionMax) } : {}),
       ...(site ? { site } : {}),
+      ...(download ? { download } : {}),
       ...(r["tainted"] === true ? { tainted: true as const } : {}),
       ...(ISO(r["expiresAt"]) ? { expiresAt: r["expiresAt"] as string } : {}),
       ...(ISO(r["snoozedUntil"]) ? { snoozedUntil: r["snoozedUntil"] as string } : {}),
@@ -1808,6 +1960,45 @@ export class Api {
     if (!url) throw new ApiError(502, "cloud_unreachable");
     return url;
   }
+  /**
+   * #2779 [automapal-orcie-fe-2]: Connect from the home-network page. The server asks the cloud for a short code; the owner types it
+   * at `linkUrl` on any device, and no secret crosses this plain-http page. Throws ApiError (already_registered, public_fixed,
+   * disconnect_pending, cloud_not_updated, cloud_unavailable, cloud_unreachable, rate_limited, first_owner_only; 404 on an older server).
+   */
+  async lanLinkStart(name: string): Promise<LanLinkStart> {
+    const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/lan-link/start", { name });
+    const userCode = linkCode(r.userCode);
+    const linkUrl = cloudUrl(r.linkUrl);
+    if (!userCode || !linkUrl) throw new ApiError(502, "cloud_unreachable");
+    const expiresIn = typeof r.expiresIn === "number" && Number.isFinite(r.expiresIn) ? Math.min(Math.max(Math.round(r.expiresIn), 0), 3600) : 600;
+    const keyPrefix = typeof r.keyPrefix === "string" && /^(?:[A-Za-z0-9_-]{8}|[A-Za-z0-9_-]{16})$/.test(r.keyPrefix) ? r.keyPrefix : undefined;
+    return { userCode, linkUrl, expiresIn, ...(keyPrefix ? { keyPrefix } : {}) };
+  }
+  /** #2779: where this page's LAN link stands; anything the page can't read is "none". */
+  async lanLink(): Promise<LanLink> {
+    let r: Record<string, unknown>;
+    // An older server has no LAN link: nothing to pick up.
+    try { r = await this.call<Record<string, unknown>>("GET", "/api/cloud/lan-link"); }
+    catch (e) { if (e instanceof ApiError && e.status === 404) return { state: "none" }; throw e; }
+    const text = (v: unknown) => (typeof v === "string" ? plainText(v).trim().slice(0, 200) : "");
+    if (r.state === "done") return { state: "done" };
+    if (r.state === "failed") return { state: "failed", code: typeof r.code === "string" && /^[a-z0-9_]{1,40}$/.test(r.code) ? r.code : "cloud_refused" };
+    if (r.state === "confirm") return { state: "confirm", email: text(r.email), name: text(r.name), codeNeeded: r.codeNeeded === true, twoStep: r.twoStep === true };
+    if (r.state === "waiting") {
+      const userCode = linkCode(r.userCode);
+      const linkUrl = cloudUrl(r.linkUrl);
+      if (userCode && linkUrl) return { state: "waiting", userCode, linkUrl };
+    }
+    return { state: "none" };
+  }
+  /** #2779: the owner says yes to the account the cloud approved; `code` is a fresh two-step code when the server asks for one. */
+  async lanLinkConfirm(code?: string): Promise<void> {
+    await this.call("POST", "/api/cloud/lan-link/confirm", code === undefined ? {} : { code });
+  }
+  /** #2779: stop the LAN link here and at the cloud. */
+  async lanLinkCancel(): Promise<void> {
+    await this.call("POST", "/api/cloud/lan-link/cancel", {});
+  }
   /** D75: the Docker VM's warnings and free disk (any owner session); `detail` only with two-step sign-in. */
   async vmStatus(): Promise<VmStatus> {
     const v = normalizeVmStatus(await this.call<unknown>("GET", "/api/system/vm"));
@@ -1904,6 +2095,57 @@ export class Api {
     return proposal;
   }
   /**
+   * #642: the owner's Claude Code skills as the server finds them, with this agent's saved pick. `folders` adds project folders to
+   * look in (absolute paths); `names` previews the diff for that pick instead of the saved one. Needs a passed two-step (403
+   * 2fa_setup_required).
+   */
+  async localSkills(agentId: string, opts: { folders?: readonly string[]; names?: readonly string[] } = {}): Promise<LocalSkillsView> {
+    const q = new URLSearchParams({ agentId: Api.id(agentId) });
+    for (const f of opts.folders ?? []) q.append("folder", f);
+    for (const n of opts.names ?? []) q.append("name", n);
+    return localSkillsOf(await this.call<unknown>("GET", `/api/local/skills?${q.toString()}`));
+  }
+  /** #642: save the agent's pick (a new read-only snapshot; the agent restarts with it). Empty `names` removes its skills. */
+  async setAgentSkills(agentId: string, names: readonly string[], folders: readonly string[] = []): Promise<AgentSkillsView> {
+    const body: SetAgentSkillsBody = { names: [...names], ...(folders.length > 0 ? { folders: [...folders] } : {}) };
+    const r = await this.call<Partial<AgentSkillsView> | null>("PUT", `/api/agents/${Api.id(agentId)}/skills`, body);
+    return { names: strList(r?.names), folders: strList(r?.folders), ...(typeof r?.hash === "string" ? { hash: r.hash } : {}), files: count(r?.files) };
+  }
+  /**
+   * #642 slice 2: the owner's MCP servers as the server finds them (read-only), the connectors they connected, and with `agentId`
+   * that agent's ticked tools. Never a URL or a header value. Needs a passed two-step (403 2fa_setup_required).
+   */
+  async localMcp(agentId?: string): Promise<LocalMcpView> {
+    const q = agentId !== undefined ? `?${new URLSearchParams({ agentId: Api.id(agentId) }).toString()}` : "";
+    return localMcpOf(await this.call<unknown>("GET", `/api/local/mcp${q}`));
+  }
+  /**
+   * #642 slice 2: connect (or reconnect) a connector: each header the server needs mapped to a vault entry id; lists its tools.
+   * Slice 3: a local (stdio) one maps each env name instead and names the agent, whose connector sidecar runs the probe.
+   */
+  async refreshMcpConnector(name: string, secrets?: RefreshMcpBody["secrets"], agentId?: string): Promise<RefreshMcpView> {
+    if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "bad_name");
+    const body: RefreshMcpBody = { ...(secrets ? { secrets } : {}), ...(agentId !== undefined ? { agentId: Api.id(agentId) } : {}) };
+    const r = await this.call<unknown>("POST", `/api/mcp-connectors/${encodeURIComponent(name)}/refresh`, body);
+    const c = mcpConnectorOf(r);
+    if (!c) throw new Error("bad connector answer");
+    return { ...c, dropped: strList((r as { dropped?: unknown } | null)?.dropped) };
+  }
+  /**
+   * #642: forget a connector: the server drops it and every agent's ticks for it (204). A 404 means no such connector (it is
+   * already gone); the caller decides. A bad name never leaves.
+   */
+  async forgetMcpConnector(name: string): Promise<void> {
+    if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "bad_name");
+    await this.call<unknown>("DELETE", `/api/local/mcp/${encodeURIComponent(name)}`);
+  }
+  /** #642 slice 2: which connector tools the agent may use, all of them (a server left out is taken away). Next turn, no restart. */
+  async setAgentMcp(agentId: string, connectors: readonly AgentMcpPick[]): Promise<readonly AgentMcpPick[]> {
+    const body: SetAgentMcpBody = { connectors: connectors.map((c) => ({ server: c.server, tools: [...c.tools] })) };
+    const r = await this.call<{ connectors?: unknown } | null>("PUT", `/api/agents/${Api.id(agentId)}/mcp-connectors`, body);
+    return mcpPicksOf(r?.connectors);
+  }
+  /**
    * D71: the owner's sudo switch for one agent. An agent with sudo keeps its password grants (#455).
    */
   async setAgentSudo(agentId: string, on: boolean): Promise<AgentView> {
@@ -1931,6 +2173,15 @@ export class Api {
   /** #229: the credential is sent once, as {token}, and never read back. */
   async signInConnector(agentId: string, token: string): Promise<AgentView> {
     return (await this.call<{ agent: AgentView }>("POST", `/api/connectors/${Api.id(agentId)}/signin`, { token })).agent;
+  }
+  /** #229: check the service again; its status on the agent is refreshed. `probe` is the service's answer, never its text. */
+  async probeConnector(agentId: string): Promise<{ readonly probe: "ok" | "login_expired" | "unreachable"; readonly agent: AgentView }> {
+    const r = await this.call<{ probe?: unknown; agent: AgentView }>("POST", `/api/connectors/${Api.id(agentId)}/probe`, {});
+    return { probe: r.probe === "ok" || r.probe === "login_expired" ? r.probe : "unreachable", agent: r.agent };
+  }
+  /** #229: disconnect: the server removes the credential and the service sessions. The agent record stays, with no service. */
+  async removeConnector(agentId: string): Promise<AgentView> {
+    return (await this.call<{ agent: AgentView }>("DELETE", `/api/connectors/${Api.id(agentId)}`)).agent;
   }
   /** D114: host agents (Claude Code in tmux on the owner's Mac, no container). Off by default; `undefined` when not served. */
   async hostAgents(): Promise<HostAgentsState | undefined> {
@@ -2139,10 +2390,12 @@ export class Api {
   /** Without `name`: deletes the files and the list (Clear). #636: with `name`, "Allow agent to read" for that one file (the file stays). */
   async browserClearDownloads(agentId: string, name?: string): Promise<void> { await this.call("POST", `/api/agents/${Api.id(agentId)}/browser/downloads/clear`, name === undefined ? {} : { name }); }
   /** #633: the per-file browser download cap in MB for the whole install (Settings > Browser). */
-  async browserDownloadCap(): Promise<number> {
-    const r = await this.call<{ maxMb?: unknown }>("GET", "/api/browser/download-cap");
+  /** `limitMb` is the most the cap can be (the browser disk, else the free space); 10240 from a server older than #633 part 2. */
+  async browserDownloadCap(): Promise<{ maxMb: number; limitMb: number }> {
+    const r = await this.call<{ maxMb?: unknown; limitMb?: unknown }>("GET", "/api/browser/download-cap");
     if (typeof r.maxMb !== "number") throw new Error("invalid download cap"); // the section then shows browser-cap-unavailable, not a made-up 100
-    return r.maxMb;
+    const limitMb = typeof r.limitMb === "number" && Number.isSafeInteger(r.limitMb) && r.limitMb >= 1 ? r.limitMb : DOWNLOAD_CAP_FALLBACK_MB;
+    return { maxMb: r.maxMb, limitMb };
   }
   async setBrowserDownloadCap(maxMb: number): Promise<number> {
     const r = await this.call<{ maxMb?: unknown }>("PUT", "/api/browser/download-cap", { maxMb });

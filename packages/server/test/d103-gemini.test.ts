@@ -8,7 +8,7 @@ import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 // D103: the owner switches an agent's provider after the hire, keeping its memory and work.
 
@@ -76,14 +76,14 @@ describe("D103 Gemini as a third provider", () => {
     expect(o1.prompt).toContain("Bluefin");
     expect(o1.prompt).toContain("send the Bluefin summary");
     expect(o1.prompt).toContain("note the codename, promise the summary and set a reminder"); // D87 history
-    const claudeTurns = claude.turns.length;
+    const claudeTurns = claude.turnCount;
 
     // The reminder set on Claude fires on Gemini.
     skew.ms += 31 * 60_000;
     await call("POST", "/api/pause", {}); await call("POST", "/api/resume", {}); // resuming fires what fell due
     await srv!.idle();
     expect(gemini.turns.at(-1)!.prompt).toContain("check the Bluefin build");
-    expect(claude.turns.length).toBe(claudeTurns);
+    expect(claude.turnCount).toBe(claudeTurns);
 
     // Back to Claude: its first session resumes, with what happened on Gemini since its last turn.
     expect((await sw({ providerId: "claude", model: "opus" })).status).toBe(202);

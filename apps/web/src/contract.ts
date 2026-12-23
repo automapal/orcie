@@ -18,7 +18,7 @@ export type { AuditEntry, AuditListBody, ReminderView, PromiseView } from "@orci
 export { REMINDER_LIMITS, PROMISE_LIMITS } from "@orcie/contract";
 export type { AutonomyLevel, PauseState, ActivityEntry, ActivityEndReason } from "@orcie/contract";
 export { isActivityEndReason } from "@orcie/contract";
-export type { RequestView, RequestKind, RequestState, RequestUrgency, RequestAnswer } from "@orcie/contract";
+export type { RequestView, RequestKind, RequestState, RequestUrgency, RequestAnswer, RequestDownload } from "@orcie/contract";
 export { REQUEST_LIMITS } from "@orcie/contract";
 export type { UploadedFile, SearchHit, SearchBody } from "@orcie/contract";
 export { FILE_LIMITS, INLINE_IMAGE_TYPES, FILE_NAME_HEADER, SEARCH_LIMITS } from "@orcie/contract";
@@ -66,3 +66,7 @@ export { PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel } from "@orcie/contra
 // #576 autonomous mode: self-edit of instructions, skills and runbooks; profile history and held proposals.
 export type { SelfEditField, SelfEdit, ProfileVersion, Runbook, RunbookSummary, HeldProposal, HeldProposalReason, HeldProposalState, SelfEditRefusal } from "@orcie/contract";
 export { SELF_EDIT_FIELDS, SELF_EDIT_FIELD_MAX, SELF_EDIT_LIMITS, RUNBOOK_LIMITS, RUNBOOK_NAME_RE, isRunbookName, isSelfEditField, runbookBytes, mayWriteSelf } from "@orcie/contract";
+export type { SkillSourceView, SkillView, SkillsDiffView, LocalSkillsView, SetAgentSkillsBody, AgentSkillsView } from "@orcie/contract"; // #642
+export type { McpServerView, McpToolView, McpConnectorView, AgentMcpPick, LocalMcpView, SetAgentMcpBody, AgentMcpView, RefreshMcpBody, RefreshMcpView } from "@orcie/contract"; // #642 slice 2
+export { SKILL_REFUSED_CODES, MCP_SERVER_REFUSED_CODES, CONNECTOR_FAILED_CODES } from "@orcie/contract"; // #150: refusals shown in the code's own words
+export type { SkillRefusedCode, McpServerRefusedCode, ConnectorFailedCode } from "@orcie/contract";

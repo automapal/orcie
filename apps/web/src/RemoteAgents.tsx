@@ -8,6 +8,8 @@ import { SHARED_AGENT_LIMITS, type PeerConversation, type RemoteDmMessage, type 
 import { ago } from "./relativeTime";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { t, useT } from "./i18n";
+import { useFocusAfter } from "./focusAfter";
+import { useFocusOnOpen } from "./focusOnOpen";
 
 /** Why the peer's Orcie refused one message, in our words (the reason codes are the contract's). */
 export function refusalText(r: SharedAgentRefusal | undefined): string {
@@ -56,18 +58,24 @@ export function RemoteDmView({ api, peerId, agent, changes = 0, onClose, onSigne
   }, [api, peerId, agent.ref, fail]);
   useEffect(() => { void load(); }, [load, changes]);
   const tooBig = bytes(text) > SHARED_AGENT_LIMITS.textMaxBytes;
+  // #198 [automapal-orcie-fe-4]: opening the DM hid the Message button, and Send is disabled while sending, so focus fell to the
+  // page both times. The title takes focus on open; the message box takes it back after each send.
+  const title = useFocusOnOpen();
+  const box = useRef<HTMLDivElement>(null);
+  const focusAfter = useFocusAfter(box);
   async function send(e: FormEvent) {
     e.preventDefault();
     if (busy || text.trim() === "" || tooBig) return;
     setBusy(true); setError(undefined);
-    try { await api.sendRemoteDm(peerId, agent.ref, text); setText(""); await load(); }
-    catch (err) { fail(err); }
+    // Asked for once the send settles: set before it, the busy render (box still enabled, Send still focused) used it up.
+    try { await api.sendRemoteDm(peerId, agent.ref, text); focusAfter({ testid: "remote-dm-text" }); setText(""); await load(); }
+    catch (err) { focusAfter({ testid: "remote-dm-text" }); fail(err); }
     finally { setBusy(false); }
   }
   const now = Date.now();
   return (
-    <div className="pair-panel remote-dm" data-testid="remote-dm" role="group" aria-label={tr("remoteDm.aria", { name: agent.name })}>
-      <h3>{tr("remoteDm.title", { name: agent.name })}</h3>
+    <div className="pair-panel remote-dm" data-testid="remote-dm" role="group" aria-label={tr("remoteDm.aria", { name: agent.name })} ref={box}>
+      <h3 tabIndex={-1} ref={title} data-testid="remote-dm-title">{tr("remoteDm.title", { name: agent.name })}</h3>
       <p className="admin-sub">{tr("remoteDm.lead", { name: agent.name })}</p>
       {messages === undefined ? <p className="muted" data-testid="remote-dm-loading">{tr("peerShare.loading")}</p>
         : messages.length === 0 ? (loadFailed ? null : <p className="muted" data-testid="remote-dm-empty">{tr("remoteDm.empty", { name: agent.name })}</p>)
@@ -105,6 +113,8 @@ export function PeerAgentsPanel({ api, peer, changes = {}, onClose, onSignedOut 
   const [view, setView] = useState<{ agents: readonly SharedAgentRef[]; stale: boolean } | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [open, setOpen] = useState<SharedAgentRef | undefined>(undefined);
+  // #198: closing the DM puts focus back on that agent's Message button.
+  const focusAfter = useFocusAfter();
   useEffect(() => {
     let live = true;
     Promise.resolve().then(() => api.peerAgents(peer.id)).then((v) => { if (live) setView(v); }, (e) => {
@@ -113,7 +123,7 @@ export function PeerAgentsPanel({ api, peer, changes = {}, onClose, onSignedOut 
     });
     return () => { live = false; };
   }, [api, peer.id, onSignedOut]);
-  if (open) return <RemoteDmView api={api} peerId={peer.id} agent={open} changes={changes[`${peer.id} ${open.ref}`] ?? 0} onClose={() => setOpen(undefined)} onSignedOut={onSignedOut} />;
+  if (open) return <RemoteDmView api={api} peerId={peer.id} agent={open} changes={changes[`${peer.id} ${open.ref}`] ?? 0} onClose={() => { focusAfter({ testid: "peer-agent-message", row: open.ref, rowTestid: "peer-agent", rowAttr: "ref" }); setOpen(undefined); }} onSignedOut={onSignedOut} />;
   return (
     <div className="pair-panel share-panel" data-testid="peer-agents" role="group" aria-label={tr("peerAgents.aria", { peer: peer.name })}>
       <h3>{tr("peerAgents.title", { peer: peer.name })}</h3>

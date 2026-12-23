@@ -90,7 +90,7 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
   });
 
   test("D104 walk: B's agent answers in A's shared room from its home memory only while B's own relaxed mode is on", async () => {
-    const tB = async () => (JSON.parse((await b.control("GET", "/api/test/turns")).body) as { turns: Array<{ agentId: string; prompt: string; restricted?: boolean; toolResults?: Array<{ name: string; ok: boolean }> }> }).turns;
+    const tB = async () => (JSON.parse((await b.control("GET", "/api/test/turns")).body) as { turns: Array<{ seq: number; agentId: string; prompt: string; restricted?: boolean; toolResults?: Array<{ name: string; ok: boolean }> }> }).turns;
     const agents = ((await (await B.request.get("/api/agents")).json()) as { agents: Array<{ id: string; name: string; dmId: string }> }).agents;
     const bella = agents.find((x) => x.name === "Bella")!;
     { const r = await b.control("POST", "/api/test/script", { replies: ["noted"] }); expect(r.status, r.body).toBe(200); }
@@ -103,7 +103,7 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     const settle = async () => {
       let last = -1, since = Date.now();
       await expect.poll(async () => {
-        const n = (await tB()).length;
+        const n = (await tB()).at(-1)?.seq ?? 0; // by seq: the test provider keeps only its last turns
         if (n !== last) { last = n; since = Date.now(); }
         const busy = ((await (await B.request.get("/api/agents")).json()) as { agents: Array<{ status: string }> }).agents.some((x) => ["working", "queued", "browsing"].includes(x.status)); // QA on 4a357b54: a queued turn is the stray one about to start
         if (busy) since = Date.now();
@@ -112,11 +112,11 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     };
     const ask = async (text: string, id: string) => {
       await settle();
-      const n = (await tB()).length;
+      const n = (await tB()).at(-1)?.seq ?? 0; // by seq: the test provider keeps only its last turns
       expect((await b.control("POST", "/api/test/script", { replies: [{ text: `reply ${id}`, tools: [{ name: "remember", args: { text: `NOTE-${id}` } }] }] })).status).toBe(200);
       expect((await post(A, `/api/conversations/${roomId}/messages`, { text, clientMessageId: id })).status()).toBeLessThan(300);
       let mine: Awaited<ReturnType<typeof tB>>[number] | undefined;
-      await expect.poll(async () => { mine = (await tB()).slice(n).find((t) => t.agentId === bella.id && t.prompt.includes(text)); return !!mine; }, { timeout: 30_000 }).toBe(true);
+      await expect.poll(async () => { mine = (await tB()).find((t) => t.seq > n && t.agentId === bella.id && t.prompt.includes(text)); return !!mine; }, { timeout: 30_000 }).toBe(true);
       return mine!;
     };
     const off = await ask("@Bella what is Judy's favourite gift?", "w1");

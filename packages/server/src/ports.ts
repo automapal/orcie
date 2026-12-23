@@ -196,7 +196,7 @@ export interface Store {
   conversation(id: string): ConversationView | undefined;
   messages(conversationId: string, q: { topOnly?: boolean; before?: number; limit?: number }): MessageView[] | undefined;
   /** Message search (U9). `canSee` is the viewer's visibility check, applied to every candidate; `before` is the opaque cursor of the previous page. */
-  search(query: string, opts: { limit: number; before?: number; conversationId?: string; showTaint: boolean; canSee: (conversationId: string) => boolean }): { results: SearchHit[]; nextBefore?: string };
+  search(query: string, opts: { limit: number; before?: number; conversationId?: string; /** #157: only these conversations, filtered in the query (a member's readable set). */ within?: readonly string[]; showTaint: boolean; canSee: (conversationId: string) => boolean }): { results: SearchHit[]; nextBefore?: string };
   thread(conversationId: string, seq: number): { parent: MessageView; replies: MessageView[] } | undefined;
   append(m: NewMessage): AppendResult;
   /** D128 (see delivery.ts): the delivery state of the guest owner's posts in mirrors. */
@@ -343,6 +343,16 @@ export interface SessionRef {
 /** Why a container couldn't be reached: not running, no published port, no connection on the port, or an HTTP status. */
 export type ContainerDownReason = { cause: "not_running" | "no_port" } | { cause: "no_connect"; port: number } | { cause: "http"; status: number };
 
+/** #229: why a connected agent's call failed, as a code the router turns into one system notice. Never carries a credential or
+ *  message text; `status` is the service's HTTP status when it answered with one. */
+export type ConnectorErrorCode = "login_expired" | "unreachable" | "egress_refused" | "redirect" | "bad_reply" | "service_error" | "timeout" | "stopped" | "rate_limited";
+export class ConnectorError extends Error {
+  constructor(readonly code: ConnectorErrorCode, readonly status?: number) { super(`connector ${code}${status ? ` (${status})` : ""}`); }
+}
+/** #229 slice 6 (d229 Trust): at most `calls` requests to one agent's service in any `perMs` window, counted across all its
+ *  conversations. A turn over the rate sends nothing and fails as `rate_limited`; one call in flight per conversation is the router's. */
+export const CONNECTOR_RATE = { calls: 20, perMs: 60_000 } as const;
+
 /** A turn the provider ended with its own structured error code (P0b); any other failure is a plain Error. */
 export class ProviderTurnError extends Error {
   constructor(message: string, readonly code: "model_not_found" | "stopped_vault" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude" | "local_unreachable", /** For container_down: why the server couldn't reach the container (the doctor row's causes), as a code with its numbers. */ readonly reason?: ContainerDownReason) { super(message); }
@@ -409,6 +419,8 @@ export interface ToolContext {
 /** The server's decision on one tool call (contract ToolDecision; D37 rule 1). */
 export interface ToolDecisionResult { readonly allow: boolean; readonly reason?: string }
 /** Asked before every tool call the provider runs itself (the CLI's hook, or the fake provider's own tools). */
+/** #642 slice 2 [automapal-orcie-be-3]: an agent's ticked connector tools by server, with the schema from the last Refresh. */
+export type ConnectorTools = ReadonlyArray<{ readonly server: string; readonly tools: ReadonlyArray<{ readonly name: string; readonly description?: string; readonly inputSchema: unknown }> }>;
 export type DecideTool = (tool: string, input: unknown) => ToolDecisionResult;
 
 export type LoginState = "ok" | "missing" | "expired";
@@ -429,6 +441,10 @@ export interface AiProvider {
     restricted?: boolean;
     /** D102: relaxed mode is on for this turn; a container provider tells the agent, whose runner may widen its tool rule by it. */
     relaxed?: boolean;
+    /** #642: the names of the skills in the agent's read-only snapshot, so its Skill tool may load them. Never on a restricted turn. */
+    skills?: readonly string[];
+    /** #642 slice 2: the owner's connector tools ticked for this agent, run by the server (`onToolCall`). Never on a restricted turn. */
+    connectorTools?: ConnectorTools;
     /** D66: git's credential helper in the agent's container asks for a code-host credential for this https host; undefined refuses. Never a tool, never in the turn's text. */
     codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
@@ -517,6 +533,11 @@ export interface ContainerSpec {
    * seccomp profile, the limits and the network; never --privileged, never the Docker socket.
    */
   readonly sudo?: boolean;
+  /**
+   * #642: the agent's skills snapshot (`<dataDir>/skills/<agent>/<hash>`, written only by Orcie), bind-mounted read-only at
+   * /opt/orcie-skills. A change of `hash` recreates the container. Absent: nothing is mounted.
+   */
+  readonly skills?: { readonly dir: string; readonly hash: string };
 }
 
 /** A size-limited disk: its image folder (`<dataDir>/disks`) and its size in GB. */
@@ -607,7 +628,19 @@ export interface ContainerRuntime {
   egressHold?(agentId: string, hosts: readonly string[] | null): Promise<boolean>;
   /** A byte stream to the sidecar's VNC socket (B3 live view), over `docker exec -i`; undefined when it has no browser. */
   browserLive?(agentId: string): Promise<BrowserLiveStream | undefined>;
+  /**
+   * #642 slice 3: starts (or reuses) the agent's connector sidecar: its own internal network, out only through the egress
+   * proxy. `fingerprint` (the pins and the env values) goes into the HMAC label only, so a change recreates the sidecar.
+   */
+  startConnectors?(spec: ConnectorStartSpec): Promise<void>;
+  /** #642 slice 3: one fresh `ctl.mjs` process in the sidecar over `docker exec -i`; undefined when it isn't running. */
+  connectorPipe?(agentId: string): Promise<BrowserLiveStream | undefined>;
+  /** #642 slice 3: removes the connector sidecar, its network and its cache volume (label-checked). */
+  removeConnectors?(agentId: string): Promise<void>;
 }
+
+/** #642 slice 3 (Author: [automapal-orcie-be-2]): the connector sidecar's start; env values reach it only through the HMAC. */
+export interface ConnectorStartSpec { readonly agentId: string; readonly image: string; readonly egressImage: string; readonly user?: string; readonly fingerprint: Readonly<Record<string, string>> }
 
 export interface JournalMessage {
   readonly conversationId: string;

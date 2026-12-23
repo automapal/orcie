@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api, type InviteView } from "./api";
 import { checkName, NAME_MAX } from "./contract";
 import { t, useT, type TKey } from "./i18n";
+import { tryAgainText } from "./notEncrypted";
 
 /** D98's words (English word for word), in the chosen language: read when used, so a language switch applies at once. */
 const word = (key: TKey) => ({ get: () => t(key), enumerable: true });
@@ -40,7 +41,7 @@ export function inviteErrorText(e: unknown): string {
     if (e.code === "not_registered") return t("invite.err.notRegistered");
     if (e.code === "no_name") return t("invite.err.noName");
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /** The code, large, with D98's lines under it. */

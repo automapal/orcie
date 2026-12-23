@@ -6,13 +6,15 @@ import type { PasswordAsk } from "./PasswordsPage";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { Avatar } from "./Avatar";
 import { REQUEST_LIMITS, type PromiseView, type RequestView } from "./contract";
-import { ago } from "./relativeTime";
+import { ago, until } from "./relativeTime";
 import { AccessRequests } from "./AccessRequests";
 import { SecurityNotices } from "./SecurityNotices";
 import { UpdateNotice } from "./UpdateNotice";
 import { IncomingInvites } from "./PeerInvites";
 import { PendingRoomRequests } from "./RoomApply";
-import { t, useT, type TKey } from "./i18n";
+import { t, useT, type TKey, type TVars } from "./i18n";
+import { lanPowerText } from "./notEncrypted";
+import { bytesText } from "./exportImport";
 
 export type NeedsTab = "open" | "snoozed" | "fyi" | "history";
 const TABS: readonly { id: NeedsTab; key: TKey }[] = [
@@ -24,6 +26,8 @@ const KIND_KEY: Readonly<Record<RequestView["kind"], TKey>> = {
 };
 
 export function needsErrorText(e: unknown): string {
+  // #671 [automapal-orcie-fe-2]: an answer over the home-network address is owner power (403 lan_owner_power): say why and where instead.
+  const lan = lanPowerText(e); if (lan !== undefined) return lan;
   if (e instanceof ApiError) {
     if (e.status === 409) return t("needs.err.closed");
     if (e.status === 404) return t("needs.err.gone");
@@ -40,7 +44,9 @@ export function answerWords(r: RequestView): string {
   if ("text" in r.answer) return t("needs.answer.wrote", { text: r.answer.text });
   const o = r.options?.[r.answer.option];
   if (r.kind === "approval") return r.answer.option === 0 ? t("needs.answer.approved") : t("needs.answer.denied");
-  return t("needs.answer.chose", { option: o ?? t("needs.answer.optionNumber", { n: r.answer.option + 1 }) }); // #645: 1-based when the label is missing
+  // #645: the number is 1-based, the same "option N" as the answer message in the chat, so the two can be matched. [automapal-orcie-fe-3]
+  const n = r.answer.option + 1;
+  return o === undefined ? t("needs.answer.chose", { n }) : t("needs.answer.choseLabel", { n, label: o });
 }
 
 export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, roomPendingChanges = 0, onInvitesCount, onRoomRequestsCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount }: {
@@ -122,7 +128,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
       {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} changes={accessChanges} onCount={(n) => { setWaiting(n); onAccessCount(n); }} onSignedOut={onSignedOut} /> : null}
       {/* D121: shown with the owner's other notices; not counted in the badge, since nothing is waiting on an answer. */}
       {tab === "open" && onNoticesCount ? <UpdateNotice api={api} onSignedOut={onSignedOut} /> : null}
-      {tab === "open" && onNoticesCount ? <SecurityNotices api={api} changes={noticesChanges} rooms={rooms} agents={agents} onCount={reportNotices} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} /> : null}
+      {tab === "open" && onNoticesCount ? <SecurityNotices api={api} lan={api.lanListener} changes={noticesChanges} rooms={rooms} agents={agents} onCount={reportNotices} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} /> : null}
       {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
       {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? (waiting > 0 || noticesOpen > 0 || invitesOpen > 0 || roomReqOpen > 0 ? tr("needs.empty.else") : tr("needs.empty.none")) : tr("needs.empty.here")}</p> : null}
       <ol className="needs-list">
@@ -143,6 +149,19 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
       ) : null}
     </section>
   );
+}
+
+/**
+ * #633 [automapal-orcie-fe-2]: a big-download approval said in the owner's language from the server's facts; the address is the
+ * approval's action ("download <url>"). Anything else, or a request without the facts, keeps its own title and body. All plain text.
+ */
+export function requestText(r: RequestView, agentName: string, tr: (k: TKey, v?: TVars) => string): { title: string; body?: string } {
+  const d = r.kind === "approval" ? r.download : undefined;
+  if (!d) return { title: r.title, ...(r.body ? { body: r.body } : {}) };
+  const size = d.bytes !== undefined ? bytesText(d.bytes) : tr("needs.download.sizeUnknown");
+  const url = r.action?.startsWith("download ") ? r.action.slice("download ".length).slice(0, 1500) : "";
+  const body = url ? tr("needs.download.body", { agent: agentName, cap: d.capMb, url, limit: d.limitMb }) : tr("needs.download.bodyNoUrl", { agent: agentName, cap: d.capMb, limit: d.limitMb });
+  return { title: tr("needs.download.title", { name: d.name, size, host: d.host }), body };
 }
 
 function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api }: {
@@ -174,6 +193,7 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
     if (t && t.length <= REQUEST_LIMITS.answerTextMax) void run(() => api.answerRequest(r.id, { text: t }));
   }
   const canText = open && (r.kind === "input" || r.kind === "decision");
+  const said = requestText(r, agentName, tr);
   return (
     <li className={`req-card urg-${r.urgency}${r.tainted ? " tainted" : ""}`} data-testid="request-card" data-id={r.id} data-kind={r.kind} data-state={r.state}>
       <div className="req-head">
@@ -186,8 +206,8 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
         <button type="button" className="gs-link" data-testid="request-conversation" onClick={() => onOpenConversation(r.conversationId)}>{tr("needs.openConversation")}</button>
       </div>
       {r.tainted ? <p className="req-taint" data-testid="request-tainted">{tr("needs.tainted")}</p> : null}
-      <p className="req-title">{r.title}</p>
-      {r.body ? <p className="req-body">{r.body}</p> : null}
+      <p className="req-title" data-testid="request-title">{said.title}</p>
+      {said.body ? <p className="req-body" data-testid="request-body">{said.body}</p> : null}
       {r.kind === "password" && r.site ? (
         <div className="req-action req-site"><span>{tr("needs.site", { name: agentName })}</span><code data-testid="request-site">{r.site}</code></div>
       ) : null}
@@ -200,9 +220,9 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
       {r.kind === "approval" && r.action ? (
         <div className="req-action"><span>{tr("needs.wantsTo")}</span><code data-testid="request-action">{r.action}</code></div>
       ) : null}
-      {r.state === "snoozed" && r.snoozedUntil ? <p className="req-meta">{tr("needs.snoozedBack", { when: ago(r.snoozedUntil) })}</p> : null}
-      {r.kind === "approval" && r.expiresAt && open ? <p className="req-meta">{tr("needs.expires", { when: ago(r.expiresAt) })}</p> : null}
-      {!open ? <p className="req-answer" data-testid="request-answer">{answerWords(r)}{r.grant ? ` · ${r.grant.used ? tr("needs.grant.used") : tr("needs.grant.unused", { when: ago(r.grant.expiresAt) })}` : ""}</p> : null}
+      {r.state === "snoozed" && r.snoozedUntil ? <p className="req-meta">{tr("needs.snoozedBack", { when: until(r.snoozedUntil) })}</p> : null}
+      {r.kind === "approval" && r.expiresAt && open ? <p className="req-meta">{tr("needs.expires", { when: until(r.expiresAt) })}</p> : null}
+      {!open ? <p className="req-answer" data-testid="request-answer">{answerWords(r)}{r.grant ? ` · ${r.grant.used ? tr("needs.grant.used") : tr("needs.grant.unused", { when: until(r.grant.expiresAt) })}` : ""}</p> : null}
       {open && r.kind !== "fyi" && r.kind !== "password" ? (
         <div className="req-options">
           {(r.options ?? []).map((o, i) => (

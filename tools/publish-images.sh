@@ -26,7 +26,8 @@ docker buildx version >/dev/null 2>&1 || { echo "note: no docker buildx here; no
 build="$ver+$sha"; tag="$ver-$sha"
 failed=0
 for x in "orcie-agent packages/agent/Dockerfile" "orcie-browser packages/browser/Dockerfile" \
-         "orcie-agent-codex packages/agent/Dockerfile.codex" "orcie-agent-gemini packages/agent/Dockerfile.gemini"; do
+         "orcie-agent-codex packages/agent/Dockerfile.codex" "orcie-agent-gemini packages/agent/Dockerfile.gemini" \
+         "orcie-connectors packages/connectors/Dockerfile"; do
   name="${x%% *}"; file="${x#* }"
   [ -f "$pkg/$file" ] || { echo "no $file in the package" >&2; failed=1; continue; }
   if ( cd "$pkg" && docker buildx build --platform "$platforms" --label "$label=$build" -t "$reg/$name:$tag" -f "$file" --push . ); then

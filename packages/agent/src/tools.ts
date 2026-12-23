@@ -69,7 +69,7 @@ const ALL_TOOLS: readonly ToolDef[] = [
       action: str("approval only: the exact action you will take if approved. You must give the same text, byte for byte, to use_approval.", 500),
       conversationId: str("Where the answer should arrive: a conversation you are part of. Defaults to your direct message with the owner.", 64),
     }, required: ["kind", "title"], additionalProperties: false } },
-  { name: "check_request", description: "Read the state and answer of one of your own requests.",
+  { name: "check_request", description: "Read the state and answer of one of your own requests. A chosen option is answer.option, counted from 1 as in the answer message (option 1 is your first), with its label.",
     inputSchema: { type: "object", properties: { id: { type: "integer", minimum: 1 } }, required: ["id"], additionalProperties: false } },
   { name: "use_approval", description: "Use an approval the owner granted, just before you take the action. Give the exact action text you asked with. It works once, within 24 hours of the approval; do not take the action if this is refused.",
     inputSchema: { type: "object", properties: { id: { type: "integer", minimum: 1 }, action: str("The exact action text of the approved request.", 500) }, required: ["id", "action"], additionalProperties: false } },

@@ -70,15 +70,21 @@ test.describe("browser downloads (#568)", () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         await page.screenshot({ path: test.info().outputPath(`list-${locale}-${width}.png`) });
 
-        // Cap: 1 and 10240 are taken; 0, 10241 and 1.5 are stopped by the field itself, and an empty one by the page's own
-        // message; none of them makes a request.
+        // Cap: 1 and 10240 are taken; 0 and 1.5 are stopped by the field itself, and an empty one by the page's own message;
+        // none of them makes a request. The upper bound is the server's (#633 limitMb, the browser disk): over it is bad_cap.
         // The floating view keeps the list and Clear but has no cap form; the cap lives in the expanded view.
         await expect(page.getByTestId("downloads-cap")).toHaveCount(0);
         await page.getByRole("button", { name: en ? "Expand the browser view" : "放大浏览器画面" }).click();
         await expect(page.getByTestId("downloads-cap")).toBeVisible();
         const cap = page.getByTestId("downloads-cap"), save = page.getByTestId("downloads-cap-save");
         await expect(cap).toHaveValue("100");
-        for (const bad of ["0", "10241", "1.5"]) {
+        if (!en || width !== 1280) {
+          // #94: the 简体中文 and 390 variants check text and layout only; the full flow runs once, in English at 1280. [automapal-orcie-frontend]
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          await page.screenshot({ path: test.info().outputPath(`expanded-${locale}-${width}.png`) });
+          return;
+        }
+        for (const bad of ["0", "1.5"]) {
           await cap.fill(bad);
           expect(await cap.evaluate((el) => (el as HTMLInputElement).validity.valid), `${bad} is refused`).toBe(false);
         }

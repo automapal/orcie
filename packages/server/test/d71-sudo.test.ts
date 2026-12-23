@@ -4,12 +4,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { agentSecurityFlags, createDockerRuntime, SUDO_GITCONFIG, SUDO_LABEL, SUDO_RO_DIRS, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
+import { agentSecurityFlags, createDockerRuntime, SUDO_GITCONFIG, SKILLS_LABEL, SKILLS_MOUNT, SUDO_LABEL, SUDO_RO_DIRS, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import type { ContainerSpec } from "../src/ports.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 const spec: ContainerSpec = { agentId: "alice", image: "orcie-agent:1", storageDir: "/srv/a", env: { AGENT_TOKEN: "tok" }, cpus: 1, memoryMb: 512, servicePort: 7000, user: "1001:1002" };
 const inspectJson = (labels: Record<string, string>) => JSON.stringify({ Id: "cid-1", State: { Running: true, StartedAt: "2026-12-05T10:00:00Z" }, Image: "sha256:aaa", Config: { Image: "orcie-agent:1", Labels: labels }, NetworkSettings: { Ports: { "7000/tcp": [{ HostIp: "127.0.0.1", HostPort: "49152" }] } } });
@@ -68,7 +68,17 @@ describe("D71: the agent container with and without sudo", () => {
     // the volumes are filled once by a root helper without network
     const fill = s.calls.find((c) => c[0] === "run" && c.includes("--rm"))!;
     expect(fill).toEqual(expect.arrayContaining(["--network", "none", "--user", "0"]));
+    // #176: the fill helper is a named, labelled one-shot [automapal-orcie-be-4]
+    expect(fill.slice(0, 6)).toEqual(["run", "--rm", "--name", expect.stringMatching(/^orcie-probe-[a-f0-9]{12}$/), "--label", "orcie.probe=1"]);
     expect(s.calls.find((c) => c[0] === "exec")!.at(-1)).toContain("rm -f /etc/ld.so.preload");
+  });
+  it("#176: a fill helper whose start fails is removed by name, and ensure fails with the cause [automapal-orcie-be-4]", async () => {
+    const s = docker();
+    const inner = s.exec;
+    const exec: Exec = async (argv, input, t) => (argv[0] === "run" && argv.includes("--rm") ? (s.calls.push([...argv]), { code: 125, stdout: "", stderr: "Error response from daemon: no space left on device" }) : inner(argv, input, t));
+    await expect(createDockerRuntime({ workspaceId: "default", exec }).ensure({ ...spec, sudo: true })).rejects.toThrow(/container runtime failed: run \(Error response from daemon: no space left/);
+    const fill = s.calls.find((c) => c[0] === "run" && c.includes("--rm"))!;
+    expect(s.calls).toContainEqual(["rm", "-f", fill[3]]);
   });
   it("D152: without sudo no read-only volume and no helper run", async () => {
     const s = docker();
@@ -80,6 +90,62 @@ describe("D71: the agent container with and without sudo", () => {
     const s = docker({ [WORKSPACE_LABEL]: "default", [SUDO_LABEL]: "0" });
     await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure({ ...spec, sudo: true });
     expect(s.calls.some((c) => c[0] === "rm")).toBe(true);
+  });
+});
+
+describe("#642: the skills snapshot in the agent container", () => {
+  const hash = "a".repeat(64), skills = { dir: `/srv/skills/alice/${hash}`, hash };
+  const runOf = (s: ReturnType<typeof docker>) => s.calls.find((c) => c[0] === "run" && c.includes("--detach"))!;
+  it("is bind-mounted read-only at /opt/orcie-skills with its hash as a label, in a sudo container too", async () => {
+    for (const sudo of [false, true]) {
+      const s = docker();
+      await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure({ ...spec, sudo, skills });
+      const run = runOf(s);
+      expect(run).toEqual(expect.arrayContaining([`${SKILLS_LABEL}=${hash}`, "--mount", `type=bind,src=${skills.dir},dst=${SKILLS_MOUNT},readonly`]));
+      // Root in a sudo container has no SYS_ADMIN, so it can't remount the snapshot writable.
+      expect(run.join(" ")).not.toMatch(/SYS_ADMIN|--privileged/);
+    }
+  });
+  it("without skills nothing is mounted and the label is none", async () => {
+    const s = docker();
+    await createDockerRuntime({ workspaceId: "default", exec: s.exec }).ensure(spec);
+    const run = runOf(s);
+    expect(run).toContain(`${SKILLS_LABEL}=none`);
+    expect(run.join(" ")).not.toContain(SKILLS_MOUNT);
+  });
+  it("a new snapshot recreates the container; the same one, or none on a container from before, keeps it", async () => {
+    const changed = docker({ [WORKSPACE_LABEL]: "default", [SKILLS_LABEL]: "b".repeat(64) });
+    await createDockerRuntime({ workspaceId: "default", exec: changed.exec }).ensure({ ...spec, skills });
+    expect(changed.calls.some((c) => c[0] === "rm")).toBe(true);
+    const removed = docker({ [WORKSPACE_LABEL]: "default", [SKILLS_LABEL]: hash });
+    await createDockerRuntime({ workspaceId: "default", exec: removed.exec }).ensure(spec);
+    expect(removed.calls.some((c) => c[0] === "rm")).toBe(true);
+    // A Docker that keeps the labels of the last run: a second ensure with the same snapshot reuses the container.
+    let labels: Record<string, string> | undefined; const calls: string[][] = [];
+    const keep: Exec = async (a) => {
+      calls.push([...a]);
+      if (a[0] === "container" && a[1] === "inspect" && String(a.at(-1)).endsWith("-browser")) return { code: 1, stdout: "", stderr: "" };
+      if (a[0] === "container" && a[1] === "inspect") return labels ? { code: 0, stdout: inspectJson(labels), stderr: "" } : { code: 1, stdout: "", stderr: "" };
+      if (a[0] === "volume" && a[1] === "inspect") return { code: 1, stdout: "", stderr: "" };
+      if (a[0] === "image") return { code: 0, stdout: "sha256:aaa\n", stderr: "" };
+      if (a[0] === "run" && a.includes("--detach")) labels = Object.fromEntries(a.flatMap((x, i) => (a[i - 1] === "--label" ? [x.split("=", 2) as [string, string]] : [])));
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const rt = createDockerRuntime({ workspaceId: "default", exec: keep });
+    await rt.ensure({ ...spec, skills }); await rt.ensure({ ...spec, skills });
+    expect(calls.filter((c) => c[0] === "run" && c.includes("--detach"))).toHaveLength(1);
+    // A container from before #642 has no label at all, which counts as "none": an agent without skills is not recreated.
+    delete labels![SKILLS_LABEL];
+    await rt.ensure(spec);
+    expect(calls.some((c) => c[0] === "rm")).toBe(false);
+    await rt.ensure({ ...spec, skills });
+    expect(calls.some((c) => c[0] === "rm")).toBe(true);
+  });
+  it("refuses a bad hash or a path that would break the mount", async () => {
+    const rt = createDockerRuntime({ workspaceId: "default", exec: docker().exec });
+    for (const bad of [{ dir: skills.dir, hash: "x" }, { dir: "/srv/a,dst=/etc", hash }, { dir: "/srv/../etc", hash }, { dir: "rel", hash }]) {
+      await expect(rt.ensure({ ...spec, skills: bad })).rejects.toThrow("invalid skills snapshot");
+    }
   });
 });
 

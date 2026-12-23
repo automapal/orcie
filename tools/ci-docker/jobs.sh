@@ -171,6 +171,10 @@ step "claude-image (builds; the developer tools run as uid 1000)"
 docker build -q -f packages/agent/Dockerfile -t orcie-agent-claude:ci . >/dev/null
 packages/agent/test/dev-tools-check.sh orcie-agent-claude:ci
 
+step "connectors-image (#642 slice 3: builds; runs as uid 1000; ctl.mjs runs only its allowed commands)"
+docker build -q -f packages/connectors/Dockerfile -t orcie-connectors:ci . >/dev/null
+packages/connectors/test/image-check.sh orcie-connectors:ci
+
 step "release-package"
 scripts/package-release.sh 0.0.0-ci "$RUNNER_TEMP/pkg"
 tools/check-release-package.sh "$RUNNER_TEMP/pkg"

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { createHiring } from "../src/domain/hiring.js";
 import type { AuditEvent, ToolContext } from "../src/ports.js";

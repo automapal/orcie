@@ -2,7 +2,7 @@ import { RESTRICTED_UNSUPPORTED } from "../domain/turns.js";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import { findOnPath } from "./platform.js";
-import { safeHost } from "../domain/activity.js";
+import { CONNECTOR_PROVIDERS, safeHost } from "../domain/activity.js";
 import { anthropicRules, createModelLimiter, proxyModelCall, type ModelLimiter, type ModelRules } from "./model-proxy.js";
 import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
 import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
@@ -221,7 +221,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         signal: abort.signal,
-        body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.images && input.images.length > 0 ? { images: input.images } : {}), ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true, serverDecides: true, ...(t.providerId !== CLAUDE_PROVIDER_ID ? { limited: true } : {}), ...(input.restricted === true ? { restricted: true } : {}), ...(input.relaxed === true && input.restricted !== true ? { relaxed: true } : {}), ...(t.agentRuntime !== undefined ? { runtime: t.agentRuntime } : {}) }),
+        body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.images && input.images.length > 0 ? { images: input.images } : {}), ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true, serverDecides: true, ...(t.providerId !== CLAUDE_PROVIDER_ID ? { limited: true } : {}), ...(input.restricted === true ? { restricted: true } : {}), ...(input.relaxed === true && input.restricted !== true ? { relaxed: true } : {}), ...(input.skills && input.skills.length > 0 && input.restricted !== true ? { skills: [...input.skills] } : {}), ...(input.connectorTools && input.connectorTools.length > 0 && input.restricted !== true && CONNECTOR_PROVIDERS.has(t.providerId) ? { connectorTools: input.connectorTools } : {}), ...(t.agentRuntime !== undefined ? { runtime: t.agentRuntime } : {}) }),
       }).catch((e: unknown) => { throw abort.signal.aborted ? e : new ProviderTurnError("the agent container did not answer", "container_down", { cause: "no_connect", port: info.hostPort ?? 0 }); });
       if (!r.ok || !r.body) throw new ProviderTurnError(`agent service answered ${r.status}`, "container_down", { cause: "http", status: r.status });
       // Second check: the stream itself must say it ran restricted (the header comes from the same code path that dropped the tools).
@@ -338,7 +338,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();
         else if (l.type === "decide" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["tool"] === "string" && l["tool"].length <= 200) answerDecision(l["id"], l["tool"], l["input"]);
         else if (l.type === "credential" && typeof l["id"] === "string" && /^[a-f0-9]{24}$/.test(l["id"]) && typeof l["host"] === "string" && l["host"].length <= 253) answerCredential(l["id"], l["host"]);
-        else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 40) runCall(l["id"], l["name"], l["args"]);
+        else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 64) runCall(l["id"], l["name"], l["args"]);
         else if (l.type === "error") {
           const msg = typeof l["message"] === "string" ? l["message"] : "turn failed";
           throw l["code"] === "model_not_found" || l["code"] === "stopped_vault" ? new ProviderTurnError(msg, l["code"])

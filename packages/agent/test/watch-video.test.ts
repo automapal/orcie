@@ -11,7 +11,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 const haveFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0; // the image ships ffmpeg only (no ffprobe)
 const script = resolve(import.meta.dirname, "../bin/watch-video");
 const dir = mkdtempSync(join(tmpdir(), "watch-video-"));
-const ff = (...a: string[]) => { const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...a]); if (r.status !== 0) throw new Error(String(r.stderr)); };
+// One encoder thread: x264 starts about 1.5 per CPU, and under the dev container's pid cap (which counts threads) that failed with
+// "pthread_create() failed: Resource temporarily unavailable" (c4-r2) [automapal-orcie-be-2].
+const ff = (...a: string[]) => { const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...a.slice(0, -1), "-threads", "1", ...a.slice(-1)]); if (r.status !== 0) throw new Error(String(r.stderr)); };
 const run = (args: string[], env: Record<string, string> = {}) => spawnSync(script, args, { encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", ...env } });
 const frames = (f: string) => readdirSync(`${f}.watch/frames`);
 
@@ -21,7 +23,8 @@ describe.skipIf(!haveFfmpeg)("watch-video", { timeout: 60_000 }, () => { // ever
   const long = join(dir, "long.mp4");
   it("makes one frame a second, in time order, and says the transcript is off without a speech model", () => {
     ff("-f", "lavfi", "-i", "testsrc=duration=6:size=320x240:rate=10", "-f", "lavfi", "-i", "sine=duration=6", "-shortest", withAudio);
-    const r = run([withAudio], { WHISPER_MODEL_DIR: join(dir, "no-model") });
+    // No whisper-cli at all, whatever the machine has installed (a dev box may have the real one) [automapal-orcie-be-2].
+    const r = run([withAudio], { WHISPER_MODEL_DIR: join(dir, "no-model"), WATCH_VIDEO_WHISPER: join(dir, "no-whisper-cli") });
     expect(r.status).toBe(0);
     expect(frames(withAudio)).toEqual(["f001.jpg", "f002.jpg", "f003.jpg", "f004.jpg", "f005.jpg", "f006.jpg"]);
     expect(r.stdout).toContain("transcript: off (no speech-to-text in this image)");

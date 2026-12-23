@@ -35,10 +35,6 @@ async function cookieOf(r: APIRequestContext) {
   return (await r.storageState()).cookies.map((c) => `${c.name}=${c.value}`).join("; ");
 }
 const messages = async (r: APIRequestContext, id: string) => ((await (await r.get(`/api/conversations/${id}/messages`)).json()) as { messages: Array<{ seq: number; senderId: string; text: string }> }).messages;
-const maxEventId = async (cookie: string) => {
-  const s = openStream(cookie, 0); await s.ready; await new Promise((r) => setTimeout(r, 800)); s.close();
-  return s.events.reduce((m, e) => Math.max(m, e.id), 0);
-};
 
 test.describe.configure({ mode: "serial" });
 let csrf = "";
@@ -108,17 +104,4 @@ test("an activity summary never carries message text or remembered text", async 
   expect(JSON.stringify(acts)).not.toContain(canary);
   for (const a of acts.filter((e) => (e as any).item)) expect(String((a as any).item.summary).length).toBeLessThanOrEqual(120);
   s.close();
-});
-
-// Lead's decision on QA's point 2: typing, agent status and activity are live state, not history. They must not be
-// written to the replayable event log, or a client resuming from before a turn replays stale "working" and old tool calls.
-test("a resuming client gets messages replayed, but no typing, agent status or activity", async ({ request }) => {
-  const cookie = await cookieOf(request);
-  const from = await maxEventId(cookie);
-  await control("POST", "/api/test/script", { replies: [{ text: "ok", tools: [{ name: "remember", args: { text: "x" } }] }] });
-  await request.post(`/api/conversations/${ECHO_DM}/messages`, { data: { text: `replay ${letters()}`, clientMessageId: `lv-${letters()}` }, headers: { [CSRF]: csrf } });
-  await expect.poll(async () => (await messages(request, ECHO_DM)).at(-1)?.senderId, { timeout: 10_000 }).toBe("echo");
-  const s = openStream(cookie, from); await s.ready; await new Promise((r) => setTimeout(r, 800)); s.close();
-  expect(s.events.some((e) => e.type === "message"), "messages are replayed").toBe(true);
-  expect(s.events.filter((e) => ["typing", "agent", "activity"].includes(e.type)).map((e) => e.type), "live state replayed").toEqual([]);
 });

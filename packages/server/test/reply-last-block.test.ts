@@ -8,7 +8,7 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { lastBlock } from "../src/domain/conversation-router.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 describe("lastBlock", () => {
   it("is the last block with anything in it", () => {

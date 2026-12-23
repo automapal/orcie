@@ -4,16 +4,18 @@ import { roomLines } from "./agent-tools.js";
 import type { VaultEgress } from "./vault-egress.js";
 import { fitUsageBuckets, type UsageCounter } from "./usage.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
-import { ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
-import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
+import { CONNECTOR_RATE, ConnectorError, ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
+import type { ActivityLog, AgentRow, AuditLog, Clock, ConnectorTools, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
 import { createReview, type Review } from "./review.js";
 import { blockHash, buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES, QUOTED_DATA_HEADER } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
+import { waitingForDownloads } from "./browser-downloads.js";
+const UNTRUSTED_REFUSAL = "not available while handling untrusted input";
 import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
-import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
+import { activitySummary, builtinSummary, CONNECTOR_PROVIDERS, connectorName, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, capWake, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
@@ -32,10 +34,29 @@ const BATCH = 50;
 /** D77: tools whose output is never stored as detail, only a fixed marker and its size. */
 const WITHHELD: ReadonlySet<string> = new Set(VAULT_DETAIL_WITHHELD);
 
+/** #642 slice 2 [automapal-orcie-be-3]: the owner's remote connectors as the router sees them. */
+export interface RouterConnectors {
+  /** The agent's ticked tools now, with the schemas from the connector's last Refresh. */
+  offered(agentId: string): ConnectorTools;
+  /** Whether the agent's current ticked set holds this tool (read again at call time: the container's list can be stale). */
+  ticked(agentId: string, server: string, tool: string): boolean;
+  /** Calls the tool on the connector with the owner's mapped secret; resolves to the result text, rejects with a short reason. */
+  call(agentId: string, server: string, tool: string, args: unknown): Promise<string>;
+  /**
+   * #642 slice 3 [automapal-orcie-be-2]: leases the agent's connector sidecar for the turn when it has local (stdio) connectors.
+   * `drop` names the servers whose tools are left out this turn (the sidecar could not start); `note` is told to the agent once.
+   */
+  local?(agentId: string, servers: readonly string[]): Promise<{ drop: ReadonlySet<string>; note?: string; release(): void }>;
+}
+
 export interface RouterDeps {
   /** D91 clear rule (domain/review.ts). Absent: built from `delivery.review` with no mirrors and no peer labels. */
   readonly review?: Review;
   /** D66: the code-host credential for git in this turn's container (domain/code-host.ts); absent, none is ever given. */
+  /** #642: the skills in the agent's snapshot (the owner's pick), named in a normal turn so its Skill tool may load them. */
+  readonly skills?: (agentId: string) => readonly string[] | undefined;
+  /** #642 slice 2: the owner's remote MCP connectors, run by the server (domain/mcp-connectors.ts). Absent: none is offered. */
+  readonly connectors?: RouterConnectors;
   readonly codeHost?: (ctx: ToolContext, host: string) => { readonly username: string; readonly password: string } | undefined;
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
@@ -85,7 +106,7 @@ export interface RouterDeps {
   /** Reminders and promises (U7): open promises go in the memory block; due reminders are delivered by `remind`. */
   reminders?: ReminderStore | undefined;
   /** #568: the agent has browser downloads in its storage (the manifest has rows): its file and shell tools read untrusted bytes. */
-  downloads?: { has(agentId: string): boolean; pump?(agentId: string): Promise<void> } | undefined;
+  downloads?: { has(agentId: string): boolean; pump?(agentId: string): Promise<void>; /** #636: the listed file names, oldest first. */ names?(agentId: string): readonly string[] } | undefined;
   /** Pause all (U8): while paused no turn starts and nothing is posted; messages stay unseen until resume. */
   control?: ControlStore | undefined;
   /** #421: daily token and action limits stop an agent only when this is true. Off until per-agent token tracking is solid; usage is still counted. */
@@ -222,7 +243,33 @@ export function failureReason(e: unknown): { reason: NoticeReason; params: Notic
   const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
   const m = /The '([A-Za-z0-9._:-]{1,60})' model is not supported when using Codex with a ChatGPT account/.exec(msg);
   if (m) return { reason: "turn.codex_model_not_supported", params: { model: m[1]! }, text: `the '${m[1]}' model is not supported when using Codex with a ChatGPT account. Choose another model in its Resources, then send the message again.` };
+  const c = connectorCode(e);
+  if (c === "rate_limited") return { reason: "turn.connector_rate_limited", params: { count: CONNECTOR_RATE.calls }, text: `its service allows ${CONNECTOR_RATE.calls} calls a minute; try again shortly.` };
+  // #229 s8: the service's HTTP status is a checked number, never its text [automapal-orcie-be].
+  const status = (e as ConnectorError).status;
+  if (c === "service_error" && Number.isInteger(status) && status! >= 100 && status! <= 599) return { reason: "turn.connector_service_error_status", params: { status: status! }, text: `its service answered with an error (HTTP ${status}). Try again later.` };
+  if (c) { const [reason, text] = CONNECTOR_FAILURE[c]; return { reason, params: {}, text }; }
   return undefined;
+}
+
+/** #229: what a connected agent's failed call tells the owner, per connector error code. Fixed words: nothing from the service. */
+const CONNECTOR_FAILURE = {
+  rate_limited: ["turn.connector_rate_limited", `its service allows ${CONNECTOR_RATE.calls} calls a minute; try again shortly.`],
+  login_expired: ["turn.connector_login_expired", "sign in to its service again in Settings → Safety."],
+  bad_reply: ["turn.connector_bad_reply", "its service sent a reply Orcie could not read. Send the message again; if it keeps happening, check the service."],
+  timeout: ["turn.connector_timeout", "its service took too long to answer. Send the message again or try later."],
+  egress_refused: ["turn.connector_egress_refused", "its service address is not one Orcie may send to (a private or local address). Check the address in Settings → Safety."],
+  unreachable: ["turn.connector_unreachable", "its service could not be reached. Check that the service is up, then send the message again."],
+  service_error: ["turn.connector_service_error", "its service answered with an error. Try again later."],
+  redirect: ["turn.connector_redirect", "its service tried to send the request somewhere else, so nothing was sent on. Check the address in Settings → Safety."],
+} as const satisfies Record<string, readonly [NoticeReason, string]>;
+type ConnectorFailureCode = keyof typeof CONNECTOR_FAILURE;
+
+/** A ConnectorError's code (defined in ports, so the domain does not import an adapter). `stopped` is the owner's Stop. */
+function connectorCode(e: unknown): ConnectorFailureCode | undefined {
+  if (!(e instanceof ConnectorError)) return undefined;
+  const code: unknown = e.code;
+  return typeof code === "string" && Object.hasOwn(CONNECTOR_FAILURE, code) ? code as ConnectorFailureCode : undefined;
 }
 
 
@@ -526,6 +573,7 @@ export function createRouter(d: RouterDeps): Router {
     const memberTurn = rt?.member === true;
     let rowKey: string | undefined; // the turn's in-flight row (G4), deleted however the turn ends in this process
     let browserRelease: (() => void) | undefined;
+    let connectorRelease: (() => void) | undefined;
     try {
       // G4: one turn key for every attempt, so the activity log tells a retry what its earlier attempts did. The row (and a retry's
       // attempt number) is stored before anything slow (backend on #63): a kill while the container starts is retried too, and a
@@ -600,7 +648,7 @@ export function createRouter(d: RouterDeps): Router {
       const senseRun = run.count >= AGENT_RUN_SENSE ? { count: run.count, ...(run.lastPersonAt ? { since: run.lastPersonAt.slice(0, 16).replace("T", " ") + " UTC" } : {}) } : undefined;
       // d229: a connected agent gets message text only; attachments (their file lines and the files note) are never sent in v1.
       const shownMsgs = agent.providerId === "connected" ? unseen.map(({ files: _files, ...m }) => m) : unseen;
-      const prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: shownMsgs, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: shownMsgs, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: shownMsgs, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}) });
+      let prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: shownMsgs, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: shownMsgs, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: shownMsgs, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}) });
       let usedTools = false;
       let refusedRestricted = false;
       let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home
@@ -637,7 +685,29 @@ export function createRouter(d: RouterDeps): Router {
       const turnGate = gate.begin(ctx);
       const full = d.toolsFor?.(ctx);
       const inner: typeof full = full && rt !== undefined ? ((n, a, io) => (allowed(n) ? full(n, a, io) : (refusedGuestTool = true, Promise.reject(new Error("not available in this conversation"))))) : full;
-      const handler = inner ? turnGate.wrap(inner) : undefined;
+      // #642 slice 2 [automapal-orcie-be-3]: the owner's connector tools, offered only to a normal Claude Code turn (not restricted,
+      // not a limited or host runtime: slices 3 and 4). Slice 4 [automapal-orcie-be-4]: Codex and Gemini turns too (CONNECTOR_PROVIDERS). A call is run here, not by the platform tools: refused unless it was offered
+      // this turn and is still ticked now; its output taints the turn and is vault-redacted before the model sees it.
+      // #642 [automapal-orcie-be-4]: a host agent's Claude Code too, through its per-connector entries on /host-mcp/c/<server>.
+      let offered: ConnectorTools = rt === undefined && (CONNECTOR_PROVIDERS.has(agent.providerId) || agent.providerId === "host") ? (d.connectors?.offered(agentId) ?? []) : [];
+      // #642 slice 3 [automapal-orcie-be-2]: local connectors need the agent's connector sidecar (§6: if it can't start, their
+      // tools are left out for this turn and the agent is told once why).
+      if (offered.length > 0 && d.connectors?.local) {
+        const l = await d.connectors.local(agentId, offered.map((c) => c.server));
+        connectorRelease = l.release;
+        if (l.drop.size > 0) offered = offered.filter((c) => !l.drop.has(c.server));
+        if (l.note) prompt = `${prompt}\n\n${l.note}`;
+      }
+      const offeredNames = new Set(offered.flatMap((c) => c.tools.map((t) => `mcp__${c.server}__${t.name}`)));
+      const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
+        const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
+        if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }
+        taintNow(); // its result is outside text (a page, a ticket, an email), whatever it says
+        try { const out = await d.connectors!.call(agentId, server, tool, a); audit("ok"); return redactor.quiet(out); }
+        catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `connector ${server} did not answer`)); }
+      };
+      const withConnectors: ToolHandler | undefined = inner ? (n, a, io) => { const c = connectorName(n); return c ? connectorCall(n, c.server, c.tool, a) : inner(n, a, io); } : undefined;
+      const handler = withConnectors ? turnGate.wrap(withConnectors) : undefined;
       let text = "";
       // Each text event is one whole block of the turn (the providers send blocks, never deltas), redacted on its own. Only the last
       // non-empty block is posted: the earlier ones are the agent narrating its work ("Let me check...") and are dropped.
@@ -700,6 +770,8 @@ export function createRouter(d: RouterDeps): Router {
       // Web pages are untrusted text (agent-browser B1, spec 04.5): from the first web call the rest of the turn is tainted.
       // The stream is read in order and the next tool call comes after this event, so it is always judged tainted.
       let lateTaint = false, lateCounted = false;
+      // #636: the turn was tainted by the agent's downloads (and nothing before them), so a taint refusal says which files the owner has to clear.
+      let byDownloads = false;
       const taintNow = () => {
         if (ctx.tainted) return;
         ctx.tainted = true; ctx.ownerOnly = false; lateTaint = true; lateCounted = !isolatedTurn(rt);
@@ -768,6 +840,8 @@ export function createRouter(d: RouterDeps): Router {
         }
         const turn = found.provider.runTurn({
           agentId, conversationId, sessionRef: prior?.ref, prompt, model: agent.model, ...(images.length > 0 ? { images } : {}), signal: abort.signal, ...(system ? { system } : {}), web: rt === undefined && agent.web, browser: rt === undefined && browserNow, ...(rt !== undefined ? { restricted: true } : {}), ...(ctx.relaxed === true ? { relaxed: true } : {}),
+          ...(() => { const sk = rt === undefined ? d.skills?.(agentId) : undefined; return sk && sk.length > 0 ? { skills: sk } : {}; })(),
+          ...(offered.length > 0 ? { connectorTools: offered } : {}),
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => rt === undefined && d.store.agent(agentId)?.web === true,
           decide,
@@ -800,7 +874,10 @@ export function createRouter(d: RouterDeps): Router {
                 });
               };
               try { const r = await handler(n, a, io); endItem(id, true); keep(r); return r; }
-              catch (e) { endItem(id, false); keep(e instanceof Error ? e.message : "error"); throw e; }
+              catch (e) {
+                if (byDownloads && e instanceof Error && e.message.startsWith(UNTRUSTED_REFUSAL)) e.message += waitingForDownloads(d.downloads?.names?.(agentId) ?? []);
+                endItem(id, false); keep(e instanceof Error ? e.message : "error"); throw e;
+              }
             },
           } : {}),
         });
@@ -862,7 +939,7 @@ export function createRouter(d: RouterDeps): Router {
             if (!isPlatformToolEvent(ev.name) && !NO_ACTION_TOOLS.has(ev.name)) countRanAction();
             const io = !isWebTool(ev.name) && !isPlatformToolEvent(ev.name);
             // #568: while the agent has downloads, the first tool that isn't a platform tool (any runtime, not only Claude Code's) marks the turn untrusted (D30; relaxed mode as usual).
-            if (!isPlatformToolEvent(ev.name) && d.downloads?.has(agentId) === true) taintNow();
+            if (!isPlatformToolEvent(ev.name) && d.downloads?.has(agentId) === true) { if (!ctx.tainted && !isWebTool(ev.name)) byDownloads = true; taintNow(); }
             const input = io && typeof ev.input === "string" && ev.input !== "" ? ev.input : undefined;
             const opened = isWebTool(ev.name) ? (taintNow(), startItem(ev.name, undefined, webSummary(ev.name, ev.host), undefined, input !== undefined))
               : !isPlatformToolEvent(ev.name) ? startItem(ev.name, undefined, builtinSummary(ev.name, redactor.quiet(typeof ev.summary === "string" ? ev.summary : "")), undefined, input !== undefined) : undefined;
@@ -991,6 +1068,7 @@ export function createRouter(d: RouterDeps): Router {
       if (rt !== undefined && refusedGuestTool) notice(conversationId, ["guest.tools_refused", { agent: agent.name }], `${agent.name} can't use its tools in another Orcie's shared room. Ask it in your own Orcie, in its DM.`, "guest-tools-refused", true, agent.id);
     } finally {
       browserRelease?.();
+      connectorRelease?.();
       if (rowKey) d.turns?.end(rowKey); // ended in this process: done, stopped, failed or cancelled; only a kill leaves the row
       d.store.publishEvent({ type: "typing", conversationId, agentId, on: false });
       aborts.get(agentId)?.delete(abort);

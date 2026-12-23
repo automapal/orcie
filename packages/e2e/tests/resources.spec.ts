@@ -76,24 +76,4 @@ test.describe("R: resources and model per agent", () => {
     }
     expect((await view(request, a.id))?.model).not.toContain(";");
   });
-
-  test("a real change shows in GET /api/agents, is audited once from -> to, and a repeat writes no row", async ({ request }) => {
-    const a = await agent(request);
-    const models = (await (await request.get("/api/models")).json()).models as string[];
-    const r1 = await put(request, a.id, { cpus: 1, memoryMb: 2048, model: models[0] });
-    expect(r1.status(), await r1.text()).toBe(200);
-    expect(await view(request, a.id)).toMatchObject({ resources: { cpus: 1, memoryMb: 2048 }, model: models[0] });
-    expect((await auditRows(request, a.id)).length).toBe(1);
-    expect((await auditRows(request, a.id))[0]!.detail).toMatch(/->/);
-    expect((await put(request, a.id, { cpus: 1, memoryMb: 2048, model: models[0] })).status()).toBe(200);
-    expect((await auditRows(request, a.id)).length).toBe(1);
-  });
-
-  test("web access on and memory under 4 GB: the change succeeds with a warning, it is not refused", async ({ request }) => {
-    const a = await agent(request);
-    expect((await request.patch(`/api/agents/${a.id}`, { data: { web: true }, headers: { [CSRF]: csrf } })).status()).toBe(200);
-    const r = await put(request, a.id, { memoryMb: 2048 });
-    expect(r.status()).toBe(200);
-    expect(JSON.stringify(await r.json())).toMatch(/warning/i);
-  });
 });

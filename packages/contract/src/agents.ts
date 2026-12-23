@@ -423,6 +423,115 @@ export interface SetAgentSudoBody {
   readonly on: boolean;
 }
 
+/** #642: where a skill was found on the owner's box. A folder is one the owner named ("Add a folder"). */
+export type SkillSourceView = { readonly kind: "user" } | { readonly kind: "plugin"; readonly plugin: string } | { readonly kind: "folder"; readonly folder: string };
+/** #642: one skill in the owner's picker. Never the folder it was read from; `refused` says why it can't be picked. */
+/**
+ * #642 [automapal-orcie-be-3]: why a skill is refused, as a stable code next to the English `refused`/`reason` text (show the
+ * code's own words; the text is for logs). `bad_name`: not lower-case letters, digits and dashes (at most 64). `symlink`: the
+ * folder is a symlink. `too_many_files` / `too_large`: over SKILL_LIMITS. `not_found`: no skill by that name. `picked_twice`,
+ * `folder_gone`, `no_skill_md`, `too_many_skills` (name "*": over the per-agent limit) and `file_changed` (a file changed while
+ * it was copied) come only on PUT's 409.
+ */
+export const SKILL_REFUSED_CODES = ["bad_name", "symlink", "too_many_files", "too_large", "not_found", "picked_twice", "folder_gone", "no_skill_md", "too_many_skills", "file_changed"] as const;
+export type SkillRefusedCode = (typeof SKILL_REFUSED_CODES)[number];
+/** #642: one entry of PUT /api/agents/:id/skills's 409 `skills_refused`: `refused: SkillRefusalView[]`. */
+export interface SkillRefusalView { readonly name: string; readonly reason: string; readonly code: SkillRefusedCode }
+/** #642: the error codes of GET /api/local/skills and PUT /api/agents/:id/skills (`2fa_setup_required` is 403). */
+export const SKILLS_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "host_linked", "not_found", "no_container", "skills_refused"] as const;
+export type SkillsErrorCode = (typeof SKILLS_ERROR_CODES)[number];
+export interface SkillView { readonly name: string; readonly source: SkillSourceView; readonly description: string; readonly files: number; readonly bytes: number; readonly refused?: string; readonly refusedCode?: SkillRefusedCode }
+/** #642: the files the pick would add, change and remove against the agent's snapshot (shown before the owner confirms). */
+export interface SkillsDiffView { readonly added: readonly string[]; readonly changed: readonly string[]; readonly removed: readonly string[] }
+/**
+ * #642: GET /api/local/skills?agentId=…&folder=… (owner, second step). Every skill found, the agent's current pick and folders,
+ * and the diff the current pick would make if confirmed now (Refresh).
+ */
+export interface LocalSkillsView { readonly skills: readonly SkillView[]; readonly picked: readonly string[]; readonly folders: readonly string[]; readonly hash?: string; readonly diff?: SkillsDiffView }
+/** #642: PUT /api/agents/:id/skills, owner only, second step, CSRF. Closed body. An empty `names` removes the agent's skills. */
+export interface SetAgentSkillsBody { readonly names: readonly string[]; readonly folders?: readonly string[] }
+/** #642: the answer to PUT /api/agents/:id/skills. `refused` (409) names each skill that could not be copied and why. */
+export interface AgentSkillsView { readonly names: readonly string[]; readonly folders: readonly string[]; readonly hash?: string; readonly files: number }
+
+// #642 slice 2: remote MCP connectors run by the server (docs/design/agent-skills-mcp.md §2.2, §4). Author: [automapal-orcie-be-3].
+/** One MCP server found in the owner's ~/.claude.json or a folder's .mcp.json. Env and header names only, never values; the host, never the URL. */
+export interface McpServerView {
+  readonly name: string; readonly transport: "http" | "sse" | "stdio"; readonly host?: string;
+  readonly envNames: readonly string[]; readonly headerNames: readonly string[];
+  readonly source: { readonly kind: "user" } | { readonly kind: "folder"; readonly folder: string };
+  readonly refused?: string;
+  /** The stable code for `refused` (MCP_SERVER_REFUSED_CODES); also Refresh's 409 `connector_refused` `reason`. */
+  readonly refusedCode?: McpServerRefusedCode;
+  /** #642 slice 3, stdio only: the command and args the owner approves on Refresh. [automapal-orcie-be-2] */
+  readonly command?: string; readonly args?: readonly string[];
+}
+/**
+ * #642 [automapal-orcie-be-3]: why a found MCP server can't be connected. `bad_name`: not lower-case letters, digits, - or _
+ * (at most 32). `reserved_name`: Orcie's own. `bad_url`: not https, or with a user name or password. `sse`: the older SSE
+ * transport. `too_many_headers`: over MCP_LIMITS.headers. `duplicate_name`: another server found earlier uses the name.
+ * #642 slice 3, local (stdio) servers [automapal-orcie-be-2]: `no_command`; `command_path` (a path on the owner's machine);
+ * `command_unknown` (not npx, uvx, uv, node or python); `too_many_args` (over 32, or one over 512 characters); `too_many_env`
+ * (over 16); `filesystem` / `git` (a server that reads the owner's files); `path_arg` (an argument is a path on the owner's machine).
+ */
+export const MCP_SERVER_REFUSED_CODES = ["bad_name", "reserved_name", "bad_url", "sse", "too_many_headers", "duplicate_name", "no_command", "command_path", "command_unknown", "too_many_args", "too_many_env", "filesystem", "git", "path_arg"] as const;
+export type McpServerRefusedCode = (typeof MCP_SERVER_REFUSED_CODES)[number];
+/**
+ * #642: Refresh's 502 `connector_failed` carries one of these as `reason`. `vault_closed` / `entry_unusable`: the vault, or the
+ * entry mapped to a header, can't give the secret. `unreachable` (a redirect too), `timeout`, `secret_refused` (HTTP 401/403),
+ * `http_error` (another status), `too_large`, `not_json`, `no_answer`, `rpc_error` (the connector answered a JSON-RPC error),
+ * `tool_failed` (a tool's result was an error; tool calls only). `sidecar_unavailable` (#642 slice 3): the agent's connector
+ * sidecar is not running and could not be started. [automapal-orcie-be-2]
+ */
+export const CONNECTOR_FAILED_CODES = ["vault_closed", "entry_unusable", "unreachable", "timeout", "secret_refused", "http_error", "too_large", "not_json", "no_answer", "rpc_error", "tool_failed", "sidecar_unavailable"] as const;
+export type ConnectorFailedCode = (typeof CONNECTOR_FAILED_CODES)[number];
+/** #642: the error codes of GET /api/local/mcp, DELETE /api/local/mcp/:server and PUT /api/agents/:id/mcp-connectors. */
+export const MCP_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "bad_name", "not_found", "connector_unknown", "tool_unknown"] as const;
+export type McpErrorCode = (typeof MCP_ERROR_CODES)[number];
+/** A tool from a connector's last Refresh. The annotations are the connector's hints: shown, never used for gating. */
+export interface McpToolView { readonly name: string; readonly description?: string; readonly annotations?: Readonly<Record<string, boolean>> }
+/** A connector the owner connected (Refresh): its host, which header takes which vault entry, and its tools. */
+export interface McpConnectorView {
+  readonly name: string; readonly host: string; readonly headers: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly tools: readonly McpToolView[]; readonly refreshedAt: string;
+  /**
+   * #642 slice 3: a local connector run in the agent's connector sidecar: `host` is "", `command`/`args` are the approved pin,
+   * `env` maps each env name to its vault entry, and `changed` is true when ~/.claude.json no longer matches the pin (the pin
+   * stays in use until Refresh). [automapal-orcie-be-2]
+   */
+  readonly transport?: "http" | "stdio"; readonly command?: string; readonly args?: readonly string[];
+  readonly env?: Readonly<Record<string, { readonly entry: string }>>; readonly changed?: boolean;
+}
+/** One server and the tools ticked on it for an agent. */
+export interface AgentMcpPick { readonly server: string; readonly tools: readonly string[] }
+/** GET /api/local/mcp?agentId=…&folder=… (owner, second step): what was found, what is connected, and the agent's ticks (with agentId). */
+export interface LocalMcpView { readonly servers: readonly McpServerView[]; readonly connectors: readonly McpConnectorView[]; readonly picked?: readonly AgentMcpPick[] }
+/** PUT /api/agents/:id/mcp-connectors, owner, second step, CSRF. Closed body: the agent's whole pick (empty removes it). Every tool starts unticked. */
+export interface SetAgentMcpBody { readonly connectors: readonly AgentMcpPick[] }
+export interface AgentMcpView { readonly connectors: readonly AgentMcpPick[] }
+// DELETE /api/local/mcp/:server, owner, second step, CSRF [automapal-orcie-be-3]: forgets a connector and every agent's ticks for it.
+// 204, no body; unknown is 404. Vault entries stay. (No type: a plain comment, so it isn't read as the refresh route's doc.)
+/**
+ * POST /api/mcp-connectors/:name/refresh, owner, second step, CSRF. Maps each header to a vault entry (`bearer` sends
+ * "Bearer <secret>"); every header the definition names must be mapped. `url` is for a server not in the owner's config
+ * (a claude.ai connector), https only. The answer is the McpConnectorView plus `dropped`: tool names refused (odd, or over 64
+ * characters as mcp__<server>__<tool>).
+ */
+/**
+ * For a stdio server, `secrets` maps each env name to a vault entry (`bearer` is ignored); every env name must be mapped, and
+ * `agentId` is required: the probe runs in that agent's connector sidecar. [automapal-orcie-be-2]
+ */
+export interface RefreshMcpBody { readonly secrets?: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly url?: string; readonly folders?: readonly string[]; readonly agentId?: string }
+export interface RefreshMcpView extends McpConnectorView { readonly dropped: readonly string[] }
+/**
+ * Refresh's refusal codes [automapal-orcie-be-3]. `secrets_needed` (409): the target's origin is not the stored one (the URL
+ * changed in the owner's config, the body or neither) and no `secrets` were sent, so the stored mapping is not reused there:
+ * send `secrets` again for the new server.
+ * A local (stdio) server [automapal-orcie-be-2]: `agent_needed` (400) no agentId was sent; `bad_env` (400) a mapped name is not
+ * one the server reads; `env_unmapped` (409, with `env`) an env value has no vault entry; `secrets_needed` (409) the pin changed
+ * and no `secrets` were sent.
+ */
+export const REFRESH_MCP_ERROR_CODES = ["bad_name", "bad_body", "bad_folder", "bad_url", "bad_header", "connector_refused", "not_found", "secrets_needed", "header_unmapped", "vault_unavailable", "entry_not_found", "connector_failed", "agent_needed", "bad_env", "env_unmapped"] as const;
+export type RefreshMcpErrorCode = (typeof REFRESH_MCP_ERROR_CODES)[number];
+
 /** #229: a connected agent's service sign-in as the owner sees it. Nothing else about the credential is ever shown. */
 export type ConnectorStatus = "connected" | "login expired";
 /** #229: the connector part of an agent view (kind "connected"): the neutral service tag and its status, never the host path or credential. */

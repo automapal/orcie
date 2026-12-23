@@ -3,6 +3,7 @@
 // plain http to a host that isn't this machine. The LAN listener (backend-dev-2's design, `via: "lan"` in GET /api/session)
 // is exactly that case; any other plain-http address that isn't loopback is unencrypted as well, so it says so too.
 // Author: automapal-frontend-dev.
+import { bothText } from "./commands";
 import { t } from "./i18n";
 
 /** D140: the English words (fixed strings); the page shows them in the current language through t(). */
@@ -61,6 +62,25 @@ export const LAN_REFUSAL_TEXT: Readonly<Record<"needs_encrypted_connection" | "l
   get lan_owner_only() { return t("settings.lan.ownerOnly"); },
 };
 
+/** #671: Orcie's own address on the computer it runs on (the server's default port; `orcie status` there shows another one). */
+export const LOCAL_URL = "http://localhost:8088";
+/** #671: the command that prints Orcie's address; a command the owner types, never translated, shown with its server form. */
+const STATUS_CMD = "orcie status";
+/** #671: what to do instead, said next to a home-network refusal: open the local address on the computer itself. */
+export function localHintText(): string {
+  return t("settings.lan.localHint", { url: LOCAL_URL, cmd: bothText(STATUS_CMD) });
+}
+/** #671: true for the LAN listener's owner-power refusal, which the local hint goes with. */
+export function isLanPower(e: unknown): boolean {
+  const o = e as { status?: unknown; code?: unknown } | null;
+  return !!o && typeof o === "object" && o.status === 403 && o.code === "lan_owner_power";
+}
+
+/** #671: the owner-power refusal said in a catch's one line: why, then what to do (the local address). Else undefined. */
+export function lanPowerText(e: unknown): string | undefined {
+  return isLanPower(e) ? t("settings.lan.ownerPowerHint", { why: LAN_REFUSAL_TEXT.lan_owner_power, hint: localHintText() }) : undefined;
+}
+
 /** The LAN text for a 403 with one of those codes, else undefined. */
 export function lanRefusalText(e: unknown): string | undefined {
   const o = e as { status?: unknown; code?: unknown } | null;
@@ -80,13 +100,13 @@ export function twoStepNeededText(e: unknown): string | undefined {
 
 /** A page's own "not allowed" line, unless the refusal is the LAN listener's or two-step's, which say why and what to do. */
 export function forbiddenText(e: unknown): string {
-  return lanRefusalText(e) ?? twoStepNeededText(e) ?? t("settings.lan.forbidden");
+  return lanPowerText(e) ?? lanRefusalText(e) ?? twoStepNeededText(e) ?? t("settings.lan.forbidden");
 }
 
 /** A catch's last resort: the LAN listener's own reason when it is one (D136, commander on the owner's home server), else
  *  "That didn't work. Try again." Every generic catch uses this, so a home-network refusal never reads as a mystery. */
 export function tryAgainText(e: unknown): string {
-  return lanRefusalText(e) ?? twoStepNeededText(e) ?? t("common.tryAgain");
+  return lanPowerText(e) ?? lanRefusalText(e) ?? twoStepNeededText(e) ?? t("common.tryAgain");
 }
 
 /** The server said this listener is encrypted or local (`via` other than "lan"): the URL check's banner goes away. */

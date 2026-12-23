@@ -10,9 +10,10 @@ paste tokens.
 cd <repo> && ORCIE_DISK_DOCKER=1 ORCIE_DISK_IMAGE=<a local agent image, e.g. the one `docker images` shows for orcie-agent> \
   npx vitest run packages/server/test/agent-disks-linux.docker.test.ts packages/server/test/agent-disks.docker.test.ts
 ```
-Pass: 3 + 6 tests pass. It prints `agent-disks-linux: skipped: <reason>` and reports skipped (not failed) on a Mac, with no
-`/dev/loop-control`, or with rootless Docker; then do steps 1-2 and write the reason down. The test covers steps 3-5 below on
-a bare disk; steps 3-5 here check it again through the real server and a real agent.
+Pass: 3 + 6 tests pass. Where loop mounts can't work (no `/dev/loop-control`, rootless Docker, or `docker info` failing) both
+files report skipped, not failed, and print `agent-disks-linux: skipped: <reason>` and `agent-disks: skipped: <reason>` on
+stderr; then do steps 1-2 and write the reason down. On a Mac only the Linux file skips ("not Linux"). The tests cover steps 3-5
+below on a bare disk; steps 3-5 here check it again through the real server and a real agent.
 
 ## 1. Preflight says the right thing
 1. `sudo orcie setup --server` on a normal box. Pass: no "per-agent disk limits are off" note; `/etc/orcie/server.env` (the env

@@ -6,10 +6,10 @@ import { SignedOutError, type Api } from "./api";
 import type { AuditEntry } from "./contract";
 import { ago } from "./relativeTime";
 import { rowTitle } from "./PasswordsPage";
+import { bytesText } from "./exportImport";
 import type { ReactNode } from "react";
 import { t, useT, type TKey } from "./i18n";
 import { formatDate, FULL } from "./i18n/dates";
-import { DOWNLOAD_CAP_MAX_MB } from "./BrowserSettingsSection";
 
 const PAGE = 100;
 
@@ -79,6 +79,9 @@ const WORDS: Readonly<Record<string, TKey>> = {
   "browser.download_saved": "audit.kind.browser.download_saved",
   "browser.download_refused": "audit.kind.browser.download_refused",
   "browser.download_cap": "audit.kind.browser.download_cap",
+  "browser.download_asked": "audit.kind.browser.download_asked",
+  "browser.download_allowed": "audit.kind.browser.download_allowed",
+  "browser.download_allowance_used": "audit.kind.browser.download_allowance_used",
 };
 
 /**
@@ -87,7 +90,8 @@ const WORDS: Readonly<Record<string, TKey>> = {
  */
 export function capHint(kind: string, detail: string): string | undefined {
   if (kind !== "browser.download_refused" || !/per-file cap/.test(detail)) return undefined;
-  return t("audit.browser.capHint", { max: String(DOWNLOAD_CAP_MAX_MB) });
+  if (/owner was asked/.test(detail)) return undefined; // the owner has an ask for this one file on Needs you; raising the cap is not the step
+  return t("audit.browser.capHint"); // no number: the bound is the browser disk, which this page does not know
 }
 
 /** Plain words for a kind; an unknown kind is shown as it is, so nothing is hidden. */
@@ -467,6 +471,7 @@ function applyVault(parts: readonly DetailPart[], names: DetailNames): DetailPar
  * or person name. A missing thing reads "(deleted)" in the current language.
  */
 export function detailParts(kind: string, detail: string, names: DetailNames = NO_NAMES): DetailPart[] {
+  if (kind.startsWith("browser.download_")) detail = downloadSizes(kind, detail);
   if (kind === "agent.profile_changed" && detail.startsWith("fields: ")) return plain(detailWords(kind, detail));
   let parts: DetailPart[] = structuredParts(kind, detail, names) ?? plain(detail);
   if (kind === "vault.refused") {
@@ -480,6 +485,17 @@ export function detailParts(kind: string, detail: string, names: DetailNames = N
     return [{ text: title ? shortRequestQuestion(title) : deleted(), title: `#${m[1]}` }];
   });
   return parts;
+}
+
+/**
+ * #633: the server writes download sizes as raw bytes ("#3 3145728 bytes from host", or a trailing count on a saved file);
+ * the owner reads them as "3.0 MB" in their language.
+ */
+export function downloadSizes(kind: string, detail: string): string {
+  const size = (n: string) => (Number.isSafeInteger(Number(n)) ? bytesText(Number(n)) : n);
+  let out = detail.replace(/^(#\d+ )(\d+) bytes\b/, (_m, head: string, n: string) => head + size(n)); // asked, allowed: only the leading size
+  if (kind === "browser.download_saved") out = out.replace(/(\(file name chosen by the web page\) )(\d+)$/, (_m, head: string, n: string) => head + size(n));
+  return out;
 }
 
 /** Render detail parts; only an id's replacement carries a title tooltip with the raw id. */

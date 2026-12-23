@@ -15,7 +15,7 @@ import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { HostRunner } from "../src/domain/host-agents.js";
 import { HOST_TOOLS } from "../src/adapters/host-hook.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 let srv: RunningServer | undefined; const dirs: string[] = [];
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -267,6 +267,12 @@ describe("D114 host agents wired through the server", () => {
     expect((await fetch(`${url}/host-mcp`, { headers: { authorization: `Bearer ${k}` } })).status).toBe(405);
     expect((await post({}, JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "tools/list" }]))).status).toBe(400);
     expect((await post({}, JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).status).toBe(202);
+    // #642 [automapal-orcie-be-4]: a connector entry is routed with the same key and refusals; nothing ticked, nothing listed
+    const conn = (path: string, auth = `Bearer ${k}`, headers: Record<string, string> = {}) => fetch(`${url}/host-mcp/c/${path}`, { method: "POST", headers: { authorization: auth, "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    expect(await (await conn("my_notes")).json()).toMatchObject({ result: { tools: [] } });
+    expect(await (await conn("Bad")).json()).toMatchObject({ error: { message: "no such connector" } });
+    expect((await conn("my_notes", "Bearer orcie-host-" + "1".repeat(64))).status).toBe(401);
+    expect((await conn("my_notes", `Bearer ${k}`, { origin: "http://evil.example" })).status).toBe(404);
     // The switch off: no tools listed
     expect((await call("PUT", "/api/safety/host-agents", { on: false })).status).toBe(200);
     expect((await rpc(sess, "tools/list")).body?.result).toBeUndefined();

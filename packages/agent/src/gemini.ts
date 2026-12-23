@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import { lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, isBrowserTool, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { type ConnectorTools, connectorsNote, validConnectorTools } from "./connectors.js";
 import { CODEX_EXEC_TOOL } from "./codex.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -21,8 +22,21 @@ export const GEMINI_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter(
  * D102 relaxed mode, as for Codex (row D103: "D102 applies as it does to Codex"): the vault tools, and with web and browser on the
  * browser tools (the same named list as Claude's, never a prefix) and request_browser_help. The server still decides every call.
  */
-export const geminiToolAllowed = (tool: string, web = false, browser = false, relaxed = false) => GEMINI_ALLOWED_TOOLS.includes(tool)
-  || (relaxed && (VAULT_TOOL_NAMES.includes(tool) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL))));
+export const geminiToolAllowed = (tool: string, web = false, browser = false, relaxed = false, _limited = false, _skills = false, connectors: ReadonlySet<string> = NO_CONNECTORS) => GEMINI_ALLOWED_TOOLS.includes(tool)
+  || (relaxed && (VAULT_TOOL_NAMES.includes(tool) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL))))
+  // #642 slice 4: the turn's ticked connector tools; the hook reports them as `mcp__<server>__<tool>` (from mcp_context).
+  || connectors.has(tool);
+const NO_CONNECTORS: ReadonlySet<string> = new Set();
+/**
+ * #642 slice 4: the turn's connectors, as claudeArgs: none without tools. Throws on a malformed list. Each gets a bridge
+ * (mcp.ts in connector mode, the ticked tools only), its CLI names in tools.core and its own --allowed-mcp-server-names.
+ */
+export function geminiConnectors(input: RunInput): ConnectorTools {
+  if (input.connectorTools !== undefined && !validConnectorTools(input.connectorTools)) throw new Error("invalid connector tools");
+  return input.tools ? input.connectorTools ?? [] : [];
+}
+/** The CLI's name for a connector tool. Built directly: a server name may hold `_`, which cliName's pattern does not take. */
+const connectorCliName = (server: string, tool: string) => `mcp_${server}_${tool}`;
 const cliName = (t: string) => t.replace(/^mcp__([A-Za-z0-9-]+)__/, "mcp_$1_");
 /** The tool names the CLI is told about for a turn (tools.core): ours, and in relaxed mode the vault and, with a browser, its tools. */
 export function geminiCoreTools(input: { relaxed?: boolean | undefined; web?: boolean | undefined; browser?: boolean | undefined }): string[] {
@@ -68,14 +82,18 @@ export function geminiSettings(input: RunInput, opts: GeminiOpts = {}): Record<s
     ...(input.tools ? { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } : {}),
     // exec asks /decide itself before it runs (fails closed without these).
     ...(input.hook ? { AGENT_PORT: String(input.hook.port), ORCIE_HOOK_TOKEN: input.hook.token } : {}) };
+  const connectors = geminiConnectors(input);
   return {
     // An allowlist: only our MCP tools (the platform's, and exec), so no shell, no file tools, no web, no memory, no sub-agents,
     // and the model is not even told about the vault or the browser (measured: with core set, the model is offered exactly these).
-    tools: { core: geminiCoreTools(input) },
+    tools: { core: [...geminiCoreTools(input), ...connectors.flatMap((k) => k.tools.map((t) => connectorCliName(k.server, t.name)))] },
     hooks: opts.hookCommand ? geminiHooks(opts.hookCommand) : GEMINI_HOOKS, hooksConfig: { enabled: true }, security: { auth: { selectedType: GEMINI_AUTH_TYPE }, folderTrust: { enabled: false } },
     mcpServers: { orcie: { command: NODE_BIN, args: [opts.mcpPath ?? MCP_SERVER_PATH], env, trust: true },
       // D102 (c), as for Codex: the browser through the pipe to the sidecar's socket, only in relaxed mode with web and browser on.
-      ...(input.relaxed === true && input.web === true && input.browser === true ? { browser: { command: NODE_BIN, args: [...(opts.browserPipeArgs ?? [BROWSER_PIPE_PATH])], trust: true } } : {}) },
+      ...(input.relaxed === true && input.web === true && input.browser === true ? { browser: { command: NODE_BIN, args: [...(opts.browserPipeArgs ?? [BROWSER_PIPE_PATH])], trust: true } } : {}),
+      // #642 slice 4: the turn's tool URL and token only: no ORCIE_LOCAL_EXEC (exec is orcie's) and no hook token.
+      ...Object.fromEntries(connectors.map((k) => [k.server, { command: NODE_BIN, args: [opts.mcpPath ?? MCP_SERVER_PATH],
+        env: { ORCIE_TOOL_URL: input.tools!.url, ORCIE_TURN_TOKEN: input.tools!.token, ORCIE_CONNECTOR: k.server, ORCIE_TOOL_ALLOW: k.tools.map((t) => t.name).join(",") }, trust: true }])) },
     privacy: { usageStatisticsEnabled: false },
     telemetry: { enabled: false },
   };
@@ -91,6 +109,7 @@ export function geminiArgs(input: RunInput): string[] {
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
   return ["-m", input.model, "-o", "stream-json", "--skip-trust", "--approval-mode", "default", "--allowed-mcp-server-names", "orcie",
     ...(input.relaxed === true && input.web === true && input.browser === true ? ["--allowed-mcp-server-names", "browser"] : []),
+    ...geminiConnectors(input).flatMap((k) => ["--allowed-mcp-server-names", k.server]),
     ...(input.sessionId ? ["--resume", input.sessionId] : []), "-p", ""];
 }
 
@@ -147,7 +166,8 @@ export function writeGeminiHome(geminiHome: string, input: RunInput, opts: Gemin
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, "settings.json"), JSON.stringify(geminiSettings(input, opts)), { mode: 0o600 });
-  writeFileSync(join(dir, "GEMINI.md"), input.system ?? "", { mode: 0o600 });
+  const connectors = geminiConnectors(input);
+  writeFileSync(join(dir, "GEMINI.md"), [input.system, connectors.length > 0 ? connectorsNote(connectors) : undefined].filter((x) => x !== undefined).join("\n\n"), { mode: 0o600 });
   for (const f of ["oauth_creds.json", "google_accounts.json", "gemini-credentials.json"]) rmSync(join(dir, f), { force: true });
 }
 
@@ -179,5 +199,5 @@ export function createGeminiRunner(opts: GeminiOpts & { bin?: string; cwd?: stri
       signal.removeEventListener("abort", kill);
       kill();
     }
-  }, geminiToolAllowed);
+  }, geminiToolAllowed, { connectorsWhenLimited: true });
 }

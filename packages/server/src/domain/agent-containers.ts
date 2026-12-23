@@ -28,6 +28,8 @@ export interface AgentContainers {
   useBrowser(browserFor: (agentId: string) => boolean): void;
   /** D71: whether the agent's container gets sudo (the owner's switch). */
   useSudo?(sudoFor: (agentId: string) => boolean): void;
+  /** #642: the agent's current skills snapshot (a folder Orcie wrote, and its SHA-256), asked at every start; mounted read-only for Claude Code agents. */
+  useSkills?(skillsFor: (agentId: string) => { readonly dir: string; readonly hash: string } | undefined): void;
   /** D152: whether the last start of this sudo agent's container found /etc/ld.so.preload non-empty (or could not read it); the vault is refused for the turn then. */
   tampered?(agentId: string): boolean;
   /** D102: whether relaxed mode is on, asked at every start: then a Codex agent can have its browser too (RELAXED_BROWSER_PROVIDERS). */
@@ -50,6 +52,12 @@ export interface AgentContainers {
   freeMemoryMb(): Promise<number | undefined>;
   /** A raw RFB stream to the agent's browser (live view); undefined when it has none running. */
   browserLive(agentId: string): Promise<import("../ports.js").BrowserLiveStream | undefined>;
+  /** #642 slice 3: starts (or keeps) the agent's connector sidecar; fingerprint is the pinned servers and their env values (HMAC label only). Author: [automapal-orcie-be-2] */
+  startConnectors?(agentId: string, fingerprint: Readonly<Record<string, string>>): Promise<void>;
+  /** One stdio pipe to a fresh `ctl.mjs` in the connector sidecar; undefined when it isn't running. */
+  connectorPipe?(agentId: string): Promise<import("../ports.js").BrowserLiveStream | undefined>;
+  /** Removes the connector sidecar, its network and its cache volume. */
+  removeConnectors?(agentId: string): Promise<void>;
   /** The sidecar container's own state (running, exited or missing); undefined when the runtime can't tell. */
   inspectBrowser(agentId: string): Promise<{ state: "running" | "exited" | "missing" } | undefined>;
   /** One control command to the agent's browser sidecar; undefined when it has none. */
@@ -103,6 +111,8 @@ export function createAgentContainers(opts: {
   cpus?: number; memoryMb?: number; user?: string;
   /** The browser sidecar's image and seccomp profile; without them no agent gets a browser. */
   browser?: { image: string; seccompProfile: string };
+  /** #642 slice 3: the connector sidecar's image, and the egress proxy's image (the browser image runs it). */
+  connectors?: { image: string; egressImage: string };
   /**
    * This server's build ("<version>+<commit>", from `orcie up`). When set, an image whose build label differs is refused:
    * an upgrade without setup must not run agents on images that lack the fixes since (lead on 0.0.37).
@@ -133,6 +143,7 @@ export function createAgentContainers(opts: {
   let limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined = () => undefined;
   let browserFor: (agentId: string) => boolean = () => false;
   let sudoFor: (agentId: string) => boolean = () => false;
+  let skillsFor: (agentId: string) => { readonly dir: string; readonly hash: string } | undefined = () => undefined;
   let relaxedOn: () => boolean = () => false;
   // D152: agents whose sudo container had a non-empty /etc/ld.so.preload at its last start (a root agent could preload a library into the hook's node).
   const tamperedIds = new Set<string>();
@@ -153,6 +164,7 @@ export function createAgentContainers(opts: {
     token,
     useLimits(fn) { limitsFor = fn; },
     useSudo(fn) { sudoFor = fn; },
+    useSkills(fn) { skillsFor = fn; },
     tampered: (agentId) => tamperedIds.has(agentId),
     useRelaxed(fn) { relaxedOn = fn; },
     useKnown(fn) { opts.knownAgents?.(fn); },
@@ -216,6 +228,14 @@ export function createAgentContainers(opts: {
     async freeMemoryMb() { try { return await opts.runtime.freeMemoryMb?.(); } catch { return undefined; } },
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
     async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
+    async startConnectors(agentId, fingerprint) {
+      if (!opts.connectors) throw new Error("this server has no connectors image; run setup again");
+      if (!opts.runtime.startConnectors) throw new Error("this runtime can't run local connectors");
+      await requireBuild(opts.connectors.image);
+      await opts.runtime.startConnectors({ agentId, image: opts.connectors.image, egressImage: opts.connectors.egressImage, fingerprint, ...(opts.user ? { user: opts.user } : {}) });
+    },
+    async connectorPipe(agentId) { return opts.runtime.connectorPipe?.(agentId); },
+    async removeConnectors(agentId) { await opts.runtime.removeConnectors?.(agentId); },
     async inspectBrowser(agentId) { try { return await opts.runtime.inspectBrowser?.(agentId); } catch { return undefined; } },
     async browserControl(agentId, command, timeoutMs) { return opts.runtime.browserControl?.(agentId, command, timeoutMs); },
     async egressHold(agentId, hosts) { return opts.runtime.egressHold ? opts.runtime.egressHold(agentId, hosts).catch(() => false) : true; },
@@ -280,6 +300,7 @@ export function createAgentContainers(opts: {
           browser = undefined;
         }
       }
+      const skills = image === opts.image ? skillsFor(agentId) : undefined;
       const info = await opts.runtime.ensure({
         ...(browser ? { browser } : {}),
         agentId, image, storageDir, env: { AGENT_TOKEN: t, AGENT_PORT: "7000" },
@@ -287,6 +308,8 @@ export function createAgentContainers(opts: {
         ...(opts.user ? { user: opts.user } : {}),
         ...diskOf(dataGbOf(agentId)),
         ...(sudoFor(agentId) ? { sudo: true } : {}),
+        // #642 slice 1: skills load through Claude Code's --plugin-dir, so only agents on the Claude Code image get the snapshot.
+        ...(skills ? { skills } : {}),
       });
       // D152: root can write /etc/ld.so.preload (not an Orcie file, so not read-only); cleared at the start, checked at every start.
       // Exit 0 = absent or empty. Anything else, or a failed check, counts as tampered (fails closed).

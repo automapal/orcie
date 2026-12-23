@@ -14,9 +14,9 @@ import { keepAlive } from "./keep-alive.js";
 import { isHashedAsset, pickEncoding, precompressed, staticCacheControl } from "./static-files.js";
 import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEqual, verify as edVerify, createPublicKey, randomUUID } from "node:crypto";
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
-import { extname, join, resolve, sep } from "node:path";
+import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { DoctorBody, ExportView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
+import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, RefreshMcpView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
@@ -154,6 +154,13 @@ import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteDownloads } from "../sqlite-downloads.js";
+import { openSqliteSkills } from "../sqlite-skills.js";
+import { openSqliteMcpConnectors, type ConnectorRow, type HeaderSecret, type StdioDef } from "../sqlite-mcp-connectors.js";
+import { callMcpTool, callToolOn, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, listToolsOn, McpError, MCP_LIMITS, openStdioMcp, stdioPin, stdioRefusal, type Fetch, type McpSession } from "../../domain/mcp-connectors.js";
+import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
+import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS } from "../../domain/activity.js";
+import { CONNECTOR_TIMEOUT_MS } from "../../domain/tool-gate.js";
+import { buildSnapshot, claudeConfigDir, diffFiles, discoverSkills, pickFiles, pruneSnapshots, skillsRoot, SkillsRefused, snapshotDir, snapshotFiles, type FoundSkill, type SkillRefusal } from "../../domain/skills.js";
 import { createDownloadPump, humanSize } from "../../domain/browser-downloads.js";
 import { REQUEST_LIMITS } from "@orcie/contract";
 import { openSqliteTasks } from "../sqlite-tasks.js";
@@ -161,7 +168,7 @@ import { createTaskTools } from "../../domain/task-tools.js";
 import { openSqliteSelfEdit } from "../sqlite-self-edit.js";
 import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
-import { answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
+import { agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
 import type { RequestTools } from "../../domain/agent-tools.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
@@ -220,6 +227,12 @@ export interface ServerOptions {
   readonly webDir?: string;
   /** Test-only fake sign-in as the owner. Refused in public mode and from non-local requests. */
   readonly testLogin?: boolean;
+  /** #642: the Claude Code config folder the owner's skills are read from (default CLAUDE_CONFIG_DIR, else ~/.claude). Tests set it. */
+  readonly skillsConfigDir?: string;
+  /** #642 slice 2: the ~/.claude.json the owner's MCP servers are read from (default claudeJsonPath()). Tests set it. */
+  readonly mcpClaudeJson?: string;
+  /** #642 slice 2: how the server reaches a remote connector (default fetch). Tests set a fake. */
+  readonly mcpFetch?: Fetch;
   /** The machine's size, for refusing a per-agent request the host cannot give. Defaults to this machine. */
   readonly hostResources?: HostResources;
   /** Creates the HR agent on this provider if it does not exist. The provider must be registered. */
@@ -639,6 +652,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     audit.record({ kind: "export.refused", detail: "two-step sign-in not set up or not passed" }, clock.now());
     return send(res, 403, { error: "export and import need two-step sign-in set up and passed", code: "2fa_setup_required" });
   };
+  // #642: a folder the owner names for skills is absolute, with no control characters; at most SKILL_FOLDERS_MAX are kept.
+  const SKILL_FOLDERS_MAX = 20;
+  // eslint-disable-next-line no-control-regex
+  const skillFolderOk = (f: string) => isAbsolute(f) && f.length <= 4096 && !/[\u0000-\u001f\u007f]/.test(f);
+  /** #642: each picked name's folder (the first pickable skill found by that name); a name not found or refused is refused. */
+  const skillPick = (found: readonly FoundSkill[], names: readonly string[]) => {
+    const ok: Array<{ name: string; dir: string }> = [], refused: SkillRefusal[] = [];
+    for (const n of names) {
+      const all = found.filter((s) => s.name === n), s = all.find((x) => !x.refused);
+      if (s) ok.push({ name: n, dir: s.dir });
+      else refused.push({ name: n.slice(0, 64), reason: all[0]?.refused ?? "not found", code: all[0]?.refusedCode ?? "not_found" });
+    }
+    return { ok, refused };
+  };
   // D131 slice 3: uploaded bundles, their previews and the kept key, in memory; <data>/imports wiped at start.
   const imports = createImports({ dataDir: opts.dataDir, workspaceId, now: () => clock.now().getTime() });
   const importHost = async () => {
@@ -666,6 +693,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     folderRefusal: (folder) => hostFolderRefusal(folder, { home: opts.hostHome ?? homedir(), dataDir: opts.dataDir, realpath: hostRealDir }),
     hookUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_HOOK_PATH),
     mcpUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_MCP_PATH),
+    connectors: (id) => mcpOffered(id),
+    skills: (id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; },
     linked: (id) => control.hostLink?.(id),
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
   }) : undefined;
@@ -746,6 +775,82 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   opts.containers?.useAccount?.((id) => store.agent(id)?.providerAccountId);
   opts.containers?.useBrowser((id) => browserAvailable && store.agent(id)?.browser === true);
   opts.containers?.useSudo?.((id) => store.agent(id)?.sudo === true);
+  // #642: the owner's picked skills, as a read-only snapshot under <data>/skills/<agent>/<hash> (domain/skills.ts).
+  const skillStore = openSqliteSkills(opts.dataDir);
+  // #642 slice 2 [automapal-orcie-be-3]: the owner's remote MCP connectors (docs/design/agent-skills-mcp.md §3). The server is the
+  // MCP client: the URL and the header (built from the vault entry the owner mapped) never reach the agent or its container.
+  const mcpStore = openSqliteMcpConnectors(opts.dataDir);
+  const mcpFetch: Fetch = opts.mcpFetch ?? ((u, init) => fetch(u, init));
+  const mcpFound = (folders: readonly string[]) => discoverMcp({ ...(opts.mcpClaudeJson ? { claudeJson: opts.mcpClaudeJson } : {}), folders });
+  /** The connector's tools an agent has ticked, as still listed by the last Refresh. */
+  const mcpOffered = (agentId: string) => mcpStore.agent(agentId).flatMap((p) => {
+    const row = mcpStore.get(p.server);
+    const tools = (row?.tools ?? []).filter((t) => p.tools.includes(t.name)).map((t) => ({ name: t.name, inputSchema: t.inputSchema, ...(t.description ? { description: t.description } : {}) }));
+    return tools.length ? [{ server: p.server, tools }] : [];
+  });
+  /** The header values for a connector, from the vault at call time (a vault entry removed since: refused). */
+  const mcpHeaders = (headers: Readonly<Record<string, HeaderSecret>>): { headers: Record<string, string>; secrets: string[] } => {
+    if (!vault) throw new McpError("the vault is not open", "vault_closed");
+    const out: Record<string, string> = {}, secrets: string[] = [];
+    for (const [h, m] of Object.entries(headers)) {
+      let secret: string;
+      try { secret = vault.secretFor(m.entry); } catch { throw new McpError(`the vault entry for the ${h} header can't be used`, "entry_unusable"); }
+      out[h] = m.bearer ? `Bearer ${secret}` : secret;
+      secrets.push(secret);
+    }
+    return { headers: out, secrets };
+  };
+  /** The connector's own secret never comes back in its output (it may not be in the agent's redaction list). */
+  const hideSecrets = (text: string, secrets: readonly string[]) => secrets.filter((x) => x.length >= 4).reduce((t, x) => t.split(x).join("[hidden]"), text);
+  // #642 slice 3 [automapal-orcie-be-2]: local (stdio) connectors run in the agent's connector sidecar. The env values come from
+  // the vault at each start and travel on the exec's stdin (never argv, the container's env or a label); output is cleaned of them.
+  const stdioEnv = (env: StdioDef["env"]): { env: Record<string, string>; secrets: string[] } => {
+    if (!vault) throw new McpError("the vault is not open", "vault_closed");
+    const out: Record<string, string> = {}, secrets: string[] = [];
+    for (const [n, m] of Object.entries(env)) {
+      let secret: string;
+      try { secret = vault.secretFor(m.entry); } catch { throw new McpError(`the vault entry for ${n} can't be used`, "entry_unusable"); }
+      out[n] = secret; secrets.push(secret);
+    }
+    return { env: out, secrets };
+  };
+  /** The sidecar's fingerprint part for one server: its pin and env values, hashed (the runtime HMACs the whole into a label). */
+  const stdioPrint = (def: StdioDef, env: Readonly<Record<string, string>>) =>
+    createHash("sha256").update(JSON.stringify([def.pin, Object.keys(env).sort().map((k) => [k, env[k]])])).digest("hex");
+  /** Starts one server process in the agent's sidecar, runs `fn` on its session, and ends it. Errors never carry a secret. */
+  const stdioRun = async <T>(agentId: string, def: StdioDef, e: { env: Record<string, string>; secrets: string[] }, fn: (s: McpSession) => Promise<T>): Promise<T> => {
+    let session: (McpSession & { close(): void }) | undefined;
+    try {
+      const pipe = await opts.containers?.connectorPipe?.(agentId);
+      if (!pipe) throw new McpError("the agent's connector sidecar is not running", "sidecar_unavailable");
+      pipe.write(Buffer.from(`${JSON.stringify({ command: def.command, args: def.args, env: e.env })}\n`));
+      session = await openStdioMcp({ write: (d) => pipe.write(Buffer.from(d)), onData: (fn) => pipe.onData(fn), onEnd: (fn) => pipe.onEnd(fn), close: () => pipe.close() }, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS));
+      return await fn(session);
+    } catch (err) {
+      throw new McpError(hideSecrets(err instanceof McpError ? err.message : "the connector did not answer", e.secrets), err instanceof McpError ? err.code : "no_answer");
+    } finally { session?.close(); }
+  };
+  /** A stdio row is used only while its pin still matches what it holds and it would still pass the refusal rules. */
+  const stdioStillOk = (d: StdioDef) => stdioPin(d.command, d.args, Object.keys(d.env)) === d.pin && stdioRefusal(d.command, d.args, Object.keys(d.env)) === undefined;
+  const mcpCall = async (agentId: string, server: string, tool: string, args: unknown): Promise<string> => {
+    const row = mcpStore.get(server);
+    if (!row || !row.tools.some((t) => t.name === tool)) throw new Error("this connector tool is not turned on for this agent");
+    if (row.stdio) {
+      if (!stdioStillOk(row.stdio)) throw new Error("this local connector's approved definition doesn't check out: press Refresh");
+      const env = stdioEnv(row.stdio.env);
+      try { return hideSecrets(await stdioRun(agentId, row.stdio, env, (s) => callToolOn(s, tool, args)), env.secrets); }
+      catch (e) { throw new Error(e instanceof McpError ? e.message : "the connector did not answer"); }
+    }
+    const h = mcpHeaders(row.headers);
+    try { return hideSecrets(await callMcpTool(mcpFetch, row.url, h.headers, tool, args, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS)), h.secrets); }
+    catch (e) { throw new Error(hideSecrets(e instanceof McpError ? e.message : "the connector did not answer", h.secrets)); }
+  };
+  const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => ({
+    name: r.name, host: r.stdio ? "" : new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
+    ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: r.stdio.args, env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
+    tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}) })),
+  });
+  opts.containers?.useSkills?.((id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; });
   // D58(d), lead's decision on #96: an agent whose browser can't start safely still runs, with the browser off. The owner is told
   // once in the agent's DM (again only after a clean start), and every refusal is audited with fixed words, never sidecar output.
   if (opts.hrProviderId !== undefined) {
@@ -897,7 +1002,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const size = f.size > 0 ? humanSize(f.size) : "size unknown";
       const title = `Allow ${name} (${size}) from ${host}?`.slice(0, REQUEST_LIMITS.titleMax);
       const body = `${agent.name}'s browser downloaded a file over the ${downloads.maxMb()} MB per-file cap. Approve to let this one file from ${f.url.slice(0, 1500)} through, up to ${downloadLimitMb()} MB (the browser disk); it still counts against the agent's storage quota. The file name and address come from the web page.`;
-      const r = requests.ask(agentId, agent.dmId, { kind: "approval", title, body, urgency: "normal", action }, true, clock.now());
+      const r = requests.ask(agentId, agent.dmId, { kind: "approval", title, body, urgency: "normal", action,
+        download: { name, ...(f.size > 0 ? { bytes: f.size } : {}), host, capMb: downloads.maxMb(), limitMb: downloadLimitMb() } }, true, clock.now());
       if (!("request" in r) || !r.request) return false;
       if (!r.existing) downloads.addAsk(r.request.id, agentId, { url: f.url, name: clean, size: f.size });
       else if (!downloads.ask(r.request.id)) return false; // same title, but not a download ask of ours
@@ -929,6 +1035,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   });
   const sidecarSweep = setInterval(() => { void sidecars.sweep().catch(() => undefined); }, 30_000);
   sidecarSweep.unref();
+  // #642 slice 3 [automapal-orcie-be-2]: the per-agent connector sidecar for local (stdio) connectors, leased per turn and
+  // stopped once idle, like the browser sidecar (docs/design/agent-skills-mcp.md §2.2, §6).
+  const connectorSidecars = createConnectorSidecars({
+    port: {
+      startConnectors: (id, fp) => (opts.containers?.startConnectors ? opts.containers.startConnectors(id, fp) : Promise.reject(new Error("this runtime can't run local connectors"))),
+      removeConnectors: (id) => opts.containers?.removeConnectors?.(id) ?? Promise.resolve(),
+    },
+    clock,
+  });
+  const connectorSweep = setInterval(() => { void connectorSidecars.sweep().catch(() => undefined); }, 30_000);
+  connectorSweep.unref();
+  /** For one turn: leases the sidecar for the agent's offered stdio servers; a server whose vault entry fails is left out. */
+  const connectorsLocal = async (agentId: string, servers: readonly string[]) => {
+    const drop = new Set<string>(), fp: Record<string, string> = {};
+    for (const sv of servers) {
+      const d = mcpStore.get(sv)?.stdio;
+      if (!d) continue;
+      if (!stdioStillOk(d)) { drop.add(sv); continue; }
+      try { fp[sv] = stdioPrint(d, stdioEnv(d.env).env); } catch { drop.add(sv); }
+    }
+    if (Object.keys(fp).length === 0) return { drop, release: () => undefined };
+    const l = await connectorSidecars.lease(agentId, fp);
+    if (!l.ok) for (const sv of Object.keys(fp)) drop.add(sv);
+    return { drop, release: l.release, ...(l.note ? { note: l.note } : {}) };
+  };
   opts.containers?.useDownloadMaxMb?.(() => downloads.maxMb());
   opts.containers?.useBrowserOff?.((agentId, off) => {
     dropThumbs(agentId);
@@ -1025,7 +1156,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     notice: (conversationId, text, reason) => roomLine(conversationId, text, reason, true),
     selfOrg: () => selfOrgLabel(),
     notifyOrgAdded: ({ conversationId, roomId, roomName, hostOrg, newOrg }) => {
-      const r = requests.ask("platform", conversationId, { kind: "fyi", title: `${hostOrg} shared this room with ${newOrg}`, urgency: "normal", conversationId, detail: { kind: "room_org_added", roomId, roomName, hostOrg, newOrg, createdAt: clock.now().toISOString(), state: "open" } } as never, true, clock.now());
+      const r = requests.ask("platform", conversationId, { kind: "fyi", title: `${hostOrg} shared this room with ${newOrg}`, urgency: "normal", conversationId, detail: { kind: "room_org_added", roomId, roomName, hostOrg, newOrg, createdAt: clock.now().toISOString(), state: "open" } }, true, clock.now());
       if ("request" in r && r.request) publishRequest(r.request);
     },
     // C4 guest turns: the host named these of our agents; each runs the mirror's turn (no tools, tainted, guestHook below).
@@ -1884,7 +2015,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const r = requests.get(id);
         // An agent reads its own requests only (05.7): another agent's id reads exactly like a missing one.
         if (!r || r.agentId !== ctx.agentId) throw new Error("no request of yours with that id");
-        return JSON.stringify(r);
+        return JSON.stringify(agentRequestView(r));
       }
       const a = toolArgs(args, ["id", "action"]);
       const id = requestId(a["id"]);
@@ -2162,13 +2293,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
     l.release(); return { ok: false, release: () => undefined }; // D69: a sidecar that can't be told the hold stays closed; no browser
   } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false,
-    ...(opts.containers ? { browserCalls: async (agentId: string) => (await opts.containers!.browserControl(agentId, { cmd: "calls" }, BROWSER_CALLS_MS))?.["calls"] } : {}), downloads: { has: (aid) => downloads.has(aid), pump: (aid) => downloadPump.run(aid) }, relaxed: (cid, aid) => relaxedFor(cid, aid), turnCharged: (aid, cid, day, t, a) => { const pd = store.peerDmOf(cid); if (pd) sharedAgents.addPeerUsage(aid, pd.peerId, day, t, a); }, reminders, control, enforceDailyLimits: limitsOn, activity, turns, providerSignedOut,
+    ...(opts.containers ? { browserCalls: async (agentId: string) => (await opts.containers!.browserControl(agentId, { cmd: "calls" }, BROWSER_CALLS_MS))?.["calls"] } : {}), downloads: { has: (aid) => downloads.has(aid), pump: (aid) => downloadPump.run(aid), names: (aid) => downloads.list(aid).map((r) => r.name) }, relaxed: (cid, aid) => relaxedFor(cid, aid), turnCharged: (aid, cid, day, t, a) => { const pd = store.peerDmOf(cid); if (pd) sharedAgents.addPeerUsage(aid, pd.peerId, day, t, a); }, reminders, control, enforceDailyLimits: limitsOn, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error"),
@@ -2899,13 +3030,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         return send(res, r.status, r.allow ? { allow: true } : { allow: false, reason: r.reason ?? "refused" });
       }
       // Slice 2b: Orcie's tools over MCP, under the same rules. No event stream: a GET (or a DELETE) answers 405, as the transport allows.
-      if (path === HOST_MCP_PATH) {
+      // #642 [automapal-orcie-be-4]: and one entry per connector, /host-mcp/c/<server>, under the same rules.
+      const connectorEntry = path.startsWith(`${HOST_MCP_PATH}/c/`) ? path.slice(HOST_MCP_PATH.length + 3) : undefined;
+      if (path === HOST_MCP_PATH || connectorEntry !== undefined) {
         if (pub || ts || lan || !hostHook || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
         if (req.method !== "POST") { req.resume(); res.writeHead(405, { Allow: "POST", "Content-Length": 0 }); res.end(); return; }
         const auth = req.headers.authorization ?? "";
         const body = await readJson(req);
         if (!body.ok) return send(res, body.status, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "the request could not be read" } });
-        const r = await hostMcpHandle(hostHook, auth.startsWith("Bearer ") ? auth.slice(7) : undefined, body.value);
+        const r = await hostMcpHandle(hostHook, auth.startsWith("Bearer ") ? auth.slice(7) : undefined, body.value, connectorEntry);
         return send(res, r.status, r.body);
       }
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
@@ -3228,7 +3361,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
           if (key === "GET /api/test/turns") {
             return send(res, 200, { turns: defaultFake.turns.map((t) => ({
-              agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults, restricted: t.restricted === true, relaxed: t.relaxed === true, web: t.web === true, browser: t.browser === true, images: t.images?.length ?? 0,
+              seq: t.seq, agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults, restricted: t.restricted === true, relaxed: t.relaxed === true, web: t.web === true, browser: t.browser === true, images: t.images?.length ?? 0,
             })) });
           }
           if (key === "POST /api/test/script") {
@@ -4568,12 +4701,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // Owner decision #142: two-step is optional. A typed skip at the terminal is kept (a file in the data folder), and the cloud
           // address then lets that owner in on the account alone, until they enrol; enrolling deletes it (see local-confirm).
           const cb = await readJson(req);
-          if (cb.ok && typeof cb.value === "object" && cb.value !== null && (cb.value as Record<string, unknown>)["twoStep"] === "skip" && !twofa.enrolled()) {
+          const skip = cb.ok && typeof cb.value === "object" && cb.value !== null && (cb.value as Record<string, unknown>)["twoStep"] === "skip" && !twofa.enrolled();
+          if (skip) {
             writeFileSync(twoStepSkipFile, "skip\n", { mode: 0o600 });
             audit.record({ kind: "2fa.skipped_at_connect", detail: "owner chose cloud sign-in without two-step" }, clock.now());
           }
           await bindConnected(flow, cf.instanceId, cf.name, cf.sub, cf.email);
-          if (flow.failed) return send(res, 409, { error: flow.failed, code: flow.failed });
+          // #180: a refused bind keeps nothing, the skip included; a later Connect from the web would otherwise inherit it.
+          if (flow.failed) { if (skip) rmSync(twoStepSkipFile, { force: true }); return send(res, 409, { error: flow.failed, code: flow.failed }); }
           return send(res, 200, { state: "done", name: cf.name });
         }
         case "POST /api/2fa/local-status": {
@@ -4766,8 +4901,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #211: the vault check is the owner's only. For anyone else a "saved password" refusal would confirm a guess they chose.
           const parsed = parsePostBody(body.value, isOwner ? holdsVaultSecret : undefined);
           if (!parsed.ok) return send(res, 400, { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
-          // A member's post is text only: no thread parent, no attachments.
-          if (!isOwner && (parsed.value.parentSeq !== undefined || parsed.value.attachmentIds)) return send(res, 400, { error: "members post text only" });
+          // A member's post is text only: no attachments. #157 (spec 04.5b): a member may reply in a thread, but only under a parent
+          // they can see; one still pending or failed in delivery is refused exactly like an unknown one, before anything is stored or counted.
+          if (!isOwner && parsed.value.attachmentIds) return send(res, 400, { error: "members post text only" });
+          if (!isOwner && parsed.value.parentSeq !== undefined) {
+            const p = store.messageBySeq?.(id!, parsed.value.parentSeq);
+            const top = p?.parentSeq !== undefined ? store.messageBySeq?.(id!, p.parentSeq) : p; // a reply to a reply goes under the top-level message
+            if (!p || !top || !deliveryVisible(p.delivery, "other") || !deliveryVisible(top.delivery, "other")) return send(res, 400, { error: "parentSeq is not a message of this conversation", code: "bad_parent" });
+          }
           // L2.4 (spec 04 section 5): 20 posts a minute and 200 an hour per member, counted in the database so a restart does not reset them.
           // Checked after the body is valid, so a malformed post costs nothing, and only a post that goes on is counted.
           if (!isOwner) {
@@ -5343,6 +5484,240 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           return send(res, 200, agentView(a));
         }
+        // #642 slice 1 (docs/design/agent-skills-mcp.md §4): the owner's skills picker. Owner only, with the second step passed, on
+        // the local address too: it reads the owner's ~/.claude. A skill's folder on the owner's box is never sent.
+        case "GET /api/local/skills": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const a = store.agent(url.searchParams.get("agentId") ?? "");
+          if (!a) return send(res, 404, { error: "not_found", code: "not_found" });
+          const row = skillStore.get(a.id);
+          const asked = url.searchParams.getAll("folder");
+          if (asked.some((f) => !skillFolderOk(f))) return send(res, 400, { error: "a folder must be an absolute path", code: "bad_folder" });
+          const folders = [...new Set([...(row?.folders ?? []), ...asked])].slice(0, SKILL_FOLDERS_MAX);
+          const found = discoverSkills({ configDir: opts.skillsConfigDir ?? claudeConfigDir(), folders });
+          const names = url.searchParams.has("name") ? url.searchParams.getAll("name") : [...(row?.names ?? [])];
+          const pick = skillPick(found, names);
+          const diff = diffFiles(row ? snapshotFiles(snapshotDir(opts.dataDir, a.id, row.hash)) : new Map(), pickFiles(pick.ok));
+          const view: LocalSkillsView = { skills: found.map(({ dir: _dir, ...s }) => s), picked: [...(row?.names ?? [])], folders, ...(row ? { hash: row.hash } : {}), diff };
+          return send(res, 200, view);
+        }
+        // #642: the owner's pick for an agent. A new snapshot is made, the agent restarts with it, and the old one is deleted after.
+        case "PUT /api/agents/:id/skills": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          const strs = (v: unknown, max: number) => Array.isArray(v) && v.length <= max && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 4096);
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => k !== "names" && k !== "folders") || !strs(b["names"], 200)
+            || (b["folders"] !== undefined && !strs(b["folders"], SKILL_FOLDERS_MAX))) {
+            return send(res, 400, { error: "send {names: string[], folders?: string[]}", code: "bad_body" });
+          }
+          const folders = [...new Set((b["folders"] as string[] | undefined) ?? [])];
+          if (folders.some((f) => !skillFolderOk(f))) return send(res, 400, { error: "a folder must be an absolute path", code: "bad_folder" });
+          const a = store.agent(id ?? "");
+          if (!a) return send(res, 404, { error: "not_found", code: "not_found" });
+          // #642 slice 4 [automapal-orcie-be-4]: a host agent gets the snapshot through --plugin-dir at its next session start;
+          // a linked one runs the owner's own Claude Code (no hook, no plugin of Orcie's), so its skills are the owner's.
+          const host = a.providerId === HOST_PROVIDER;
+          if (!hasContainer(a) && !host) return send(res, 409, NO_CONTAINER(a));
+          if (host && control.hostLink?.(a.id)) return send(res, 409, { error: "this agent is linked to a tmux session you started, which uses your own skills", code: "host_linked" });
+          const names = b["names"] as string[];
+          const before = skillStore.get(a.id);
+          const restart = (after: () => void) => {
+            if (host) {
+              router.stop(a.id);
+              const p = (hostSessions?.stop(a.id) ?? Promise.resolve()).catch(() => undefined).then(after).finally(() => pending.delete(p));
+              pending.add(p);
+              return;
+            }
+            if (!opts.containers) { after(); return; }
+            router.stop(a.id);
+            const p = opts.containers.ensure(a.id).then(after, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+            pending.add(p);
+          };
+          if (names.length === 0) {
+            if (skillStore.remove(a.id)) {
+              audit.record({ kind: "skills.snapshot", agentId: a.id, detail: "removed" }, clock.now());
+              restart(() => { pruneSnapshots(opts.dataDir, a.id, undefined); });
+            }
+            const view: AgentSkillsView = { names: [], folders: [], files: 0 };
+            return send(res, 200, view);
+          }
+          const pick = skillPick(discoverSkills({ configDir: opts.skillsConfigDir ?? claudeConfigDir(), folders }), names);
+          if (pick.refused.length) return send(res, 409, { error: "some skills can't be copied", code: "skills_refused", refused: pick.refused });
+          let snap;
+          try { snap = buildSnapshot(opts.dataDir, a.id, pick.ok); } catch (e) {
+            if (e instanceof SkillsRefused) return send(res, 409, { error: "some skills can't be copied", code: "skills_refused", refused: e.refused });
+            throw e;
+          }
+          const row = skillStore.set(a.id, snap.names, snap.hash, clock.now(), folders);
+          if (before?.hash !== snap.hash || before.names.join() !== snap.names.join()) {
+            audit.record({ kind: "skills.snapshot", agentId: a.id, detail: `${snap.hash.slice(0, 12)}, ${snap.names.length} skills, ${snap.files} files` }, clock.now());
+            restart(() => { pruneSnapshots(opts.dataDir, a.id, snap.hash); skillStore.clearPrev(a.id); });
+          }
+          const view: AgentSkillsView = { names: row.names, folders: row.folders, hash: row.hash, files: snap.files };
+          return send(res, 200, view);
+        }
+        // #642 slice 2 [automapal-orcie-be-3] (docs/design/agent-skills-mcp.md §4): the owner's MCP servers, found read-only, the
+        // connectors the owner connected, and (with agentId) the agent's ticks. Owner, second step. Never a URL or a header value.
+        case "GET /api/local/mcp": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const asked = url.searchParams.getAll("folder");
+          if (asked.length > SKILL_FOLDERS_MAX || asked.some((f) => !skillFolderOk(f))) return send(res, 400, { error: "a folder must be an absolute path", code: "bad_folder" });
+          const agentId = url.searchParams.get("agentId");
+          const a = agentId !== null ? store.agent(agentId) : undefined;
+          if (agentId !== null && !a) return send(res, 404, { error: "not_found", code: "not_found" });
+          const found = mcpFound(asked);
+          // #642 slice 3: a local connector whose definition in the owner's config no longer matches its pin is "changed" (the pin
+          // stays in use until Refresh). Gone or refused there: also changed.
+          const changed = (r: ConnectorRow) => !!r.stdio && found.find((f) => f.name === r.name)?.pin !== r.stdio.pin;
+          const view: LocalMcpView = { servers: found.map(foundView), connectors: mcpStore.list().map((r) => mcpConnectorView(r, changed(r))), ...(a ? { picked: mcpStore.agent(a.id) } : {}) };
+          return send(res, 200, view);
+        }
+        // #642 slice 2: connects (or reconnects) a connector: maps each header to a vault entry, lists its tools with that secret,
+        // and keeps the list. A server from the owner's config takes its URL from there; `url` is only for one that isn't.
+        case "POST /api/mcp-connectors/:name/refresh": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          const name = hit.params["name"] ?? "";
+          if (!CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") || RESERVED_CONNECTORS.has(name)) return send(res, 400, { error: "a connector name must be lower-case letters, digits, - or _ (at most 32), and not Orcie's own", code: "bad_name" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => k !== "secrets" && k !== "url" && k !== "folders" && k !== "agentId")) return send(res, 400, { error: "send {secrets?, url?, folders?, agentId?}", code: "bad_body" });
+          const folders = b["folders"];
+          if (folders !== undefined && (!Array.isArray(folders) || folders.length > SKILL_FOLDERS_MAX || !folders.every((f) => typeof f === "string" && skillFolderOk(f)))) return send(res, 400, { error: "a folder must be an absolute path", code: "bad_folder" });
+          const rawSecrets = b["secrets"];
+          if (rawSecrets !== undefined && (typeof rawSecrets !== "object" || rawSecrets === null || Array.isArray(rawSecrets))) return send(res, 400, { error: "secrets maps a header to {entry, bearer?}", code: "bad_body" });
+          const before = mcpStore.get(name);
+          const found = mcpFound((folders as string[] | undefined) ?? []).find((f) => f.name === name); // the first is the one used
+          if (found?.refused) return send(res, 409, { error: found.refused, code: "connector_refused", ...(found.refusedCode ? { reason: found.refusedCode } : {}) });
+          // #642 slice 3 [automapal-orcie-be-2]: a local (stdio) server. The owner approves the pin (command, args, env names) shown
+          // in the picker; every env name maps to a vault entry; the tools are listed by a probe in the named agent's sidecar.
+          if (found?.transport === "stdio") {
+            if (b["url"] !== undefined) return send(res, 400, { error: "a local server has no URL", code: "bad_url" });
+            const agentIdRaw = b["agentId"];
+            const agent = typeof agentIdRaw === "string" ? store.agent(agentIdRaw) : undefined;
+            if (agentIdRaw === undefined) return send(res, 400, { error: "a local connector is connected through an agent's connector sidecar: send agentId", code: "agent_needed" });
+            if (!agent) return send(res, 404, { error: "not_found", code: "not_found" });
+            // [automapal-orcie-be-2] As with an http connector's origin: the stored env mapping hands vault values to the pinned
+            // command only. A changed pin (another command, args or env names) needs the mapping sent again.
+            if (before?.stdio && rawSecrets === undefined && before.stdio.pin !== found.pin && found.envNames.length > 0) return send(res, 409, { error: "this local connector now runs another command: map its env values to vault entries again", code: "secrets_needed" });
+            const env: Record<string, { entry: string }> = {};
+            for (const [n, m] of Object.entries((rawSecrets as Record<string, unknown> | undefined) ?? before?.stdio?.env ?? {})) {
+              const o = m as Record<string, unknown> | null;
+              if (!found.envNames.includes(n) || !o || typeof o !== "object" || Array.isArray(o) || Object.keys(o).some((k) => k !== "entry" && k !== "bearer") || typeof o["entry"] !== "string") return send(res, 400, { error: `${n.slice(0, 64)} is not an env value this server reads`, code: "bad_env" });
+              env[n] = { entry: o["entry"] };
+            }
+            const unmappedEnv = found.envNames.filter((n) => !env[n]);
+            if (unmappedEnv.length) return send(res, 409, { error: "map every env value the server reads to a vault entry", code: "env_unmapped", env: unmappedEnv });
+            if (!vault) return send(res, 503, { error: vaultDown ?? "the vault is not open", code: "vault_unavailable" });
+            if (Object.values(env).some((m) => !vault!.get(m.entry))) return send(res, 409, { error: "a vault entry was not found", code: "entry_not_found" });
+            const def: StdioDef = { command: found.command!, args: found.args ?? [], env, pin: found.pin! };
+            let listed: { tools: import("../../domain/mcp-connectors.js").McpTool[]; dropped: string[] };
+            let lease: { ok: boolean; release: () => void } | undefined;
+            try {
+              const e = stdioEnv(env);
+              lease = await connectorSidecars.lease(agent.id, { [name]: stdioPrint(def, e.env) });
+              if (!lease.ok) throw new McpError("the agent's connector sidecar could not start", "sidecar_unavailable");
+              listed = await stdioRun(agent.id, def, e, (s) => listToolsOn(s, name));
+            } catch (e) {
+              if (!(e instanceof McpError)) throw e;
+              audit.record({ kind: "connector.refreshed", detail: `${name}: error` }, clock.now());
+              return send(res, 502, { error: e.message, code: "connector_failed", reason: e.code });
+            } finally { lease?.release(); }
+            const row: ConnectorRow = { name, url: "", headers: {}, tools: listed.tools, refreshedAt: clock.now().toISOString(), stdio: def };
+            mcpStore.put(row);
+            audit.record({ kind: "connector.refreshed", detail: `${name} (local ${def.command}): ${listed.tools.length} tools${listed.dropped.length ? `, ${listed.dropped.length} dropped` : ""}` }, clock.now());
+            const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
+            return send(res, 200, view);
+          }
+          if (b["agentId"] !== undefined) return send(res, 400, { error: "agentId is only for a local connector", code: "bad_body" });
+          let target: string | undefined;
+          if (found) {
+            if (b["url"] !== undefined) return send(res, 400, { error: "this server's URL comes from your config", code: "bad_url" });
+            target = found.url;
+          } else if (b["url"] !== undefined) {
+            target = connectorUrl(b["url"])?.toString();
+            if (!target) return send(res, 400, { error: "the URL must be https, without a user name or password", code: "bad_url" });
+          } else target = before?.url;
+          if (!target) return send(res, 404, { error: "no MCP server with this name was found: give its https URL", code: "not_found" });
+          // [automapal-orcie-be-3] #642: the stored mapping sends a vault secret, so it is reused only at the origin it was given for.
+          // A new origin (an edited ~/.claude.json, a body url) needs the secrets sent again. A stored local connector has no URL
+          // and no header mapping to reuse [automapal-orcie-be-2].
+          if (before && !before.stdio && rawSecrets === undefined && new URL(target).origin !== new URL(before.url).origin) return send(res, 409, { error: "this connector now points at another server: map its headers to vault entries again", code: "secrets_needed" });
+          const mapped: Record<string, HeaderSecret> = {};
+          for (const [h, m] of Object.entries((rawSecrets as Record<string, unknown> | undefined) ?? before?.headers ?? {})) {
+            const o = m as Record<string, unknown> | null;
+            if (!headerNameOk(h) || !o || typeof o !== "object" || Array.isArray(o) || Object.keys(o).some((k) => k !== "entry" && k !== "bearer")
+              || typeof o["entry"] !== "string" || (o["bearer"] !== undefined && typeof o["bearer"] !== "boolean")) return send(res, 400, { error: `the ${h.slice(0, 64)} header can't take a secret`, code: "bad_header" });
+            mapped[h] = { entry: o["entry"], ...(o["bearer"] === true ? { bearer: true } : {}) };
+          }
+          if (Object.keys(mapped).length > MCP_LIMITS.headers) return send(res, 400, { error: `at most ${MCP_LIMITS.headers} headers`, code: "bad_header" });
+          const unmapped = (found?.headerNames ?? []).filter((h) => !Object.keys(mapped).some((k) => k.toLowerCase() === h.toLowerCase()));
+          if (unmapped.length) return send(res, 409, { error: "map every header the server needs to a vault entry", code: "header_unmapped", headers: unmapped });
+          if (!vault) return send(res, 503, { error: vaultDown ?? "the vault is not open", code: "vault_unavailable" });
+          if (Object.values(mapped).some((m) => !vault!.get(m.entry))) return send(res, 409, { error: "a vault entry was not found", code: "entry_not_found" });
+          let listed: { tools: import("../../domain/mcp-connectors.js").McpTool[]; dropped: string[] };
+          let secrets: string[] = [];
+          try {
+            const h = mcpHeaders(mapped); secrets = h.secrets;
+            listed = await listMcpTools(mcpFetch, name, target, h.headers, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS));
+          } catch (e) {
+            if (!(e instanceof McpError)) throw e;
+            audit.record({ kind: "connector.refreshed", detail: `${name}: error` }, clock.now());
+            return send(res, 502, { error: hideSecrets(e.message, secrets), code: "connector_failed", reason: e.code });
+          }
+          const row: ConnectorRow = { name, url: target, headers: mapped, tools: listed.tools, refreshedAt: clock.now().toISOString() };
+          mcpStore.put(row);
+          audit.record({ kind: "connector.refreshed", detail: `${name} (${new URL(target).hostname}): ${listed.tools.length} tools${listed.dropped.length ? `, ${listed.dropped.length} dropped` : ""}` }, clock.now());
+          const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
+          return send(res, 200, view);
+        }
+        // #642 [automapal-orcie-be-3]: the owner forgets a connector: its row (URL, header mapping, tool list) and every agent's
+        // ticks for it go at once. 204; an unknown name is 404. The vault entries stay. Audited per agent, then once overall.
+        case "DELETE /api/local/mcp/:server": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const name = hit.params["server"] ?? "";
+          if (!CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") || RESERVED_CONNECTORS.has(name)) return send(res, 400, { error: "a connector name must be lower-case letters, digits, - or _ (at most 32), and not Orcie's own", code: "bad_name" });
+          const had = mcpStore.remove(name);
+          if (!had) return send(res, 404, { error: "not_found", code: "not_found" });
+          for (const agentId of had) audit.record({ kind: "connector.removed", agentId, detail: `${name}: forgotten` }, clock.now());
+          audit.record({ kind: "connector.forgotten", detail: `${name}: ${had.length} agent(s) lost its tools` }, clock.now());
+          return send(res, 204);
+        }
+        // #642 slice 2: which connector tools an agent may use (every tool starts unticked). Takes effect at the next turn: the
+        // tools travel on the turn, so the container doesn't restart.
+        case "PUT /api/agents/:id/mcp-connectors": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          const list = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).every((k) => k === "connectors") ? b["connectors"] : undefined;
+          const pickOk = (c: unknown) => { const o = c as Record<string, unknown> | null; return !!o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).every((k) => k === "server" || k === "tools")
+            && typeof o["server"] === "string" && Array.isArray(o["tools"]) && o["tools"].length <= MCP_LIMITS.tools && o["tools"].every((t) => typeof t === "string" && CONNECTOR_TOOL.test(t)); };
+          if (!Array.isArray(list) || list.length > 100 || !list.every(pickOk)) return send(res, 400, { error: "send {connectors: [{server, tools: string[]}]}", code: "bad_body" });
+          const a = store.agent(id ?? "");
+          if (!a) return send(res, 404, { error: "not_found", code: "not_found" });
+          const pick = list as { server: string; tools: string[] }[];
+          if (new Set(pick.map((c) => c.server)).size !== pick.length) return send(res, 400, { error: "a server is named twice", code: "bad_body" });
+          for (const c of pick) {
+            const row = mcpStore.get(c.server);
+            if (!row) return send(res, 409, { error: `${c.server} is not connected: refresh it first`, code: "connector_unknown" });
+            const missing = c.tools.filter((t) => !row.tools.some((x) => x.name === t));
+            if (missing.length) return send(res, 409, { error: `${c.server} doesn't list these tools: refresh it`, code: "tool_unknown", tools: missing });
+          }
+          const before = new Map(mcpStore.agent(a.id).map((c) => [c.server, c.tools.join("\n")]));
+          mcpStore.setAgent(a.id, pick);
+          const after = mcpStore.agent(a.id);
+          for (const c of after) {
+            const was = before.get(c.server);
+            if (was === undefined) audit.record({ kind: "connector.added", agentId: a.id, detail: `${c.server}: ${c.tools.join(", ").slice(0, 500)}` }, clock.now());
+            else if (was !== c.tools.join("\n")) audit.record({ kind: "connector.tools_changed", agentId: a.id, detail: `${c.server}: ${c.tools.join(", ").slice(0, 500)}` }, clock.now());
+          }
+          for (const sv of before.keys()) if (!after.some((c) => c.server === sv)) audit.record({ kind: "connector.removed", agentId: a.id, detail: sv }, clock.now());
+          const view: AgentMcpView = { connectors: after };
+          return send(res, 200, view);
+        }
         case "POST /api/agents/:id/pause":
         case "POST /api/agents/:id/resume": {
           const body = await readJson(req);
@@ -5488,6 +5863,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               audit.record({ kind: "peer.unshare", agentId: agent.id, detail: `${agent.name} no longer shared with pairing ${peer.id}` }, clock.now());
               sharedAgentLink?.changed(peer.id);
               for (const cid of peerDms?.drop(peer.id, agent.id) ?? []) cancelPeerTurn(agent.id, cid, `pairing ${peer.id} unshared`); // a turn running now is cancelled: no reply, no more usage (C3 test 2)
+              // §11 Q6 [automapal-orcie-be-2]: the owner keeps the peerdm, but a turn after a re-share reads only what comes after it.
+              // A cancelled (or never run) turn left its message unseen; the agent's position moves to the end so it is never sent again.
+              const pdm = store.peerDmsOfAgent(agent.id).find((c) => c.peerId === peer.id);
+              if (pdm) delivery.advance(agent.id, pdm.conversationId, store.conversation(pdm.conversationId)?.lastSeq ?? 0);
             }
             return send(res, 204);
           }
@@ -6309,6 +6688,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
             if (!store.retire(a.id)) return notFound(res);
             endAgentGrants({ agentId: a.id });
+            mcpStore.removeAgent(a.id); // #642 slice 2: its connector ticks go (the owner's connectors stay)
+            void connectorSidecars.remove(a.id); // #642 slice 3: its connector sidecar goes too
+            skillStore.remove(a.id); rmSync(skillsRoot(opts.dataDir, a.id), { recursive: true, force: true }); // #642: its skills snapshot goes with it
             downloads.clear(a.id); // #568: a retired agent has no downloads listed (its storage is archived or removed with it)
             if (notices.dismissDownloads(a.id) > 0) store.publishEvent({ type: "notices", open: notices.open().length }); // #636: nor an "Allow agent to read" notice
             control.clearReport(a.id); // D124: a retired agent's status would be stale (not audited, like setting one)
@@ -6783,7 +7165,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const v = reqViewer();
           const canSee = (cid: string) => v.role === "owner" ? !v.hides?.(cid) && (cid === only || !store.conversation(cid)?.archived) : v.canSeeConversation(cid); // the owner finds an archived room's text only by opening that room
           if (only !== undefined && !canSee(only)) return send(res, 200, { results: [] });
-          return send(res, 200, store.search(qtext, { limit, ...(before !== undefined ? { before } : {}), ...(only !== undefined ? { conversationId: only } : {}), showTaint: v.role === "owner", canSee }));
+          // #157 (spec 04.5b): a member's readable conversations go into the query, so rooms they cannot see never use up the scan.
+          const within = v.role === "owner" || only !== undefined ? undefined : store.conversations().map((c) => c.id).filter(canSee);
+          return send(res, 200, store.search(qtext, { limit, ...(before !== undefined ? { before } : {}), ...(only !== undefined ? { conversationId: only } : {}), ...(within ? { within } : {}), showTaint: v.role === "owner", canSee }));
         }
         default: return send(res, 501, { error: "not_implemented" });
       }
@@ -7434,7 +7818,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     roomChanged: (roomId) => roomChanged(roomId),
     notify: (item) => {
       const inv = item.kind === "invite";
-      const r = requests.ask("platform", item.roomId, { kind: "fyi", title: inv ? `${item.identifier} wants to share the room "${item.title ?? "a room"}" with you` : `${item.identifier} asks to join this room`, urgency: "normal", ...(inv ? {} : { conversationId: item.roomId }), detail: { kind: inv ? "room_invite" : "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } } as never, true, clock.now());
+      const r = requests.ask("platform", item.roomId, { kind: "fyi", title: inv ? `${item.identifier} wants to share the room "${item.title ?? "a room"}" with you` : `${item.identifier} asks to join this room`, urgency: "normal", ...(inv ? {} : { conversationId: item.roomId }), detail: { kind: inv ? "room_invite" : "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } }, true, clock.now());
       if ("request" in r && r.request) { publishRequest(r.request); return String(r.request.id); }
       return undefined;
     },
@@ -7515,7 +7899,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       sweepCredentialless();
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
-      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
+      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(connectorSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
       await peers?.stop();
       roomFiles.close(); offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
@@ -7546,7 +7930,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       memory.close();
       delivery.close();
       audit.close();
-      reminders.close(); tasks.close(); selfEditStore.close(); notices.close();
+      reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close(); mcpStore.close();
       requests.close();
       control.close();
       activity.close();

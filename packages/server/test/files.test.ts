@@ -11,7 +11,7 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { cleanFileName, contentDisposition, detectType, UPLOAD_DRAIN_BYTES, uploadBudget } from "../src/domain/files.js";
 import { openFileDisk } from "../src/adapters/file-disk.js";
 import { PassThrough } from "node:stream";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 let dir: string; let srv: RunningServer;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);

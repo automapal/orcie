@@ -4,6 +4,7 @@ import { profileErrorText } from "./formError";
 import { draftOf, ProfileFields, profileTooLong, type ProfileDraft } from "./ProfileFields";
 import { ApiError, type Api } from "./api";
 import { useT } from "./i18n";
+import { tryAgainText } from "./notEncrypted";
 import { reportedWhen, type AgentReport } from "./reportStatus";
 import { ProfileHistory } from "./ProfileHistory";
 import { RunbooksPanel } from "./RunbooksPanel";
@@ -22,7 +23,7 @@ export interface ProfileRoom { readonly id: string; readonly title: string; read
 export const MANAGER_FIELDS = { role: "profile.mf.role", description: "profile.mf.description", skills: "profile.mf.skills", startingMemory: "profile.mf.startingMemory", instructions: "profile.mf.instructions", team: "profile.mf.team" } as const;
 export type ManagerField = keyof typeof MANAGER_FIELDS;
 
-export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, profileBy, personName, peerBudget, peerConversations, agentId, api, proposalChanges = 0, onSignedOut, onProfileChanged, onSave, onCancel }: {
+export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, profileBy, personName, peerBudget, peerConversations, skills, agentId, api, proposalChanges = 0, onSignedOut, onProfileChanged, onSave, onCancel }: {
   /** D125, owner only: which fields a manager wrote (person ids). The agent treats them as a member's words until the owner saves them. */
   profileBy?: Partial<Record<ManagerField, string>> | undefined;
   /** D125: a person's name for the note; "a manager" when unknown. */
@@ -40,6 +41,8 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   peerBudget?: ReactNode;
   /** C3: "From other orgs", the agent's peer conversations; given only with features.sharedAgents. */
   peerConversations?: ReactNode;
+  /** #642: the owner's Claude Code skills picker (SkillsSection); given only for the owner on a container agent whose runtime loads skills. */
+  skills?: ReactNode;
   /** #576: the agent id and API for the owner-only Runbooks and History tabs; omitted when the viewer isn't the owner. */
   agentId?: string | undefined; api?: Api | undefined; proposalChanges?: number | undefined; onSignedOut?: (() => void) | undefined;
   /** #576: called after a revert or approved edit changed the agent's profile text, so the page can reload it. */
@@ -153,7 +156,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
           <p className="profile-report-text" data-testid="profile-report-text">{report.text}</p>
           <p className="hint" data-testid="profile-report-when">{tr("profile.report.when", { when: reportedWhen(report), name })}</p>
           {onClearReport ? <button type="button" className="link" data-testid="profile-report-clear" disabled={clearing}
-            onClick={() => { setClearing(true); setClearError(undefined); onClearReport().catch(() => setClearError(tr("common.tryAgain"))).finally(() => setClearing(false)); }}>{clearing ? tr("profile.report.clearing") : tr("profile.report.clear")}</button> : null}
+            onClick={() => { setClearing(true); setClearError(undefined); onClearReport().catch((e: unknown) => setClearError(tryAgainText(e))).finally(() => setClearing(false)); }}>{clearing ? tr("profile.report.clearing") : tr("profile.report.clear")}</button> : null}
           {clearError ? <p className="error" role="alert" data-testid="profile-report-clear-error">{clearError}</p> : null}
         </section>
       ) : null}
@@ -208,6 +211,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
         </>
       ) : null}
       </>}
+      {skills}
       {peerBudget ? <><h2 className="form-section">{tr("peerBudget.title")}</h2>{peerBudget}</> : null}
       {error ? <p data-testid="form-error" role="alert" className="error">{error.text}</p> : null}
       <div className="actions profile-actions">

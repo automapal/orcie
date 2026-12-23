@@ -58,6 +58,8 @@ import { RoomControls, roomPurpose } from "./RoomControls";
 import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
+import { SkillsSection, skillsLoadFor } from "./SkillsSection";
+import { ConnectorsSection, connectorsLoadFor } from "./ConnectorsSection";
 import { PeerBudgetField } from "./PeerShares";
 import { PeerConversations } from "./RemoteAgents";
 import { CreateRoomForm } from "./CreateRoomForm";
@@ -72,7 +74,7 @@ import { unsentReason } from "./unsent";
 import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
 import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView, HirePlanView, RoomRosterEntry } from "./contract";
-import { mountNotEncryptedBanner, unmountNotEncryptedBanner } from "./notEncrypted";
+import { mountNotEncryptedBanner, tryAgainText, unmountNotEncryptedBanner } from "./notEncrypted";
 
 export interface AppProps {
   api: Api;
@@ -132,7 +134,7 @@ export function deliveryErrorText(e: unknown): string {
   if (e.code === "not_failed") return t("app.delivery.notFailed");
   if (e.code === "not_retriable" || e.code === "too_many_pending" || e.code === "mirror_ended") return unsentReason(e.code);
   if (e.status === 429) return t("app.delivery.wait");
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /** The command named in the low-recovery-codes line, the same in every language. */
@@ -1434,6 +1436,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           peerBudget={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerBudgetField api={api} agentId={profileAgent.id} onSignedOut={goSignedOut} /> : undefined}
           peerConversations={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerConversations api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut}
             onOpen={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }} /> : undefined}
+          skills={isOwner && (skillsLoadFor(profileAgent) || connectorsLoadFor(profileAgent)) ? <>
+            {skillsLoadFor(profileAgent) ? <SkillsSection api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
+            {connectorsLoadFor(profileAgent) ? <ConnectorsSection api={api} agentId={profileAgent.id} name={profileAgent.name} providerId={profileAgent.providerId} onSignedOut={goSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
+          </> : undefined}
           onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}

@@ -22,7 +22,7 @@ import { createProviderRegistry } from "../src/domain/provider-registry.js";
 // Runtime names from backend: startBrowser, removeBrowser, inspectBrowser, freeMemoryMb; readiness is browserControl {cmd:"state"};
 // the server test hook srv.browserSweep() runs one idle-stop and eviction pass at the clock's current time.
 //
-// Until part 2 lands, the server has no browserSweep and this file is skipped (the probe below), so main stays green.
+// Part 2 has landed: the probe that booted a server at import to look for browserSweep is gone (it cost a boot per run). [automapal-orcie-be-2]
 
 type Spec = { agentId: string; storageDir: string };
 
@@ -99,14 +99,7 @@ async function stack(opts: { browserMax?: number; browserIdleMs?: number; browse
   return { runtime, call, hire, say, agentView, messages, advance, srv: srv!, dir, bodies };
 }
 
-// Probe: part 2 adds srv.browserSweep(). Without it the whole file is skipped (tests first, D62 part 2 not built yet).
-const PART2 = await (async () => {
-  const d = mkdtempSync(join(tmpdir(), "orcie-d62-probe-"));
-  try { const s = await startServer({ port: 0, dataDir: d, testLogin: true }); const has = typeof (s as { browserSweep?: unknown }).browserSweep === "function"; await s.stop(); return has; }
-  finally { rmSync(d, { recursive: true, force: true }); }
-})();
-
-describe.skipIf(!PART2)("D62 part 2: the sidecar starts per turn and stops when idle", () => {
+describe("D62 part 2: the sidecar starts per turn and stops when idle", () => {
   it("an agent that gets no messages never starts a sidecar, even with its browser on", async () => {
     const s = await stack();
     await s.hire("Quiet");
@@ -170,10 +163,13 @@ describe.skipIf(!PART2)("D62 part 2: the sidecar starts per turn and stops when 
   });
 
   it("a running turn keeps the sidecar up past the idle time", async () => {
-    const s = await stack({ browserIdleMs: 1_000, turnMs: 300 });
+    const s = await stack({ browserIdleMs: 1_000, turnMs: 1_000 });
     const a = await s.hire("Busy");
+    const before = s.bodies.length;
     const sent = s.say(a.dmId);
-    await new Promise((r) => setTimeout(r, 150)); // the turn is running
+    // The turn is running once its request reaches the provider (it then takes turnMs); a fixed sleep could sweep before that on a loaded machine.
+    for (const end = Date.now() + 15_000; s.bodies.length === before && Date.now() < end;) await new Promise((r) => setTimeout(r, 10));
+    expect(s.bodies.length, "the turn started").toBeGreaterThan(before);
     s.advance(60_000); await s.srv.browserSweep!();
     expect(s.runtime.removed, "busy: a turn is running").toEqual([]);
     await sent; await s.srv.idle();

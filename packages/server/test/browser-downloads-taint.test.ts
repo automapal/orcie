@@ -18,12 +18,12 @@ import { openSqliteDownloads, type DownloadStore } from "../src/adapters/sqlite-
 import { openSqliteNotices } from "../src/adapters/sqlite-notices.js";
 import type { Store } from "../src/ports.js";
 
-let dir: string; let has = true; let real: DownloadStore | undefined;
+let dir: string; let has = true; let names: string[] = []; let real: DownloadStore | undefined;
 const clock = { now: () => new Date(Date.UTC(2026, 11, 21, 9, 0, 0)) };
 let store: Store; let router: Router; let fake: FakeProvider; let closers: Array<{ close(): void }>;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "orcie-dltaint-")); has = true; real = undefined;
+  dir = mkdtempSync(join(tmpdir(), "orcie-dltaint-")); has = true; names = []; real = undefined;
   store = openSqliteStore(dir, clock, "w");
   const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), audit = openSqliteAudit(dir, "w"), turns = openSqliteTurns(dir, "w");
   const delivery = openSqliteDelivery(dir, "w"), reminders = openSqliteReminders(dir, "w");
@@ -31,7 +31,7 @@ beforeEach(() => {
   const providers = createProviderRegistry(); providers.register(fake);
   const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint), undefined, reminders);
   router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, turns, reminders, onError: () => {},
-    downloads: { has: (id) => (real ? real.has(id) : has) } });
+    downloads: { has: (id) => (real ? real.has(id) : has), names: (id) => (real ? real.list(id).map((r) => r.name) : names) } });
   closers = [memory, sessions, audit, turns, delivery, reminders];
 });
 afterEach(() => { real?.close(); for (const h of closers) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -68,6 +68,39 @@ describe("downloads taint the turn", () => {
     expect(real.clearOne(a.id, "b.pdf")).toBe(true);
     expect(real.clearOne(a.id, "b.pdf")).toBe(false);
     expect(await turn("Read")).toBe(false);
+  });
+});
+
+// #636 [automapal-orcie-fe-2]: a refusal in a turn the downloads tainted says which files the owner has to clear.
+async function refusal(first: string): Promise<string> {
+  const a = store.agent("ada") ?? store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+  fake.script([{ text: "done", tools: [{ name: first, args: { url: "https://example.com/" }, ...(first === "WebFetch" ? {} : { end: "ok" as const }) }, { name: "remind_me", args: { in: "1h", text: "x" } }] }]);
+  store.append({ conversationId: a.dmId, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "go" });
+  router.onMessage(a.dmId, { senderId: "owner", senderRole: "owner", text: "go" });
+  await router.idle();
+  const r = fake.turns.at(-1)!.toolResults.find((t) => t.name === "remind_me")!;
+  expect(r.ok).toBe(false);
+  return r.out;
+}
+
+describe("#636 refusals name the downloads", () => {
+  it("names each listed file the owner still has to clear", async () => {
+    real = openSqliteDownloads(dir);
+    const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    real.add(a.id, { name: "a.pdf", size: 5, sha256: "x" }, clock.now());
+    real.add(a.id, { name: "my file.pdf", size: 5, sha256: "y" }, clock.now());
+    expect(await refusal("Bash")).toBe('not available while handling untrusted input; waiting for owner to clear downloads/a.pdf, downloads/"my file.pdf"');
+  });
+  it("caps the list at three names and says how many more", async () => {
+    names = ["a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf"];
+    expect(await refusal("Bash")).toBe("not available while handling untrusted input; waiting for owner to clear downloads/a.pdf, downloads/b.pdf, downloads/c.pdf and 2 more");
+  });
+  it("says nothing about downloads when the turn was tainted by something else first", async () => {
+    names = ["a.pdf"];
+    expect(await refusal("WebFetch")).toBe("not available while handling untrusted input");
+  });
+  it("says nothing extra when no names are known", async () => {
+    expect(await refusal("Bash")).toBe("not available while handling untrusted input");
   });
 });
 

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openSqliteRequests } from "../src/adapters/sqlite-requests.js";
-import { actionHash, answerMessage, parseAnswer, parseAsk, parseSnooze } from "../src/domain/requests.js";
+import { actionHash, agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze } from "../src/domain/requests.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 
 const T0 = new Date("2026-12-05T10:00:00Z");
@@ -45,6 +45,16 @@ describe("parsing what an agent asks (contract: ask_owner)", () => {
     expect(answerMessage({ id: 3, kind: "decision" }, { option: 0 })).toBe("[Answer to request #3: option 1]");
     expect(answerMessage({ id: 4, kind: "approval" }, { option: 0 })).toBe("[Answer to request #4: approved]");
     expect(answerMessage({ id: 4, kind: "approval" }, { option: 1 })).toBe("[Answer to request #4: denied]");
+    // #645: what check_request gives the agent: option counted from 1, with the label; text and unanswered requests unchanged.
+    const v = (answer?: { option: number } | { text: string }, kind: "decision" | "approval" | "input" = "decision") =>
+      agentRequestView({ id: 3, kind, ...(kind === "decision" ? { options: ["A", "B"] } : {}), ...(answer ? { answer } : {}) } as never).answer;
+    expect(v({ option: 0 })).toEqual({ option: 1, label: "A" });
+    expect(v({ option: 1 })).toEqual({ option: 2, label: "B" });
+    // An approval has no options of its own (parseAsk refuses them): its labels come from APPROVAL_OPTIONS.
+    expect(v({ option: 0 }, "approval")).toEqual({ option: 1, label: "approve" });
+    expect(v({ option: 1 }, "approval")).toEqual({ option: 2, label: "deny" });
+    expect(v({ text: "hi" }, "input")).toEqual({ text: "hi" });
+    expect(v()).toBeUndefined();
     expect(answerMessage({ id: 5, kind: "input" }, { text: "Ada\nLovelace" })).toBe("[Answer to request #5]\nAda\nLovelace");
   });
 });
@@ -107,6 +117,21 @@ describe("request store", () => {
     for (let i = 1; i < 25; i++) req(ask("ann", { kind: "fyi", title: `s${i}` }, at(i * 61_000)));
     expect(st.list("fyi").map((r) => r.title)).toEqual(Array.from({ length: 20 }, (_, i) => `s${24 - i}`));
     expect(st.openCount()).toBe(0);
+  });
+  it("the server's own notices (agent platform) skip the minute and keep their detail; an agent's detail is never stored [automapal-orcie-be-3]", () => {
+    const n = (title: string, detail: Record<string, unknown>, now: Date) => st.ask("platform", "room", { kind: "fyi", title, urgency: "normal", detail }, true, now);
+    req(n("invite", { kind: "room_invite", roomId: "r" }, T0));
+    req(n("shared", { kind: "room_accepted" }, at(1)));
+    req(n("org", { kind: "room_org_added", roomId: "r", newOrg: "Gamma" }, at(2)));
+    expect(st.list("fyi").map((r) => [r.title, r.detail?.["kind"]])).toEqual([["org", "room_org_added"], ["shared", "room_accepted"], ["invite", "room_invite"]]);
+    expect(st.list("fyi")[0]!.detail).toEqual({ kind: "room_org_added", roomId: "r", newOrg: "Gamma" });
+    // An agent's fyi still waits its minute, and a detail it somehow carries is dropped.
+    expect(req(st.ask("ann", "dm-ann", { kind: "fyi", title: "a0", urgency: "normal", detail: { kind: "room_invite" } }, false, T0)).detail).toBeUndefined();
+    expect(ask("ann", { kind: "fyi", title: "a1" }, at(1))).toMatchObject({ refused: "rate" });
+    expect(typeof parseAsk({ kind: "fyi", title: "x", detail: { kind: "room_invite" } })).toBe("string");
+    // The detail survives reopening the store (the column is added in place).
+    st.close(); st = openSqliteRequests(dir, "w");
+    expect(st.list("fyi").find((r) => r.title === "invite")!.detail).toEqual({ kind: "room_invite", roomId: "r" });
   });
   it("lists open by urgency then age; history newest first; snoozed not counted", () => {
     req(ask("ann", { kind: "input", title: "low", urgency: "low" }, at(0)));
@@ -181,6 +206,18 @@ describe("request store", () => {
       expect(results.sort()).toEqual(["already_used", "used"]);
     } finally { other.close(); }
   });
+  it("#633: keeps the server's download facts on an approval only; ask_owner can't set them [automapal-orcie-fe-2]", () => {
+    const d = { name: "big.iso", bytes: 3 * 1024 * 1024, host: "mirror.example", capMb: 1, limitMb: 16384 };
+    const a = st.ask("ann", "dm-ann", { kind: "approval", title: "Allow big.iso", urgency: "normal", action: "download https://mirror.example/big.iso", download: d }, true, T0);
+    expect(req(a).download).toEqual(d);
+    const reopened = openSqliteRequests(dir, "w");
+    try { expect(reopened.get(1)?.download).toEqual(d); } finally { reopened.close(); }
+    // Not on another kind, even if handed one.
+    expect(req(st.ask("ann", "dm-ann", { kind: "input", title: "Name?", urgency: "normal", download: d }, false, T0)).download).toBeUndefined();
+    // An agent's ask can't carry it.
+    expect(parseAsk({ kind: "approval", title: "Allow x", action: "download https://x.example/a", download: d })).toEqual(expect.any(String));
+    expect(req(ask("ann", { kind: "approval", title: "plain", action: "pay" })).download).toBeUndefined();
+  });
   it("keeps workspaces apart", () => {
     req(ask("ann", { kind: "input", title: "mine" }));
     const other = openSqliteRequests(dir, "other");
@@ -242,14 +279,14 @@ describe("Needs you end to end (spec 05)", () => {
     expect(list.openCount).toBe(1);
     expect(list.requests[0]).toMatchObject({ id: 1, title: "Which colour?", options: ["Red", "Blue"], urgency: "high" });
 
-    const before = (await turns()).length;
+    const before = (await turns()).at(-1)?.seq ?? 0; // by seq: the fake keeps only its last turns
     const ans = await post(s, "/api/requests/1/answer", { option: 1 });
     expect(ans.status).toBe(200);
     expect(await j(ans)).toMatchObject({ state: "answered", answer: { option: 1 } });
     await srv.idle();
     const msgs = (await get(s, "/api/conversations/dm-echo/messages")).messages;
     expect(msgs.filter((m: any) => m.text.startsWith("[Answer to request #1")).map((m: any) => [m.senderRole, m.text])).toEqual([["owner", "[Answer to request #1: option 2]"]]);
-    expect((await turns()).length).toBe(before + 1); // the agent was woken with it
+    expect((await turns()).filter((t) => t.seq > before)).toHaveLength(1); // the agent was woken with it
     expect((await turns()).at(-1).prompt).toContain("[Answer to request #1: option 2]");
 
     expect((await post(s, "/api/requests/1/answer", { option: 0 })).status).toBe(409);
@@ -262,6 +299,9 @@ describe("Needs you end to end (spec 05)", () => {
     const audit = (await get(s, "/api/audit")).entries.filter((e: any) => e.kind.startsWith("request."));
     expect(audit.map((e: any) => [e.kind, e.detail])).toEqual(expect.arrayContaining([["request.asked", "#1 decision"], ["request.answered", "#1 decision"]]));
     for (const e of audit) expect(e.detail).not.toContain("colour"); // ids, kind and agent only (05.6)
+    // #645 (automapal-orcie-be): check_request says the same number, 1-based, with the label; the owner's view keeps the position.
+    const [chk] = await turn(s, "echo", [{ name: "check_request", args: { id: 1 } }], "a2");
+    expect(JSON.parse(chk!.out)).toMatchObject({ id: 1, state: "answered", answer: { option: 2, label: "Blue" } });
   });
 
   it("refuses bad owner input: 400 bad_answer, 404, bad snooze, bad state; members and agents cannot answer", async () => {

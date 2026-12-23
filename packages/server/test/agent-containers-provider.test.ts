@@ -150,3 +150,15 @@ describe("GAPS 41: a removed provider stops turns (QA: removed-provider case)", 
     expect(await registry.resolve("claude")).toEqual({ ok: false, reason: "unknown-provider" });
   });
 });
+
+describe("#642: the skills snapshot reaches Claude Code agents only", () => {
+  it("a Claude, DeepSeek or OpenRouter agent gets it; a Codex agent and an agent without skills get none", async () => {
+    const { c, runtime } = setup({ ada: "claude", dee: "deepseek", or: "openrouter", cody: "openai", none: "claude" }, ["claude", "openai", "deepseek", "openrouter"]);
+    const snap = { dir: "/srv/skills/x/" + "a".repeat(64), hash: "a".repeat(64) };
+    c.useSkills?.((id) => (id === "none" ? undefined : snap));
+    for (const id of ["ada", "dee", "or", "cody", "none"]) await c.ensure(id);
+    for (const id of ["ada", "dee", "or"]) expect(runtime.specs.get(id)!.skills).toEqual(snap);
+    expect(runtime.specs.get("cody")!.skills).toBeUndefined();
+    expect(runtime.specs.get("none")!.skills).toBeUndefined();
+  });
+});

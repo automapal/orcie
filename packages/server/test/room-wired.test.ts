@@ -27,19 +27,21 @@ async function instance(name: string) {
 type I = Awaited<ReturnType<typeof instance>>;
 beforeEach(() => { dirs = []; servers = []; });
 afterEach(async () => { for (const s of servers) await s.stop(); for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-const until = async (f: () => Promise<boolean> | boolean, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
+// Polls back off from 25 ms to 200 ms: most checks here are HTTP requests to the instance doing the work, and on a loaded machine a
+// fixed 25 ms poll spent the CPU the instance needed (and ran out its 5 s). [automapal-orcie-be-2]
+const until = async (f: () => Promise<boolean> | boolean, ms = 15_000) => { const end = Date.now() + ms; for (let wait = 25; Date.now() < end; wait = Math.min(wait * 2, 200)) { if (await f()) return; await new Promise((r) => setTimeout(r, wait)); } if (await f()) return; throw new Error("timed out"); };
 const peersOf = async (x: I) => (await x.get("/api/peers")).peers as any[];
 
 /** Two paired instances; `active` also has both owners confirm. Returns A's and B's ids for the other. */
 async function pair(a: I, b: I, active = true) {
   const code = await j(await a.call("POST", "/api/peers/codes", {}));
   expect((await b.call("POST", "/api/peers/accept", { code: code.code })).status).toBe(200);
-  await until(async () => (await peersOf(a)).length === 1 && (await peersOf(a))[0].connected === true);
+  await until(async () => { const p = await peersOf(a); return p.length === 1 && p[0].connected === true; });
   const pa = (await peersOf(a))[0], pb = (await peersOf(b))[0];
   if (active) {
     await a.call("POST", `/api/peers/${pa.id}/confirm`, { fingerprint: pa.fingerprint });
     await b.call("POST", `/api/peers/${pb.id}/confirm`, { fingerprint: pb.fingerprint });
-    await until(async () => (await peersOf(a))[0].state === "active" && (await peersOf(b))[0].state === "active");
+    await until(async () => (await peersOf(a))[0].state === "active" && (await peersOf(b))[0].state === "active"); // B is asked only once A is active
   }
   return { aToB: pa.id as string, bToA: pb.id as string };
 }

@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { SignedOutError, type Api, type BrowserDownloads } from "../api";
 import { useT } from "../i18n";
+import { isLanPower } from "../notEncrypted";
+import { LanPowerNote } from "../LanPowerNote";
 import { formatDate, FULL } from "../i18n/dates";
-import { capOk, DOWNLOAD_CAP_MAX_MB } from "../BrowserSettingsSection";
+import { capOk } from "../BrowserSettingsSection";
 
 export function sizeText(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -25,6 +27,13 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact
   const [failed, setFailed] = useState(false);
   const [cap, setCap] = useState("");
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setFailed(true); }, [onSignedOut]);
+  // #671: Clear and the cap are owner-power over the home network (lan_owner_power): that refusal says why and what to do,
+  // instead of the fixed "couldn't".
+  const [lanPower, setLanPower] = useState(false);
+  const failChange = (e: unknown) => {
+    if (e instanceof SignedOutError) { onSignedOut(); return; }
+    setLanPower(isLanPower(e)); setFailed(true);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -38,15 +47,15 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact
   const clear = async () => {
     setBusy(true); setFailed(false);
     try { await api.browserClearDownloads(agentId); setData({ ...data, files: [] }); setAsk(false); }
-    catch (e) { fail(e); } finally { setBusy(false); }
+    catch (e) { failChange(e); } finally { setBusy(false); }
   };
   const saveCap = async (e: FormEvent) => {
     e.preventDefault();
     const n = Number(cap);
-    if (!capOk(n)) { setFailed(true); return; }
+    if (!capOk(n, Number.MAX_SAFE_INTEGER)) { setLanPower(false); setFailed(true); return; } // the bound is the server's (#633 limitMb); over it is bad_cap
     setBusy(true); setFailed(false);
     try { const m = await api.setBrowserDownloadCap(n); setData({ ...data, maxMb: m }); setCap((c) => (c === cap ? String(m) : c)); }
-    catch (err) { fail(err); } finally { setBusy(false); }
+    catch (err) { failChange(err); } finally { setBusy(false); }
   };
   const present = data.files.length > 0;
   if (compact && !present && !failed) return null;
@@ -73,11 +82,12 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact
       </div>
       {compact ? null : <form className="bp-row" noValidate onSubmit={(e) => void saveCap(e)}>
         <label className="bp-field"><span>{tr("browser.dl.cap")}</span>
-          <input type="number" data-testid="downloads-cap" min={1} max={DOWNLOAD_CAP_MAX_MB} value={cap} onChange={(e) => setCap(e.target.value)} /></label>
+          <input type="number" data-testid="downloads-cap" min={1} value={cap} onChange={(e) => setCap(e.target.value)} /></label>
         <button type="submit" data-testid="downloads-cap-save" disabled={busy}>{tr("browser.dl.capSave")}</button>
       </form>}
       {compact ? null : <p className="bp-note">{tr("browser.dl.capNote")}</p>}
-      {failed ? <p className="bp-msg error" role="alert" data-testid="downloads-error">{tr("browser.dl.failed")}</p> : null}
+      {failed && lanPower ? <LanPowerNote testId="downloads-error" role="alert" />
+        : failed ? <p className="bp-msg error" role="alert" data-testid="downloads-error">{tr("browser.dl.failed")}</p> : null}
     </div>
   );
 }

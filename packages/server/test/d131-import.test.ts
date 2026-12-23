@@ -13,7 +13,7 @@ import { Readable } from "node:stream";
 import type { IncomingMessage } from "node:http";
 import { readBundle } from "../src/domain/bundle-format.js";
 import { unpack } from "../src/domain/bundle-archive.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 const PASS = "a long export passphrase 42";
 const dirs: string[] = [];

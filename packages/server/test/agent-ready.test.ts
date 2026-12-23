@@ -82,22 +82,23 @@ describe("ensure waits for the agent's service (item B)", () => {
     const e = engine({ ann: 41006 });
     const h = health(() => "refused");
     const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, waitReady: { fetch: h.f, everyMs: 5, timeoutMs: 30_000 } });
-    const t0 = Date.now();
     const p = rt.ensure(spec("ann"));
     await new Promise((r) => setTimeout(r, 50));
     await rt.remove("ann");
+    // "removed", not the 30 s limit's "didn't come up": the removal ended the wait. No clock check, so a loaded box can't fail it [automapal-orcie-be-2].
     await expect(p).rejects.toThrow(/removed/);
-    expect(Date.now() - t0).toBeLessThan(2_000);
   });
   it("one agent's wait doesn't hold up another's start", async () => {
     const e = engine({ ann: 41007, bob: 41008 });
     const h = health((port) => (port === 41007 ? "refused" : { status: 200, run: e.runIds.get("bob") }));
     const rt = createDockerRuntime({ workspaceId: "default", exec: e.exec, waitReady: { fetch: h.f, everyMs: 5, timeoutMs: 30_000 } });
-    const slow = rt.ensure(spec("ann")).catch((x: Error) => x.message);
+    let annSettled = false;
+    const slow = rt.ensure(spec("ann")).catch((x: Error) => x.message).finally(() => { annSettled = true; });
     await new Promise((r) => setTimeout(r, 30));
-    const t0 = Date.now();
     expect((await rt.ensure(spec("bob"))).state).toBe("running");
-    expect(Date.now() - t0, "bob answered while ann was still waiting").toBeLessThan(1_000);
+    // Ann's wait only ends when she is removed below, so bob started while it was still going (an order, not a wall-clock bound
+    // that failed at load ~40 with 1277 ms) [automapal-orcie-be-2].
+    expect(annSettled, "bob answered while ann was still waiting").toBe(false);
     await rt.remove("ann");
     expect(await slow).toMatch(/removed/);
   });

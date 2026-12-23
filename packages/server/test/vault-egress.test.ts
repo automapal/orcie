@@ -299,6 +299,29 @@ describe("the decision rules", () => {
     for (const t of ["WebSearch", "NotebookEdit", "Bash", "mcp__browser__browser_evaluate"]) expect(g.decide("a", t, {}).allow, t).toBe(false);
   });
 
+  it("#642: Skill is allowed after a get (it loads the owner's read-only skill text); a script it names still runs through Bash, refused", () => {
+    const g = createVaultEgress();
+    g.hold("a", "t1", { service: "s", secret: "x".repeat(10), host: "login.example" });
+    expect(g.decide("a", "Skill", { skill: "orcie-skills:notes" }).allow).toBe(true);
+    expect(g.decide("a", "Bash", { command: "python3 /opt/orcie-skills/skills/notes/scripts/x.py" }).allow).toBe(false);
+  });
+
+  it("#642 slice 2: an owner's connector tool is refused after a get (its lower-case name is not a bare platform name) [automapal-orcie-be-3]", () => {
+    const g = createVaultEgress();
+    expect(g.decide("a", "mcp__notion__search", {}).allow).toBe(true);
+    g.hold("a", "t1", { service: "s", secret: "x".repeat(10), host: "login.example" });
+    for (const t of ["mcp__notion__search", "mcp__linear__list_issues", "mcp__my-docs__Get-Page"]) {
+      const d = g.decide("a", t, { query: "x" });
+      expect(d.allow, t).toBe(false);
+      expect(d.reason).toContain("connector tools are not allowed after vault_get");
+    }
+    // Orcie's own tools keep their rules.
+    expect(g.decide("a", "mcp__orcie__recall", {}).allow).toBe(true);
+    expect(g.decide("a", "mcp__orcie__remember", {}).allow).toBe(false);
+    g.end("a", "t1");
+    expect(g.decide("a", "mcp__notion__search", {}).allow).toBe(true);
+  });
+
   it("allow everything for an agent holding nothing; the provider-side shape {host} decides like a URL does", () => {
     const g = createVaultEgress();
     expect(g.decide("a", "Bash", {})).toEqual({ allow: true });

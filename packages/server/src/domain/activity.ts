@@ -21,14 +21,44 @@ const SHOWN_ARG: Readonly<Record<string, string | undefined>> = {
 const PLATFORM_PREFIX = "mcp__orcie__";
 const SAFE_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 
-/** A tool name fit to show: platform tools lose their MCP prefix; anything odd becomes "tool". */
+/** #642 slice 2: names an owner's MCP server may not take (they are Orcie's own bridges). */
+export const RESERVED_CONNECTORS: ReadonlySet<string> = new Set(["orcie", "browser"]);
+export const CONNECTOR_SERVER = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+/**
+ * #642 slice 4: the providers whose container turns get connector bridges: Claude Code, Codex (openai) and Gemini, whose runners
+ * keep vault_get out. Not DeepSeek or OpenRouter (limited: connectors hold vault secrets, design §3). Host agents (D114) don't use
+ * this set: their mcp.json gets one `/host-mcp/c/<server>` entry per ticked connector (host-mcp.ts). [automapal-orcie-be-4]
+ */
+export const CONNECTOR_PROVIDERS: ReadonlySet<string> = new Set(["claude", "openai", "gemini"]);
+export const CONNECTOR_TOOL = /^[A-Za-z0-9_-]{1,64}$/;
+/** The longest full tool name (`mcp__<server>__<tool>`) a connector tool may have (docs/design/agent-skills-mcp.md §2.2). */
+export const TOOL_NAME_MAX = 64;
+const CONNECTOR_NAME = /^mcp__([a-z0-9][a-z0-9_-]{0,31})__([A-Za-z0-9_-]{1,64})$/;
+
+/**
+ * #642 slice 2: the server and tool of an owner's connector tool name (`mcp__notion__search`), or undefined for anything else
+ * (Orcie's own `mcp__orcie__`/`mcp__browser__` tools, a name over 64 characters, odd characters). Author: [automapal-orcie-be-3].
+ */
+export function connectorName(name: string): { server: string; tool: string } | undefined {
+  if (name.length > TOOL_NAME_MAX) return undefined;
+  const m = CONNECTOR_NAME.exec(name);
+  if (!m || RESERVED_CONNECTORS.has(m[1]!) || m[1]!.endsWith("_") || m[1]!.includes("__")) return undefined; // "a__b__c" splits one way only
+  return { server: m[1]!, tool: m[2]! };
+}
+
+/** A tool name fit to show: platform tools lose their MCP prefix, connector tools show as `server.tool`; anything odd becomes "tool". */
 export function toolLabel(name: string): string {
+  const c = connectorName(name);
+  if (c) return `${c.server}.${c.tool}`;
   const n = name.startsWith(PLATFORM_PREFIX) ? name.slice(PLATFORM_PREFIX.length) : name;
   return SAFE_NAME.test(n) ? n : "tool";
 }
 
-/** True for a provider stream event that reports a platform tool call; those are shown from the call itself, not twice. */
-export const isPlatformToolEvent = (name: string) => name.startsWith(PLATFORM_PREFIX);
+/**
+ * True for a provider stream event that reports a tool call the server itself runs (platform tools, and #642 connector tools);
+ * those are shown and counted from the call itself, not twice.
+ */
+export const isPlatformToolEvent = (name: string) => name.startsWith(PLATFORM_PREFIX) || connectorName(name) !== undefined;
 
 const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
 
