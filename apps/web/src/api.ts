@@ -10,6 +10,7 @@ import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normal
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
+import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
@@ -266,12 +267,15 @@ export interface BrowserDownload { readonly name: string; readonly size: number;
 export interface BrowserDownloads { readonly files: BrowserDownload[]; readonly maxMb: number }
 
 /** #642: one picked skill the server refused to copy (over a limit, a bad name, or gone). */
-export interface SkillRefusal { readonly name: string; readonly reason: string }
+export interface SkillRefusal { readonly name: string; readonly reason: string; readonly code?: SkillRefusedCode }
+/** #150: a refusal code only when it is one the contract lists, so the page shows its own words for it (or the text when not). */
+const codeIn = <T extends string>(codes: readonly T[], v: unknown): T | undefined => codes.find((c) => c === v);
 function skillRefusalsOf(v: unknown): SkillRefusal[] {
   if (!Array.isArray(v)) return [];
   return v.slice(0, 200).flatMap((x): SkillRefusal[] => {
-    const o = x as { name?: unknown; reason?: unknown } | null;
-    return o && typeof o.name === "string" && o.name !== "" && typeof o.reason === "string" ? [{ name: o.name.slice(0, 64), reason: o.reason.slice(0, 300) }] : [];
+    const o = x as { name?: unknown; reason?: unknown; code?: unknown } | null;
+    const code = codeIn(SKILL_REFUSED_CODES, o?.code);
+    return o && typeof o.name === "string" && o.name !== "" && typeof o.reason === "string" ? [{ name: o.name.slice(0, 64), reason: o.reason.slice(0, 300), ...(code ? { code } : {}) }] : [];
   });
 }
 
@@ -290,7 +294,9 @@ export class ApiError extends Error {
       /** #642 slice 2: with 409 `header_unmapped`, the headers still without a vault entry; with 409 `tool_unknown`, the tools gone. */
       readonly headers?: readonly string[]; readonly tools?: readonly string[];
       /** #642 slice 3: with 409 `env_unmapped`, the env names of a local connector still without a vault entry. */
-      readonly env?: readonly string[] }) { super(`request failed (${status})`); }
+      readonly env?: readonly string[];
+      /** #150: why, as a contract code (the server's `reason`; anything else is dropped): with 409 `connector_refused`, and with 502 `connector_failed`. */
+      readonly refusedReason?: McpServerRefusedCode; readonly failedReason?: ConnectorFailedCode }) { super(`request failed (${status})`); }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -461,7 +467,7 @@ function peerBudgetOf(v: unknown): PeerBudgetView | undefined {
   return pctOk(n, SHARED_AGENT_LIMITS.peerBudgetTotalPctMax) ? { totalPct: n } : undefined;
 }
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[] } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -479,15 +485,29 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
       : code === "skills_refused" ? { refused: skillRefusalsOf((body as { refused?: unknown }).refused) }
       : code === "header_unmapped" ? { headers: wordsOf((body as { headers?: unknown }).headers) }
       : code === "tool_unknown" ? { tools: wordsOf((body as { tools?: unknown }).tools) }
-      : code === "env_unmapped" ? { env: wordsOf((body as { env?: unknown }).env) } : undefined;
+      : code === "env_unmapped" ? { env: wordsOf((body as { env?: unknown }).env) }
+      : code === "connector_refused" ? reasonOf("refusedReason", MCP_SERVER_REFUSED_CODES, (body as { reason?: unknown }).reason)
+      : code === "connector_failed" ? reasonOf("failedReason", CONNECTOR_FAILED_CODES, (body as { reason?: unknown }).reason)
+      : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
+}
+
+/** #150: `{[key]: reason}` when the reason is a code the contract lists for this refusal, else nothing. */
+function reasonOf<K extends string, T extends string>(key: K, codes: readonly T[], v: unknown): Record<K, T> | undefined {
+  const reason = codeIn(codes, v);
+  return reason ? ({ [key]: reason } as Record<K, T>) : undefined;
 }
 
 /** #642 slice 2: header or tool names from a refusal, shown as plain text: short strings only, at most 64. */
 const wordsOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 128).slice(0, 64) : []);
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 /** #642: the picker's view as the page may trust it; a malformed skill is dropped, never shown half-read. */
+/** #150: `{refusedCode}` when the server sent one the contract lists. */
+function codeOf<T extends string>(codes: readonly T[], v: unknown): { refusedCode: T } | Record<string, never> {
+  const refusedCode = codeIn(codes, v);
+  return refusedCode ? { refusedCode } : {};
+}
 export function localSkillsOf(v: unknown): LocalSkillsView {
   const o = v as Partial<Record<keyof LocalSkillsView, unknown>> | null;
   if (!o || !Array.isArray(o.skills)) throw new Error("invalid skills view");
@@ -502,7 +522,7 @@ export function localSkillsOf(v: unknown): LocalSkillsView {
     const k = x as Partial<Record<keyof SkillView, unknown>> | null;
     const source = sourceOf(k?.source);
     if (!k || typeof k.name !== "string" || k.name === "" || !source) return [];
-    return [{ name: k.name, source, description: typeof k.description === "string" ? k.description : "", files: count(k.files), bytes: count(k.bytes), ...(typeof k.refused === "string" ? { refused: k.refused } : {}) }];
+    return [{ name: k.name, source, description: typeof k.description === "string" ? k.description : "", files: count(k.files), bytes: count(k.bytes), ...(typeof k.refused === "string" ? { refused: k.refused } : {}), ...codeOf(SKILL_REFUSED_CODES, k.refusedCode) }];
   });
   const d = o.diff as Partial<Record<keyof SkillsDiffView, unknown>> | undefined;
   return { skills, picked: strList(o.picked), folders: strList(o.folders), ...(typeof o.hash === "string" ? { hash: o.hash } : {}),
@@ -554,12 +574,12 @@ export function mcpConnectorOf(x: unknown): McpConnectorView | undefined {
     ...(stdio ? { env } : {}), ...(c.changed === true ? { changed: true } : {}) };
 }
 function mcpServerOf(x: unknown): McpServerView | undefined {
-  const s = x as { name?: unknown; transport?: unknown; host?: unknown; envNames?: unknown; headerNames?: unknown; source?: unknown; refused?: unknown; command?: unknown; args?: unknown } | null;
+  const s = x as { name?: unknown; transport?: unknown; host?: unknown; envNames?: unknown; headerNames?: unknown; source?: unknown; refused?: unknown; refusedCode?: unknown; command?: unknown; args?: unknown } | null;
   if (!s || typeof s.name !== "string" || s.name === "" || (s.transport !== "http" && s.transport !== "sse" && s.transport !== "stdio")) return undefined;
   const src = s.source as { kind?: unknown; folder?: unknown } | null;
   const source: McpServerView["source"] = src?.kind === "folder" && typeof src.folder === "string" ? { kind: "folder", folder: src.folder } : { kind: "user" };
   return { name: s.name, transport: s.transport, ...(typeof s.host === "string" && s.host !== "" ? { host: s.host } : {}), envNames: strList(s.envNames), headerNames: strList(s.headerNames),
-    source, ...(typeof s.refused === "string" ? { refused: s.refused } : {}),
+    source, ...(typeof s.refused === "string" ? { refused: s.refused } : {}), ...codeOf(MCP_SERVER_REFUSED_CODES, s.refusedCode),
     ...(s.transport === "stdio" && typeof s.command === "string" ? { command: s.command, args: strList(s.args) } : {}) };
 }
 /** #642 slice 2: the connectors view; a malformed server or connector is dropped, never shown half-read. */
