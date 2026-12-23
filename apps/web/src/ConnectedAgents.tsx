@@ -25,6 +25,8 @@ export interface ConnectorApi {
   agents(): Promise<readonly AgentView[]>;
   connectAgent(body: ConnectBody): Promise<AgentView>;
   signInConnector(agentId: string, token: string): Promise<AgentView>;
+  probeConnector(agentId: string): Promise<{ readonly probe: "ok" | "login_expired" | "unreachable"; readonly agent: AgentView }>;
+  removeConnector(agentId: string): Promise<AgentView>;
 }
 type ConnectedApi = Pick<Api, never> & ConnectorApi;
 
@@ -110,6 +112,61 @@ function SignInAgain({ api, card, onSigned, onSignedOut }: { api: ConnectedApi; 
   );
 }
 
+/**
+ * #229 [automapal-orcie-frontend]: a card's Check connection and Disconnect. Check probes the service and says the answer in plain
+ * words (never the service's text); Disconnect asks inline first (Cancel gets focus), then the card goes. The agent record stays.
+ */
+function CardActions({ api, card, onChecked, onRemoved, onSignedOut }: { api: ConnectedApi; card: Card; onChecked: (a: AgentView) => void; onRemoved: (id: string) => void; onSignedOut: () => void }) {
+  const tr = useT();
+  const [busy, setBusy] = useState<"check" | "remove" | undefined>(undefined);
+  const [confirming, setConfirming] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  // The opener is not rendered while the confirm is open, so focus goes back to it after the re-render.
+  const backToOpener = useRef(false);
+  useEffect(() => {
+    if (confirming) cancel.current?.focus();
+    else if (backToOpener.current) { backToOpener.current = false; opener.current?.focus(); }
+  }, [confirming]);
+  const fail = (err: unknown) => { if (err instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: tryAgainText(err) }); };
+  async function check() {
+    setBusy("check"); setNote(undefined);
+    try {
+      const r = await api.probeConnector(card.id);
+      onChecked(r.agent);
+      const key = r.probe === "ok" ? "connected.check.ok" : r.probe === "login_expired" ? "connected.check.expired" : "connected.check.unreachable";
+      setNote({ ok: r.probe === "ok", text: tr(key, { name: card.name }) });
+    } catch (err) { fail(err); } finally { setBusy(undefined); }
+  }
+  async function remove() {
+    setBusy("remove"); setNote(undefined);
+    try { await api.removeConnector(card.id); onRemoved(card.id); }
+    catch (err) { fail(err); setBusy(undefined); }
+  }
+  const stopConfirm = () => { backToOpener.current = true; setConfirming(false); };
+  return (
+    <div className="connector-actions">
+      {confirming ? (
+        <div className="connector-confirm" role="group" aria-labelledby={`connector-remove-${card.id}`} data-testid="connector-remove-confirm"
+          onKeyDown={(e) => { if (e.key === "Escape" && busy === undefined) { e.preventDefault(); e.stopPropagation(); stopConfirm(); } }}>
+          <p id={`connector-remove-${card.id}`}>{tr("connected.remove.confirm", { name: card.name, service: card.tag.service })}</p>
+          <div className="modal-actions">
+            <button type="button" ref={cancel} data-testid="connector-remove-no" onClick={stopConfirm} disabled={busy !== undefined}>{tr("common.cancel")}</button>
+            <button type="button" className="danger" data-testid="connector-remove-yes" onClick={() => void remove()} disabled={busy !== undefined}>{tr("connected.remove.yes")}</button>
+          </div>
+        </div>
+      ) : (
+        <div className="connector-buttons">
+          <button type="button" data-testid="connector-check" onClick={() => void check()} disabled={busy !== undefined}>{busy === "check" ? tr("common.loading") : tr("connected.check")}</button>
+          <button type="button" ref={opener} data-testid="connector-remove" onClick={() => { setNote(undefined); setConfirming(true); }} disabled={busy !== undefined}>{tr("connected.remove")}</button>
+        </div>
+      )}
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="connector-card-note">{note.text}</p> : null}
+    </div>
+  );
+}
+
 export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: { api: ConnectedApi; onSignedOut: () => void; readOnly?: boolean }) {
   const tr = useT();
   const [list, setList] = useState<readonly Card[] | undefined | null>(null); // null: loading; undefined: could not load
@@ -130,6 +187,11 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
   const url = parseEndpoint(endpoint);
   const badUrl = endpoint.trim() !== "" && url === undefined;
   const ready = name.trim() !== "" && service.trim() !== "" && url !== undefined && credential !== "";
+  const drop = (id: string) => {
+    const gone = (list ?? []).find((x) => x.id === id);
+    setList((l) => (l ?? []).filter((x) => x.id !== id));
+    if (gone) setNote({ ok: true, text: tr("connected.removed", { name: gone.name, service: gone.tag.service }) });
+  };
   const put = (a: AgentView) => setList((l) => { const c = cardsOf([a]); const rest = (l ?? []).filter((x) => x.id !== a.id); return [...rest, ...c]; });
   // Connect asks first (the DM goes to the service); Cancel there leaves the form as it was, credential included.
   function submit(e: FormEvent) {
@@ -168,6 +230,7 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
                 <p className="admin-sub connector-hint" data-testid="connector-expired-hint">{tr("connected.expiredHint")}</p>
                 {readOnly ? null : <SignInAgain api={api} card={c} onSigned={put} onSignedOut={onSignedOut} />}
               </> : null}
+              {readOnly ? null : <CardActions api={api} card={c} onChecked={put} onRemoved={drop} onSignedOut={onSignedOut} />}
             </li>
           ))}
         </ul>

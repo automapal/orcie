@@ -13,6 +13,8 @@ const mk = (list: readonly AgentView[] | Error) => ({
   agents: vi.fn(async () => { if (list instanceof Error) throw list; return list; }),
   connectAgent: vi.fn(async (b: ConnectBody) => view("c9", b.name, "login expired", b.service)),
   signInConnector: vi.fn(async (id: string, _token: string) => view(id, "Acme", "connected")),
+  probeConnector: vi.fn(async (id: string) => ({ probe: "ok" as const, agent: view(id, "Acme", "connected") })),
+  removeConnector: vi.fn(async (id: string) => ({ id, name: "Acme", kind: "connected", status: "idle" }) as unknown as AgentView),
 });
 function fill(name = "Acme") {
   fireEvent.change(screen.getByTestId("connect-name"), { target: { value: name } });
