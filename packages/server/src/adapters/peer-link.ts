@@ -521,6 +521,31 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     if (f) onSessionFrame(c, f);
   }
 
+  // C4 test 11 [automapal-orcie-be-3]: a pairing cut on the dialing side while no session was up. The listening side can't dial
+  // back (it has no address for us), and we never dial a cut pairing, so it would keep the pairing, and our Orcie in its shared
+  // rooms, for good. So we dial once to say "cut"; until that gets through, the notice stays pending (stored, so a restart
+  // keeps it) and reconnectNow tries again.
+  const telling = new Set<string>();
+  async function tellCut(id: string) {
+    const p = d.store.peer(id);
+    if (!p || p.state !== "cut" || !p.cutNotice || !p.address || telling.has(id) || stopped) return;
+    telling.add(id);
+    try {
+      const relayed = parseRelayAddress(p.address) !== undefined;
+      const c = await dial(p.address, p.key, relayed ? keyAuth(p.instanceId) : undefined);
+      if (!c) return; // unreachable: still pending
+      // The listener takes "hello" as its first frame and only then reads session frames, so "cut" waits for its answer (or
+      // for the silence that means it accepted). A "refused" means it has no live pairing with us: nothing left to tell.
+      const first = firstFrame(c, 1500, true);
+      send(c, { t: "hello", instanceId: d.identity.instanceId });
+      const f = await first;
+      if (c.socket.destroyed && !f) return; // closed before it answered: still pending
+      if (f?.t !== "refused") send(c, { t: "cut" });
+      c.socket.end(); setTimeout(() => c.socket.destroy(), 500).unref();
+      if (!stopped) { d.store.update(id, { cutNotice: false }); audit("peer.cut", `the other instance was told that pairing ${id} was cut`); }
+    } finally { telling.delete(id); }
+  }
+
   const timers: NodeJS.Timeout[] = [];
   if (d.timers !== false) {
     const t1 = setInterval(() => { void link.reconnectNow(); for (const c of sessions.values()) send(c, { t: "ping" }); void syncListener(); }, 30_000);
@@ -633,8 +658,10 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
         d.store.update(id, { state: "cut" }); d.onCut?.(id);
         const c = sessions.get(id);
         if (c) { send(c, { t: "cut" }); c.socket.end(); setTimeout(() => c.socket.destroy(), 500).unref(); sessions.delete(id); }
+        else if (p.address) d.store.update(id, { cutNotice: true }); // no session to say it on: tell it by dialing (tellCut)
         audit("peer.cut", `the owner cut pairing ${id}`);
         await syncListener();
+        if (!c && p.address) void tellCut(id);
       }
       return true;
     },
@@ -646,7 +673,11 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     connected: (id) => sessions.has(id),
     relayUpgrade,
     async reconnectNow() {
-      await Promise.all(d.store.peers().filter((p) => p.state !== "cut" && p.address && !sessions.has(p.id)).map((p) => reconnect(p)));
+      const all = d.store.peers();
+      await Promise.all([
+        ...all.filter((p) => p.state !== "cut" && p.address && !sessions.has(p.id)).map((p) => reconnect(p)),
+        ...all.filter((p) => p.state === "cut" && p.cutNotice).map((p) => tellCut(p.id)),
+      ]);
     },
     openGateForTest() { gateOpenForTest = true; },
     async announceAddress(address) {
