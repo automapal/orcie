@@ -124,6 +124,15 @@ describe("C4 asking to join a room, and Needs you", () => {
     await waitFor(() => expect(focused()).toBe(within(row("room-pending-row", "data-id", "1")).getByTestId("room-pending-accept")));
   });
 
+  it("#190 [automapal-orcie-frontend]: answering the last row removes the section; focus goes to the selected Needs tab", async () => {
+    let rows = [req(1)];
+    const api = { pendingRoomRequests: async () => rows, answerRoomRequest: vi.fn(async () => { rows = []; }) } as unknown as Api;
+    render(<><button type="button" data-testid="needs-tab" data-tab="open">Open</button><PendingRoomRequests api={api} onSignedOut={vi.fn()} /></>);
+    fireEvent.click(await screen.findByTestId("room-pending-accept"));
+    await waitFor(() => expect(screen.queryByTestId("room-pending-row")).toBeNull());
+    await waitFor(() => expect(focused()).toBe(screen.getByTestId("needs-tab")));
+  });
+
   it("a refused answer keeps focus on the button pressed", async () => {
     const api = { pendingRoomRequests: async () => [req(1)], answerRoomRequest: vi.fn(async () => refuse()) } as unknown as Api;
     render(<PendingRoomRequests api={api} onSignedOut={vi.fn()} />);

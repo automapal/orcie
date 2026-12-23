@@ -11,6 +11,7 @@ import { decodePairingCode, NAME_DOMAIN, parseRelayAddress, PEER_LIMITS, type Co
 import { QrCode } from "./QrCode";
 import { PeerSharesPanel } from "./PeerShares";
 import { PeerAgentsPanel } from "./RemoteAgents";
+import { useFocusAfter } from "./focusAfter";
 import { ago } from "./relativeTime";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { t, useT } from "./i18n";
@@ -305,6 +306,12 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
 
   const close = useCallback(() => { setPanel({ kind: "none" }); void load(); }, [load]);
   const toggle = (peerId: string, kind: "mine" | "theirs") => setSharing((s) => (s?.peerId === peerId && s.kind === kind ? undefined : { peerId, kind }));
+  // #190 [automapal-orcie-frontend]: Close removes the panel and its button, so focus fell to the page; it goes back to the row button that opened it.
+  const focusAfter = useFocusAfter();
+  const closeSharing = (peerId: string, kind: "mine" | "theirs") => {
+    focusAfter({ testid: kind === "mine" ? "pair-row-share" : "pair-row-theirs", row: peerId, rowTestid: "pair-row", rowAttr: "id" });
+    setSharing(undefined);
+  };
   const reload = useCallback(() => { void load(); }, [load]);
   const accepted = useCallback((peerId: string) => { void load().then(() => setPanel({ kind: "check", peerId })); }, [load]);
 
@@ -368,8 +375,8 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
               return (
                 <PeerRow key={p.id} p={p} now={now} domain={nameDomain} onCheck={() => setPanel({ kind: "check", peerId: p.id })} onCut={() => cut(p.id)}
                   onShare={canShare ? () => toggle(p.id, "mine") : undefined} onTheirs={canShare ? () => toggle(p.id, "theirs") : undefined}>
-                  {canShare && sharing?.peerId === p.id && sharing.kind === "mine" ? <PeerSharesPanel api={api} peer={{ id: p.id, name: p.name }} onClose={() => setSharing(undefined)} onSignedOut={onSignedOut} /> : null}
-                  {canShare && sharing?.peerId === p.id && sharing.kind === "theirs" ? <PeerAgentsPanel api={api} peer={{ id: p.id, name: p.name }} changes={remoteDms} onClose={() => setSharing(undefined)} onSignedOut={onSignedOut} /> : null}
+                  {canShare && sharing?.peerId === p.id && sharing.kind === "mine" ? <PeerSharesPanel api={api} peer={{ id: p.id, name: p.name }} onClose={() => closeSharing(p.id, "mine")} onSignedOut={onSignedOut} /> : null}
+                  {canShare && sharing?.peerId === p.id && sharing.kind === "theirs" ? <PeerAgentsPanel api={api} peer={{ id: p.id, name: p.name }} changes={remoteDms} onClose={() => closeSharing(p.id, "theirs")} onSignedOut={onSignedOut} /> : null}
                 </PeerRow>
               );
             })}

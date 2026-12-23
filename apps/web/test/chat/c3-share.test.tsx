@@ -229,3 +229,20 @@ describe("#858: the share box keeps focus while it saves [automapal-orcie-fe-2]"
     expect(box()).not.toHaveAttribute("aria-disabled", "true");
   });
 });
+
+describe("#190 C3 walk: Close on a peer's panel hands focus back to the row button that opened it [automapal-orcie-frontend]", () => {
+  it("Shared agents → Close focuses Shared agents; Their agents → Close focuses Their agents", async () => {
+    const { api, flag } = await apiWith(server(), { features: { sharedAgents: true } });
+    render(<PairingSection api={api} onSignedOut={vi.fn()} pollMs={0} sharedAgents={flag} />);
+    await screen.findAllByTestId("pair-row");
+    fireEvent.click(screen.getByTestId("pair-row-share"));
+    fireEvent.click(await screen.findByTestId("share-close"));
+    await waitFor(() => expect(screen.queryByTestId("share-panel")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("pair-row-share")));
+    act(() => (document.activeElement as HTMLElement).blur());
+    fireEvent.click(screen.getByTestId("pair-row-theirs"));
+    fireEvent.click(await screen.findByTestId("peer-agents-close"));
+    await waitFor(() => expect(screen.queryByTestId("peer-agents")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("pair-row-theirs")));
+  });
+});
