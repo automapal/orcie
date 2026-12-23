@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { readBundle } from "../src/domain/bundle-format.js";
-import { ExportRace, exportAgents, openUnder } from "../src/adapters/bundle-export.js";
-import { unpack } from "../src/domain/bundle-archive.js";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { readBundle } from "../../src/domain/bundle-format.js";
+import { ExportRace, exportAgents, openUnder } from "../../src/adapters/bundle-export.js";
+import { unpack } from "../../src/domain/bundle-archive.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 const PASS = "a long export passphrase 42";
 let dir = "", keyDir = "", out = "", srv: RunningServer | undefined;

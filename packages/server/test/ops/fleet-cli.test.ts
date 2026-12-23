@@ -2,11 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { disconnect, doctor, DOCKER_DESKTOP_ISOLATION_NOTE, logs, recreate, restart, WINDOWS_ISOLATION_NOTE } from "../src/cli/fleet.js";
-import type { Deps } from "../src/cli/ops.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { lanHttpsCheck, vmCheck } from "../src/domain/doctor.js";
+import { disconnect, doctor, DOCKER_DESKTOP_ISOLATION_NOTE, logs, recreate, restart, WINDOWS_ISOLATION_NOTE } from "../../src/cli/fleet.js";
+import type { Deps } from "../../src/cli/ops.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { lanHttpsCheck, vmCheck } from "../../src/domain/doctor.js";
 
 let root: string; let dataDir: string;
 beforeEach(() => {
