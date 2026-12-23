@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // tools/check-release-package.sh reads the /api/test routes from the packaged server's route table with one pattern and checks
 // that a packaged build refuses each one (QA: a fixed list went stale twice). This checks that pattern still finds every
 // /api/test path named in server.ts, so a route written in another shape can't slip past the release check.
-const root = join(__dirname, "..", "..", "..");
+const root = join(__dirname, "..", "..", "..", "..");
 describe("release check covers every /api/test route", () => {
   it("its pattern finds each one", () => {
     const server = readFileSync(join(root, "packages/server/src/adapters/http/server.ts"), "utf8");

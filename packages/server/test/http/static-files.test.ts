@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { pickEncoding, staticCacheControl } from "../src/adapters/http/static-files.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { pickEncoding, staticCacheControl } from "../../src/adapters/http/static-files.js";
 
 describe("pickEncoding", () => {
   it("prefers br, honours q-values and *", () => {
