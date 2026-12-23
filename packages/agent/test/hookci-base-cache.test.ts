@@ -152,6 +152,8 @@ describe("tools/local-ci-docker.sh keeps the hook base image on this machine", (
     ["  COPY packages/agent/x /x/", "a COPY that is indented or not uppercase"],
     ["COPY tools/docker-mirrors.sh \\\n  packages/agent/x /x/", "a COPY continued on the next line"],
     ["COPY <<EOF /x\nhi\nEOF", "a heredoc COPY"],
+    ['COPY ["packages/agent/x","/x/"]', "an exec-form COPY"],
+    ['COPY --chown=1:1 ["packages/agent/x", "/x/"]', "an exec-form COPY"],
     ["RUN --mount=type=bind,source=packages/agent/x,target=/x true", "a RUN --mount"],
     ["ONBUILD COPY packages/agent/x /x/", "an ONBUILD line"],
     ["# escape=`", "an escape directive"],

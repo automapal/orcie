@@ -87,15 +87,17 @@ hb_key="" hb_ok=0 hb_cache="orcie.local-ci.cache=hookci-base"
 if git cat-file -e "$sha:packages/agent/Dockerfile" 2>/dev/null; then
   hb_df=$(git show "$sha:packages/agent/Dockerfile")
   # The key's parser reads only one form: an unindented, uppercase, one-line `COPY <paths> <dest>`. A Dockerfile line it can't
-  # read (ADD, a lowercase or indented copy, a continued or heredoc COPY, ONBUILD, RUN --mount, an escape directive) could take
-  # files the key leaves out, so a change to them would reuse a stale image: then nothing is cached (QA-1 on cff06c90).
+  # read (ADD, a lowercase or indented copy, a continued, heredoc or exec-form ["a", "b"] COPY, ONBUILD, RUN --mount, an
+  # escape directive) could take files the key leaves out, so a change to them would reuse a stale image: then nothing is
+  # cached (QA-1 on cff06c90 and 62fe08fa).
   hb_odd=$(awk '{ l = $0; sub(/^[ \t]+/, "", l); u = toupper(l) }
     u ~ /^#[ \t]*ESCAPE[ \t]*=/ { print "an escape directive"; exit }
     u ~ /^(ADD|ONBUILD)([ \t]|$)/ { split(u, w, /[ \t]/); print "an " w[1] " line"; exit }
     /--mount/ { print "a RUN --mount"; exit }
     u ~ /^COPY([ \t]|$)/ && substr($0, 1, 5) != "COPY " { print "a COPY that is indented or not uppercase"; exit }
     u ~ /^COPY / && l ~ /\\[ \t]*$/ { print "a COPY continued on the next line"; exit }
-    u ~ /^COPY / && l ~ /<</ { print "a heredoc COPY"; exit }' <<< "$hb_df")
+    u ~ /^COPY / && l ~ /<</ { print "a heredoc COPY"; exit }
+    u ~ /^COPY[ \t]+(--[^ \t]+[ \t]+)*\[/ { print "an exec-form COPY"; exit }' <<< "$hb_df")
   hb_srcs=$(awk '/^COPY / && !/--from=/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' <<< "$hb_df" | sort -u)
   # A source that isn't a path in the commit (a pattern, or one that's gone) would drop out of the key without a word, so then
   # nothing is cached and the hook test builds its base image itself, as before (#3846 review [automapal-orcie-be-4]).
