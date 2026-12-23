@@ -1,7 +1,7 @@
 // D67, QA's vault_fill rules 1 and 2 in the sidecar's guard (packages/browser/src/fillguard.mjs). The real-Chromium half is the
 // e2e spec d67-fill-guard.spec.ts.
 import { describe, expect, it } from "vitest";
-import { BLANK, blankDeep, blankText, createFillGuard, valueForms } from "../../browser/src/fillguard.mjs";
+import { BLANK, blankDeep, blankText, createFillGuard, valueForms } from "../../../browser/src/fillguard.mjs";
 
 const page = (o: { loaders?: Record<string, string | undefined>; urls?: string[] } = {}) => ({
   loaderOf: async (t: string) => o.loaders?.[t],

@@ -2,13 +2,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { createAgentContainers } from "../src/domain/agent-containers.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { createAgentContainers } from "../../src/domain/agent-containers.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 // D129 rule 4 (QA on cc68d3ec and 3592967a): a Codex turn with a browser is tainted from the sidecar's own tools/call counter, not
 // only from the runtime's events. Read at the start (baseline), before each platform tool call (a) and at the end; fail closed (b);

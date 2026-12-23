@@ -1,11 +1,11 @@
 // D92 step 2: the cloud an install talks to is overridable for self-hosting; unset, today's pinned values apply. Author: automapal-backend-dev-2.
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { CLOUD_URL, RELAY_URL, pinnedCloudRoot } from "../src/adapters/cloud-client.js";
-import { parseCloudProfile } from "../src/adapters/cloud-profile.js";
-import { cloudWiring } from "../src/adapters/http/server.js";
-import { createTestCloud } from "../src/adapters/test-cloud.js";
-import { verifyKeyList, CLOUD_ISSUER } from "../src/domain/cloud-signin.js";
+import { CLOUD_URL, RELAY_URL, pinnedCloudRoot } from "../../src/adapters/cloud-client.js";
+import { parseCloudProfile } from "../../src/adapters/cloud-profile.js";
+import { cloudWiring } from "../../src/adapters/http/server.js";
+import { createTestCloud } from "../../src/adapters/test-cloud.js";
+import { verifyKeyList, CLOUD_ISSUER } from "../../src/domain/cloud-signin.js";
 
 const rootX = generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x as string;
 const GID = "123456789012-abcdefghij0123456789.apps.googleusercontent.com";

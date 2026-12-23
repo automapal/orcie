@@ -5,12 +5,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { GATED } from "../src/domain/agent-tools.js";
-import { parseAsk, parseVaultRequest, siteOrigin } from "../src/domain/requests.js";
-import { ownerSession } from "../test-support/browser-auth.js";
-import { TOOLS } from "../../agent/src/tools.js";
-import { ALLOWED_TOOLS } from "../../agent/src/claude.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { GATED } from "../../src/domain/agent-tools.js";
+import { parseAsk, parseVaultRequest, siteOrigin } from "../../src/domain/requests.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
+import { TOOLS } from "../../../agent/src/tools.js";
+import { ALLOWED_TOOLS } from "../../../agent/src/claude.js";
 
 describe("vault_request: what an agent may ask", () => {
   it("keeps the https origin only and writes the title itself", () => {
@@ -149,7 +149,7 @@ describe("vault_request end to end", () => {
 // audited there too, before the request is parsed or filed.
 describe("vault_request: the handler's own taint refusal (defence in depth)", () => {
   it("refuses guarded(ctx) and audits it before parsing", () => {
-    const src = readFileSync(new URL("../src/adapters/http/server.ts", import.meta.url), "utf8");
+    const src = readFileSync(new URL("../../src/adapters/http/server.ts", import.meta.url), "utf8");
     const at = src.indexOf('if (name === "vault_request")');
     expect(at).toBeGreaterThan(0);
     const body = src.slice(at, src.indexOf("parseVaultRequest(args", at));
