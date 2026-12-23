@@ -313,8 +313,14 @@ export type TurnFn = (input: RunInput, signal: AbortSignal) => AsyncIterable<Tur
  * A runner is its turn function and its own tool rule (lead on 9f58cc3): the service takes the rule from the runner it is
  * given, never a default, so a Codex runner can't end up with Claude's list (which allows `Bash`, Codex's own shell).
  */
-export type Runner = TurnFn & { readonly decide: Decide; /** C3/D81: true only for a runner that can run a restricted turn (no built-in tools). */ readonly restricted?: boolean };
-export const withDecide = (fn: TurnFn, decide: Decide, extra: { restricted?: boolean } = {}): Runner => Object.assign(fn, { decide }, extra);
+export type Runner = TurnFn & { readonly decide: Decide; /** C3/D81: true only for a runner that can run a restricted turn (no built-in tools). */ readonly restricted?: boolean;
+  /**
+   * #642 slice 4: true for a runner that only an un-limited provider's account can reach (Codex: OpenAI, Gemini: Google). The
+   * server marks every non-Claude turn `limited`; for these runners that means "not Claude", not "DeepSeek or OpenRouter", and
+   * their own tool lists keep `vault_get` out, so their turns keep their connector bridges. [automapal-orcie-be-4]
+   */
+  readonly connectorsWhenLimited?: boolean };
+export const withDecide = (fn: TurnFn, decide: Decide, extra: { restricted?: boolean; connectorsWhenLimited?: boolean } = {}): Runner => Object.assign(fn, { decide }, extra);
 
 /**
  * D71: PATH with every folder the agent can write (its storage /data, /tmp, anything relative) moved after the system folders,

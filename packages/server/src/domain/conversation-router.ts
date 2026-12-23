@@ -13,7 +13,7 @@ import { blockHash, buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES, Q
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
-import { activitySummary, builtinSummary, connectorName, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
+import { activitySummary, builtinSummary, CONNECTOR_PROVIDERS, connectorName, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, capWake, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
@@ -676,9 +676,9 @@ export function createRouter(d: RouterDeps): Router {
       const full = d.toolsFor?.(ctx);
       const inner: typeof full = full && rt !== undefined ? ((n, a, io) => (allowed(n) ? full(n, a, io) : (refusedGuestTool = true, Promise.reject(new Error("not available in this conversation"))))) : full;
       // #642 slice 2 [automapal-orcie-be-3]: the owner's connector tools, offered only to a normal Claude Code turn (not restricted,
-      // not a limited or host runtime: slices 3 and 4). A call is run here, not by the platform tools: refused unless it was offered
+      // not a limited or host runtime: slices 3 and 4). Slice 4 [automapal-orcie-be-4]: Codex and Gemini turns too (CONNECTOR_PROVIDERS). A call is run here, not by the platform tools: refused unless it was offered
       // this turn and is still ticked now; its output taints the turn and is vault-redacted before the model sees it.
-      const offered: ConnectorTools = rt === undefined && agent.providerId === "claude" ? (d.connectors?.offered(agentId) ?? []) : [];
+      const offered: ConnectorTools = rt === undefined && CONNECTOR_PROVIDERS.has(agent.providerId) ? (d.connectors?.offered(agentId) ?? []) : [];
       const offeredNames = new Set(offered.flatMap((c) => c.tools.map((t) => `mcp__${c.server}__${t.name}`)));
       const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
         const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());

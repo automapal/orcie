@@ -2,7 +2,7 @@ import { RESTRICTED_UNSUPPORTED } from "../domain/turns.js";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import { findOnPath } from "./platform.js";
-import { safeHost } from "../domain/activity.js";
+import { CONNECTOR_PROVIDERS, safeHost } from "../domain/activity.js";
 import { anthropicRules, createModelLimiter, proxyModelCall, type ModelLimiter, type ModelRules } from "./model-proxy.js";
 import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
 import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
@@ -221,7 +221,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         signal: abort.signal,
-        body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.images && input.images.length > 0 ? { images: input.images } : {}), ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true, serverDecides: true, ...(t.providerId !== CLAUDE_PROVIDER_ID ? { limited: true } : {}), ...(input.restricted === true ? { restricted: true } : {}), ...(input.relaxed === true && input.restricted !== true ? { relaxed: true } : {}), ...(input.skills && input.skills.length > 0 && input.restricted !== true ? { skills: [...input.skills] } : {}), ...(input.connectorTools && input.connectorTools.length > 0 && input.restricted !== true && t.providerId === CLAUDE_PROVIDER_ID ? { connectorTools: input.connectorTools } : {}), ...(t.agentRuntime !== undefined ? { runtime: t.agentRuntime } : {}) }),
+        body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.images && input.images.length > 0 ? { images: input.images } : {}), ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true, serverDecides: true, ...(t.providerId !== CLAUDE_PROVIDER_ID ? { limited: true } : {}), ...(input.restricted === true ? { restricted: true } : {}), ...(input.relaxed === true && input.restricted !== true ? { relaxed: true } : {}), ...(input.skills && input.skills.length > 0 && input.restricted !== true ? { skills: [...input.skills] } : {}), ...(input.connectorTools && input.connectorTools.length > 0 && input.restricted !== true && CONNECTOR_PROVIDERS.has(t.providerId) ? { connectorTools: input.connectorTools } : {}), ...(t.agentRuntime !== undefined ? { runtime: t.agentRuntime } : {}) }),
       }).catch((e: unknown) => { throw abort.signal.aborted ? e : new ProviderTurnError("the agent container did not answer", "container_down", { cause: "no_connect", port: info.hostPort ?? 0 }); });
       if (!r.ok || !r.body) throw new ProviderTurnError(`agent service answered ${r.status}`, "container_down", { cause: "http", status: r.status });
       // Second check: the stream itself must say it ran restricted (the header comes from the same code path that dropped the tools).

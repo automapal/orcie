@@ -24,6 +24,12 @@ const SAFE_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 /** #642 slice 2: names an owner's MCP server may not take (they are Orcie's own bridges). */
 export const RESERVED_CONNECTORS: ReadonlySet<string> = new Set(["orcie", "browser"]);
 export const CONNECTOR_SERVER = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+/**
+ * #642 slice 4: the providers whose container turns get connector bridges: Claude Code, Codex (openai) and Gemini, whose runners
+ * keep vault_get out. Not DeepSeek or OpenRouter (limited: connectors hold vault secrets, design §3), not host agents yet
+ * (D114: their mcp.json is written once per session, a later slice). [automapal-orcie-be-4]
+ */
+export const CONNECTOR_PROVIDERS: ReadonlySet<string> = new Set(["claude", "openai", "gemini"]);
 export const CONNECTOR_TOOL = /^[A-Za-z0-9_-]{1,64}$/;
 /** The longest full tool name (`mcp__<server>__<tool>`) a connector tool may have (docs/design/agent-skills-mcp.md §2.2). */
 export const TOOL_NAME_MAX = 64;

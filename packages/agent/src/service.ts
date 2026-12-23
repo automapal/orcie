@@ -346,7 +346,8 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
     const turnToken = randomBytes(24).toString("hex");
     const hookToken = randomBytes(24).toString("hex"); // separate from the tool token: the hook can ask for decisions, not run tools
     const connectorTools = (b["connectorTools"] as ConnectorTools | undefined) ?? [];
-    const held = b["limited"] === true && b["relaxed"] !== true; // as claudeArgs: a held turn gets no connector bridges
+    // As claudeArgs: a held turn gets no connector bridges. #642 slice 4: not on a runner that only un-limited providers reach.
+    const held = b["limited"] === true && b["relaxed"] !== true && runner.connectorsWhenLimited !== true;
     const offeredConnectors = held ? [] : connectorTools;
     const mine = { emit: (line: object) => { if (!res.writableEnded) res.write(`${JSON.stringify(line)}\n`); }, pending: new Set<string>(), hookToken, connectors: offeredConnectors, connectorNames: new Set(connectorToolNames(offeredConnectors)) };
     turns.set(turnToken, mine);
@@ -366,7 +367,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       askedCredentials.add(rid);
       mine.emit({ type: "credential", id: rid, host });
     });
-    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, relaxed: b["relaxed"] === true, limited: b["limited"] === true, skills: (b["skills"] as readonly string[] | undefined) ?? [], connectors: new Set(connectorToolNames(connectorTools)), inFlight: new Set<string>(), decide: runner.decide, ...(b["serverDecides"] === true ? { ask, credential } : {}) };
+    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, relaxed: b["relaxed"] === true, limited: b["limited"] === true, skills: (b["skills"] as readonly string[] | undefined) ?? [], connectors: mine.connectorNames, inFlight: new Set<string>(), decide: runner.decide, ...(b["serverDecides"] === true ? { ask, credential } : {}) };
     hookTurns.set(hookToken, ht);
     const modelKey = opts.port !== undefined ? tunnel.open(mine.emit) : undefined;
     const modelAccess = modelKey ? { root: `http://127.0.0.1:${opts.port}/model`, key: modelKey } : undefined;
