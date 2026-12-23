@@ -98,6 +98,10 @@ describe("server test groups", () => {
     expect(groups.tools).toHaveLength(13);
     expect(groups.tools).toEqual(expect.arrayContaining(["test/tools/memory.test.ts", "test/tools/self-edit-flow.test.ts", "test/tools/sqlite-activity.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(activity-|d124-|gpt-dm-ids|memory|profile|requests|search|self-edit|sqlite-activity|tasks)/.test(f))).toBe(false);
+    // Slice 16 [automapal-orcie-be]: the 12 conversation router files (routing, wake cap, D87, D140, notices, reply last block, recall) are in test/router/.
+    expect(groups.router).toHaveLength(12);
+    expect(groups.router).toEqual(expect.arrayContaining(["test/router/routing.test.ts", "test/router/wake-cap.test.ts", "test/router/d87-claim.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d140-locale|d140d-language|d87-claim|d87-history|fake-echo-no-mention|notice-codes|notice-gate|notice-reasons|recall-full-history|reply-last-block|routing|wake-cap)\.test\.ts$/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {

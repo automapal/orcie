@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
-import { buildHistoryBlock, HISTORY_MAX_CHARS, HISTORY_MAX_MESSAGES } from "../src/domain/memory-block.js";
-import type { DeliveredMessage } from "../src/ports.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
+import { buildHistoryBlock, HISTORY_MAX_CHARS, HISTORY_MAX_MESSAGES } from "../../src/domain/memory-block.js";
+import type { DeliveredMessage } from "../../src/ports.js";
 
 const m = (seq: number, o: Partial<DeliveredMessage> = {}): DeliveredMessage => ({ seq, senderId: "owner", senderName: "Owner", senderRole: "owner", text: `message ${seq}`, createdAt: `2026-12-07T23:${String(seq % 60).padStart(2, "0")}:00.000Z`, tainted: false, ...o });
 const block = (messages: DeliveredMessage[], o: { older?: number } = {}) => buildHistoryBlock({ messages, older: o.older ?? 0 }, { agentId: "ag" });
