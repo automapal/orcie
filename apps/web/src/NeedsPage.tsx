@@ -92,14 +92,16 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   const [error, setError] = useState<string | undefined>(undefined);
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
 
-  const load = useCallback(async (t: NeedsTab) => {
+  const focusAfter = useFocusAfter();
+  /** `seen` hears the reloaded rows (undefined when they couldn't be read) just before they are shown. */
+  const load = useCallback(async (t: NeedsTab, seen?: (rows: readonly RequestView[] | undefined) => void) => {
     setError(undefined);
     try {
       const r = await api.requests({ state: t });
-      setList(r.requests); onCount(r.openCount);
+      seen?.(r.requests); setList(r.requests); onCount(r.openCount);
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
-      setError(needsErrorText(e)); setList([]);
+      seen?.(undefined); setError(needsErrorText(e)); setList([]);
     } finally { setLoading(false); }
     if (t === "open") {
       try { setOverdue((await api.promises({})).filter((p) => p.overdue)); } catch { setOverdue([]); }
@@ -107,8 +109,16 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   }, [api, onSignedOut, onCount]);
   useEffect(() => { setLoading(true); void load(tab); }, [tab, changes, load]);
 
-  async function act(f: () => Promise<RequestView | undefined>): Promise<string | undefined> {
-    try { await f(); await load(tab); return undefined; }
+  /**
+   * #857 [automapal-orcie-fe-4]: `answered` is the card just answered, whose options go away. If the card is still listed
+   * (History), focus goes to its answer line; if it left the tab (Open, Snoozed), to the next card's first control, then the
+   * card before it, then the empty note, or the selected tab when the list couldn't be read. Set before the reloaded list
+   * renders, so that render moves it. On an error the card keeps the focus itself.
+   */
+  async function act(f: () => Promise<RequestView | undefined>, answered?: number): Promise<string | undefined> {
+    const before = list;
+    const seen = answered === undefined ? undefined : (rows: readonly RequestView[] | undefined) => focusAfter(focusAfterAnswer(answered, before, rows, tab));
+    try { await f(); await load(tab, seen); return undefined; }
     catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return undefined; } return needsErrorText(e); }
   }
 
@@ -131,7 +141,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
       {tab === "open" && onNoticesCount ? <UpdateNotice api={api} onSignedOut={onSignedOut} /> : null}
       {tab === "open" && onNoticesCount ? <SecurityNotices api={api} lan={api.lanListener} changes={noticesChanges} rooms={rooms} agents={agents} onCount={reportNotices} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} /> : null}
       {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
-      {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? (waiting > 0 || noticesOpen > 0 || invitesOpen > 0 || roomReqOpen > 0 ? tr("needs.empty.else") : tr("needs.empty.none")) : tr("needs.empty.here")}</p> : null}
+      {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty" tabIndex={-1}>{tab === "open" ? (waiting > 0 || noticesOpen > 0 || invitesOpen > 0 || roomReqOpen > 0 ? tr("needs.empty.else") : tr("needs.empty.none")) : tr("needs.empty.here")}</p> : null}
       <ol className="needs-list">
         {list.map((r) => <RequestCard key={r.id} r={r} agentName={name(r.agentId)} onOpenConversation={onOpenConversation} onAddPassword={onAddPassword} act={act} api={api} />)}
       </ol>
@@ -156,6 +166,27 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
  * #633 [automapal-orcie-fe-2]: a big-download approval said in the owner's language from the server's facts; the address is the
  * approval's action ("download <url>"). Anything else, or a request without the facts, keeps its own title and body. All plain text.
  */
+/** A card's first control, or the card's answer line once it is closed. */
+function cardFocus(r: RequestView): FocusTo {
+  const open = r.state === "open" || r.state === "snoozed";
+  const testid = !open ? "request-answer"
+    : r.kind !== "fyi" && r.kind !== "password" && (r.options?.length ?? 0) > 0 ? "request-option"
+      : r.kind === "input" || r.kind === "decision" ? "request-text" : "request-dismiss";
+  return { testid, rowTestid: "request-card", row: String(r.id), rowAttr: "id" };
+}
+
+/** #857 [automapal-orcie-fe-4]: where focus goes once request `id` is answered and the tab reloaded as `rows`. */
+export function focusAfterAnswer(id: number, before: readonly RequestView[], rows: readonly RequestView[] | undefined, tab: NeedsTab): FocusTo {
+  if (rows === undefined) return { testid: "needs-tab", rowTestid: "needs-tab", row: tab, rowAttr: "tab" };
+  const same = rows.find((r) => r.id === id);
+  if (same) return cardFocus(same);
+  const at = before.findIndex((r) => r.id === id);
+  const shown = new Set(rows.map((r) => r.id));
+  const next = before.slice(at + 1).find((r) => shown.has(r.id)) ?? [...before.slice(0, Math.max(at, 0))].reverse().find((r) => shown.has(r.id));
+  const card = next ? rows.find((r) => r.id === next.id) : rows[Math.min(Math.max(at, 0), rows.length - 1)];
+  return card ? cardFocus(card) : { testid: "needs-empty" };
+}
+
 export function requestText(r: RequestView, agentName: string, tr: (k: TKey, v?: TVars) => string): { title: string; body?: string } {
   const d = r.kind === "approval" ? r.download : undefined;
   if (!d) return { title: r.title, ...(r.body ? { body: r.body } : {}) };
@@ -167,7 +198,7 @@ export function requestText(r: RequestView, agentName: string, tr: (k: TKey, v?:
 
 function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api }: {
   r: RequestView; agentName: string; onOpenConversation: (id: string) => void; api: Api; onAddPassword?: ((r: PasswordAsk) => void) | undefined;
-  act: (f: () => Promise<RequestView | undefined>) => Promise<string | undefined>;
+  act: (f: () => Promise<RequestView | undefined>, answered?: number) => Promise<string | undefined>;
 }) {
   const tr = useT();
   const [busy, setBusy] = useState(false);
@@ -184,12 +215,12 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
   const setConfirmApprove = (on: boolean) => setArmedFor(on ? cardKey : undefined);
   const open = r.state === "open" || r.state === "snoozed";
   const focusAfter = useFocusAfter();
-  /** #857 [automapal-orcie-fe-4]: `back` set for an answer, which removes the options (or disables the box): focus goes to the card's
-   * answer line, or on an error back to what was used. Set before the busy flag clears, so the render that follows moves it. */
+  /** #857 [automapal-orcie-fe-4]: `back` set for an answer. The page moves focus on success (this card may leave the list);
+   * on an error focus goes back to what was used, set before the busy flag clears so the render that follows moves it. */
   async function run(f: () => Promise<RequestView | undefined>, back?: FocusTo) {
     setBusy(true); setError(undefined);
-    const err = await act(f);
-    if (back) focusAfter(err ? back : { testid: "request-answer", rowTestid: "request-card", row: String(r.id), rowAttr: "id" });
+    const err = await act(f, back ? r.id : undefined);
+    if (back && err) focusAfter(back);
     setBusy(false); if (err) setError(err);
   }
   const answer = (f: () => Promise<RequestView | undefined>, back: FocusTo) => void run(f, back);
