@@ -10,8 +10,9 @@ import { rich } from "./i18n/rich";
  * runs on its own runtime, OpenAI on Codex and Gemini on its own runner, so the picker is hidden for them (design §7 q4).
  */
 export const SKILLS_PROVIDERS: readonly string[] = ["claude", "openrouter", "local"];
+/** #642 slice 4 [automapal-orcie-fe-4]: a host agent (providerId "host") loads them too, through --plugin-dir at its next session start (#785). */
 export function skillsLoadFor(agent: { readonly kind: string; readonly providerId: string }): boolean {
-  return agent.kind === "container" && SKILLS_PROVIDERS.includes(agent.providerId);
+  return (agent.kind === "container" && SKILLS_PROVIDERS.includes(agent.providerId)) || agent.providerId === "host";
 }
 
 /**
@@ -51,6 +52,8 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
     if (e instanceof ApiError && (e.code === "2fa_setup_required" || e.code === "not_enrolled")) { setNeeds2fa(true); return undefined; }
     if (e instanceof ApiError && e.code === "bad_folder") return w("skills.badFolder");
     if (e instanceof ApiError && e.code === "no_container") return w("skills.noContainer", { name: n });
+    // #642 slice 4 [automapal-orcie-fe-4]: a host agent linked to the owner's own tmux session uses the owner's skills.
+    if (e instanceof ApiError && e.code === "host_linked") return w("skills.hostLinked", { name: n });
     return w("common.tryAgain");
   }, []);
 
