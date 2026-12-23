@@ -17,6 +17,7 @@ describe("D91 room note", () => {
     expect(ROOM_NOTE_MAX).toBe(2000);
     expect(noteProblem("2026-12-23 Only answer when named.\n2026-12-23 Reply in Chinese.")).toBeUndefined();
     expect(cleanNote("  a\r\nb\rc  \n")).toBe("a\nb\nc");
+    expect(cleanNote("one  \n  two  \n")).toBe("one\n  two"); // as the server stores it: each line's trailing spaces go
     expect(noteProblem(" " + "x".repeat(2000) + "\n")).toBeUndefined();
     expect(noteProblem("x".repeat(2001))).toBe("Up to 2000 characters.");
     expect(noteProblem("\u{1F600}".repeat(2000))).toBeUndefined(); // code points, not UTF-16 units
