@@ -2,7 +2,8 @@
 # #680 step 3 [automapal-orcie-fe-2]: a server test may only import from its own group's folder and the package's test-support,
 # so each folder's tests stay a target that runs on its own (tools/test-target.sh).
 #   A test in a leaf folder (packages/server/src/<leaf>/x.test.ts): that folder and its subfolders.
-#   A test in the flat packages/server/test/ (until #680 step 4 moves it out): packages/server/test and packages/server/src.
+#   A test in the flat packages/server/test/: packages/server/test (not its group folders) and packages/server/src.
+#   A test in a group folder (packages/server/test/<group>/x.test.ts, #680 step 4): that folder and packages/server/src.
 #   Everywhere: packages/server/test-support/ (the shared fixtures), and package names (@orcie/contract, node:fs, vitest...)
 #   but not a deep import into another package's test/ folder.
 # Today's exceptions (a test reaching into packages/agent/src and the like) are listed in tools/check-test-imports.allow as
@@ -45,9 +46,13 @@ grep -oHE "(^|[^[:alnum:]_.])(from|import)[[:space:]]*\(?[[:space:]]*[\"'][^\"']
       } else {
         to = norm(dir "/" spec)
         if (under(to, "packages/server/test-support")) next
-        if (dir == "packages/server/test" && (under(to, "packages/server/test") || under(to, "packages/server/src"))) next
-        if (dir != "packages/server/test" && under(to, dir)) next
-        why = "outside " (dir == "packages/server/test" ? "packages/server/src and test" : dir) " (" to ")"
+        flat = dir == "packages/server/test"; group = index(dir, "packages/server/test/") == 1
+        if (flat && under(to, "packages/server/src")) next
+        if (flat && to ~ /^packages\/server\/test\/[^\/]+$/) next
+        if (flat && under(to, "packages/server/test")) why = "in a group folder of packages/server/test (" to ")"
+        else if (group && (under(to, dir) || under(to, "packages/server/src"))) next
+        else if (!flat && !group && under(to, dir)) next
+        else why = "outside " (flat ? "packages/server/src and test" : group ? dir " and packages/server/src" : dir) " (" to ")"
       }
       key = file "\t" spec
       if (key in allowed) { used[key] = 1; next }

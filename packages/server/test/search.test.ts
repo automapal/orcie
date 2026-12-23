@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SEARCH_LIMITS, type SearchBody } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 let dir: string; let srv: RunningServer;
 beforeEach(async () => { dir = mkdtempSync(join(tmpdir(), "orcie-search-")); srv = await startServer({ port: 0, dataDir: dir, testLogin: true }); });

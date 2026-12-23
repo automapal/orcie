@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { GATED } from "../src/domain/agent-tools.js";
 import { parseAsk, parseVaultRequest, siteOrigin } from "../src/domain/requests.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 import { TOOLS } from "../../agent/src/tools.js";
 import { ALLOWED_TOOLS } from "../../agent/src/claude.js";
 

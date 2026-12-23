@@ -10,7 +10,7 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { keyPath, ownerSession } from "./browser-auth.js";
+import { keyPath, ownerSession } from "../test-support/browser-auth.js";
 
 const SECRET = "Fill-hold-test-pw-long-enough";
 let dir = ""; let srv: RunningServer | undefined;

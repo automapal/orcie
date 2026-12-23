@@ -15,7 +15,7 @@ import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { HostRunner } from "../src/domain/host-agents.js";
 import { HOST_TOOLS } from "../src/adapters/host-hook.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 let srv: RunningServer | undefined; const dirs: string[] = [];
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });

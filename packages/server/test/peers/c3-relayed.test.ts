@@ -8,10 +8,10 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqliteSharedAgents } from "../src/adapters/sqlite-shared-agents.js";
-import { utcDay } from "../src/domain/budget.js";
-import { ownerSession } from "./browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteSharedAgents } from "../../src/adapters/sqlite-shared-agents.js";
+import { utcDay } from "../../src/domain/budget.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 type Mode = "direct" | "relayed";
 interface Node { dir: string; srv: RunningServer; call: (m: string, p: string, b?: unknown) => Promise<Response>; get: (p: string) => Promise<any>; ctl: (p: string, b: unknown) => Promise<Response>; turns: () => Promise<any[]> }

@@ -31,7 +31,7 @@ describe("c4-r2 ORCIE_TEST_WORKERS", () => {
   const maxWorkers = async (v: string | undefined): Promise<unknown> => {
     vi.stubEnv("ORCIE_TEST_WORKERS", v);
     vi.resetModules();
-    return ((await import(new URL("../vitest.config.ts", import.meta.url).href)).default as { test?: { maxWorkers?: unknown } }).test?.maxWorkers;
+    return ((await import(new URL("../../vitest.config.ts", import.meta.url).href)).default as { test?: { maxWorkers?: unknown } }).test?.maxWorkers;
   };
 
   it("sets the worker count, and anything but a whole number from 1 keeps 4", async () => {

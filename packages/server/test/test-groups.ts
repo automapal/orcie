@@ -1,9 +1,11 @@
 // #680 slice 1 [automapal-orcie-be-2]: packages/server/test is one flat folder, so the root vitest.config.mts splits it into three
 // projects that can run on their own (tools/test-target.sh), until step 4 moves the files into leaf folders:
-//   server/peers      c3-* and c4-* (peers, cloud chat): the slowest, most load-sensitive files, the first to move out
-//   server/listeners  every other file that starts a server or a real listener
-//   server/units      the rest: stores, parsers and pure functions, no listener
-// Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its name and content, with no list to edit.
+//   server/peers      test/peers/ (c3-* and c4-*: peers, cloud chat), the first folder moved out of the flat test/ (#680 step 4,
+//                     [automapal-orcie-fe-2]); a file there may import only that folder, src/ and test-support/ (tools/check-test-imports.sh)
+//   server/listeners  every flat test/ file that starts a server or a real listener
+//   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
+// Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
+// its content, with no list to edit.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -12,8 +14,8 @@ export const SERVER_GROUPS: readonly ServerGroup[] = ["peers", "listeners", "uni
 
 const LISTENS = /\bstartServer\b|\bcreateServer\(|\.listen\(/;
 
-export function groupOf(file: string, src: string): ServerGroup {
-  if (/^c[34]-/.test(file)) return "peers";
+/** The group of a file in the flat test/ folder, by what it does (a folder's files are that folder's group). */
+export function groupOf(src: string): Exclude<ServerGroup, "peers"> {
   return LISTENS.test(src) ? "listeners" : "units";
 }
 
@@ -21,8 +23,8 @@ export function groupOf(file: string, src: string): ServerGroup {
 export function serverTestGroups(serverDir: string): Record<ServerGroup, string[]> {
   const out: Record<ServerGroup, string[]> = { peers: [], listeners: [], units: [] };
   const testDir = join(serverDir, "test");
-  for (const f of readdirSync(testDir).filter((f) => f.endsWith(".test.ts")).sort()) {
-    out[groupOf(f, readFileSync(join(testDir, f), "utf8"))].push(`test/${f}`);
-  }
+  const tests = (dir: string) => readdirSync(dir).filter((f) => f.endsWith(".test.ts")).sort();
+  for (const f of tests(testDir)) out[groupOf(readFileSync(join(testDir, f), "utf8"))].push(`test/${f}`);
+  for (const f of tests(join(testDir, "peers"))) out.peers.push(`test/peers/${f}`);
   return out;
 }

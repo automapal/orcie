@@ -15,7 +15,7 @@ import { ConnectorError } from "../src/adapters/https-connector.js"; // re-expor
 import { CONNECTOR_RATE } from "../src/adapters/connected-provider.js";
 import { guestRestricted } from "../src/domain/guest-restricted.js";
 import { createBrowserOffNotice } from "../src/domain/browser-off.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 const dirs: string[] = [];
 let srv: RunningServer | undefined;

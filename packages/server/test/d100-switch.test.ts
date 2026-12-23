@@ -8,7 +8,7 @@ import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 // D100: the owner switches an agent's provider after the hire, keeping its memory and work.
 

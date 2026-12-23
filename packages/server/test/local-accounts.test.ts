@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 let dir = ""; let srv: RunningServer | undefined; const servers: http.Server[] = [];
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const s of servers.splice(0)) s.close(); if (dir) rmSync(dir, { recursive: true, force: true }); });

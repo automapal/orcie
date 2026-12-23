@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { OWNER_ONLY_EVENT_TYPES } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { InviteError, type InviteErrorCode, type PairingStore } from "../src/ports.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 let dir = "", srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
