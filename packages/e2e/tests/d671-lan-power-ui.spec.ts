@@ -42,7 +42,10 @@ async function setUp(page: Page, locale: "en" | "zh-CN", via: "lan" | "local") {
 }
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-// #280: en at 1280 is covered by unit tests in apps/web/test/d671-lan-power.test.tsx (:41, :52, :71, :93, :103); zh-CN and 390 stay here for layout. [automapal-orcie-fe-4]
+// #280: en at 1280 is covered by unit tests in apps/web/test/d671-lan-power.test.tsx: "on the LAN listener it is off before any click…",
+// "off the LAN listener, a lan_owner_power refusal shows the reason and hint…", "a lan_owner_power refusal says why and what to do",
+// "with the LAN link the button is on…" and "an older server's lan_owner_power refusal says why…"; zh-CN and 390 stay here for layout.
+// [automapal-orcie-fe-4]
 for (const locale of ["en", "zh-CN"] as const) {
   for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     if (locale === "en" && w === 1280) continue;
@@ -78,7 +81,8 @@ for (const locale of ["en", "zh-CN"] as const) {
     });
   }
 
-  // The en case is covered by d671-lan-power.test.tsx:52 and :71 (#280).
+  // The en case is covered by d671-lan-power.test.tsx "off the LAN listener, a lan_owner_power refusal shows…" and
+  // "a lan_owner_power refusal says why and what to do" (#280).
   if (locale !== "en") {
     // When the page doesn't know it came in over the LAN (an older server, a proxy), the refusal itself still says why.
     test(`a lan_owner_power refusal says why and what to do, not the generic error (${locale})`, async ({ page }) => {
