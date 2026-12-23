@@ -84,8 +84,8 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 - Other people of a guest Orcie (its members) don't join; only its owner takes part. Inviting a person to the host's instance is unchanged.
 
 ## 7. Limits
-- At most 10 Orcies per room, 10 remote agents per room and 50 network rooms per peer.
-- Per peer: 60 `room.reply` frames a minute, 20 `room.post` frames a minute (its own cap, so agent replies can't crowd out the person), 60 `room.activity` frames a minute, and 30 `room.agents` changes an hour; beyond that the frame is refused and audited, and the guest is told "slow down".
+- At most 20 Orcies per room, 10 remote agents per room and 50 network rooms per peer.
+- Per peer: 20 `room.reply` frames a minute, 20 `room.post` frames a minute (its own cap, so agent replies can't crowd out the person), 60 `room.activity` frames a minute, and 30 `room.agents` changes an hour; beyond that the frame is refused and audited, and the guest is told "slow down".
 - Frames over 32 KiB are refused, as are frames for a room the sender isn't in.
 
 ## 8. Routes (contract first)
@@ -107,7 +107,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 9. Offline peer: frames queue, resend on reconnect in order, duplicates dropped; after 24 hours the room says "not delivered".
 10. Remote replies count toward the #407 agent run, and a guest owner's post ends it (no chain limit since D146).
 11. Cutting the pairing (from either side, also with the link already down): the Orcie is removed on the host, every copy reads "ended: pairing cut", and a later frame from that peer is refused.
-12. A frame over 32 KiB, the 61st reply or the 21st post in a minute, the 31st agent change in an hour and an 11th Orcie in a room are refused and audited; on the guest, the 21st turn a peer starts in a minute doesn't start, the guest sends one `room.slow` per room per minute, and the host's room gets "<org> asks to slow down".
+12. A frame over 32 KiB, the 21st reply or the 21st post in a minute, the 31st agent change in an hour and a 21st Orcie in a room are refused and audited; on the guest, the 21st turn a peer starts in a minute doesn't start, the guest sends one `room.slow` per room per minute, and the host's room gets "<org> asks to slow down".
 13. Works the same over a direct link and through the relay (D80), using one test that runs both transports.
 14. A `room.orgs` that adds an Orcie after the join gives the guest owner a notice with Leave. The host sends it to every Orcie already in the room when a further share is made (not on the first share), right after the new Orcie's invite and before its first line. The guest stores the list, adds one tainted mirror line "<host org> shared this room with <org>, including earlier messages." per new org, and a Needs-you item `room_org_added`; its own org and orgs it already knew give nothing.
 15. A `room.msg` claiming the guest's own org as sender is refused and audited; labels come from the pairing record.
