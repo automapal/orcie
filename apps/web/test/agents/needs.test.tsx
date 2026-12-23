@@ -121,6 +121,16 @@ describe("Needs you (U6)", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("needs-empty")));
     expect(api.snoozeRequest).toHaveBeenCalledWith(7, 60);
   });
+  it("opening Snooze moves focus to its first duration, and Cancel moves it back to Snooze", async () => {
+    page(server([{ id: 7 }, { id: 8 }]) as never);
+    await waitFor(() => expect(screen.getAllByTestId("request-card")).toHaveLength(2));
+    const snooze = within(cardOf(8)).getByTestId("request-snooze");
+    snooze.focus();
+    fireEvent.click(snooze);
+    await waitFor(() => expect(document.activeElement).toBe(within(cardOf(8)).getAllByTestId("request-snooze-for")[0]));
+    fireEvent.click(within(cardOf(8)).getByTestId("request-snooze-cancel"));
+    await waitFor(() => expect(document.activeElement).toBe(within(cardOf(8)).getByTestId("request-snooze")));
+  });
   it("on a refused dismiss, focus stays on Dismiss", async () => {
     const api = server([{}]);
     page({ ...api, dismissRequest: vi.fn(async () => { throw new ApiError(409); }) } as never);
