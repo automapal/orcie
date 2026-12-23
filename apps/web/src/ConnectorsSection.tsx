@@ -270,7 +270,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                                   onChange={(e) => toggle(row, t.name, e.target.checked)} />
                                 <code id={`${nameId}-tool-${ti}`}>{t.name}</code>
                               </label>
-                              {hints.length > 0 ? <span className="hint" data-testid="connector-tool-hints">{` ${hints.join(" · ")}`}</span> : null}
+                              {/* #793 [automapal-orcie-fe-3]: its own line, indented under the tool name like the description (a span wrapped to the item's left edge). */}
+                              {hints.length > 0 ? <p className="hint" data-testid="connector-tool-hints">{hints.join(" · ")}</p> : null}
                               {t.description ? <ClipText text={t.description} labelId={`${nameId}-tool-${ti}`} testid="connector-tool-desc" className="hint connector-tool-desc" more="connectors.descMore" less="connectors.descLess" /> : null}
                             </li>
                           );
