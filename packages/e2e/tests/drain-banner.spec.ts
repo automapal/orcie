@@ -88,7 +88,9 @@ const LANGS = [
   }],
 ] as const;
 
-// #280: en at 1280 is covered by unit tests in apps/web/test/drain.test.tsx (:61, :97, :141); zh-CN and 390 stay here for layout. [automapal-orcie-fe-4]
+// #280: en at 1280 is covered by unit tests in apps/web/test/drain.test.tsx: "api: GET /api/drain reads the status…",
+// "shows the running count (singular/plural)…" and "reads GET /api/drain at load, follows server-drain live events…";
+// zh-CN and 390 stay here for layout. [automapal-orcie-fe-4]
 for (const [lang, words] of LANGS) {
   for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     if (lang === "en" && w === 1280) continue;
@@ -158,7 +160,8 @@ for (const [lang, words] of LANGS) {
 
 // 409 `not_draining` from POST /api/drain/skip means the drain ended before the click: no error, clear the banner and
 // read GET /api/drain again (here served from the initial GET, with no SSE event needed).
-// #280: the en 1280 case is covered by apps/web/test/drain.test.tsx:187. [automapal-orcie-fe-4]
+// #280: the en 1280 case is covered by apps/web/test/drain.test.tsx "treats POST /api/drain/skip 409 not_draining as no drain…".
+// [automapal-orcie-fe-4]
 const CONFLICT_CASES = [
   [LANGS[1][0], 390, 844, LANGS[1][1]],
 ] as ReadonlyArray<readonly [string, number, number, (typeof LANGS)[number][1]]>;
