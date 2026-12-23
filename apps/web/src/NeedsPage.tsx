@@ -6,7 +6,7 @@ import type { PasswordAsk } from "./PasswordsPage";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { Avatar } from "./Avatar";
 import { REQUEST_LIMITS, type PromiseView, type RequestView } from "./contract";
-import { ago } from "./relativeTime";
+import { ago, until } from "./relativeTime";
 import { AccessRequests } from "./AccessRequests";
 import { SecurityNotices } from "./SecurityNotices";
 import { UpdateNotice } from "./UpdateNotice";
@@ -205,9 +205,9 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
       {r.kind === "approval" && r.action ? (
         <div className="req-action"><span>{tr("needs.wantsTo")}</span><code data-testid="request-action">{r.action}</code></div>
       ) : null}
-      {r.state === "snoozed" && r.snoozedUntil ? <p className="req-meta">{tr("needs.snoozedBack", { when: ago(r.snoozedUntil) })}</p> : null}
-      {r.kind === "approval" && r.expiresAt && open ? <p className="req-meta">{tr("needs.expires", { when: ago(r.expiresAt) })}</p> : null}
-      {!open ? <p className="req-answer" data-testid="request-answer">{answerWords(r)}{r.grant ? ` · ${r.grant.used ? tr("needs.grant.used") : tr("needs.grant.unused", { when: ago(r.grant.expiresAt) })}` : ""}</p> : null}
+      {r.state === "snoozed" && r.snoozedUntil ? <p className="req-meta">{tr("needs.snoozedBack", { when: until(r.snoozedUntil) })}</p> : null}
+      {r.kind === "approval" && r.expiresAt && open ? <p className="req-meta">{tr("needs.expires", { when: until(r.expiresAt) })}</p> : null}
+      {!open ? <p className="req-answer" data-testid="request-answer">{answerWords(r)}{r.grant ? ` · ${r.grant.used ? tr("needs.grant.used") : tr("needs.grant.unused", { when: until(r.grant.expiresAt) })}` : ""}</p> : null}
       {open && r.kind !== "fyi" && r.kind !== "password" ? (
         <div className="req-options">
           {(r.options ?? []).map((o, i) => (
