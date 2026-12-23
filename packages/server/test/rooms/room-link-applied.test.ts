@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PeerFrameHandler } from "../src/adapters/peer-link.js";
-import { openSqliteNetRooms } from "../src/adapters/sqlite-netrooms.js";
-import { createRoomLink } from "../src/domain/room-link.js";
+import type { PeerFrameHandler } from "../../src/adapters/peer-link.js";
+import { openSqliteNetRooms } from "../../src/adapters/sqlite-netrooms.js";
+import { createRoomLink } from "../../src/domain/room-link.js";
 
 describe("room.invite after our application", () => {
   it("asks the pending record, then mirrors only on adopt; a refused invite does not", async () => {

@@ -1,7 +1,7 @@
 // C4 release 2 (2a): the pending list, the answer, and the apply limits (contract #1263). Author: automapal-orcie-be-4.
 import { describe, expect, it } from "vitest";
-import { createRoomPending } from "../src/domain/room-pending.js";
-import { openSqliteNetRooms } from "../src/adapters/sqlite-netrooms.js";
+import { createRoomPending } from "../../src/domain/room-pending.js";
+import { openSqliteNetRooms } from "../../src/adapters/sqlite-netrooms.js";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
