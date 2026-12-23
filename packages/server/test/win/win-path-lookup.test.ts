@@ -1,8 +1,8 @@
 // Windows audit N1 (one PATH lookup, PATHEXT) and N2 (a .cmd such as npm.cmd runs through cmd.exe only with plain arguments).
 import { describe, it, expect } from "vitest";
 import { join } from "node:path";
-import { childEnv, findOnPath, launcherSpawn, spawnPlan } from "../src/adapters/platform.js";
-import { launcherFrom } from "../src/cli/autostart.js";
+import { childEnv, findOnPath, launcherSpawn, spawnPlan } from "../../src/adapters/platform.js";
+import { launcherFrom } from "../../src/cli/autostart.js";
 
 const has = (...files: string[]) => (p: string) => files.includes(p);
 

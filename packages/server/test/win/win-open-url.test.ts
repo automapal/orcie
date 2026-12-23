@@ -1,6 +1,6 @@
 // Windows audit N7: opening a link in the browser on every OS, without a shell, and only for http(s).
 import { describe, it, expect } from "vitest";
-import { openUrlCommand } from "../src/adapters/platform.js";
+import { openUrlCommand } from "../../src/adapters/platform.js";
 
 const W = { SystemRoot: "C:\\Windows" };
 const url = "https://auth.example.test/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fcb&state=a^b";

@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { daclIsPrivate, isPrivate, makePrivate, parseDacl, type Platform } from "../src/adapters/platform.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { daclIsPrivate, isPrivate, makePrivate, parseDacl, type Platform } from "../../src/adapters/platform.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 
 const ME = "S-1-5-21-1111111111-2222222222-3333333333-1001";
 const OWNER_ONLY = `O:${ME}G:${ME}D:PAI(A;;FA;;;${ME})(A;;FA;;;SY)(A;;FA;;;BA)`;
