@@ -3,18 +3,18 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createDockerRuntime, type Exec } from "../src/adapters/docker-runtime.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { down, printStatus, type Deps } from "../src/cli/ops.js";
-import type { ContainerSpec } from "../src/ports.js";
+import { createDockerRuntime, type Exec } from "../../src/adapters/docker-runtime.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { down, printStatus, type Deps } from "../../src/cli/ops.js";
+import type { ContainerSpec } from "../../src/ports.js";
 
 // D34: containers are ours only by label. These tests are written ahead of the code and turn on by
 // themselves once the label constant appears in the Docker runtime, so they never make main red
 // for a change nobody has started yet. Until then they are reported as skipped.
 const LABEL = "com.automapal.orcie.workspace";
-const RUNTIME_SRC = readFileSync(new URL("../src/adapters/docker-runtime.ts", import.meta.url), "utf8");
-const OPS_SRC = readFileSync(new URL("../src/cli/ops.ts", import.meta.url), "utf8");
+const RUNTIME_SRC = readFileSync(new URL("../../src/adapters/docker-runtime.ts", import.meta.url), "utf8");
+const OPS_SRC = readFileSync(new URL("../../src/cli/ops.ts", import.meta.url), "utf8");
 // ORCIE_D34=1 forces them on, so the implementer can run them before the constant exists.
 const d34 = process.env["ORCIE_D34"] === "1" || RUNTIME_SRC.includes(LABEL);
 

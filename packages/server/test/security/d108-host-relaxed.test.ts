@@ -6,18 +6,18 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRouter, type Router } from "../src/domain/conversation-router.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { createToolHandlers } from "../src/domain/agent-tools.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
-import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
-import { openSqliteTurns } from "../src/adapters/sqlite-turns.js";
-import { openSqliteReminders } from "../src/adapters/sqlite-reminders.js";
-import type { Store } from "../src/ports.js";
+import { createRouter, type Router } from "../../src/domain/conversation-router.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { createToolHandlers } from "../../src/domain/agent-tools.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { openSqliteMemory } from "../../src/adapters/sqlite-memory.js";
+import { openSqliteSessions } from "../../src/adapters/sqlite-sessions.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
+import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
+import { openSqliteTurns } from "../../src/adapters/sqlite-turns.js";
+import { openSqliteReminders } from "../../src/adapters/sqlite-reminders.js";
+import type { Store } from "../../src/ports.js";
 
 let dir: string; let nowMs: number;
 const clock = { now: () => new Date(nowMs) };
@@ -56,9 +56,9 @@ describe("D108 the router asks per agent", () => {
 describe("D108 a host agent is never relaxed (through the server)", () => {
   it("runs the host agent's turn guarded with the switch on, and an ordinary agent's relaxed", async () => {
     const { mkdirSync } = await import("node:fs");
-    const { startServer } = await import("../src/adapters/http/server.js");
-    const { openFileCredentials } = await import("../src/adapters/file-credentials.js");
-    const { ownerSession } = await import("../test-support/browser-auth.js");
+    const { startServer } = await import("../../src/adapters/http/server.js");
+    const { openFileCredentials } = await import("../../src/adapters/file-credentials.js");
+    const { ownerSession } = await import("../../test-support/browser-auth.js");
     const d = mkdtempSync(join(tmpdir(), "d108hs-")), home = mkdtempSync(join(tmpdir(), "d108home-"));
     mkdirSync(join(home, "site"), { recursive: true });
     const normal = new FakeProvider("claude"), host = new FakeProvider("host");

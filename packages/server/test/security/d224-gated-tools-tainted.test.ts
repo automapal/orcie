@@ -7,10 +7,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createToolGate, APPROVAL_TAINTED } from "../src/domain/tool-gate.js";
-import { createToolHandlers, GATED, MEMBER_DM_TOOLS } from "../src/domain/agent-tools.js";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import type { MemoryStore, ToolContext } from "../src/ports.js";
+import { createToolGate, APPROVAL_TAINTED } from "../../src/domain/tool-gate.js";
+import { createToolHandlers, GATED, MEMBER_DM_TOOLS } from "../../src/domain/agent-tools.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
+import type { MemoryStore, ToolContext } from "../../src/ports.js";
 
 /** Every tool scenario 13 names, by its area: vault, hire, reminders, promises, memory, rooms, upload, approvals. */
 const SCENARIO_13 = [
