@@ -34,9 +34,10 @@ describe("server test groups", () => {
     expect(folders).toEqual([...GROUP_FOLDERS].sort());
     expect(groups.signin).toContain("test/signin/d109-password.test.ts");
     // Slice 3 [automapal-orcie-be-4]: the moved files are in their folders' groups and no longer in listeners.
-    expect(groups.core).toEqual(["test/core/server.e2e.test.ts", "test/core/turn-retry.test.ts"]);
+    expect(groups.core).toEqual(expect.arrayContaining(["test/core/server.e2e.test.ts", "test/core/turn-retry.test.ts", "test/core/d91-review.test.ts", "test/core/sqlite-setup.test.ts"]));
+    expect(groups.core).toHaveLength(4);
     expect(groups.cloud).toContain("test/cloud/c1-instance.test.ts"); // slice 12 added cloud-* here [automapal-orcie-be]
-    expect(groups.external).toHaveLength(5);
+    expect(groups.external).toHaveLength(6);
     expect(groups.members).toHaveLength(14);
     // Slice 4 [automapal-orcie-be-4]: the flat peer and D116/D88a member files joined peers/ and members/.
     expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/peers.test.ts", "test/peers/peers-relay.test.ts", "test/peers/peer-registry.test.ts", "test/peers/peers-store-clock.test.ts"]));
@@ -44,7 +45,7 @@ describe("server test groups", () => {
     expect(groups.listeners.some((f) => /^test\/(peers?[-.]|peer-|d116-|d88a-)/.test(f))).toBe(false);
     expect(groups.listeners.some((f) => /^test\/(server\.e2e|c1-instance|turn-retry|external-|members?-)/.test(f))).toBe(false);
     // Slice 4 [automapal-orcie-be]: the room-* files are in test/rooms/ and nowhere in the flat test/.
-    expect(groups.rooms).toHaveLength(9);
+    expect(groups.rooms).toHaveLength(18);
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/room-/.test(f))).toBe(false);
     // Slice 5 [automapal-orcie-be]: browser-* and vault-* are in test/browser/ and nowhere in the flat test/.
     expect(groups.browser.filter((f) => /^test\/browser\/browser-/.test(f))).toHaveLength(16);
@@ -124,6 +125,13 @@ describe("server test groups", () => {
     expect(groups.support).toHaveLength(3);
     expect(groups.support).toEqual(expect.arrayContaining(["test/support/test-rsa.test.ts", "test/support/fake-provider-turns-cap.test.ts", "test/support/fake-provider-script-for-agent.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d125-managers|d206-hr-org|hire-plan|hiring|d85-orphan|file-tools|files|d120-usage|d374-usage|d454-by-model|fake-provider-|test-rsa)[.-]/.test(f))).toBe(false);
+    // Slice 25 [automapal-orcie-be-4]: 9 more rooms files (rooms/ is 18) and the lan, connectors, external, host and core singles left the flat test/.
+    expect(groups.rooms).toEqual(expect.arrayContaining(["test/rooms/d106-rooms.test.ts", "test/rooms/trust-room.test.ts", "test/rooms/new-agent-room-flow.test.ts"]));
+    expect(groups.lan).toContain("test/lan/c2-lan-pairing.test.ts");
+    expect(groups.connectors).toContain("test/connectors/connected-agents.test.ts");
+    expect(groups.external).toContain("test/external/d203-scenario43.test.ts");
+    expect(groups.host).toContain("test/host/d195-tmux-link.test.ts");
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(archived-rooms|d105-|d106-|d119-|d85-room|d91-|new-agent-room|trust-room|c2-lan|connected-agents|d203-|d195-|sqlite-setup)/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {

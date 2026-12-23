@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, readdirSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
-import { connectorMemoryBlock, CONNECTOR_NOTES_MAX_CHARS } from "../src/domain/connector-memory.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteMemory } from "../../src/adapters/sqlite-memory.js";
+import { connectorMemoryBlock, CONNECTOR_NOTES_MAX_CHARS } from "../../src/domain/connector-memory.js";
 
 const SECRET = "tok_SECRET_do_not_leak_123";
 let dir: string; let srv: RunningServer;

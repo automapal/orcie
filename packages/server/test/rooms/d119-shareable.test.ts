@@ -1,6 +1,6 @@
 // D119: agentShareable, the one check every path that could put an agent of ours into a shared room calls (lead, 8ef1a971).
 import { describe, expect, it } from "vitest";
-import { agentShareable } from "../src/domain/shareable.js";
+import { agentShareable } from "../../src/domain/shareable.js";
 
 const agents: Record<string, { name: string; noSharedRooms?: boolean }> = { a: { name: "Ada" }, b: { name: "Bea", noSharedRooms: true }, c: { name: "Cy", noSharedRooms: false } };
 const look = (id: string) => agents[id];
