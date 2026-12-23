@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bareEnv, execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostSettings } from "../src/adapters/host-tmux.js";
+import { bareEnv, execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostSettings } from "../../src/adapters/host-tmux.js";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "d114-"));
 const mode = (p: string) => statSync(p).mode & 0o777;
