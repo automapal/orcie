@@ -629,6 +629,32 @@
  "settings.section.usage.hint": "Tokens and cost, by agent and by person",
  "settings.section.export": "Export and import",
  "settings.section.export.hint": "Move agents to another Orcie, or keep a copy",
+ "settings.section.connectors": "Connectors",
+ "settings.section.connectors.hint": "MCP connectors and which agents use them",
+ "settings.connectors.heading": "Connectors",
+ "settings.connectors.lead": "Every MCP connector you saved, and which agents use it. Removing one here takes it away from all of them; you can pick it again on an agent's profile.",
+ "settings.connectors.none": "No connectors yet. Add one from an agent's profile.",
+ "settings.connectors.tools": {
+  "one": "{count} tool",
+  "other": "{count} tools"
+ },
+ "settings.connectors.unused": "No agent uses it.",
+ "settings.connectors.usedBy": "Used by {names}",
+ "settings.connectors.remove": "Remove from all agents",
+ "settings.connectors.remove.yes": "Remove",
+ "settings.connectors.confirm": {
+  "one": "Remove {name} from {count} agent? It restarts without it.",
+  "other": "Remove {name} from {count} agents? They restart without it."
+ },
+ "settings.connectors.removed": {
+  "one": "Removed {name} from {count} agent.",
+  "other": "Removed {name} from {count} agents."
+ },
+ "settings.connectors.partial": {
+  "one": "Removed {name} from {count} agent, then something went wrong. Try again for the rest.",
+  "other": "Removed {name} from {count} agents, then something went wrong. Try again for the rest."
+ },
+ "settings.connectors.needs2fa": "Set up two-step sign-in to see and manage connectors.",
  "settings.section.system": "System",
  "settings.section.system.hint": "Health checks, the Docker VM, version and updates",
  "settings.err.linkUnfinished": "Linking didn't finish. Start again from this page.",

@@ -8,6 +8,7 @@ import { connectErrorLine } from "./connectError";
 import { breakAtDots, CloudSection } from "./CloudSection";
 import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
+import { ConnectorsSection } from "./ConnectorsSection";
 import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
@@ -164,6 +165,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       {tailscale ? <TailscaleSection api={api} onSignedOut={onSignedOut} /> : null}
     </>,
     usage: () => <UsageSection api={api} onSignedOut={onSignedOut} setModels={setModels} />,
+    connectors: () => <ConnectorsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} />,
     export: () => <ExportImportSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={onSetUpTwoFactor} />,
     system: () => <>
       <DoctorSection api={api} onSignedOut={onSignedOut} onOpenProviders={toProviders} />

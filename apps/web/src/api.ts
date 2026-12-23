@@ -10,6 +10,7 @@ import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normal
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
+import type { AgentMcpPick, LocalMcpView, McpConnectorView, SetAgentMcpBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -497,6 +498,30 @@ export function localSkillsOf(v: unknown): LocalSkillsView {
   const d = o.diff as Partial<Record<keyof SkillsDiffView, unknown>> | undefined;
   return { skills, picked: strList(o.picked), folders: strList(o.folders), ...(typeof o.hash === "string" ? { hash: o.hash } : {}),
     ...(d && typeof d === "object" ? { diff: { added: strList(d.added), changed: strList(d.changed), removed: strList(d.removed) } } : {}) };
+}
+
+/** #642: a connector pick list as the page may trust it; an entry without a server name is dropped. */
+export function mcpPicksOf(v: unknown): AgentMcpPick[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((x): AgentMcpPick[] => {
+    const p = x as { server?: unknown; tools?: unknown } | null;
+    return p && typeof p.server === "string" && p.server !== "" ? [{ server: p.server, tools: strList(p.tools) }] : [];
+  });
+}
+/** #642: the Connectors page's view. Servers are not read here (the page lists saved connectors only); a malformed connector is dropped. */
+export function localMcpOf(v: unknown): LocalMcpView {
+  const o = v as { connectors?: unknown; picked?: unknown } | null;
+  if (!o || !Array.isArray(o.connectors)) throw new Error("invalid connectors view");
+  const connectors = o.connectors.flatMap((x): McpConnectorView[] => {
+    const c = x as Partial<Record<keyof McpConnectorView, unknown>> | null;
+    if (!c || typeof c.name !== "string" || c.name === "") return [];
+    const tools = Array.isArray(c.tools) ? c.tools.flatMap((t) => {
+      const n = (t as { name?: unknown; description?: unknown } | null);
+      return n && typeof n.name === "string" ? [{ name: n.name, ...(typeof n.description === "string" ? { description: n.description } : {}) }] : [];
+    }) : [];
+    return [{ name: c.name, host: typeof c.host === "string" ? c.host : "", headers: {}, tools, refreshedAt: typeof c.refreshedAt === "string" ? c.refreshedAt : "" }];
+  });
+  return { servers: [], connectors, ...(o.picked !== undefined ? { picked: mcpPicksOf(o.picked) } : {}) };
 }
 
 function closedOrg(o: Partial<AgentOrg>): Partial<AgentOrg> {
@@ -2004,6 +2029,17 @@ export class Api {
     const body: SetAgentSkillsBody = { names: [...names], ...(folders.length > 0 ? { folders: [...folders] } : {}) };
     const r = await this.call<Partial<AgentSkillsView> | null>("PUT", `/api/agents/${Api.id(agentId)}/skills`, body);
     return { names: strList(r?.names), folders: strList(r?.folders), ...(typeof r?.hash === "string" ? { hash: r.hash } : {}), files: count(r?.files) };
+  }
+  /** #642: the owner's saved MCP connectors; with `agentId`, that agent's pick too (404 for an unknown agent). Needs a passed two-step. */
+  async localMcp(agentId?: string): Promise<LocalMcpView> {
+    const q = agentId !== undefined ? `?${new URLSearchParams({ agentId: Api.id(agentId) }).toString()}` : "";
+    return localMcpOf(await this.call<unknown>("GET", `/api/local/mcp${q}`));
+  }
+  /** #642: save the agent's connector pick. An empty list removes all its connectors. */
+  async setAgentMcp(agentId: string, connectors: readonly AgentMcpPick[]): Promise<AgentMcpPick[]> {
+    const body: SetAgentMcpBody = { connectors: connectors.map((c) => ({ server: c.server, tools: [...c.tools] })) };
+    const r = await this.call<{ connectors?: unknown } | null>("PUT", `/api/agents/${Api.id(agentId)}/mcp-connectors`, body);
+    return mcpPicksOf(r?.connectors);
   }
   /**
    * D71: the owner's sudo switch for one agent. An agent with sudo keeps its password grants (#455).

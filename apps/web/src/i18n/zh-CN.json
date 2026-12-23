@@ -616,6 +616,28 @@
  "settings.section.usage.hint": "按智能体和成员统计的令牌与费用",
  "settings.section.export": "导出和导入",
  "settings.section.export.hint": "把智能体迁到另一个 Orcie，或保留一份副本",
+ "settings.section.connectors": "连接器",
+ "settings.section.connectors.hint": "MCP 连接器及使用它们的智能体",
+ "settings.connectors.heading": "连接器",
+ "settings.connectors.lead": "你保存的每个 MCP 连接器，以及哪些智能体在用。在这里移除会从所有智能体上移除；之后可在智能体资料页重新选择。",
+ "settings.connectors.none": "还没有连接器。可在智能体资料页添加。",
+ "settings.connectors.tools": {
+  "other": "{count} 个工具"
+ },
+ "settings.connectors.unused": "没有智能体在用。",
+ "settings.connectors.usedBy": "使用者：{names}",
+ "settings.connectors.remove": "从所有智能体移除",
+ "settings.connectors.remove.yes": "移除",
+ "settings.connectors.confirm": {
+  "other": "要从 {count} 个智能体移除 {name} 吗？它们会在没有它的情况下重启。"
+ },
+ "settings.connectors.removed": {
+  "other": "已从 {count} 个智能体移除 {name}。"
+ },
+ "settings.connectors.partial": {
+  "other": "已从 {count} 个智能体移除 {name}，之后出错了。请重试其余的。"
+ },
+ "settings.connectors.needs2fa": "设置两步登录后才能查看和管理连接器。",
  "settings.section.system": "系统",
  "settings.section.system.hint": "健康检查、Docker 虚拟机、版本和更新",
  "settings.err.linkUnfinished": "链接没有完成。请从这个页面重新开始。",
