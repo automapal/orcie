@@ -154,6 +154,31 @@ describe("C4 rooms over a real link", () => {
     await until(() => a.srv.roomsForTest!.tainting(shared, agent.id).tainted === false);
   });
 
+  it("C4 test 7 [automapal-orcie-be-3]: a room.reply that names our agent is posted with the org label, tainted, and still wakes nobody", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const shared = await room(a);
+    const agent = a.srv.store.agents()[0]!;
+    a.srv.roomsForTest!.share(shared, aToB);
+    b.srv.roomsForTest!.guest.isMirror = (roomId, peerId) => peerId === bToA && roomId === shared;
+    b.srv.roomsForTest!.guest.msg = () => undefined;
+    const link = b.srv.roomsForTest!.link();
+    link.sendAgents(bToA, shared, { add: [{ agentId: "scout", displayName: "Scout" }] });
+    await until(async () => (await a.audit("room.agent_joined")).length === 1);
+    const msgs = async () => ((await a.get(`/api/conversations/${shared}/messages`)).messages ?? []) as any[];
+    // Addressed every way the router knows: @name, "name:" and @here. Two Orcies must never loop, so none of them wakes anyone.
+    const texts = [`@${agent.name} can you check this?`, `${agent.name}: please answer`, "@here anyone?"];
+    texts.forEach((text, i) => link.sendReply(bToA, { roomId: shared, agentId: "scout", text, inReplyTo: 1 + i }));
+    await until(async () => { const got = await msgs(); return texts.every((t) => got.some((m) => m.text === t)); });
+    for (const t of texts) expect((await msgs()).find((m) => m.text === t)).toMatchObject({ senderRole: "agent", senderName: "Scout", senderOrg: "Beta", tainted: true });
+    await new Promise((r) => setTimeout(r, 400));
+    expect((await msgs()).filter((m) => m.senderRole === "agent" && m.senderName !== "Scout")).toEqual([]);
+    expect(a.srv.roomsForTest!.tainting(shared, agent.id)).toEqual({ tainted: true, orgs: [aToB] });
+    // Control: the same @mention from the owner does wake it (this host's agents answer here at all).
+    await post(a, `/api/conversations/${shared}/messages`, { text: `@${agent.name} go on`, clientMessageId: "o7" });
+    await until(async () => (await msgs()).some((m) => m.senderRole === "agent" && m.senderName !== "Scout"));
+  });
+
   it("the guest's first add is its acceptance: the share, made for 7 days, no longer lapses", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const { aToB, bToA } = await pair(a, b);
