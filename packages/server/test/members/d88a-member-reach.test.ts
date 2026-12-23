@@ -4,11 +4,11 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { memberReach, memberReachLine } from "../src/cli/member-reach.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { memberReach, memberReachLine } from "../../src/cli/member-reach.js";
 
 let dir = "", srv: RunningServer | undefined;
 const dirs: string[] = [];
