@@ -17,7 +17,7 @@ import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
 import { activitySummary, builtinSummary, CONNECTOR_PROVIDERS, connectorName, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
-import { buildTurnPrompt, capWake, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
+import { buildTurnPrompt, capWake, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, roomNoteBlock, ROOM_NOTE_CLEARED, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** D129: how long a read of the sidecar's browser call counter may take before the turn is tainted instead (docker exec). */
@@ -641,12 +641,18 @@ export function createRouter(d: RouterDeps): Router {
       const roomsHash = roomsText ? blockHash(roomsText) : undefined;
       const sendRoster = rosterText !== "" && (sessionIsNew || rosterHash !== shown.roster);
       const sendRooms = roomsText !== "" && (sessionIsNew || roomsHash !== shown.rooms);
+      // D91 point 4 [automapal-orcie-be-3]: the room note, in every normal turn in the room, tainted or not (it is the owner's own
+      // text). Sent like the blocks above: a new session, or a changed note; a resumed session that saw a note now cleared is told so.
+      // Not in a restricted turn (an external or peer turn gets nothing of the owner's beyond its profile) nor a member's DM (no room).
+      const noteText = rt === undefined && kind === "room" ? roomNoteBlock(d.store.roomNote?.(conversationId) ?? "") : "";
+      const noteHash = noteText ? blockHash(noteText) : undefined;
+      const sendNote = noteText !== "" ? (sessionIsNew || noteHash !== shown.note) : !sessionIsNew && shown.note !== undefined && shown.note !== "";
       const wakeKey = pkey(agentId, conversationId);
       const wakeReason: WakeReason = wakeWhy.get(wakeKey) ?? (asked ? classifyAsk(unseen.at(-1)?.text ?? "") : "fyi");
       wakeWhy.delete(wakeKey);
       const run = kind === "room" || kind === "agent-pair" ? agentRun(conversationId) : { count: 0 };
       const senseRun = run.count >= AGENT_RUN_SENSE ? { count: run.count, ...(run.lastPersonAt ? { since: run.lastPersonAt.slice(0, 16).replace("T", " ") + " UTC" } : {}) } : undefined;
-      let prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}) });
+      let prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}), ...(sendNote ? { roomNote: noteText || ROOM_NOTE_CLEARED } : {}) });
       let usedTools = false;
       let refusedRestricted = false;
       let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home
@@ -1046,6 +1052,7 @@ export function createRouter(d: RouterDeps): Router {
         if (sendRooms && roomsHash !== undefined) save.rooms = roomsHash;
         // A block left out of a new session (empty, or a tainted turn's rooms) gets "" so the next turn offers it when non-empty.
         else if (sessionIsNew) save.rooms = "";
+        if (sendNote || sessionIsNew) save.note = noteHash ?? "";
         d.memory.saveBlockHashes(agentId, conversationId, save);
       }
       const out = replyToPost(lastBlock(blocks), { asked, usedTools });

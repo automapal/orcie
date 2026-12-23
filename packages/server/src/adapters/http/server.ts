@@ -27,7 +27,7 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { BUNDLE_MAX_BYTES, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
-import { pairingFingerprint } from "@orcie/contract";
+import { pairingFingerprint, ROOM_NOTE_MAX } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
@@ -1203,6 +1203,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: { name: p ? memberLabel(p) : "Member" } }; } // D116: the owners see whose chat it is
     if (c.kind === "room" || c.kind === "owner-dm" || c.kind === "agent-pair") c = { ...c, relaxed: { mode: store.relaxedMode(c.id) ?? "default", effective: relaxedFor(c.id), ...(store.relaxedMode(c.id) === "on" && control.relaxedSince() === undefined ? { inactive: true as const } : {}) } };
     if (c.kind !== "room") return c;
+    const note = store.roomNote?.(c.id) ?? ""; // D91 point 4 [automapal-orcie-be-3]: the owners' view only; local to this Orcie
+    if (note !== "") c = { ...c, note };
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror, ...selfOrgView() };
     const h = roomHost.view(c.id);
@@ -2055,7 +2057,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       control.setReport(ctx.agentId, { text, at: now.toISOString() });
       publishAgent(ctx.agentId);
       return "saved";
-    }, audit, selfEdit);
+    }, audit, selfEdit, (agentId, roomId, line) => {
+      // D91 point 4 [automapal-orcie-be-3]: an agent's room_note line; the owner's view refreshes, the audit keeps the length only.
+      const r = store.appendRoomNote?.(roomId, line, ROOM_NOTE_MAX);
+      if (r === "ok") { audit.record({ kind: "room.note_added", agentId, conversationId: roomId, detail: `${roomId}: ${[...line].length} characters` }, clock.now()); roomChanged(roomId); }
+      return r;
+    });
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
@@ -6818,6 +6825,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (parsed.value.archived === true && roomIsShared(id!)) roomHost.endRoom(id!);
           if (parsed.value.archived !== undefined) store.publishEvent({ type: "resync" }); // members' clients refetch: the room leaves their list, or comes back
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
+          if (parsed.value.note !== undefined) audit.record({ kind: "room.note_set", detail: `${id}: ${[...parsed.value.note].length} characters` }, clock.now()); // D91 point 4: the length, never the text
           if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());
           return send(res, 200, withC4(room));
         }

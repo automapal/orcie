@@ -97,6 +97,7 @@ function readTarget(p: ParsedArgs): Record<string, unknown> {
 const COMMANDS: readonly Command[] = [
   { name: "remember", usage: `remember "<note>"`, run: (p) => { need(p, 1, `remember "<note>"`); noFlags(p, `remember "<note>"`); return { text: note(p, 0) }; } },
   { name: "recall", usage: `recall "<what to look for>" [--limit N]`, run: (p) => { need(p, 1, `recall "<what to look for>"`); const o: Record<string, unknown> = { query: note(p, 0) }; put(o, "limit", int(one(p, "limit"), "--limit")); return o; } },
+  { name: "room_note", usage: `room_note "<line>" [--room "#room"]`, run: (p) => { need(p, 1, `room_note "<line>" [--room "#room"]`); const o: Record<string, unknown> = { text: note(p, 0) }; put(o, "room", one(p, "room")); return o; } },
   { name: "list_rooms", usage: "list_rooms", run: (p) => { noFlags(p, "list_rooms"); return {}; } },
   { name: "read_room", usage: `read_room "<#room | dm:owner | dm:<agent> | id>" [--limit N] [--before SEQ] (or --room R | --to T | --conversationId ID)`, run: readTarget },
   {

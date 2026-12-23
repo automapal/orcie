@@ -196,6 +196,9 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!convCols.includes("relaxed")) db.exec("ALTER TABLE conversations ADD COLUMN relaxed TEXT NOT NULL DEFAULT 'default'"); // D108
   if (!convCols.includes("dm_agent")) db.exec("ALTER TABLE conversations ADD COLUMN dm_agent TEXT");
   if (!convCols.includes("purpose")) db.exec("ALTER TABLE conversations ADD COLUMN purpose TEXT NOT NULL DEFAULT ''"); // D106 room purpose line
+  // D91 point 4 [automapal-orcie-be-3]: the room note, local to this Orcie (never in a C4 frame).
+  if (!convCols.includes("note")) db.exec("ALTER TABLE conversations ADD COLUMN note TEXT NOT NULL DEFAULT ''");
+  if (!convCols.includes("note_updated_at")) db.exec("ALTER TABLE conversations ADD COLUMN note_updated_at TEXT");
   if (!convCols.includes("archived")) db.exec("ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
   seed.run(workspaceId, "general", "room", "General");
@@ -530,10 +533,22 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (typeof patch.ownerFacing === "string" && !q("SELECT 1 FROM room_members r JOIN agents a ON a.workspace_id=r.workspace_id AND a.id=r.agent_id WHERE r.workspace_id=? AND r.room_id=? AND r.agent_id=? AND a.retired=0").get(workspaceId, roomId, patch.ownerFacing)) return "not-member";
       if (patch.ownerFacing !== undefined) q("UPDATE conversations SET owner_facing=? WHERE workspace_id=? AND id=?").run(patch.ownerFacing, workspaceId, roomId);
       if (patch.purpose !== undefined) q("UPDATE conversations SET purpose=? WHERE workspace_id=? AND id=?").run(patch.purpose, workspaceId, roomId);
+      if (patch.note !== undefined) q("UPDATE conversations SET note=?, note_updated_at=? WHERE workspace_id=? AND id=?").run(patch.note, clock.now().toISOString(), workspaceId, roomId);
       if (patch.title !== undefined) q("UPDATE conversations SET title=? WHERE workspace_id=? AND id=?").run(patch.title, workspaceId, roomId);
       if (patch.replyMode !== undefined) q("UPDATE conversations SET reply_mode=? WHERE workspace_id=? AND id=?").run(patch.replyMode, workspaceId, roomId);
       if (patch.archived !== undefined) q("UPDATE conversations SET archived=? WHERE workspace_id=? AND id=?").run(patch.archived ? 1 : 0, workspaceId, roomId);
       return this.conversation(roomId);
+    },
+    roomNote(roomId) {
+      return (q("SELECT note FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId) as { note: string } | undefined)?.note ?? "";
+    },
+    appendRoomNote(roomId, line, max) {
+      const row = q("SELECT note FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId) as { note: string } | undefined;
+      if (!row) return undefined;
+      const next = row.note === "" ? line : `${row.note}\n${line}`;
+      if ([...next].length > max) return "full";
+      q("UPDATE conversations SET note=?, note_updated_at=? WHERE workspace_id=? AND id=?").run(next, clock.now().toISOString(), workspaceId, roomId);
+      return "ok";
     },
     removeRoomMember(roomId, agentId) {
       if (!q("SELECT 1 FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId)) return "no-room";
