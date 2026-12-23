@@ -35,7 +35,7 @@ describe("server test groups", () => {
     expect(groups.signin).toContain("test/signin/d109-password.test.ts");
     // Slice 3 [automapal-orcie-be-4]: the moved files are in their folders' groups and no longer in listeners.
     expect(groups.core).toEqual(["test/core/server.e2e.test.ts", "test/core/turn-retry.test.ts"]);
-    expect(groups.cloud).toEqual(["test/cloud/c1-instance.test.ts"]);
+    expect(groups.cloud).toContain("test/cloud/c1-instance.test.ts"); // slice 12 added cloud-* here [automapal-orcie-be]
     expect(groups.external).toHaveLength(5);
     expect(groups.members).toHaveLength(10);
     expect(groups.listeners.some((f) => /^test\/(server\.e2e|c1-instance|turn-retry|external-|members?-)/.test(f))).toBe(false);
@@ -67,6 +67,9 @@ describe("server test groups", () => {
     expect(groups.lan.filter((f) => /^test\/lan\/d144-/.test(f))).toHaveLength(4);
     expect(groups.peers).toContain("test/peers/pairing.test.ts");
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d229-|d144-|pairing\.test)/.test(f))).toBe(false);
+    // Slice 12 [automapal-orcie-be]: the 6 cloud-* files are in test/cloud/ and nowhere in the flat test/.
+    expect(groups.cloud.filter((f) => /^test\/cloud\/cloud-/.test(f))).toHaveLength(6);
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/cloud-/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {

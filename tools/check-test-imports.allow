@@ -10,7 +10,7 @@ packages/server/test/browser/browser-sidecar.test.ts ../../../agent/src/claude.j
 packages/server/test/browser/browser-sidecar.test.ts ../../../browser/src/egress.mjs  # the browser package's source, run inside a server test
 packages/server/test/browser/browser-sidecar.test.ts ../../../browser/src/hold.mjs  # the browser package's source, run inside a server test
 packages/server/test/browser/browser-sidecar.test.ts ../../../browser/src/main.mjs  # the browser package's source, run inside a server test
-packages/server/test/cloud-conformance.test.ts ../../contract/test/cloud-conformance.js  # the shared cloud conformance suite in packages/contract/test
+packages/server/test/cloud/cloud-conformance.test.ts ../../../contract/test/cloud-conformance.js  # the shared cloud conformance suite in packages/contract/test
 packages/server/test/cross-turn-token.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
 packages/server/test/cross-turn-token.test.ts ../../agent/src/service.js  # the agent package's source, run inside a server test
 packages/server/test/host/d114-host-mcp.test.ts ../../../agent/src/tools.js  # the agent package's source, run inside a server test
