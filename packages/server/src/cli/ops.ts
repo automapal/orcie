@@ -1259,7 +1259,7 @@ async function lanTlsState(d: Deps, s: { port: number }): Promise<{ on: boolean;
  * certificate and installs it by itself; this only watches. Returns true when HTTPS is serving. Never fails setup: when it isn't ready the
  * plain-http link keeps working and the order goes on in the background.
  */
-export async function ensureLanTls(d: Deps, o: { timeoutS?: number } = {}): Promise<boolean> {
+export async function ensureLanTls(d: Deps, o: { timeoutS?: number; quietUnlinked?: boolean } = {}): Promise<boolean> {
   const s = readSettings(d);
   if (!s?.lanPort) return false;
   for (let waited = 0; ; waited += 3) {
@@ -1275,7 +1275,8 @@ export async function ensureLanTls(d: Deps, o: { timeoutS?: number } = {}): Prom
     if (st?.tls.state === "error" || st?.tls.state === "waiting") { d.log(`HTTPS for the home network isn't ready (${st.tls.error ?? st.tls.state}); the http link works meanwhile, and it retries by itself. \`orcie lan status\` shows when it is.`); return false; }
     // Right after a link the name is still being claimed ("none" for a few seconds): keep looking for the wait, then say what is missing.
     // A box that is not linked at all says so at once (older servers send no `linked`: they get the wait).
-    if (st?.tls.state === "none" && (st.linked === false || waited >= (o.timeoutS ?? 90))) { d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
+    // #180: setup (`--wait`) says it once itself, after the link.
+    if (st?.tls.state === "none" && (st.linked === false || waited >= (o.timeoutS ?? 90))) { if (!o.quietUnlinked) d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
     if (waited >= (o.timeoutS ?? 90)) { d.log("HTTPS for the home network isn't ready yet; the http link works meanwhile, and it goes on in the background. `orcie lan status` shows when it is."); return false; }
     await d.sleep(3000);
   }
@@ -1310,7 +1311,7 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       const enrolled = st?.status === 200 ? (st.body as { enrolled?: boolean }).enrolled : undefined;
       d.log("It is plain http: anyone on your network can read what you see and type there, so passwords, tokens and owner-power actions are refused over it. Owners only.");
       // D144: `--wait` (setup uses it) then waits up to 90 s for the HTTPS name; the link it leads to needs no two-step. Never fails: without HTTPS the lines below stand.
-      if (args.includes("--wait") && await ensureLanTls(d)) { d.log("Next, `orcie lan link` for an encrypted sign-in link."); return 0; }
+      if (args.includes("--wait") && await ensureLanTls(d, { quietUnlinked: true })) { d.log("Next, `orcie lan link` for an encrypted sign-in link."); return 0; }
       // #180: setup (the only `--wait` caller) prints the link itself next.
       if (args.includes("--wait")) return 0;
       void enrolled; // #187 walk: two-step isn't forced on the home network (D144), so the link is the next step either way

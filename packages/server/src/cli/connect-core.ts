@@ -19,7 +19,11 @@ export interface ConnectIo {
   /** `orcie 2fa enroll`, inline: its exit code. */
   enroll(): Promise<number>;
 }
-export interface ConnectOpts { readonly name?: string }
+/** fromSetup (#180): `setup --server` runs this and prints the one `sudo orcie connect` hint itself, after the link: no retry clause here. */
+export interface ConnectOpts { readonly name?: string; readonly fromSetup?: boolean }
+
+/** #180: the retry clauses of the lines below ("Run `orcie connect` again", "; run … again", "Check the network and run … again"). */
+export const RETRY = /(?:[.;])? ?(?:[Cc]heck the network and |[Ww]ait a minute and )?[Rr]un `orcie connect` again(?: and pick another)?(?=[.;])/g;
 
 /** Anything the cloud or a token supplied, as the terminal may show it: ANSI sequences and control characters removed. */
 export const plain = (v: unknown): string => String(v ?? "").replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "").slice(0, 200);
@@ -39,7 +43,8 @@ const WHY: Record<string, string> = {
 const POLL_MS = 5000, LIFE_MS = 10 * 60_000 + 15_000;
 
 /** Returns the process exit code. */
-export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise<number> {
+export async function runConnect(raw: ConnectIo, opts: ConnectOpts = {}): Promise<number> {
+  const io: ConnectIo = opts.fromSetup ? { ...raw, log: (l) => raw.log(l.replace(RETRY, "")) } : raw;
   // Two-step first: the cloud address is on the internet, so it never serves an owner who has only a cloud account.
   const st = await io.post("/api/2fa/local-status");
   if (st.status !== 200) { io.log(`The server refused (${st.status}). Is it running, and is it the one for this data folder?`); return 1; }

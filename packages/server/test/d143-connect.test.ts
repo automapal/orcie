@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { plain, runConnect, type ConnectIo } from "../src/cli/connect-core.js";
+import { plain, RETRY, runConnect, type ConnectIo } from "../src/cli/connect-core.js";
 
 let dir = "", srv: RunningServer | undefined, nowMs = 0;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-d143c-")); nowMs = Date.now(); });
@@ -142,6 +142,21 @@ describe("orcie connect", () => {
     expect(text(w)).toContain("The code ran out");
     expect(w.names.registered("inst_test")).toBe(false);
     expect((await w.get("/api/session"))["owner"]).toBeUndefined();
+  });
+  it("#180: run by `setup --server` (fromSetup) the code running out says why with no retry clause: setup says `sudo orcie connect` once, at the end", async () => {
+    const w = await world({ enrolled: true, approve: null });
+    expect(await runConnect(w.io, { fromSetup: true })).toBe(1);
+    expect(w.out.at(-1)).toMatch(/^The code ran out\b.*\.$/);
+    expect(text(w)).not.toMatch(/orcie connect/);
+  });
+  it("#180: every retry clause is cut cleanly, and only under fromSetup", () => {
+    const cut = (l: string) => l.replace(RETRY, "");
+    expect(cut("The code ran out. Nothing was linked. Run `orcie connect` again.")).toBe("The code ran out. Nothing was linked.");
+    expect(cut("The code ran out (10 minutes). Run `orcie connect` again.")).toBe("The code ran out (10 minutes).");
+    expect(cut("That name was taken first. Run `orcie connect` again and pick another.")).toBe("That name was taken first.");
+    expect(cut("\nTwo-step sign-in was not set up. Nothing is linked yet; run `orcie connect` again.")).toBe("\nTwo-step sign-in was not set up. Nothing is linked yet.");
+    expect(cut("The cloud can't be reached. Check the network and run `orcie connect` again; this Orcie works on your home network meanwhile.")).toBe("The cloud can't be reached; this Orcie works on your home network meanwhile.");
+    expect(cut("Too many tries; wait a minute and run `orcie connect` again.")).toBe("Too many tries.");
   });
   it("a refused token says why and links nothing", async () => {
     const w = await world({ enrolled: true, approve: { sub: "9", email: "e@example.com", verified: false } });
