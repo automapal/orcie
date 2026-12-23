@@ -1015,7 +1015,7 @@ input.switch::before { content: ""; position: absolute; top: 3px; left: 3px; wid
 input.switch:checked { background: var(--accent); }
 input.switch:checked::before { transform: translateX(18px); }
 input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-input.switch:disabled { opacity: .55; cursor: default; }
+input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor: default; }
 
 /* Phones: every control is at least 44×44 px (QA screen check, rule "tap"). Sizes grow with min-*, so text and icons stay put
    and only the hit area and spacing change. Inline text buttons (.link) keep their line and get a taller hit area instead. */

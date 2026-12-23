@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { tryAgainText } from "./notEncrypted";
 import { OrgTreeList, withPeople } from "./OrgTreeList";
 import type { AgentView } from "@orcie/contract";
@@ -28,6 +28,8 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
   const [agents, setAgents] = useState<readonly AgentView[] | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  // #858: a ref too, so a second press before the re-render is ignored as well.
+  const busyRef = useRef(false);
   const [entries, setEntries] = useState<readonly VaultEntryView[]>([]);
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: tryAgainText(e) }); }, [onSignedOut]);
   const load = useCallback(async () => {
@@ -38,12 +40,13 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
   useEffect(() => { void load(); }, [load]);
 
   async function set(a: AgentView, on: boolean) {
-    setBusy(true); setNote(undefined);
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true); setNote(undefined);
     try {
       const v = await api.setAgentSudo(a.id, on);
       setAgents((list) => list?.map((x) => (x.id === v.id ? v : x)));
       setNote({ ok: true, text: t(on ? "settings.agents.on" : "settings.agents.off", { name: a.name }) });
-    } catch (e) { fail(e); } finally { setBusy(false); }
+    } catch (e) { fail(e); } finally { busyRef.current = false; setBusy(false); }
   }
 
   return (
@@ -66,8 +69,9 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
                     <strong>{a.name}</strong>
                     <span className={on ? "provider-state on" : "provider-state todo"} data-testid={`sudo-state-${a.name}`}>{tr(on ? "settings.agents.state.on" : "settings.agents.state.off")}</span>
                   </span>
-                  <input type="checkbox" role="switch" className="switch" data-testid={`sudo-${a.name}`} checked={on} disabled={busy}
-                    aria-label={tr("settings.agents.switch", { name: a.name })} onChange={(ev) => void set(a, ev.currentTarget.checked)} />
+                  <input type="checkbox" role="switch" className="switch" data-testid={`sudo-${a.name}`} checked={on}
+                    // #858: aria-disabled, not disabled, while the change is saved: a disabled switch drops keyboard focus to the page.
+                    aria-disabled={busy} aria-label={tr("settings.agents.switch", { name: a.name })} onChange={(ev) => void set(a, ev.currentTarget.checked)} />
                 </label>
                 {tokens.length > 0 ? (
                   <p className="admin-sub sudo-token" data-testid={`sudo-token-${a.name}`}>
