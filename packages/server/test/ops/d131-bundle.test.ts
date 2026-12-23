@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import * as crypto from "node:crypto";
-import { BundleError, deriveKeys, kdfOk, newHeader, readBundle, writeBundle } from "../src/domain/bundle-format.js";
-import { memberPathOk, pack, unpack, type PackMember } from "../src/domain/bundle-archive.js";
+import { BundleError, deriveKeys, kdfOk, newHeader, readBundle, writeBundle } from "../../src/domain/bundle-format.js";
+import { memberPathOk, pack, unpack, type PackMember } from "../../src/domain/bundle-archive.js";
 import { CHUNK_BYTES, KDF_LIMITS } from "@orcie/contract";
 
 // D131 slice 1 (design `docs/design/d131-export-import.md` § The file, § Import checks 1-2; QA on f79adf80 and 85914a30).

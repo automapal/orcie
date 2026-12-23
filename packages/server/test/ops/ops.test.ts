@@ -2,10 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { orcieCmd, buildingMark, checkPrerequisites, down, drainServer, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../src/cli/ops.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { mirrorsFromEnv, NODE_IMAGE_DIGEST } from "../src/cli/mirrors.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { orcieCmd, buildingMark, checkPrerequisites, down, drainServer, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../../src/cli/ops.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { mirrorsFromEnv, NODE_IMAGE_DIGEST } from "../../src/cli/mirrors.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 
 let root: string; let dataDir: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "orcie-root-")); dataDir = join(root, ".data"); mkdirSync(join(root, "packages/server/dist"), { recursive: true }); writeFileSync(join(root, "packages/server/dist/main.js"), ""); });
@@ -331,16 +331,16 @@ describe("up, down, status", () => {
   });
   it("status shows running/stopped, address, mode, release and providers; unset stack says so", async () => {
     const w = world();
-    expect(await (await import("../src/cli/ops.js")).printStatus(w.deps)).toBe(1);
+    expect(await (await import("../../src/cli/ops.js")).printStatus(w.deps)).toBe(1);
     expect(w.logs.at(-1)).toMatch(/Not set up/); expect(w.logs.at(-1)).toContain(dataDir);
     await setup(w.deps, { fake: true });
     w.logs.length = 0;
-    const code = await (await import("../src/cli/ops.js")).printStatus(w.deps);
+    const code = await (await import("../../src/cli/ops.js")).printStatus(w.deps);
     expect(code).toBe(0);
     expect(w.logs.join("\n")).toMatch(/running/); expect(w.logs.join("\n")).toContain("0.0.1"); expect(w.logs.join("\n")).toContain(`Data:      ${dataDir}`); expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
   });
   it("D97: status prints the relay trust line only while this Orcie holds a cloud name, not for the cloudflared stopgap", async () => {
-    const ops = await import("../src/cli/ops.js");
+    const ops = await import("../../src/cli/ops.js");
     const line = "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.";
     const w = world(); await setup(w.deps, { fake: true });
     w.logs.length = 0; await ops.printStatus(w.deps);
@@ -366,7 +366,7 @@ describe("up, down, status", () => {
     expect(w.logs.join("\n")).not.toMatch(/Certificate:/);
   });
   it("status writes nothing: a bare data dir gains no new path (commander: it made credentials/default/provider/)", async () => {
-    const ops = await import("../src/cli/ops.js");
+    const ops = await import("../../src/cli/ops.js");
     const tree = (dir: string): string[] => !existsSync(dir) ? [] : readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => `${join(e.parentPath, e.name)}${e.isDirectory() ? "/" : ""}`).sort();
     const w = world();
     expect(await ops.printStatus(w.deps)).toBe(1);
