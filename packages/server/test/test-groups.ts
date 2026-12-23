@@ -15,7 +15,10 @@
 //   server/agent      test/agent/ (agent-*: agent containers, disks, limits, readiness, tools, wiring, activity), slice 7 ([automapal-orcie-be])
 //   server/host       test/host/ (d114-*: D114 host agents on the Mac: switch, hire, tmux, files, MCP tools, tunnel, wired), slice 8 ([automapal-orcie-be])
 //   server/local      test/local/ (local-*: #558 local model endpoints, the #562 bridge, the local-address refusals), slice 9 ([automapal-orcie-be])
-//   server/lan        test/lan/ (lan-* and pairing-*: D136 home-network listener and live view, D98 and M1 pairing), slice 10 ([automapal-orcie-be])
+//   server/lan        test/lan/ (lan-* and pairing-*: D136 home-network listener and live view, D98 and M1 pairing), slice 10; d144-*
+//                     (D144 home-network HTTPS name and certificate), slice 11 ([automapal-orcie-be])
+//   server/connectors test/connectors/ (d229-*: #229 HTTPS connectors for commercial agents: stream, metering, rate, egress,
+//                     security), slice 11; pairing.test (domain/pairing, org pairing) went to test/peers/ ([automapal-orcie-be])
 //   server/listeners  every flat test/ file that starts a server or a real listener
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
@@ -24,7 +27,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The groups that are a folder of test/ (its name), each its own project; a folder of test/ not listed here runs in no project. */
-export const GROUP_FOLDERS = ["peers", "signin", "core", "cloud", "external", "members", "rooms", "browser", "win", "agent", "host", "local", "lan"] as const;
+export const GROUP_FOLDERS = ["peers", "signin", "core", "cloud", "external", "members", "rooms", "browser", "win", "agent", "host", "local", "lan", "connectors"] as const;
 type FolderGroup = (typeof GROUP_FOLDERS)[number];
 export type ServerGroup = FolderGroup | "listeners" | "units";
 export const SERVER_GROUPS: readonly ServerGroup[] = [...GROUP_FOLDERS, "listeners", "units"];
