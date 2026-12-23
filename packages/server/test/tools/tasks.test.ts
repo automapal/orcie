@@ -4,9 +4,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openSqliteTasks } from "../src/adapters/sqlite-tasks.js";
-import { createTaskTools } from "../src/domain/task-tools.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openSqliteTasks } from "../../src/adapters/sqlite-tasks.js";
+import { createTaskTools } from "../../src/domain/task-tools.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 
 const dirs: string[] = [];
 let srv: RunningServer | undefined;

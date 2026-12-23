@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openSqliteRequests } from "../src/adapters/sqlite-requests.js";
-import { actionHash, agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze } from "../src/domain/requests.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openSqliteRequests } from "../../src/adapters/sqlite-requests.js";
+import { actionHash, agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze } from "../../src/domain/requests.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 
 const T0 = new Date("2026-12-05T10:00:00Z");
 const at = (ms: number) => new Date(T0.getTime() + ms);

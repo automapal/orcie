@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
-import { createToolHandlers } from "../src/domain/agent-tools.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { openSqliteMemory } from "../../src/adapters/sqlite-memory.js";
+import { createToolHandlers } from "../../src/domain/agent-tools.js";
 
 let dir = ""; const closers: Array<() => void> = [];
 afterEach(() => { for (const c of closers.splice(0)) c(); if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });

@@ -94,6 +94,10 @@ describe("server test groups", () => {
     expect(groups.security).toHaveLength(16);
     expect(groups.security).toEqual(expect.arrayContaining(["test/security/tool-gate.test.ts", "test/security/redact.test.ts", "test/security/d102-relaxed.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(audit-gaps|code-host|credentials|cross-turn-token|d102-|d108-host-relaxed|d145-|d207-|d211-|d224-|d34-|egress-recheck|redact|tool-detail-redact|tool-gate)/.test(f))).toBe(false);
+    // Slice 15 [automapal-orcie-be]: the 13 agent tool files (activity, requests, tasks, report, memory, search, self-edit, profile) are in test/tools/.
+    expect(groups.tools).toHaveLength(13);
+    expect(groups.tools).toEqual(expect.arrayContaining(["test/tools/memory.test.ts", "test/tools/self-edit-flow.test.ts", "test/tools/sqlite-activity.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(activity-|d124-|gpt-dm-ids|memory|profile|requests|search|self-edit|sqlite-activity|tasks)/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
