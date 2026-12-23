@@ -56,7 +56,7 @@ export interface CloudServerOptions {
   readonly log?: (line: string) => void;
   /** Lookups signed by the relay (checked first) use their own bucket, so strangers can't spend it and the relay's own checks aren't throttled by them. */
   readonly relayPerMinute?: number;
-  /** D74: the official website, served on the cloud's own host for GET and HEAD of its paths (`loadSite`). */
+  /** D74: the official website, served on the cloud's own host for GET and HEAD of its paths (`watchSite` in main.ts, so a new page needs no restart). */
   readonly site?: Site;
   /** D139(b): the release mirror's folder (ORCIE_CLOUD_RELEASES_DIR); unset: /releases/* is 404. */
   readonly releasesDir?: string;

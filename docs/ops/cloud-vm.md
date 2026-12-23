@@ -51,7 +51,7 @@ are built and tested locally.
 - **relay.env:** `ORCIE_RELAY_API_HOST=orcie.automapal.com` and `ORCIE_RELAY_CLOUD=http://127.0.0.1:<the cloud's port>`
   (the relay's signed lookups use it too, never the public name).
 - **cloud.env:** `ORCIE_CLOUD_SITE_DIR=/opt/orcie/cloud/site`. Deploy `site/` from main there, read-only to the service,
-  next to the code. The cloud reads it once at start: restart it after a site deploy.
+  next to the code. The cloud reads it again within 2 s of its files changing (#845), so a site deploy needs no restart.
 - **Fallback:** the Pages project stays deployed. If the VM is down, pointing the record back at Pages restores the website,
   but sign-in stays down until the VM is back.
 - **Order:** QA's on-VM checks pass before either record points at the VM.
