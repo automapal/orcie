@@ -1,7 +1,7 @@
 import { platformRules } from "../src/domain/profile.js";
 import { execFileSync } from "node:child_process";
 import { previewOf } from "@orcie/contract";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { request as httpRequest } from "node:http";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1061,7 +1061,7 @@ describe("the agent's browser switch (browser-flag.ts)", () => {
     const d = dir + "-browser-held";
     const ensured: string[] = [];
     let browserFor: (id: string) => boolean = () => false;
-    const containers = { useBrowser: (fn: (id: string) => boolean) => { browserFor = fn; }, useLimits: () => undefined, useProvider: () => undefined, ensure: async (id: string) => { ensured.push(id); }, egressHold: async () => true } as unknown as AgentContainers;
+    const containers = { useBrowser: (fn: (id: string) => boolean) => { browserFor = fn; }, useLimits: () => undefined, useProvider: () => undefined, ensure: async (id: string) => { ensured.push(id); }, removeBrowser: async () => undefined, egressHold: async () => true } as unknown as AgentContainers;
     const s3 = await startServer({ port: 0, dataDir: d, testLogin: true, containers, browserAvailable: false });
     const tok = readFileSync(join(d, "service-token"), "utf8").trim();
     const l = await fetch(`${s3.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: JSON.stringify({ as: "owner" }) });
@@ -1079,6 +1079,8 @@ describe("the agent's browser switch (browser-flag.ts)", () => {
     // Turning it off still works; turning it on is refused.
     expect((await fetch(`${s3.url}/api/agents/${bo.id}`, { method: "PATCH", headers: h, body: JSON.stringify({ browser: false }) })).status).toBe(200);
     expect(s3.store.agent(bo.id)?.browser).toBe(false);
+    // [automapal-orcie-be-2] the switch resets the sidecar, then recreates the container: a failed reset would skip it.
+    await vi.waitFor(() => expect(ensured.filter((x) => x === bo.id).length).toBeGreaterThanOrEqual(2));
     const on = await fetch(`${s3.url}/api/agents/${bo.id}`, { method: "PATCH", headers: h, body: JSON.stringify({ browser: true }) });
     expect(on.status).toBe(409);
     expect((await j(on)).code).toBe("browser_unavailable");
