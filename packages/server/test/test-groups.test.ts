@@ -2,7 +2,7 @@
 // #680 step 4 [automapal-orcie-fe-2]: server/peers is the test/peers/ folder; the flat test/ splits by content.
 import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { SERVER_GROUPS, groupOf, serverTestGroups } from "./test-groups.js";
+import { GROUP_FOLDERS, SERVER_GROUPS, groupOf, serverTestGroups } from "./test-groups.js";
 
 const serverDir = new URL("../", import.meta.url).pathname;
 // Built from pieces so this file's own source doesn't look like a listener test and stays in units.
@@ -25,6 +25,14 @@ describe("server test groups", () => {
     const groups = serverTestGroups(serverDir);
     expect(groups.peers.every((f) => f.startsWith("test/peers/"))).toBe(true);
     expect([...groups.listeners, ...groups.units].filter((f) => /^test\/c[34]-/.test(f))).toEqual([]);
+  });
+
+  it("each group folder is its own group, and every folder of test/ is a group (#680 step 4, [automapal-orcie-be-4])", () => {
+    const groups = serverTestGroups(serverDir);
+    for (const g of GROUP_FOLDERS) expect(groups[g].every((f) => f.startsWith(`test/${g}/`)), g).toBe(true);
+    const folders = readdirSync(new URL("./", import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(folders).toEqual([...GROUP_FOLDERS].sort());
+    expect(groups.signin).toContain("test/signin/d109-password.test.ts");
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
