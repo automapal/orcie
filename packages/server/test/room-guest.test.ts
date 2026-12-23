@@ -379,6 +379,14 @@ describe("C4 host: share and remove", () => {
     t0 += 8 * 24 * 3600_000;
     expect(h.view("r1").sharedWith).toEqual([{ peerId: "pH", org: "Host Org" }]);
   });
+
+  it("§3 step 4: accepted is true only the first time, and false for a room never shared [automapal-orcie-be-2]", () => {
+    const h = host();
+    expect(h.accepted("r1", "pH")).toBe(false);
+    h.share("r1", "pH");
+    expect(h.accepted("r1", "pH")).toBe(true);
+    expect(h.accepted("r1", "pH")).toBe(false);
+  });
 });
 
 describe("C4 guest: step 33, one more org in the room", () => {

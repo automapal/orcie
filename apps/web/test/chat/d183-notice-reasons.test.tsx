@@ -29,7 +29,7 @@ const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = 
   "member.dm_limit": {}, "member.dm_limit_owner": { name: "Kim", limit: 20, agent: "Ada" },
   "room.agent_joined": A, "room.agent_left": A, "room.name_clash": { name: "Ada", org: "Acme" }, "room.shared_from": { org: "Acme" },
   "room.shared_with_org": { host: "Acme", org: "Beta" }, "room.removed_by_host": { host: "Acme" }, "room.agent_removed_by_host": { host: "Acme", agent: "Ada" },
-  "room.pairing_cut": {}, "room.ended_by_host": { host: "Acme" }, "room.guest_joined": { name: "Kim", org: "Acme" }, "room.guest_left": { name: "Kim", org: "Acme" }, "room.guest_slow": { org: "Acme" }, "room.not_delivered": { org: "Acme" },
+  "room.pairing_cut": {}, "room.ended_by_host": { host: "Acme" }, "room.guest_joined": { name: "Kim", org: "Acme" }, "room.guest_left": { name: "Kim", org: "Acme" }, "room.guest_slow": { org: "Acme" }, "room.not_delivered": { org: "Acme" }, "room.org_joined": { org: "Acme" },
   "guest.cannot_answer": A, "guest.owner_cannot_answer": { ...A, room: "design" },
 };
 const SERVER = "The server's English.";
