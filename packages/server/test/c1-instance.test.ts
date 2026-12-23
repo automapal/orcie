@@ -147,6 +147,30 @@ describe("C1 on the instance", () => {
     expect(audits()).toEqual(expect.arrayContaining(["cloud.access_on", "cloud.access_off"]));
   }, 90_000);
 
+  it("#670: the switch, GET /api/cloud and the relay's answer agree, live and after a restart [automapal-orcie-be]", async () => {
+    const keep = newInProcessCloudKeep();
+    await boot(false, keep);
+    const o = await owner(); // turns access on
+    await claim(o, "ann");
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    const put = async (on: boolean) => expect((await fetch(`${srv!.url}/api/cloud/access`, { method: "PUT", headers: o.h(), body: JSON.stringify({ on }) })).status).toBe(200);
+    const answer = async () => { const r = await via("ann", "GET", "/api/session"); return r.status === 503 && r.body.includes("its cloud access is turned off") ? "off" : r.status === 401 ? "instance" : `status ${r.status}`; }; // 401: the instance itself answered
+    const agree = async (on: boolean) => {
+      expect((await cloudState(o.cookie))["cloudAccess"]).toBe(on);
+      expect(await answer()).toBe(on ? "instance" : "off");
+    };
+    await agree(true);
+    await put(false); await agree(false); // read live by the open tunnel: no reconnect needed
+    await put(true); await agree(true);
+    const restart = async () => {
+      await srv!.stop(); srv = undefined;
+      await boot(true, keep);
+      await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    };
+    await restart(); await agree(true);
+    await put(false); await restart(); await agree(false);
+  }, 90_000);
+
   it("name_unknown right after the approve is retried in 10 s, not 5 minutes: the tunnel is up in well under a minute (0.0.102)", async () => {
     await boot();
     const o = await owner();
