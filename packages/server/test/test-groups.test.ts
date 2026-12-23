@@ -34,9 +34,9 @@ describe("server test groups", () => {
     expect(folders).toEqual([...GROUP_FOLDERS].sort());
     expect(groups.signin).toContain("test/signin/d109-password.test.ts");
     // Slice 3 [automapal-orcie-be-4]: the moved files are in their folders' groups and no longer in listeners.
-    expect(groups.core).toEqual(["test/core/server.e2e.test.ts", "test/core/turn-retry.test.ts"]);
+    expect(groups.core).toEqual(["test/core/d91-review.test.ts", "test/core/server.e2e.test.ts", "test/core/sqlite-setup.test.ts", "test/core/turn-retry.test.ts"]); // slice 19 added d91-review and sqlite-setup [automapal-orcie-be]
     expect(groups.cloud).toContain("test/cloud/c1-instance.test.ts"); // slice 12 added cloud-* here [automapal-orcie-be]
-    expect(groups.external).toHaveLength(5);
+    expect(groups.external).toHaveLength(6); // 5, plus d203-scenario43 in slice 19 [automapal-orcie-be]
     expect(groups.members).toHaveLength(24); // 14, plus 10 in slice 17 [automapal-orcie-be]
     // Slice 4 [automapal-orcie-be-4]: the flat peer and D116/D88a member files joined peers/ and members/.
     expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/peers.test.ts", "test/peers/peers-relay.test.ts", "test/peers/peer-registry.test.ts", "test/peers/peers-store-clock.test.ts"]));
@@ -44,7 +44,7 @@ describe("server test groups", () => {
     expect(groups.listeners.some((f) => /^test\/(peers?[-.]|peer-|d116-|d88a-)/.test(f))).toBe(false);
     expect(groups.listeners.some((f) => /^test\/(server\.e2e|c1-instance|turn-retry|external-|members?-)/.test(f))).toBe(false);
     // Slice 4 [automapal-orcie-be]: the room-* files are in test/rooms/ and nowhere in the flat test/.
-    expect(groups.rooms).toHaveLength(9);
+    expect(groups.rooms).toHaveLength(18); // 9, plus 9 in slice 19 [automapal-orcie-be]
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/room-/.test(f))).toBe(false);
     // Slice 5 [automapal-orcie-be]: browser-* and vault-* are in test/browser/ and nowhere in the flat test/.
     expect(groups.browser.filter((f) => /^test\/browser\/browser-/.test(f))).toHaveLength(16);
@@ -119,6 +119,16 @@ describe("server test groups", () => {
     expect(groups.signin).toEqual(expect.arrayContaining(["test/signin/twofa.test.ts", "test/signin/d94.test.ts", "test/signin/idp-checker-fixtures.test.ts"]));
     expect(groups.cloud).toEqual(expect.arrayContaining(["test/cloud/d143-connect.test.ts", "test/cloud/d92-cloud-profile.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(apparmor-profile|chromium-policy|d122-vault-request|d129-browser-calls|d130-help-resume|d62-on-demand|d67-fill-guard|d67-fill-hold|p633-download-limit|release-live-host|d141-2fa-enroll|d94|idp-checker|idp-checker-fixtures|twofa|d143-connect|d143-device-link|d92-cloud-profile)\.test\.ts$/.test(f))).toBe(false);
+    // Slice 19 [automapal-orcie-be]: 9 room files joined rooms/, and the singles joined lan/, connectors/, external/, host/ and core/.
+    expect(groups.lan).toHaveLength(13); // 12, plus c2-lan-pairing
+    expect(groups.connectors).toHaveLength(7); // 6, plus connected-agents
+    expect(groups.host).toHaveLength(9); // 8, plus d195-tmux-link
+    expect(groups.rooms).toEqual(expect.arrayContaining(["test/rooms/d106-rooms.test.ts", "test/rooms/trust-room.test.ts", "test/rooms/d91-room-note.test.ts"]));
+    expect(groups.lan).toContain("test/lan/c2-lan-pairing.test.ts");
+    expect(groups.connectors).toContain("test/connectors/connected-agents.test.ts");
+    expect(groups.external).toContain("test/external/d203-scenario43.test.ts");
+    expect(groups.host).toContain("test/host/d195-tmux-link.test.ts");
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(archived-rooms-hidden|d105-room-name|d106-rooms|d119-shareable|d119-shared-rooms|d85-room-delete|d91-room-note|new-agent-room-flow|trust-room|c2-lan-pairing|connected-agents|d203-scenario43|d195-tmux-link|d91-review|sqlite-setup)\.test\.ts$/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {

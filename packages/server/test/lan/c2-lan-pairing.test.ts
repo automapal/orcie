@@ -11,9 +11,9 @@ import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import type { Ifaces } from "../src/domain/lan-net.js";
-import { keyPath } from "../test-support/browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import type { Ifaces } from "../../src/domain/lan-net.js";
+import { keyPath } from "../../test-support/browser-auth.js";
 
 let dirs: string[] = []; let servers: RunningServer[] = [];
 afterEach(async () => { for (const s of servers) await s.stop(); for (const d of dirs) rmSync(d, { recursive: true, force: true }); servers = []; dirs = []; });

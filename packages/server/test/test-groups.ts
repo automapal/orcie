@@ -40,6 +40,8 @@
 //                     guest, restricted and name files joined peers/
 //                     Slice 18 ([automapal-orcie-be]): sidecar, vault-request and fill-guard files joined browser/; 2FA and
 //                     IdP checker files joined signin/; D143 connect, device link and D92 cloud profile joined cloud/
+//                     Slice 19 ([automapal-orcie-be]): the room files joined rooms/; the single lan, connectors, external,
+//                     host and core leftovers joined their folders
 //   server/listeners  every flat test/ file that starts a server or a real listener
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
