@@ -132,6 +132,18 @@ export const openOrder = (a: RequestView, b: RequestView) => urgencyRank(a.urgen
  * authors. #645: a decision's option is its 1-based number ("option 1" is the first); the web answer view shows the label.
  * [automapal-orcie-fe-4]
  */
+/**
+ * #645: a request as its own agent reads it (check_request). An option answer is the 1-based number the answer message says, with
+ * the label it chose (the agent's own text, back to the same agent), so "option 2" and answer.option never disagree.
+ * [automapal-orcie-be]
+ */
+export function agentRequestView(r: RequestView): Omit<RequestView, "answer"> & { readonly answer?: { readonly option: number; readonly label?: string } | { readonly text: string } } {
+  const a = r.answer;
+  if (!a || !("option" in a)) return r;
+  const label = r.options?.[a.option];
+  return { ...r, answer: { option: a.option + 1, ...(label !== undefined ? { label } : {}) } };
+}
+
 export function answerMessage(r: Pick<RequestView, "id" | "kind"> & { readonly site?: string }, a: RequestAnswer): string {
   const head = `[Answer to request #${r.id}`;
   if (r.kind === "password") return `${head}: a login for ${r.site ? new URL(r.site).host : "that site"} is in your vault; see vault_list]`;

@@ -167,7 +167,7 @@ import { createTaskTools } from "../../domain/task-tools.js";
 import { openSqliteSelfEdit } from "../sqlite-self-edit.js";
 import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
-import { answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
+import { agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
 import type { RequestTools } from "../../domain/agent-tools.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
@@ -1949,7 +1949,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const r = requests.get(id);
         // An agent reads its own requests only (05.7): another agent's id reads exactly like a missing one.
         if (!r || r.agentId !== ctx.agentId) throw new Error("no request of yours with that id");
-        return JSON.stringify(r);
+        return JSON.stringify(agentRequestView(r));
       }
       const a = toolArgs(args, ["id", "action"]);
       const id = requestId(a["id"]);
