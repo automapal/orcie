@@ -462,22 +462,27 @@ export interface McpServerView {
   readonly refused?: string;
   /** The stable code for `refused` (MCP_SERVER_REFUSED_CODES); also Refresh's 409 `connector_refused` `reason`. */
   readonly refusedCode?: McpServerRefusedCode;
+  /** #642 slice 3, stdio only: the command and args the owner approves on Refresh. [automapal-orcie-be-2] */
+  readonly command?: string; readonly args?: readonly string[];
 }
 /**
  * #642 [automapal-orcie-be-3]: why a found MCP server can't be connected. `bad_name`: not lower-case letters, digits, - or _
- * (at most 32). `reserved_name`: Orcie's own. `stdio`: a local server (a later step). `bad_url`: not https, or with a user name
- * or password. `sse`: the older SSE transport. `too_many_headers`: over MCP_LIMITS.headers. `duplicate_name`: another server
- * found earlier uses the name.
+ * (at most 32). `reserved_name`: Orcie's own. `bad_url`: not https, or with a user name or password. `sse`: the older SSE
+ * transport. `too_many_headers`: over MCP_LIMITS.headers. `duplicate_name`: another server found earlier uses the name.
+ * #642 slice 3, local (stdio) servers [automapal-orcie-be-2]: `no_command`; `command_path` (a path on the owner's machine);
+ * `command_unknown` (not npx, uvx, uv, node or python); `too_many_args` (over 32, or one over 512 characters); `too_many_env`
+ * (over 16); `filesystem` / `git` (a server that reads the owner's files); `path_arg` (an argument is a path on the owner's machine).
  */
-export const MCP_SERVER_REFUSED_CODES = ["bad_name", "reserved_name", "stdio", "bad_url", "sse", "too_many_headers", "duplicate_name"] as const;
+export const MCP_SERVER_REFUSED_CODES = ["bad_name", "reserved_name", "bad_url", "sse", "too_many_headers", "duplicate_name", "no_command", "command_path", "command_unknown", "too_many_args", "too_many_env", "filesystem", "git", "path_arg"] as const;
 export type McpServerRefusedCode = (typeof MCP_SERVER_REFUSED_CODES)[number];
 /**
  * #642: Refresh's 502 `connector_failed` carries one of these as `reason`. `vault_closed` / `entry_unusable`: the vault, or the
  * entry mapped to a header, can't give the secret. `unreachable` (a redirect too), `timeout`, `secret_refused` (HTTP 401/403),
  * `http_error` (another status), `too_large`, `not_json`, `no_answer`, `rpc_error` (the connector answered a JSON-RPC error),
- * `tool_failed` (a tool's result was an error; tool calls only).
+ * `tool_failed` (a tool's result was an error; tool calls only). `sidecar_unavailable` (#642 slice 3): the agent's connector
+ * sidecar is not running and could not be started. [automapal-orcie-be-2]
  */
-export const CONNECTOR_FAILED_CODES = ["vault_closed", "entry_unusable", "unreachable", "timeout", "secret_refused", "http_error", "too_large", "not_json", "no_answer", "rpc_error", "tool_failed"] as const;
+export const CONNECTOR_FAILED_CODES = ["vault_closed", "entry_unusable", "unreachable", "timeout", "secret_refused", "http_error", "too_large", "not_json", "no_answer", "rpc_error", "tool_failed", "sidecar_unavailable"] as const;
 export type ConnectorFailedCode = (typeof CONNECTOR_FAILED_CODES)[number];
 /** #642: the error codes of GET /api/local/mcp, DELETE /api/local/mcp/:server and PUT /api/agents/:id/mcp-connectors. */
 export const MCP_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "bad_name", "not_found", "connector_unknown", "tool_unknown"] as const;
@@ -485,7 +490,16 @@ export type McpErrorCode = (typeof MCP_ERROR_CODES)[number];
 /** A tool from a connector's last Refresh. The annotations are the connector's hints: shown, never used for gating. */
 export interface McpToolView { readonly name: string; readonly description?: string; readonly annotations?: Readonly<Record<string, boolean>> }
 /** A connector the owner connected (Refresh): its host, which header takes which vault entry, and its tools. */
-export interface McpConnectorView { readonly name: string; readonly host: string; readonly headers: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly tools: readonly McpToolView[]; readonly refreshedAt: string }
+export interface McpConnectorView {
+  readonly name: string; readonly host: string; readonly headers: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly tools: readonly McpToolView[]; readonly refreshedAt: string;
+  /**
+   * #642 slice 3: a local connector run in the agent's connector sidecar: `host` is "", `command`/`args` are the approved pin,
+   * `env` maps each env name to its vault entry, and `changed` is true when ~/.claude.json no longer matches the pin (the pin
+   * stays in use until Refresh). [automapal-orcie-be-2]
+   */
+  readonly transport?: "http" | "stdio"; readonly command?: string; readonly args?: readonly string[];
+  readonly env?: Readonly<Record<string, { readonly entry: string }>>; readonly changed?: boolean;
+}
 /** One server and the tools ticked on it for an agent. */
 export interface AgentMcpPick { readonly server: string; readonly tools: readonly string[] }
 /** GET /api/local/mcp?agentId=…&folder=… (owner, second step): what was found, what is connected, and the agent's ticks (with agentId). */
@@ -501,7 +515,11 @@ export interface AgentMcpView { readonly connectors: readonly AgentMcpPick[] }
  * (a claude.ai connector), https only. The answer is the McpConnectorView plus `dropped`: tool names refused (odd, or over 64
  * characters as mcp__<server>__<tool>).
  */
-export interface RefreshMcpBody { readonly secrets?: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly url?: string; readonly folders?: readonly string[] }
+/**
+ * For a stdio server, `secrets` maps each env name to a vault entry (`bearer` is ignored); every env name must be mapped, and
+ * `agentId` is required: the probe runs in that agent's connector sidecar. [automapal-orcie-be-2]
+ */
+export interface RefreshMcpBody { readonly secrets?: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly url?: string; readonly folders?: readonly string[]; readonly agentId?: string }
 export interface RefreshMcpView extends McpConnectorView { readonly dropped: readonly string[] }
 /**
  * Refresh's refusal codes [automapal-orcie-be-3]. `secrets_needed` (409): the target's origin is not the stored one (the URL
