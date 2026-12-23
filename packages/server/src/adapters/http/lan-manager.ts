@@ -1,5 +1,6 @@
 // D136: the home-network listener. One plain-http server per physical private address (never 0.0.0.0), re-read every 30 s, and a
 // source check on every connection. Author: automapal-backend-dev-2.
+import type { AddressInfo } from "node:net";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createTlsServer, type Server as TlsServer } from "node:https";
 import type { TlsCreds } from "../../domain/lan-tls-creds.js";
@@ -18,6 +19,7 @@ export interface LanStatus {
 }
 export interface LanManagerOptions {
   readonly ifaces: () => Ifaces;
+  /** 0: the system picks a free port at the first bind and every later bind reuses it (tests, so no port is probed and raced for). [automapal-orcie-be-2] */
   readonly port: number;
   readonly names?: readonly string[];
   /** The request handler of the one server; `onRequest` runs first and tags the request as a LAN one. */
@@ -58,6 +60,7 @@ export function createLanManager(o: LanManagerOptions): LanManager {
   let dropped = 0;
   let on = false;
   let timer: NodeJS.Timeout | undefined;
+  let port = o.port;
   const key = (b: LanBind) => `${b.address}/${b.prefix}`;
   const binds = () => [...servers.values()].map((s) => s.bind);
   const own = () => ownAddresses(o.ifaces());
@@ -77,7 +80,10 @@ export function createLanManager(o: LanManagerOptions): LanManager {
     // A handshake that fails (a client that doesn't trust the certificate, a port scan) is that client's problem, not an event.
     server.on("tlsClientError", (_e, sock) => { sock.destroy(); });
     server.once("error", () => { skipped.push({ iface: bind.iface, address: bind.address, why: "bad_address" }); ok(); });
-    server.listen(o.port, o.listenOn ? o.listenOn(bind) : bind.address, () => { servers.set(key(bind), { bind, server, tls }); ok(); });
+    server.listen(port, o.listenOn ? o.listenOn(bind) : bind.address, () => {
+      if (port === 0) port = (server.address() as AddressInfo).port;
+      servers.set(key(bind), { bind, server, tls }); ok();
+    });
   });
   const close = async (k: string) => {
     const s = servers.get(k); if (!s) return;
@@ -112,7 +118,7 @@ export function createLanManager(o: LanManagerOptions): LanManager {
     async stop() { on = false; if (timer) clearInterval(timer); for (const k of [...servers.keys()]) await close(k); },
     status: () => {
       const tls = [...servers.values()].some((s) => s.tls);
-      return { on, port: o.port, addresses: binds().map((b) => `${tls ? "https" : "http"}://${b.family === 6 ? `[${b.address}]` : b.address}:${o.port}`), names: o.names ?? [], skipped: skipped.map((s) => ({ iface: s.iface, why: s.why })), dropped, ...(tls && tlsName() ? { tls: { name: tlsName()! } } : {}) };
+      return { on, port, addresses: binds().map((b) => `${tls ? "https" : "http"}://${b.family === 6 ? `[${b.address}]` : b.address}:${port}`), names: o.names ?? [], skipped: skipped.map((s) => ({ iface: s.iface, why: s.why })), dropped, ...(tls && tlsName() ? { tls: { name: tlsName()! } } : {}) };
     },
     // The address the connection arrived at decides: a Host for another bound address is a different (rebinding) name.
     hostOk(req) {
@@ -124,7 +130,7 @@ export function createLanManager(o: LanManagerOptions): LanManager {
       // name would be one a rebinding site could script); the TLS one accepts it besides the bound addresses.
       const tn = tlsName();
       const plainNames = (o.names ?? []).filter((n) => n.toLowerCase() !== tn);
-      return hostAllowed(req.headers.host, [mine.bind], o.port, mine.tls && tn ? [tn, ...plainNames] : plainNames);
+      return hostAllowed(req.headers.host, [mine.bind], port, mine.tls && tn ? [tn, ...plainNames] : plainNames);
     },
     refresh,
   };
