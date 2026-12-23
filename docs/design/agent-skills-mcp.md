@@ -210,6 +210,8 @@ Each slice is on the hook list (`packages/agent`, vault code), so the lead does 
 1. **claude.ai connectors.** Should we offer them at all? We can only add one as a plain remote connector if it has a public MCP
    URL and a token the owner pastes into the vault. OAuth connectors need an Orcie OAuth client per provider, and that is out
    of scope here.
+   **Answered (#642 close-out):** no separate claude.ai offer. A connector with a public MCP URL and a token is added as a plain
+   remote connector (slice 2), with the token mapped from the vault. OAuth-only connectors are not built (§9).
 2. **Do skill outputs ever taint?** This design says skills don't, because they are the owner's files, while connector results
    always do. Should the owner be able to mark one connector "trusted output", for example their own internal docs server?
    I propose no in slice 2, and revisit after use.
@@ -218,6 +220,7 @@ Each slice is on the hook list (`packages/agent`, vault code), so the lead does 
    workspace.
 4. **Skills for Codex and Gemini.** Codex reads `~/.codex/skills` in recent versions and Gemini has extensions. Should we copy
    the same snapshot into their layout, or keep skills Claude-only for now?
+   **Moved to #855.** Until it is decided, skills are Claude-only (container and host agents).
 5. **Is `--plugin-dir` honoured with `--setting-sources ""` on 2.1.335?** The help text says it loads a plugin for the session
    with no install. A one-line check in the image settles it before slice 1. If it isn't honoured, the fallback is
    `--setting-sources` unchanged plus `--add-dir /opt/orcie-skills` with a `.claude/skills` layout, which must be checked to
@@ -235,3 +238,12 @@ Each slice is on the hook list (`packages/agent`, vault code), so the lead does 
 - The agent's own `/data/.claude` is never a source, and the agent gets no tool to add skills or connectors to itself.
 - No new outbound path from the agent's container. Every connector call goes through the server.
 - Profile "skills" text stays as it is.
+
+## 9. Not built (by decision, #642 close-out)
+
+- **HR doesn't pick real skill folders.** `hire_agent` keeps the profile "skills" text (§8); only the owner picks skill folders,
+  in Settings → Skills or the agent form.
+- **No team-level connectors.** Connectors are ticked per agent. Team-level ones come only if the owner asks.
+- **No claude.ai OAuth connectors** (open question 1). A connector with a public URL and a pasted token works as a remote
+  connector.
+- **No skills for Codex or Gemini agents** until #855 is decided (open question 4).
