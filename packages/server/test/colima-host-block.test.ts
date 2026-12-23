@@ -181,3 +181,48 @@ describe("the runtime decides at each agent start", () => {
     expect(d.helpers()[0]).toEqual(expect.arrayContaining(["--env", "ORCIE_HOSTBLOCK_EXTRA="]));
   });
 });
+
+// [automapal-orcie-be] #225: the real VM check wired into the Mac runtime, per Colima profile. `docker context show` says which
+// profile Docker points at; the user's own `default` (context `colima`) and any other profile get the helper with that profile's
+// addresses, and only Orcie's own profile with its rule read back skips it.
+describe("#225: every Colima profile gets the block, the user's own default included", () => {
+  const macStart = async (vm: ReturnType<typeof io>, b = createVmHostBlock(vm.io)) => {
+    const d = docker();
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(d.exec), platform: MAC, ...hb(b) }).ensure(spec);
+    const run = d.agentRun();
+    return { helpers: d.helpers(), restart: run[run.indexOf("--restart") + 1], label: run.find((x) => x.startsWith(`${HOST_BLOCK_LABEL}=`)) };
+  };
+  const answers = (rule: string) => (script: string) => ({ code: 0, stdout: script === RULE_CHECK_SCRIPT ? rule : "H 192.168.5.2\nG 192.168.5.2\nC 192.168.107.2/24\n" });
+
+  it("default, a named profile and an unknown engine: the helper runs with the VM's addresses, restart no, and no root command in the VM", async () => {
+    for (const [context, profile] of [["colima", "default"], ["colima-work", "work"], ["colima-a.b_c-1", "a.b_c-1"]] as const) {
+      const vm = io({ context, ssh: answers("1\n") }); // even a VM that would print 1 isn't asked: it isn't Orcie's
+      const s = await macStart(vm);
+      expect([context, s.helpers.length, s.restart, s.label]).toEqual([context, 1, "no", `${HOST_BLOCK_LABEL}=1`]);
+      expect(s.helpers[0]).toEqual(expect.arrayContaining(["--env", "ORCIE_HOSTBLOCK_EXTRA=192.168.5.2,192.168.107.1"]));
+      expect(ssh(vm).map((r) => r.args.slice(0, 3))).toEqual([["ssh", "-p", profile]]);
+      expect(ssh(vm).filter((r) => r.args.includes("sudo"))).toEqual([]);
+    }
+    for (const context of ["desktop-linux", "orbstack", "default", ""]) {
+      const vm = io({ context, ssh: answers("1\n") });
+      const s = await macStart(vm);
+      expect([context, s.helpers.length, s.restart]).toEqual([context, 1, "no"]);
+      expect(s.helpers[0]).toEqual(expect.arrayContaining(["--env", "ORCIE_HOSTBLOCK_EXTRA="])); // the fixed Colima list still applies
+      expect(ssh(vm)).toEqual([]);
+    }
+  });
+
+  it("Orcie's own profile: no helper while its rule reads back; after a VM restart without `orcie up` the next start is blocked; after `orcie up` it isn't", async () => {
+    let rule = "1\n";
+    const vm = io({ context: DOCKER_CONTEXT, ssh: (script) => answers(rule)(script) });
+    const b = createVmHostBlock(vm.io);
+    expect(await macStart(vm, b)).toEqual({ helpers: [], restart: "no", label: `${HOST_BLOCK_LABEL}=2` });
+    rule = "0\n"; vm.t.now = 31_000; // the VM restarted and lost its rule
+    const blocked = await macStart(vm, b);
+    expect([blocked.helpers.length, blocked.restart, blocked.label]).toEqual([1, "no", `${HOST_BLOCK_LABEL}=1`]);
+    expect(blocked.helpers[0]).toEqual(expect.arrayContaining(["--env", "ORCIE_HOSTBLOCK_EXTRA=192.168.5.2,192.168.107.1"]));
+    rule = "1\n"; vm.t.now = 62_000; // `orcie up` put it back
+    expect((await macStart(vm, b)).helpers).toEqual([]);
+    expect(ssh(vm).filter((r) => r.args.includes("sudo")).every((r) => r.args.includes("orcie"))).toBe(true);
+  });
+});
