@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import { EXEC_TOOL, killAll, runExec } from "./exec.js";
 import { TOOLS } from "./tools.js";
+import { CONNECTOR_TOOL, connectorToolName } from "./connectors.js";
 
 // A minimal MCP server over stdio (newline-delimited JSON-RPC). It holds no logic: every call is forwarded to the agent
 // service of this container, which hands it to the platform server. The container is never trusted to decide anything.
@@ -22,6 +23,22 @@ const allow = allowEnv === undefined ? undefined : new Set(allowEnv.split(",").f
 const all = localExec ? [...TOOLS, EXEC_TOOL] : TOOLS;
 const permitted = (t: { name: string }) => (only === "" || t.name === only) && (allow === undefined || allow.has(t.name));
 const offered = all.filter(permitted);
+// #642 slice 2: a connector bridge (ORCIE_CONNECTOR=<server>) offers only that connector's ticked tools, never orcie's or exec.
+// Their schemas come from this turn's agent service (they are too large for env); every call goes back as
+// `mcp__<server>__<tool>`, which the service and the server check again. [automapal-orcie-be-4]
+const connector = process.env["ORCIE_CONNECTOR"];
+const connectorMode = connector !== undefined;
+const listingUrl = url.replace(/\/tool$/, "/connector-tools");
+async function connectorListing(): Promise<object[]> {
+  if (!connector || !url.endsWith("/tool")) return [];
+  try {
+    const r = await fetch(listingUrl, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ server: connector }), signal: AbortSignal.timeout(10_000) });
+    if (r.status !== 200) return [];
+    const j = (await r.json()) as { tools?: unknown };
+    return Array.isArray(j.tools) ? j.tools.filter((t): t is { name: string } => typeof (t as { name?: unknown })?.name === "string" && (allow === undefined || allow.has((t as { name: string }).name))) : [];
+  } catch { return []; }
+}
+const connectorCallable = (name: string) => connector !== undefined && connector !== "" && CONNECTOR_TOOL.test(name) && allow !== undefined && allow.has(name);
 // The agent service's hook endpoint for this turn (port and per-turn hook token, passed by the Codex runner).
 const hookPort = process.env["AGENT_PORT"] ?? "";
 const hookToken = process.env["ORCIE_HOOK_TOKEN"] ?? "";
@@ -73,11 +90,16 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   if (m.id === undefined || m.id === null) return; // notifications need no answer
   switch (m.method) {
     case "initialize":
-      return send({ id: m.id, result: { protocolVersion: (m.params?.["protocolVersion"] as string | undefined) ?? "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "orcie", version: "0.0.0" } } });
+      return send({ id: m.id, result: { protocolVersion: (m.params?.["protocolVersion"] as string | undefined) ?? "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: connectorMode ? connector || "connector" : "orcie", version: "0.0.0" } } });
     case "tools/list":
-      return send({ id: m.id, result: { tools: offered } });
+      return send({ id: m.id, result: { tools: connectorMode ? await connectorListing() : offered } });
     case "tools/call": {
       const name = String(m.params?.["name"] ?? "");
+      if (connectorMode) {
+        if (!connectorCallable(name)) return send({ id: m.id, error: { code: -32602, message: "unknown tool" } });
+        const r = await callTool(connectorToolName(connector!, name), m.params?.["arguments"] ?? {});
+        return send({ id: m.id, result: { content: [{ type: "text", text: r.text }], isError: r.isError } });
+      }
       if (only !== "" && name !== only) return send({ id: m.id, error: { code: -32602, message: "unknown tool" } });
       if (localExec && name === EXEC_TOOL.name) {
         const id = `exec-${randomBytes(12).toString("hex")}`;
