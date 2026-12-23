@@ -201,6 +201,7 @@
  "pending.notSent": "未发送。",
  "pending.notSentWhy": "未发送。{why}",
  "pending.sending": "正在发送…",
+ "common.listSep": "、",
  "common.retry": "重试",
  "common.delete": "删除",
  "unsent.cannot_send": "所有者还没有允许你在这里发言。",

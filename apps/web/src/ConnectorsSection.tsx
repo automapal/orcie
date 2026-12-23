@@ -59,13 +59,13 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
     if (e instanceof ApiError && (e.code === "2fa_setup_required" || e.code === "not_enrolled")) { setNeeds2fa(true); return undefined; }
     if (e instanceof ApiError) {
       switch (e.code) {
-        case "header_unmapped": return w("connectors.err.unmapped", { headers: (e.extra?.headers ?? []).join(", ") });
+        case "header_unmapped": return w("connectors.err.unmapped", { headers: (e.extra?.headers ?? []).join(w("common.listSep")) });
         case "entry_not_found": return w("connectors.err.entryGone");
         case "connector_failed": return w("connectors.err.failed");
         case "vault_unavailable": return w("connectors.err.vault");
         case "connector_refused": return w("connectors.err.refused");
         case "not_found": return w("connectors.err.notFound");
-        case "tool_unknown": return w("connectors.err.toolGone", { tools: (e.extra?.tools ?? []).join(", ") });
+        case "tool_unknown": return w("connectors.err.toolGone", { tools: (e.extra?.tools ?? []).join(w("common.listSep")) });
         case "connector_unknown": return w("connectors.err.serverGone");
         default: break;
       }
@@ -177,8 +177,8 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
                   <p className="connector-head"><strong>{row}</strong>
                     <span className="hint" data-testid="connector-meta"> · {tr(`connectors.transport.${server?.transport ?? "http"}`)}{(server?.host ?? conn?.host) ? ` · ${server?.host ?? conn?.host}` : ""}
                       {server?.source.kind === "folder" ? ` · ${tr("skills.src.folder", { folder: server.source.folder })}` : ""}</span></p>
-                  {server && server.envNames.length > 0 ? <p className="hint" data-testid="connector-env">{tr("connectors.envNames", { list: server.envNames.join(", ") })}</p> : null}
-                  {headers.length > 0 ? <p className="hint" data-testid="connector-headers">{tr("connectors.headerNames", { list: headers.join(", ") })}</p> : null}
+                  {server && server.envNames.length > 0 ? <p className="hint" data-testid="connector-env">{tr("connectors.envNames", { list: server.envNames.join(tr("common.listSep")) })}</p> : null}
+                  {headers.length > 0 ? <p className="hint" data-testid="connector-headers">{tr("connectors.headerNames", { list: headers.join(tr("common.listSep")) })}</p> : null}
                   {server?.refused !== undefined ? <p className="hint error" data-testid="connector-refused">{tr("connectors.cantUse", { reason: server.refused })}</p> : null}
                   {!server && conn ? <p className="hint" data-testid="connector-not-found">{tr("connectors.notInConfig")}</p> : null}
                   {mapping ? (
@@ -213,10 +213,10 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
                   ) : null}
                   {conn ? <>
                     {Object.keys(conn.headers).length > 0 && !mapping ? <p className="hint" data-testid="connector-secrets">
-                      {tr("connectors.secrets", { list: Object.entries(conn.headers).map(([h, m]) => `${h} → ${entryLabel(m.entry)}`).join(", ") })}</p> : null}
+                      {tr("connectors.secrets", { list: Object.entries(conn.headers).map(([h, m]) => `${h} → ${entryLabel(m.entry)}`).join(tr("common.listSep")) })}</p> : null}
                     <p className="hint" data-testid="connector-refreshed">
                       {tr("connectors.refreshed", { n: conn.tools.length })} <time dateTime={conn.refreshedAt} title={conn.refreshedAt ? formatDate(conn.refreshedAt, FULL) : undefined}>{conn.refreshedAt ? ago(conn.refreshedAt) : ""}</time></p>
-                    {(dropped[row] ?? []).length > 0 ? <p className="hint" role="status" data-testid="connector-dropped">{tr("connectors.dropped", { list: dropped[row]!.join(", ") })}</p> : null}
+                    {(dropped[row] ?? []).length > 0 ? <p className="hint" role="status" data-testid="connector-dropped">{tr("connectors.dropped", { list: dropped[row]!.join(tr("common.listSep")) })}</p> : null}
                     {conn.tools.length === 0 ? <p className="hint" data-testid="connector-no-tools">{tr("connectors.noTools")}</p> : (
                       <ul className="connector-tools" data-testid="connector-tools" aria-label={tr("connectors.toolsLabel", { server: row })}>
                         {conn.tools.map((t) => {
