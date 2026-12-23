@@ -8,6 +8,7 @@ import { execFile } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { hostConnectorServer } from "./host-hook.js";
 import { hostSettings, sessionName, type HostRunner, type HostTranscript } from "../domain/host-agents.js";
 
 /** The only variables the tmux client (and so the tmux server and every session) inherits. */
@@ -66,10 +67,21 @@ export function writeHostSettings(dir: string, o: { node: string; preHook: strin
  * (0400) at each start in the agent's own Orcie folder (which the file tools refuse). With --strict-mcp-config no other MCP
  * server is read (not the folder's .mcp.json, not the user's).
  */
-export function writeHostMcpConfig(dir: string, o: { url: string; sessionKey: string }): string {
+/**
+ * #642 [automapal-orcie-be-4]: one more entry per connector the agent has ticked tools of at this start, `<url>/c/<server>`, on
+ * the same endpoint and key (the server is the MCP client; the connector's URL and header never reach the Mac). A name that breaks
+ * the connector name rules throws. A connector ticked later shows up after the session restarts.
+ */
+export function writeHostMcpConfig(dir: string, o: { url: string; sessionKey: string; connectors?: readonly string[] }): string {
   const p = join(dir, "mcp.json");
+  const entry = (url: string) => ({ type: "http", url, headers: { Authorization: `Bearer ${o.sessionKey}` } });
+  const servers: Record<string, ReturnType<typeof entry>> = { orcie: entry(o.url) };
+  for (const s of o.connectors ?? []) {
+    if (!hostConnectorServer(s) || Object.hasOwn(servers, s)) throw new Error("invalid connector name");
+    servers[s] = entry(`${o.url}/c/${s}`);
+  }
   rmSync(p, { force: true });
-  writeFileSync(p, JSON.stringify({ mcpServers: { orcie: { type: "http", url: o.url, headers: { Authorization: `Bearer ${o.sessionKey}` } } } }, null, 2), { mode: 0o400, flag: "wx" });
+  writeFileSync(p, JSON.stringify({ mcpServers: servers }, null, 2), { mode: 0o400, flag: "wx" });
   return p;
 }
 
