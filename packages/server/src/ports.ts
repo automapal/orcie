@@ -628,7 +628,19 @@ export interface ContainerRuntime {
   egressHold?(agentId: string, hosts: readonly string[] | null): Promise<boolean>;
   /** A byte stream to the sidecar's VNC socket (B3 live view), over `docker exec -i`; undefined when it has no browser. */
   browserLive?(agentId: string): Promise<BrowserLiveStream | undefined>;
+  /**
+   * #642 slice 3: starts (or reuses) the agent's connector sidecar: its own internal network, out only through the egress
+   * proxy. `fingerprint` (the pins and the env values) goes into the HMAC label only, so a change recreates the sidecar.
+   */
+  startConnectors?(spec: ConnectorStartSpec): Promise<void>;
+  /** #642 slice 3: one fresh `ctl.mjs` process in the sidecar over `docker exec -i`; undefined when it isn't running. */
+  connectorPipe?(agentId: string): Promise<BrowserLiveStream | undefined>;
+  /** #642 slice 3: removes the connector sidecar, its network and its cache volume (label-checked). */
+  removeConnectors?(agentId: string): Promise<void>;
 }
+
+/** #642 slice 3 (Author: [automapal-orcie-be-2]): the connector sidecar's start; env values reach it only through the HMAC. */
+export interface ConnectorStartSpec { readonly agentId: string; readonly image: string; readonly egressImage: string; readonly user?: string; readonly fingerprint: Readonly<Record<string, string>> }
 
 export interface JournalMessage {
   readonly conversationId: string;

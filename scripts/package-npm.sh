@@ -34,7 +34,7 @@ const fs = require("fs"), path = require("path");
 // Exactly these ship (D121: `files` is explicit, so nothing else can); the pack check below fails if the release grows a file
 // that isn't covered, or a listed one is missing.
 const files = ["orcie", "bin/orcie.cjs", "RELEASE", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "docs/THIRD_PARTY.md", "install.sh", "tsconfig.base.json", ".dockerignore",
-  "apps/web/dist", "packages/server", "packages/agent", "packages/browser", "tools"];
+  "apps/web/dist", "packages/server", "packages/agent", "packages/browser", "packages/connectors", "tools"];
 for (const f of files) if (!fs.existsSync(path.join(dir, f))) { console.error(`the release has no ${f}`); process.exit(1); }
 const pkg = {
   name: "@automapal/orcie", version,

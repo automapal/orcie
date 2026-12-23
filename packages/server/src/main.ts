@@ -134,6 +134,8 @@ if (image) {
     runtime, credentials, image, dataDir, images,
     // The browser sidecar (agent-browser B2): its image is built by setup next to the agent's; the seccomp profile ships here.
     browser: { image: env["ORCIE_BROWSER_IMAGE"] ?? "orcie-browser:1", seccompProfile: fileURLToPath(new URL("../../browser/seccomp/chromium.json", import.meta.url)) },
+    // #642 slice 3: the connector sidecar's image; its egress proxy is the browser's (same image, one proxy per workspace).
+    connectors: { image: env["ORCIE_CONNECTORS_IMAGE"] ?? "orcie-connectors:1", egressImage: env["ORCIE_BROWSER_IMAGE"] ?? "orcie-browser:1" },
     ...(uid !== undefined && gid !== undefined ? { user: `${uid}:${gid}` } : {}),
     // Set by `orcie up`: images labelled with another build are refused (an upgrade without setup).
     ...(env["ORCIE_BUILD"] ? { build: env["ORCIE_BUILD"] } : {}),
