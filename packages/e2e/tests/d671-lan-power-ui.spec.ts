@@ -16,6 +16,8 @@ const HINT = {
   "zh-CN": "在运行 Orcie 的电脑上打开 http://localhost:8088。如果打不开，请在那台电脑上运行 orcie status（服务器安装：sudo orcie status），它会显示地址。",
 } as const;
 const GENERIC = /That didn't work|没有成功/;
+// The why and the hint in one line (settings.lan.ownerPowerHint): a space in en, none in zh-CN.
+const JOINED = { en: `${WHY.en} ${HINT.en}`, "zh-CN": `${WHY["zh-CN"]}${HINT["zh-CN"]}` } as const;
 const NOTICE = { id: 671, type: "browser.download", agentId: "echo", file: "report.pdf", createdAt: "2026-12-22T10:00:00.000Z" };
 
 async function setUp(page: Page, locale: "en" | "zh-CN", via: "lan" | "local") {
@@ -78,6 +80,51 @@ for (const locale of ["en", "zh-CN"] as const) {
       expect(calls.registered()).toBe(1);
       expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
       await page.screenshot({ path: test.info().outputPath(`d671-cloud-lan-${locale}-${w}.png`), fullPage: true });
+    });
+  }
+
+  // #751 [automapal-orcie-fe]: two more owner powers over the home network, an agent's approval on Needs you and a host
+  // (Run on this Mac) hire, give the same note instead of "Something went wrong" / "The hire didn't work". The request and
+  // host agents being on are mocked in their stated shapes, so the shared server's state is untouched.
+  for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+    test(`via lan: an agent's approval and a host hire say why and what to do (${locale}, ${w})`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await setUp(page, locale, "lan");
+      const REFUSED = { status: 403, json: { code: "lan_owner_power", error: "refused" } };
+      let answered = 0;
+      let hired = 0;
+      await page.route(/\/api\/requests(\?.*)?$/, (route) => route.request().method() === "GET"
+        ? route.fulfill({ json: { requests: [{ id: 671, agentId: "echo", conversationId: "dm-echo", kind: "approval", state: "open", title: "Delete old logs", action: "rm ~/logs/*.old", createdAt: NOTICE.createdAt }] } })
+        : route.fallback());
+      await page.route(/\/api\/requests\/\d+\/answer$/, (route) => { answered++; return route.fulfill(REFUSED); });
+      await page.route("**/api/safety/host-agents", (route) => route.request().method() === "GET" ? route.fulfill({ json: { on: true } }) : route.fallback());
+      await page.route(/\/api\/agents$/, (route) => { if (route.request().method() !== "POST") return route.fallback(); hired++; return route.fulfill(REFUSED); });
+
+      await page.goto("/needs");
+      const card = page.getByTestId("request-card");
+      await card.getByTestId("request-option").first().click();
+      if (await page.getByTestId("request-approve-warning").count()) await card.getByTestId("request-option").first().click();
+      const err = page.getByTestId("request-error");
+      await expect(err).toHaveText(JOINED[locale]);
+      await expect(err).not.toContainText(/Something went wrong|出了点问题/);
+      expect(answered).toBe(1);
+      expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: test.info().outputPath(`d671-approval-lan-${locale}-${w}.png`), fullPage: true });
+
+      await page.goto("/");
+      await page.getByTestId("hire-top").click();
+      const form = page.getByTestId("hire-form");
+      await form.getByTestId("hire-where-host").click();
+      await form.getByTestId("hire-name").fill("Walk");
+      await form.getByTestId("hire-role").fill("Tester");
+      await form.getByTestId("hire-host-folder").fill("~/projects/walk671");
+      await form.getByTestId("hire-submit").click();
+      const hireErr = form.getByTestId("hire-host-error");
+      await expect(hireErr).toHaveText(JOINED[locale]);
+      await expect(hireErr).not.toContainText(/The hire didn't work|聘用没有成功/);
+      expect(hired).toBe(1);
+      expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: test.info().outputPath(`d671-hire-lan-${locale}-${w}.png`), fullPage: true });
     });
   }
 
