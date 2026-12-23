@@ -118,6 +118,21 @@ describe("request store", () => {
     expect(st.list("fyi").map((r) => r.title)).toEqual(Array.from({ length: 20 }, (_, i) => `s${24 - i}`));
     expect(st.openCount()).toBe(0);
   });
+  it("the server's own notices (agent platform) skip the minute and keep their detail; an agent's detail is never stored [automapal-orcie-be-3]", () => {
+    const n = (title: string, detail: Record<string, unknown>, now: Date) => st.ask("platform", "room", { kind: "fyi", title, urgency: "normal", detail }, true, now);
+    req(n("invite", { kind: "room_invite", roomId: "r" }, T0));
+    req(n("shared", { kind: "room_accepted" }, at(1)));
+    req(n("org", { kind: "room_org_added", roomId: "r", newOrg: "Gamma" }, at(2)));
+    expect(st.list("fyi").map((r) => [r.title, r.detail?.["kind"]])).toEqual([["org", "room_org_added"], ["shared", "room_accepted"], ["invite", "room_invite"]]);
+    expect(st.list("fyi")[0]!.detail).toEqual({ kind: "room_org_added", roomId: "r", newOrg: "Gamma" });
+    // An agent's fyi still waits its minute, and a detail it somehow carries is dropped.
+    expect(req(st.ask("ann", "dm-ann", { kind: "fyi", title: "a0", urgency: "normal", detail: { kind: "room_invite" } }, false, T0)).detail).toBeUndefined();
+    expect(ask("ann", { kind: "fyi", title: "a1" }, at(1))).toMatchObject({ refused: "rate" });
+    expect(typeof parseAsk({ kind: "fyi", title: "x", detail: { kind: "room_invite" } })).toBe("string");
+    // The detail survives reopening the store (the column is added in place).
+    st.close(); st = openSqliteRequests(dir, "w");
+    expect(st.list("fyi").find((r) => r.title === "invite")!.detail).toEqual({ kind: "room_invite", roomId: "r" });
+  });
   it("lists open by urgency then age; history newest first; snoozed not counted", () => {
     req(ask("ann", { kind: "input", title: "low", urgency: "low" }, at(0)));
     req(ask("ann", { kind: "input", title: "n1" }, at(1)));

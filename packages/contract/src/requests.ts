@@ -59,6 +59,11 @@ export interface RequestView {
   readonly action?: string;
   /** password only (D122): the sign-in site's origin, for example "https://github.com". Passwords opens prefilled with it and the agent. */
   readonly site?: string;
+  /**
+   * Server-made notices only (agent "platform"): what the notice is about, for example `{ kind: "room_invite" | "room_apply" |
+   * "room_org_added", roomId, ... }` (c4-rooms.md). An agent can't set it.
+   */
+  readonly detail?: Readonly<Record<string, unknown>>;
   readonly tainted?: true;
   readonly createdAt: string;
   /** Open approvals expire 24 hours after creation. */
