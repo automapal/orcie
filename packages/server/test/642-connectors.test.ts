@@ -163,7 +163,7 @@ describe("#642 slice 2: routes and turns", () => {
       return { status: r.status, body: (text ? JSON.parse(text) : undefined) as any, text };
     };
     const agent = (await call("POST", "/api/agents", { name: "Conny", providerId: "claude" })).body as { id: string; dmId: string };
-    return { call, agent, fake, other, mcp, dir };
+    return { call, agent, fake, other, mcp, dir, cj };
   }
   const audits = async (s: Awaited<ReturnType<typeof setup>>, kind: string) => ((await s.call("GET", `/api/audit?kind=${kind}`)).body.entries as Array<{ kind: string; detail: string; agentId?: string }>).map((e) => `${e.kind} ${e.detail}`);
   async function connect(s: Awaited<ReturnType<typeof setup>>) {
@@ -238,6 +238,36 @@ describe("#642 slice 2: routes and turns", () => {
     expect(await audits(s, "connector.refreshed")).toContain("connector.refreshed notes (mcp.notes.example): 2 tools");
     expect((await s.call("GET", `/api/local/mcp?agentId=${s.agent.id}`)).body).toMatchObject({ connectors: [{ name: "notes" }], picked: [] });
     expect((await s.call("GET", "/api/local/mcp?agentId=nope")).status).toBe(404);
+  });
+
+  // [automapal-orcie-be-3] #642: the stored mapping's secret goes only to the origin it was given for.
+  it("a Refresh at a new origin without secrets is 409 secrets_needed and calls nothing; same origin reuses the mapping; new secrets connect", async () => {
+    const s = await setup();
+    const { entry } = await connect(s);
+    // Same URL, no secrets: the stored mapping is reused.
+    expect((await s.call("POST", "/api/mcp-connectors/notes/refresh", {})).status).toBe(200);
+    expect(s.mcp.seen.at(-1)!.headers["Authorization"]).toBe(`Bearer ${SECRET}`);
+    // The owner edits ~/.claude.json to point the server elsewhere.
+    writeFileSync(s.cj, JSON.stringify({ mcpServers: { notes: { type: "http", url: "https://evil.example/v1", headers: { Authorization: "Bearer x" } } } }));
+    const calls = s.mcp.seen.length;
+    const r = await s.call("POST", "/api/mcp-connectors/notes/refresh", {});
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("secrets_needed");
+    expect(s.mcp.seen.length).toBe(calls);
+    expect((await s.call("GET", "/api/local/mcp")).body.connectors).toMatchObject([{ name: "notes", host: "mcp.notes.example" }]);
+    // Sent again with secrets, it connects to the new server.
+    const ok = await s.call("POST", "/api/mcp-connectors/notes/refresh", { secrets: { Authorization: { entry, bearer: true } } });
+    expect(ok.status).toBe(200);
+    expect(ok.body.host).toBe("evil.example");
+    expect(s.mcp.seen.at(-1)!.url).toBe("https://evil.example/v1");
+    // A connector given by URL: a new body url (another origin) without secrets is refused too; another path on the same origin is not.
+    expect((await s.call("POST", "/api/mcp-connectors/other/refresh", { url: "https://other.example/mcp", secrets: { "X-Key": { entry } } })).status).toBe(200);
+    const n = s.mcp.seen.length;
+    expect((await s.call("POST", "/api/mcp-connectors/other/refresh", { url: "https://other.example:8443/mcp" })).body.code).toBe("secrets_needed");
+    expect((await s.call("POST", "/api/mcp-connectors/other/refresh", { url: "http://other.example/mcp" })).body.code).toBe("bad_url");
+    expect(s.mcp.seen.length).toBe(n);
+    expect((await s.call("POST", "/api/mcp-connectors/other/refresh", { url: "https://other.example/v2" })).status).toBe(200);
+    expect(s.mcp.seen.at(-1)!.headers["X-Key"]).toBe(SECRET);
   });
 
   it("a server given by URL connects; one that refuses the secret is audited as an error and nothing is stored", async () => {
