@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const installer = join(dirname(fileURLToPath(import.meta.url)), "../../../scripts/install.sh");
+const installer = join(dirname(fileURLToPath(import.meta.url)), "../../../../scripts/install.sh");
 
 function install(o: { ownNodeFirst: boolean }) {
   const d = mkdtempSync(join(tmpdir(), "d117up-"));

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 
-const root = resolve(import.meta.dirname, "../../..");
+const root = resolve(import.meta.dirname, "../../../..");
 const run = (...args: string[]) => spawnSync(resolve(root, "orcie"), args, { cwd: root, encoding: "utf8", timeout: 20_000 });
 
 describe("./orcie", () => {

@@ -7,9 +7,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { rootMeansServer } from "../src/cli/server-install.js";
+import { rootMeansServer } from "../../src/cli/server-install.js";
 
-const repo = join(__dirname, "../../..");
+const repo = join(__dirname, "../../../..");
 const V = "0.9.2";
 const tmps: string[] = [];
 afterEach(() => { for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true }); });

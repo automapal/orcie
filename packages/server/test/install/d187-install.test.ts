@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const installer = readFileSync(join(__dirname, "../../../scripts/install.sh"), "utf8");
+const installer = readFileSync(join(__dirname, "../../../../scripts/install.sh"), "utf8");
 
 describe("#187 Linux install without a controlling terminal", () => {
   it("uses an open probe for /dev/tty and gives the unattended recovery commands", () => {

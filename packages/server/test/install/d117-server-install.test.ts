@@ -6,13 +6,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { openServerKey, defaultKeyPath } from "../src/adapters/server-key.js";
-import { up, type Deps } from "../src/cli/ops.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { serverStartRefusal } from "../src/cli/server-install.js";
-import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../src/cli/server-install.js";
-import { NO_LAN_INTERFACE } from "../src/domain/lan-net.js";
+import { openServerKey, defaultKeyPath } from "../../src/adapters/server-key.js";
+import { up, type Deps } from "../../src/cli/ops.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { serverStartRefusal } from "../../src/cli/server-install.js";
+import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../../src/cli/server-install.js";
+import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
 function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string; lanLink?: string; lanLinkRun?: { code: number; stdout: string } } = {}) {
@@ -222,7 +222,7 @@ describe("D117 sudo orcie uninstall --server", () => {
 });
 
 describe("D117 the launcher re-runs commands as orcie", () => {
-  const launcher = join(dirname(fileURLToPath(import.meta.url)), "../../../orcie");
+  const launcher = join(dirname(fileURLToPath(import.meta.url)), "../../../../orcie");
   function run(o: { envFile: boolean; user: string; id: string; args: string[]; os?: string; launcherEnv?: string; installer?: boolean; nothing?: boolean; stopMark?: boolean }) {
     const d = mkdtempSync(join(tmpdir(), "d117-"));
     try {
@@ -394,7 +394,7 @@ describe("#187 setup --server ends with the service answering and one home-netwo
 });
 
 describe("the browser's AppArmor profile on a Linux server", () => {
-  const real = readFileSync(new URL("../../browser/apparmor/orcie-browser", import.meta.url), "utf8");
+  const real = readFileSync(new URL("../../../browser/apparmor/orcie-browser", import.meta.url), "utf8");
   const src = "/opt/orcie/packages/browser/apparmor/orcie-browser";
   it("with AppArmor: the shipped profile is written to /etc/apparmor.d and loaded with apparmor_parser -r, before the service starts", async () => {
     const w = world({ files: { "/sys/kernel/security/apparmor": "", [src]: real } });
