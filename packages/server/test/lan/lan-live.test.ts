@@ -7,12 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import type { AgentContainers } from "../src/domain/agent-containers.js";
-import type { Ifaces } from "../src/domain/lan-net.js";
-import type { BrowserLiveStream } from "../src/ports.js";
-import { keyPath, ownerSession } from "../test-support/browser-auth.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import type { AgentContainers } from "../../src/domain/agent-containers.js";
+import type { Ifaces } from "../../src/domain/lan-net.js";
+import type { BrowserLiveStream } from "../../src/ports.js";
+import { keyPath, ownerSession } from "../../test-support/browser-auth.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 const IP = "192.168.1.20";
 const FAKE: Ifaces = { eth0: [{ address: IP, netmask: "255.255.255.0", family: "IPv4", internal: false, cidr: `${IP}/24` }] };

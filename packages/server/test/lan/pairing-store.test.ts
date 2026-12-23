@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync, sign, verify, randomBytes, createPublicKey } from "node:crypto";
-import { createPairingStore, fingerprint, ID_PATTERN } from "../src/adapters/pairing-store.js";
-import { PairingError, type FrameKind, type NameKey } from "../src/domain/pairing.js";
-import type { InviteRow, PairingRecord } from "../src/ports.js";
-import type { InviteClient, MailboxFrame } from "../src/adapters/invite-client.js";
+import { createPairingStore, fingerprint, ID_PATTERN } from "../../src/adapters/pairing-store.js";
+import { PairingError, type FrameKind, type NameKey } from "../../src/domain/pairing.js";
+import type { InviteRow, PairingRecord } from "../../src/ports.js";
+import type { InviteClient, MailboxFrame } from "../../src/adapters/invite-client.js";
 
 const spki = (pub: Uint8Array) => createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(pub)]), format: "der", type: "spki" });
 
