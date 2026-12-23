@@ -147,7 +147,7 @@ describe("server test groups", () => {
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d108-relaxed|d113-invite-links|d115-approvals|d115-dm-privacy|d115-names|d115-router|display-name|invites|invites-routes|stream-filter|c198-invites-expire|c198-remove-orcie|d111-dup-names|d111-wired|d128-delivery-store|d98-owner-api|guest-restricted-wired|invite-client|name-statement|net-pending|paired-peer|restricted-gate|restricted-turn|sqlite-pairing)\.test\.ts$/.test(f))).toBe(false);
     // Slice 18 [automapal-orcie-be]: 10 browser-sidecar, vault-request and fill-guard files joined browser/; 5 2FA and IdP files joined signin/; 3 D143/D92 files joined cloud/.
     expect(groups.browser).toHaveLength(32); // 22, plus 10 in slice 18
-    expect(groups.signin).toHaveLength(13); // 8, plus 5 in slice 18
+    expect(groups.signin).toHaveLength(14); // 8, plus 5 in slice 18, plus password-hash (flaky-load-waits r4) [automapal-orcie-be-2]
     expect(groups.cloud).toHaveLength(10); // 7, plus 3 in slice 18
     expect(groups.browser).toEqual(expect.arrayContaining(["test/browser/apparmor-profile.test.ts", "test/browser/d67-fill-guard.test.ts", "test/browser/release-live-host.test.ts"]));
     expect(groups.signin).toEqual(expect.arrayContaining(["test/signin/twofa.test.ts", "test/signin/d94.test.ts", "test/signin/idp-checker-fixtures.test.ts"]));
