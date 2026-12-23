@@ -106,6 +106,10 @@ describe("server test groups", () => {
     expect(groups.install).toHaveLength(17);
     expect(groups.install).toEqual(expect.arrayContaining(["test/install/d187-install.test.ts", "test/install/orcie-wrapper.test.ts", "test/install/d121-update.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(autostart|d117-|d121-|d139-|d142-|d187-|d203-scenario30|d231-|launcher-commands|orcie-wrapper|p643-|safe-cwd|server-env-passthrough)/.test(f))).toBe(false);
+    // Slice 21 [automapal-orcie-be-4]: the 11 ops files (fleet, doctor, drain, data dir, second stack, export/import) are in test/ops/.
+    expect(groups.ops).toHaveLength(11);
+    expect(groups.ops).toEqual(expect.arrayContaining(["test/ops/ops.test.ts", "test/ops/fleet-cli.test.ts", "test/ops/d131-export.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d131-|data-dir-lock|doctor-route|drain-|fleet-|ops\.|stack\.)/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
