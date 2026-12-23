@@ -67,3 +67,4 @@ export { PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel } from "@orcie/contra
 export type { SelfEditField, SelfEdit, ProfileVersion, Runbook, RunbookSummary, HeldProposal, HeldProposalReason, HeldProposalState, SelfEditRefusal } from "@orcie/contract";
 export { SELF_EDIT_FIELDS, SELF_EDIT_FIELD_MAX, SELF_EDIT_LIMITS, RUNBOOK_LIMITS, RUNBOOK_NAME_RE, isRunbookName, isSelfEditField, runbookBytes, mayWriteSelf } from "@orcie/contract";
 export type { SkillSourceView, SkillView, SkillsDiffView, LocalSkillsView, SetAgentSkillsBody, AgentSkillsView } from "@orcie/contract"; // #642
+export type { McpServerView, McpToolView, McpConnectorView, AgentMcpPick, LocalMcpView, SetAgentMcpBody, AgentMcpView, RefreshMcpBody, RefreshMcpView } from "@orcie/contract"; // #642 slice 2

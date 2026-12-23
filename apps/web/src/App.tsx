@@ -59,6 +59,7 @@ import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { SkillsSection, skillsLoadFor } from "./SkillsSection";
+import { ConnectorsSection, connectorsLoadFor } from "./ConnectorsSection";
 import { PeerBudgetField } from "./PeerShares";
 import { PeerConversations } from "./RemoteAgents";
 import { CreateRoomForm } from "./CreateRoomForm";
@@ -1435,7 +1436,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           peerBudget={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerBudgetField api={api} agentId={profileAgent.id} onSignedOut={goSignedOut} /> : undefined}
           peerConversations={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerConversations api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut}
             onOpen={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }} /> : undefined}
-          skills={isOwner && skillsLoadFor(profileAgent) ? <SkillsSection api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} /> : undefined}
+          skills={isOwner && (skillsLoadFor(profileAgent) || connectorsLoadFor(profileAgent)) ? <>
+            {skillsLoadFor(profileAgent) ? <SkillsSection api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
+            {connectorsLoadFor(profileAgent) ? <ConnectorsSection api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
+          </> : undefined}
           onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}

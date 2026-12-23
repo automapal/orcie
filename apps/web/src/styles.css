@@ -1573,6 +1573,19 @@ select:disabled { opacity: .55; cursor: default; }
 .create-form .skills-list li > p.hint { margin: 2px 0 0 26px; }
 .skills-folder { margin-top: 6px; }
 .skill-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* #642 slice 2 connectors [automapal-orcie-fe-4] */
+.connectors-list .connector { display: grid; gap: 4px; min-width: 0; }
+.connector-head { margin: 0; overflow-wrap: anywhere; }
+.connector .hint { margin: 0; overflow-wrap: anywhere; }
+.connector-map { display: grid; gap: 8px; padding: 8px 0 0 12px; border-left: 2px solid var(--border, #ddd); }
+.connector-header { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: end; }
+.connector-header .profile-field { flex: 1 1 220px; min-width: 0; }
+.connector-header select { width: 100%; max-width: 100%; }
+.connector-tools { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.connector-tools li { min-width: 0; }
+.connector-tools code { overflow-wrap: anywhere; }
+.connector .row, .connectors-settings .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.connectors-settings li { overflow-wrap: anywhere; }
 .skills-folder { display: grid; gap: 6px; }
 .skills-folder > button { justify-self: start; }
 .skills-diff { margin: 0; display: grid; gap: 8px; }

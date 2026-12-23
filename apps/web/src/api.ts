@@ -10,6 +10,7 @@ import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normal
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
+import type { AgentMcpPick, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -276,7 +277,9 @@ export class ApiError extends Error {
     /** D125: with 409 `manager_confirm`, what the owner confirms; with 403 `room_members_not_granted`, who would gain the agent. */
     readonly extra?: { readonly confirm?: ManagerConfirmView; readonly members?: readonly string[];
       /** #642: with 409 `skills_refused`, which picked skills can't be copied and why (the server's words, shown as plain text). */
-      readonly refused?: readonly SkillRefusal[] }) { super(`request failed (${status})`); }
+      readonly refused?: readonly SkillRefusal[];
+      /** #642 slice 2: with 409 `header_unmapped`, the headers still without a vault entry; with 409 `tool_unknown`, the tools gone. */
+      readonly headers?: readonly string[]; readonly tools?: readonly string[] }) { super(`request failed (${status})`); }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -447,7 +450,7 @@ function peerBudgetOf(v: unknown): PeerBudgetView | undefined {
   return pctOk(n, SHARED_AGENT_LIMITS.peerBudgetTotalPctMax) ? { totalPct: n } : undefined;
 }
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[] } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[] } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -462,11 +465,15 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     const rooms = code === "agent_in_shared_rooms" ? sharedRoomsOf(body?.rooms) : undefined;
     const extra = code === "manager_confirm" ? { confirm: managerConfirmOf(body as Record<string, unknown>) }
       : code === "room_members_not_granted" ? { members: namesOf(body?.members) }
-      : code === "skills_refused" ? { refused: skillRefusalsOf((body as { refused?: unknown }).refused) } : undefined;
+      : code === "skills_refused" ? { refused: skillRefusalsOf((body as { refused?: unknown }).refused) }
+      : code === "header_unmapped" ? { headers: wordsOf((body as { headers?: unknown }).headers) }
+      : code === "tool_unknown" ? { tools: wordsOf((body as { tools?: unknown }).tools) } : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
 }
 
+/** #642 slice 2: header or tool names from a refusal, shown as plain text: short strings only, at most 64. */
+const wordsOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 128).slice(0, 64) : []);
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 /** #642: the picker's view as the page may trust it; a malformed skill is dropped, never shown half-read. */
 export function localSkillsOf(v: unknown): LocalSkillsView {
@@ -488,6 +495,55 @@ export function localSkillsOf(v: unknown): LocalSkillsView {
   const d = o.diff as Partial<Record<keyof SkillsDiffView, unknown>> | undefined;
   return { skills, picked: strList(o.picked), folders: strList(o.folders), ...(typeof o.hash === "string" ? { hash: o.hash } : {}),
     ...(d && typeof d === "object" ? { diff: { added: strList(d.added), changed: strList(d.changed), removed: strList(d.removed) } } : {}) };
+}
+
+/** #642 slice 2: a connector tool pick, servers named once; anything malformed is dropped. */
+function mcpPicksOf(v: unknown): AgentMcpPick[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  return v.flatMap((x): AgentMcpPick[] => {
+    const c = x as { server?: unknown; tools?: unknown } | null;
+    if (!c || typeof c.server !== "string" || c.server === "" || seen.has(c.server)) return [];
+    seen.add(c.server);
+    return [{ server: c.server, tools: [...new Set(strList(c.tools))] }];
+  });
+}
+function mcpToolOf(x: unknown): McpToolView | undefined {
+  const t = x as { name?: unknown; description?: unknown; annotations?: unknown } | null;
+  if (!t || typeof t.name !== "string" || t.name === "") return undefined;
+  const a = t.annotations && typeof t.annotations === "object" && !Array.isArray(t.annotations)
+    ? Object.fromEntries(Object.entries(t.annotations as Record<string, unknown>).filter((e): e is [string, boolean] => typeof e[1] === "boolean")) : undefined;
+  return { name: t.name, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}), ...(a && Object.keys(a).length ? { annotations: a } : {}) };
+}
+/** A connected connector as the page may show it: its host only, header names mapped to vault entry ids, never a value. */
+export function mcpConnectorOf(x: unknown): McpConnectorView | undefined {
+  const c = x as { name?: unknown; host?: unknown; headers?: unknown; tools?: unknown; refreshedAt?: unknown } | null;
+  if (!c || typeof c.name !== "string" || c.name === "" || typeof c.host !== "string") return undefined;
+  const headers: Record<string, { entry: string; bearer?: boolean }> = {};
+  if (c.headers && typeof c.headers === "object" && !Array.isArray(c.headers)) {
+    for (const [h, m] of Object.entries(c.headers as Record<string, unknown>)) {
+      const o = m as { entry?: unknown; bearer?: unknown } | null;
+      if (o && typeof o.entry === "string") headers[h] = { entry: o.entry, ...(o.bearer === true ? { bearer: true } : {}) };
+    }
+  }
+  const tools = Array.isArray(c.tools) ? c.tools.map(mcpToolOf).filter((t): t is McpToolView => t !== undefined) : [];
+  return { name: c.name, host: c.host, headers, tools, refreshedAt: typeof c.refreshedAt === "string" ? c.refreshedAt : "" };
+}
+function mcpServerOf(x: unknown): McpServerView | undefined {
+  const s = x as { name?: unknown; transport?: unknown; host?: unknown; envNames?: unknown; headerNames?: unknown; source?: unknown; refused?: unknown } | null;
+  if (!s || typeof s.name !== "string" || s.name === "" || (s.transport !== "http" && s.transport !== "sse" && s.transport !== "stdio")) return undefined;
+  const src = s.source as { kind?: unknown; folder?: unknown } | null;
+  const source: McpServerView["source"] = src?.kind === "folder" && typeof src.folder === "string" ? { kind: "folder", folder: src.folder } : { kind: "user" };
+  return { name: s.name, transport: s.transport, ...(typeof s.host === "string" && s.host !== "" ? { host: s.host } : {}), envNames: strList(s.envNames), headerNames: strList(s.headerNames),
+    source, ...(typeof s.refused === "string" ? { refused: s.refused } : {}) };
+}
+/** #642 slice 2: the connectors view; a malformed server or connector is dropped, never shown half-read. */
+export function localMcpOf(v: unknown): LocalMcpView {
+  const o = v as { servers?: unknown; connectors?: unknown; picked?: unknown } | null;
+  if (!o || !Array.isArray(o.servers) || !Array.isArray(o.connectors)) throw new Error("invalid connectors view");
+  return { servers: o.servers.map(mcpServerOf).filter((s): s is McpServerView => s !== undefined),
+    connectors: o.connectors.map(mcpConnectorOf).filter((c): c is McpConnectorView => c !== undefined),
+    ...(o.picked !== undefined ? { picked: mcpPicksOf(o.picked) } : {}) };
 }
 
 function closedOrg(o: Partial<AgentOrg>): Partial<AgentOrg> {
@@ -1956,6 +2012,29 @@ export class Api {
     const body: SetAgentSkillsBody = { names: [...names], ...(folders.length > 0 ? { folders: [...folders] } : {}) };
     const r = await this.call<Partial<AgentSkillsView> | null>("PUT", `/api/agents/${Api.id(agentId)}/skills`, body);
     return { names: strList(r?.names), folders: strList(r?.folders), ...(typeof r?.hash === "string" ? { hash: r.hash } : {}), files: count(r?.files) };
+  }
+  /**
+   * #642 slice 2: the owner's MCP servers as the server finds them (read-only), the connectors they connected, and with `agentId`
+   * that agent's ticked tools. Never a URL or a header value. Needs a passed two-step (403 2fa_setup_required).
+   */
+  async localMcp(agentId?: string): Promise<LocalMcpView> {
+    const q = agentId !== undefined ? `?${new URLSearchParams({ agentId: Api.id(agentId) }).toString()}` : "";
+    return localMcpOf(await this.call<unknown>("GET", `/api/local/mcp${q}`));
+  }
+  /** #642 slice 2: connect (or reconnect) a connector: each header the server needs mapped to a vault entry id; lists its tools. */
+  async refreshMcpConnector(name: string, secrets?: RefreshMcpBody["secrets"]): Promise<RefreshMcpView> {
+    if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "bad_name");
+    const body: RefreshMcpBody = secrets ? { secrets } : {};
+    const r = await this.call<unknown>("POST", `/api/mcp-connectors/${encodeURIComponent(name)}/refresh`, body);
+    const c = mcpConnectorOf(r);
+    if (!c) throw new Error("bad connector answer");
+    return { ...c, dropped: strList((r as { dropped?: unknown } | null)?.dropped) };
+  }
+  /** #642 slice 2: which connector tools the agent may use, all of them (a server left out is taken away). Next turn, no restart. */
+  async setAgentMcp(agentId: string, connectors: readonly AgentMcpPick[]): Promise<readonly AgentMcpPick[]> {
+    const body: SetAgentMcpBody = { connectors: connectors.map((c) => ({ server: c.server, tools: [...c.tools] })) };
+    const r = await this.call<{ connectors?: unknown } | null>("PUT", `/api/agents/${Api.id(agentId)}/mcp-connectors`, body);
+    return mcpPicksOf(r?.connectors);
   }
   /**
    * D71: the owner's sudo switch for one agent. An agent with sudo keeps its password grants (#455).
