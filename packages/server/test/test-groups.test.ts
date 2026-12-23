@@ -10,7 +10,7 @@ const START = "start" + "Server";
 const CREATE = "create" + "Server(";
 
 describe("server test groups", () => {
-  it("puts every test file under test/ in exactly one group, and every group has files", () => {
+  it("puts every test file under test/ in exactly one group, and every folder group has files", () => {
     const groups = serverTestGroups(serverDir);
     const all = SERVER_GROUPS.flatMap((g) => groups[g]);
     // Recursive: a test in a new folder that no group reads would run in no project of the root config.
@@ -18,7 +18,9 @@ describe("server test groups", () => {
       .filter((f) => f.endsWith(".test.ts")).map((f) => `test/${f}`).sort();
     expect([...all].sort()).toEqual(files);
     expect(new Set(all).size).toBe(all.length);
-    for (const g of SERVER_GROUPS) expect(groups[g].length, g).toBeGreaterThan(0);
+    // Every folder group has files. listeners and units are what is left in the flat test/; after slice 18 no listener file is
+    // left there, so they may be empty ([automapal-orcie-be], #680 slice 18), and a new flat file still lands in one by content.
+    for (const g of GROUP_FOLDERS) expect(groups[g].length, g).toBeGreaterThan(0);
   });
 
   it("server/peers is the test/peers/ folder, and no c3-*/c4-* file is left in the flat test/", () => {
@@ -38,7 +40,7 @@ describe("server test groups", () => {
     expect(groups.core).toHaveLength(4);
     expect(groups.cloud).toContain("test/cloud/c1-instance.test.ts"); // slice 12 added cloud-* here [automapal-orcie-be]
     expect(groups.external).toHaveLength(6);
-    expect(groups.members).toHaveLength(14);
+    expect(groups.members).toHaveLength(24); // 14, plus 10 in slice 17 [automapal-orcie-be]
     // Slice 4 [automapal-orcie-be-4]: the flat peer and D116/D88a member files joined peers/ and members/.
     expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/peers.test.ts", "test/peers/peers-relay.test.ts", "test/peers/peer-registry.test.ts", "test/peers/peers-store-clock.test.ts"]));
     expect(groups.members).toEqual(expect.arrayContaining(["test/members/d116-member-dm.test.ts", "test/members/d88a-member-reach.test.ts"]));
@@ -138,6 +140,19 @@ describe("server test groups", () => {
     expect(groups.runtime).toEqual(expect.arrayContaining(["test/runtime/engine.test.ts", "test/runtime/system-vm.test.ts", "test/runtime/d71-sudo.test.ts"]));
     expect(groups.instance).toEqual(expect.arrayContaining(["test/instance/live-listeners.test.ts", "test/instance/public-cli.test.ts", "test/instance/public-mode.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(account-models|b385-|claude-signin|claude-token|codex-hire|d100-switch|d138-retired|d148-|d49-|images-building-|model-proxy|colima-host-block|d71-sudo|disk-size|engine|system-vm|live-listeners|public-cli|public-mode)[.-]/.test(f))).toBe(false);
+    // Slice 17 [automapal-orcie-be]: 10 D115 owner, invite and display-name files joined members/; 14 pairing, guest and restricted files joined peers/.
+    expect(groups.peers).toHaveLength(47); // 33, plus 14 in slice 17
+    expect(groups.members).toEqual(expect.arrayContaining(["test/members/d115-router.test.ts", "test/members/invites.test.ts", "test/members/stream-filter.test.ts"]));
+    expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/sqlite-pairing.test.ts", "test/peers/restricted-turn.test.ts", "test/peers/c198-remove-orcie.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d108-relaxed|d113-invite-links|d115-approvals|d115-dm-privacy|d115-names|d115-router|display-name|invites|invites-routes|stream-filter|c198-invites-expire|c198-remove-orcie|d111-dup-names|d111-wired|d128-delivery-store|d98-owner-api|guest-restricted-wired|invite-client|name-statement|net-pending|paired-peer|restricted-gate|restricted-turn|sqlite-pairing)\.test\.ts$/.test(f))).toBe(false);
+    // Slice 18 [automapal-orcie-be]: 10 browser-sidecar, vault-request and fill-guard files joined browser/; 5 2FA and IdP files joined signin/; 3 D143/D92 files joined cloud/.
+    expect(groups.browser).toHaveLength(32); // 22, plus 10 in slice 18
+    expect(groups.signin).toHaveLength(13); // 8, plus 5 in slice 18
+    expect(groups.cloud).toHaveLength(10); // 7, plus 3 in slice 18
+    expect(groups.browser).toEqual(expect.arrayContaining(["test/browser/apparmor-profile.test.ts", "test/browser/d67-fill-guard.test.ts", "test/browser/release-live-host.test.ts"]));
+    expect(groups.signin).toEqual(expect.arrayContaining(["test/signin/twofa.test.ts", "test/signin/d94.test.ts", "test/signin/idp-checker-fixtures.test.ts"]));
+    expect(groups.cloud).toEqual(expect.arrayContaining(["test/cloud/d143-connect.test.ts", "test/cloud/d92-cloud-profile.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(apparmor-profile|chromium-policy|d122-vault-request|d129-browser-calls|d130-help-resume|d62-on-demand|d67-fill-guard|d67-fill-hold|p633-download-limit|release-live-host|d141-2fa-enroll|d94|idp-checker|idp-checker-fixtures|twofa|d143-connect|d143-device-link|d92-cloud-profile)\.test\.ts$/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {

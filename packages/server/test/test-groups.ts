@@ -47,7 +47,11 @@
 //   slice 25 ([automapal-orcie-be-4]): 9 more files in test/rooms/ (D105-D119, D85, D91 room note, trust room) and
 //                     c2-lan-pairing, connected-agents, d203-scenario43, d195-tmux-link, d91-review and sqlite-setup in lan/,
 //                     connectors/, external/, host/ and core/
-//   server/listeners  every flat test/ file that starts a server or a real listener
+//   slice 17 ([automapal-orcie-be]): D115 owner, invite and display-name files joined members/; pairing,
+//                     guest, restricted and name files joined peers/
+//                     Slice 18 ([automapal-orcie-be]): sidecar, vault-request and fill-guard files joined browser/; 2FA and
+//                     IdP checker files joined signin/; D143 connect, device link and D92 cloud profile joined cloud/
+//   server/listeners  every flat test/ file that starts a server or a real listener (empty since slice 18 moved the last one)
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
 // its content, with no list to edit.
