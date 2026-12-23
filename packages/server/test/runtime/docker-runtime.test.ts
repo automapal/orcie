@@ -3,11 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { BROWSER_APPARMOR_CURRENT, BROWSER_LABEL, containerName, createDockerRuntime as createRuntimeOn, sidecarSubnet, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, SIDECAR_STOP_S, WORKSPACE_LABEL, sidecarInspectOk, sidecarStatusOk, type Exec, type SidecarInspect } from "../src/adapters/docker-runtime.js";
-import { LINUX } from "../test-support/linux-platform.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { CONFINED_STATUS, withNets } from "../test-support/fake-nets.js";
-import type { ContainerSpec } from "../src/ports.js";
+import { BROWSER_APPARMOR_CURRENT, BROWSER_LABEL, containerName, createDockerRuntime as createRuntimeOn, sidecarSubnet, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, SIDECAR_STOP_S, WORKSPACE_LABEL, sidecarInspectOk, sidecarStatusOk, type Exec, type SidecarInspect } from "../../src/adapters/docker-runtime.js";
+import { LINUX } from "../../test-support/linux-platform.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { CONFINED_STATUS, withNets } from "../../test-support/fake-nets.js";
+import type { ContainerSpec } from "../../src/ports.js";
 /** Linux unless a test says otherwise (see linux-platform.ts). */
 const createDockerRuntime = (o: Parameters<typeof createRuntimeOn>[0]) => createRuntimeOn({ platform: LINUX, ...o });
 
@@ -327,7 +327,7 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
     for (const c of s.calls.filter((c) => c.includes("--filter"))) expect(c.join(" ")).toContain(`label=${WORKSPACE_LABEL}=default`);
   });
   it("no docker call in the runtime selects containers by name prefix", () => {
-    const src = readFileSync(new URL("../src/adapters/docker-runtime.ts", import.meta.url), "utf8");
+    const src = readFileSync(new URL("../../src/adapters/docker-runtime.ts", import.meta.url), "utf8");
     expect(src).not.toMatch(/name=\^/);
     expect(src).not.toMatch(/startsWith\(prefix\)/);
   });

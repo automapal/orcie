@@ -3,10 +3,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { createAgentContainers } from "../src/domain/agent-containers.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { createAgentContainers } from "../../src/domain/agent-containers.js";
 
 describe("GET /api/resources when docker info fails", () => {
   let dir: string; let srv: RunningServer;

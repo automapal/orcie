@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { doctor } from "../src/cli/fleet.js";
-import { browserProfileCommand, printStatus, up, type Deps } from "../src/cli/ops.js";
-import { BROWSER_PROFILE_FILE, GATEWAY_SCRIPT, readConsent, writeConsent } from "../src/cli/vm-harden.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { doctor } from "../../src/cli/fleet.js";
+import { browserProfileCommand, printStatus, up, type Deps } from "../../src/cli/ops.js";
+import { BROWSER_PROFILE_FILE, GATEWAY_SCRIPT, readConsent, writeConsent } from "../../src/cli/vm-harden.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+const repo = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
 let root: string; let dataDir: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "orcie-vmw-")); dataDir = join(root, "data"); mkdirSync(dataDir);

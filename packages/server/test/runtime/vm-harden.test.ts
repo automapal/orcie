@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { EngineIo } from "../src/cli/engine.js";
+import type { EngineIo } from "../../src/cli/engine.js";
 import {
   BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256, GATEWAY_COMMENT, GATEWAY_SCRIPT, hardenVm, manualProfileCommand, readConsent, readVmHardening,
   UNLOAD_SCRIPT, unloadShared, vmStateFile, writeConsent,
-} from "../src/cli/vm-harden.js";
+} from "../../src/cli/vm-harden.js";
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+const repo = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
 let root: string; let dataDir: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "orcie-vm-")); dataDir = join(root, "data"); mkdirSync(dataDir);
