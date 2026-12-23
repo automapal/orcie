@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { base32Decode, base32Encode, codeAt, matchStep } from "../src/domain/totp.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { base32Decode, base32Encode, codeAt, matchStep } from "../../src/domain/totp.js";
 
 describe("TOTP (RFC 6238)", () => {
   it("matches the RFC test vector and round-trips base32", () => {
