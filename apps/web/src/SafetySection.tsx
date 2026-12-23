@@ -79,7 +79,7 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
               <p>{SAFETY_TEXT.risk}</p>
               <p data-testid="safety-confirm-shared">{SAFETY_TEXT.shared}</p>
               <div className="row">
-                <button type="button" className="danger" data-testid="safety-confirm-yes" disabled={busy} onClick={() => void set(true)}>{tr("settings.safety.turnOn")}</button>
+                <button type="button" className="danger" data-testid="safety-confirm-yes" aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.safety.turnOn")}</button>
                 <button type="button" data-testid="safety-confirm-no" disabled={busy} onClick={closeConfirm}>{tr("common.cancel")}</button>
               </div>
             </div>

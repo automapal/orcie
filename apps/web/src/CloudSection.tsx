@@ -188,6 +188,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   const [name, setName] = useState(() => suggestCloudName());
   const [suggested, setSuggested] = useState(true);
   const suggestTries = useRef(0);
+  const accessBusy = useRef(false); // #858: a second press on cloud-access while it saves is ignored
   const newSuggestion = useCallback(() => { setName(suggestCloudName()); setSuggested(true); }, []);
   // Bound once, so the debounced check isn't restarted on every render.
   const nameCheck = useCallback((n: string) => (api.nameAvailability ? api.nameAvailability(n) : Promise.resolve(undefined)), [api]);
@@ -313,11 +314,11 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     finally { setBusy(false); }
   }
   async function setAccess(on: boolean) {
-    if (!api.cloudSetAccess) return;
-    setBusy(true); setError(undefined);
+    if (!api.cloudSetAccess || accessBusy.current) return;
+    accessBusy.current = true; setBusy(true); setError(undefined);
     try { await api.cloudSetAccess(on); await load(); }
     catch (e) { fail(e); }
-    finally { setBusy(false); }
+    finally { accessBusy.current = false; setBusy(false); }
   }
   async function disconnect() {
     if (!api.cloudDisconnect) return;
@@ -363,7 +364,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
                 <div data-testid="cloud-access-row" data-state={exposed ? "exposed" : "hidden"}>
                   {/* #670: one button, not a checkbox; the line under it says what visitors get, from the server's own switch. */}
                   <p className="admin-sub" role="status" data-testid="cloud-access-hint">{accessText(s, tr)}</p>
-                  <div className="row"><button type="button" className={exposed ? undefined : "primary"} data-testid="cloud-access" disabled={busy} onClick={() => void setAccess(!exposed)}>{tr(exposed ? "settings.cloud.access.hide" : "settings.cloud.access.expose")}</button></div>
+                  <div className="row"><button type="button" className={exposed ? undefined : "primary"} data-testid="cloud-access" aria-disabled={busy} onClick={() => void setAccess(!exposed)}>{tr(exposed ? "settings.cloud.access.hide" : "settings.cloud.access.expose")}</button></div>
                 </div>
               ) : null}
               {/* D97(a) slice 3: one line for this Orcie's own certificate; none without one or without an active name. */}
