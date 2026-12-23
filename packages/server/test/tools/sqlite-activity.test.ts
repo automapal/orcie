@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { openSqliteActivity } from "../src/adapters/sqlite-activity.js";
+import { openSqliteActivity } from "../../src/adapters/sqlite-activity.js";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-act-")); });

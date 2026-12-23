@@ -3,5 +3,5 @@
   - `ActivityDetailBody`, `ACTIVITY_DETAIL_MAX_BYTES` and `ACTIVITY_DETAIL_WITHHELD` are in `packages/contract/src/reminders.ts`.
   - An `activity_detail` table sits beside the feed in `packages/server/src/adapters/sqlite-activity.ts` and is pruned with it (30 days).
   - Capture in `packages/server/src/domain/conversation-router.ts`: the vault redactor, then `domain/scrub-tokens.ts`, then a cap at 16 KB of UTF-8. Vault tools (`VAULT_DETAIL_WITHHELD`: vault_list, vault_get, vault_fill) store only the withheld marker and the output's size. `hasDetail` and `tainted` are on feed entries and live items.
-  - Tests: `packages/server/test/activity-detail.test.ts`.
+  - Tests: `packages/server/test/tools/activity-detail.test.ts`.
   - Written from `docs/ARCHITECTURE.md` D77 and `docs/design/web-ui.md` §8.3. No legacy code.

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 
 // Owner's HR report (0.0.52): the CLI refused HR's ToolSearch, and the activity log showed it as ok, which hid the cause. A
 // provider call that says how it ended is logged that way: ok, or not ok with a fixed reason, never the tool's own text.
@@ -31,7 +31,7 @@ it("a refused provider call is ok: false with its reason; one that worked is ok;
 });
 
 it("only the contract's codes come back: an unknown or old stored reason is dropped on read, and an ok row has none", async () => {
-  const { openSqliteActivity } = await import("../src/adapters/sqlite-activity.js");
+  const { openSqliteActivity } = await import("../../src/adapters/sqlite-activity.js");
   const { DatabaseSync } = await import("node:sqlite");
   const a = openSqliteActivity(join(dir, "a"), "ws");
   const at = new Date("2026-12-05T10:00:00Z");

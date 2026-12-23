@@ -139,7 +139,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 
 ## Long-term memory: journal, notes, memory block (automapal-backend-dev)
 - Basis: docs/spec 03 sections 1 to 3 (journal derived from stored messages, notes, per-turn block with related and meanwhile parts, max 25, scoped to the agent's own conversations), docs/ARCHITECTURE.md L1.4.
-- Files: `packages/server/src/{ports.ts,adapters/sqlite-memory.ts,domain/memory-block.ts,adapters/http/server.ts}`, `packages/server/test/memory.test.ts`, `packages/server/test/agent/agent-wiring.test.ts`.
+- Files: `packages/server/src/{ports.ts,adapters/sqlite-memory.ts,domain/memory-block.ts,adapters/http/server.ts}`, `packages/server/test/tools/memory.test.ts`, `packages/server/test/agent/agent-wiring.test.ts`.
 - Written from the spec only. The keyword scoring, note format and size cap, the `<memory>` block layout and the per-conversation "looked at" cursor are new decisions. Taint, members and the agent-facing tools (remember, recall, read room) are not part of this commit.
 
 ## Agent tools: orcie MCP server, tool calls over the turn stream (automapal-backend-dev)

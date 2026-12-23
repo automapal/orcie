@@ -2,12 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { openSqliteMirrors } from "../src/adapters/sqlite-mirrors.js";
-import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
-import { buildMemoryBlock, flatten, line, MEANWHILE_MAX, neutralize, QUOTED_DATA_HEADER, rankRelated, terms } from "../src/domain/memory-block.js";
-import { createToolHandlers } from "../src/domain/agent-tools.js";
-import type { MemoryStore, Store } from "../src/ports.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { openSqliteMirrors } from "../../src/adapters/sqlite-mirrors.js";
+import { openSqliteMemory } from "../../src/adapters/sqlite-memory.js";
+import { buildMemoryBlock, flatten, line, MEANWHILE_MAX, neutralize, QUOTED_DATA_HEADER, rankRelated, terms } from "../../src/domain/memory-block.js";
+import { createToolHandlers } from "../../src/domain/agent-tools.js";
+import type { MemoryStore, Store } from "../../src/ports.js";
 import type { PromiseView } from "@orcie/contract";
 
 let dir: string; let store: Store; let mem: MemoryStore & { close(): void };

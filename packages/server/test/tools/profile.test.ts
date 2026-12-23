@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_PROFILE, frameHash, neutralise, parseProfile, profileFrame } from "../src/domain/profile.js";
-import { parseCreateAgent, parseUpdateAgent } from "../src/domain/agents.js";
+import { EMPTY_PROFILE, frameHash, neutralise, parseProfile, profileFrame } from "../../src/domain/profile.js";
+import { parseCreateAgent, parseUpdateAgent } from "../../src/domain/agents.js";
 
 const host = { cpus: 8, memoryMb: 16384 };
 
