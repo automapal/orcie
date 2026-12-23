@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 
 // D58 (QA's rule for the browser sidecar's AppArmor profile): the shipped `orcie-browser` profile is moby's pinned docker-default
 // with nothing added but what Chromium's sandbox needs. Rules are compared, comments and blank lines are not.
-const dir = new URL("../../browser/apparmor/", import.meta.url);
+const dir = new URL("../../../browser/apparmor/", import.meta.url);
 const TEMPLATE = "moby-template-v0.2.1.go.txt";
-const ROOT_DIR = new URL("../../../", import.meta.url).pathname;
+const ROOT_DIR = new URL("../../../../", import.meta.url).pathname;
 /** moby/profiles/apparmor v0.2.1 template.go, as vendored in Docker 29.5.2 (moby 568f755). Bumping it is a reviewed change. */
 const TEMPLATE_SHA256 = "2e9f9780a9b64d4f547f8563399d1147b22d810d973701688b5eb4cb0ec46168";
 

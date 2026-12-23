@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 // D60/D69 (lead): a release is refused when the host live-browser check is red, and the check sends unhold first.
-const root = join(__dirname, "..", "..", "..");
+const root = join(__dirname, "..", "..", "..", "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
 
 describe("release gate: the host live-browser check", () => {
