@@ -5,12 +5,12 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildSnapshot, diffFiles, readRegular, discoverSkills, pickFiles, PLUGIN_JSON, pruneSnapshots, skillDescription, SKILL_LIMITS, SkillsRefused, snapshotFiles } from "../src/domain/skills.js";
-import { openSqliteSkills } from "../src/adapters/sqlite-skills.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { buildSnapshot, diffFiles, readRegular, discoverSkills, pickFiles, PLUGIN_JSON, pruneSnapshots, skillDescription, SKILL_LIMITS, SkillsRefused, snapshotFiles } from "../../src/domain/skills.js";
+import { openSqliteSkills } from "../../src/adapters/sqlite-skills.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 import { SKILL_REFUSED_CODES, SKILLS_ERROR_CODES } from "@orcie/contract";
 
 const dirs: string[] = [];
