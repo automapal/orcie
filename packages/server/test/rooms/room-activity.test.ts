@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ROOM_LIMITS } from "@orcie/contract";
-import { openSqliteMirrors, type MirrorStore } from "../src/adapters/sqlite-mirrors.js";
-import { openSqliteNetRooms, ORG_REF, type NetRoomStore } from "../src/adapters/sqlite-netrooms.js";
-import { createOwnActivity, createRoomActivity, type RoomActivityChange, type RoomActivityStore } from "../src/domain/room-activity.js";
-import { createRoomGuest } from "../src/domain/room-guest.js";
-import { createRoomHost } from "../src/domain/room-host.js";
-import { createRoomReceiver } from "../src/domain/room-receiver.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openSqliteMirrors, type MirrorStore } from "../../src/adapters/sqlite-mirrors.js";
+import { openSqliteNetRooms, ORG_REF, type NetRoomStore } from "../../src/adapters/sqlite-netrooms.js";
+import { createOwnActivity, createRoomActivity, type RoomActivityChange, type RoomActivityStore } from "../../src/domain/room-activity.js";
+import { createRoomGuest } from "../../src/domain/room-guest.js";
+import { createRoomHost } from "../../src/domain/room-host.js";
+import { createRoomReceiver } from "../../src/domain/room-receiver.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 
 describe("#359 room activity store", () => {
   let t = 0;

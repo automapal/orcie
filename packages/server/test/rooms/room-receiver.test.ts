@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteNetRooms, ORG_REF, type NetRoomStore } from "../src/adapters/sqlite-netrooms.js";
-import { createRoomReceiver, type RoomReceiverDeps } from "../src/domain/room-receiver.js";
+import { openSqliteNetRooms, ORG_REF, type NetRoomStore } from "../../src/adapters/sqlite-netrooms.js";
+import { createRoomReceiver, type RoomReceiverDeps } from "../../src/domain/room-receiver.js";
 
 let dir = "", store: (NetRoomStore & { close(): void }) | undefined;
 let t0 = Date.parse("2026-12-08T10:00:00Z");

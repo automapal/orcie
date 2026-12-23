@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteMirrors, type MirrorStore } from "../src/adapters/sqlite-mirrors.js";
-import { openSqliteNetRooms, type NetRoomStore } from "../src/adapters/sqlite-netrooms.js";
-import { createRoomGuest } from "../src/domain/room-guest.js";
-import { createRoomHost } from "../src/domain/room-host.js";
+import { openSqliteMirrors, type MirrorStore } from "../../src/adapters/sqlite-mirrors.js";
+import { openSqliteNetRooms, type NetRoomStore } from "../../src/adapters/sqlite-netrooms.js";
+import { createRoomGuest } from "../../src/domain/room-guest.js";
+import { createRoomHost } from "../../src/domain/room-host.js";
 
 let dir = "", mirrors: (MirrorStore & { close(): void }) | undefined, net: (NetRoomStore & { close(): void }) | undefined;
 let t0 = 0, n = 0, convN = 0, reachable = true;

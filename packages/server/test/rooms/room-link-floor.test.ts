@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseRoomFrame } from "@orcie/contract";
-import type { PeerFrameHandler } from "../src/adapters/peer-link.js";
-import { openSqliteNetRooms, ORG_REF, type NetRoomStore } from "../src/adapters/sqlite-netrooms.js";
-import { createRoomLink, type RoomLink } from "../src/domain/room-link.js";
+import type { PeerFrameHandler } from "../../src/adapters/peer-link.js";
+import { openSqliteNetRooms, ORG_REF, type NetRoomStore } from "../../src/adapters/sqlite-netrooms.js";
+import { createRoomLink, type RoomLink } from "../../src/domain/room-link.js";
 
 let dir = "", store: (NetRoomStore & { close(): void }) | undefined;
 const handlers = new Map<string, PeerFrameHandler>();
