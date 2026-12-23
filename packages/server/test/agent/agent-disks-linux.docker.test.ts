@@ -6,9 +6,9 @@ import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDisks, DISK_DEFAULT_GB } from "../src/adapters/agent-disks.js";
-import { cliExec } from "../src/adapters/docker-runtime.js";
-import { linuxLoopUnsupported, noteSkip } from "../test-support/disk-loop.js";
+import { createDisks, DISK_DEFAULT_GB } from "../../src/adapters/agent-disks.js";
+import { cliExec } from "../../src/adapters/docker-runtime.js";
+import { linuxLoopUnsupported, noteSkip } from "../../test-support/disk-loop.js";
 
 const IMAGE = process.env["ORCIE_DISK_IMAGE"] ?? "";
 const why = process.env["ORCIE_DISK_DOCKER"] !== "1" ? "ORCIE_DISK_DOCKER=1 not set" : IMAGE === "" ? "ORCIE_DISK_IMAGE not set" : process.platform !== "linux" ? "not Linux" : linuxLoopUnsupported();

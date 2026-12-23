@@ -2,8 +2,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { createAgentContainers } from "../src/domain/agent-containers.js";
-import type { ContainerRuntime, CredentialStore } from "../src/ports.js";
+import { createAgentContainers } from "../../src/domain/agent-containers.js";
+import type { ContainerRuntime, CredentialStore } from "../../src/ports.js";
 
 function runtime(state: "running" | "stopped" | "missing") {
   const setLimits = vi.fn(async () => undefined);
@@ -29,8 +29,8 @@ describe("AgentContainers.setLimits (D33)", () => {
   });
 });
 
-import { checkResourceChange, hostView } from "../src/domain/resources.js";
-import { createDockerRuntime } from "../src/adapters/docker-runtime.js";
+import { checkResourceChange, hostView } from "../../src/domain/resources.js";
+import { createDockerRuntime } from "../../src/adapters/docker-runtime.js";
 
 describe("R bounds", () => {
   it("#176: a size read as 0 or NaN still gives an answer the page accepts (whole positive numbers, min <= max)", () => {

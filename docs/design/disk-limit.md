@@ -53,4 +53,4 @@ reads a host path the agent controls.
 ## Not done yet
 
 - Checked on Colima (macOS, arm64) only; Docker Desktop needs a run. Linux: `setup --server` leaves the limit on, and sets `ORCIE_DISK_LIMIT=0` in the env file (with a note) when the box has no loop device support or Docker is rootless (#194). A real run on an Ubuntu/Debian VM is still needed: `ORCIE_DISK_DOCKER=1 ORCIE_DISK_IMAGE=<agent image> npx vitest run agent-disks.docker.test.ts`, then one agent start and a `dd` fill to ENOSPC.
-- The Linux walk is `docs/walks/194-linux-disk.md`, with `packages/server/test/agent-disks-linux.docker.test.ts` (skips itself where loop mounts cannot work).
+- The Linux walk is `docs/walks/194-linux-disk.md`, with `packages/server/test/agent/agent-disks-linux.docker.test.ts` (skips itself where loop mounts cannot work).
