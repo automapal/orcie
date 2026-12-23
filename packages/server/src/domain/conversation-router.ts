@@ -11,6 +11,8 @@ import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addre
 import { createReview, type Review } from "./review.js";
 import { blockHash, buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES, QUOTED_DATA_HEADER } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
+import { waitingForDownloads } from "./browser-downloads.js";
+const UNTRUSTED_REFUSAL = "not available while handling untrusted input";
 import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
 import { activitySummary, builtinSummary, CONNECTOR_PROVIDERS, connectorName, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
@@ -99,7 +101,7 @@ export interface RouterDeps {
   /** Reminders and promises (U7): open promises go in the memory block; due reminders are delivered by `remind`. */
   reminders?: ReminderStore | undefined;
   /** #568: the agent has browser downloads in its storage (the manifest has rows): its file and shell tools read untrusted bytes. */
-  downloads?: { has(agentId: string): boolean; pump?(agentId: string): Promise<void> } | undefined;
+  downloads?: { has(agentId: string): boolean; pump?(agentId: string): Promise<void>; /** #636: the listed file names, oldest first. */ names?(agentId: string): readonly string[] } | undefined;
   /** Pause all (U8): while paused no turn starts and nothing is posted; messages stay unseen until resume. */
   control?: ControlStore | undefined;
   /** #421: daily token and action limits stop an agent only when this is true. Off until per-agent token tracking is solid; usage is still counted. */
@@ -751,6 +753,8 @@ export function createRouter(d: RouterDeps): Router {
       // Web pages are untrusted text (agent-browser B1, spec 04.5): from the first web call the rest of the turn is tainted.
       // The stream is read in order and the next tool call comes after this event, so it is always judged tainted.
       let lateTaint = false, lateCounted = false;
+      // #636: the turn was tainted by the agent's downloads (and nothing before them), so a taint refusal says which files the owner has to clear.
+      let byDownloads = false;
       const taintNow = () => {
         if (ctx.tainted) return;
         ctx.tainted = true; ctx.ownerOnly = false; lateTaint = true; lateCounted = !isolatedTurn(rt);
@@ -853,7 +857,10 @@ export function createRouter(d: RouterDeps): Router {
                 });
               };
               try { const r = await handler(n, a, io); endItem(id, true); keep(r); return r; }
-              catch (e) { endItem(id, false); keep(e instanceof Error ? e.message : "error"); throw e; }
+              catch (e) {
+                if (byDownloads && e instanceof Error && e.message.startsWith(UNTRUSTED_REFUSAL)) e.message += waitingForDownloads(d.downloads?.names?.(agentId) ?? []);
+                endItem(id, false); keep(e instanceof Error ? e.message : "error"); throw e;
+              }
             },
           } : {}),
         });
@@ -915,7 +922,7 @@ export function createRouter(d: RouterDeps): Router {
             if (!isPlatformToolEvent(ev.name) && !NO_ACTION_TOOLS.has(ev.name)) countRanAction();
             const io = !isWebTool(ev.name) && !isPlatformToolEvent(ev.name);
             // #568: while the agent has downloads, the first tool that isn't a platform tool (any runtime, not only Claude Code's) marks the turn untrusted (D30; relaxed mode as usual).
-            if (!isPlatformToolEvent(ev.name) && d.downloads?.has(agentId) === true) taintNow();
+            if (!isPlatformToolEvent(ev.name) && d.downloads?.has(agentId) === true) { if (!ctx.tainted && !isWebTool(ev.name)) byDownloads = true; taintNow(); }
             const input = io && typeof ev.input === "string" && ev.input !== "" ? ev.input : undefined;
             const opened = isWebTool(ev.name) ? (taintNow(), startItem(ev.name, undefined, webSummary(ev.name, ev.host), undefined, input !== undefined))
               : !isPlatformToolEvent(ev.name) ? startItem(ev.name, undefined, builtinSummary(ev.name, redactor.quiet(typeof ev.summary === "string" ? ev.summary : "")), undefined, input !== undefined) : undefined;
