@@ -5512,6 +5512,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!target) return send(res, 400, { error: "the URL must be https, without a user name or password", code: "bad_url" });
           } else target = before?.url;
           if (!target) return send(res, 404, { error: "no MCP server with this name was found: give its https URL", code: "not_found" });
+          // [automapal-orcie-be-3] #642: the stored mapping sends a vault secret, so it is reused only at the origin it was given for.
+          // A new origin (an edited ~/.claude.json, a body url) needs the secrets sent again.
+          if (before && rawSecrets === undefined && new URL(target).origin !== new URL(before.url).origin) return send(res, 409, { error: "this connector now points at another server: map its headers to vault entries again", code: "secrets_needed" });
           const mapped: Record<string, HeaderSecret> = {};
           for (const [h, m] of Object.entries((rawSecrets as Record<string, unknown> | undefined) ?? before?.headers ?? {})) {
             const o = m as Record<string, unknown> | null;
