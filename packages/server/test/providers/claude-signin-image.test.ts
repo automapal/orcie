@@ -4,8 +4,8 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { claudeSignInPlan, signInImage, createClaudeProvider, locateBin, redactTokens, signInCommand } from "../src/adapters/claude-provider.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { claudeSignInPlan, signInImage, createClaudeProvider, locateBin, redactTokens, signInCommand } from "../../src/adapters/claude-provider.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 
 let dir = "";
 afterEach(() => { vi.restoreAllMocks(); if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });

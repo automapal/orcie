@@ -74,11 +74,11 @@ describe("server test groups", () => {
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d229-|d144-|pairing\.test)/.test(f))).toBe(false);
     // Slice 12 [automapal-orcie-be-4]: the model provider tests (claude, openai, openrouter, gemini, deepseek, hr, provider-*) are in
     // test/providers/ and none is left flat.
-    expect(groups.providers).toHaveLength(17);
+    expect(groups.providers).toHaveLength(32); // 17 + 15 from slice 24 [automapal-orcie-be-2]
     expect(groups.providers).toEqual(expect.arrayContaining(["test/providers/providers.test.ts", "test/providers/claude-provider.test.ts", "test/providers/d103-gemini.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(providers?[-.]|(claude|openai|deepseek|hr)-provider|openai-rules|openrouter-|gemini-|d103-|d112-|d138b-)/.test(f))).toBe(false);
     // Slice 13 [automapal-orcie-be-4]: docker-*, vm-* and resources* are in test/runtime/ and none is left flat.
-    expect(groups.runtime).toHaveLength(7);
+    expect(groups.runtime).toHaveLength(13); // 7 + 6 from slice 24 [automapal-orcie-be-2]
     expect(groups.runtime).toEqual(expect.arrayContaining(["test/runtime/docker-runtime.test.ts", "test/runtime/vm-wiring.test.ts", "test/runtime/resources.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(docker-|vm-|resources[-.])/.test(f))).toBe(false);
     // Slice 14 [automapal-orcie-be-4]: d97a-* (instance key, cert, order) and d107-* (CLI, listener, tailscale) are in test/instance/.
@@ -132,6 +132,12 @@ describe("server test groups", () => {
     expect(groups.external).toContain("test/external/d203-scenario43.test.ts");
     expect(groups.host).toContain("test/host/d195-tmux-link.test.ts");
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(archived-rooms|d105-|d106-|d119-|d85-room|d91-|new-agent-room|trust-room|c2-lan|connected-agents|d203-|d195-|sqlite-setup)/.test(f))).toBe(false);
+    // Slice 24 [automapal-orcie-be-2]: the leftovers (docs/walks/680-leftovers.md) for providers/ (sign-in, switch, images, model proxy),
+    // runtime/ (engine, Colima VM, disk, sudo) and instance/ (listeners the owner switches) are in those folders.
+    expect(groups.providers).toEqual(expect.arrayContaining(["test/providers/claude-signin.test.ts", "test/providers/d100-switch.test.ts", "test/providers/model-proxy.test.ts"]));
+    expect(groups.runtime).toEqual(expect.arrayContaining(["test/runtime/engine.test.ts", "test/runtime/system-vm.test.ts", "test/runtime/d71-sudo.test.ts"]));
+    expect(groups.instance).toEqual(expect.arrayContaining(["test/instance/live-listeners.test.ts", "test/instance/public-cli.test.ts", "test/instance/public-mode.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(account-models|b385-|claude-signin|claude-token|codex-hire|d100-switch|d138-retired|d148-|d49-|images-building-|model-proxy|colima-host-block|d71-sudo|disk-size|engine|system-vm|live-listeners|public-cli|public-mode)[.-]/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
