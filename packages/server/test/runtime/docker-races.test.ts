@@ -2,9 +2,9 @@
 // `run (… Conflict. The container name … is already in use)`. Two calls changed the same container at once. The runtime now
 // makes one Docker change at a time per agent, per agent browser and for the workspace's egress proxy.
 import { describe, expect, it } from "vitest";
-import { createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
-import type { ContainerSpec } from "../src/ports.js";
-import { CONFINED_STATUS, withNets } from "../test-support/fake-nets.js";
+import { createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../../src/adapters/docker-runtime.js";
+import type { ContainerSpec } from "../../src/ports.js";
+import { CONFINED_STATUS, withNets } from "../../test-support/fake-nets.js";
 
 const spec = (agentId: string): ContainerSpec => ({ agentId, image: "orcie-agent:1", storageDir: `/srv/${agentId}`, env: { AGENT_TOKEN: "t" }, cpus: 1, memoryMb: 512, servicePort: 7000 });
 const bspec = (agentId: string) => ({ agentId, cpus: 1, image: "orcie-browser:1", storageDir: `/srv/browser/${agentId}`, seccompProfile: "/opt/x/chromium.json" });
