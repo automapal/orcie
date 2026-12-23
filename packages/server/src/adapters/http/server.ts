@@ -5167,6 +5167,43 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "provider.local_checked", detail: `local ${aid} ${acct.label}` }, clock.now());
           return send(res, 200, { account: localView(acct) });
         }
+        // #558: edit an endpoint's label and/or key; the address stays fixed. A new key (or "" to drop it) is probed before anything is stored.
+        case "PATCH /api/providers/local/accounts/:accountId": {
+          const aid = hit.params["accountId"] ?? "";
+          const body = await readJson(req);
+          const v = body.ok ? body.value as Record<string, unknown> | null : null;
+          const ks = v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).sort().join() : "";
+          if (!body.ok || !v || !["label", "key", "key,label"].includes(ks) || (v["label"] !== undefined && typeof v["label"] !== "string") || (v["key"] !== undefined && (typeof v["key"] !== "string" || v["key"].length > 500)))
+            return send(res, 400, { error: "send {\"label\"?, \"key\"?} (key \"\" removes it)", code: "bad_request" });
+          const acct = store.providerAccount("local", aid), e = acct ? store.localEndpoint(aid) : undefined;
+          if (!acct || !e) return send(res, 404, { error: "account_unknown", code: "account_unknown" });
+          let label: string | undefined;
+          if (typeof v["label"] === "string") {
+            label = normalizeAccountLabel(v["label"]);
+            if (!label) return send(res, 400, { error: `the label is 1 to ${PROVIDER_ACCOUNT_LABEL_MAX} characters`, code: "bad_label" });
+            if (store.providerAccounts("local").some((x) => x.id !== aid && x.label.toLowerCase() === label!.toLowerCase())) return send(res, 409, { error: "you already have an account with that label", code: "label_taken" });
+          }
+          let next = e;
+          const keyChange = typeof v["key"] === "string";
+          const key = keyChange && v["key"] !== "" ? v["key"] as string : undefined;
+          if (keyChange) {
+            const probe = await probeLocal(localFetch, e.baseUrl, key);
+            if (!probe.ok) { const r = localRefusal(probe.code); return send(res, r.status, r.body); }
+            next = { ...e, hasKey: key !== undefined, models: probe.models, toolsOk: probe.toolsOk, lastCheck: clock.now().toISOString() };
+          }
+          let out = acct;
+          if (label !== undefined && label !== acct.label) {
+            const r = store.renameProviderAccount("local", aid, label);
+            if (!r.ok) return r.code === "account_unknown" ? send(res, 404, { error: "account_unknown", code: "account_unknown" }) : send(res, 409, { error: "you already have an account with that label", code: "label_taken" });
+            out = r.account;
+          }
+          if (keyChange) {
+            credentials.put("provider", accountCredentialName("local", aid), key ?? NO_LOCAL_KEY);
+            store.setLocalEndpoint(aid, next);
+          }
+          audit.record({ kind: "provider.local_edited", detail: `local ${aid} ${out.label}${keyChange ? " key" : ""}` }, clock.now());
+          return send(res, 200, { account: localView(out) });
+        }
         // #474: a provider's accounts. Add is the sign-in or key flow with {label} (it never replaces one); rename and sign out are here.
         case "GET /api/providers/:id/accounts": {
           const pid = hit.params["id"] ?? "";
