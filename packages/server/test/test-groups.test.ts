@@ -114,6 +114,16 @@ describe("server test groups", () => {
     expect(groups.http).toHaveLength(7);
     expect(groups.http).toEqual(expect.arrayContaining(["test/http/route-registry.test.ts", "test/http/static-files.test.ts", "test/http/keep-alive.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(contract|keep-alive|keepalive-drain|release-check-routes|route-registry|static-files|test-switches)\./.test(f))).toBe(false);
+    // Slice 23 [automapal-orcie-be-4]: hiring (5), files (3), usage (4) and support (3) are in their own folders.
+    expect(groups.hiring).toHaveLength(5);
+    expect(groups.hiring).toEqual(expect.arrayContaining(["test/hiring/hiring.test.ts", "test/hiring/hire-plan.test.ts", "test/hiring/d206-hr-org.test.ts"]));
+    expect(groups.files).toHaveLength(3);
+    expect(groups.files).toEqual(expect.arrayContaining(["test/files/files.test.ts", "test/files/file-tools.test.ts", "test/files/d85-orphan-file-bytes.test.ts"]));
+    expect(groups.usage).toHaveLength(4);
+    expect(groups.usage).toEqual(expect.arrayContaining(["test/usage/d120-usage.test.ts", "test/usage/d374-usage-buckets.test.ts", "test/usage/d454-by-model.test.ts"]));
+    expect(groups.support).toHaveLength(3);
+    expect(groups.support).toEqual(expect.arrayContaining(["test/support/test-rsa.test.ts", "test/support/fake-provider-turns-cap.test.ts", "test/support/fake-provider-script-for-agent.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d125-managers|d206-hr-org|hire-plan|hiring|d85-orphan|file-tools|files|d120-usage|d374-usage|d454-by-model|fake-provider-|test-rsa)[.-]/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {

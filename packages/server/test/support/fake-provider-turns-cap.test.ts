@@ -1,7 +1,7 @@
 // [automapal-orcie-be-3] #153 soak: the e2e server's FakeProvider kept every turn (and its closures), so its heap grew ~41 MB
 // an hour under the stub load. It now keeps the last MAX_TURNS, numbered by `seq` so a reader can still find the new ones.
 import { describe, expect, it } from "vitest";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
 
 const turn = async (p: FakeProvider, prompt: string) => {
   for await (const _ of p.runTurn({ agentId: "a", sessionRef: undefined, prompt, model: "m" } as never)) void _;

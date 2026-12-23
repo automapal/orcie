@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { M1_ROUTES } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { ownerSession } from "../test-support/browser-auth.js";
-import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
+import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
 
 let dir = "", keyDir = "", srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, keyDir]) if (d) rmSync(d, { recursive: true, force: true }); dir = keyDir = ""; });
