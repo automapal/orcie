@@ -180,48 +180,11 @@ Guest-access section, once D88 ships: steps 2, 3 and 5 lose their agent
 halves; the empty-room note ("Agents in #X won't answer them unless you tick
 them") goes away with the picker.
 
-## Private context in shared rooms under D89 (from the release that carries D89)
-
-Applies from the release that carries D89. Each step is `pass|fail|skip`, with
-who ran it and the commit. Server-test steps cite a test by hash with QA's run
-and never count as an owner-run `pass`.
-
-1. Default off (screen): after the update, every agent's "Use my private
-   context in this room" switch is off in every room that has members,
-   including rooms that existed before the update.
-2. Switch text (screen): in the room's member list, next to the mode switch,
-   each agent has a switch labelled "Use my private context in this room".
-   Under it, whether the switch is on or off, the warning reads: "Everyone in
-   this room may read what this agent knows from your DMs and your rooms
-   without members. It never uses other members' DMs, other shared rooms or
-   your vault." The switch has no confirmation step. Check at 1280 and 390,
-   with the warning fully visible and nothing cut off or scrolling sideways.
-3. Owner-only route (server test): PUT /api/conversations/:id/agents/:agentId/
-   owner-context {enabled}. A member or viewer gets 404, so do an agent not in
-   the room and a DM or agent-pair id. A bad body gets 400. A call without
-   2FA, or without a CSRF token, is refused (one test each). A member's room
-   view and stream event carry no ownerContext field.
-4. Per agent, per room (server test): turning it on for one agent in one room
-   changes nothing for another agent in that room, or for the same agent in
-   another room.
-5. Audit (server test): each change writes one row with the conversation id,
-   the agent id, the old and new values and no text. Setting the same value
-   writes none.
-6. Switch off (server test, QA's test 1): a token seeded in the owner's DM never
-   appears in a shared-room turn's prompt, its read_room or its recall.
-7. Switch on (server test, QA's test 2): the owner-DM token can appear in that
-   room for that agent. A token from member A's DM never reaches a room that
-   member B is in. A token from another shared room never appears.
-8. Either setting (server test, QA's test 3): a vault value never appears in a
-   shared-room prompt or tool result. A turn a member triggers there still has
-   vault_get, egress and remember refused.
-9. (Removed: D91 dropped listen-only, so there is no mode for this switch to
-   follow.)
-10. Owner walk (screen, skip until someone runs it): keep the switch off for the
-   first run. Then, in a throwaway room with a second account, turn it on for
-   one agent, ask that agent in the room about something the owner told it in
-   their DM, and check that the answer uses it. Turn the switch off, ask
-   again, and check that it no longer does.
+## Private context in shared rooms (D89): removed
+D89's per-agent "Use my private context in this room" switch was superseded by
+D91 and never built, so there is nothing to run. Context in shared rooms
+follows D93 (an agent's full context goes everywhere, except vault values);
+its server tests are QA's D93 tests. [automapal-orcie-be-3]
 
 ## Shared rooms between two Orcies under C4 (from the release that carries C4)
 Owner decisions (2026-12-07): a room joins Orcies; each owner controls their own agents, and the
