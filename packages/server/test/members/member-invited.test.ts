@@ -5,11 +5,11 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { createFakeIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
-import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
-import { openSqliteInvites } from "../src/adapters/sqlite-invites.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { createFakeIdp, type IdentityProvider } from "../../src/adapters/google-idp.js";
+import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
+import { openSqliteInvites } from "../../src/adapters/sqlite-invites.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 
 const HOST = "app.example.com";
 const ORIGIN = `https://${HOST}`;

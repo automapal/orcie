@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 

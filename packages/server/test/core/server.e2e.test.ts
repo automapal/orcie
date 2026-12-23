@@ -1,4 +1,4 @@
-import { platformRules } from "../src/domain/profile.js";
+import { platformRules } from "../../src/domain/profile.js";
 import { execFileSync } from "node:child_process";
 import { previewOf } from "@orcie/contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,11 +6,11 @@ import { request as httpRequest } from "node:http";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { LOCAL_PORT_ONLY, startServer, type RunningServer } from "../src/adapters/http/server.js";
-import type { AgentContainers } from "../src/domain/agent-containers.js";
-import { BROWSER_AVAILABLE } from "../src/browser-flag.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { LOCAL_PORT_ONLY, startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import type { AgentContainers } from "../../src/domain/agent-containers.js";
+import { BROWSER_AVAILABLE } from "../../src/browser-flag.js";
 
 let dir: string;
 let srv: RunningServer;
@@ -984,7 +984,7 @@ describe("web access over HTTP (agent-browser B1)", () => {
     db.exec("UPDATE agents SET web_on=1 WHERE id IN ('keen', 'browsy')");
     db.exec("ALTER TABLE agents DROP COLUMN browser_set_by");
     db.close();
-    const { openSqliteAudit } = await import("../src/adapters/sqlite-audit.js");
+    const { openSqliteAudit } = await import("../../src/adapters/sqlite-audit.js");
     const a = openSqliteAudit(d, "default");
     const at = new Date(1_700_000_000_000);
     a.record({ kind: "agent.profile_changed", agentId: "quiet", detail: "fields: web=true" }, at);
@@ -1041,7 +1041,7 @@ describe("web access over HTTP (agent-browser B1)", () => {
     expect(agents).not.toContain("mole");
     expect(s3.store.agents().some((a) => a.id === "mole")).toBe(false);
     await s3.stop();
-    const { openSqliteAudit } = await import("../src/adapters/sqlite-audit.js");
+    const { openSqliteAudit } = await import("../../src/adapters/sqlite-audit.js");
     const a = openSqliteAudit(d, "default");
     expect(a.recent(50).some((e) => e.kind === "tool.refused" && (e.detail ?? "").startsWith("hire_agent"))).toBe(true);
     a.close();
@@ -1053,8 +1053,8 @@ describe("the agent's browser switch (browser-flag.ts)", () => {
   it("is on in this build (step 2 on 54fc8d3 passed); main.ts never overrides it", () => {
     // Turning it back off is its own reviewed one-line commit, like turning it on was.
     expect(BROWSER_AVAILABLE).toBe(true);
-    expect(readFileSync(join(__dirname, "..", "src", "browser-flag.ts"), "utf8")).toContain("export const BROWSER_AVAILABLE = true;");
-    expect(readFileSync(join(__dirname, "..", "src", "main.ts"), "utf8")).not.toContain("browserAvailable");
+    expect(readFileSync(join(__dirname, "..", "..", "src", "browser-flag.ts"), "utf8")).toContain("export const BROWSER_AVAILABLE = true;");
+    expect(readFileSync(join(__dirname, "..", "..", "src", "main.ts"), "utf8")).not.toContain("browserAvailable");
   });
 
   it("when held, refuses browser:true with 409 browser_unavailable, and gives a stored browser:true agent no browser", async () => {
@@ -1155,7 +1155,7 @@ describe("the agent's own browser over HTTP (agent-browser B2)", () => {
     await s3.idle();
     turns = (await j(await fetch(`${s3.url}/api/test/turns`, { headers: auth }))).turns;
     expect(turns.at(-1).toolResults.map((r: any) => r.ok)).toEqual([false, false]);
-    const { openSqliteAudit } = await import("../src/adapters/sqlite-audit.js");
+    const { openSqliteAudit } = await import("../../src/adapters/sqlite-audit.js");
     await s3.stop();
     const a = openSqliteAudit(d, "default");
     expect(a.recent(200).some((e) => e.kind === "agent.profile_changed" && e.agentId === "pia" && (e.detail ?? "").includes("browser=true"))).toBe(true);

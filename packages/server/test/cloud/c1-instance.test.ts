@@ -7,11 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
-import { newInProcessCloudKeep, type InProcessCloudKeep } from "../src/adapters/test-cloud.js";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteCloud } from "../../src/adapters/sqlite-cloud.js";
+import { newInProcessCloudKeep, type InProcessCloudKeep } from "../../src/adapters/test-cloud.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 // Passes straight through; only remembers the options the server opened its tunnel with (the late-callback test below).
 const tunnelOpts = vi.hoisted(() => ({ last: undefined as { onState?: (s: { kind: string }) => void } | undefined }));
