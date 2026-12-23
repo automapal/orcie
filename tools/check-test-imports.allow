@@ -1,8 +1,8 @@
 # [automapal-orcie-fe-2] #680 step 3: server tests that import from outside packages/server today. <test file> <import as written>  # why
 # Remove an entry when its test moves the shared part to test-support or imports the package by name; the check fails on a stale entry.
-packages/server/test/642-connectors-e2e.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/642-connectors-e2e.test.ts ../../agent/src/service.js  # the agent package's source, run inside a server test
-packages/server/test/642-stdio.test.ts ../../connectors/src/ctl.mjs  # the connectors package's source, run inside a server test
+packages/server/test/skills/642-connectors-e2e.test.ts ../../../agent/src/claude.js  # the agent package's source, run inside a server test
+packages/server/test/skills/642-connectors-e2e.test.ts ../../../agent/src/service.js  # the agent package's source, run inside a server test
+packages/server/test/skills/642-stdio.test.ts ../../../connectors/src/ctl.mjs  # the connectors package's source, run inside a server test
 packages/server/test/browser/browser-downloads-e2e.test.ts ../../../agent/src/claude.js  # the agent package's source, run inside a server test
 packages/server/test/browser/browser-downloads-e2e.test.ts ../../../agent/src/service.js  # the agent package's source, run inside a server test
 packages/server/test/browser/browser-downloads.test.ts ../../../browser/src/downloads.mjs  # the browser package's source, run inside a server test

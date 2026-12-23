@@ -87,6 +87,9 @@ describe("server test groups", () => {
     // Slice 12 [automapal-orcie-be]: the 6 cloud-* files are in test/cloud/ and nowhere in the flat test/.
     expect(groups.cloud.filter((f) => /^test\/cloud\/cloud-/.test(f))).toHaveLength(6);
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/cloud-/.test(f))).toBe(false);
+    // Slice 13 [automapal-orcie-be]: the 9 642-* files are in test/skills/ and nowhere in the flat test/.
+    expect(groups.skills.filter((f) => /^test\/skills\/642-/.test(f))).toHaveLength(9);
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/642-/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
