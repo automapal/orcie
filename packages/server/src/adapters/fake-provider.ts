@@ -27,7 +27,12 @@ export type ScriptedReply = string | { blocks: readonly string[] } | { text?: st
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
   login: LoginState = "ok";
-  readonly turns: Array<{ agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; skills?: readonly string[]; connectorTools?: ConnectorTools; images?: readonly unknown[]; sessionOut: string; onToolCall?: ToolHandler; toolResults: Array<{ name: string; ok: boolean; out: string }> }> = [];
+  /** Turns kept in `turns` (the oldest are dropped): an e2e server runs for the whole suite, and every kept turn holds its
+   *  closures, which grew the heap ~41 MB an hour under the stub load (#153 soak). Read the newest by `seq`, not by index. */
+  static readonly MAX_TURNS = 200;
+  /** Turns started since construction or reset(), dropped ones included; each turn's `seq` is its 1-based number in that count. */
+  turnCount = 0;
+  readonly turns: Array<{ seq: number; agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; skills?: readonly string[]; connectorTools?: ConnectorTools; images?: readonly unknown[]; sessionOut: string; onToolCall?: ToolHandler; toolResults: Array<{ name: string; ok: boolean; out: string }> }> = [];
   /** Test control surface (served over HTTP only with the test flag): scripted replies and a gate for the next turn. */
   /** Replies in order; one with `forAgent` is taken only by that agent's turn (e2e: a stray turn of another agent must not eat it). */
   private scripted: Array<{ reply: ScriptedReply; forAgent?: string }> = [];
@@ -46,7 +51,7 @@ export class FakeProvider implements AiProvider {
   }
   private holds: Array<() => void> = [];
   release() { this.gate?.open(); this.waiting?.open(); this.waiting = undefined; for (const h of this.holds.splice(0)) h(); }
-  reset() { this.turns.length = 0; this.scripted = []; this.release(); this.login = "ok"; }
+  reset() { this.turns.length = 0; this.turnCount = 0; this.scripted = []; this.release(); this.login = "ok"; }
   /** What a scripted "model not found" moves an agent to (P0b). */
   readonly defaultModel = "fake-default";
   /** The models the "account" offers (per-account model list); undefined: unknown. */
@@ -58,7 +63,8 @@ export class FakeProvider implements AiProvider {
   runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; connectorTools?: ConnectorTools; decide?: DecideTool; codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }) {
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
     const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
-    this.turns.push({ ...input, sessionOut: session.value, toolResults });
+    this.turns.push({ ...input, seq: ++this.turnCount, sessionOut: session.value, toolResults });
+    if (this.turns.length > FakeProvider.MAX_TURNS) this.turns.splice(0, this.turns.length - FakeProvider.MAX_TURNS);
     const gate = this.gate;
     this.gate = undefined; // only the next turn waits
     if (gate) this.waiting = gate;

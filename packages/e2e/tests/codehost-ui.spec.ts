@@ -9,7 +9,7 @@ import { ownServer } from "./own-server";
 const srv = ownServer("qa-codehost-ui");
 const PAT = "github_pat_E2eCanaryCodeHost0123456789";
 const uniq = () => Math.random().toString(36).slice(2, 8);
-interface Turn { agentId: string; toolResults?: Array<{ name: string; ok: boolean; out: string }> }
+interface Turn { seq: number; agentId: string; toolResults?: Array<{ name: string; ok: boolean; out: string }> }
 const turns = async () => (JSON.parse((await srv.control("GET", "/api/test/turns")).body) as { turns: Turn[] }).turns;
 
 test.describe("code-host token (D66, scenario 29)", () => {
@@ -62,11 +62,11 @@ test.describe("code-host token (D66, scenario 29)", () => {
 
       // Scenario 29: git's helper asks for github.com in each agent's turn.
       const gitAsks = async (a: { id: string; dmId: string }) => {
-        const before = (await turns()).length;
+        const before = (await turns()).at(-1)?.seq ?? 0; // by seq: the test provider keeps only its last turns
         expect((await srv.control("POST", "/api/test/script", { replies: [{ text: "done", tools: [{ name: "git_credential", args: { host: "github.com" } }] }] })).status).toBe(200);
         expect((await request.post(`/api/conversations/${a.dmId}/messages`, { data: { text: `push ${uniq()}`, clientMessageId: `ch-${uniq()}` }, headers: { [CSRF]: csrf } })).ok()).toBe(true);
         let t: Turn | undefined;
-        await expect.poll(async () => { t = (await turns()).slice(before).find((x) => x.agentId === a.id && (x.toolResults?.length ?? 0) === 1); return t !== undefined; }, { timeout: 15_000 }).toBe(true);
+        await expect.poll(async () => { t = (await turns()).find((x) => x.seq > before && x.agentId === a.id && (x.toolResults?.length ?? 0) === 1); return t !== undefined; }, { timeout: 15_000 }).toBe(true);
         return t!.toolResults![0]!;
       };
       expect(await gitAsks(dev)).toEqual({ name: "git_credential", ok: true, out: "credential for x-access-token" });

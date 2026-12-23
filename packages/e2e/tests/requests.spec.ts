@@ -20,7 +20,7 @@ import { CSRF, PORT, raw, serviceToken, signInAsOwner } from "./helpers";
 const PENDING = "G1 server side not on main yet";
 let requestsOn = false;
 
-interface Turn { agentId: string; toolResults?: Array<{ name: string; ok: boolean; out: string }> }
+interface Turn { seq: number; agentId: string; toolResults?: Array<{ name: string; ok: boolean; out: string }> }
 interface Agent { id: string; name: string; dmId: string }
 type Call = { name: string; args: Record<string, unknown> };
 type Ev = { id: number; type: string; [k: string]: unknown };
@@ -56,7 +56,7 @@ const agentT = async (r: APIRequestContext) => (pool["T"] ??= await hire(r, true
 async function settle(r: APIRequestContext) {
   let last = -1;
   await expect.poll(async () => {
-    const n = (await turns()).length;
+    const n = (await turns()).at(-1)?.seq ?? 0; // by seq: the test provider keeps only its last turns
     const working = ((await (await r.get("/api/agents")).json()).agents as Array<{ status?: string }>).some((a) => a.status === "working");
     const stable = n === last && !working;
     last = n;
@@ -67,7 +67,7 @@ async function settle(r: APIRequestContext) {
 /** One turn of `agent` in its owner DM running `calls`; returns that turn's tool results, one per call. */
 async function run(r: APIRequestContext, agent: Agent, calls: Call[]) {
   await settle(r);
-  const before = (await turns()).length;
+  const before = (await turns()).at(-1)?.seq ?? 0;
   expect((await control("POST", "/api/test/script", { agentId: agent.id, replies: [{ text: "done", tools: calls }] })).status).toBe(200);
   // The script is for this agent's turn only: the test provider keeps one queue, and a stray turn of another agent that starts
   // first would eat it (release flake 786be1a, 'the ended turn ran every scripted call').
@@ -82,7 +82,7 @@ async function run(r: APIRequestContext, agent: Agent, calls: Call[]) {
   } finally { s.close(); }
   // Typing off can reach the stream before the turn is listed in /api/test/turns (release flake on 5d2ce6c, Mac at load ~44):
   // poll the list until the ended turn is in it.
-  const lookup = async () => (await turns()).slice(before).find((t) => t.agentId === agent.id && (t.toolResults?.length ?? 0) === calls.length);
+  const lookup = async () => (await turns()).find((t) => t.seq > before && t.agentId === agent.id && (t.toolResults?.length ?? 0) === calls.length);
   let found: Turn | undefined;
   await expect.poll(async () => (found = await lookup()) !== undefined, { timeout: test.info().timeout, message: "the ended turn ran every scripted call" }).toBe(true);
   return found!.toolResults!;

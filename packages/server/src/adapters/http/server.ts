@@ -3356,7 +3356,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
           if (key === "GET /api/test/turns") {
             return send(res, 200, { turns: defaultFake.turns.map((t) => ({
-              agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults, restricted: t.restricted === true, relaxed: t.relaxed === true, web: t.web === true, browser: t.browser === true, images: t.images?.length ?? 0,
+              seq: t.seq, agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults, restricted: t.restricted === true, relaxed: t.relaxed === true, web: t.web === true, browser: t.browser === true, images: t.images?.length ?? 0,
             })) });
           }
           if (key === "POST /api/test/script") {

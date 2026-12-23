@@ -141,10 +141,10 @@ describe("per-account models over HTTP", () => {
     expect((await group()).models).toEqual([...BUILT_IN]);
     // An agent stored on an unchecked model (from before D123, or a restore): a clear notice, and the provider is never asked.
     const old = srv!.store.createAgent({ name: "Old", providerId: "openai", model: "gpt-not-reviewed" });
-    const before = openai.turns.length;
+    const before = openai.turnCount;
     await call("POST", `/api/conversations/${old.dmId}/messages`, { text: "hi", clientMessageId: "o1" });
     await srv!.idle();
-    expect(openai.turns.length).toBe(before);
+    expect(openai.turnCount).toBe(before);
     const msgs = ((await (await call("GET", `/api/conversations/${old.dmId}/messages`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
     expect(msgs.filter((m) => m.senderRole === "system").map((m) => m.text)).toContainEqual(expect.stringMatching(/^Old cannot answer: OpenAI's gpt-not-reviewed isn't supported in Orcie yet.*Change its model under Resources\.$/));
     void claude;

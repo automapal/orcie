@@ -233,10 +233,10 @@ describe("G4: retrying a turn after a restart", () => {
 
 /** Like startHeld, for a turn that is not the agent's first. */
 async function startHeldAfter(b: B, text: string, tools: object[]) {
-  const n = (await b.turns()).length;
+  const n = (await b.turns()).at(-1)?.seq ?? 0; // by seq: the fake keeps only its last turns
   await b.ctl("POST", "/api/test/script", { replies: [{ text: "x", tools: [...tools, HOLD] }] });
   await b.call("POST", "/api/conversations/dm-echo/messages", { text, clientMessageId: text.replace(/[^a-z0-9]/gi, "")});
-  await b.until(async () => (await b.turns()).length === n + 1 && (await b.turns())[n].toolResults.length === tools.length);
+  await b.until(async () => { const t = (await b.turns()).filter((x) => x.seq > n); return t.length === 1 && t[0].toolResults.length === tools.length; });
 }
 
 describe("G4: the row exists from the start of the turn, and keys never mix turns", () => {
