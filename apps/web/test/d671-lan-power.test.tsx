@@ -9,6 +9,8 @@ import { SecurityNotices } from "../src/SecurityNotices";
 import { DownloadsSection } from "../src/browser/DownloadsSection";
 import { CloudSection } from "../src/CloudSection";
 import type { NoticeView } from "../src/notices-d94";
+import { needsErrorText } from "../src/NeedsPage";
+import { hostHireErrorText } from "../src/HireForm";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const at = "2026-12-08T10:00:00.000Z";
@@ -115,5 +117,21 @@ describe("#671 Sign in to link over the LAN", () => {
     expect(await screen.findByTestId("cloud-connect")).toBeDisabled();
     expect(screen.getByTestId("cloud-connect")).toHaveAttribute("aria-describedby", "cloud-connect-lan");
     expect(screen.getByTestId("cloud-connect-lan-hint")).toHaveTextContent(HINT_EN);
+  });
+});
+
+// #671 [automapal-orcie-fe-2]: answering a Needs you card and a host hire are owner power too; their catch lines say why and where.
+describe.each([["needsErrorText", needsErrorText], ["hostHireErrorText", hostHireErrorText]] as const)("#671 %s", (_n, text) => {
+  it("shows the refusal plus the local address for lan_owner_power, in English and Chinese, not the generic line", () => {
+    const e = new ApiError(403, "lan_owner_power");
+    expect(text(e)).toBe(`${LAN_REFUSAL_TEXT.lan_owner_power} ${HINT_EN}`);
+    expect(text(e)).toBe(lanPowerText(e));
+    const generic = text(new ApiError(403, "something_else"));
+    expect(generic).not.toBe(text(e));
+    act(() => setLocale("zh-CN"));
+    expect(text(e)).toBe(lanPowerText(e));
+    expect(text(e)).toContain(localHintText());
+    expect(text(e)).toContain(LAN_REFUSAL_TEXT.lan_owner_power);
+    expect(text(e)).not.toBe(text(new ApiError(403, "something_else")));
   });
 });

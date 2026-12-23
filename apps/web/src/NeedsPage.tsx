@@ -13,6 +13,7 @@ import { UpdateNotice } from "./UpdateNotice";
 import { IncomingInvites } from "./PeerInvites";
 import { PendingRoomRequests } from "./RoomApply";
 import { t, useT, type TKey } from "./i18n";
+import { lanPowerText } from "./notEncrypted";
 
 export type NeedsTab = "open" | "snoozed" | "fyi" | "history";
 const TABS: readonly { id: NeedsTab; key: TKey }[] = [
@@ -24,6 +25,8 @@ const KIND_KEY: Readonly<Record<RequestView["kind"], TKey>> = {
 };
 
 export function needsErrorText(e: unknown): string {
+  // #671 [automapal-orcie-fe-2]: an answer over the home-network address is owner power (403 lan_owner_power): say why and where instead.
+  const lan = lanPowerText(e); if (lan !== undefined) return lan;
   if (e instanceof ApiError) {
     if (e.status === 409) return t("needs.err.closed");
     if (e.status === 404) return t("needs.err.gone");
