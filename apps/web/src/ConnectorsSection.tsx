@@ -246,21 +246,21 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
                     {Object.keys(mapped).length > 0 && !mapping ? <p className="hint" data-testid="connector-secrets">
                       {tr("connectors.secrets", { list: Object.entries(mapped).map(([h, m]) => `${h} → ${entryLabel(m.entry)}`).join(tr("common.listSep")) })}</p> : null}
                     <p className="hint" data-testid="connector-refreshed">
-                      {tr("connectors.refreshed", { n: conn.tools.length })} <time dateTime={conn.refreshedAt} title={conn.refreshedAt ? formatDate(conn.refreshedAt, FULL) : undefined}>{conn.refreshedAt ? ago(conn.refreshedAt) : ""}</time></p>
+                      {tr("connectors.refreshed", { n: conn.tools.length })}{conn.refreshedAt ? <> · <time dateTime={conn.refreshedAt} title={formatDate(conn.refreshedAt, FULL)}>{ago(conn.refreshedAt)}</time></> : null}</p>
                     {(dropped[row] ?? []).length > 0 ? <p className="hint" role="status" data-testid="connector-dropped">{tr("connectors.dropped", { list: dropped[row]!.join(tr("common.listSep")) })}</p> : null}
                     {conn.tools.length === 0 ? <p className="hint" data-testid="connector-no-tools">{tr("connectors.noTools")}</p> : (
                       <ul className="connector-tools" data-testid="connector-tools" aria-label={tr("connectors.toolsLabel", { server: row })}>
-                        {conn.tools.map((t) => {
+                        {conn.tools.map((t, ti) => {
                           const hints = toolHints(t);
                           return (
                             <li key={t.name} data-testid="connector-tool" data-name={t.name}>
                               <label className="check">
                                 <input type="checkbox" data-testid="connector-tool-pick" checked={ticked.has(t.name)} disabled={busy !== undefined}
                                   onChange={(e) => toggle(row, t.name, e.target.checked)} />
-                                <code>{t.name}</code>
+                                <code id={`${nameId}-tool-${ti}`}>{t.name}</code>
                               </label>
                               {hints.length > 0 ? <span className="hint" data-testid="connector-tool-hints">{` ${hints.join(" · ")}`}</span> : null}
-                              {t.description ? <p className="hint skill-desc" title={t.description}>{t.description}</p> : null}
+                              {t.description ? <ToolDescription text={t.description} toolId={`${nameId}-tool-${ti}`} /> : null}
                             </li>
                           );
                         })}
@@ -289,5 +289,22 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
         {saved ? <p className="hint" role="status" tabIndex={-1} data-testid="connectors-saved">{tr("connectors.saved", { name })}</p> : null}
       </> : null}
     </section>
+  );
+}
+
+/** #750 [automapal-orcie-fe-3]: descriptions past {@link DESC_SHORT} characters show their start and a More/Less toggle (readable by keyboard and touch). */
+const DESC_SHORT = 140;
+function ToolDescription({ text, toolId }: { text: string; toolId: string }) {
+  const tr = useT();
+  const [open, setOpen] = useState(false);
+  const descId = `${toolId}-desc`;
+  if (text.length <= DESC_SHORT) return <p className="hint connector-tool-desc" data-testid="connector-tool-desc">{text}</p>;
+  const cut = text.slice(0, DESC_SHORT).replace(/\s+\S*$/, "");
+  return (
+    <p className="hint connector-tool-desc" data-testid="connector-tool-desc">
+      <span id={descId}>{open ? text : `${cut}…`}</span>{" "}
+      <button type="button" className="link" data-testid="connector-tool-desc-more" aria-expanded={open} aria-controls={descId} aria-describedby={toolId}
+        onClick={() => setOpen(!open)}>{tr(open ? "connectors.descLess" : "connectors.descMore")}</button>
+    </p>
   );
 }
