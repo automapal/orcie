@@ -26,10 +26,11 @@ describe.skipIf(why !== undefined)("per-agent disk on real Docker", () => {
     mkdirSync(base, { recursive: true });
     root = mkdtempSync(join(base, "orcie-disk-test-"));
   });
+  // Each release is its own volume, file and loop device, so they run in parallel; detaching still takes minutes on a small box.
   afterAll(async () => {
-    for (const a of ["ada", "bo", "cy", "di", "ed"]) for (const k of ["data", "browser"] as const) await disks.release(a, k, join(root, "disks"), IMAGE).catch(() => undefined);
+    await Promise.all(["ada", "bo", "cy", "di", "ed"].flatMap((a) => (["data", "browser"] as const).map((k) => disks.release(a, k, join(root, "disks"), IMAGE).catch(() => undefined))));
     rmSync(root, { recursive: true, force: true });
-  });
+  }, 180_000);
 
   it("migrates the old folder without following links, enforces the size (dd stops with ENOSPC), keeps the host's space, and grows", async () => {
     const old = join(root, "agents", "ada");
