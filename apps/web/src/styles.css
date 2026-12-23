@@ -1584,6 +1584,8 @@ select:disabled { opacity: .55; cursor: default; }
 .connectors-list .connector { display: grid; gap: 4px; min-width: 0; }
 .connector-head { margin: 0; overflow-wrap: anywhere; }
 .connector .hint { margin: 0; overflow-wrap: anywhere; }
+/* #750 [automapal-orcie-fe-3]: long tool descriptions wrap, with a More/Less toggle that is a 24px target. */
+.connector-tool-desc button.link { min-height: 24px; min-width: 24px; padding: 0 4px; }
 .connector-map { display: grid; gap: 8px; padding: 8px 0 0 12px; border-left: 2px solid var(--border, #ddd); }
 .connector-header { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: end; }
 .connector-header .profile-field { flex: 1 1 220px; min-width: 0; }

@@ -112,7 +112,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
             const nameId = `${idBase}-connector-${i}`;
             return (
               <li key={c.name} data-testid="connectors-settings-row" data-name={c.name}>
-                <p><strong id={nameId}>{c.name}</strong> <span className="admin-sub">· {c.transport === "stdio" ? tr("connectors.local") : c.host} · {tr("connectors.refreshed", { n: c.tools.length })} {c.refreshedAt ? ago(c.refreshedAt) : ""}</span></p>
+                <p><strong id={nameId}>{c.name}</strong> <span className="admin-sub">· {c.transport === "stdio" ? tr("connectors.local") : c.host} · {tr("connectors.refreshed", { n: c.tools.length })}{c.refreshedAt ? ` · ${ago(c.refreshedAt)}` : ""}</span></p>
                 <p className="admin-sub" data-testid="connectors-settings-users">{users.length ? tr("connectors.settings.usedBy", { names: users.map((u) => u.agent.name).join(tr("common.listSep")) }) : tr("connectors.settings.unused")}</p>
                 {users.length > 0 && confirm !== c.name && forgetting !== c.name ? (
                   <button type="button" data-testid="connectors-settings-remove" aria-describedby={nameId} disabled={busy} onClick={() => { setForgetting(undefined); setConfirm(c.name); inRow(c.name, "connectors-settings-confirm-no"); }}>{tr("connectors.settings.remove")}</button>
