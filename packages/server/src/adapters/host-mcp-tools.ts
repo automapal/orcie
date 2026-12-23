@@ -498,7 +498,7 @@ export const HOST_MCP_TOOLS: readonly HostMcpTool[] = [
   },
   {
     "name": "check_request",
-    "description": "Read the state and answer of one of your own requests.",
+    "description": "Read the state and answer of one of your own requests. A chosen option is answer.option, counted from 1 as in the answer message (option 1 is your first), with its label.",
     "inputSchema": {
       "type": "object",
       "properties": {
