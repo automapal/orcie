@@ -2946,7 +2946,7 @@
  "local.neverChecked": "Not checked yet",
  "local.check": "Check again",
  "local.checking": "Checking…",
- "local.checkAria": "Check {label} again",
+ "local.checkAria": "Check again: {label}",
  "local.remove": "Remove",
  "local.removeAria": "Remove {label}",
  "local.removeAsk": "Remove {label}?",
