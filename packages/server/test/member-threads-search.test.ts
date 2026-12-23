@@ -153,3 +153,88 @@ describe("#157 search reach: the visibility filter is in the query", () => {
     } finally { store.close(); }
   }, 60_000);
 });
+
+/** Reads this sign-in's live stream into a list until stop() is called. [automapal-orcie-be] */
+function listen(s: S) {
+  const ac = new AbortController(), got: any[] = [];
+  // The server writes ": ok" only after this stream is subscribed (sse in server.ts), so ready() waits for it, not for a timer.
+  let opened!: () => void;
+  const open = new Promise<void>((res) => { opened = res; });
+  const done = (async () => {
+    const r = await fetch(`${srv!.url}/api/events`, { headers: { cookie: s.cookie }, signal: ac.signal });
+    expect(r.status).toBe(200);
+    const rd = r.body!.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await rd.read();
+      if (done) return;
+      buf += dec.decode(value, { stream: true });
+      if (buf.includes(": ok\n\n")) opened();
+      let i: number;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const data = buf.slice(0, i).split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("\n");
+        buf = buf.slice(i + 2);
+        if (data) got.push(JSON.parse(data));
+      }
+    }
+  })().catch((e) => { if (!ac.signal.aborted) throw e; });
+  return { got, ready: () => Promise.race([open, done.then(() => { throw new Error("stream ended before : ok"); })]), stop: async () => { ac.abort(); await done; } };
+}
+
+describe("#59 a member's reply: unread, last message and live events (spec 04 section 5b) [automapal-orcie-be]", () => {
+  const room = async (s: S, cid: string) => { const c = await json(await call(s, "GET", `/api/conversations/${cid}`)); return { unread: c.unread, lastSeq: c.lastSeq, lastMessageAt: c.lastMessageAt, lastPreview: c.lastPreview }; };
+  const listed = async (s: S, cid: string) => ((await json(await call(s, "GET", "/api/conversations"))).conversations as any[]).find((c) => c.id === cid);
+
+  it("leaves the room's unread count and last message alone, for the owner and for the member", async () => {
+    const w = await world();
+    await ownerSays(w, w.open, "what do you think");
+    const top = (await json(await call(w.owner, "GET", `/api/conversations/${w.open}/messages`))).messages as any[];
+    const parent = top.find((m) => m.senderRole === "agent" && m.senderId === "echo").seq as number;
+    // Reading the room marked it read; a member's top-level post is unread for the owner, and moves the last message.
+    expect((await miaPosts(w, w.open, { text: "top-level from mia", clientMessageId: "u0" })).status).toBe(201);
+    await srv!.idle();
+    const ownerBefore = await room(w.owner, w.open), miaBefore = await room(w.mia, w.open);
+    expect(ownerBefore.unread).toBeGreaterThanOrEqual(1);
+    expect(ownerBefore.lastSeq).toBeGreaterThan(parent);
+    expect(miaBefore.unread).toBe(0);
+    expect((await miaPosts(w, w.open, { text: "i think yes", clientMessageId: "u1", parentSeq: parent })).status).toBe(201);
+    expect((await miaPosts(w, w.open, { text: "and more", clientMessageId: "u2", parentSeq: parent })).status).toBe(201);
+    await srv!.idle();
+    // The replies (and echo's answer in the thread) are stored, and none of them moves the room.
+    const replies = (await json(await call(w.owner, "GET", `/api/conversations/${w.open}/threads/${parent}`))).replies as any[];
+    expect(replies.filter((m) => m.senderId === w.mia.id)).toHaveLength(2);
+    expect(replies.some((m) => m.senderRole === "agent")).toBe(true);
+    expect(await room(w.owner, w.open)).toEqual(ownerBefore);
+    expect(await room(w.mia, w.open)).toEqual(miaBefore);
+    expect((await listed(w.owner, w.open)).unread).toBe(ownerBefore.unread);
+    expect((await listed(w.mia, w.open)).unread).toBe(0);
+    expect((await listed(w.mia, w.open)).lastSeq).toBe(miaBefore.lastSeq);
+  });
+
+  it("the live reply goes to the owner and the member who can read the room, never to a member who cannot; no room event", async () => {
+    const w = await world();
+    const ned = await login({ as: "person", email: "ned@example.com" });
+    expect((await call(w.owner, "PATCH", `/api/people/${ned.id}`, { state: "approved" })).status).toBe(200);
+    expect((await call(w.owner, "PUT", `/api/people/${ned.id}/access`, { role: "member", canSend: true, rooms: [w.secret], agents: ["echo"] })).status).toBe(200);
+    const parent = await ownerSays(w, w.open, "thread starter");
+    const o = listen(w.owner), m = listen(w.mia), n = listen(ned);
+    await Promise.all([o.ready(), m.ready(), n.ready()]);
+    const r = await json(await miaPosts(w, w.open, { text: "secret-free reply", clientMessageId: "l1", parentSeq: parent }));
+    await srv!.idle();
+    // Positive control, posted last: Ned's stream is live and does get Secret, the room he can read.
+    const control = await ownerSays(w, w.secret, "for ned");
+    for (let t = 0; t < 200 && !n.got.some((e) => e.type === "message" && e.message?.conversationId === w.secret && e.message?.seq === control); t++) await new Promise((res) => setTimeout(res, 10));
+    await Promise.all([o.stop(), m.stop(), n.stop()]);
+    const replyEv = (evs: any[]) => evs.filter((e) => e.type === "message" && e.message?.conversationId === w.open && e.message?.seq === r.message.seq);
+    const roomEv = (evs: any[]) => evs.filter((e) => e.type === "conversation" && e.conversationId === w.open);
+    const [ownerEv] = replyEv(o.got), [miaEv] = replyEv(m.got);
+    expect(ownerEv).toMatchObject({ message: { parentSeq: parent, senderId: w.mia.id, tainted: true }, thread: { parentSeq: parent } });
+    expect(miaEv).toMatchObject({ message: { parentSeq: parent, senderId: w.mia.id }, thread: { parentSeq: parent } });
+    expect(miaEv.message.tainted).toBeUndefined();
+    expect(n.got.some((e) => e.type === "message" && e.message?.conversationId === w.secret && e.message?.seq === control)).toBe(true);
+    // Ned reads only Secret: nothing from Open reaches him, not the reply, not echo's answer, not a room event.
+    expect(n.got.filter((e) => e.message?.conversationId === w.open || e.conversationId === w.open)).toEqual([]);
+    // A reply is not a new top-level message: no conversation (unread) event for the room on any stream.
+    expect([...roomEv(o.got), ...roomEv(m.got)]).toEqual([]);
+  });
+});
