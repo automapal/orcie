@@ -2,7 +2,7 @@
 # Runs the safety scan (secrets, invisible characters, personal paths, licenses) on the commits being pushed.
 # Enable once per clone with: git config core.hooksPath .githooks
 # Also checks the company identity on commits not yet on main (D64).
-# Then runs the tests the pushed code reaches (tools/test-changed.mjs, #680 slice 2 [automapal-orcie-be-2]); ORCIE_PRE_PUSH_TESTS=0 skips them.
+# Then runs the tests the pushed code reaches (tools/test-changed.mjs, #680 slice 2 [automapal-orcie-be-2]); only with ORCIE_PRE_PUSH_TESTS=1 (opt-in: they save nothing on a server change yet).
 set -eu
 # Only a warning here (dev containers run another Node); tools/local-ci.sh, the release gate, fails on a different major.
 if [ -f .nvmrc ] && command -v node >/dev/null 2>&1; then
@@ -14,7 +14,7 @@ while read -r _lref lsha _rref rsha; do
   base=$rsha; [ "$base" = "$zero" ] && base=$(git rev-parse "$lsha~1")
   skip=; git rev-parse -q --verify origin/main >/dev/null && skip=origin/main
   CHECK_CONTENT_SKIP=$skip bash tools/check-content.sh "$base" "$lsha"
-  [ "${ORCIE_PRE_PUSH_TESTS:-1}" = "0" ] && continue
+  [ "${ORCIE_PRE_PUSH_TESTS:-0}" = "1" ] || continue
   if [ ! -x node_modules/.bin/vitest ]; then echo "pre-push: no node_modules/.bin/vitest, the changed code's tests are skipped (npm ci)" >&2; continue; fi
   # A new branch: everything since it left main, not only its last commit. The tests run on the working tree.
   [ "$rsha" = "$zero" ] && [ -n "$skip" ] && base=$(git merge-base "$skip" "$lsha")

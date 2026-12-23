@@ -6,7 +6,10 @@
 // A package folder a change touches runs its projects of the root vitest.config.mts in full. Its direct dependents (an @orcie/*
 // dependency in their package.json) run only their tests that `vitest related` finds reaching the change; they import its built
 // dist, so the changed source files are given as their dist paths (not built: the dependent runs in full).
-// A change to the root config (package.json, the lockfile, vitest.config.mts, tsconfig*) or to tools/ runs every target.
+// A change to the root config (package.json, the lockfile, vitest.config.mts, tsconfig*) or to tools/ runs every target; one to
+// vitest.config.mts, tools/test-target.sh or this file also runs this picker's own tests (tools/test-changed.test.mjs) first.
+// Pre-push runs it only with ORCIE_PRE_PUSH_TESTS=1 (opt-in): on a server change `vitest related` still reaches nearly every
+// server test (they all import server.ts), so it saves nothing there yet.
 // ORCIE_TEST_WORKERS caps the workers (default 4), as in tools/test-target.sh.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -41,6 +44,7 @@ export function distPath(file) {
   return `${m[1]}/dist/${m[2]}.${ext}`;
 }
 
+const PICKER = /^(vitest\.config\.mts|tools\/test-target\.sh|tools\/test-changed(\.test)?\.mjs)$/;
 const ROOT_CONFIG = /^(package\.json|package-lock\.json|vitest\.config\.[cm]?[jt]s|tsconfig[^/]*\.json|\.nvmrc|tools\/.+)$/;
 
 /**
@@ -48,14 +52,16 @@ const ROOT_CONFIG = /^(package\.json|package-lock\.json|vitest\.config\.[cm]?[jt
  * `vitest related`) is set when only a dependent's tests reaching them need to run; without it the project runs in full.
  * `projects` is every project name of the root config (tools/test-target.sh --list); a package's projects are the one named
  * after its folder, or the ones under `<folder>/` (server/peers, ...). A package with no project (e2e) adds nothing.
- * `built(path)` says whether a dist file exists. `full` is true when a root config or tools change runs everything.
+ * `built(path)` says whether a dist file exists. `full` is the root config or tools file that makes everything run.
+ * `selfTest` is true when the picker itself (or the config and script it reads) changed, so its own node tests run too.
  */
 export function plan(changed, packages, projects, built = () => true) {
   const of = (dir) => { const n = dir.split("/").pop(); return projects.filter((p) => p === n || p.startsWith(`${n}/`)); };
   const pkgOf = (f) => packages.find((p) => f.startsWith(`${p.dir}/`));
   const whole = new Set(), related = new Map(), touched = new Set();
   const fullBy = changed.find((f) => ROOT_CONFIG.test(f));
-  if (fullBy) return { full: fullBy, touched: [], targets: projects.map((project) => ({ project })) };
+  const selfTest = changed.some((f) => PICKER.test(f));
+  if (fullBy) return { full: fullBy, selfTest, touched: [], targets: projects.map((project) => ({ project })) };
   for (const f of changed) {
     if (!CODE.test(f) || f.includes("/dist/") || f.includes("/node_modules/")) continue;
     const p = pkgOf(f);
@@ -74,7 +80,7 @@ export function plan(changed, packages, projects, built = () => true) {
   const targets = [...whole].map((project) => ({ project }));
   for (const [project, files] of related) if (!whole.has(project)) targets.push({ project, related: [...files].sort() });
   targets.sort((x, y) => x.project.localeCompare(y.project));
-  return { full: undefined, touched: [...touched].sort(), targets };
+  return { full: undefined, selfTest, touched: [...touched].sort(), targets };
 }
 
 function changedFiles(root, base, head) {
@@ -95,9 +101,13 @@ function main(argv) {
   const arg = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
   const target = join(root, "tools/test-target.sh");
   const p = plan(changedFiles(root, arg("--base"), arg("--head")), readPackages(root), projectNames(root), (f) => existsSync(join(root, f)));
-  if (!p.targets.length) { console.log("test-changed: no package code changed, no tests to run"); return 0; }
-  console.log(p.full ? `test-changed: ${p.full} changed, every target runs` : `test-changed: ${p.touched.join(", ")} changed`);
   const failed = [];
+  if (p.selfTest) {
+    console.log("test-changed: the picker changed, node --test tools/test-changed.test.mjs");
+    if (!argv.includes("--dry") && spawnSync(process.execPath, ["--test", join(root, "tools/test-changed.test.mjs")], { cwd: root, stdio: "inherit" }).status !== 0) failed.push("tools/test-changed.test.mjs");
+  }
+  if (!p.targets.length && !failed.length) { console.log("test-changed: no package code changed, no tests to run"); return 0; }
+  console.log(p.full ? `test-changed: ${p.full} changed, every target runs` : `test-changed: ${p.touched.join(", ")} changed`);
   for (const t of p.targets) {
     const args = [t.project, ...(t.related ? ["--related", ...t.related] : [])];
     console.log(`test-changed: tools/test-target.sh ${t.related ? `${t.project} --related (${t.related.length} files)` : t.project}`);

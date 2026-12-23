@@ -52,6 +52,13 @@ test("root config or tools changes run every target", () => {
   assert.equal(plan(["packages/server/package.json"], packages, projects).full, undefined);
 });
 
+test("a change to the picker, its script or the root vitest config also runs the picker's own tests", () => {
+  for (const f of ["vitest.config.mts", "tools/test-target.sh", "tools/test-changed.mjs", "tools/test-changed.test.mjs"]) {
+    assert.equal(plan([f], packages, projects).selfTest, true, f);
+  }
+  for (const f of ["tools/e2e.sh", "package.json", "apps/web/src/a.tsx"]) assert.equal(plan([f], packages, projects).selfTest, false, f);
+});
+
 test("docs, a package with no project, and files outside packages run nothing", () => {
   const p = plan(["docs/spec/01.md", "packages/server/README.md", "packages/e2e/tests/x.spec.ts"], packages, projects);
   assert.deepEqual(p.targets, []);
