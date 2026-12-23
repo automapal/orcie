@@ -6,6 +6,7 @@
 // - The client speaks MCP's streamable HTTP transport (JSON-RPC over POST; the answer is JSON or an event stream). It never
 //   follows a redirect (the owner's header would go to another host), caps every answer, and runs only for the server: the
 //   agent never sees the URL or the header.
+import { createHash } from "node:crypto";
 import { readFileSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -29,9 +30,72 @@ export interface FoundMcp {
   readonly refused?: string;
   /** The stable code for `refused` (MCP_SERVER_REFUSED_CODES in the contract). [automapal-orcie-be-3] */
   readonly refusedCode?: McpServerRefusedCode;
+  /** stdio: the command and its args, shown to the owner so they approve what runs (#642 slice 3). */
+  readonly command?: string;
+  readonly args?: readonly string[];
+  /** stdio: the pin of {command, args, env names} (see stdioPin). */
+  readonly pin?: string;
 }
 /** The server's own record of a found server: the URL never leaves the server. */
 export interface FoundMcpFull extends FoundMcp { readonly url?: string }
+
+// ---- #642 slice 3: local (stdio) servers. Author: [automapal-orcie-be-2] ----
+//
+// A stdio server runs in the agent's connector sidecar, from the image's own npx/uvx/node/python, never from a path on the
+// owner's machine. Each refusal reason reads on its own, so the owner sees why without the others.
+
+/** The commands the connector sidecar can run: the image's own. */
+export const STDIO_COMMANDS: ReadonlySet<string> = new Set(["npx", "uvx", "uv", "node", "python3", "python"]);
+export const STDIO_LIMITS = { args: 32, argChars: 512, envNames: 16 } as const;
+export const STDIO_REFUSED = {
+  noCommand: "it has no command to run",
+  commandPath: "the command is a path on your machine: Orcie runs only npx, uvx, uv, node or python from its own connector image",
+  commandUnknown: "Orcie runs only npx, uvx, uv, node or python from its own connector image",
+  pathArg: "an argument is a path on your machine, and the connector sidecar can't see your files",
+  filesystem: "a filesystem server needs your files, and connectors that read your files aren't supported",
+  git: "a git server needs your repositories, and connectors that read your files aren't supported",
+  tooManyArgs: `more than ${STDIO_LIMITS.args} arguments, or an argument over ${STDIO_LIMITS.argChars} characters`,
+  tooManyEnv: `more than ${STDIO_LIMITS.envNames} env values`,
+} as const;
+
+/** The stable code of each STDIO_REFUSED text (MCP_SERVER_REFUSED_CODES in the contract). */
+const STDIO_REFUSED_CODE: Readonly<Record<keyof typeof STDIO_REFUSED, McpServerRefusedCode>> = {
+  noCommand: "no_command", commandPath: "command_path", commandUnknown: "command_unknown", pathArg: "path_arg",
+  filesystem: "filesystem", git: "git", tooManyArgs: "too_many_args", tooManyEnv: "too_many_env",
+};
+/** The code for a stdioRefusal text. */
+export function stdioRefusedCode(refused: string): McpServerRefusedCode {
+  const key = (Object.keys(STDIO_REFUSED) as (keyof typeof STDIO_REFUSED)[]).find((k) => STDIO_REFUSED[k] === refused);
+  return key ? STDIO_REFUSED_CODE[key] : "command_unknown";
+}
+
+/** A value that names a place on the owner's disk: /x, ~, ~/x, C:\x, \\host, or key=/x. */
+const isPathArg = (a: string) => /^(?:\/|~|[A-Za-z]:[\\/]|\\\\)/.test(a) || /=(?:\/|~)/.test(a) || /^\.\.?(?:[\\/]|$)/.test(a);
+/** The bare package name of an arg (`@scope/name@1.2` → `name`, `name==1.0` → `name`, `git+https://…` → itself). */
+const packageName = (a: string) => a.replace(/^@[^/]+\//, "").replace(/(?:@|==|>=|<=|~=)[^/]*$/, "").toLowerCase();
+const FS_SERVER = /(?:^|[-_.])(?:filesystem|fs)(?:[-_.]|$)/;
+const GIT_SERVER = /(?:^|[-_.])git(?:[-_.]|$)/;
+
+/** Why a stdio definition is refused, or undefined when it may run in the sidecar. */
+export function stdioRefusal(command: unknown, args: readonly unknown[], envNames: readonly string[]): string | undefined {
+  if (typeof command !== "string" || !command.trim()) return STDIO_REFUSED.noCommand;
+  if (/[\\/]/.test(command) || command.startsWith("~") || command.startsWith(".")) return STDIO_REFUSED.commandPath;
+  if (!STDIO_COMMANDS.has(command)) return STDIO_REFUSED.commandUnknown;
+  if (args.length > STDIO_LIMITS.args || args.some((a) => typeof a !== "string" || a.length > STDIO_LIMITS.argChars || a.includes("\0"))) return STDIO_REFUSED.tooManyArgs;
+  if (envNames.length > STDIO_LIMITS.envNames) return STDIO_REFUSED.tooManyEnv;
+  const strs = args as readonly string[];
+  // The server's own name is checked before path args, so `server-filesystem <a home folder>` says "filesystem", the real reason.
+  const pkgs = strs.filter((a) => !a.startsWith("-")).map(packageName);
+  if (pkgs.some((p) => FS_SERVER.test(p))) return STDIO_REFUSED.filesystem;
+  if (pkgs.some((p) => GIT_SERVER.test(p) || /^git\+/.test(p))) return STDIO_REFUSED.git;
+  if (strs.some(isPathArg)) return STDIO_REFUSED.pathArg;
+  return undefined;
+}
+
+/** The pin the owner approves: SHA-256 of {command, args, env names}. A change to any of them is a new pin. */
+export function stdioPin(command: string, args: readonly string[], envNames: readonly string[]): string {
+  return createHash("sha256").update(JSON.stringify({ command, args: [...args], env: [...envNames].sort() })).digest("hex");
+}
 
 /** `$CLAUDE_CONFIG_DIR/.claude.json` if the owner set one, else `~/.claude.json`. */
 export function claudeJsonPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -64,7 +128,16 @@ function oneServer(name: string, def: unknown, source: McpSource): FoundMcpFull 
   const no = (refusedCode: McpServerRefusedCode, refused: string) => ({ refused, refusedCode });
   const nameRefused = !CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") ? no("bad_name", "a name must be lower-case letters, digits, - or _ (at most 32)")
     : RESERVED_CONNECTORS.has(name) ? no("reserved_name", "this name is Orcie's own") : undefined;
-  if (transport === "stdio") return { ...base, ...(nameRefused ?? no("stdio", "local (stdio) servers come in a later step")) };
+  if (transport === "stdio") {
+    const rawArgs = Array.isArray(d["args"]) ? d["args"] as unknown[] : [];
+    const command = typeof d["command"] === "string" ? d["command"].slice(0, 256) : undefined;
+    const shownArgs = rawArgs.slice(0, STDIO_LIMITS.args).map((a) => (typeof a === "string" ? a.slice(0, STDIO_LIMITS.argChars) : String(a).slice(0, 40)));
+    const shown = { ...base, ...(command !== undefined ? { command } : {}), args: shownArgs };
+    const stdioNo = stdioRefusal(d["command"], rawArgs, envNames);
+    const refused = nameRefused ?? (stdioNo !== undefined ? no(stdioRefusedCode(stdioNo), stdioNo) : undefined);
+    if (refused) return { ...shown, ...refused };
+    return { ...shown, pin: stdioPin(command!, shownArgs, envNames) };
+  }
   const u = connectorUrl(d["url"]);
   if (!u) return { ...base, ...(nameRefused ?? no("bad_url", "the URL must be https, without a user name or password")) };
   const withHost = { ...base, host: u.hostname.toLowerCase(), url: u.toString() };
@@ -187,7 +260,11 @@ const cutChars = (s: string, max: number) => ([...s].length > max ? [...s].slice
 
 /** The connector's tools, checked: a name that is odd or too long as `mcp__<server>__<tool>`, or an oversized schema, is dropped. */
 export async function listMcpTools(fetchFn: Fetch, server: string, url: string, headers: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<{ tools: McpTool[]; dropped: string[] }> {
-  const s = await openMcp(fetchFn, url, headers, signal);
+  return listToolsOn(await openMcp(fetchFn, url, headers, signal), server);
+}
+
+/** listMcpTools on an open session (http or stdio). */
+export async function listToolsOn(s: McpSession, server: string): Promise<{ tools: McpTool[]; dropped: string[] }> {
   const tools: McpTool[] = [], dropped: string[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MCP_LIMITS.pages; page++) {
@@ -211,7 +288,11 @@ export async function listMcpTools(fetchFn: Fetch, server: string, url: string, 
 
 /** One tool call: the text of the result (an image or other part is named, not sent). A result marked isError rejects. */
 export async function callMcpTool(fetchFn: Fetch, url: string, headers: Readonly<Record<string, string>>, tool: string, args: unknown, signal?: AbortSignal): Promise<string> {
-  const s = await openMcp(fetchFn, url, headers, signal);
+  return callToolOn(await openMcp(fetchFn, url, headers, signal), tool, args);
+}
+
+/** callMcpTool on an open session (http or stdio). */
+export async function callToolOn(s: McpSession, tool: string, args: unknown): Promise<string> {
   const r = await s.request("tools/call", { name: tool, arguments: obj(args) ?? {} });
   const parts = (Array.isArray(r["content"]) ? r["content"] : []).map((c) => {
     const o = obj(c);
@@ -223,4 +304,63 @@ export async function callMcpTool(fetchFn: Fetch, url: string, headers: Readonly
   text = cutChars(text, MCP_LIMITS.outputChars);
   if (r["isError"] === true) throw new McpError(`the connector's tool failed: ${cutChars(text, 500) || "no detail"}`, "tool_failed");
   return text;
+}
+
+// ---- #642 slice 3: the stdio transport. Author: [automapal-orcie-be-2] ----
+
+/** A byte pipe to one stdio server's stdin and stdout (in the sidecar, through `docker exec -i`). */
+export interface McpPipe {
+  write(d: string): void;
+  onData(fn: (d: Buffer) => void): void;
+  onEnd(fn: () => void): void;
+  close(): void;
+}
+
+/**
+ * Opens a session over newline-delimited JSON-RPC (MCP's stdio transport): initialize, then notifications/initialized.
+ * Each answer is matched by id; notifications and the server's own requests are skipped. A line or the whole stream over
+ * answerBytes, the pipe ending, or `signal` firing rejects every open request. close() ends the server.
+ */
+export function openStdioMcp(pipe: McpPipe, signal?: AbortSignal): Promise<McpSession & { close(): void }> {
+  let nextId = 1, buf = "", total = 0, dead: McpError | undefined;
+  const waiting = new Map<number, { ok: (r: Record<string, unknown>) => void; fail: (e: McpError) => void }>();
+  const die = (e: McpError) => {
+    if (dead) return;
+    dead = e;
+    for (const w of waiting.values()) w.fail(e);
+    waiting.clear();
+    pipe.close();
+  };
+  const onLine = (line: string) => {
+    let m: Record<string, unknown> | undefined;
+    try { m = obj(JSON.parse(line)); } catch { return; } // a log line on stdout: skipped
+    if (!m || typeof m["id"] !== "number" || m["method"] !== undefined) return; // a notification or the server's own request
+    const w = waiting.get(m["id"]);
+    if (!w) return;
+    waiting.delete(m["id"]);
+    const err = obj(m["error"]);
+    if (err) w.fail(new McpError(`the connector refused: ${typeof err["message"] === "string" ? err["message"].slice(0, 200) : "error"}`, "rpc_error"));
+    else w.ok(obj(m["result"]) ?? {});
+  };
+  pipe.onData((d) => {
+    if (dead) return;
+    total += d.byteLength;
+    buf += d.toString("utf8");
+    if (total > MCP_LIMITS.answerBytes * 2 || buf.length > MCP_LIMITS.answerBytes) { die(new McpError("the connector's answer is too large", "too_large")); return; }
+    let i: number;
+    while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) onLine(line); }
+  });
+  pipe.onEnd(() => die(new McpError("the connector stopped before it answered", "no_answer")));
+  const onAbort = () => die(new McpError("the connector timed out", "timeout"));
+  if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
+  const send = (payload: Record<string, unknown>) => { if (!dead) pipe.write(`${JSON.stringify({ jsonrpc: "2.0", ...payload })}\n`); };
+  const request = (method: string, params: unknown) => new Promise<Record<string, unknown>>((ok, fail) => {
+    if (dead) { fail(dead); return; }
+    const id = nextId++;
+    waiting.set(id, { ok, fail });
+    send({ id, method, params });
+  });
+  const close = () => { signal?.removeEventListener("abort", onAbort); if (!dead) { dead = new McpError("closed", "no_answer"); waiting.clear(); pipe.close(); } };
+  return request("initialize", { protocolVersion: MCP_PROTOCOL, capabilities: {}, clientInfo: { name: "orcie", version: "1" } })
+    .then(() => { send({ method: "notifications/initialized" }); return { request, close }; }, (e) => { close(); throw e; });
 }

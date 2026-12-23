@@ -58,8 +58,10 @@ describe("#642 slice 2: finding the owner's MCP servers", () => {
     const by = Object.fromEntries(found.filter((f) => f.source.kind === "user").map((f) => [f.name, f]));
     expect(by["notes"]).toMatchObject({ transport: "http", host: "mcp.notes.example", headerNames: ["Authorization", "X-Team"] });
     expect(by["notes"]!.refused).toBeUndefined();
-    expect(by["local"]).toMatchObject({ transport: "stdio", envNames: ["API_KEY"] });
-    expect(by["local"]!.refused).toMatch(/stdio/);
+    // #642 slice 3 [automapal-orcie-be-2]: a stdio server from the image's own node is now offered, with its pin.
+    expect(by["local"]).toMatchObject({ transport: "stdio", envNames: ["API_KEY"], command: "node", args: ["s.js"] });
+    expect(by["local"]!.refused).toBeUndefined();
+    expect(by["local"]!.pin).toMatch(/^[0-9a-f]{64}$/);
     expect(by["old"]!.refused).toMatch(/SSE/);
     expect(by["plain"]!.refused).toMatch(/https/);
     expect(by["orcie"]!.refused).toMatch(/Orcie's own/);
@@ -69,7 +71,7 @@ describe("#642 slice 2: finding the owner's MCP servers", () => {
     expect(again).toHaveLength(2);
     expect(again[1]!.refused).toMatch(/already uses this name/);
     // [automapal-orcie-be-3] each refusal has a stable code the contract lists.
-    expect(Object.fromEntries(Object.entries(by).map(([n, f]) => [n, f.refusedCode]))).toEqual({ notes: undefined, local: "stdio", old: "sse", plain: "bad_url", orcie: "reserved_name", Bad_Name: "bad_name", many: "too_many_headers" });
+    expect(Object.fromEntries(Object.entries(by).map(([n, f]) => [n, f.refusedCode]))).toEqual({ notes: undefined, local: undefined, old: "sse", plain: "bad_url", orcie: "reserved_name", Bad_Name: "bad_name", many: "too_many_headers" });
     expect(again[1]!.refusedCode).toBe("duplicate_name");
     for (const f of found) if (f.refusedCode) expect(MCP_SERVER_REFUSED_CODES).toContain(f.refusedCode);
     expect(found.find((f) => f.name === "docs")).toMatchObject({ source: { kind: "folder", folder: proj }, host: "docs.example" });
@@ -220,7 +222,7 @@ describe("#642 slice 2: routes and turns", () => {
     expect(await put(s.agent.id, [{ server: "notes", tools: ["nope"] }])).toEqual([409, "tool_unknown"]);
     // Refresh of a found server that can't be connected says why, by code.
     const r = await s.call("POST", "/api/mcp-connectors/local/refresh", {});
-    expect([r.status, r.body.code, r.body.reason]).toEqual([409, "connector_refused", "stdio"]);
+    expect([r.status, r.body.code, r.body.reason]).toEqual([409, "connector_refused", "command_unknown"]);
   });
 
   // [automapal-orcie-be-3] #642: forgetting a connector.
