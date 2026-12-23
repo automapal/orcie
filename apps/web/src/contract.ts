@@ -7,7 +7,7 @@ export { connectErrorText, CONNECT_ERROR_CODES } from "@orcie/contract";
 export { retriable } from "@orcie/contract"; // D128
 export { ID_PATTERN, isValidId, isValidSeq, assertNever, noticeVisibleToMembers, countsTowardOwnerUnread, CSRF_HEADER } from "@orcie/contract";
 export type { SessionBody, PostMessageBody, MessagesQuery, AgentView, CreateAgentBody, CreateRoomBody } from "@orcie/contract";
-export { AGENT_NAME_PATTERN, ROOM_TITLE_MAX } from "@orcie/contract";
+export { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, ROOM_NOTE_MAX } from "@orcie/contract";
 export type { AgentRole, AgentResources } from "@orcie/contract";
 export type { AgentCreateRefusal, AgentProfile, ProfileRefusal, UpdateAgentBody } from "@orcie/contract";
 export { PROFILE_LIMITS, ORG_LIMITS } from "@orcie/contract";
