@@ -66,7 +66,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
       }
     }
     setUses(next); setBusy(false); setConfirm(undefined);
-    setNote(failed.length ? { ok: false, text: tr("connectors.settings.removeFailed", { server, names: failed.join(", ") }) } : { ok: true, text: tr("connectors.settings.removed", { server }) });
+    setNote(failed.length ? { ok: false, text: tr("connectors.settings.removeFailed", { server, names: failed.join(tr("common.listSep")) }) } : { ok: true, text: tr("connectors.settings.removed", { server }) });
   };
 
   const forget = async (server: string) => {
@@ -106,13 +106,13 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
             return (
               <li key={c.name} data-testid="connectors-settings-row" data-name={c.name}>
                 <p><strong>{c.name}</strong> <span className="admin-sub">· {c.host} · {tr("connectors.refreshed", { n: c.tools.length })} {c.refreshedAt ? ago(c.refreshedAt) : ""}</span></p>
-                <p className="admin-sub" data-testid="connectors-settings-users">{users.length ? tr("connectors.settings.usedBy", { names: users.map((u) => u.agent.name).join(", ") }) : tr("connectors.settings.unused")}</p>
+                <p className="admin-sub" data-testid="connectors-settings-users">{users.length ? tr("connectors.settings.usedBy", { names: users.map((u) => u.agent.name).join(tr("common.listSep")) }) : tr("connectors.settings.unused")}</p>
                 {users.length > 0 && confirm !== c.name && forgetting !== c.name ? (
                   <button type="button" data-testid="connectors-settings-remove" disabled={busy} onClick={() => { setForgetting(undefined); setConfirm(c.name); }}>{tr("connectors.settings.remove")}</button>
                 ) : null}
                 {confirm === c.name ? (
                   <div className="confirm-card" role="note" data-testid="connectors-settings-confirm">
-                    <p>{tr("connectors.settings.confirm", { server: c.name, names: users.map((u) => u.agent.name).join(", ") })}</p>
+                    <p>{tr("connectors.settings.confirm", { server: c.name, names: users.map((u) => u.agent.name).join(tr("common.listSep")) })}</p>
                     <div className="row">
                       <button type="button" className="danger" data-testid="connectors-settings-confirm-yes" disabled={busy} onClick={() => void removeAll(c.name)}>{busy ? tr("profile.saving") : tr("connectors.settings.removeYes")}</button>
                       <button type="button" data-testid="connectors-settings-confirm-no" disabled={busy} onClick={() => setConfirm(undefined)}>{tr("common.cancel")}</button>
@@ -124,7 +124,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
                 ) : null}
                 {forgetting === c.name ? (
                   <div className="confirm-card" role="note" data-testid="connectors-settings-forget-confirm">
-                    <p>{users.length ? tr("connectors.settings.forgetConfirm", { server: c.name, names: users.map((u) => u.agent.name).join(", ") }) : tr("connectors.settings.forgetConfirmUnused", { server: c.name })}</p>
+                    <p>{users.length ? tr("connectors.settings.forgetConfirm", { server: c.name, names: users.map((u) => u.agent.name).join(tr("common.listSep")) }) : tr("connectors.settings.forgetConfirmUnused", { server: c.name })}</p>
                     <div className="row">
                       <button type="button" className="danger" data-testid="connectors-settings-forget-yes" disabled={busy} onClick={() => void forget(c.name)}>{busy ? tr("profile.saving") : tr("connectors.settings.forgetYes")}</button>
                       <button type="button" data-testid="connectors-settings-forget-no" disabled={busy} onClick={() => setForgetting(undefined)}>{tr("common.cancel")}</button>

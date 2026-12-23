@@ -206,6 +206,7 @@
  "pending.notSent": "Not sent.",
  "pending.notSentWhy": "Not sent. {why}",
  "pending.sending": "Sending…",
+ "common.listSep": ", ",
  "common.retry": "Retry",
  "common.delete": "Delete",
  "unsent.cannot_send": "The owner hasn't let you post here.",

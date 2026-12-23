@@ -1,7 +1,8 @@
 // #642 slice 2 (web): the agent's connectors (MCP servers through the Orcie bridge) and Settings → Connectors.
 // [automapal-orcie-fe-4]
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "../src/i18n";
 import { Api, ApiError, localMcpOf } from "../src/api";
 import { ConnectorsSection, connectorsLoadFor, picksOf } from "../src/ConnectorsSection";
 import { ConnectorsSettingsSection } from "../src/ConnectorsSettingsSection";
@@ -24,6 +25,8 @@ function fakeApi(handler: (method: string, url: string, body?: string) => Respon
   }) as unknown as typeof fetch });
   return { api, calls };
 }
+afterEach(() => { act(() => setLocale("en")); });
+
 async function mount(api: Api, extra: object = {}) {
   await api.session();
   const r = render(<ConnectorsSection api={api} agentId="a1" name="Ada" {...extra} />);
@@ -261,6 +264,21 @@ describe("#642 connectors: Settings page", () => {
     const before = calls.length;
     await expect(api.forgetMcpConnector("../x")).rejects.toMatchObject({ code: "bad_name" });
     expect(calls).toHaveLength(before);
+  });
+
+  it("zh-CN joins names with 、 (common.listSep)", async () => {
+    act(() => setLocale("zh-CN"));
+    const { api } = fakeApi((_m, u) => {
+      if (u === "/api/agents") return json(agents);
+      if (u === "/api/local/mcp") return json({ servers: [], connectors: [conn("linear", [tool("a")])] });
+      if (u.startsWith("/api/local/mcp?agentId=a")) return json({ servers: [], connectors: [], picked: [{ server: "linear", tools: ["a"] }] });
+      return undefined;
+    });
+    await api.session();
+    render(<ConnectorsSettingsSection api={api} onSignedOut={() => undefined} />);
+    const [row] = await screen.findAllByTestId("connectors-settings-row");
+    await waitFor(() => expect(within(row!).getByTestId("connectors-settings-users").textContent).toContain("Ada、Bo"));
+    expect(within(row!).getByTestId("connectors-settings-users").textContent).not.toContain(", ");
   });
 
   it("says so on a 404", async () => {
