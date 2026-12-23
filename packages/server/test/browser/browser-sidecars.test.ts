@@ -1,7 +1,7 @@
 // D62 part 2, the sidecar manager on its own: the cases QA's #118 left as it.todo (a live view, the owner holding control and an
 // open help request each keep a sidecar up), plus reset and the readiness limit, without a server around it.
 import { describe, expect, it } from "vitest";
-import { createBrowserSidecars, type SidecarPort } from "../src/domain/browser-sidecars.js";
+import { createBrowserSidecars, type SidecarPort } from "../../src/domain/browser-sidecars.js";
 
 function world(o: { free?: number; stateMs?: number } = {}) {
   let now = 1_000_000;

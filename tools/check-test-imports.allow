@@ -3,13 +3,13 @@
 packages/server/test/642-connectors-e2e.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
 packages/server/test/642-connectors-e2e.test.ts ../../agent/src/service.js  # the agent package's source, run inside a server test
 packages/server/test/642-stdio.test.ts ../../connectors/src/ctl.mjs  # the connectors package's source, run inside a server test
-packages/server/test/browser-downloads-e2e.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/browser-downloads-e2e.test.ts ../../agent/src/service.js  # the agent package's source, run inside a server test
-packages/server/test/browser-downloads.test.ts ../../browser/src/downloads.mjs  # the browser package's source, run inside a server test
-packages/server/test/browser-sidecar.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/browser-sidecar.test.ts ../../browser/src/egress.mjs  # the browser package's source, run inside a server test
-packages/server/test/browser-sidecar.test.ts ../../browser/src/hold.mjs  # the browser package's source, run inside a server test
-packages/server/test/browser-sidecar.test.ts ../../browser/src/main.mjs  # the browser package's source, run inside a server test
+packages/server/test/browser/browser-downloads-e2e.test.ts ../../../agent/src/claude.js  # the agent package's source, run inside a server test
+packages/server/test/browser/browser-downloads-e2e.test.ts ../../../agent/src/service.js  # the agent package's source, run inside a server test
+packages/server/test/browser/browser-downloads.test.ts ../../../browser/src/downloads.mjs  # the browser package's source, run inside a server test
+packages/server/test/browser/browser-sidecar.test.ts ../../../agent/src/claude.js  # the agent package's source, run inside a server test
+packages/server/test/browser/browser-sidecar.test.ts ../../../browser/src/egress.mjs  # the browser package's source, run inside a server test
+packages/server/test/browser/browser-sidecar.test.ts ../../../browser/src/hold.mjs  # the browser package's source, run inside a server test
+packages/server/test/browser/browser-sidecar.test.ts ../../../browser/src/main.mjs  # the browser package's source, run inside a server test
 packages/server/test/cloud-conformance.test.ts ../../contract/test/cloud-conformance.js  # the shared cloud conformance suite in packages/contract/test
 packages/server/test/cross-turn-token.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
 packages/server/test/cross-turn-token.test.ts ../../agent/src/service.js  # the agent package's source, run inside a server test
@@ -24,5 +24,5 @@ packages/server/test/idp-checker-fixtures.test.ts ../../cloud/src/idp.js  # the 
 packages/server/test/model-proxy.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
 packages/server/test/model-proxy.test.ts ../../agent/src/service.js  # the agent package's source, run inside a server test
 packages/server/test/notice-gate.test.ts ../../../scripts/notice-gate.mjs  # a repo script, tested from the server suite
-packages/server/test/vault-fill.test.ts ../../browser/src/fill.mjs  # the browser package's source, run inside a server test
+packages/server/test/browser/vault-fill.test.ts ../../../browser/src/fill.mjs  # the browser package's source, run inside a server test
 packages/server/test/win-host-block.test.ts ../../agent/src/host-block.js  # the agent package's source, run inside a server test

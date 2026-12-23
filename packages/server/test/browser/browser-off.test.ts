@@ -1,9 +1,9 @@
 // D58(d), lead's decision on #96: on wrong_profile or browser_start_failed the agent runs with its browser off; the owner gets one
 // notice in the agent's DM (again only after a clean start) and every refusal is audited with fixed words.
 import { describe, expect, it } from "vitest";
-import { createBrowserOffNotice } from "../src/domain/browser-off.js";
-import { createAgentContainers } from "../src/domain/agent-containers.js";
-import type { AuditEvent, ContainerInfo, ContainerRuntime, ContainerSpec } from "../src/ports.js";
+import { createBrowserOffNotice } from "../../src/domain/browser-off.js";
+import { createAgentContainers } from "../../src/domain/agent-containers.js";
+import type { AuditEvent, ContainerInfo, ContainerRuntime, ContainerSpec } from "../../src/ports.js";
 
 function world() {
   const posts: Array<{ conversationId: string; text: string }> = []; const audits: AuditEvent[] = [];
