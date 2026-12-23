@@ -3,13 +3,13 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ownerSession } from "../test-support/browser-auth.js";
-import { openSqlitePeople, OWNER_ID } from "../src/adapters/sqlite-people.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { createFakeIdp, createGoogleIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { safeReturn } from "../src/domain/return-path.js";
-import { noticeName } from "../src/domain/sensitive.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
+import { openSqlitePeople, OWNER_ID } from "../../src/adapters/sqlite-people.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { createFakeIdp, createGoogleIdp, type IdentityProvider } from "../../src/adapters/google-idp.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { safeReturn } from "../../src/domain/return-path.js";
+import { noticeName } from "../../src/domain/sensitive.js";
 
 let dir = "", srv: RunningServer | undefined;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-d94-")); });
@@ -74,7 +74,7 @@ describe("D94: the owner's code is asked once, at sign-in; nothing after it", ()
   });
 
   it("no route on this server answers 2fa_required except the sign-in step itself and D99's name claim", () => {
-    const src = readFileSync(join(__dirname, "../src/adapters/http/server.ts"), "utf8");
+    const src = readFileSync(join(__dirname, "../../src/adapters/http/server.ts"), "utf8");
     // The public listener's and the local listener's sign-in step, and D99's claim route (lead: the claim and unlink routes
     // need a session that passed the second factor).
     expect(src.match(/2fa_required/g)?.length).toBe(3);
@@ -632,7 +632,7 @@ describe("D94: widensAccess and the device label", () => {
     expect(long.endsWith("\u2026")).toBe(true);
   });
   it("what a change opens up", async () => {
-    const { widensAccess, deviceLabel, unusualDevice } = await import("../src/domain/sensitive.js");
+    const { widensAccess, deviceLabel, unusualDevice } = await import("../../src/domain/sensitive.js");
     expect(widensAccess({ state: "pending", canSend: false, rooms: [] }, { state: "approved", canSend: false, rooms: ["r1"] })).toEqual([{ action: "person_approved" }, { action: "room_granted", room: "r1" }]);
     expect(widensAccess({ state: "disabled", canSend: false, rooms: ["r1"] }, { state: "approved", canSend: false, rooms: ["r1"] })).toEqual([{ action: "person_approved" }, { action: "room_granted", room: "r1" }]);
     expect(widensAccess({ state: "approved", canSend: false, rooms: ["r1"] }, { state: "approved", canSend: false, rooms: ["r1", "r2"] })).toEqual([{ action: "room_granted", room: "r2" }]);

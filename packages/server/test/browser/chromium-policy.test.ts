@@ -5,8 +5,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const policy = JSON.parse(readFileSync(new URL("../../browser/chromium-policy.json", import.meta.url), "utf8")) as Record<string, unknown>;
-const dockerfile = readFileSync(new URL("../../browser/Dockerfile", import.meta.url), "utf8");
+const policy = JSON.parse(readFileSync(new URL("../../../browser/chromium-policy.json", import.meta.url), "utf8")) as Record<string, unknown>;
+const dockerfile = readFileSync(new URL("../../../browser/Dockerfile", import.meta.url), "utf8");
 
 describe("the sidecar's managed Chromium policy", () => {
   it("turns off password saving and every kind of autofill, and no longer blocks downloads (#568: the sidecar caps them)", () => {

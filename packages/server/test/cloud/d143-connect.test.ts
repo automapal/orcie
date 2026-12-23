@@ -4,8 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { plain, RETRY, runConnect, type ConnectIo } from "../src/cli/connect-core.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { plain, RETRY, runConnect, type ConnectIo } from "../../src/cli/connect-core.js";
 
 let dir = "", srv: RunningServer | undefined, nowMs = 0;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-d143c-")); nowMs = Date.now(); });
