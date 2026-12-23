@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { ADDRESS_SCRIPT, RULE_CHECK_SCRIPT, createVmHostBlock, parseHostAddresses } from "../src/adapters/host-block-vm.js";
 import { COLIMA_HOST_ADDRESSES, HOST_BLOCK_LABEL, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, createDockerRuntime as createRuntimeOn, hostExtra, type Exec } from "../src/adapters/docker-runtime.js";
-import { LINUX, MAC } from "./linux-platform.js";
+import { LINUX, MAC } from "../test-support/linux-platform.js";
 import type { ContainerSpec } from "../src/ports.js";
 import { DOCKER_CONTEXT } from "../src/cli/engine.js";
 import { GATEWAY_COMMENT } from "../src/cli/vm-harden.js";

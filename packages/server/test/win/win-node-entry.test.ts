@@ -4,9 +4,9 @@ import { createRequire } from "node:module";
 import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, win32 } from "node:path";
-import { defaultKeyPath } from "../src/adapters/server-key.js";
+import { defaultKeyPath } from "../../src/adapters/server-key.js";
 
-const repo = resolve(__dirname, "../../..");
+const repo = resolve(__dirname, "../../../..");
 const entry = createRequire(import.meta.url)(join(repo, "bin/orcie.cjs")) as {
   planWindows(argv: string[], env: Record<string, string>, root: string, node: string): { exit?: number; out?: string; err?: string; script?: string; args?: string[]; env?: Record<string, string>; mkdir?: boolean };
   nodeOk(v: string): boolean;

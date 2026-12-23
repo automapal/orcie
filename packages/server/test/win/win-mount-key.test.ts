@@ -3,8 +3,8 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dockerMountKey } from "../src/adapters/platform.js";
-import { namespaceFor } from "../src/cli/ops.js";
+import { dockerMountKey } from "../../src/adapters/platform.js";
+import { namespaceFor } from "../../src/cli/ops.js";
 
 describe("dockerMountKey (N8)", () => {
   it("Windows: every form Docker reports for one folder is the same key", () => {

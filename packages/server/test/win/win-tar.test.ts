@@ -1,6 +1,6 @@
 // Windows audit N10: the backup's tar on Windows is System32's bsdtar by full path, never a GNU tar from the PATH.
 import { describe, it, expect } from "vitest";
-import { tarCommand } from "../src/adapters/platform.js";
+import { tarCommand } from "../../src/adapters/platform.js";
 
 describe("tarCommand (N10)", () => {
   it("macOS and Linux keep tar from the PATH", () => {

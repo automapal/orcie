@@ -1,10 +1,10 @@
 // Windows audit B2: Docker Desktop on Windows mounts C:\... folders, so the storage check takes the drive form there, and only
 // there; ":" after the drive, ",", control characters and ".." stay refused on every OS.
 import { describe, expect, it } from "vitest";
-import { createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
-import { hostPathOk, type Platform } from "../src/adapters/platform.js";
-import { withNets } from "./fake-nets.js";
-import type { ContainerSpec } from "../src/ports.js";
+import { createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../../src/adapters/docker-runtime.js";
+import { hostPathOk, type Platform } from "../../src/adapters/platform.js";
+import { withNets } from "../../test-support/fake-nets.js";
+import type { ContainerSpec } from "../../src/ports.js";
 
 const win: Platform = { os: "win32", env: {}, run: () => "" };
 const linux: Platform = { os: "linux", env: {}, run: () => "" };
