@@ -13,7 +13,7 @@ export type FocusTo = {
 
 /**
  * Returns `focusAfter(to)`: after the next render that shows `to` enabled, focus moves there. Focus that is still on a control
- * (the owner moved on, or the trigger stayed) is left alone; only focus that fell back to the page is moved.
+ * (the owner moved on, or the trigger stayed) is left alone; only focus that fell back to the page, or that sits on a control now disabled, is moved.
  */
 export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusTo) => void {
   const want = useRef<FocusTo | undefined>(undefined);
@@ -27,8 +27,9 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
     const el = scope instanceof HTMLElement && scope.matches(sel) ? scope : scope?.querySelector<HTMLElement>(sel);
     if (!el || el.matches(":disabled")) return; // not shown yet (still busy): try again after the next render
     want.current = undefined;
+    // A control that turned disabled has lost focus even where the browser still reports it (focus fixup; not every engine).
     const now = document.activeElement;
-    if (now && now !== document.body && now !== el) return;
+    if (now && now !== document.body && now !== el && !now.matches(":disabled")) return;
     el.focus();
   });
   return (to) => { want.current = to; };

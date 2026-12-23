@@ -44,7 +44,7 @@ describe("C3 share screen", () => {
     fireEvent.change(within(ben).getByTestId("share-budget"), { target: { value: "50" } });
     fireEvent.click(within(ben).getByTestId("share-budget-save"));
     await waitFor(() => expect(within(row("share-row", "data-id", "agent_ben")).queryByTestId("share-budget-save")).toBeNull());
-    expect(focused()).toBe(within(row("share-row", "data-id", "agent_ben")).getByTestId("share-budget"));
+    await waitFor(() => expect(focused()).toBe(within(row("share-row", "data-id", "agent_ben")).getByTestId("share-budget")));
   });
 
   it("the agent's total peer budget: focus goes back to its box after Save", async () => {
@@ -53,7 +53,7 @@ describe("C3 share screen", () => {
     fireEvent.change(await screen.findByTestId("peer-budget-input"), { target: { value: "30" } });
     fireEvent.click(screen.getByTestId("peer-budget-save"));
     await screen.findByTestId("peer-budget-saved");
-    expect(focused()).toBe(screen.getByTestId("peer-budget-input"));
+    await waitFor(() => expect(focused()).toBe(screen.getByTestId("peer-budget-input")));
   });
 });
 
@@ -64,7 +64,7 @@ describe("C3 DM with a peer's agent", () => {
     render(<PeerAgentsPanel api={api} peer={{ id: "peer_1", name: "Studio" }} onClose={vi.fn()} onSignedOut={vi.fn()} />);
     await screen.findAllByTestId("peer-agent");
     fireEvent.click(within(row("peer-agent", "data-ref", "r_sam")).getByTestId("peer-agent-message"));
-    expect(focused()).toBe(screen.getByTestId("remote-dm-title"));
+    await waitFor(() => expect(focused()).toBe(screen.getByTestId("remote-dm-title")));
     fireEvent.change(screen.getByTestId("remote-dm-text"), { target: { value: "hi" } });
     act(() => focused()?.blur());
     fireEvent.click(screen.getByTestId("remote-dm-send"));
@@ -72,7 +72,7 @@ describe("C3 DM with a peer's agent", () => {
     await waitFor(() => expect(focused()).toBe(screen.getByTestId("remote-dm-text")));
     act(() => focused()?.blur());
     fireEvent.click(screen.getByTestId("remote-dm-close"));
-    expect(focused()).toBe(within(row("peer-agent", "data-ref", "r_sam")).getByTestId("peer-agent-message"));
+    await waitFor(() => expect(focused()).toBe(within(row("peer-agent", "data-ref", "r_sam")).getByTestId("peer-agent-message")));
   });
 
   it("a send pressed on Send (which the browser blurs once it is disabled) still lands focus on the box", async () => {
@@ -101,7 +101,7 @@ describe("C4 asking to join a room, and Needs you", () => {
     fill();
     fireEvent.click(screen.getByTestId("room-apply-send"));
     await screen.findByTestId("room-apply-sent");
-    expect(focused()).toBe(screen.getByTestId("room-apply-identifier"));
+    await waitFor(() => expect(focused()).toBe(screen.getByTestId("room-apply-identifier")));
     fail = true; fill();
     act(() => focused()?.blur());
     fireEvent.click(screen.getByTestId("room-apply-send"));
@@ -129,7 +129,7 @@ describe("C4 asking to join a room, and Needs you", () => {
     render(<PendingRoomRequests api={api} onSignedOut={vi.fn()} />);
     fireEvent.click(await screen.findByTestId("room-pending-decline"));
     await screen.findByTestId("room-pending-error");
-    expect(focused()).toBe(screen.getByTestId("room-pending-decline"));
+    await waitFor(() => expect(focused()).toBe(screen.getByTestId("room-pending-decline")));
   });
 
   it("the host's org list joins the language's way: \"A, B\" in English, \"A、B\" in Chinese", () => {
@@ -160,10 +160,10 @@ describe("C4 room header: Share", () => {
   it("Cancel on the stop-sharing question returns focus to that org's Stop sharing", async () => {
     await open();
     fireEvent.click(screen.getByTestId("share-remove-org"));
-    expect(focused()).toBe(screen.getByTestId("share-remove-cancel"));
+    await waitFor(() => expect(focused()).toBe(screen.getByTestId("share-remove-cancel")));
     act(() => focused()?.blur());
     fireEvent.click(screen.getByTestId("share-remove-cancel"));
-    expect(focused()).toBe(screen.getByTestId("share-remove-org"));
+    await waitFor(() => expect(focused()).toBe(screen.getByTestId("share-remove-org")));
   });
 
   it("stop sharing: on success focus goes to the Share button; on a refusal it stays on the confirm button", async () => {
@@ -180,7 +180,7 @@ describe("C4 room header: Share", () => {
     act(() => focused()?.blur());
     fireEvent.click(screen.getByTestId("share-remove-confirm"));
     await screen.findByTestId("room-share-error");
-    expect(focused()).toBe(screen.getByTestId("share-remove-confirm"));
+    await waitFor(() => expect(focused()).toBe(screen.getByTestId("share-remove-confirm")));
   });
 
   it("removing an agent hands focus to the next agent's Remove, then the org's Stop sharing; a refusal keeps it", async () => {
@@ -197,7 +197,7 @@ describe("C4 room header: Share", () => {
     await open({ onRemoveAgent: vi.fn(async () => refuse()) });
     fireEvent.click(removeOf("a2"));
     await screen.findByTestId("room-share-error");
-    expect(focused()).toBe(removeOf("a2"));
+    await waitFor(() => expect(focused()).toBe(removeOf("a2")));
   });
 
   it("share with an org: focus goes to its new Stop sharing; on a refusal it stays on that org's button", async () => {
@@ -209,7 +209,7 @@ describe("C4 room header: Share", () => {
     await open({ onShare: vi.fn(async () => refuse()) });
     fireEvent.click(screen.getByTestId("share-with"));
     await screen.findByTestId("room-share-error");
-    expect(focused()).toBe(row("share-with", "data-id", "peer_b"));
+    await waitFor(() => expect(focused()).toBe(row("share-with", "data-id", "peer_b")));
   });
 
   it("invite: focus returns to the identifier box after a send, and to Send after a refusal", async () => {
@@ -222,9 +222,9 @@ describe("C4 room header: Share", () => {
     };
     send();
     await screen.findByTestId("share-invite-sent");
-    expect(focused()).toBe(screen.getByTestId("share-invite-identifier"));
+    await waitFor(() => expect(focused()).toBe(screen.getByTestId("share-invite-identifier")));
     fail = true; send();
     await screen.findByTestId("room-share-error");
-    expect(focused()).toBe(screen.getByTestId("share-invite-send"));
+    await waitFor(() => expect(focused()).toBe(screen.getByTestId("share-invite-send")));
   });
 });
