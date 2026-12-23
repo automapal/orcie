@@ -44,12 +44,16 @@ test("a dependent that also changed itself runs in full, once", () => {
 });
 
 test("root config or tools changes run every target", () => {
-  for (const f of ["vitest.config.mts", "package-lock.json", "package.json", "tsconfig.base.json", "tools/test-target.sh"]) {
+  for (const f of ["vitest.config.mts", "package-lock.json", "package.json", "tsconfig.base.json", "tools/test-target.sh", "tools/test-changed.mjs"]) {
     const p = plan([f, "apps/web/src/a.tsx"], packages, projects);
     assert.equal(p.full, f);
     assert.deepEqual(p.targets, projects.map((project) => ({ project })), f);
   }
   assert.equal(plan(["packages/server/package.json"], packages, projects).full, undefined);
+  for (const f of ["tools/e2e.sh", "tools/walk-226.sh", "tools/release-status.mjs", "tools/test-changed.test.mjs"]) {
+    assert.equal(plan([f], packages, projects).full, undefined, f);
+    assert.deepEqual(plan([f], packages, projects).targets, [], f);
+  }
 });
 
 test("a change to the picker, its script or the root vitest config also runs the picker's own tests", () => {

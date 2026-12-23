@@ -6,7 +6,8 @@
 // A package folder a change touches runs its projects of the root vitest.config.mts in full. Its direct dependents (an @orcie/*
 // dependency in their package.json) run only their tests that `vitest related` finds reaching the change; they import its built
 // dist, so the changed source files are given as their dist paths (not built: the dependent runs in full).
-// A change to the root config (package.json, the lockfile, vitest.config.mts, tsconfig*) or to tools/ runs every target; one to
+// A change to the root config (package.json, the lockfile, vitest.config.mts, tsconfig*, .nvmrc), tools/test-target.sh or this
+// file runs every target (other tools/ scripts have their own sh/node tests and run nothing here); one to
 // vitest.config.mts, tools/test-target.sh or this file also runs this picker's own tests (tools/test-changed.test.mjs) first.
 // Pre-push runs it only with ORCIE_PRE_PUSH_TESTS=1 (opt-in): on a server change `vitest related` still reaches nearly every
 // server test (they all import server.ts), so it saves nothing there yet.
@@ -45,7 +46,7 @@ export function distPath(file) {
 }
 
 const PICKER = /^(vitest\.config\.mts|tools\/test-target\.sh|tools\/test-changed(\.test)?\.mjs)$/;
-const ROOT_CONFIG = /^(package\.json|package-lock\.json|vitest\.config\.[cm]?[jt]s|tsconfig[^/]*\.json|\.nvmrc|tools\/.+)$/;
+const ROOT_CONFIG = /^(package\.json|package-lock\.json|vitest\.config\.[cm]?[jt]s|tsconfig[^/]*\.json|\.nvmrc|tools\/test-target\.sh|tools\/test-changed\.mjs)$/;
 
 /**
  * The targets for a list of changed files (repo-relative): `[{ project, related? }]`, sorted by project. `related` (files for
