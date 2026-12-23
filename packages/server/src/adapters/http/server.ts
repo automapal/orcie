@@ -26,7 +26,7 @@ import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type Doc
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { BUNDLE_MAX_BYTES, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
+import { BUNDLE_MAX_BYTES, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
@@ -847,7 +847,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => ({
     name: r.name, host: r.stdio ? "" : new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
-    ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: r.stdio.args, env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
+    ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: hideArgSecrets(r.stdio.args), env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
     tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}) })),
   });
   opts.containers?.useSkills?.((id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; });

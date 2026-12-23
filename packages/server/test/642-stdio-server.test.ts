@@ -13,7 +13,8 @@ import { openSqliteMcpConnectors } from "../src/adapters/sqlite-mcp-connectors.j
 import { CONNECTORS_FAILED_NOTE } from "../src/domain/connector-sidecars.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import type { BrowserLiveStream } from "../src/ports.js";
-import { REFRESH_MCP_ERROR_CODES } from "@orcie/contract";
+import { ARG_HIDDEN, REFRESH_MCP_ERROR_CODES } from "@orcie/contract";
+import { stdioPin } from "../src/domain/mcp-connectors.js";
 import { ownerSession } from "../test-support/browser-auth.js";
 
 const SECRET = "Canary-local-env-value-42";
@@ -221,5 +222,39 @@ describe("#642 slice 3: local connectors through the server", () => {
     expect(r.text).not.toContain(SECRET);
     expect(await s.audits("connector.refreshed")).toContain("connector.refreshed local: error");
     expect((await s.call("GET", "/api/local/mcp")).body.connectors).toEqual([]);
+  });
+
+  // #191 [automapal-orcie-be-3]: secrets an owner put in a local server's args (a URL's login or query, a key/token flag's
+  // value) never reach GET /api/local/mcp or Refresh's answer; the pin and the sidecar keep the real args.
+  it("hides secrets in a local server's args from every answer, while the pin and the sidecar keep the real args", async () => {
+    const s = await setup();
+    const leaks = ["hunter2", "q1secret", "BSAsecret123", "tok-SECRET-9", "pw-SECRET-7", "frag-SECRET"];
+    const args = ["-y", "@acme/mcp-db@1", "postgresql://app:hunter2@db.example:5432/app?sslmode=require&password=q1secret#frag-SECRET",
+      "--api-key=BSAsecret123", "--token", "tok-SECRET-9", "DB_PASSWORD=pw-SECRET-7", "--verbose", "--port", "5432"];
+    s.writeConfig({ ...DEF, args });
+    const shown = ["-y", "@acme/mcp-db@1", `postgresql://${ARG_HIDDEN}@db.example:5432/app?${ARG_HIDDEN}#${ARG_HIDDEN}`,
+      `--api-key=${ARG_HIDDEN}`, "--token", ARG_HIDDEN, `DB_PASSWORD=${ARG_HIDDEN}`, "--verbose", "--port", "5432"];
+    const pin = stdioPin("npx", args, ["API_KEY"]);
+
+    const before = await s.call("GET", "/api/local/mcp");
+    expect(before.status).toBe(200);
+    for (const l of leaks) expect(before.text).not.toContain(l);
+    expect(before.body.servers).toMatchObject([{ name: "local", transport: "stdio", command: "npx", args: shown, pin }]);
+
+    const r = await s.refresh({ agentId: s.agent.id, secrets: { API_KEY: { entry: s.entry } } });
+    expect(r.status).toBe(200);
+    for (const l of leaks) expect(r.text).not.toContain(l);
+    expect(r.body.args).toEqual(shown);
+    // The sidecar runs the real args; the stored pin is of the real args, so the connector isn't "changed".
+    expect(JSON.parse(s.st.firstLines.at(-1)!)).toMatchObject({ command: "npx", args });
+    const after = await s.call("GET", "/api/local/mcp");
+    for (const l of leaks) expect(after.text).not.toContain(l);
+    expect(after.body.connectors).toMatchObject([{ name: "local", transport: "stdio", args: shown }]);
+    expect(after.body.connectors[0].changed).toBeUndefined();
+    expect(after.body.servers[0].pin).toBe(pin);
+    // A tool call still runs in the sidecar with the real args.
+    expect((await s.tick(["search"])).status).toBe(200);
+    await s.turn([{ name: "mcp__local__search", args: { q: "x" } }]);
+    expect(s.st.firstLines.slice(1).every((l) => JSON.stringify(JSON.parse(l).args) === JSON.stringify(args))).toBe(true);
   });
 });
