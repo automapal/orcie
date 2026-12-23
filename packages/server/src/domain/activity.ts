@@ -26,8 +26,8 @@ export const RESERVED_CONNECTORS: ReadonlySet<string> = new Set(["orcie", "brows
 export const CONNECTOR_SERVER = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 /**
  * #642 slice 4: the providers whose container turns get connector bridges: Claude Code, Codex (openai) and Gemini, whose runners
- * keep vault_get out. Not DeepSeek or OpenRouter (limited: connectors hold vault secrets, design §3), not host agents yet
- * (D114: their mcp.json is written once per session, a later slice). [automapal-orcie-be-4]
+ * keep vault_get out. Not DeepSeek or OpenRouter (limited: connectors hold vault secrets, design §3). Host agents (D114) don't use
+ * this set: their mcp.json gets one `/host-mcp/c/<server>` entry per ticked connector (host-mcp.ts). [automapal-orcie-be-4]
  */
 export const CONNECTOR_PROVIDERS: ReadonlySet<string> = new Set(["claude", "openai", "gemini"]);
 export const CONNECTOR_TOOL = /^[A-Za-z0-9_-]{1,64}$/;
