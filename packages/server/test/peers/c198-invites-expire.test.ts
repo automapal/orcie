@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteNetRooms, type NetRoomStore } from "../src/adapters/sqlite-netrooms.js";
+import { openSqliteNetRooms, type NetRoomStore } from "../../src/adapters/sqlite-netrooms.js";
 
 let dir = "", store: (NetRoomStore & { close(): void }) | undefined;
 const t0 = Date.parse("2026-12-20T10:00:00Z"), DAY = 86_400_000;

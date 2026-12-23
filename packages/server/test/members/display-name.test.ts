@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nameKey, sanitizeDisplayName } from "../src/domain/display-name.js";
+import { nameKey, sanitizeDisplayName } from "../../src/domain/display-name.js";
 
 const taken = ["Owner", "Echo", "Design Room"];
 describe("L2.4 display names (spec 04 section 5)", () => {

@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
-import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
-import { canSend, messageForViewer, type Viewer } from "../src/domain/stream-filter.js";
-import type { DeliveryStore, MemoryStore, Store } from "../src/ports.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { openSqliteMemory } from "../../src/adapters/sqlite-memory.js";
+import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
+import { canSend, messageForViewer, type Viewer } from "../../src/domain/stream-filter.js";
+import type { DeliveryStore, MemoryStore, Store } from "../../src/ports.js";
 
 let dir: string; let store: Store; let mem: MemoryStore & { close(): void }; let del: DeliveryStore & { close(): void }; let t = 0;
 const clock = { now: () => new Date(Date.UTC(2026, 11, 16, 0, 0, t++)) };

@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { GUEST_OWNER_NOTICE, GUEST_ROOM_NOTICE } from "../src/domain/guest-restricted.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { GUEST_OWNER_NOTICE, GUEST_ROOM_NOTICE } from "../../src/domain/guest-restricted.js";
 
 let dir = ""; let srv: RunningServer | undefined;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-gw-")); });

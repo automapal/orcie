@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { generateKeyPairSync, sign, verify } from "node:crypto";
 import { inviteRequestMessage } from "@orcie/contract";
-import { createInviteClient, refusal } from "../src/adapters/invite-client.js";
+import { createInviteClient, refusal } from "../../src/adapters/invite-client.js";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 type Seen = { url: string; method: string; headers: Record<string, string>; body: string };

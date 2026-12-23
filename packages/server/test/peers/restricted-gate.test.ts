@@ -3,9 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { containerGateTurns, containerProbes, dockerNamespaceOf, gateAllowed, runContainerGate, gateDeps, GATE_TOOL_RESULT, resolveAgentId } from "../src/adapters/restricted-gate.js";
-import { RESTRICTED_UNSUPPORTED } from "../src/adapters/claude-provider.js";
-import type { ContainerRuntime } from "../src/ports.js";
+import { containerGateTurns, containerProbes, dockerNamespaceOf, gateAllowed, runContainerGate, gateDeps, GATE_TOOL_RESULT, resolveAgentId } from "../../src/adapters/restricted-gate.js";
+import { RESTRICTED_UNSUPPORTED } from "../../src/adapters/claude-provider.js";
+import type { ContainerRuntime } from "../../src/ports.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
