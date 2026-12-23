@@ -678,7 +678,8 @@ export function createRouter(d: RouterDeps): Router {
       // #642 slice 2 [automapal-orcie-be-3]: the owner's connector tools, offered only to a normal Claude Code turn (not restricted,
       // not a limited or host runtime: slices 3 and 4). A call is run here, not by the platform tools: refused unless it was offered
       // this turn and is still ticked now; its output taints the turn and is vault-redacted before the model sees it.
-      const offered: ConnectorTools = rt === undefined && agent.providerId === "claude" ? (d.connectors?.offered(agentId) ?? []) : [];
+      // #642 [automapal-orcie-be-4]: a host agent's Claude Code too, through its per-connector entries on /host-mcp/c/<server>.
+      const offered: ConnectorTools = rt === undefined && (agent.providerId === "claude" || agent.providerId === "host") ? (d.connectors?.offered(agentId) ?? []) : [];
       const offeredNames = new Set(offered.flatMap((c) => c.tools.map((t) => `mcp__${c.server}__${t.name}`)));
       const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
         const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
