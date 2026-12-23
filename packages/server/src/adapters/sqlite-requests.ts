@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { beginSetup } from "./sqlite-setup.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { REQUEST_LIMITS, type RequestAnswer, type RequestState, type RequestView } from "@orcie/contract";
+import { REQUEST_LIMITS, type RequestAnswer, type RequestDownload, type RequestState, type RequestView } from "@orcie/contract";
 import type { RequestStore } from "../ports.js";
 import { actionHash, APPROVAL_OPTIONS, APPROVAL_TTL_MS, FYI_LIMITS, openOrder, type Ask } from "../domain/requests.js";
 
@@ -15,7 +15,7 @@ type Row = {
   id: number; agent_id: string; conversation_id: string; kind: string; state: string; urgency: string; title: string; body: string | null;
   options: string | null; action: string | null; action_hash: string | null; tainted: number; created_at: string; expires_at: string | null;
   snoozed_until: string | null; answer: string | null; answered_at: string | null; grant_expires_at: string | null; grant_used_at: string | null;
-  site: string | null; detail: string | null;
+  site: string | null; detail: string | null; download: string | null;
 };
 /** D122: what a password request's answer says (it is the server's, never the owner's typed text). */
 export const PASSWORD_SAVED_ANSWER = "login saved in Passwords";
@@ -41,6 +41,8 @@ export function openSqliteRequests(dataDir: string, workspaceId: string): Reques
   if (!(db.prepare("PRAGMA table_info(requests)").all() as Array<{ name: string }>).some((c) => c.name === "site")) db.exec("ALTER TABLE requests ADD COLUMN site TEXT");
   // C4: a server-made notice's detail (JSON), added in place.
   if (!(db.prepare("PRAGMA table_info(requests)").all() as Array<{ name: string }>).some((c) => c.name === "detail")) db.exec("ALTER TABLE requests ADD COLUMN detail TEXT");
+  // #633: the big-download approval's facts (JSON), added in place.
+  if (!(db.prepare("PRAGMA table_info(requests)").all() as Array<{ name: string }>).some((c) => c.name === "download")) db.exec("ALTER TABLE requests ADD COLUMN download TEXT");
   const q = (sql: string) => db.prepare(sql);
   const view = (r: Row): RequestView => {
     const answer = r.answer ? (JSON.parse(r.answer) as RequestAnswer) : undefined;
@@ -49,7 +51,8 @@ export function openSqliteRequests(dataDir: string, workspaceId: string): Reques
       urgency: r.urgency as RequestView["urgency"], title: r.title, ...(r.body !== null ? { body: r.body } : {}),
       ...(r.kind === "approval" ? { options: [...APPROVAL_OPTIONS] } : r.options !== null ? { options: JSON.parse(r.options) as string[] } : {}),
       ...(r.action !== null ? { action: r.action } : {}), ...(r.kind === "password" && r.site ? { site: r.site } : {}),
-      ...(r.agent_id === PLATFORM && r.detail ? { detail: JSON.parse(r.detail) as Record<string, unknown> } : {}), ...(r.tainted ? { tainted: true as const } : {}), createdAt: r.created_at,
+      ...(r.agent_id === PLATFORM && r.detail ? { detail: JSON.parse(r.detail) as Record<string, unknown> } : {}),
+      ...(r.kind === "approval" && r.download ? { download: JSON.parse(r.download) as RequestDownload } : {}), ...(r.tainted ? { tainted: true as const } : {}), createdAt: r.created_at,
       ...(r.expires_at !== null ? { expiresAt: r.expires_at } : {}), ...(r.state === "snoozed" && r.snoozed_until !== null ? { snoozedUntil: r.snoozed_until } : {}),
       ...(answer ? { answer } : {}), ...(r.answered_at !== null ? { answeredAt: r.answered_at } : {}),
       ...(r.grant_expires_at !== null ? { grant: { used: r.grant_used_at !== null, expiresAt: r.grant_expires_at } } : {}),
@@ -94,11 +97,11 @@ export function openSqliteRequests(dataDir: string, workspaceId: string): Reques
           if (hour >= REQUEST_LIMITS.asksPerHour) return { refused: "rate", error: `at most ${REQUEST_LIMITS.asksPerHour} requests an hour` };
         }
         const id = (q("SELECT COALESCE(MAX(id),0)+1 AS n FROM requests WHERE workspace_id=?").get(workspaceId) as { n: number }).n;
-        q(`INSERT INTO requests (workspace_id, id, agent_id, conversation_id, kind, state, urgency, title, body, options, action, action_hash, tainted, created_at, expires_at, site, detail)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(workspaceId, id, agentId, conversationId, a.kind, a.kind === "fyi" ? "fyi" : "open", a.urgency, a.title,
+        q(`INSERT INTO requests (workspace_id, id, agent_id, conversation_id, kind, state, urgency, title, body, options, action, action_hash, tainted, created_at, expires_at, site, detail, download)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(workspaceId, id, agentId, conversationId, a.kind, a.kind === "fyi" ? "fyi" : "open", a.urgency, a.title,
           a.body ?? null, a.options ? JSON.stringify(a.options) : null, a.action ?? null, a.action !== undefined ? actionHash(a.action) : null, tainted ? 1 : 0, t,
           a.kind === "approval" ? iso(new Date(now.getTime() + APPROVAL_TTL_MS)) : null, a.kind === "password" ? (a.site ?? null) : null,
-          agentId === PLATFORM && a.detail ? JSON.stringify(a.detail) : null);
+          agentId === PLATFORM && a.detail ? JSON.stringify(a.detail) : null, a.kind === "approval" && a.download ? JSON.stringify(a.download) : null);
         if (a.kind === "fyi") {
           q(`DELETE FROM requests WHERE workspace_id=? AND agent_id=? AND kind='fyi' AND id NOT IN
              (SELECT id FROM requests WHERE workspace_id=? AND agent_id=? AND kind='fyi' ORDER BY id DESC LIMIT ?)`).run(workspaceId, agentId, workspaceId, agentId, FYI_LIMITS.kept);

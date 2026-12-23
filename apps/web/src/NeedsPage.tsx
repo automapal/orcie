@@ -12,8 +12,9 @@ import { SecurityNotices } from "./SecurityNotices";
 import { UpdateNotice } from "./UpdateNotice";
 import { IncomingInvites } from "./PeerInvites";
 import { PendingRoomRequests } from "./RoomApply";
-import { t, useT, type TKey } from "./i18n";
+import { t, useT, type TKey, type TVars } from "./i18n";
 import { lanPowerText } from "./notEncrypted";
+import { bytesText } from "./exportImport";
 
 export type NeedsTab = "open" | "snoozed" | "fyi" | "history";
 const TABS: readonly { id: NeedsTab; key: TKey }[] = [
@@ -150,6 +151,19 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   );
 }
 
+/**
+ * #633 [automapal-orcie-fe-2]: a big-download approval said in the owner's language from the server's facts; the address is the
+ * approval's action ("download <url>"). Anything else, or a request without the facts, keeps its own title and body. All plain text.
+ */
+export function requestText(r: RequestView, agentName: string, tr: (k: TKey, v?: TVars) => string): { title: string; body?: string } {
+  const d = r.kind === "approval" ? r.download : undefined;
+  if (!d) return { title: r.title, ...(r.body ? { body: r.body } : {}) };
+  const size = d.bytes !== undefined ? bytesText(d.bytes) : tr("needs.download.sizeUnknown");
+  const url = r.action?.startsWith("download ") ? r.action.slice("download ".length).slice(0, 1500) : "";
+  const body = url ? tr("needs.download.body", { agent: agentName, cap: d.capMb, url, limit: d.limitMb }) : tr("needs.download.bodyNoUrl", { agent: agentName, cap: d.capMb, limit: d.limitMb });
+  return { title: tr("needs.download.title", { name: d.name, size, host: d.host }), body };
+}
+
 function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api }: {
   r: RequestView; agentName: string; onOpenConversation: (id: string) => void; api: Api; onAddPassword?: ((r: PasswordAsk) => void) | undefined;
   act: (f: () => Promise<RequestView | undefined>) => Promise<string | undefined>;
@@ -179,6 +193,7 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
     if (t && t.length <= REQUEST_LIMITS.answerTextMax) void run(() => api.answerRequest(r.id, { text: t }));
   }
   const canText = open && (r.kind === "input" || r.kind === "decision");
+  const said = requestText(r, agentName, tr);
   return (
     <li className={`req-card urg-${r.urgency}${r.tainted ? " tainted" : ""}`} data-testid="request-card" data-id={r.id} data-kind={r.kind} data-state={r.state}>
       <div className="req-head">
@@ -191,8 +206,8 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
         <button type="button" className="gs-link" data-testid="request-conversation" onClick={() => onOpenConversation(r.conversationId)}>{tr("needs.openConversation")}</button>
       </div>
       {r.tainted ? <p className="req-taint" data-testid="request-tainted">{tr("needs.tainted")}</p> : null}
-      <p className="req-title">{r.title}</p>
-      {r.body ? <p className="req-body">{r.body}</p> : null}
+      <p className="req-title" data-testid="request-title">{said.title}</p>
+      {said.body ? <p className="req-body" data-testid="request-body">{said.body}</p> : null}
       {r.kind === "password" && r.site ? (
         <div className="req-action req-site"><span>{tr("needs.site", { name: agentName })}</span><code data-testid="request-site">{r.site}</code></div>
       ) : null}
