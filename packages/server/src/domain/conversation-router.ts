@@ -247,7 +247,7 @@ export function failureReason(e: unknown): { reason: NoticeReason; params: Notic
 
 /** #229: what a connected agent's failed call tells the owner, per connector error code. Fixed words: nothing from the service. */
 const CONNECTOR_FAILURE = {
-  rate_limited: ["turn.connector_rate_limited", "its service allows 20 calls a minute; try again shortly."],
+  rate_limited: ["turn.connector_rate_limited", `its service allows ${CONNECTOR_RATE.calls} calls a minute; try again shortly.`],
   login_expired: ["turn.connector_login_expired", "sign in to its service again in Settings → Safety."],
   bad_reply: ["turn.connector_bad_reply", "its service sent a reply Orcie could not read. Send the message again; if it keeps happening, check the service."],
   timeout: ["turn.connector_timeout", "its service took too long to answer. Send the message again or try later."],
