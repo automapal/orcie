@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import { openSqlitePairing } from "../src/adapters/sqlite-pairing.js";
-import type { InviteRow } from "../src/ports.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
+import { openSqlitePairing } from "../../src/adapters/sqlite-pairing.js";
+import type { InviteRow } from "../../src/ports.js";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-pair-")); });
