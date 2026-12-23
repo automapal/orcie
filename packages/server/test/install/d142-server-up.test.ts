@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { awaitServer, buildingMark, imagesBuilding, lanCommand, stoppedMark, waitCommand, type Deps } from "../src/cli/ops.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { awaitServer, buildingMark, imagesBuilding, lanCommand, stoppedMark, waitCommand, type Deps } from "../../src/cli/ops.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 
-const launcher = join(dirname(fileURLToPath(import.meta.url)), "../../../orcie");
+const launcher = join(dirname(fileURLToPath(import.meta.url)), "../../../../orcie");
 let tmp = "";
 afterEach(() => { if (tmp) rmSync(tmp, { recursive: true, force: true }); tmp = ""; });
 
