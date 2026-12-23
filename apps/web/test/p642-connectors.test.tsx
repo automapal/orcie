@@ -66,7 +66,10 @@ describe("#642 connectors: api", () => {
     expect(picksOf(new Map([["b", new Set(["z", "y"])], ["a", new Set<string>()]]))).toEqual([{ server: "b", tools: ["y", "z"] }]);
     expect(connectorsLoadFor({ kind: "container", providerId: "claude" })).toBe(true);
     expect(connectorsLoadFor({ kind: "container", providerId: "openrouter" })).toBe(false);
-    expect(connectorsLoadFor({ kind: "host", providerId: "claude" })).toBe(false);
+    expect(connectorsLoadFor({ kind: "container", providerId: "openai" })).toBe(true);
+    expect(connectorsLoadFor({ kind: "container", providerId: "gemini" })).toBe(true);
+    expect(connectorsLoadFor({ kind: "host", providerId: "host" })).toBe(true);
+    expect(connectorsLoadFor({ kind: "container", providerId: "local" })).toBe(false);
   });
 });
 
