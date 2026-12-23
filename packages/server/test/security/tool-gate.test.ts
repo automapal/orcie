@@ -2,11 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createToolGate, TOOL_LIMITS } from "../src/domain/tool-gate.js";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import { MAX_LINE_BYTES, createClaudeProvider } from "../src/adapters/claude-provider.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { createToolGate, TOOL_LIMITS } from "../../src/domain/tool-gate.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
+import { MAX_LINE_BYTES, createClaudeProvider } from "../../src/adapters/claude-provider.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 
 let dir: string; let audit: ReturnType<typeof openSqliteAudit>; let now: number;
 const clock = { now: () => new Date(now) };
@@ -88,7 +88,7 @@ describe("claude provider limits (D32)", () => {
 
 describe("reminders and promises are refused while handling untrusted input (spec 03.3-03.4, 04.5)", () => {
   it("every one of the seven tools is gated", async () => {
-    const { GATED } = await import("../src/domain/agent-tools.js");
+    const { GATED } = await import("../../src/domain/agent-tools.js");
     for (const t of ["remind_me", "still_working", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel"]) expect(GATED.has(t), t).toBe(true);
   });
 });

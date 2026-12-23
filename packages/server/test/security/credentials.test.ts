@@ -2,7 +2,7 @@ import { chmodSync, symlinkSync, writeFileSync, mkdtempSync, readdirSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "orcie-")); dirs.push(d); return d; };

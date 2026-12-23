@@ -90,6 +90,10 @@ describe("server test groups", () => {
     // Slice 13 [automapal-orcie-be]: the 9 642-* files are in test/skills/ and nowhere in the flat test/.
     expect(groups.skills.filter((f) => /^test\/skills\/642-/.test(f))).toHaveLength(9);
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/642-/.test(f))).toBe(false);
+    // Slice 14 [automapal-orcie-be]: the 16 security files (taint, relaxed mode, gates, redaction, secrets in chat, audit) are in test/security/.
+    expect(groups.security).toHaveLength(16);
+    expect(groups.security).toEqual(expect.arrayContaining(["test/security/tool-gate.test.ts", "test/security/redact.test.ts", "test/security/d102-relaxed.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(audit-gaps|code-host|credentials|cross-turn-token|d102-|d108-host-relaxed|d145-|d207-|d211-|d224-|d34-|egress-recheck|redact|tool-detail-redact|tool-gate)/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
