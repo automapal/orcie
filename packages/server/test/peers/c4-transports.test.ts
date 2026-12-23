@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
 import { decodePairingCode } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 const DOMAIN = "user.orcie.automapal.com", TUNNEL = "relay.orcie.automapal.com";
 interface Node { dir: string; srv: RunningServer; call: (method: string, path: string, body?: unknown) => Promise<Response> }

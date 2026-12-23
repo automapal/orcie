@@ -11,10 +11,10 @@ import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { decodePairingCode, REPLY_CUT_MARKER, SHARED_AGENT_LIMITS } from "@orcie/contract";
 import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqliteSharedAgents } from "../src/adapters/sqlite-shared-agents.js";
-import { utcDay } from "../src/domain/budget.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteSharedAgents } from "../../src/adapters/sqlite-shared-agents.js";
+import { utcDay } from "../../src/domain/budget.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 

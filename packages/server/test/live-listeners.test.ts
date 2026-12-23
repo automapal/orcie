@@ -11,7 +11,7 @@ import { lanCommand, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { Ifaces } from "../src/domain/lan-net.js";
-import { keyPath, ownerSession } from "./browser-auth.js";
+import { keyPath, ownerSession } from "../test-support/browser-auth.js";
 
 const NAME = "box.tail1234.ts.net";
 const IP = "192.168.1.20";

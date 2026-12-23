@@ -11,7 +11,7 @@ import { createToolGate } from "../src/domain/tool-gate.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 import { CONNECTOR_FAILED_CODES, MCP_ERROR_CODES, MCP_SERVER_REFUSED_CODES } from "@orcie/contract";
 
 const dirs: string[] = [];

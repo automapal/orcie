@@ -168,7 +168,7 @@ describe("D144 the TLS listener", () => {
     const r = await send(true, "POST", "/api/vault", [hostName(), ["Cookie", sc], ["Origin", `https://${NAME}:${port}`], ["x-csrf-token", csrf], ["content-type", "application/json"]], JSON.stringify({ name: "x" }));
     expect(r.status).not.toBe(403); expect(r.body).not.toContain("2fa_setup_required"); expect(r.body).not.toContain("needs_encrypted_connection"); expect(r.body).not.toContain("bad_origin");
     // Enabling two-step later (from Settings or `orcie 2fa enroll`) turns the code on for this address too: the link-only session is now asked.
-    const { ownerSession } = await import("./browser-auth.js");
+    const { ownerSession } = await import("../test-support/browser-auth.js");
     await ownerSession(srv!.url, dir, true);
     expect((await send(true, "GET", "/api/agents", [hostName(), ["Cookie", sc]])).status).toBe(401); // enrolling ends the sessions made before it
     const u2 = new URL(await mint());

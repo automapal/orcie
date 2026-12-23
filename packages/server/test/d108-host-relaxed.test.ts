@@ -58,7 +58,7 @@ describe("D108 a host agent is never relaxed (through the server)", () => {
     const { mkdirSync } = await import("node:fs");
     const { startServer } = await import("../src/adapters/http/server.js");
     const { openFileCredentials } = await import("../src/adapters/file-credentials.js");
-    const { ownerSession } = await import("./browser-auth.js");
+    const { ownerSession } = await import("../test-support/browser-auth.js");
     const d = mkdtempSync(join(tmpdir(), "d108hs-")), home = mkdtempSync(join(tmpdir(), "d108home-"));
     mkdirSync(join(home, "site"), { recursive: true });
     const normal = new FakeProvider("claude"), host = new FakeProvider("host");

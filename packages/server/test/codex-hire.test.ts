@@ -11,7 +11,7 @@ import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createOpenAIProvider } from "../src/adapters/openai-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { createAgentContainers } from "../src/domain/agent-containers.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 const KEY = JSON.stringify({ kind: "chatgpt", accessToken: "eyJchatgpt-access-0123456789", accountId: "acct_1" });
 const open: Array<{ srv: RunningServer; dir: string }> = [];

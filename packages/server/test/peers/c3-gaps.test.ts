@@ -9,10 +9,10 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SHARED_AGENT_LIMITS } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqliteSharedAgents } from "../src/adapters/sqlite-shared-agents.js";
-import { utcDay } from "../src/domain/budget.js";
-import { ownerSession } from "./browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteSharedAgents } from "../../src/adapters/sqlite-shared-agents.js";
+import { utcDay } from "../../src/domain/budget.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 // #2872 [automapal-orcie-be-3]: two real servers per test; under a parallel release run these took 22–48 s, past the 20 s default.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });

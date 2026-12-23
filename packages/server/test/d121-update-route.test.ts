@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { CHECK_EVERY_MS, startUpdateChecks, updateInfo, type UpdateInfo } from "../src/cli/update.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 let dir = "", srv: RunningServer | undefined;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-upd-")); });

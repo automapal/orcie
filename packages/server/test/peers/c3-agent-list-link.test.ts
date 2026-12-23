@@ -3,8 +3,8 @@
 // stale, an unanswered ask returns the last answer as stale. Author: automapal-orcie-be.
 import { describe, expect, it } from "vitest";
 import { SHARED_AGENT_LIMITS, type SharedAgentRef } from "@orcie/contract";
-import { createSharedAgentLink } from "../src/domain/shared-agent-link.js";
-import type { PeerFrameHandler } from "../src/adapters/peer-link.js";
+import { createSharedAgentLink } from "../../src/domain/shared-agent-link.js";
+import type { PeerFrameHandler } from "../../src/adapters/peer-link.js";
 
 function rig(o: { state?: string; shared?: SharedAgentRef[]; answer?: (frame: Record<string, unknown>) => Record<string, unknown> | undefined } = {}) {
   const handlers = new Map<string, PeerFrameHandler>(), sent: Array<[string, string, Record<string, unknown>]> = [], audits: string[] = [];

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 // D102 relaxed mode (owner, 2026-12-09): off by default; on, the taint gate and the post-vault_get lockdown no longer apply.
 // Each relaxation has its own test here, so removing it fails one. The owner's answers: every provider gets the vault (#102,

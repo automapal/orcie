@@ -11,7 +11,7 @@ import { deepseekProviderKeys, DEEPSEEK_KEY_HINT } from "../src/adapters/deepsee
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { LAN_SECRET } from "../src/domain/lan-routes.js";
 import type { CredentialStore } from "../src/ports.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 class StoreBackedDeepSeek extends FakeProvider {
   constructor(private readonly creds: CredentialStore) { super("deepseek"); }

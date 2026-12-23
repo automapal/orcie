@@ -8,7 +8,7 @@ import { defaultModel } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { createHiring } from "../src/domain/hiring.js";
 import type { ToolContext } from "../src/ports.js";

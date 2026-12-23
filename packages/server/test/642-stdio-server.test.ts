@@ -13,7 +13,7 @@ import { openSqliteMcpConnectors } from "../src/adapters/sqlite-mcp-connectors.j
 import { CONNECTORS_FAILED_NOTE } from "../src/domain/connector-sidecars.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import type { BrowserLiveStream } from "../src/ports.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 const SECRET = "Canary-local-env-value-42";
 const dirs: string[] = [];
