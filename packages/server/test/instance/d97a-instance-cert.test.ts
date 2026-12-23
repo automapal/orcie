@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { instanceCertSource, TLS_CERT_FILE } from "../src/adapters/instance-tls-cert.js";
-import { TLS_KEY_FILE } from "../src/adapters/instance-tls-key.js";
+import { instanceCertSource, TLS_CERT_FILE } from "../../src/adapters/instance-tls-cert.js";
+import { TLS_KEY_FILE } from "../../src/adapters/instance-tls-key.js";
 
 let dir: string | undefined;
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined; });
