@@ -103,7 +103,8 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
       </select>
       {pick !== current ? (
         <div className="ov-confirm" data-testid={`overview-confirm-${agent.id}`}>
-          {moving ? <p className="res-note">{tr("res.move", { name: agent.name, to })}</p> : null}
+          {/* #558 [automapal-orcie-fe]: another endpoint of the same local provider restarts the agent too (the server's switchProvider). */}
+          {moving || endpointMoving ? <p className="res-note" data-testid={`overview-move-${agent.id}`}>{tr("res.move", { name: agent.name, to })}</p> : null}
           <div className="row">
             <button type="button" className="primary" data-testid={`overview-save-${agent.id}`} disabled={busy} onClick={() => void save()}>{busy ? tr("res.saving") : tr("res.save")}</button>
             <button type="button" disabled={busy} onClick={() => { back(); setPick(current); }}>{tr("common.cancel")}</button>
