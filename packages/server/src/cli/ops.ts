@@ -143,10 +143,10 @@ export function imageTag(buildId: string | undefined): string {
   const t = buildId.replace(/\+/g, "-").replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 128);
   return /^[A-Za-z0-9_]/.test(t) ? t : `b${t.slice(0, 127)}`;
 }
-export interface Images { readonly agent: string; readonly browser: string; readonly codex: string; readonly gemini: string }
+export interface Images { readonly agent: string; readonly browser: string; readonly codex: string; readonly gemini: string; readonly connectors: string }
 export const imagesFor = (buildId: string | undefined): Images => {
   const t = imageTag(buildId);
-  return { agent: `orcie-agent:${t}`, browser: `orcie-browser:${t}`, codex: `orcie-agent-codex:${t}`, gemini: `orcie-agent-gemini:${t}` };
+  return { agent: `orcie-agent:${t}`, browser: `orcie-browser:${t}`, codex: `orcie-agent-codex:${t}`, gemini: `orcie-agent-gemini:${t}`, connectors: `orcie-connectors:${t}` };
 };
 /** A settings image of ours (any `orcie-agent:` tag) means "this build's"; anything else is the owner's own image, used as is. */
 const agentImageOf = (s: Settings, img: Images) => (s.image.startsWith("orcie-agent:") ? img.agent : s.image);
@@ -219,6 +219,9 @@ async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promi
   // A failed browser image does not stop setup: agents work without it, and only turning a browser on needs it.
   const b = await obtainImage(d, "packages/browser/Dockerfile", img.browser, label);
   if (!b.ok) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
+  // #642 slice 3 [automapal-orcie-be-2]: the connector sidecar's image, the same way: only local MCP connectors need it.
+  const k = await obtainImage(d, "packages/connectors/Dockerfile", img.connectors, label);
+  if (!k.ok) d.log("Building the connectors image failed (see above). Agents work; local MCP connectors will not start until setup builds it.");
   // P1: the Codex image. A failure does not stop setup: Claude agents work, and OpenAI is simply not offered.
   const c = await obtainImage(d, "packages/agent/Dockerfile.codex", img.codex, label);
   // Fails closed (lead on aa2d987): a failed rebuild drops the recorded image, so Codex agents never keep running on an older
@@ -474,7 +477,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
   // The agent image must rebuild or nothing starts; a failed Codex rebuild drops OpenAI (fails closed, as in bdbee23).
   if (s.mode === "docker" && d.buildId) {
     try {
-    const stale = [...(s.image.startsWith("orcie-agent:") ? [img.agent] : []), img.browser, ...(s.codexImage ? [img.codex] : []), ...(s.geminiImage ? [img.gemini] : [])];
+    const stale = [...(s.image.startsWith("orcie-agent:") ? [img.agent] : []), img.browser, img.connectors, ...(s.codexImage ? [img.codex] : []), ...(s.geminiImage ? [img.gemini] : [])];
     const old: string[] = [];
     for (const i of stale) if ((await imageBuild(d, i)) !== d.buildId) old.push(i);
     if (old.length) {
@@ -502,7 +505,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
     ...(d.stack ? { ORCIE_PEER_PORT: String(d.stack.peerPort) } : {}),
     ORCIE_PORT: String(s.port), ORCIE_HOST: "127.0.0.1", ORCIE_DATA_DIR: d.dataDir, ORCIE_WORKSPACE: d.workspaceId,
     ORCIE_WEB_DIR: join(d.root, "apps/web/dist"), ORCIE_MODEL: s.model, ORCIE_HR: "1", ...(s.mode === "docker" ? {
-      ORCIE_AGENT_IMAGE: agentImageOf(s, img), ORCIE_BROWSER_IMAGE: img.browser, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: img.codex } : {}), ...(s.geminiImage ? { ORCIE_GEMINI_IMAGE: img.gemini } : {}),
+      ORCIE_AGENT_IMAGE: agentImageOf(s, img), ORCIE_BROWSER_IMAGE: img.browser, ORCIE_CONNECTORS_IMAGE: img.connectors, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: img.codex } : {}), ...(s.geminiImage ? { ORCIE_GEMINI_IMAGE: img.gemini } : {}),
       ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
     } : {}),
     ...(s.lanPort ? { ORCIE_LAN_PORT: String(s.lanPort) } : {}),
@@ -758,7 +761,7 @@ export async function signInLink(d: Deps): Promise<string | undefined> {
 // ---------------------------------------------------------------- images
 
 /**
- * D48: `images prune` removes Orcie image tags of other builds (orcie-agent, orcie-agent-codex, orcie-agent-gemini, orcie-browser), and keeps this
+ * D48: `images prune` removes Orcie image tags of other builds (orcie-agent, orcie-agent-codex, orcie-agent-gemini, orcie-browser, orcie-connectors), and keeps this
  * build's. It never forces: Docker refuses to remove an image a container (of any install) still uses, and that is reported.
  * Only the owner runs it; nothing else in Orcie removes images.
  */
@@ -767,7 +770,7 @@ export async function imagesCommand(d: Deps, args: readonly string[]): Promise<n
   const keep = new Set(Object.values(imagesFor(d.buildId)));
   const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
   if (ls.code !== 0) { d.log("Docker isn't reachable."); return 1; }
-  const ours = ls.stdout.split("\n").map((x) => x.trim()).filter((x) => /^orcie-(agent|agent-codex|agent-gemini|browser):[A-Za-z0-9_.-]+$/.test(x));
+  const ours = ls.stdout.split("\n").map((x) => x.trim()).filter((x) => /^orcie-(agent|agent-codex|agent-gemini|browser|connectors):[A-Za-z0-9_.-]+$/.test(x));
   if (sub === "list" || sub === undefined) {
     for (const i of ours) d.log(`${keep.has(i) ? "this build " : "other      "} ${i}`);
     if (!ours.length) d.log("No Orcie images.");
@@ -841,7 +844,7 @@ export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<
 
   // 2. Images: every Orcie image, whatever build; Docker keeps any a container still uses (never --force).
   const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}\t{{.Size}}"]);
-  const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim().split("\t")).filter(([n]) => /^orcie-(agent|agent-codex|agent-gemini|browser):[A-Za-z0-9_.-]+$/.test(n ?? "")) : [];
+  const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim().split("\t")).filter(([n]) => /^orcie-(agent|agent-codex|agent-gemini|browser|connectors):[A-Za-z0-9_.-]+$/.test(n ?? "")) : [];
   if (images.length) {
     // Each image's build (D47 label), so the owner sees when they remove more than this install's: another install's images
     // that no container uses right now go too, and that install rebuilds them on its next `up`.
@@ -960,7 +963,7 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
   await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
   done.unshift(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed` : "server stopped");
   const ls = own ? { code: 1, stdout: "", stderr: "" } : await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
-  const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim()).filter((n) => /^orcie-(agent|agent-codex|agent-gemini|browser)[^\s]*:/.test(n)) : [];
+  const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim()).filter((n) => /^orcie-(agent|agent-codex|agent-gemini|browser|connectors)[^\s]*:/.test(n)) : [];
   let removed = 0;
   for (const n of images) if ((await d.run("docker", ["image", "rm", n])).code === 0) removed++;
   if (images.length) done.push(`${removed} of ${images.length} image(s) removed`);

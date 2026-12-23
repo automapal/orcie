@@ -37,6 +37,9 @@ mkdir -p "$out/tools"; cp tools/fetch-codex.sh tools/fetch-gemini.sh tools/fetch
 mkdir -p "$out/packages/browser"
 # chromium-policy.json is COPY'd by the Dockerfile; apparmor/orcie-browser is the profile the owner loads on the Docker host (D58a).
 ( cd packages/browser && tar --exclude node_modules -cf - Dockerfile src mcp/package.json mcp/package-lock.json seccomp chromium-policy.json apparmor/orcie-browser ) | ( cd "$out/packages/browser" && tar -xf - )
+# #642 slice 3: the connector sidecar image source (local MCP servers). [automapal-orcie-be-2]
+mkdir -p "$out/packages/connectors"
+( cd packages/connectors && tar -cf - Dockerfile src ) | ( cd "$out/packages/connectors" && tar -xf - )
 
 # Source maps: only the server bundles' (relative paths, checked by bundle-server.mjs); any other map is dropped.
 find "$out" -name '*.map' ! -path "$out/packages/server/dist/*" -delete

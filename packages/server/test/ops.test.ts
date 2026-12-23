@@ -155,6 +155,7 @@ describe("setup", () => {
     expect(w.ran.some((c) => c.startsWith("npm"))).toBe(false);
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile -t orcie-agent:0.0.38-abc1234 --label com.automapal.orcie.version=0.0.38+abc1234 .");
     expect(w.ran).toContain("docker build -f packages/browser/Dockerfile -t orcie-browser:0.0.38-abc1234 --label com.automapal.orcie.version=0.0.38+abc1234 .");
+    expect(w.ran).toContain("docker build -f packages/connectors/Dockerfile -t orcie-connectors:0.0.38-abc1234 --label com.automapal.orcie.version=0.0.38+abc1234 ."); // #642 slice 3
   });
   it("docker mode: builds the agent image and starts with the image set, signed in to nothing (D59, #234)", async () => {
     const w = world();
@@ -584,19 +585,19 @@ describe("up and images from another build (lead on 0.0.37)", () => {
   it("setup labels every image it builds with this build, and up passes ORCIE_BUILD and ORCIE_VERSION", async () => {
     const { w } = labelled({});
     expect(await setup(w.deps)).toBe(0);
-    for (const f of ["packages/agent/Dockerfile ", "packages/browser/Dockerfile ", "packages/agent/Dockerfile.codex ", "packages/agent/Dockerfile.gemini "])
+    for (const f of ["packages/agent/Dockerfile ", "packages/browser/Dockerfile ", "packages/connectors/Dockerfile ", "packages/agent/Dockerfile.codex ", "packages/agent/Dockerfile.gemini "])
       expect(w.ran.find((c) => c.includes(`-f ${f}`))).toContain(`--label com.automapal.orcie.version=${BUILD}`);
     expect(w.spawned.at(-1)).toMatchObject({ ORCIE_BUILD: BUILD, ORCIE_VERSION: "0.0.38" });
   });
   it("images from this build: up builds nothing", async () => {
-    const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
+    const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
     expect(await up(w.deps)).toBe(0);
     expect(builds).toEqual([]);
   });
   it("#579: setup keeps images already labelled with this build and builds only the others", async () => {
     const { w, builds } = labelled({ [T.agent]: BUILD, [T.codex]: BUILD });
     expect(await setup(w.deps)).toBe(0);
-    expect(builds).toEqual(["packages/browser/Dockerfile", "packages/agent/Dockerfile.gemini"]);
+    expect(builds).toEqual(["packages/browser/Dockerfile", "packages/connectors/Dockerfile", "packages/agent/Dockerfile.gemini"]);
   });
   /** A registry: `pull` of a name in `published` succeeds and gives it that label. */
   function withRegistry(w: ReturnType<typeof labelled>, labels: Record<string, string>, published: Record<string, string>) {
@@ -611,7 +612,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
   it("#581: a release pulls its prebuilt images, keeps one only when its label is this build, and builds the rest", async () => {
     const labels: Record<string, string> = {};
     const r = withRegistry(labelled(labels), labels, {
-      [`ghcr.io/automapal/${T.agent}`]: BUILD, [`ghcr.io/automapal/${T.browser}`]: BUILD,
+      [`ghcr.io/automapal/${T.agent}`]: BUILD, [`ghcr.io/automapal/${T.browser}`]: BUILD, [`ghcr.io/automapal/${T.connectors}`]: BUILD,
       [`ghcr.io/automapal/${T.codex}`]: "0.0.37+55f1450", // published, but another build: never used
     });
     expect(await setup(r.w.deps)).toBe(0);
@@ -627,7 +628,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(w.ran.some((c) => c.startsWith("docker pull"))).toBe(false);
   });
   it("an older image: up rebuilds the images, says why, and starts on them", async () => {
-    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
+    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
     expect(await up(w.deps)).toBe(0);
     expect(w.logs.join("\n")).toMatch(/not from this Orcie \(0\.0\.38\+abc1234\): orcie-agent:0\.0\.38-abc1234\. Rebuilding/);
     expect(builds).toContain("packages/agent/Dockerfile");
@@ -635,7 +636,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
   });
   it("D142: while up rebuilds the images it marks the build (so `wait` and `status` can say so), and the mark is gone after, built or failed", async () => {
     const mark = (w: { deps: Deps }) => existsSync(buildingMark(w.deps));
-    const ok = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
+    const ok = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
     const seen: boolean[] = []; const run = ok.w.deps.run.bind(ok.w.deps);
     (ok.w.deps as { run: unknown }).run = (async (...a: Parameters<typeof run>) => { if (a[0] === "docker" && a[1][0] === "build") { seen.push(mark(ok.w)); if (ok.w.spawned.length === 0) throw new Error("the server must be started before the images are rebuilt (#179)"); } return run(...a); }) as typeof run;
     expect(await up(ok.w.deps)).toBe(0);
@@ -651,7 +652,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(await up(agent.w.deps)).toBe(1); // #179: the server listens first, so the page is up; up still fails and says what to do
     expect(agent.w.logs.join("\n")).toMatch(/Run `\.\/orcie setup`/);
     expect(agent.w.spawned).toHaveLength(1);
-    const codex = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: "0.0.37+55f1450" }, ["packages/agent/Dockerfile.codex"]);
+    const codex = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: "0.0.37+55f1450" }, ["packages/agent/Dockerfile.codex"]);
     expect(await up(codex.w.deps)).toBe(0);
     expect(readSettings(codex.w.deps)?.codexImage).toBeUndefined();
     expect(codex.builds.filter((b) => b === "packages/agent/Dockerfile.codex")).toHaveLength(1); // not tried again in the same up
@@ -662,11 +663,11 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     const { w } = labelled({});
     w.deps = { ...w.deps, mirrors };
     expect(await setup(w.deps)).toBe(0);
-    for (const f of ["packages/agent/Dockerfile ", "packages/browser/Dockerfile ", "packages/agent/Dockerfile.codex ", "packages/agent/Dockerfile.gemini "])
+    for (const f of ["packages/agent/Dockerfile ", "packages/browser/Dockerfile ", "packages/connectors/Dockerfile ", "packages/agent/Dockerfile.codex ", "packages/agent/Dockerfile.gemini "])
       expect(w.ran.find((c) => c.includes(`-f ${f}`))).toContain(`--label com.automapal.orcie.version=${BUILD} ${args} .`);
     // up adding a missing image uses them too.
     await down(w.deps);
-    const later = labelled({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD });
+    const later = labelled({ [T.agent]: BUILD, [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD });
     later.w.deps = { ...later.w.deps, mirrors };
     withoutGemini();
     expect(await up(later.w.deps)).toBe(0);
@@ -677,7 +678,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(await setup(bad.w.deps)).not.toBe(0);
     expect(bad.builds).toEqual([]);
     expect(bad.w.logs.join("\n")).toContain("ORCIE_NPM_REGISTRY must be a plain http(s) address");
-    const badUp = labelled({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD });
+    const badUp = labelled({ [T.agent]: BUILD, [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD });
     badUp.w.deps = { ...badUp.w.deps, mirrors: mirrorsFromEnv({ ORCIE_APT_MIRROR: "ftp://apt.example.org" }) };
     withoutGemini();
     await up(badUp.w.deps);
@@ -687,7 +688,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
   const withoutGemini = () => { const f = join(dataDir, "settings.json"); const j = JSON.parse(readFileSync(f, "utf8")); delete j.geminiImage; writeFileSync(f, JSON.stringify(j)); };
   const GEM = "packages/agent/Dockerfile.gemini";
   it("an install that never had Gemini: up builds its image once, records it, and starts the server offering it", async () => {
-    const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD });
+    const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD });
     withoutGemini();
     expect(await up(w.deps)).toBe(0);
     expect(builds).toEqual([GEM]);
@@ -700,14 +701,14 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(builds).toEqual([GEM]); // recorded: not built again
   });
   it("a stale rebuild that builds an image settings never recorded records it, so it isn't built a second time", async () => {
-    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.codex]: BUILD });
+    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD });
     withoutGemini();
     expect(await up(w.deps)).toBe(0);
     expect(builds.filter((b) => b === GEM)).toHaveLength(1);
     expect(readSettings(w.deps)?.geminiImage).toBe("orcie-agent-gemini:1");
   });
   it("a Gemini build that fails is tried once per build: up starts without it, does not retry, and setup tries again", async () => {
-    const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD }, [GEM]);
+    const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD }, [GEM]);
     withoutGemini();
     expect(await up(w.deps)).toBe(0);
     expect(w.logs.join("\n")).toMatch(/Building the Gemini agent image failed.*run `\.\/orcie setup` to try again/);
@@ -721,10 +722,10 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(builds.filter((b) => b === GEM).length).toBeGreaterThan(1); // setup builds every image again, whatever was tried
   });
   it("already running this build without Gemini: up adds it and restarts, so the page offers it", async () => {
-    const first = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
+    const first = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
     expect(await up(first.w.deps)).toBe(0);
     withoutGemini();
-    const { w, builds } = labelled({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD });
+    const { w, builds } = labelled({ [T.agent]: BUILD, [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD });
     // the same server is still running, on this build
     for (const pid of first.w.alive) w.alive.add(pid);
     w.healthy.value = true;
@@ -812,7 +813,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
 describe("D48: two installs on one machine never touch each other", () => {
   it("image tags are by build: + becomes -, the full id stays in the label; no build id keeps :1", () => {
     expect(imageTag("0.0.40+a2c0442e5f")).toBe("0.0.40-a2c0442e5f");
-    expect(imagesFor("dev+" + "a".repeat(40))).toEqual({ agent: `orcie-agent:dev-${"a".repeat(40)}`, browser: `orcie-browser:dev-${"a".repeat(40)}`, codex: `orcie-agent-codex:dev-${"a".repeat(40)}`, gemini: `orcie-agent-gemini:dev-${"a".repeat(40)}` });
+    expect(imagesFor("dev+" + "a".repeat(40))).toEqual({ agent: `orcie-agent:dev-${"a".repeat(40)}`, browser: `orcie-browser:dev-${"a".repeat(40)}`, codex: `orcie-agent-codex:dev-${"a".repeat(40)}`, gemini: `orcie-agent-gemini:dev-${"a".repeat(40)}`, connectors: `orcie-connectors:dev-${"a".repeat(40)}` });
     expect(imagesFor(undefined).agent).toBe("orcie-agent:1");
     expect(imageTag("0.0.40+x".repeat(40)).length).toBeLessThanOrEqual(128);
   });
@@ -849,7 +850,7 @@ describe("D48: two installs on one machine never touch each other", () => {
     expect(await setup(w.deps)).toBe(0);
     const ns = readSettings(w.deps)!.dockerNamespace;
     expect(ns).toBe(namespaceFor(dataDir));
-    expect(w.spawned.at(-1)).toMatchObject({ ORCIE_DOCKER_NAMESPACE: ns, ORCIE_AGENT_IMAGE: "orcie-agent:0.0.41-abc1234", ORCIE_BROWSER_IMAGE: "orcie-browser:0.0.41-abc1234", ORCIE_CODEX_IMAGE: "orcie-agent-codex:0.0.41-abc1234" });
+    expect(w.spawned.at(-1)).toMatchObject({ ORCIE_DOCKER_NAMESPACE: ns, ORCIE_AGENT_IMAGE: "orcie-agent:0.0.41-abc1234", ORCIE_BROWSER_IMAGE: "orcie-browser:0.0.41-abc1234", ORCIE_CONNECTORS_IMAGE: "orcie-connectors:0.0.41-abc1234", ORCIE_CODEX_IMAGE: "orcie-agent-codex:0.0.41-abc1234" });
     expect(w.spawned.at(-1)!["ORCIE_WORKSPACE"]).toBe("default"); // the data key is unchanged
   });
   it("an install from before D48 (no namespace in its settings) gets one at its next up, keeping everything else", async () => {

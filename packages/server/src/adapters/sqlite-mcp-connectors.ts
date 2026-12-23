@@ -10,7 +10,12 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 /** A header the server sends, built from a vault entry at call time: `{ entry, bearer }` gives "Bearer <secret>". */
 export interface HeaderSecret { readonly entry: string; readonly bearer?: boolean }
 export interface ConnectorTool { readonly name: string; readonly description?: string; readonly inputSchema: unknown; readonly annotations?: unknown }
-export interface ConnectorRow { readonly name: string; readonly url: string; readonly headers: Readonly<Record<string, HeaderSecret>>; readonly tools: readonly ConnectorTool[]; readonly refreshedAt: string }
+/**
+ * #642 slice 3: a local (stdio) connector as the owner approved it: the command, its args, each env name's vault entry (never a
+ * value) and the pin of {command, args, env names}. A stdio row has url "". Author: [automapal-orcie-be-2].
+ */
+export interface StdioDef { readonly command: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, { readonly entry: string }>>; readonly pin: string }
+export interface ConnectorRow { readonly name: string; readonly url: string; readonly headers: Readonly<Record<string, HeaderSecret>>; readonly tools: readonly ConnectorTool[]; readonly refreshedAt: string; readonly stdio?: StdioDef }
 export interface AgentConnector { readonly server: string; readonly tools: readonly string[] }
 
 export interface McpConnectorStore {
@@ -27,7 +32,15 @@ export interface McpConnectorStore {
 }
 
 const json = <T>(t: string, fallback: T): T => { try { return JSON.parse(t) as T; } catch { return fallback; } }; // a bad row: nothing
-type Raw = { name: string; url: string; headers: string; tools: string; refreshed_at: string };
+type Raw = { name: string; url: string; headers: string; tools: string; refreshed_at: string; stdio: string | null };
+const toStdio = (t: string | null): StdioDef | undefined => {
+  const v = t ? json<unknown>(t, undefined) : undefined;
+  if (typeof v !== "object" || v === null) return undefined;
+  const d = v as Record<string, unknown>;
+  if (typeof d["command"] !== "string" || typeof d["pin"] !== "string" || !Array.isArray(d["args"]) || d["args"].some((a) => typeof a !== "string")) return undefined;
+  const env = typeof d["env"] === "object" && d["env"] !== null && !Array.isArray(d["env"]) ? d["env"] as Record<string, { entry: string }> : {};
+  return { command: d["command"], args: d["args"] as string[], pin: d["pin"], env: Object.fromEntries(Object.entries(env).filter(([, e]) => typeof e?.entry === "string")) };
+};
 const toRow = (r: Raw): ConnectorRow => {
   const tools = json<unknown>(r.tools, []);
   const headers = json<unknown>(r.headers, {});
@@ -35,6 +48,7 @@ const toRow = (r: Raw): ConnectorRow => {
     name: r.name, url: r.url, refreshedAt: r.refreshed_at,
     tools: Array.isArray(tools) ? (tools as ConnectorTool[]).filter((t) => typeof t?.name === "string") : [],
     headers: typeof headers === "object" && headers !== null && !Array.isArray(headers) ? (headers as Record<string, HeaderSecret>) : {},
+    ...(toStdio(r.stdio) ? { stdio: toStdio(r.stdio)! } : {}),
   };
 };
 
@@ -48,15 +62,17 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
       refreshed_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS agent_mcp (agent_id TEXT NOT NULL, server TEXT NOT NULL, tools TEXT NOT NULL, PRIMARY KEY (agent_id, server));
   `);
-  const getQ = db.prepare("SELECT name, url, headers, tools, refreshed_at FROM mcp_connectors WHERE name=?");
-  const listQ = db.prepare("SELECT name, url, headers, tools, refreshed_at FROM mcp_connectors ORDER BY name");
+  // #642 slice 3: the stdio definition, added to a slice 2 table in place.
+  if (!(db.prepare("PRAGMA table_info(mcp_connectors)").all() as { name: string }[]).some((c) => c.name === "stdio")) db.exec("ALTER TABLE mcp_connectors ADD COLUMN stdio TEXT");
+  const getQ = db.prepare("SELECT name, url, headers, tools, refreshed_at, stdio FROM mcp_connectors WHERE name=?");
+  const listQ = db.prepare("SELECT name, url, headers, tools, refreshed_at, stdio FROM mcp_connectors ORDER BY name");
   const agentQ = db.prepare("SELECT server, tools FROM agent_mcp WHERE agent_id=? ORDER BY server");
   return {
     get: (n) => { const r = getQ.get(n) as Raw | undefined; return r ? toRow(r) : undefined; },
     list: () => (listQ.all() as Raw[]).map(toRow),
     put: (row) => {
-      db.prepare("INSERT OR REPLACE INTO mcp_connectors (name, url, headers, tools, refreshed_at) VALUES (?,?,?,?,?)")
-        .run(row.name, row.url, JSON.stringify(row.headers), JSON.stringify(row.tools), row.refreshedAt);
+      db.prepare("INSERT OR REPLACE INTO mcp_connectors (name, url, headers, tools, refreshed_at, stdio) VALUES (?,?,?,?,?,?)")
+        .run(row.name, row.url, JSON.stringify(row.headers), JSON.stringify(row.tools), row.refreshedAt, row.stdio ? JSON.stringify(row.stdio) : null);
     },
     agent: (a) => (agentQ.all(a) as { server: string; tools: string }[]).map((r) => {
       const t = json<unknown>(r.tools, []);
