@@ -288,7 +288,9 @@ export class ApiError extends Error {
       /** #642: with 409 `skills_refused`, which picked skills can't be copied and why (the server's words, shown as plain text). */
       readonly refused?: readonly SkillRefusal[];
       /** #642 slice 2: with 409 `header_unmapped`, the headers still without a vault entry; with 409 `tool_unknown`, the tools gone. */
-      readonly headers?: readonly string[]; readonly tools?: readonly string[] }) { super(`request failed (${status})`); }
+      readonly headers?: readonly string[]; readonly tools?: readonly string[];
+      /** #642 slice 3: with 409 `env_unmapped`, the env names of a local connector still without a vault entry. */
+      readonly env?: readonly string[] }) { super(`request failed (${status})`); }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -459,7 +461,7 @@ function peerBudgetOf(v: unknown): PeerBudgetView | undefined {
   return pctOk(n, SHARED_AGENT_LIMITS.peerBudgetTotalPctMax) ? { totalPct: n } : undefined;
 }
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[] } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[] } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -476,7 +478,8 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
       : code === "room_members_not_granted" ? { members: namesOf(body?.members) }
       : code === "skills_refused" ? { refused: skillRefusalsOf((body as { refused?: unknown }).refused) }
       : code === "header_unmapped" ? { headers: wordsOf((body as { headers?: unknown }).headers) }
-      : code === "tool_unknown" ? { tools: wordsOf((body as { tools?: unknown }).tools) } : undefined;
+      : code === "tool_unknown" ? { tools: wordsOf((body as { tools?: unknown }).tools) }
+      : code === "env_unmapped" ? { env: wordsOf((body as { env?: unknown }).env) } : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
 }
@@ -526,7 +529,7 @@ function mcpToolOf(x: unknown): McpToolView | undefined {
 }
 /** A connected connector as the page may show it: its host only, header names mapped to vault entry ids, never a value. */
 export function mcpConnectorOf(x: unknown): McpConnectorView | undefined {
-  const c = x as { name?: unknown; host?: unknown; headers?: unknown; tools?: unknown; refreshedAt?: unknown } | null;
+  const c = x as { name?: unknown; host?: unknown; headers?: unknown; tools?: unknown; refreshedAt?: unknown; transport?: unknown; command?: unknown; args?: unknown; env?: unknown; changed?: unknown } | null;
   if (!c || typeof c.name !== "string" || c.name === "" || typeof c.host !== "string") return undefined;
   const headers: Record<string, { entry: string; bearer?: boolean }> = {};
   if (c.headers && typeof c.headers === "object" && !Array.isArray(c.headers)) {
@@ -536,15 +539,28 @@ export function mcpConnectorOf(x: unknown): McpConnectorView | undefined {
     }
   }
   const tools = Array.isArray(c.tools) ? c.tools.map(mcpToolOf).filter((t): t is McpToolView => t !== undefined) : [];
-  return { name: c.name, host: c.host, headers, tools, refreshedAt: typeof c.refreshedAt === "string" ? c.refreshedAt : "" };
+  // #642 slice 3: a local (stdio) connector carries its approved pin (command, args) and env name → vault entry; never a value.
+  const env: Record<string, { entry: string }> = {};
+  if (c.env && typeof c.env === "object" && !Array.isArray(c.env)) {
+    for (const [n, m] of Object.entries(c.env as Record<string, unknown>)) {
+      const o = m as { entry?: unknown } | null;
+      if (o && typeof o.entry === "string") env[n] = { entry: o.entry };
+    }
+  }
+  const stdio = c.transport === "stdio";
+  return { name: c.name, host: c.host, headers, tools, refreshedAt: typeof c.refreshedAt === "string" ? c.refreshedAt : "",
+    ...(stdio ? { transport: "stdio" as const } : c.transport === "http" ? { transport: "http" as const } : {}),
+    ...(stdio && typeof c.command === "string" ? { command: c.command, args: strList(c.args) } : {}),
+    ...(stdio ? { env } : {}), ...(c.changed === true ? { changed: true } : {}) };
 }
 function mcpServerOf(x: unknown): McpServerView | undefined {
-  const s = x as { name?: unknown; transport?: unknown; host?: unknown; envNames?: unknown; headerNames?: unknown; source?: unknown; refused?: unknown } | null;
+  const s = x as { name?: unknown; transport?: unknown; host?: unknown; envNames?: unknown; headerNames?: unknown; source?: unknown; refused?: unknown; command?: unknown; args?: unknown } | null;
   if (!s || typeof s.name !== "string" || s.name === "" || (s.transport !== "http" && s.transport !== "sse" && s.transport !== "stdio")) return undefined;
   const src = s.source as { kind?: unknown; folder?: unknown } | null;
   const source: McpServerView["source"] = src?.kind === "folder" && typeof src.folder === "string" ? { kind: "folder", folder: src.folder } : { kind: "user" };
   return { name: s.name, transport: s.transport, ...(typeof s.host === "string" && s.host !== "" ? { host: s.host } : {}), envNames: strList(s.envNames), headerNames: strList(s.headerNames),
-    source, ...(typeof s.refused === "string" ? { refused: s.refused } : {}) };
+    source, ...(typeof s.refused === "string" ? { refused: s.refused } : {}),
+    ...(s.transport === "stdio" && typeof s.command === "string" ? { command: s.command, args: strList(s.args) } : {}) };
 }
 /** #642 slice 2: the connectors view; a malformed server or connector is dropped, never shown half-read. */
 export function localMcpOf(v: unknown): LocalMcpView {
@@ -2069,10 +2085,13 @@ export class Api {
     const q = agentId !== undefined ? `?${new URLSearchParams({ agentId: Api.id(agentId) }).toString()}` : "";
     return localMcpOf(await this.call<unknown>("GET", `/api/local/mcp${q}`));
   }
-  /** #642 slice 2: connect (or reconnect) a connector: each header the server needs mapped to a vault entry id; lists its tools. */
-  async refreshMcpConnector(name: string, secrets?: RefreshMcpBody["secrets"]): Promise<RefreshMcpView> {
+  /**
+   * #642 slice 2: connect (or reconnect) a connector: each header the server needs mapped to a vault entry id; lists its tools.
+   * Slice 3: a local (stdio) one maps each env name instead and names the agent, whose connector sidecar runs the probe.
+   */
+  async refreshMcpConnector(name: string, secrets?: RefreshMcpBody["secrets"], agentId?: string): Promise<RefreshMcpView> {
     if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "bad_name");
-    const body: RefreshMcpBody = secrets ? { secrets } : {};
+    const body: RefreshMcpBody = { ...(secrets ? { secrets } : {}), ...(agentId !== undefined ? { agentId: Api.id(agentId) } : {}) };
     const r = await this.call<unknown>("POST", `/api/mcp-connectors/${encodeURIComponent(name)}/refresh`, body);
     const c = mcpConnectorOf(r);
     if (!c) throw new Error("bad connector answer");

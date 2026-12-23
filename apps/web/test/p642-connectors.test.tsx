@@ -156,6 +156,97 @@ describe("#642 connectors: agent section", () => {
   });
 });
 
+// #642 slice 3 (web): local (stdio) connectors, probed in the agent's connector sidecar, env names mapped to vault entries.
+const local = (name: string, extra: object = {}) => ({ name, transport: "stdio", envNames: ["API_KEY", "REGION"], headerNames: [], source: { kind: "user" }, command: "npx", args: ["-y", "@acme/mcp", "--label", "my notes"], ...extra });
+const localConn = (name: string, tools: object[], extra: object = {}) => ({ name, host: "", transport: "stdio", command: "npx", args: ["-y", "@acme/mcp", "--label", "my notes"], headers: {}, env: { API_KEY: { entry: "v_entry00001" }, REGION: { entry: "v_entry00002" } }, tools, refreshedAt: "2026-12-22T10:00:00Z", ...extra });
+
+describe("#642 slice 3: local (stdio) connectors", () => {
+  it("api keeps the pin, env mapping and changed flag; refresh names the agent and reads env_unmapped", async () => {
+    const { api, calls } = fakeApi((m, u) => {
+      if (m === "GET") return json({ servers: [local("acme", { command: 5 })], connectors: [localConn("acme", [], { changed: true, env: { API_KEY: { entry: "v_entry00001" }, BAD: { value: "s3cret" } } })] });
+      if (u.endsWith("/gone/refresh")) return json({ error: "x", code: "env_unmapped", env: ["REGION", 7] }, 409);
+      return json({ ...localConn("acme", [tool("a")]), dropped: [] });
+    });
+    await api.session();
+    const v = await api.localMcp("a1");
+    expect(v.servers[0]!.command).toBeUndefined();
+    expect(v.connectors[0]).toMatchObject({ transport: "stdio", command: "npx", args: ["-y", "@acme/mcp", "--label", "my notes"], env: { API_KEY: { entry: "v_entry00001" } }, changed: true });
+    expect(JSON.stringify(v.connectors[0])).not.toContain("s3cret");
+    const ok = await api.refreshMcpConnector("acme", { API_KEY: { entry: "v_entry00001" } }, "a1");
+    expect(JSON.parse(calls[1]!.body!)).toEqual({ secrets: { API_KEY: { entry: "v_entry00001" } }, agentId: "a1" });
+    expect(ok.transport).toBe("stdio");
+    const err = await api.refreshMcpConnector("gone", undefined, "a1").catch((e: unknown) => e);
+    expect(calls[2]!.body).toBe(JSON.stringify({ agentId: "a1" }));
+    expect((err as ApiError).extra?.env).toEqual(["REGION"]);
+  });
+
+  it("shows the command, maps every env name (no bearer), and connects through the agent's sidecar", async () => {
+    const { api, calls } = fakeApi((m) => {
+      if (m === "GET") return json({ servers: [local("acme")], connectors: [] });
+      if (m === "POST") return json({ ...localConn("acme", [tool("note")]), dropped: [] });
+      return undefined;
+    });
+    await mount(api);
+    const row = await screen.findByTestId("connector");
+    expect(within(row).getByTestId("connector-meta").textContent).toContain("Local command");
+    expect(within(row).getByTestId("connector-command").textContent).toBe('Command: npx -y @acme/mcp --label "my notes"');
+    expect(within(row).getByTestId("connector-local").textContent).toContain("Ada");
+    expect(within(row).queryByTestId("connector-bearer")).toBeNull();
+    expect(within(row).getAllByTestId("connector-header").map((h) => h.textContent)).toEqual([expect.stringContaining("Setting API_KEY"), expect.stringContaining("Setting REGION")]);
+    const connect = within(row).getByTestId("connector-connect") as HTMLButtonElement;
+    const [k, r] = within(row).getAllByTestId("connector-entry") as HTMLSelectElement[];
+    fireEvent.change(k!, { target: { value: "v_entry00001" } });
+    expect(connect.disabled).toBe(true);
+    expect(within(row).getByTestId("connector-unmapped").textContent).toContain("every setting");
+    fireEvent.change(r!, { target: { value: "v_entry00002" } });
+    fireEvent.click(connect);
+    await within(row).findByTestId("connector-tool-pick");
+    expect(JSON.parse(calls.find((c) => c.method === "POST")!.body!)).toEqual({ secrets: { API_KEY: { entry: "v_entry00001" }, REGION: { entry: "v_entry00002" } }, agentId: "a1" });
+    expect(within(row).getByTestId("connector-secrets").textContent).toBe("Secrets: API_KEY → linear (me@x), REGION → github (bot)");
+    expect(within(row).queryByTestId("connector-local")).toBeNull();
+  });
+
+  it("a changed config keeps the approved command until Refresh; env_unmapped opens the mapping; a failed start says so", async () => {
+    let answer: Response = json({ error: "x", code: "env_unmapped", env: ["TOKEN"] }, 409);
+    const { api, calls } = fakeApi((m) => {
+      if (m === "GET") return json({ servers: [local("acme", { args: ["-y", "@acme/mcp@2"], envNames: ["API_KEY", "REGION", "TOKEN"] })], connectors: [localConn("acme", [tool("note")], { changed: true })] });
+      if (m === "POST") return answer;
+      return undefined;
+    });
+    await mount(api);
+    const row = await screen.findByTestId("connector");
+    expect(within(row).getByTestId("connector-command").textContent).toContain('--label "my notes"');
+    expect(within(row).getByTestId("connector-changed").textContent).toBe("Your Claude Code setup changed this server. Ada keeps using the approved command above until you Refresh tools. New command: npx -y @acme/mcp@2");
+    fireEvent.click(within(row).getByTestId("connector-refresh"));
+    expect((await within(row).findByTestId("connector-error")).textContent).toContain("TOKEN");
+    expect(calls.find((c) => c.method === "POST")!.body).toBe(JSON.stringify({ agentId: "a1" }));
+    expect(within(row).getAllByTestId("connector-header").map((h) => h.dataset["header"])).toEqual(["API_KEY", "REGION", "TOKEN"]);
+    fireEvent.click(within(row).getByTestId("connector-remap-cancel"));
+    answer = json({ error: "x", code: "connector_failed" }, 502);
+    fireEvent.click(within(row).getByTestId("connector-refresh"));
+    await waitFor(() => expect(within(row).getByTestId("connector-error").textContent).toContain("connector container"));
+  });
+
+  it("change secrets starts from the env mapping; a pin whose server is gone says so", async () => {
+    const { api } = fakeApi((m) => m === "GET" ? json({ servers: [], connectors: [localConn("acme", [tool("note")], { changed: true })] }) : undefined);
+    await mount(api);
+    const row = await screen.findByTestId("connector");
+    expect(within(row).getByTestId("connector-changed").textContent).toContain("no longer in your Claude Code setup");
+    fireEvent.click(within(row).getByTestId("connector-remap"));
+    expect((within(row).getAllByTestId("connector-entry") as HTMLSelectElement[]).map((s) => s.value)).toEqual(["v_entry00001", "v_entry00002"]);
+  });
+
+  it("zh-CN labels a local connector", async () => {
+    act(() => setLocale("zh-CN"));
+    const { api } = fakeApi((m) => m === "GET" ? json({ servers: [local("acme")], connectors: [] }) : undefined);
+    await mount(api);
+    const row = await screen.findByTestId("connector");
+    expect(within(row).getByTestId("connector-meta").textContent).toContain("本地命令");
+    expect(within(row).getByTestId("connector-command").textContent).toContain("命令：");
+    expect(within(row).getAllByTestId("connector-header")[0]!.textContent).toContain("设置 API_KEY");
+  });
+});
+
 describe("#642 connectors: Settings page", () => {
   const agents = { agents: [
     { id: "a1", name: "Ada", kind: "container", providerId: "claude", dmId: "dm-a1", profile: {}, org: {} },
@@ -264,6 +355,14 @@ describe("#642 connectors: Settings page", () => {
     const before = calls.length;
     await expect(api.forgetMcpConnector("../x")).rejects.toMatchObject({ code: "bad_name" });
     expect(calls).toHaveLength(before);
+  });
+
+  it("shows a local connector as Local, not an empty host", async () => {
+    const { api } = fakeApi((m, u) => u === "/api/agents" ? json(agents) : u.startsWith("/api/local/mcp") ? json({ servers: [], connectors: [localConn("acme", [tool("note")])], picked: [] }) : undefined);
+    await api.session();
+    render(<ConnectorsSettingsSection api={api} onSignedOut={() => undefined} />);
+    const row = await screen.findByTestId("connectors-settings-row");
+    expect(row.textContent).toContain("· Local ·");
   });
 
   it("zh-CN joins names with 、 (common.listSep)", async () => {
