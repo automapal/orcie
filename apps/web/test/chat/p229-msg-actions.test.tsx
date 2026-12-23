@@ -69,4 +69,9 @@ describe("#229 message actions are 44px targets", () => {
     expect(rule(".post-tools")).toMatch(/bottom:\s*100%/);
     expect(rule(".post-tools")).not.toMatch(/(^|;)\s*top:/);
   });
+  it("the first post's bar opens below it, where the scroller cannot cut it off", () => {
+    const r = rule(".pane-items > .post:nth-child(1 of .post) .post-tools");
+    expect(r).toMatch(/top:\s*100%/);
+    expect(r).toMatch(/bottom:\s*auto/);
+  });
 });

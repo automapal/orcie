@@ -107,5 +107,39 @@ for (const locale of ["en", "zh-CN"] as const) for (const width of [1280, 390] a
     await expect(reply.getByTestId("connected-untrusted")).toBeVisible({ timeout: 20_000 });
     await checkMark(page, reply, "connected-untrusted", zh ? /外部服务/ : /This reply comes from an outside service\./, zh);
     await info.attach(`untrusted-${tag}`, { body: await page.screenshot(), contentType: "image/png" });
+
+    // 4. The first post of a short conversation, at the top of the scroller: its actions open below it, not cut off above.
+    await page.route((u) => u.pathname === `/api/conversations/${ECHO_DM}/messages`, async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const body = (await (await route.fetch()).json()) as { messages: { text: string }[] };
+      return json(route, { ...body, messages: body.messages.filter((m) => m.text === text || m.text === `echo: ${text}`) });
+    });
+    await page.reload();
+    const first = page.getByTestId("message").first();
+    await expect(first).toContainText(text, { timeout: 20_000 });
+    await expect(page.getByTestId("message")).toHaveCount(2);
+    const list = page.getByTestId("message-list");
+    expect(await list.evaluate((e) => e.scrollTop)).toBe(0);
+    await first.getByTestId("copy-text").focus();
+    const firstBar = first.locator(".post-tools");
+    await expect(firstBar).toBeVisible();
+    const fb = (await firstBar.boundingBox())!;
+    const lb = (await list.boundingBox())!;
+    const fh = (await first.locator(".post-head").boundingBox())!;
+    expect(fb.y, "first post's actions cut off at the top").toBeGreaterThanOrEqual(lb.y);
+    expect(fb.y + fb.height, "first post's actions cut off at the bottom").toBeLessThanOrEqual(lb.y + lb.height);
+    expect(fb.y, "first post's actions over its header").toBeGreaterThanOrEqual(fh.y + fh.height - 1);
+    // Every button is really reachable there (on top, not under the next post).
+    for (const b of await first.locator(".post-tools button").all()) {
+      const bb = (await b.boundingBox())!;
+      expect(await b.evaluate((e, p) => e.contains(document.elementFromPoint(p.x, p.y)), { x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 })).toBe(true);
+    }
+    await info.attach(`first-${tag}`, { body: await page.screenshot(), contentType: "image/png" });
+    await page.keyboard.press("Escape");
+    // The second post's bar still opens above it.
+    await page.getByTestId("message").nth(1).getByTestId("copy-text").focus();
+    const sb = (await page.getByTestId("message").nth(1).locator(".post-tools").boundingBox())!;
+    const sh = (await page.getByTestId("message").nth(1).locator(".post-head").boundingBox())!;
+    expect(sb.y + sb.height).toBeLessThanOrEqual(sh.y + 1);
   });
 }

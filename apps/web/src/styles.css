@@ -230,6 +230,9 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .post-tools { position: absolute; bottom: 100%; right: 20px; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); box-shadow: 0 2px 8px rgba(0,0,0,.12); opacity: 0; pointer-events: none; }
 .post-actions-open .post-tools, .post-tools:focus-within { opacity: 1; pointer-events: auto; }
 @media (hover: hover) { .post:hover .post-tools, .post:focus-within .post-tools { opacity: 1; pointer-events: auto; } }
+/* [automapal-orcie-frontend] #229: the first post of a list has nothing above it, so a bar above it is cut off by the scroller at the top.
+   Its bar opens below the post instead, over the next post (z-index), and never over its own header. */
+.pane-items > .post:nth-child(1 of .post) .post-tools { bottom: auto; top: 100%; z-index: 2; }
 /* #229: each action is at least 44px square, the smallest target a finger or a shaky hand can hit (it was 25px tall). */
 .post-tools button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .post-tools button:hover, .post-tools button:focus-visible { background: color-mix(in srgb, var(--fg) 8%, transparent); }
