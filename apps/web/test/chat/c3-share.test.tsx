@@ -119,6 +119,15 @@ describe("C3 share screen: sharing, unsharing and the share's budget", () => {
     fireEvent.click(screen.getAllByTestId("share-toggle")[0]!);
     await waitFor(() => expect(bodies).toEqual([{ budgetPct: 100 }]));
   });
+  // [automapal-orcie-be-2] The box follows the budget the server saved (no effect does it after mount, so a number typed at once stays).
+  it("after a share the budget box shows the percent the server saved", async () => {
+    await open(server({ put: () => json({ ...ADA, shared: true, budgetPct: 30 }) }));
+    const box = screen.getAllByTestId("share-budget")[0] as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "20" } });
+    expect(box.value).toBe("20");
+    fireEvent.click(screen.getAllByTestId("share-toggle")[0]!);
+    await waitFor(() => expect((screen.getAllByTestId("share-budget")[0] as HTMLInputElement).value).toBe("30"));
+  });
   it("409 peer_not_active says the pairing isn't active, and the row stays unshared", async () => {
     await open(server({ put: () => json({ error: "x", code: "peer_not_active" }, 409) }));
     fireEvent.click(screen.getAllByTestId("share-toggle")[0]!);

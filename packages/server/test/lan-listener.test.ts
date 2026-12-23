@@ -2,8 +2,7 @@
 // interfaces are faked and the listener really binds 127.0.0.1 (test seams that only exist with testLogin). Platform-neutral.
 // Author: automapal-backend-dev-2.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer, request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -18,14 +17,22 @@ const FAKE: Ifaces = { eth0: [{ address: IP, netmask: "255.255.255.0", family: "
 let dir = "", keyDir = "", srv: RunningServer | undefined, port = 0;
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "orcie-lan-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-lankey-"));
-  const s = createServer(); await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); port = (s.address() as AddressInfo).port; await new Promise<void>((ok) => s.close(() => ok()));
 });
 afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
 
+// The LAN listener takes its own free port (0): a port probed here and closed could be taken by a parallel test before the listener
+// bound it, leaving nothing bound (409 lan_off, the D141 flake under load). Every test reads the port the listener got. [automapal-orcie-be-2]
 const start = (allow: boolean) => startServer({
   port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), testLogin: true,
-  lan: { on: true, port, test: { ifaces: () => FAKE as never, listenOn: () => "127.0.0.1", sourceCheck: allow ? () => ({ ok: true }) : (undefined as never) } },
-}).then((s) => { srv = s; return s; });
+  lan: { on: true, port: 0, test: { ifaces: () => FAKE as never, listenOn: () => "127.0.0.1", sourceCheck: allow ? () => ({ ok: true }) : (undefined as never) } },
+}).then(async (s) => {
+  srv = s;
+  const st = await (await fetch(`${s.url}/api/local-signin/new?lan-tls=1`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { on: boolean; port?: number };
+  expect(st.on).toBe(true);
+  port = st.port ?? 0;
+  expect(port).toBeGreaterThan(0);
+  return s;
+});
 
 interface Res { status: number; headers: Record<string, string | string[] | undefined>; body: string }
 const lanReq = (method: string, path: string, headers: Array<[string, string]>, body?: string): Promise<Res> => new Promise((ok, bad) => {
