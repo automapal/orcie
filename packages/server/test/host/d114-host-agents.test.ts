@@ -1,6 +1,6 @@
 // D114 host agents (Author: automapal-backend-dev): the folder rule, the tmux bridge against a fake tmux, and the session lifecycle.
 import { describe, expect, it } from "vitest";
-import { BUSY_MARK, expandHome, createHostSessions, createTmuxBridge, hostFolderRefusal, hostSettings, replyFromTranscript, runHostTurn, sessionName, type HostRunner, type RunResult, type TmuxBridge } from "../src/domain/host-agents.js";
+import { BUSY_MARK, expandHome, createHostSessions, createTmuxBridge, hostFolderRefusal, hostSettings, replyFromTranscript, runHostTurn, sessionName, type HostRunner, type RunResult, type TmuxBridge } from "../../src/domain/host-agents.js";
 
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "" });
 const no: RunResult = { code: 1, stdout: "", stderr: "no" };
@@ -115,7 +115,7 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     expect(await createTmuxBridge({ runner: stuck, tempFile, sleep: async () => undefined, typeStepMs: 10 }).type("ag", "x\ny")).toBe(false);
   });
   it("commander's real pane (Claude Code 2.1.346): the input line between the last two rules, with \u276f and a no-break space", async () => {
-    const { readyPrompt, holdsPaste } = await import("../src/domain/host-agents.js");
+    const { readyPrompt, holdsPaste } = await import("../../src/domain/host-agents.js");
     const rule = "\u2500".repeat(200);
     const banner = [" \u2590\u259b\u2588\u2588\u2588\u259b\u2588   Claude Code v2.1.346", "\u259d\u259c\u2588\u2588\u2588\u2588\u2588\u2588\u2580  Sonnet 5.5 \u00b7 API Usage Billing", " \u259d\u259d   \u259d\u259d   ~/site"];
     const pane = (input: string, above: string[] = []) => [...banner, ...Array(43 - above.length).fill(""), ...above, rule, input, rule, "  \u23f5\u23f5 don't ask on (shift+tab to cycle)"].join("\n");
@@ -127,7 +127,7 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     expect(readyPrompt(pane("", ["> quoted", "\u276f old"]))).toBe(false);
     expect(readyPrompt(banner.join("\n"))).toBe(false); // still starting: no box yet
     // QA on 1b7c2b1f: the dialog's words in the transcript over a ready prompt don't count; the dialog itself (no box) does
-    const { firstRunDialog } = await import("../src/domain/host-agents.js");
+    const { firstRunDialog } = await import("../../src/domain/host-agents.js");
     const talk = pane("\u276f\u00a0", ["\u23fa It stopped on \"Detected a custom API key... use this API key?\" and asked to trust this folder"]);
     expect(readyPrompt(talk)).toBe(true);
     expect(firstRunDialog(talk)).toBe(false);
@@ -136,7 +136,7 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     expect(readyPrompt(dialog)).toBe(false); // its "\u276f 1. Yes" is a choice, not the empty prompt
     expect(readyPrompt(pane("\u276f 1. Yes"))).toBe(false);
     // an owner-started session's placeholder hint is drawn dim (SGR 2): the ready check drops it, then looks for the bare prompt
-    const { withoutDim } = await import("../src/domain/host-agents.js");
+    const { withoutDim } = await import("../../src/domain/host-agents.js");
     const hint = "\u001b[39m\u276f\u001b[39m\u00a0\u001b[2mTry \"how do I log an error?\"\u001b[22m";
     expect(readyPrompt(pane(withoutDim(hint)))).toBe(true);
     // commander's exact bytes from a fresh owner-started claude.exe pane (#1087), and the hint with other wording
@@ -334,9 +334,9 @@ describe("D114 one host turn", () => {
   });
 });
 
-import { createHostProvider, HOST_BUSY, HOST_OFF } from "../src/adapters/host-provider.js";
-import { createHostTurns, type HostTurns } from "../src/adapters/host-hook.js";
-import { RESTRICTED_UNSUPPORTED } from "../src/domain/turns.js";
+import { createHostProvider, HOST_BUSY, HOST_OFF } from "../../src/adapters/host-provider.js";
+import { createHostTurns, type HostTurns } from "../../src/adapters/host-hook.js";
+import { RESTRICTED_UNSUPPORTED } from "../../src/domain/turns.js";
 
 describe("D114 host provider", () => {
   const mk = (on = true, o: { turns?: HostTurns; hold?: Promise<void> } = {}) => {
