@@ -85,9 +85,36 @@ describe("#269 Providers: Add and Retry keep focus on the setup block", () => {
     expect(await screen.findByTestId("provider-setup-head-openai")).toBeInTheDocument();
     expect(focused()).toBe(document.body);
   });
+  // #269 [automapal-orcie-fe-3]: the failure line sat beside the Retry button and also said "Try again" / "请重试", so a
+  // screen reader heard the action twice in one alert. The line now says what failed; the button carries the action.
+  it.each([
+    ["en", new ApiError(500, "internal"), /try again/i],
+    ["en", new ApiError(404, "provider_unknown"), /try again/i],
+    ["zh-CN", new ApiError(500, "internal"), /重试/],
+    ["zh-CN", new ApiError(404, "provider_unknown"), /重试/],
+  ] as const)("in %s, a failure alert (%s) names the retry action only on its button", async (locale, err, again) => {
+    act(() => setLocale(locale));
+    render(<ProvidersSection api={mk({ startProviderSetup: vi.fn(async () => { throw err; }) })} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("provider-add-openai"));
+    const alert = await screen.findByTestId("provider-setup-error-openai");
+    const words = [...alert.querySelectorAll("p")].map((p) => p.textContent ?? "").join(" ");
+    expect(words.length).toBeGreaterThan(0);
+    expect(words).not.toMatch(again);
+  });
+  it.each(["build_failed", "verify_failed", "interrupted", "something_new"])("a failed build (%s) names the retry action only on its button, in en and zh-CN", async (code) => {
+    for (const [locale, again] of [["en", /try again/i], ["zh-CN", /重试/]] as const) {
+      act(() => setLocale(locale));
+      const { unmount } = render(<ProvidersSection api={mk({ providerSetupStatus: vi.fn(async () => ({ state: "failed", steps: [...STEPS], step: 1, percent: 30, errorCode: code })) })} onSignedOut={() => undefined} />);
+      const alert = await screen.findByTestId("provider-setup-error-openai");
+      const line = alert.querySelector("p.error")?.textContent ?? "";
+      expect(line.length).toBeGreaterThan(0);
+      expect(line).not.toMatch(again);
+      unmount();
+    }
+  });
 });
 
-const msg = (seq: number, extra: Partial<MessageView> = {}): MessageView => ({
+const msg =(seq: number, extra: Partial<MessageView> = {}): MessageView => ({
   conversationId: "r", seq, senderId: "p1", senderName: "Ann", senderRole: "member", text: `text ${seq}`,
   createdAt: "2026-12-03T10:00:00Z", attachments: [], lastReplyAt: null, ...extra,
 } as MessageView);
