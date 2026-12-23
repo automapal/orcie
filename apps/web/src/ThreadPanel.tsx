@@ -1,7 +1,7 @@
 import { MessageBox } from "./MessageBox";
 import { UntrustedReplyMark } from "./ConnectedAgents";
 import { t, useT } from "./i18n";
-import { PendingItem } from "./MessagePane";
+import { PendingItem, usePendingFocus } from "./MessagePane";
 import { MessageText } from "./MessageText";
 import { shortTime } from "./timeline";
 import type { MessageView, UploadedFile } from "./contract";
@@ -18,6 +18,7 @@ export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onR
   connectedSender?: ((senderId: string) => boolean) | undefined;
 }) {
   useT(); // re-render in the new language
+  const pend = usePendingFocus(pending, isOwner ? "thread-composer-input" : undefined, onRetry, onDiscard); // #269
   const sorted = [...replies].sort((a, b) => a.seq - b.seq);
   return (
     <aside className="thread" data-testid="thread-panel" aria-label={t("thread.label")}>
@@ -37,7 +38,7 @@ export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onR
             <div className="text"><MessageText text={r.text} /></div>
           </li>
         ))}
-        {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
+        {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={pend.onRetry} onDiscard={pend.onDiscard} />)}
       </ol>
       {isOwner ? <MessageBox onSend={onReply} onUpload={onUpload} testIdPrefix="thread-composer" mentionables={mentionables} draftKey={`${parent.conversationId}/${parent.seq}`} /> : <p className="read-only-note" data-testid="thread-read-only">{t("thread.readOnly")}</p>}
     </aside>
