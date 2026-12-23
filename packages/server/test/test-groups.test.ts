@@ -38,7 +38,7 @@ describe("server test groups", () => {
     expect(groups.core).toHaveLength(4);
     expect(groups.cloud).toContain("test/cloud/c1-instance.test.ts"); // slice 12 added cloud-* here [automapal-orcie-be]
     expect(groups.external).toHaveLength(6);
-    expect(groups.members).toHaveLength(14);
+    expect(groups.members).toHaveLength(24); // 14, plus 10 in slice 17 [automapal-orcie-be]
     // Slice 4 [automapal-orcie-be-4]: the flat peer and D116/D88a member files joined peers/ and members/.
     expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/peers.test.ts", "test/peers/peers-relay.test.ts", "test/peers/peer-registry.test.ts", "test/peers/peers-store-clock.test.ts"]));
     expect(groups.members).toEqual(expect.arrayContaining(["test/members/d116-member-dm.test.ts", "test/members/d88a-member-reach.test.ts"]));
@@ -132,6 +132,11 @@ describe("server test groups", () => {
     expect(groups.external).toContain("test/external/d203-scenario43.test.ts");
     expect(groups.host).toContain("test/host/d195-tmux-link.test.ts");
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(archived-rooms|d105-|d106-|d119-|d85-room|d91-|new-agent-room|trust-room|c2-lan|connected-agents|d203-|d195-|sqlite-setup)/.test(f))).toBe(false);
+    // Slice 17 [automapal-orcie-be]: 10 D115 owner, invite and display-name files joined members/; 14 pairing, guest and restricted files joined peers/.
+    expect(groups.peers).toHaveLength(47); // 33, plus 14 in slice 17
+    expect(groups.members).toEqual(expect.arrayContaining(["test/members/d115-router.test.ts", "test/members/invites.test.ts", "test/members/stream-filter.test.ts"]));
+    expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/sqlite-pairing.test.ts", "test/peers/restricted-turn.test.ts", "test/peers/c198-remove-orcie.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d108-relaxed|d113-invite-links|d115-approvals|d115-dm-privacy|d115-names|d115-router|display-name|invites|invites-routes|stream-filter|c198-invites-expire|c198-remove-orcie|d111-dup-names|d111-wired|d128-delivery-store|d98-owner-api|guest-restricted-wired|invite-client|name-statement|net-pending|paired-peer|restricted-gate|restricted-turn|sqlite-pairing)\.test\.ts$/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {
