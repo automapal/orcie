@@ -1835,7 +1835,9 @@
  "skills.none": "没有找到此用户的 Claude Code 技能。你仍然可以在下面添加一个项目文件夹来查找。",
  "skills.drift": "{name} 的技能在复制之后已在你的电脑上有改动。在你刷新之前，{name} 会继续使用旧的副本。",
  "skills.refresh": "查看改动",
- "skills.meta": "{source} · {files} 个文件 · {size}",
+ "skills.meta": {
+  "other": "{source} · {count} 个文件 · {size}"
+ },
  "skills.src.user": "你的技能",
  "skills.src.plugin": "插件 {plugin}",
  "skills.src.folder": "文件夹 {folder}",
@@ -1856,6 +1858,8 @@
  "skills.confirm": "复制并重启",
  "skills.review": "查看并保存技能",
  "skills.refused": "有些技能无法复制。取消勾选后再试。",
+ "skills.refusedLine": "{name}：{reason}",
+ "skills.listSep": "、",
  "skills.noContainer": "{name} 还没有容器。先启动一次，再试。",
  "skills.saved": "已保存。{name} 的容器会带着这些技能重启。",
  "connectors.title": "连接器",

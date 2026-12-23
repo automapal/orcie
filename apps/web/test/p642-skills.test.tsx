@@ -1,10 +1,11 @@
 // #642 slice 1 (web): the owner picks an agent's Claude Code skills; every change is reviewed (file diff) and confirmed.
 // [automapal-orcie-fe-4]
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api, ApiError, localSkillsOf } from "../src/api";
 import { EditProfileForm } from "../src/EditProfileForm";
 import { SkillsSection, skillsLoadFor } from "../src/SkillsSection";
+import { setLocale } from "../src/i18n";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const skill = (name: string, extra: object = {}) => ({ name, source: { kind: "user" }, description: `${name} does things`, files: 3, bytes: 2048, ...extra });
@@ -164,5 +165,31 @@ describe("#642 skills: where it shows", () => {
     render(<EditProfileForm name="Ada" profile={{ role: "W", description: "", skills: [], startingMemory: "", instructions: "" } as never}
       onSave={async () => undefined} onCancel={() => undefined} skills={<div data-testid="slot" />} />);
     expect(screen.getByTestId("profile-web").compareDocumentPosition(screen.getByTestId("slot")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+// #228 zh-CN sweep [automapal-orcie-fe-3]: the refused line and the folder list use the locale's own separators, and one file is "1 file".
+describe("#228 skills: separators and plural", () => {
+  afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
+  const handler = (m: string, u: string) => m === "GET" ? json({ skills: [skill("big", { files: 1 })], picked: [], folders: ["/p", "/q"], ...(u.includes("name=") ? { diff: empty } : {}) })
+    : json({ error: "refused", code: "skills_refused", refused: [{ name: "big", reason: "x" }] }, 409);
+  it("en: 1 file, comma list", async () => {
+    const { api } = fakeApi(handler);
+    await mount(api);
+    expect(await screen.findByTestId("skill-meta")).toHaveTextContent("Your skills · 1 file · 2.0 KB");
+    expect(screen.getByTestId("skills-folders")).toHaveTextContent("Also looking in: /p, /q");
+  });
+  it("zh-CN: full-width colon on the refused line, 、 between folders", async () => {
+    act(() => setLocale("zh-CN"));
+    const { api } = fakeApi(handler);
+    await mount(api);
+    expect(await screen.findByTestId("skill-meta")).toHaveTextContent("你的技能 · 1 个文件 · 2.0 KB");
+    expect(screen.getByTestId("skills-folders").textContent).toBe("同时查找：/p、/q");
+    fireEvent.click(await screen.findByTestId("skill-pick"));
+    fireEvent.click(screen.getByTestId("skills-review-open"));
+    fireEvent.click(await screen.findByTestId("skills-confirm"));
+    const li = (await screen.findByTestId("skills-refused")).querySelector("li")!;
+    expect(li.textContent).toBe("big：x");
+    expect(li.querySelector("strong")?.textContent).toBe("big");
   });
 });

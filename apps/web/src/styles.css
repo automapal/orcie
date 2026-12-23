@@ -1572,9 +1572,11 @@ select:disabled { opacity: .55; cursor: default; }
 .confirm-card p { margin: 0; font-size: 14px; line-height: 1.45; }
 .confirm-card .row { display: flex; flex-wrap: wrap; gap: 8px; }
 /* #642: the agent's Claude Code skills picker (SkillsSection). [automapal-orcie-fe-4] */
-.profile-skills { display: grid; gap: 8px; max-width: 760px; }
+.profile-skills { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 760px; }
 .profile-skills > button, .profile-skills .confirm-card > button { justify-self: start; }
-.skills-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.skills-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+/* #228: a long skill name, plugin or folder path wraps at 390 instead of pushing the page sideways. [automapal-orcie-fe-3] */
+.skills-list li, .profile-skills .hint { overflow-wrap: anywhere; }
 .create-form .skills-list li > p.hint { margin: 2px 0 0 26px; }
 .skills-folder { margin-top: 6px; }
 .skill-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
