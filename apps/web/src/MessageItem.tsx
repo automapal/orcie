@@ -19,9 +19,7 @@ import { unsentReason } from "./unsent";
 import { attachmentHref, displayFileName } from "./fileName";
 import type { ActivityEntry } from "./contract";
 import { UntrustedReplyMark } from "./ConnectedAgents";
-
-/** The owner's word for a tainted message (never the internal "tainted"): what it means and what to do. */
-const taintedTitle = () => t("msg.tainted.title");
+import { TrustMark } from "./TrustMark";
 
 // As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
 const roleWord = (r: MessageView["senderRole"]): string => (r === "member" ? t("msg.role.member") : "");
@@ -122,7 +120,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
             {/* D105: a person from another Orcie holds no role in this org, so the org label stands alone. */}
             {roleWord(m.senderRole) && !m.senderOrg ? <span className="post-role" data-testid="post-role">{roleWord(m.senderRole)}</span> : null}
             <time dateTime={m.createdAt}>{time}</time>
-            {showTainted ? <span className="post-tainted" data-testid="post-tainted" title={taintedTitle()}>{tr("msg.tainted")}</span> : null}
+            {showTainted ? <TrustMark testId="post-tainted" label={tr("msg.tainted")} note={tr("msg.tainted.title")} /> : null}
             {fromService ? <UntrustedReplyMark /> : null}
           </div>
         ) : null}
@@ -132,7 +130,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               onClick={() => onNoticeAction(action)}>{noticeActionLabel(action, m.noticeCode, "agentId" in action ? agentName?.(action.agentId) : undefined)}</button> : null}</>
           : <div className="post-body"><MessageText text={m.text} /></div>}
         {isOwner && (m.delivery === "pending" || m.delivery === "failed") ? <DeliveryState m={m} onRetry={onDeliveryRetry} onDelete={onDeliveryDelete} /> : null}
-        {!showHeader && showTainted ? <span className="post-tainted" data-testid="post-tainted" title={taintedTitle()}>{tr("msg.tainted")}</span> : null}
+        {!showHeader && showTainted ? <TrustMark testId="post-tainted" label={tr("msg.tainted")} note={tr("msg.tainted.title")} /> : null}
         {!showHeader && fromService ? <UntrustedReplyMark /> : null}
         {m.attachments.length > 0 ? (
           <ul className="post-files">

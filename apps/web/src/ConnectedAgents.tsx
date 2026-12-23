@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { useT } from "./i18n";
+import { TrustMark } from "./TrustMark";
 import { tryAgainText } from "./notEncrypted";
 import { trapTab, useReturnFocus } from "./modalFocus";
 import type { AgentView } from "./contract";
@@ -44,7 +45,7 @@ export function ConnectorStatusChip({ status }: { status: ConnectorStatus }) {
 /** Marks a reply from a connected agent: the service's text is never trusted. */
 export function UntrustedReplyMark() {
   const tr = useT();
-  return <span className="post-tainted" data-testid="connected-untrusted" title={tr("connected.untrusted.title")}>{tr("connected.untrusted")}</span>;
+  return <TrustMark testId="connected-untrusted" label={tr("connected.untrusted")} note={tr("connected.untrusted.title")} />;
 }
 
 /**
