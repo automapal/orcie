@@ -99,6 +99,9 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
   useEffect(() => setMemo(note ?? ""), [note]);
   const memoProblem = noteProblem(memo);
   const memoChanged = cleanNote(memo) !== (note ?? "");
+  // #276 [automapal-orcie-fe-3]: what a screen reader hears about the note without leaving the box: a problem as it
+  // appears while typing, and that a save went through (the hint's running count is left out, so it isn't read per key).
+  const [noteSaved, setNoteSaved] = useState<"saved" | "cleared" | undefined>(undefined);
 
   async function run(key: string, f: () => Promise<void>) {
     setBusy(key); setError(undefined);
@@ -120,7 +123,9 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
     e.preventDefault();
     if (memoProblem || !memoChanged) return;
     // Save disables itself while busy and after it, so once the save settles focus goes back to the box.
-    void run("note", () => onUpdate({ note: cleanNote(memo) })).finally(() => focusAfter({ testid: "room-note" }));
+    const next = cleanNote(memo);
+    setNoteSaved(undefined);
+    void run("note", async () => { await onUpdate({ note: next }); setNoteSaved(next === "" ? "cleared" : "saved"); }).finally(() => focusAfter({ testid: "room-note" }));
   }
 
   return (
@@ -178,7 +183,8 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
                   <span className="pop-inline">
                     <input data-testid="room-purpose" value={aim} maxLength={ROOM_PURPOSE_MAX * 2 + 20} placeholder={tr("room.menu.purposePlaceholder")} autoComplete="off"
                       aria-invalid={aimProblem ? true : undefined} aria-describedby="room-purpose-hint" onChange={(e) => setAim(e.target.value)} />
-                    <button type="submit" data-testid="room-purpose-save" disabled={busy !== undefined || !!aimProblem || !aimChanged}>{tr(aim.trim() === "" && purpose ? "room.menu.clear" : "room.menu.save")}</button>
+                    <button type="submit" data-testid="room-purpose-save" disabled={busy !== undefined || !!aimProblem || !aimChanged}
+                      aria-label={tr(aim.trim() === "" && purpose ? "room.menu.clearPurpose" : "room.menu.savePurpose")}>{tr(aim.trim() === "" && purpose ? "room.menu.clear" : "room.menu.save")}</button>
                   </span>
                 </label>
                 <p className="pop-hint" id="room-purpose-hint" data-testid="room-purpose-hint">{aimProblem
@@ -191,14 +197,17 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
                 <label className="pop-label">{tr("room.menu.note")}
                   <textarea className="pop-note" data-testid="room-note" value={memo} rows={4} maxLength={ROOM_NOTE_MAX * 2 + 20}
                     placeholder={tr("room.menu.notePlaceholder")} aria-invalid={memoProblem ? true : undefined} aria-describedby="room-note-hint"
-                    onChange={(e) => setMemo(e.target.value)} />
+                    onChange={(e) => { setMemo(e.target.value); setNoteSaved(undefined); }} />
                 </label>
                 <span className="pop-inline pop-note-actions">
-                  <button type="submit" data-testid="room-note-save" disabled={busy !== undefined || !!memoProblem || !memoChanged}>{tr(cleanNote(memo) === "" && note ? "room.menu.clear" : "room.menu.save")}</button>
+                  <button type="submit" data-testid="room-note-save" disabled={busy !== undefined || !!memoProblem || !memoChanged}
+                    aria-label={tr(cleanNote(memo) === "" && note ? "room.menu.clearNote" : "room.menu.saveNote")}>{tr(cleanNote(memo) === "" && note ? "room.menu.clear" : "room.menu.save")}</button>
                 </span>
                 <p className="pop-hint" id="room-note-hint" data-testid="room-note-hint">{memoProblem
                   ? <span className="error">{memoProblem}</span>
                   : tr("room.menu.noteHint", { count: noteLength(memo), max: ROOM_NOTE_MAX })}</p>
+                <p className="sr-only" role="status" data-testid="room-note-status">{memoProblem
+                  ?? (noteSaved ? tr(noteSaved === "cleared" ? "room.menu.noteCleared" : "room.menu.noteSaved") : "")}</p>
               </form>
             ) : null}
             {SEQUENTIAL_ROOMS || replyMode === "sequential" ? <fieldset className="pop-label">
