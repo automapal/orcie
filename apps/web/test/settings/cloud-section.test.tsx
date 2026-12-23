@@ -462,4 +462,23 @@ describe("the cloud address wraps at a dot on a phone", () => {
     fireEvent.click(await screen.findByTestId("cloud-access"));
     expect(await screen.findByTestId("cloud-error")).toBeInTheDocument();
   });
+  it("#858: cloud-access keeps focus while it saves, and a second press then is ignored [automapal-orcie-fe-2]", async () => {
+    const base = { offered: true, registered: true, signInReady: true, nameState: "active", name: "ann", address: ADDR, tunnel: "on" } as const;
+    let done: (v: boolean) => void = () => undefined;
+    const set = vi.fn((_on: boolean) => new Promise<boolean>((r) => { done = r; }));
+    const api = { ...fake([{ ...base, cloudAccess: false }, { ...base, cloudAccess: true }]), cloudSetAccess: set };
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    const btn = await screen.findByTestId("cloud-access");
+    btn.focus();
+    fireEvent.click(btn);
+    await waitFor(() => expect(btn).toHaveAttribute("aria-disabled", "true"));
+    expect(btn).not.toBeDisabled();
+    expect(btn).toHaveFocus();
+    fireEvent.click(btn);
+    expect(set).toHaveBeenCalledTimes(1);
+    await act(async () => { done(true); });
+    await waitFor(() => expect(screen.getByTestId("cloud-access")).toHaveTextContent("Hide it from the cloud"));
+    expect(screen.getByTestId("cloud-access")).toHaveFocus();
+    expect(screen.getByTestId("cloud-access")).not.toHaveAttribute("aria-disabled", "true");
+  });
 });
