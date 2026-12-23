@@ -20,7 +20,7 @@ import { checkName, NAME_DOMAIN } from "./contract";
 import { BUNDLE_MAX_BYTES, type ExportRequest, type ExportView } from "./contract";
 import { normalizeExportList, normalizeExportView, normalizePreview, normalizeResult, type ImportDone, type Preview } from "./exportImport";
 import {
-  AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
+  AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, type RequestDownload, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
@@ -824,6 +824,18 @@ export function originOf(url: string | undefined): string | undefined {
 const ISO = (v: unknown): v is string => typeof v === "string" && !Number.isNaN(Date.parse(v));
 
 /** Requests as the page may trust them (U6): known kind, state and urgency, valid ids and times, text cut to the contract limits. */
+/** #633 [automapal-orcie-fe-2]: a big-download approval's facts, or undefined when any part is off (the card then shows the title and body). */
+export function requestDownloadOf(v: unknown): RequestDownload | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const d = v as Record<string, unknown>;
+  const name = d["name"], host = d["host"], bytes = d["bytes"], capMb = d["capMb"], limitMb = d["limitMb"];
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+  if (typeof name !== "string" || name.trim() === "" || name.length > 64) return undefined;
+  if (typeof host !== "string" || host.trim() === "" || host.length > 260) return undefined;
+  if (!count(capMb) || !count(limitMb) || (bytes !== undefined && !count(bytes))) return undefined;
+  return { name, ...(bytes !== undefined ? { bytes } : {}), host, capMb, limitMb };
+}
+
 export function normalizeRequests(v: unknown): RequestView[] {
   if (!Array.isArray(v)) return [];
   const out: RequestView[] = [];
@@ -839,6 +851,7 @@ export function normalizeRequests(v: unknown): RequestView[] {
     // D122: a password request is shown only with a plain https origin for its site; anything else drops the request.
     const site = kind === "password" ? requestSiteOf(r["site"]) : undefined;
     if (kind === "password" && !site) continue;
+    const download = kind === "approval" ? requestDownloadOf(r["download"]) : undefined;
     const urgency = typeof r["urgency"] === "string" && URG.includes(r["urgency"]) ? r["urgency"] as RequestView["urgency"] : "normal";
     let options: string[] | undefined;
     if (kind === "approval") options = ["approve", "deny"];
@@ -858,6 +871,7 @@ export function normalizeRequests(v: unknown): RequestView[] {
       ...(options ? { options } : {}),
       ...(kind === "approval" && typeof r["action"] === "string" ? { action: r["action"].slice(0, REQUEST_LIMITS.actionMax) } : {}),
       ...(site ? { site } : {}),
+      ...(download ? { download } : {}),
       ...(r["tainted"] === true ? { tainted: true as const } : {}),
       ...(ISO(r["expiresAt"]) ? { expiresAt: r["expiresAt"] as string } : {}),
       ...(ISO(r["snoozedUntil"]) ? { snoozedUntil: r["snoozedUntil"] as string } : {}),
