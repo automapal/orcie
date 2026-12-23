@@ -19,6 +19,8 @@
 //   server/connectors test/connectors/ (d229-*: #229 HTTPS connectors for commercial agents: stream, metering, rate, egress,
 //                     security), slice 11; pairing.test (domain/pairing, org pairing) went to test/peers/ ([automapal-orcie-be])
 //   server/cloud      also cloud-* (C0/D40 cloud client, sign-in, routes, wiring, D92 conformance, #388 switch), slice 12 ([automapal-orcie-be])
+//   server/skills     test/skills/ (642-*: #642 the owner's skills and MCP connectors, remote and stdio, for container and host
+//                     agents), slice 13 ([automapal-orcie-be])
 //   server/listeners  every flat test/ file that starts a server or a real listener
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
@@ -27,7 +29,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The groups that are a folder of test/ (its name), each its own project; a folder of test/ not listed here runs in no project. */
-export const GROUP_FOLDERS = ["peers", "signin", "core", "cloud", "external", "members", "rooms", "browser", "win", "agent", "host", "local", "lan", "connectors"] as const;
+export const GROUP_FOLDERS = ["peers", "signin", "core", "cloud", "external", "members", "rooms", "browser", "win", "agent", "host", "local", "lan", "connectors", "skills"] as const;
 type FolderGroup = (typeof GROUP_FOLDERS)[number];
 export type ServerGroup = FolderGroup | "listeners" | "units";
 export const SERVER_GROUPS: readonly ServerGroup[] = [...GROUP_FOLDERS, "listeners", "units"];
