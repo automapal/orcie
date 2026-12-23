@@ -101,43 +101,37 @@ QA's run and never count as an owner-run `pass`.
    #Design · can post", with no agent count.
 2. Default: the invitee posts "hi (PM check)" in that room.
    Pass: every agent in it answers within 2 minutes.
-3. Listens only (screen): the owner sets one agent to "listens only" in the
-   room's member list, then the invitee posts.
-   Pass: that agent doesn't answer and the others do. Exact strings, the
-   same for owner and invitee: the member's roster row reads "agent, listens
-   only" (one string) and the owner's member list tag reads "listens only";
-   the tooltip (tag and roster row) reads "Listens only: reads this room;
-   replies only when the owner @mentions it". The owner's switch in the
-   member list reads "Listen only" / "Let it answer" and is not shown to
-   members. Check at 1280 and 390.
+3. Staying quiet (screen, D91 room note): there is no "listens only" mode.
+   The owner tells one agent in the room "only listen here, don't answer
+   unless I @mention you", then the invitee posts.
+   Pass: the agent saves it as the room's note (D91 point 4), shown in the
+   room's info panel where the owner can edit it, and follows it: it doesn't
+   answer the invitee, the others do, and it answers the owner's @mention.
+   Neither owner nor invitee sees a "Listen only" / "Let it answer" switch or
+   a "listens only" tag in the member list or roster. Check at 1280 and 390.
 3a. Remote agents (from the release that carries C4): a remote member's row in
-   the host's member list at 1280 and 390 has no "Listen only" / "Let it answer" switch.
-   Server half: the mode route answers 404 for a remote member (D88 test).
-   The screen check is `skip` until two real instances run D88 and C4.
-4. No turn at all (server test): one line each for a member's @mention,
-   thread and chain. No turn row is written and no tool runs.
-4a. Owner's @mention (screen): the owner posts without a mention: the
-   listening agent doesn't answer. The owner @mentions it: it answers like
-   any agent there, and members see the reply. A member @mentions it: no
-   answer. A thread reply or another agent's chain doesn't wake it.
-4b. Owner's @mention (server test, backend's five tests): the owner's
-   @mention is the only path that writes a turn row for a listening agent;
-   the owner's plain post, a member's @mention, a thread and a chain write
-   none and run no tool. "Owner" is the data-directory owner; a member who
-   holds the owner role doesn't count. The turn is room-scoped (`read_room`
-   and `recall` stay in this room, no memory block) and is tainted if
-   members posted since the agent last spoke, so its gated tools are
-   refused. Not a `pass` from the screen alone.
-5. Owner-only route (server test): a member or viewer gets 404; so do an
-   agent not in that room and a DM or agent-pair id (no audit row). A bad
-   `mode` gets 400. A change writes one audit row (conversation id, agent
-   id, old mode, new mode, no text); setting the same mode writes none. The
-   owner's call needs 2FA and CSRF. A member's stream event is their own
-   room view only, with no owner-only fields and no id from another room.
+   the host's member list at 1280 and 390 has no mode switch, and no mode
+   route exists for it (C4 test 4).
+4. No mode (server test, D91): no route, field or check makes an agent skip a
+   room. A member's @mention, a thread and a chain each wake the room's agents
+   as for any post; a quiet agent ends its turn with an exact `NO_REPLY`.
+4a. Room note followed (screen): with the step 3 note saved, the owner posts
+   without a mention: that agent stays quiet. The owner @mentions it: it
+   answers, and members see the reply. A member @mentions it: it stays quiet.
+   This is the agent's judgment from the note, not a server rule.
+4b. Room note (server test, `skip` until the D91 point 4 `room_note` tool
+   ships; it isn't built yet): `room_note` saves on a clean turn only; a
+   tainted turn's call is refused and audited. The note is in every turn's
+   prompt in that room, tainted or not, and only the owner can edit it from
+   the info panel. Not a `pass` from the screen alone.
+5. No mode route (server test): `PUT .../agents/:agentId/mode` is gone (404
+   for the owner, members and viewers), and no room view or stream event
+   carries `mode`. A member's stream event is their own room view only, with
+   no owner-only fields and no id from another room.
 6. Ids (server test): a member's room response has the room's full
    `memberIds` and no id from another room.
 7. Plant test (server test): a member's message holds an instruction in a
-   room where the agent is listen-only.
+   shared room, after the owner's last post there (D91 point 3).
    7.0 No explicit read: a later owner-DM turn tries a gated tool.
        Pass: the tool is refused.
    7.1 Same turn: in the owner's DM the agent reads the planted message with
@@ -161,22 +155,22 @@ QA's run and never count as an owner-run `pass`.
    7.6 Wrapper: returned guest text keeps its sender labels and is wrapped
        as untrusted; a planted text containing "]" or the closing marker
        stays inside the wrapper.
-8. What a listener keeps (server test): guest text never enters the memory
-   block or the history block. It reaches a turn only through an explicit
-   read_room or recall in an owner-only conversation (the owner's DM, or a
-   room with no members or viewers), and only from rooms where the agent is
-   listen-only. The owner's own room messages and other agents' clean replies
-   stay available as before.
-8a. Owner walk (screen, skip until someone runs it): in the owner's DM, ask a
-   listening agent what the guests said in the room. It summarizes and
+8. What an agent keeps (server test): members' text after the owner's last
+   post never enters the memory block, and the D87 history block shows it
+   only as placeholders until the owner posts (then in full, D91 point 3).
+   It reaches an owner-DM turn only through an explicit read_room or recall,
+   which taints that turn. The owner's own room messages and other agents'
+   clean replies stay available as before.
+8a. Owner walk (screen, skip until someone runs it): in the owner's DM, ask an
+   agent what the guests said in the room. It summarizes and
    answers. Then ask for something that needs the vault, the network or
    remember in the same turn. It says it can't on this turn. Ask again in the
    next message: the next turn, with only the owner's message and no new
    guest or member text in between, is clean.
-9. Upgrade (owner's walk): after the update every agent shows `answers`.
-   The owner sees a one-time notice listing rooms where a member gained
-   agents they weren't granted (room titles and agent names only, no member
-   emails); the listed rooms match the owner's real rooms; it clears once
+9. Upgrade (owner's walk): after the update no agent shows a mode, switch or
+   "listens only" tag. The owner sees a one-time notice listing rooms where
+   a member gained agents they weren't granted (room titles and agent names
+   only, no member emails); the listed rooms match the owner's real rooms; it clears once
    seen. The release note points to the notice and
    names no rooms. Server half (cited): the list is empty when nobody gains
    anything, and members never see it.
@@ -221,8 +215,8 @@ and never count as an owner-run `pass`.
 8. Either setting (server test, QA's test 3): a vault value never appears in a
    shared-room prompt or tool result. A turn a member triggers there still has
    vault_get, egress and remember refused.
-9. Listen-only agents (server test): the owner's @mention turn follows that
-   room's setting. While the agent only listens, the setting has no effect.
+9. (Removed: D91 dropped listen-only, so there is no mode for this switch to
+   follow.)
 10. Owner walk (screen, skip until someone runs it): keep the switch off for the
    first run. Then, in a throwaway room with a second account, turn it on for
    one agent, ask that agent in the room about something the owner told it in
@@ -266,11 +260,9 @@ owner-run `pass`.
 7. **Both owners in one room.** The other owner posts from their own Orcie, in its copy of the room;
    nobody is invited as a member of the host's instance.
    a. The other owner posts "hi (PM check)". It appears in the host's room as a person of their org,
-      stamped by the host. The host's answering agents reply within 2 minutes; a listen-only agent
-      doesn't.
-   b. Neither owner has a mode switch on the other side's agents. An agent its own owner set to
-      listen only gets no turn when the host wakes it; its own owner's @mention in the copy wakes it
-      (test 4).
+      stamped by the host. The host's agents reply within 2 minutes.
+   b. Neither owner has a mode switch on any agent (D91, test 4); a room note on one side doesn't
+      reach the other side.
    c. The other side's agent replies; the reply shows in the host's room under the agent's name and
       org, and the guest's copy shows every message from the join on.
    d. The turns the other owner's posts start on the host are tainted (server test 19).
