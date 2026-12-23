@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createBrowserHelp } from "../src/domain/browser-state.js";
-import { createToolGate, BROWSER_HELP_WAIT_S } from "../src/domain/tool-gate.js";
-import { createToolHandlers } from "../src/domain/agent-tools.js";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
+import { createBrowserHelp } from "../../src/domain/browser-state.js";
+import { createToolGate, BROWSER_HELP_WAIT_S } from "../../src/domain/tool-gate.js";
+import { createToolHandlers } from "../../src/domain/agent-tools.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
 
 // B4: request_browser_help (contract ca8cd07). The agent asks, the owner is told once, the call waits for the hand-back, and
 // the owner's note is the result. Refused in a tainted turn and for an agent without its browser.
