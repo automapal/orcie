@@ -3,6 +3,7 @@
 # with a fixed worker cap so a target's time doesn't depend on how many cores the machine has free.
 #   tools/test-target.sh packages/server         every project of a package folder (server/peers, server/listeners, server/units)
 #   tools/test-target.sh server/units [args]     one project by name; extra args go to vitest (a file filter, -t, ...)
+#   tools/test-target.sh server/units --related F...   only its tests whose imports reach the files F (vitest related)
 #   tools/test-target.sh --list                  the project names
 # ORCIE_TEST_WORKERS sets the cap (default 4). The package's dependencies must be built (npm run build -w @orcie/contract).
 set -eu
@@ -11,7 +12,7 @@ workers=${ORCIE_TEST_WORKERS:-4}
 case "$workers" in ''|*[!0-9]*|0) echo "test-target: ORCIE_TEST_WORKERS must be a positive number, not '$workers'" >&2; exit 2;; esac
 vitest=node_modules/.bin/vitest
 [ -x "$vitest" ] || { echo "test-target: $vitest is missing; run npm ci first" >&2; exit 2; }
-[ $# -ge 1 ] || { sed -n '4,7p' "$0" | sed 's/^# //' >&2; exit 2; }
+[ $# -ge 1 ] || { sed -n '4,8p' "$0" | sed 's/^# //' >&2; exit 2; }
 
 projects() { "$vitest" list --filesOnly --json 2>/dev/null | node -e '
   let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
@@ -34,4 +35,5 @@ case "$target" in
     projects | grep -qx "$target" || { echo "test-target: no project '$target' (tools/test-target.sh --list)" >&2; exit 2; }
     sel=$target;;
 esac
+if [ "${1:-}" = "--related" ]; then shift; exec "$vitest" related --run --passWithNoTests --project "$sel" --maxWorkers "$workers" "$@"; fi
 exec "$vitest" run --project "$sel" --maxWorkers "$workers" "$@"
