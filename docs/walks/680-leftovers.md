@@ -38,6 +38,6 @@ entry. Nothing is moved on this branch.
 Notes:
 - d108-relaxed and d116-restricted have a D115 (two owners) header, so they go with the d115-* files in members/.
 - test-groups.test.ts stays flat: its test "keeps this file itself in units" needs it there.
-- Nine new folders. Each is one slice, except that install/ and ops/ could share one. tools/ and security/ are the biggest (13 and 16 files).
+- Ten new folders. Each is one slice, except that install/ and ops/ could share one. tools/ and security/ are the biggest (13 and 16 files).
 
 [automapal-orcie-be]
