@@ -1,7 +1,7 @@
 // D114: the host agents' model tunnel (D46's checks, a session-bound key). Author: automapal-backend-dev.
 import { describe, expect, it } from "vitest";
-import { anthropicRules, createModelLimiter } from "../src/adapters/model-proxy.js";
-import { createHostKeys, hostModelCall, type HostTunnelDeps } from "../src/adapters/host-tunnel.js";
+import { anthropicRules, createModelLimiter } from "../../src/adapters/model-proxy.js";
+import { createHostKeys, hostModelCall, type HostTunnelDeps } from "../../src/adapters/host-tunnel.js";
 
 const enc = (o: unknown) => { const b = new TextEncoder().encode(JSON.stringify(o)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
 const good = () => enc({ model: "claude-sonnet-4-5", max_tokens: 100, messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] });
@@ -91,7 +91,7 @@ describe("D114 host model tunnel over HTTP", () => {
     const { mkdtempSync, rmSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
-    const { startServer } = await import("../src/adapters/http/server.js");
+    const { startServer } = await import("../../src/adapters/http/server.js");
     const w = world();
     const k = w.keys.issue("h1");
     const dir = mkdtempSync(join(tmpdir(), "d114t-"));
