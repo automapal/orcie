@@ -128,7 +128,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 
 ## Agent containers wired into the server (automapal-backend-dev)
 - Basis: docs/ARCHITECTURE.md section 13 and L1.2, L1.3 (create agent starts its container, turns run through the provider, session per conversation); docs/spec 02 sections 4 to 5 (recreate on missing or outdated container, each agent's own unique token, only its own provider's token).
-- Files: `packages/server/src/domain/agent-containers.ts`, `packages/server/src/main.ts`, `packages/server/src/adapters/http/server.ts`, `packages/server/test/agent-wiring.test.ts`.
+- Files: `packages/server/src/domain/agent-containers.ts`, `packages/server/src/main.ts`, `packages/server/src/adapters/http/server.ts`, `packages/server/test/agent/agent-wiring.test.ts`.
 - Written from the spec and architecture only. The `ORCIE_AGENT_IMAGE` switch, the `agent` credential kind and the lazy ensure before each turn are new decisions.
 
 ## Local owner sign-in link (automapal-backend-dev)
@@ -139,12 +139,12 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 
 ## Long-term memory: journal, notes, memory block (automapal-backend-dev)
 - Basis: docs/spec 03 sections 1 to 3 (journal derived from stored messages, notes, per-turn block with related and meanwhile parts, max 25, scoped to the agent's own conversations), docs/ARCHITECTURE.md L1.4.
-- Files: `packages/server/src/{ports.ts,adapters/sqlite-memory.ts,domain/memory-block.ts,adapters/http/server.ts}`, `packages/server/test/memory.test.ts`, `packages/server/test/agent-wiring.test.ts`.
+- Files: `packages/server/src/{ports.ts,adapters/sqlite-memory.ts,domain/memory-block.ts,adapters/http/server.ts}`, `packages/server/test/memory.test.ts`, `packages/server/test/agent/agent-wiring.test.ts`.
 - Written from the spec only. The keyword scoring, note format and size cap, the `<memory>` block layout and the per-conversation "looked at" cursor are new decisions. Taint, members and the agent-facing tools (remember, recall, read room) are not part of this commit.
 
 ## Agent tools: orcie MCP server, tool calls over the turn stream (automapal-backend-dev)
 - Basis: docs/ARCHITECTURE.md D29 (explicit tool allowlist, default deny), section 4 (MCP tools are thin calls, the server decides, the container is never trusted), section 7 (agent token on every route but health, constant time) and L1.4; docs/spec 03 section 3 (remember, recall, read room, scoped to the agent's own conversations). The MCP protocol shape (initialize, tools/list, tools/call over stdio) is from the public MCP specification.
-- Files: `packages/agent/src/{mcp.ts,tools.ts,service.ts,claude.ts}`, `packages/agent/test/tools.test.ts`, `packages/server/src/domain/agent-tools.ts`, `packages/server/src/adapters/claude-provider.ts`, `packages/server/test/agent-tools.test.ts`.
+- Files: `packages/agent/src/{mcp.ts,tools.ts,service.ts,claude.ts}`, `packages/agent/test/tools.test.ts`, `packages/server/src/domain/agent-tools.ts`, `packages/server/src/adapters/claude-provider.ts`, `packages/server/test/agent/agent-tools.test.ts`.
 - Written from the spec and architecture only. Design decision: no Agent API listener is exposed to containers. A tool call travels from the MCP process to the agent service in the same container (per-turn token), out to the server on that turn's own stream, and the answer returns by POST with the agent token. The caller's identity and conversation come from the running turn, never from an argument.
 
 ## Router, room turns, addressing, loop guard, send_message (automapal-backend-dev)

@@ -3,13 +3,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { createClaudeProvider } from "../src/adapters/claude-provider.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { createAgentContainers } from "../src/domain/agent-containers.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { createClaudeProvider } from "../../src/adapters/claude-provider.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { openSqliteMemory } from "../../src/adapters/sqlite-memory.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { createAgentContainers } from "../../src/domain/agent-containers.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 
 let dir: string; let srv: RunningServer; let runtime: FakeRuntime;
 let turns: Array<{ auth: string; body: any }>;
