@@ -2,10 +2,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { preSigninCookie, sessionCookieAttrs, sessionCookieName } from "../src/adapters/http/cookies.js";
-import { createFakeIdp, pkceChallenge, verifyIdToken } from "../src/adapters/google-idp.js";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { preSigninCookie, sessionCookieAttrs, sessionCookieName } from "../../src/adapters/http/cookies.js";
+import { createFakeIdp, pkceChallenge, verifyIdToken } from "../../src/adapters/google-idp.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
 
 let dir: string, srv: RunningServer | undefined, now: number;
 const clock = { now: () => new Date(now) };
@@ -172,7 +172,7 @@ describe("Google sign-in (spec 04 section 1, L2.2) through the fake issuer", () 
     await get(await authorize(state, "g-owner2", "me2@example.com"));
     const h = { "content-type": "application/json", cookie: o.cookie, "x-csrf-token": o.csrf };
     const e = await (await fetch(`${srv!.url}/api/2fa/enroll`, { method: "POST", headers: h, body: "{}" })).json() as any;
-    const { base32Decode, codeAt } = await import("../src/domain/totp.js");
+    const { base32Decode, codeAt } = await import("../../src/domain/totp.js");
     const conf = await fetch(`${srv!.url}/api/2fa/confirm`, { method: "POST", headers: h, body: JSON.stringify({ code: codeAt(base32Decode(e.secret), Math.floor(now / 30_000)) }) });
     expect(conf.status).toBe(200);
     const cookie = cookieFrom(conf, "sid");
@@ -204,7 +204,7 @@ describe("without test mode", () => {
   it("always sends a configured sign-in to Google's real authorize address, and has no fake issuer route", async () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-g-")); dirs.push(dir); now = Date.now();
     srv = await startServer({ port: 0, dataDir: dir, clock });
-    const { openFileCredentials } = await import("../src/adapters/file-credentials.js");
+    const { openFileCredentials } = await import("../../src/adapters/file-credentials.js");
     const c = openFileCredentials(dir, "default");
     c.put("signin", "google-client-id", "123-abc.apps.googleusercontent.com"); c.put("signin", "google-client-secret", "GOCSPX-secretvalue");
     const r = await get("/api/auth/google/start");

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MAIN = fileURLToPath(new URL("../dist/main.js", import.meta.url));
+const MAIN = fileURLToPath(new URL("../../dist/main.js", import.meta.url));
 
 describe("server.log never holds a usable sign-in token", () => {
   it.runIf(existsSync(MAIN))("started with stdout to a file: says how to get a link, and writes no token", async () => {

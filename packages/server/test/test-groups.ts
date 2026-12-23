@@ -2,6 +2,8 @@
 // projects that can run on their own (tools/test-target.sh), until step 4 moves the files into leaf folders:
 //   server/peers      test/peers/ (c3-* and c4-*: peers, cloud chat), the first folder moved out of the flat test/ (#680 step 4,
 //                     [automapal-orcie-fe-2]); a file there may import only that folder, src/ and test-support/ (tools/check-test-imports.sh)
+//   server/signin     test/signin/ (passwords, two-step, owner bind, co-owners, sessions, Google sign-in): the slowest of the flat
+//                     files after peers (d109 83 s, d137 59 s), moved next (#680 step 4, [automapal-orcie-be-4])
 //   server/listeners  every flat test/ file that starts a server or a real listener
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
@@ -9,22 +11,25 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export type ServerGroup = "peers" | "listeners" | "units";
-export const SERVER_GROUPS: readonly ServerGroup[] = ["peers", "listeners", "units"];
+/** The groups that are a folder of test/ (its name), each its own project; a folder of test/ not listed here runs in no project. */
+export const GROUP_FOLDERS = ["peers", "signin"] as const;
+type FolderGroup = (typeof GROUP_FOLDERS)[number];
+export type ServerGroup = FolderGroup | "listeners" | "units";
+export const SERVER_GROUPS: readonly ServerGroup[] = [...GROUP_FOLDERS, "listeners", "units"];
 
 const LISTENS = /\bstartServer\b|\bcreateServer\(|\.listen\(/;
 
 /** The group of a file in the flat test/ folder, by what it does (a folder's files are that folder's group). */
-export function groupOf(src: string): Exclude<ServerGroup, "peers"> {
+export function groupOf(src: string): Exclude<ServerGroup, FolderGroup> {
   return LISTENS.test(src) ? "listeners" : "units";
 }
 
 /** The test files of each group, as paths relative to packages/server (vitest's `include` for that project). */
 export function serverTestGroups(serverDir: string): Record<ServerGroup, string[]> {
-  const out: Record<ServerGroup, string[]> = { peers: [], listeners: [], units: [] };
+  const out = Object.fromEntries(SERVER_GROUPS.map((g) => [g, [] as string[]])) as Record<ServerGroup, string[]>;
   const testDir = join(serverDir, "test");
   const tests = (dir: string) => readdirSync(dir).filter((f) => f.endsWith(".test.ts")).sort();
   for (const f of tests(testDir)) out[groupOf(readFileSync(join(testDir, f), "utf8"))].push(`test/${f}`);
-  for (const f of tests(join(testDir, "peers"))) out.peers.push(`test/peers/${f}`);
+  for (const g of GROUP_FOLDERS) for (const f of tests(join(testDir, g))) out[g].push(`test/${g}/${f}`);
   return out;
 }

@@ -2,8 +2,8 @@
 // fetcher gets a stand-in fetch.
 import { createHmac, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { GOOGLE_CLIENT_ID, ID_TOKEN_MAX_AGE_S, verifyGoogleIdToken } from "../src/domain/google-idtoken.js";
-import { GOOGLE_JWKS_URL, JWKS_MIN_REFRESH_MS, openGoogleKeys } from "../src/adapters/google-keys.js";
+import { GOOGLE_CLIENT_ID, ID_TOKEN_MAX_AGE_S, verifyGoogleIdToken } from "../../src/domain/google-idtoken.js";
+import { GOOGLE_JWKS_URL, JWKS_MIN_REFRESH_MS, openGoogleKeys } from "../../src/adapters/google-keys.js";
 
 const CLIENT = "123-abc.apps.googleusercontent.com";
 const NONCE = "n".repeat(43);

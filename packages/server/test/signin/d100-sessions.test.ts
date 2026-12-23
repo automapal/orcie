@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
+import { openSqliteSessions } from "../../src/adapters/sqlite-sessions.js";
 
 // D100: an agent can switch provider after the hire. Each provider keeps its own session per conversation, so switching back
 // resumes the earlier one; taint stays on the row it was set on.

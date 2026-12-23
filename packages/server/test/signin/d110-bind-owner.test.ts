@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openSqlitePeople, OWNER_ID, type PeopleStore } from "../src/adapters/sqlite-people.js";
+import { openSqlitePeople, OWNER_ID, type PeopleStore } from "../../src/adapters/sqlite-people.js";
 
 let dir = ""; let p: PeopleStore | undefined;
 afterEach(() => { p?.close(); p = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); });
