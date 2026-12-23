@@ -4,17 +4,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRouter, type Router } from "../src/domain/conversation-router.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { createToolHandlers } from "../src/domain/agent-tools.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
-import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
-import { openSqliteTurns } from "../src/adapters/sqlite-turns.js";
-import type { AuditLog, MemoryStore, SessionStore, Store } from "../src/ports.js";
+import { createRouter, type Router } from "../../src/domain/conversation-router.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { createToolHandlers } from "../../src/domain/agent-tools.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { openSqliteMemory } from "../../src/adapters/sqlite-memory.js";
+import { openSqliteSessions } from "../../src/adapters/sqlite-sessions.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
+import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
+import { openSqliteTurns } from "../../src/adapters/sqlite-turns.js";
+import type { AuditLog, MemoryStore, SessionStore, Store } from "../../src/ports.js";
 
 let dir: string; let n = 0;
 const clock = { now: () => new Date(Date.UTC(2026, 11, 7, 9, 0, n++)) };
@@ -38,7 +38,7 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-wakecap-")); n = 0; c
 afterEach(() => { w.close(); rmSync(dir, { recursive: true, force: true }); });
 
 
-import { capWake, WAKE_MAX_CHARS, WAKE_MAX_MESSAGES } from "../src/domain/turns.js";
+import { capWake, WAKE_MAX_CHARS, WAKE_MAX_MESSAGES } from "../../src/domain/turns.js";
 const newPart = (p: string) => p.split("New messages:").pop()!;
 const backlog = (x: World, conversationId: string, n: number, text = (i: number) => `backlog message ${i}`) => {
   for (let i = 1; i <= n; i++) x.store.append({ conversationId, senderId: "owner", senderName: "Owner", senderRole: "owner", text: text(i) });

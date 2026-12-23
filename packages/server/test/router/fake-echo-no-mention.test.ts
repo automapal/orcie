@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultEcho } from "../src/adapters/fake-provider.js";
+import { defaultEcho } from "../../src/adapters/fake-provider.js";
 
 // #401: "echo: ..." at the start of a post asks the agent named echo, so echoing an echo started an endless loop in a room.
 describe("fake provider default echo", () => {
