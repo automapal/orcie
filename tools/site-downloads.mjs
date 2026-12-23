@@ -6,6 +6,8 @@
 //
 //   node tools/site-downloads.mjs            # the latest release of automapal/orcie-releases, into site/index.html
 //   node tools/site-downloads.mjs --check    # exits 1 if site/index.html isn't what the latest release would write
+//   ... --release <file>                     # #845: the release from a file ({ release, sums }, as `latest` returns) instead
+//                                            # of GitHub, for tools/release-site.sh's tests. [automapal-orcie-be-2]
 //
 // Asset names follow scripts/install.sh (#643 part 2): orcie-<version>-<darwin|linux>-<arm64|x64> for the single binaries,
 // orcie-<version>.tar.gz for the package, each with a .sha256 beside it. A machine whose binary isn't in the release yet gets
@@ -102,7 +104,8 @@ export async function latest(get = fetch) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const page = new URL("../site/index.html", import.meta.url);
-  const { release, sums } = await latest();
+  const from = process.argv.indexOf("--release");
+  const { release, sums } = from > 0 ? JSON.parse(readFileSync(process.argv[from + 1], "utf8")) : await latest();
   const files = filesOf(release, sums);
   const before = readFileSync(page, "utf8"), after = splice(before, render(files));
   if (process.argv.includes("--check")) {
