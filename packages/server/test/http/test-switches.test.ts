@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
-const MAIN = fileURLToPath(new URL("../dist/main.js", import.meta.url));
+const MAIN = fileURLToPath(new URL("../../dist/main.js", import.meta.url));
 function start(extra: Record<string, string>): Promise<{ code: number | null; err: string }> {
   const dir = mkdtempSync(join(tmpdir(), "orcie-switch-"));
   const child = spawn(process.execPath, ["--no-warnings", MAIN], {
