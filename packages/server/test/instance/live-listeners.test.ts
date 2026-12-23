@@ -6,12 +6,12 @@ import { createServer as netServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { lanCommand, type Deps } from "../src/cli/ops.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import type { Ifaces } from "../src/domain/lan-net.js";
-import { keyPath, ownerSession } from "../test-support/browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { lanCommand, type Deps } from "../../src/cli/ops.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import type { Ifaces } from "../../src/domain/lan-net.js";
+import { keyPath, ownerSession } from "../../test-support/browser-auth.js";
 
 const NAME = "box.tail1234.ts.net";
 const IP = "192.168.1.20";
@@ -172,7 +172,7 @@ describe("live listeners: on and off without a restart", () => {
 
 describe("sessions.deleteHost", () => {
   it("ends only that host's sign-ins, and never the local address's (an empty host)", async () => {
-    const { openSqliteWebSessions } = await import("../src/adapters/sqlite-web-sessions.js");
+    const { openSqliteWebSessions } = await import("../../src/adapters/sqlite-web-sessions.js");
     const d = mkdtempSync(join(tmpdir(), "orcie-dh-"));
     try {
       const st = openSqliteWebSessions(d, "default");
@@ -185,7 +185,7 @@ describe("sessions.deleteHost", () => {
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
   it("#82 [automapal-orcie-be-3]: deleteHostPrefix ends the hosts under a prefix except the kept one, never the local address's", async () => {
-    const { openSqliteWebSessions } = await import("../src/adapters/sqlite-web-sessions.js");
+    const { openSqliteWebSessions } = await import("../../src/adapters/sqlite-web-sessions.js");
     const d = mkdtempSync(join(tmpdir(), "orcie-dhp-"));
     try {
       const st = openSqliteWebSessions(d, "default");

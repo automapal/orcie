@@ -21,8 +21,8 @@ packages/server/test/security/egress-recheck.test.ts ../../../browser/src/egress
 packages/server/test/external/external-adapter.test.ts ../../../../tools/orcie-external.mjs  # a repo script, tested from the server suite
 packages/server/test/external/external-client.test.ts ../../../../tools/orcie-external.mjs  # a repo script, tested from the server suite
 packages/server/test/idp-checker-fixtures.test.ts ../../cloud/src/idp.js  # the cloud package's source, run inside a server test
-packages/server/test/model-proxy.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/model-proxy.test.ts ../../agent/src/service.js  # the agent package's source, run inside a server test
+packages/server/test/providers/model-proxy.test.ts ../../../agent/src/claude.js  # the agent package's source, run inside a server test
+packages/server/test/providers/model-proxy.test.ts ../../../agent/src/service.js  # the agent package's source, run inside a server test
 packages/server/test/router/notice-gate.test.ts ../../../../scripts/notice-gate.mjs  # a repo script, tested from the server suite
 packages/server/test/browser/vault-fill.test.ts ../../../browser/src/fill.mjs  # the browser package's source, run inside a server test
 packages/server/test/win/win-host-block.test.ts ../../../agent/src/host-block.js  # the agent package's source, run inside a server test
