@@ -372,6 +372,9 @@ export interface ServerOptions {
   readonly peerTimers?: boolean;
   /** Tests: how often kept applications and invites are retried for an active pairing (default 30 s). */
   readonly pendingSweepMs?: number;
+  /** Tests only: the scrypt cost (log2 N, 12..20) for new password hashes; the default is SCRYPT.logN. A test that is not about
+   * hashing cost sets it low, so it does not wait on 128 MiB scrypt runs competing for libuv's threads. [automapal-orcie-be-2] */
+  readonly passwordLogN?: number;
   /** How long an add-account sign-in may stay pending before its account is dropped (default 20 minutes; tests shorten it). */
   readonly accountFlowTtlMs?: number;
   /** External agents' listener (spec 07.5): loopback or a private-network address only; absent means none runs. */
@@ -3515,7 +3518,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (why) return send(res, 400, { error: why, code: why });
           const lower = email.toLowerCase();
           if (people.byEmail(lower) || (opts.ownerEmail?.trim().toLowerCase() === lower)) return send(res, 409, { error: "email_taken", code: "email_taken" });
-          const hashed = await hashPassword(b["password"]);
+          const hashed = await hashPassword(b["password"], opts.passwordLogN);
           if (people.byEmail(lower)) return send(res, 409, { error: "email_taken", code: "email_taken" }); // another sign-up won the name while this one hashed
           let grants: InviteGrants | undefined; let linkUse: ReturnType<typeof inviteLinks.take>; let admitted = true;
           if (kind === "link") {
@@ -3564,7 +3567,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const person = passwords.ownerLogin() === email ? people.get(OWNER_ID) : people.byEmail(email);
           const stored = person && (person.id !== OWNER_ID || passwords.ownerLogin() === email) ? passwords.hashOf(person.id) : undefined;
           // An unknown email, a member without a password and a wrong password all do the same work and give the same answer.
-          const matches = await verifyPassword(b["password"], stored ?? await dummyHash());
+          const matches = await verifyPassword(b["password"], stored ?? await dummyHash(opts.passwordLogN));
           if (!person || !stored || !matches) {
             passwords.fail(email, addr, clock.now());
             if (passwords.escalate(email, clock.now()) !== undefined) audit.record({ kind: "password.locked", detail: "" }, clock.now());
@@ -3618,7 +3621,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (taken && taken.id !== OWNER_ID) return send(res, 409, { error: "email_taken", code: "email_taken" });
           const refusal = passwordRefusal(b["password"]);
           if (refusal) return send(res, 400, { error: refusal, code: refusal });
-          passwords.set(OWNER_ID, await hashPassword(b["password"]), clock.now());
+          passwords.set(OWNER_ID, await hashPassword(b["password"], opts.passwordLogN), clock.now());
           passwords.setOwnerLogin(email);
           audit.record({ kind: "owner.password_set", detail: "" }, clock.now());
           return send(res, 204);
@@ -3656,7 +3659,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!(await verifyPassword(b["current"], passwords.hashOf(me.id)!))) { passwords.fail(key, addr, clock.now()); passwords.escalate(key, clock.now()); return send(res, 401, { error: "bad_credentials", code: "bad_credentials" }); }
           const refusal = passwordRefusal(b["next"]);
           if (refusal) return send(res, 400, { error: refusal, code: refusal });
-          passwords.set(me.id, await hashPassword(b["next"]), clock.now());
+          passwords.set(me.id, await hashPassword(b["next"], opts.passwordLogN), clock.now());
           passwords.clearFailures(key);
           cutStreams(sessions.deletePersonExcept(me.id, session!.key));
           audit.record({ kind: "password.changed", detail: me.id }, clock.now());
@@ -3687,7 +3690,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!RESET_TOKEN_SHAPE.test(t) || !passwords.resetUsable(t, clock.now())) return send(res, 404, { error: "link_unknown", code: "link_unknown" });
           const why = passwordRefusal(b["password"]);
           if (why) return send(res, 400, { error: why, code: why });
-          const hashed = await hashPassword(b["password"]);
+          const hashed = await hashPassword(b["password"], opts.passwordLogN);
           const who = passwords.useReset(t, clock.now());
           if (!who) return send(res, 404, { error: "link_unknown", code: "link_unknown" });
           passwords.set(who, hashed, clock.now());
@@ -7329,7 +7332,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       keepAlive,
     });
     await m.start();
-    lanManager = m; lanPort = port;
+    lanManager = m; lanPort = m.status().port; // port 0 (tests): the one the system picked
     if (tlsCfg) { lanTlsTimer = setInterval(() => { void m.reloadTls(); }, tlsCfg!.reloadMs ?? 60_000); lanTlsTimer.unref(); }
     audit.record({ kind: "lan.on", detail: `port ${port}, ${m.status().addresses.length} address(es)` }, clock.now());
   };

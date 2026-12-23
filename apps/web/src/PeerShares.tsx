@@ -35,7 +35,10 @@ function ShareRow({ a, peerName, busy, onShare, onUnshare, onBudget }: {
 }) {
   const tr = useT();
   const [draft, setDraft] = useState(String(a.budgetPct));
-  useEffect(() => { setDraft(String(a.budgetPct)); }, [a.budgetPct]);
+  // The draft follows a newly saved budget, set during render: an effect also ran once after mount, late under load, and wiped a
+  // number typed before it ran (the c3-share budget flake). [automapal-orcie-be-2]
+  const [savedPct, setSavedPct] = useState(a.budgetPct);
+  if (savedPct !== a.budgetPct) { setSavedPct(a.budgetPct); setDraft(String(a.budgetPct)); }
   const pct = pctOf(draft, 100);
   const changed = pct !== undefined && pct !== a.budgetPct;
   return (
