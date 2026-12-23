@@ -32,6 +32,12 @@ function setup(onSet = vi.fn(async () => undefined), agents = AGENTS, providers 
   render(<AgentsOverview api={api as never} agents={agents} onSet={onSet} onSignedOut={onSignedOut} />);
   return { api, onSet, onSignedOut };
 }
+// The model list loads after the row shows; until then the select is disabled with no options to pick.
+async function picker(id: string) {
+  const pick = await screen.findByTestId(id);
+  await waitFor(() => expect(pick).not.toBeDisabled());
+  return pick as HTMLSelectElement;
+}
 
 describe("overviewRows", () => {
   it("active agents first, then retired ones, each by 30-day use", () => {
@@ -101,7 +107,7 @@ describe("the page", () => {
   });
   it("a model in the same provider saves {model} after Save", async () => {
     const { onSet } = setup();
-    const pick = await screen.findByTestId("overview-model-a1");
+    const pick = await picker("overview-model-a1");
     fireEvent.change(pick, { target: { value: "deepseek/deepseek-r" } });
     expect(onSet).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("overview-save-a1"));
@@ -109,7 +115,7 @@ describe("the page", () => {
   });
   it("another provider says what happens first and saves {providerId, model}; Claude (not signed in) is disabled", async () => {
     const { onSet } = setup();
-    const pick = (await screen.findByTestId("overview-model-a1")) as HTMLSelectElement;
+    const pick = await picker("overview-model-a1");
     expect([...pick.options].find((o) => o.value === "claude/sonnet")!.disabled).toBe(true);
     fireEvent.change(pick, { target: { value: "openai/gpt-5.5" } });
     expect(screen.getByTestId("overview-confirm-a1")).toHaveTextContent("Saving restarts Ada on OpenAI");
@@ -118,7 +124,7 @@ describe("the page", () => {
   });
   it("a failed save shows the settings' error text and puts the model back", async () => {
     setup(vi.fn(async () => { throw new ApiError(409, "provider_signed_out"); }));
-    const pick = (await screen.findByTestId("overview-model-a1")) as HTMLSelectElement;
+    const pick = await picker("overview-model-a1");
     fireEvent.change(pick, { target: { value: "deepseek/deepseek-r" } });
     fireEvent.click(screen.getByTestId("overview-save-a1"));
     expect(await screen.findByTestId("overview-error-a1")).toHaveAttribute("role", "alert");
@@ -155,7 +161,7 @@ describe("the page", () => {
   });
   it("#558: moving to a local endpoint says which one and saves {providerId, model, providerAccountId}", async () => {
     const { onSet } = setup(undefined, AGENTS, WITH_LOCAL);
-    const pick = await screen.findByTestId("overview-model-a1");
+    const pick = await picker("overview-model-a1");
     fireEvent.change(pick, { target: { value: "local#acct_office/qwen3:8b" } });
     expect(screen.getByTestId("overview-confirm-a1")).toHaveTextContent("Local · Office");
     fireEvent.click(screen.getByTestId("overview-save-a1"));
@@ -164,7 +170,7 @@ describe("the page", () => {
   it("#558: a local agent shows its own endpoint; another endpoint saves {model, providerAccountId}, the same one {model}", async () => {
     const lo: OverviewAgent[] = [{ id: "a3", name: "Cy", providerId: "local", providerAccountId: "acct_lab", model: "qwen3:8b" }];
     const { onSet } = setup(undefined, lo, WITH_LOCAL);
-    const pick = (await screen.findByTestId("overview-model-a3")) as HTMLSelectElement;
+    const pick = await picker("overview-model-a3");
     expect(pick.value).toBe("local#acct_lab/qwen3:8b");
     fireEvent.change(pick, { target: { value: "local#acct_office/gemma3" } });
     fireEvent.click(screen.getByTestId("overview-save-a3"));

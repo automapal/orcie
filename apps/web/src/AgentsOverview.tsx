@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { SignedOutError, type Api, type ProviderModels, type UsageLine, type UsageReport } from "./api";
 import { USAGE_RANGES, type AgentActivityRow, type UsageRange } from "./contract";
 import { endpointOptions, pickEndpoint } from "./localModels";
+import { useFocusAfter } from "./focusAfter";
 import { modelLabel, ownThenSignedIn, resourcesErrorText, type SizeChange } from "./ResourcesDialog";
 import { compact, RanModel, totalTokensText, USAGE_TEXT } from "./UsageSection";
 import { t, useT } from "./i18n";
@@ -59,6 +60,9 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   useEffect(() => { setPick(current); }, [current]);
+  // #558 a11y [automapal-orcie-fe]: Save and Cancel hide themselves; focus goes back to this agent's model picker, not the page.
+  const focusAfter = useFocusAfter();
+  const back = () => focusAfter({ testid: `overview-model-${agent.id}` });
   const list = ownThenSignedIn(providers, own);
   const [pp, pm, pe] = split(pick);
   const moving = pp !== own;
@@ -68,8 +72,8 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
   async function save() {
     setBusy(true); setError(undefined);
     const account = pe !== undefined ? { providerAccountId: pe } : {};
-    try { await onSet(agent.id, moving ? { providerId: pp, model: pm, ...account } : endpointMoving ? { model: pm, ...account } : { model: pm }); }
-    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(resourcesErrorText(e)); setPick(current); }
+    try { await onSet(agent.id, moving ? { providerId: pp, model: pm, ...account } : endpointMoving ? { model: pm, ...account } : { model: pm }); back(); }
+    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(resourcesErrorText(e)); setPick(current); back(); }
     finally { setBusy(false); }
   }
   const known = list.some((p) => p.id === own && (p.byAccount !== undefined
@@ -102,7 +106,7 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
           {moving ? <p className="res-note">{tr("res.move", { name: agent.name, to })}</p> : null}
           <div className="row">
             <button type="button" className="primary" data-testid={`overview-save-${agent.id}`} disabled={busy} onClick={() => void save()}>{busy ? tr("res.saving") : tr("res.save")}</button>
-            <button type="button" disabled={busy} onClick={() => setPick(current)}>{tr("common.cancel")}</button>
+            <button type="button" disabled={busy} onClick={() => { back(); setPick(current); }}>{tr("common.cancel")}</button>
           </div>
         </div>
       ) : null}
