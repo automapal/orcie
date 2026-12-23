@@ -32,8 +32,16 @@ export function humanSize(n: number): string {
   return n < 1024 ? `${n} B` : n < MB ? `${(n / 1024).toFixed(1)} KB` : n < 1024 * MB ? `${(n / MB).toFixed(1)} MB` : `${(n / (1024 * MB)).toFixed(1)} GB`;
 }
 // #636: a plain name reads as itself (downloads/x.zip); a name with quotes, spaces or control characters stays JSON-quoted so it can't pose as an instruction.
-const plainName = (name: string) => (/^[\w.\-()+,=@]{1,200}$/.test(name) ? name : JSON.stringify(name));
+export const plainName = (name: string) => (/^[\w.\-()+,=@]{1,200}$/.test(name) ? name : JSON.stringify(name));
 // #633: the refusal says where the owner raises the cap (and how far), or that the owner was asked about this one file.
+/** #636: the tail on a taint refusal in a turn the agent's downloads tainted, e.g. "; waiting for owner to clear downloads/a.pdf, downloads/b.pdf and 2 more". */
+export const WAITING_NAMES = 3;
+export function waitingForDownloads(names: readonly string[]): string {
+  if (names.length === 0) return "";
+  const shown = names.slice(0, WAITING_NAMES).map((n) => `downloads/${plainName(n)}`).join(", ");
+  return `; waiting for owner to clear ${shown}${names.length > WAITING_NAMES ? ` and ${names.length - WAITING_NAMES} more` : ""}`;
+}
+
 export function capText(max: number, limit?: number, asked = false): string {
   const head = `over the ${Math.floor(max / MB)} MB per-file cap`;
   if (asked) return `${head}; the owner was asked to allow this one file. Once they approve, download it again from the same URL`;
