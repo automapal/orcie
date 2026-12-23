@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PAIR_VECTOR } from "@orcie/contract";
-import { checkReveal, formatPairCode, pairCode, pairCommit, pairTranscriptHash, type PairTranscript } from "../src/domain/pairing-code.js";
+import { checkReveal, formatPairCode, pairCode, pairCommit, pairTranscriptHash, type PairTranscript } from "../../src/domain/pairing-code.js";
 
 const d = (s: string) => Buffer.from(s, "base64url");
 const v = PAIR_VECTOR;
