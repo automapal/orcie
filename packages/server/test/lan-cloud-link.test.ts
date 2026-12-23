@@ -3,8 +3,7 @@
 // two-step code. Through a real server with the LAN listener faked onto 127.0.0.1, as in lan-listener.test.ts.
 // Author: automapal-orcie-be-2.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer, request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -19,15 +18,19 @@ const FAKE: Ifaces = { eth0: [{ address: IP, netmask: "255.255.255.0", family: "
 let dir = "", keyDir = "", srv: RunningServer | undefined, port = 0, nowMs = 0;
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "orcie-lanlink-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-lanlinkkey-")); nowMs = Date.now();
-  const s = createServer(); await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); port = (s.address() as AddressInfo).port; await new Promise<void>((ok) => s.close(() => ok()));
 });
 afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
 
 const boot = async () => {
   srv = await startServer({
     port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), testLogin: true, clock: { now: () => new Date(nowMs) },
-    lan: { on: true, port, test: { ifaces: () => FAKE as never, listenOn: () => "127.0.0.1", sourceCheck: () => ({ ok: true }) } },
+    lan: { on: true, port: 0, test: { ifaces: () => FAKE as never, listenOn: () => "127.0.0.1", sourceCheck: () => ({ ok: true }) } },
   });
+  // LAN port 0: the system picks the listener's port at its bind, so none is probed and raced for; the route says which. [automapal-orcie-be-2]
+  const st = await (await fetch(`${srv.url}/api/local-signin/new?lan-tls=1`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { on: boolean; port?: number };
+  expect(st.on).toBe(true);
+  port = st.port ?? 0;
+  expect(port).toBeGreaterThan(0);
   return srv.testCloudNames!;
 };
 
