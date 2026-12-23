@@ -1,10 +1,10 @@
 // #229 slice 6 (d229 Trust): a per-agent request rate. A turn over the rate sends nothing to the service, fails as
 // `rate_limited`, and is audited as connector.refused without the message text. Author: automapal-orcie-be.
 import { describe, expect, it } from "vitest";
-import { CONNECTOR_RATE, createConnectedProvider, createRateWindow } from "../src/adapters/connected-provider.js";
-import { ConnectorError, type AgentConnector } from "../src/adapters/https-connector.js";
-import type { ConnectorStore } from "../src/adapters/sqlite-connectors.js";
-import type { AuditEvent } from "../src/ports.js";
+import { CONNECTOR_RATE, createConnectedProvider, createRateWindow } from "../../src/adapters/connected-provider.js";
+import { ConnectorError, type AgentConnector } from "../../src/adapters/https-connector.js";
+import type { ConnectorStore } from "../../src/adapters/sqlite-connectors.js";
+import type { AuditEvent } from "../../src/ports.js";
 
 function setup(rate?: { calls: number; perMs: number }) {
   const audits: AuditEvent[] = []; let t = 1000; let calls = 0;

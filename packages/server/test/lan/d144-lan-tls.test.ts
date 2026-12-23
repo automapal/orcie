@@ -10,9 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as tlsConnect } from "node:tls";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import type { Ifaces } from "../src/domain/lan-net.js";
-import { loadLanTls } from "../src/domain/lan-tls-creds.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import type { Ifaces } from "../../src/domain/lan-net.js";
+import { loadLanTls } from "../../src/domain/lan-tls-creds.js";
 
 // Every listener test starts a real server, most make certificates with a synchronous openssl call, and several restart it: in the
 // full run some outgrew the 20 s default (release 44b48b9a). Same budget as the other end-to-end files. [automapal-orcie-be-4]
@@ -168,7 +168,7 @@ describe("D144 the TLS listener", () => {
     const r = await send(true, "POST", "/api/vault", [hostName(), ["Cookie", sc], ["Origin", `https://${NAME}:${port}`], ["x-csrf-token", csrf], ["content-type", "application/json"]], JSON.stringify({ name: "x" }));
     expect(r.status).not.toBe(403); expect(r.body).not.toContain("2fa_setup_required"); expect(r.body).not.toContain("needs_encrypted_connection"); expect(r.body).not.toContain("bad_origin");
     // Enabling two-step later (from Settings or `orcie 2fa enroll`) turns the code on for this address too: the link-only session is now asked.
-    const { ownerSession } = await import("../test-support/browser-auth.js");
+    const { ownerSession } = await import("../../test-support/browser-auth.js");
     await ownerSession(srv!.url, dir, true);
     expect((await send(true, "GET", "/api/agents", [hostName(), ["Cookie", sc]])).status).toBe(401); // enrolling ends the sessions made before it
     const u2 = new URL(await mint());
@@ -218,7 +218,7 @@ describe("D144 the TLS listener", () => {
   // D149: the owner bound by an Automapal email account (D143, idp:<uid>) is the owner on the home network's https address too,
   // and their stray request from before goes. Author: automapal-orcie-be-3.
   it("D149: an email-only owner signing in through the cloud on the TLS listener is the owner, and their stray request is removed", async () => {
-    const { openSqlitePeople, OWNER_ID } = await import("../src/adapters/sqlite-people.js");
+    const { openSqlitePeople, OWNER_ID } = await import("../../src/adapters/sqlite-people.js");
     openSqlitePeople(dir, "default", new Date()).setSub(OWNER_ID, "idp:uid-own", "owner@example.com");
     const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
     await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } });
@@ -243,7 +243,7 @@ describe("D144 the TLS listener", () => {
   // D149 PR 2: the owner's own email with no Orcie password is told which button to use, on the https home-network address only
   // (lead nit on e5022c2b); the local page says bad_credentials (the public one: signin/d109-password.test.ts). Author: automapal-orcie-be-3.
   it("D149 PR 2: signs_in_with_automapal / signs_in_with_google answer only on the TLS listener", async () => {
-    const { openSqlitePeople, OWNER_ID } = await import("../src/adapters/sqlite-people.js");
+    const { openSqlitePeople, OWNER_ID } = await import("../../src/adapters/sqlite-people.js");
     const ppl = openSqlitePeople(dir, "default", new Date()); ppl.setSub(OWNER_ID, "idp:uid-own", "owner@example.com"); ppl.close();
     const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
     const body = JSON.stringify({ email: "Owner@Example.com", password: "a long enough password" });
@@ -391,7 +391,7 @@ describe("D144 the plain and TLS listeners share nothing a sniffer could replay 
 });
 
 describe("D144 main.ts wiring (source pins: main.ts isn't importable in a test)", () => {
-  const main = readFileSync(join(import.meta.dirname, "..", "src", "main.ts"), "utf8");
+  const main = readFileSync(join(import.meta.dirname, "..", "..", "src", "main.ts"), "utf8");
   it("ORCIE_LAN_TLS_TWOSTEP=required forces two-step, anything else leaves it not forced; the key and chain live in <data>/lan-tls", () => {
     expect(main).toContain('env["ORCIE_LAN_TLS_TWOSTEP"] === "required" ? "required" as const : "skip" as const');
     expect(main).toContain('dir: join(dataDir, "lan-tls")');
@@ -400,7 +400,7 @@ describe("D144 main.ts wiring (source pins: main.ts isn't importable in a test)"
 
 describe("D144 unlink and a lost name take the HTTPS key and chain with them (source pin: the server's Disconnect isn't driven here)", () => {
   it("c1CertForget also forgets the lan orderer", () => {
-    const srvSrc = readFileSync(join(import.meta.dirname, "..", "src", "adapters", "http", "server.ts"), "utf8");
+    const srvSrc = readFileSync(join(import.meta.dirname, "..", "..", "src", "adapters", "http", "server.ts"), "utf8");
     const line = srvSrc.split("\n").find((l) => l.includes("const c1CertForget = "))!;
     expect(line).toContain("lanTlsOrderer?.forget()");
   });

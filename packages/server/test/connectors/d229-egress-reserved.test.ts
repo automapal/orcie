@@ -1,7 +1,7 @@
 // #229 egress follow-up: connectors refuse 198.18.0.0/15 and 192.0.0.0/24 too. Author: automapal-orcie-be-3.
 import { describe, expect, it } from "vitest";
-import { createHttpsConnector, resolvePublic } from "../src/adapters/https-connector.js";
-import { checkLocalAddress, isReservedIp } from "../src/adapters/local-address.js";
+import { createHttpsConnector, resolvePublic } from "../../src/adapters/https-connector.js";
+import { checkLocalAddress, isReservedIp } from "../../src/adapters/local-address.js";
 
 const dns = (m: Record<string, string[]>) => async (h: string) => { const r = m[h]; if (!r) throw new Error("ENOTFOUND"); return r; };
 const PUBLIC = "93.184.216.34";
