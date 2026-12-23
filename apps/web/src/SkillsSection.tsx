@@ -3,6 +3,7 @@ import { ApiError, SignedOutError, type Api, type SkillRefusal } from "./api";
 import type { LocalSkillsView, SkillSourceView, SkillsDiffView } from "./contract";
 import { bytesText } from "./exportImport";
 import { useT } from "./i18n";
+import { rich } from "./i18n/rich";
 
 /**
  * #642: only the Claude Code runner loads skills (`--plugin-dir`, packages/agent/src/claude.ts), and only in a container. DeepSeek
@@ -151,7 +152,7 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
                   <strong>{s.name}</strong>
                 </label>
                 {s.description ? <p className="hint skill-desc" title={s.description}>{s.description}</p> : null}
-                <p className="hint skill-meta" data-testid="skill-meta">{tr("skills.meta", { source: sourceText(s.source), files: s.files, size: bytesText(s.bytes) })}</p>
+                <p className="hint skill-meta" data-testid="skill-meta">{tr("skills.meta", { source: sourceText(s.source), count: s.files, size: bytesText(s.bytes) })}</p>
                 {s.refused !== undefined ? <p className="hint error" data-testid="skill-refused">{tr("skills.cantCopy", { reason: s.refused })}</p> : null}
               </li>
             ))}
@@ -175,7 +176,7 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
           </label>
           <button type="button" data-testid="skills-folder-add" disabled={loading || folderDraft.trim() === ""} onClick={() => void addFolder()}>{tr("skills.addFolderBtn")}</button>
           {folderError ? <p className="error" role="alert" data-testid="skills-folder-error">{folderError}</p> : null}
-          {view.folders.length > 0 ? <p className="hint" data-testid="skills-folders">{tr("skills.folders", { list: view.folders.join(", ") })}</p> : null}
+          {view.folders.length > 0 ? <p className="hint" data-testid="skills-folders">{tr("skills.folders", { list: view.folders.join(tr("skills.listSep")) })}</p> : null}
         </div>
         {review ? (
           <div className="confirm-card" data-testid="skills-review" role="note">
@@ -203,7 +204,7 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
         ) : null}
         {saveError ? <p className="error" role="alert" data-testid="skills-error">{saveError}</p> : null}
         {refused.length > 0 ? (
-          <ul data-testid="skills-refused">{refused.map((r) => <li key={r.name}><strong>{r.name}</strong>: {r.reason}</li>)}</ul>
+          <ul data-testid="skills-refused">{refused.map((r) => <li key={r.name}>{rich(tr("skills.refusedLine"), { name: <strong>{r.name}</strong>, reason: r.reason })}</li>)}</ul>
         ) : null}
         {saved ? <p className="hint" role="status" data-testid="skills-saved">{tr("skills.saved", { name })}</p> : null}
       </> : null}

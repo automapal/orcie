@@ -1871,7 +1871,10 @@
  "skills.none": "No Claude Code skills found for this user. You can still add a project folder below to look in it.",
  "skills.drift": "Skills {name} has changed on your machine since they were copied. {name} keeps the old copy until you refresh.",
  "skills.refresh": "Review the changes",
- "skills.meta": "{source} · {files} files · {size}",
+ "skills.meta": {
+  "one": "{source} · {count} file · {size}",
+  "other": "{source} · {count} files · {size}"
+ },
  "skills.src.user": "Your skills",
  "skills.src.plugin": "Plugin {plugin}",
  "skills.src.folder": "Folder {folder}",
@@ -1892,6 +1895,8 @@
  "skills.confirm": "Copy and restart",
  "skills.review": "Review and save skills",
  "skills.refused": "Some skills can't be copied. Untick them and try again.",
+ "skills.refusedLine": "{name}: {reason}",
+ "skills.listSep": ", ",
  "skills.noContainer": "{name} has no container yet. Start it once, then try again.",
  "skills.saved": "Saved. {name}'s container restarts with these skills.",
  "profile.save": "Save",
