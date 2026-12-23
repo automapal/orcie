@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { M1_ROUTES, FORBIDDEN_POST_FIELDS, POST_MESSAGE_FIELDS, sendDedupeKey, type PostMessageBody, noticeVisibleToMembers, type NoticeCode, countsTowardOwnerUnread, type ConversationView, type ThreadSummary, isValidId, isValidSeq, type StreamEvent, assertNever } from "@orcie/contract";
-import { createRouteRegistry } from "../src/route-registry.js";
+import { createRouteRegistry } from "../../src/route-registry.js";
 
 describe("M1 route table", () => {
   it("registers cleanly: no duplicates, no crossing patterns", () => {
