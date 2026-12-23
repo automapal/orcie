@@ -2832,6 +2832,7 @@
  "roomPending.decline": "拒绝",
  "roomPending.gone": "该请求已被回复或已过期。",
  "roomPending.consentInvite": "{orgs} 的成员及其 Orcie 从现在起将看到此房间中的每条消息。该名单由房主发送，我们无法核实。",
+ "roomPending.orgSep": "、",
  "roomPending.consentInviteNone": "{who} 及其 Orcie 从现在起将看到此房间中的每条消息。房主没有发送房间内其他成员的名单。",
  "roomPending.consentApply": "{who} 及其 Orcie 从现在起将看到此房间中的每条消息。",
  "roomPending.pairs": "这也会将你的 Orcie 与 {org} 配对。",

@@ -5,6 +5,7 @@ import { roomErrorText, usePopover } from "./RoomControls";
 import { notShareableText } from "./NoSharedRooms";
 import { remoteActivityText, uiStatus } from "./status";
 import { t, useT, type TKey } from "./i18n";
+import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { rich } from "./i18n/rich";
 
 /** The contract's 409 codes (room-views.ts), in words; anything else falls back to the room wording. */
@@ -118,10 +119,21 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, invitesPend
   }, [sent, invitesPending]);
   const shared = new Set(sharedWith.map((s) => s.peerId));
   const notYet = (paired ?? []).filter((p) => !shared.has(p.id));
-  async function run(key: string, f: () => Promise<void>) {
+  // #198 [automapal-orcie-fe-4]: every button is disabled while one runs and the one pressed often goes away, so focus fell to the
+  // page after each action. `ok` is where it goes after success, `bad` after a refusal (by default the control pressed).
+  const focusAfter = useFocusAfter(pop.box);
+  const inOrg = (peerId: string, testid: string): FocusTo => ({ testid, row: peerId, rowTestid: "share-org", rowAttr: "id" });
+  async function run(key: string, f: () => Promise<void>, ok: FocusTo, bad: FocusTo) {
     setBusy(key); setError(undefined);
-    try { await f(); } catch (e) { setError(shareErrorText(e, notShareable)); } finally { setBusy(undefined); }
+    try { await f(); focusAfter(ok); } catch (e) { focusAfter(bad); setError(shareErrorText(e, notShareable)); } finally { setBusy(undefined); }
   }
+  /** After removing an agent: the next agent's Remove, else the one before, else that org's Stop sharing. */
+  const afterAgent = (m: RemoteMember): FocusTo => {
+    const rest = remoteMembers.filter((x) => x.peerId === m.peerId);
+    const i = rest.findIndex((x) => x.agentId === m.agentId);
+    const near = rest[i + 1] ?? rest[i - 1];
+    return near ? { testid: "share-remove-agent", row: `${near.peerId} ${near.agentId}`, rowTestid: "share-agent", rowAttr: "key" } : inOrg(m.peerId, "share-remove-org");
+  };
   async function invite(e: FormEvent) {
     e.preventDefault();
     const id = identifier.trim();
@@ -131,7 +143,7 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, invitesPend
       const state = await onInvite(id);
       setSent({ identifier: id, state: state === "pairing" ? "pairing" : "sent" });
       setIdentifier("");
-    });
+    }, { testid: "share-invite-identifier" }, { testid: "share-invite-send" });
   }
   return (
     <div className="hdr-pop" ref={pop.box}>
@@ -149,7 +161,7 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, invitesPend
           {sharedWith.map((s) => {
             const agents = remoteMembers.filter((m) => m.peerId === s.peerId);
             return (
-              <section key={s.peerId} className="share-org" data-testid="share-org">
+              <section key={s.peerId} className="share-org" data-testid="share-org" data-id={s.peerId}>
                 <div className="share-row">
                   <span className="share-name">{rich(tr("room.share.sharedWith"), { org: <b>{s.org}</b> })}</span>
                   {asking !== s.peerId ? (
@@ -162,22 +174,24 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, invitesPend
                   <div className="provider-confirm" role="alertdialog" aria-label={tr("room.share.removeAsk", { org: s.org })} data-testid="share-remove-ask">
                     <p><strong>{tr("room.share.removeAsk", { org: s.org })}</strong> {tr("room.share.removeWarn", { org: s.org })}</p>
                     <div className="row">
-                      <button type="button" data-testid="share-remove-cancel" autoFocus disabled={busy !== undefined} onClick={() => setAsking(undefined)}>{tr("room.share.cancel")}</button>
+                      <button type="button" data-testid="share-remove-cancel" autoFocus disabled={busy !== undefined} onClick={() => { focusAfter(inOrg(s.peerId, "share-remove-org")); setAsking(undefined); }}>{tr("room.share.cancel")}</button>
                       <button type="button" className="danger" data-testid="share-remove-confirm" disabled={busy !== undefined}
-                        onClick={() => void run(`org:${s.peerId}`, async () => { await onUnshare(s.peerId); setAsking(undefined); })}>{tr(busy === `org:${s.peerId}` ? "room.share.removing" : "room.share.removeOrg", { org: s.org })}</button>
+                        onClick={() => void run(`org:${s.peerId}`, async () => { await onUnshare(s.peerId); setAsking(undefined); },
+                          { testid: "room-share" }, inOrg(s.peerId, "share-remove-confirm"))}>{tr(busy === `org:${s.peerId}` ? "room.share.removing" : "room.share.removeOrg", { org: s.org })}</button>
                     </div>
                   </div>
                 ) : null}
                 {agents.length === 0 ? <p className="pop-hint" data-testid="share-no-agents">{tr("room.share.noAgents", { org: s.org })}</p> : (
                   <ul className="share-agents">
                     {agents.map((m) => (
-                      <li key={m.agentId} className="share-row" data-testid="share-agent" data-state={m.state ?? "idle"}>
+                      <li key={m.agentId} className="share-row" data-testid="share-agent" data-key={`${m.peerId} ${m.agentId}`} data-state={m.state ?? "idle"}>
                         <StatusDot status={uiStatus(m.state ?? "idle")} />
                         <span className="share-name">{m.name}</span>
                         {remoteActivityText(m.state, m.tool) ? <span className="share-tool" data-testid="share-agent-activity">{remoteActivityText(m.state, m.tool)}</span> : null}
                         <button type="button" className="link danger" data-testid="share-remove-agent" disabled={busy !== undefined}
                           aria-label={tr("room.share.removeAgent", { name: m.name, org: m.org })}
-                          onClick={() => void run(`agent:${m.peerId}:${m.agentId}`, () => onRemoveAgent(m.peerId, m.agentId))}>{tr(busy === `agent:${m.peerId}:${m.agentId}` ? "room.share.removing" : "room.share.remove")}</button>
+                          onClick={() => void run(`agent:${m.peerId}:${m.agentId}`, () => onRemoveAgent(m.peerId, m.agentId),
+                            afterAgent(m), { testid: "share-remove-agent", row: `${m.peerId} ${m.agentId}`, rowTestid: "share-agent", rowAttr: "key" })}>{tr(busy === `agent:${m.peerId}:${m.agentId}` ? "room.share.removing" : "room.share.remove")}</button>
                       </li>
                     ))}
                   </ul>
@@ -186,8 +200,9 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, invitesPend
             );
           })}
           {paired === undefined ? <p className="pop-hint" data-testid="share-loading">{tr("room.share.loading")}</p> : notYet.length > 0 ? notYet.map((p) => (
-            <button key={p.id} type="button" className="share-with" data-testid="share-with" disabled={busy !== undefined}
-              onClick={() => void run(`share:${p.id}`, () => onShare(p.id))}>
+            <button key={p.id} type="button" className="share-with" data-testid="share-with" data-id={p.id} disabled={busy !== undefined}
+              onClick={() => void run(`share:${p.id}`, () => onShare(p.id),
+                inOrg(p.id, "share-remove-org"), { testid: "share-with", row: p.id, rowTestid: "share-with", rowAttr: "id" })}>
               {busy === `share:${p.id}` ? tr("room.share.sharing") : <>{rich(tr("room.share.with"), { name: <b>{p.name}</b> })}{p.connected ? null : <span className="pop-hint">{tr("room.share.offline")}</span>}</>}
             </button>
           )) : sharedWith.length === 0 && invitesPending.length === 0 ? <p className="pop-hint" data-testid="share-none">{tr("room.share.none")}</p> : null}
