@@ -24,10 +24,12 @@ export function passwordRefusal(p: unknown): PasswordRefusal | undefined {
 const derive = (password: string, salt: Buffer, logN: number, r: number, p: number, keyBytes: number) =>
   new Promise<Buffer>((ok, bad) => scrypt(password.normalize("NFKC"), salt, keyBytes, { N: 2 ** logN, r, p, maxmem: 256 * 1024 * 1024 }, (e, k) => (e ? bad(e) : ok(k))));
 
-export async function hashPassword(password: string): Promise<string> {
+/** `logN` is for tests only (the server's `passwordLogN`): the stored hash carries it, so verifying needs no option.
+ * Production always uses SCRYPT.logN. [automapal-orcie-be-2] */
+export async function hashPassword(password: string, logN: number = SCRYPT.logN): Promise<string> {
   const salt = randomBytes(SCRYPT.saltBytes);
-  const key = await derive(password, salt, SCRYPT.logN, SCRYPT.r, SCRYPT.p, SCRYPT.keyBytes);
-  return ["scrypt", SCRYPT.logN, SCRYPT.r, SCRYPT.p, salt.toString("base64"), key.toString("base64")].join("$");
+  const key = await derive(password, salt, logN, SCRYPT.r, SCRYPT.p, SCRYPT.keyBytes);
+  return ["scrypt", logN, SCRYPT.r, SCRYPT.p, salt.toString("base64"), key.toString("base64")].join("$");
 }
 
 /** Whether `password` matches `stored`; a malformed or unknown-format hash never matches. Compared in constant time. */
@@ -43,5 +45,9 @@ export async function verifyPassword(password: string, stored: string): Promise<
 }
 
 /** A hash nobody knows the password of, for an unknown email: the same work as a real check, so the time says nothing. */
-let dummy: Promise<string> | undefined;
-export const dummyHash = () => (dummy ??= hashPassword(randomBytes(24).toString("base64")));
+const dummies = new Map<number, Promise<string>>();
+export const dummyHash = (logN: number = SCRYPT.logN) => {
+  let d = dummies.get(logN);
+  if (!d) dummies.set(logN, d = hashPassword(randomBytes(24).toString("base64"), logN));
+  return d;
+};
