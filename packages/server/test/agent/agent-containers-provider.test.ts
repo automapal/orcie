@@ -2,11 +2,11 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createAgentContainers } from "../src/domain/agent-containers.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { claudeProviderKeys, createClaudeProvider } from "../src/adapters/claude-provider.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { createAgentContainers } from "../../src/domain/agent-containers.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { claudeProviderKeys, createClaudeProvider } from "../../src/adapters/claude-provider.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 
 const OAUTH = "sk-ant-oat01-0123456789abcdefghij", OPENAI = JSON.stringify({ kind: "chatgpt", accessToken: "eyJchatgpt-access-0123456789", accountId: "acct_1" });
 function setup(providers: Record<string, string>, signedIn: string[]) {
