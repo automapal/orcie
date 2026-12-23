@@ -438,7 +438,7 @@ export type SkillRefusedCode = (typeof SKILL_REFUSED_CODES)[number];
 /** #642: one entry of PUT /api/agents/:id/skills's 409 `skills_refused`: `refused: SkillRefusalView[]`. */
 export interface SkillRefusalView { readonly name: string; readonly reason: string; readonly code: SkillRefusedCode }
 /** #642: the error codes of GET /api/local/skills and PUT /api/agents/:id/skills (`2fa_setup_required` is 403). */
-export const SKILLS_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "not_found", "no_container", "skills_refused"] as const;
+export const SKILLS_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "host_linked", "not_found", "no_container", "skills_refused"] as const;
 export type SkillsErrorCode = (typeof SKILLS_ERROR_CODES)[number];
 export interface SkillView { readonly name: string; readonly source: SkillSourceView; readonly description: string; readonly files: number; readonly bytes: number; readonly refused?: string; readonly refusedCode?: SkillRefusedCode }
 /** #642: the files the pick would add, change and remove against the agent's snapshot (shown before the owner confirms). */

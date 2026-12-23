@@ -44,7 +44,7 @@ export function createHostProvider(d: HostProviderDeps): AiProvider {
           if (st !== "running") throw new Error("this agent's session on the Mac isn't running; restart it from the agent's menu");
           // QA on 025dcd19: another conversation's turn of this agent is running; this one waits (it never rewrites the running
           // session's settings, takes over its tool handler or interrupts it).
-          const end = d.turns?.begin(input.agentId, input.decide, input.onToolCall, input.connectorTools);
+          const end = d.turns?.begin(input.agentId, input.decide, input.onToolCall, input.connectorTools, input.skills);
           // #642 [automapal-orcie-be-4]: input.system (and so the connectors note) is not typed into the pane; Claude Code lists the
           // connector tools itself from each connector's MCP entry.
           if (d.turns && !end) throw new Error(HOST_BUSY);
