@@ -9,8 +9,8 @@ import { startServer, type RunningServer } from "../../src/adapters/http/server.
 import { GATED } from "../../src/domain/agent-tools.js";
 import { parseAsk, parseVaultRequest, siteOrigin } from "../../src/domain/requests.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
-import { TOOLS } from "../../../agent/src/tools.js";
-import { ALLOWED_TOOLS } from "../../../agent/src/claude.js";
+import { TOOLS } from "@orcie/agent/tools";
+import { ALLOWED_TOOLS } from "@orcie/agent/claude";
 
 describe("vault_request: what an agent may ask", () => {
   it("keeps the https origin only and writes the title itself", () => {

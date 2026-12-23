@@ -3,7 +3,7 @@ import { rmSync, mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createDownloads, safeName } from "../../../browser/src/downloads.mjs";
+import { createDownloads, safeName } from "@orcie/browser/downloads";
 
 const setup = (maxBytes = 100) => {
   const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "dl-"));
@@ -133,7 +133,7 @@ describe("restart safety", () => {
 });
 
 describe("hand-off commands", () => {
-  const files = async () => await import("../../../browser/src/downloads.mjs");
+  const files = async () => await import("@orcie/browser/downloads");
   const dirWith = () => {
     const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "ho-"));
     writeFileSync(join(dir, "a.txt"), "hello world"); writeFileSync(join(dir, ".hidden"), "x"); mkdirSync(join(dir, ".part")); mkdirSync(join(dir, "sub"));

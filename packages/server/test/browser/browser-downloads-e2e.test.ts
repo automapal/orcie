@@ -13,8 +13,8 @@ import { startServer, type RunningServer } from "../../src/adapters/http/server.
 import { FakeProvider } from "../../src/adapters/fake-provider.js";
 import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 import type { AgentContainers } from "../../src/domain/agent-containers.js";
-import { createAgentService } from "../../../agent/src/service.js";
-import { toolAllowed, withDecide, type TurnFn } from "../../../agent/src/claude.js";
+import { createAgentService } from "@orcie/agent/service";
+import { toolAllowed, withDecide, type TurnFn } from "@orcie/agent/claude";
 import { keyPath, ownerSession } from "../../test-support/browser-auth.js";
 
 const TOKEN = "t".repeat(32);
