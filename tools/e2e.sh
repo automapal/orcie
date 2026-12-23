@@ -3,6 +3,16 @@
 # run e2e on one machine; a shared Playwright cache is the likely cause of "did not expect test() to be called here" load
 # errors. Playwright picks its cache folder before it reads the config, so it has to be set here, before it starts.
 # Usage: tools/e2e.sh [playwright test arguments]   (the usual ORCIE_* variables pass through)
+#
+# Shards [automapal-orcie-be-2] (lead #225, owner ask in #3303: release e2e well under 15 min). With no arguments the whole
+# suite runs as ORCIE_E2E_SHARDS (default 3, at most 3) Playwright shards at once, each niced, with its own server, data folder
+# (.data/e2e-s<i>), ports, Docker namespace, test-results folder and compiled-test cache, so no two shards share anything a
+# test writes. The web client and server are built once first. Every spec file still runs (Playwright splits them across the
+# shards) and the run fails when any shard fails. Each shard's output is printed whole when it is done, so a failed test's
+# "✘ ... › tests/<file>.spec.ts" line reads as before (local-ci.sh reruns those files). Ports: UI ORCIE_E2E_PORT_BASE+i-1
+# (default 8090, 8091, 8092; 8089 is someone else's on the release Mac), external 7791/7801/7811, peer 7793/7803/7813.
+# With arguments (named spec files, -c another config, --grep ...), or ORCIE_E2E_SHARDS=1, or ORCIE_E2E_REUSE=1, it runs one
+# Playwright as before.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Inside the checkout, not a predictable /tmp name another user on the machine could create first (QA, 2026-12-08).
@@ -18,4 +28,50 @@ if [ "${ORCIE_E2E_NO_GUARD:-}" != 1 ]; then
   trap 'exit 130' INT TERM
 fi
 cd "$root/packages/e2e"
-npx playwright test "$@"
+
+shards="${ORCIE_E2E_SHARDS:-3}"
+case "$shards" in 1|2|3) ;; *) echo "e2e: ORCIE_E2E_SHARDS must be 1, 2 or 3 (at most 3 at once on one machine), not '$shards'" >&2; exit 2 ;; esac
+if [ "$#" -gt 0 ] || [ "$shards" = 1 ] || [ "${ORCIE_E2E_REUSE:-}" = 1 ]; then
+  npx playwright test "$@"
+  exit
+fi
+
+base="${ORCIE_E2E_PORT_BASE:-8090}"
+case "$base" in ''|*[!0-9]*) echo "e2e: ORCIE_E2E_PORT_BASE must be a port number" >&2; exit 2 ;; esac
+if [ "$base" -le 8089 ] && [ $((base + shards - 1)) -ge 8089 ]; then echo "e2e: the shard ports would take 8089, which is in use on the release Mac; pick another ORCIE_E2E_PORT_BASE" >&2; exit 2; fi
+
+echo "e2e: building once for $shards shards"
+for w in @orcie/contract @orcie/relay @orcie/web @orcie/server; do
+  (cd "$root" && nice -n 10 npm run build -w "$w" >/dev/null) || { echo "e2e: the build of $w failed" >&2; exit 1; }
+done
+
+logs="$root/packages/e2e/test-results/shards"
+rm -rf "$logs" && mkdir -p "$logs"
+pids=""
+stop_shards() { for p in $pids; do kill "$p" 2>/dev/null || true; done; }
+trap 'stop_shards; exit 130' INT TERM
+start=$(date +%s)
+i=1
+while [ "$i" -le "$shards" ]; do
+  (
+    export ORCIE_PORT=$((base + i - 1)) ORCIE_EXTERNAL_PORT=$((7791 + 10 * (i - 1))) ORCIE_PEER_PORT=$((7793 + 10 * (i - 1)))
+    # The config deletes and serves ORCIE_E2E_DATA_DIR; the specs read the same folder as ORCIE_DATA_DIR.
+    export ORCIE_E2E_DATA_DIR=".data/e2e-s$i" ORCIE_DATA_DIR=".data/e2e-s$i" ORCIE_DEV_NO_BUILD=1
+    export ORCIE_DOCKER_NAMESPACE="${ORCIE_DOCKER_NAMESPACE:-e2e}-s$i"
+    export PWTEST_CACHE_DIR="$PWTEST_CACHE_DIR/s$i" PLAYWRIGHT_TRANSFORM_CACHE_DIR="$PLAYWRIGHT_TRANSFORM_CACHE_DIR/s$i"
+    exec nice -n 10 npx playwright test --shard="$i/$shards" --output="test-results/s$i"
+  ) > "$logs/shard-$i.log" 2>&1 &
+  pids="$pids $!"
+  i=$((i + 1))
+done
+
+failed=0; i=1
+for p in $pids; do
+  if wait "$p"; then rc=0; else rc=$?; failed=1; fi
+  echo "===== e2e shard $i/$shards ====="
+  cat "$logs/shard-$i.log"
+  echo "===== e2e shard $i/$shards: $([ "$rc" = 0 ] && echo passed || echo "FAILED (exit $rc)") after $(( $(date +%s) - start ))s ====="
+  i=$((i + 1))
+done
+echo "e2e: $shards shards in $(( $(date +%s) - start ))s: $([ "$failed" = 0 ] && echo all passed || echo "a shard FAILED")"
+exit "$failed"
