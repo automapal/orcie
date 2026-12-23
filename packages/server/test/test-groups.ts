@@ -51,32 +51,28 @@
 //                     guest, restricted and name files joined peers/
 //                     Slice 18 ([automapal-orcie-be]): sidecar, vault-request and fill-guard files joined browser/; 2FA and
 //                     IdP checker files joined signin/; D143 connect, device link and D92 cloud profile joined cloud/
-//   server/listeners  every flat test/ file that starts a server or a real listener (empty since slice 18 moved the last one)
-//   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
-// Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
-// its content, with no list to edit.
-import { readdirSync, readFileSync } from "node:fs";
+//   server/units      the flat test/, which after slice 18 holds only test-groups.test.ts. The server/listeners group (flat
+//                     files that start a listener) is gone with its last file ([automapal-orcie-be], #680 slice 18): a new
+//                     test file goes in a folder, and test-groups.test.ts fails on any other flat file
+// Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, with no list to edit.
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
 /** The groups that are a folder of test/ (its name), each its own project; a folder of test/ not listed here runs in no project. */
 export const GROUP_FOLDERS = ["peers", "signin", "core", "cloud", "external", "members", "rooms", "browser", "win", "agent", "host", "local", "lan", "connectors", "providers", "runtime", "instance", "skills", "security", "tools", "router", "install", "ops", "http", "hiring", "files", "usage", "support"] as const;
 type FolderGroup = (typeof GROUP_FOLDERS)[number];
-export type ServerGroup = FolderGroup | "listeners" | "units";
-export const SERVER_GROUPS: readonly ServerGroup[] = [...GROUP_FOLDERS, "listeners", "units"];
+export type ServerGroup = FolderGroup | "units";
+export const SERVER_GROUPS: readonly ServerGroup[] = [...GROUP_FOLDERS, "units"];
 
-const LISTENS = /\bstartServer\b|\bcreateServer\(|\.listen\(/;
-
-/** The group of a file in the flat test/ folder, by what it does (a folder's files are that folder's group). */
-export function groupOf(src: string): Exclude<ServerGroup, FolderGroup> {
-  return LISTENS.test(src) ? "listeners" : "units";
-}
+/** The only file that may sit in the flat test/ (it checks the folders themselves); every other test goes in a folder. */
+export const FLAT_FILES: readonly string[] = ["test/test-groups.test.ts"];
 
 /** The test files of each group, as paths relative to packages/server (vitest's `include` for that project). */
 export function serverTestGroups(serverDir: string): Record<ServerGroup, string[]> {
   const out = Object.fromEntries(SERVER_GROUPS.map((g) => [g, [] as string[]])) as Record<ServerGroup, string[]>;
   const testDir = join(serverDir, "test");
   const tests = (dir: string) => readdirSync(dir).filter((f) => f.endsWith(".test.ts")).sort();
-  for (const f of tests(testDir)) out[groupOf(readFileSync(join(testDir, f), "utf8"))].push(`test/${f}`);
+  for (const f of tests(testDir)) out.units.push(`test/${f}`);
   for (const g of GROUP_FOLDERS) for (const f of tests(join(testDir, g))) out[g].push(`test/${g}/${f}`);
   return out;
 }
