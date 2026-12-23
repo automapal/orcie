@@ -1,7 +1,7 @@
 // #2457: which shell variables `orcie up` passes on to the server. ORCIE_SHARED_AGENTS is passed through (C3 stays off unless it is
 // set to 1, server.ts sharedAgentsOn); anything off the list is not. [automapal-orcie-be-3]
 import { describe, expect, it } from "vitest";
-import { passthroughEnv, SERVER_ENV_PASSTHROUGH } from "../src/cli/ops.js";
+import { passthroughEnv, SERVER_ENV_PASSTHROUGH } from "../../src/cli/ops.js";
 
 describe("orcie up: the server env allow-list", () => {
   it("passes ORCIE_SHARED_AGENTS and ORCIE_PEER_HOST on, and nothing that isn't listed", () => {

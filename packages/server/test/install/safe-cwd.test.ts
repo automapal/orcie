@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { leaveStartFolder } from "../src/cli/safe-cwd.js";
+import { leaveStartFolder } from "../../src/cli/safe-cwd.js";
 
 describe("leaveStartFolder", () => {
   it("server install: `/`; otherwise the home folder, and `/` when the home folder can't be entered", () => {
@@ -21,7 +21,7 @@ describe("leaveStartFolder", () => {
     expect(leaveStartFolder(false, "/gone", () => { throw new Error("EACCES"); })).toBeUndefined();
   });
   it("a process started in a deleted folder: its child sh prints getcwd() failed without it, and nothing with it (built CLI module)", () => {
-    const built = join(__dirname, "../dist/cli/safe-cwd.js");
+    const built = join(__dirname, "../../dist/cli/safe-cwd.js");
     const run = (leave: boolean) => {
       const gone = mkdtempSync(join(tmpdir(), "orcie-gone-"));
       // The child starts in the folder and removes it, as when setup runs from a folder deleted under it.

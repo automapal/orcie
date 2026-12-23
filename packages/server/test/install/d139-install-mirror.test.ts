@@ -15,7 +15,7 @@ const BOUND = { timeout: 30_000, killSignal: "SIGKILL" as const };
 const spawnSync = ((c: string, a: readonly string[], o: cp.SpawnSyncOptions = {}) => cp.spawnSync(c, a, { ...BOUND, ...o })) as typeof cp.spawnSync;
 const execFileSync = ((f: string, a?: readonly string[] | cp.ExecFileSyncOptions, o?: cp.ExecFileSyncOptions) =>
   Array.isArray(a) ? cp.execFileSync(f, a, { ...BOUND, ...o }) : cp.execFileSync(f, { ...BOUND, ...(a as cp.ExecFileSyncOptions | undefined) })) as typeof cp.execFileSync;
-const repo = join(__dirname, "../../..");
+const repo = join(__dirname, "../../../..");
 const NODE_VERSION = /^NODE_VERSION="\$\{ORCIE_NODE_VERSION:-([0-9.]+)\}"/m.exec(readFileSync(join(repo, "scripts/install.sh"), "utf8"))![1]!;
 const plat = process.platform === "darwin" ? "darwin" : "linux";
 const narch = process.arch === "arm64" ? "arm64" : "x64";

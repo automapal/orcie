@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-const repo = join(__dirname, "../../..");
+const repo = join(__dirname, "../../../..");
 const plat = process.platform === "darwin" ? "darwin" : "linux";
 const narch = process.arch === "arm64" ? "arm64" : "x64";
 const V = "0.9.1";
