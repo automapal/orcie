@@ -1895,6 +1895,8 @@
  "skills.diff.changed": "Files changed ({n})",
  "skills.diff.removed": "Files removed ({n})",
  "skills.diff.more": "and {n} more",
+ "skills.descMore": "More",
+ "skills.descLess": "Less",
  "skills.confirm": "Copy and restart",
  "skills.review": "Review and save skills",
  "skills.refused": "Some skills can't be copied. Untick them and try again.",

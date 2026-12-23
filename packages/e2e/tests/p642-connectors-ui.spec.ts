@@ -152,7 +152,7 @@ for (const [w, h, zh] of [[1280, 800, false], [390, 844, true]] as const) {
     await signInAsOwner(page.request);
     await page.setViewportSize({ width: w, height: h });
     if (zh) await page.addInitScript(() => { try { localStorage.setItem("orcie.locale", "zh-CN"); } catch { /* none */ } });
-    const L = zh ? { meta: "本地命令", cmd: "命令：", mapAll: "为每个设置选好条目后才能连接。" } : { meta: "Local command", cmd: "Command:", mapAll: "Pick an entry for every setting to connect." };
+    const L = zh ? { meta: "本地命令", cmd: "命令：", mapAll: "为每个设置选好条目后才能连接。" } : { meta: "Local command", cmd: "Command: ", mapAll: "Pick an entry for every setting to connect." };
     const state = { connected: false, refreshBody: "" };
     const notes = { name: "notes", transport: "stdio", envNames: ["NOTES_KEY"], headerNames: [], source: { kind: "user" }, command: "npx", args: ["-y", "@acme/notes-mcp", "--label", "my notes"] };
     const conn = () => ({ name: "notes", host: "", transport: "stdio", command: "npx", args: notes.args, env: { NOTES_KEY: { entry: "v_linearkey01" } }, headers: {}, tools, refreshedAt: new Date().toISOString() });
@@ -172,7 +172,7 @@ for (const [w, h, zh] of [[1280, 800, false], [390, 844, true]] as const) {
 
     const row = page.getByTestId("connectors").locator('[data-testid="connector"][data-name="notes"]');
     await expect(row.getByTestId("connector-meta")).toContainText(L.meta);
-    await expect(row.getByTestId("connector-command")).toHaveText(`${L.cmd} npx -y @acme/notes-mcp --label "my notes"`);
+    await expect(row.getByTestId("connector-command")).toHaveText(`${L.cmd}npx -y @acme/notes-mcp --label "my notes"`);
     await expect(row.getByTestId("connector-local")).toBeVisible();
     await expect(row.getByTestId("connector-bearer")).toHaveCount(0);
     await expect(row.getByTestId("connector-unmapped")).toHaveText(L.mapAll);

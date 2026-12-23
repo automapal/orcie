@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, SignedOutError, type Api, type SkillRefusal } from "./api";
 import type { LocalSkillsView, SkillRefusedCode, SkillSourceView, SkillsDiffView } from "./contract";
 import { bytesText } from "./exportImport";
 import { useT } from "./i18n";
 import { rich } from "./i18n/rich";
+import { ClipText } from "./ClipText";
 
 /**
  * #642: only the Claude Code runner loads skills (`--plugin-dir`, packages/agent/src/claude.ts), and only in a container. DeepSeek
@@ -24,6 +25,7 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
   api: Api; agentId: string; name: string; onSignedOut?: (() => void) | undefined; onSetUpTwoFactor?: (() => void) | undefined;
 }) {
   const tr = useT();
+  const idBase = useId();
   const [view, setView] = useState<LocalSkillsView | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
@@ -149,14 +151,14 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
         ) : null}
         {view.skills.length === 0 && gone.length === 0 ? <p className="hint" data-testid="skills-none">{tr("skills.none")}</p> : (
           <ul className="skills-list" data-testid="skills-list">
-            {view.skills.map((s) => (
+            {view.skills.map((s, si) => (
               <li key={s.name} data-testid="skill" data-name={s.name}>
                 <label className="check">
                   <input type="checkbox" data-testid="skill-pick" checked={pick.has(s.name)} disabled={busy || (s.refused !== undefined && !pick.has(s.name))}
                     onChange={(e) => toggle(s.name, e.target.checked)} />
-                  <strong>{s.name}</strong>
+                  <strong id={`${idBase}-skill-${si}`}>{s.name}</strong>
                 </label>
-                {s.description ? <p className="hint skill-desc" title={s.description}>{s.description}</p> : null}
+                {s.description ? <ClipText text={s.description} labelId={`${idBase}-skill-${si}`} testid="skill-desc" className="hint skill-desc" more="skills.descMore" less="skills.descLess" /> : null}
                 <p className="hint skill-meta" data-testid="skill-meta">{tr("skills.meta", { source: sourceText(s.source), count: s.files, size: bytesText(s.bytes) })}</p>
                 {s.refused !== undefined ? <p className="hint error" data-testid="skill-refused">{tr("skills.cantCopy", { reason: whyText(s.refusedCode, s.refused) })}</p> : null}
               </li>

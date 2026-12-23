@@ -1855,6 +1855,8 @@
  "skills.diff.changed": "改动的文件（{n}）",
  "skills.diff.removed": "移除的文件（{n}）",
  "skills.diff.more": "还有 {n} 个",
+ "skills.descMore": "展开",
+ "skills.descLess": "收起",
  "skills.confirm": "复制并重启",
  "skills.review": "查看并保存技能",
  "skills.refused": "有些技能无法复制。取消勾选后再试。",
