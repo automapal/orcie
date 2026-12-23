@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writ
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDisks, DiskTooSmall } from "../src/adapters/agent-disks.js";
-import { cliExec } from "../src/adapters/docker-runtime.js";
-import { linuxLoopUnsupported, noteSkip } from "../test-support/disk-loop.js";
+import { createDisks, DiskTooSmall } from "../../src/adapters/agent-disks.js";
+import { cliExec } from "../../src/adapters/docker-runtime.js";
+import { linuxLoopUnsupported, noteSkip } from "../../test-support/disk-loop.js";
 
 const IMAGE = process.env["ORCIE_DISK_IMAGE"] ?? "";
 // #194: skips (with the reason) where loop mounts can't work, as agent-disks-linux.docker.test.ts does, instead of failing.

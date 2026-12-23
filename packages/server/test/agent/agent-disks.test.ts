@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createDockerRuntime as createRuntimeOn, DISK_LABEL, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
-import { LINUX } from "../test-support/linux-platform.js";
-import { createDisks, type DiskEvent } from "../src/adapters/agent-disks.js";
-import type { ContainerSpec } from "../src/ports.js";
+import { createDockerRuntime as createRuntimeOn, DISK_LABEL, WORKSPACE_LABEL, type Exec } from "../../src/adapters/docker-runtime.js";
+import { LINUX } from "../../test-support/linux-platform.js";
+import { createDisks, type DiskEvent } from "../../src/adapters/agent-disks.js";
+import type { ContainerSpec } from "../../src/ports.js";
 /** Linux unless a test says otherwise (see linux-platform.ts). */
 const createDockerRuntime = (o: Parameters<typeof createRuntimeOn>[0]) => createRuntimeOn({ platform: LINUX, ...o });
 

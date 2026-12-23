@@ -4,8 +4,8 @@
 // started (not a leftover on the port); a removal ends the wait at once; one agent's wait never holds up another's.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
-import type { ContainerSpec } from "../src/ports.js";
+import { createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../../src/adapters/docker-runtime.js";
+import type { ContainerSpec } from "../../src/ports.js";
 
 const spec = (agentId: string): ContainerSpec => ({ agentId, image: "orcie-agent:1", storageDir: `/srv/${agentId}`, env: { AGENT_TOKEN: "t" }, cpus: 1, memoryMb: 512, servicePort: 7000 });
 
@@ -103,7 +103,7 @@ describe("ensure waits for the agent's service (item B)", () => {
     expect(await slow).toMatch(/removed/);
   });
   it("the run id is never part of the env label, so it doesn't force a container to be recreated", () => {
-    const src = readFileSync(new URL("../src/adapters/docker-runtime.ts", import.meta.url), "utf8");
+    const src = readFileSync(new URL("../../src/adapters/docker-runtime.ts", import.meta.url), "utf8");
     expect(src).toMatch(/envLabel\(envKey, wantId, spec\.env\)/);
   });
 });
