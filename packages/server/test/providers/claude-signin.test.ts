@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { claudeProviderKeys } from "../src/adapters/claude-provider.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import type { CredentialStore } from "../src/ports.js";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { claudeProviderKeys } from "../../src/adapters/claude-provider.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import type { CredentialStore } from "../../src/ports.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 /** The Claude provider as the server sees it: signed in exactly when the store holds its token. */
 class StoreBackedClaude extends FakeProvider {

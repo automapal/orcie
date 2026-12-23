@@ -9,7 +9,7 @@ import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 import { checkModelFor, crossProviderModels } from "../../src/domain/provider-models.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 
-// P0 (plan row P): the model is one of the agent's provider's. D100 (test/d100-switch.test.ts): the provider can be switched.
+// P0 (plan row P): the model is one of the agent's provider's. D100 (test/providers/d100-switch.test.ts): the provider can be switched.
 
 const LISTS = { claude: { name: "Claude", models: ["sonnet", "opus", "haiku"] }, openai: { name: "OpenAI", models: ["gpt-a", "gpt-b"] } };
 
