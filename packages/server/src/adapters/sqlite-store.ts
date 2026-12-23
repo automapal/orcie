@@ -107,6 +107,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   db.exec("CREATE TABLE IF NOT EXISTS provider_accounts (workspace_id TEXT NOT NULL, provider_id TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL, kind TEXT NOT NULL, added_at TEXT NOT NULL, PRIMARY KEY (workspace_id, provider_id, id))");
   // #558: a local endpoint's own facts, by account. The key is not here (credentials); the address is.
   db.exec("CREATE TABLE IF NOT EXISTS local_endpoints (workspace_id TEXT NOT NULL, account_id TEXT NOT NULL, base_url TEXT NOT NULL, has_key INTEGER NOT NULL, models TEXT NOT NULL, tools_ok TEXT NOT NULL, last_check TEXT NOT NULL, PRIMARY KEY (workspace_id, account_id))");
+  // #562 [automapal-orcie-be-4]: the API a Local endpoint speaks; rows from before are Anthropic-API servers.
+  if (!(db.prepare("PRAGMA table_info(local_endpoints)").all() as Array<{ name: string }>).some((c) => c.name === "api")) db.exec("ALTER TABLE local_endpoints ADD COLUMN api TEXT NOT NULL DEFAULT 'anthropic'");
   if (!agentCols.includes("provider_account_id")) db.exec("ALTER TABLE agents ADD COLUMN provider_account_id TEXT NOT NULL DEFAULT 'default'");
   if (!agentCols.includes("role")) db.exec("ALTER TABLE agents ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");
   if (!agentCols.includes("cpus")) db.exec("ALTER TABLE agents ADD COLUMN cpus REAL NOT NULL DEFAULT 1");
@@ -408,10 +410,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     },
     localEndpoint(accountId) {
       const r = q("SELECT * FROM local_endpoints WHERE workspace_id=? AND account_id=?").get(workspaceId, accountId) as any;
-      return r ? { baseUrl: String(r.base_url), hasKey: !!r.has_key, models: JSON.parse(String(r.models)) as string[], toolsOk: JSON.parse(String(r.tools_ok)) as Record<string, boolean>, lastCheck: String(r.last_check) } : undefined;
+      return r ? { baseUrl: String(r.base_url), hasKey: !!r.has_key, models: JSON.parse(String(r.models)) as string[], toolsOk: JSON.parse(String(r.tools_ok)) as Record<string, boolean>, lastCheck: String(r.last_check), api: r.api === "openai" ? "openai" : "anthropic" } : undefined;
     },
     setLocalEndpoint(accountId, e) {
-      q("INSERT OR REPLACE INTO local_endpoints (workspace_id, account_id, base_url, has_key, models, tools_ok, last_check) VALUES (?,?,?,?,?,?,?)").run(workspaceId, accountId, e.baseUrl, e.hasKey ? 1 : 0, JSON.stringify(e.models), JSON.stringify(e.toolsOk), e.lastCheck);
+      q("INSERT OR REPLACE INTO local_endpoints (workspace_id, account_id, base_url, has_key, models, tools_ok, last_check, api) VALUES (?,?,?,?,?,?,?,?)").run(workspaceId, accountId, e.baseUrl, e.hasKey ? 1 : 0, JSON.stringify(e.models), JSON.stringify(e.toolsOk), e.lastCheck, e.api === "openai" ? "openai" : "anthropic");
     },
     removeLocalEndpoint(accountId) {
       q("DELETE FROM local_endpoints WHERE workspace_id=? AND account_id=?").run(workspaceId, accountId);

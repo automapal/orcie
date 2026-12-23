@@ -150,6 +150,10 @@ describe("claude invocation", () => {
       .toEqual([{ type: "tool", name: "mcp__browser__browser_navigate", summary: "", host: "mail.example.com" }]);
     expect(validModel("--dangerously-skip-permissions")).toBe(false);
     expect(validModel("claude-sonnet-5-5")).toBe(true);
+    // #562 [automapal-orcie-be-4]: an OpenAI-only server's (NIM) model ids carry an org prefix; still no option-like or spaced names.
+    for (const m of ["meta/llama-3.1-8b-instruct", "nvidia/llama-3.1-nemotron-70b-instruct", "qwen2.5:7b"]) expect(validModel(m), m).toBe(true);
+    for (const m of ["/meta/llama", "meta llama", "meta/llama;rm", "a".repeat(65)]) expect(validModel(m), m).toBe(false);
+    expect(claudeArgs({ prompt: "p", model: "meta/llama-3.1-8b-instruct" })).toContain("meta/llama-3.1-8b-instruct");
     expect(validSession("-x")).toBe(false);
     expect(() => claudeArgs({ prompt: "p", model: "--x" })).toThrow();
     expect(() => claudeArgs({ prompt: "p", model: "m", sessionId: "--resume" })).toThrow();

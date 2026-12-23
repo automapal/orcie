@@ -1,7 +1,9 @@
 import type { Ask } from "./domain/requests.js";
 import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ProviderAccount, ProviderAccountKind, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
 
-export interface LocalEndpointRow { baseUrl: string; hasKey: boolean; models: string[]; toolsOk: Record<string, boolean>; lastCheck: string }
+export interface LocalEndpointRow { baseUrl: string; hasKey: boolean; models: string[]; toolsOk: Record<string, boolean>; lastCheck: string;
+  /** #562: the API the server speaks; "openai" (chat completions only, e.g. NIM) is translated by the proxy. Absent: "anthropic". */
+  api?: "anthropic" | "openai" }
 export interface NewMessage {
   readonly conversationId: string;
   readonly senderId: string;

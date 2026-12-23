@@ -35,7 +35,7 @@ const noDns = async (h: string) => { throw new Error(`unexpected lookup ${h}`); 
 describe("probeLocal (#558)", () => {
   it("lists models and marks which ones did the tool-call round trip", async () => {
     const s = await stub(good);
-    expect(await probeLocal(createLocalFetch(noDns), s.url, "k1")).toEqual({ ok: true, models: ["qwen", "plain"], toolsOk: { qwen: true, plain: false } });
+    expect(await probeLocal(createLocalFetch(noDns), s.url, "k1")).toEqual({ ok: true, models: ["qwen", "plain"], toolsOk: { qwen: true, plain: false }, api: "anthropic" });
     expect(s.seen[0]!.headers["authorization"]).toBe("Bearer k1");
   });
   it("sends no credential header when there is no key", async () => {
@@ -47,9 +47,26 @@ describe("probeLocal (#558)", () => {
     const s = await stub((p) => (p === "/v1/models" ? { status: 200, json: { data: [{ id: "m" }] } } : { status: 404 }));
     expect(await probeLocal(createLocalFetch(noDns), s.url)).toEqual({ ok: false, code: "local_not_anthropic_api" });
   });
-  it("/v1/messages fails but /v1/chat/completions answers is local_openai_only", async () => {
+  it("/v1/messages fails but /v1/chat/completions answers is api openai; a model with no tool call is not tools-ok (#562)", async () => {
     const s = await stub((p) => (p === "/v1/models" ? { status: 200, json: { data: [{ id: "m" }] } } : p === "/v1/chat/completions" ? { status: 200, json: { choices: [{ message: { content: "hi" } }] } } : { status: 404 }));
-    expect(await probeLocal(createLocalFetch(noDns), s.url)).toEqual({ ok: false, code: "local_openai_only" });
+    expect(await probeLocal(createLocalFetch(noDns), s.url)).toEqual({ ok: true, models: ["m"], toolsOk: { m: false }, api: "openai" });
+  });
+  it("an OpenAI-only server's tool round trip runs over chat completions (#562) [automapal-orcie-be-4]", async () => {
+    const bodies: any[] = [];
+    const s = await stub((p, _m, body) => {
+      if (p === "/v1/models") return { status: 200, json: { data: [{ id: "nim" }, { id: "plain" }] } };
+      if (p !== "/v1/chat/completions") return { status: 404 };
+      bodies.push(body);
+      const call = body.tools && body.model === "nim" && !body.messages.some((m: any) => m.role === "tool");
+      return { status: 200, json: { choices: [{ message: call ? { content: null, tool_calls: [{ id: "c9", type: "function", function: { name: "get_weather", arguments: "{\"city\":\"Paris\"}" } }] } : { content: "Sunny" } }] } };
+    });
+    expect(await probeLocal(createLocalFetch(noDns), s.url, "k1")).toEqual({ ok: true, models: ["nim", "plain"], toolsOk: { nim: true, plain: false }, api: "openai" });
+    const back = bodies.find((b) => b.messages.some((m: any) => m.role === "tool"));
+    expect(back.messages.slice(1)).toEqual([
+      { role: "assistant", content: null, tool_calls: [{ id: "c9", type: "function", function: { name: "get_weather", arguments: "{\"city\":\"Paris\"}" } }] },
+      { role: "tool", tool_call_id: "c9", content: "Sunny, 21C" }]);
+    expect(bodies.find((b) => b.tool_choice)?.tool_choice).toBe("required");
+    expect(s.seen.every((x) => x.headers["authorization"] === "Bearer k1")).toBe(true);
   });
   it("nothing listening is local_unreachable", async () => {
     const s = await stub(good); const dead = s.url; servers[0]!.close(); await new Promise((r) => setTimeout(r, 20));

@@ -72,14 +72,18 @@ describe("local endpoints over HTTP (#558)", () => {
     expect(await code(await call("POST", A, { label: "dup", baseUrl: up.url }))).toEqual([409, "label_taken"]);
   });
 
-  it("an OpenAI-only server is refused as local_openai_only with the bridge step, on add and on re-check; nothing is stored or changed (#562)", async () => {
-    // Answers /v1/models and the Anthropic API until flipped to OpenAI-only: /v1/messages 404, /v1/chat/completions answers.
+  it("an OpenAI-only server registers as api openai on add and on re-check, with its chat tool round trip (#562) [automapal-orcie-be-4]", async () => {
+    // Answers /v1/models and the Anthropic API until flipped to OpenAI-only: /v1/messages 404, /v1/chat/completions answers (with a tool call when asked).
     let openaiOnly = true;
     const s = http.createServer((req, res) => {
-      req.resume(); req.on("end", () => {
+      let t = ""; req.on("data", (d) => (t += d)); req.on("end", () => {
         const j = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+        const b = (() => { try { return JSON.parse(t) as { tools?: unknown; messages?: { role: string }[] }; } catch { return {}; } })();
         if (req.url === "/v1/models") return j(200, { data: [{ id: "qwen" }] });
-        if (req.url === "/v1/chat/completions" && openaiOnly) return j(200, { choices: [{ message: { content: "hi" } }] });
+        if (req.url === "/v1/chat/completions" && openaiOnly) {
+          const wantsTool = b.tools && !b.messages?.some((m) => m.role === "tool");
+          return j(200, { choices: [{ message: wantsTool ? { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "get_weather", arguments: "{\"city\":\"Paris\"}" } }] } : { content: "hi" } }] });
+        }
         if (req.url === "/v1/messages" && !openaiOnly) return j(200, { type: "message", role: "assistant", content: [{ type: "text", text: "hi" }] });
         return j(404, {});
       });
@@ -88,23 +92,18 @@ describe("local endpoints over HTTP (#558)", () => {
     const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
     const { call } = await boot();
     const r = await call("POST", A, { label: "NIM", baseUrl: url });
-    expect(r.status).toBe(502);
-    const body = await r.json() as { code?: string; error?: string };
-    expect(body.code).toBe("local_openai_only");
-    expect(body.error).toMatch(/bridge/i);
-    expect(body.error).toMatch(/LiteLLM/);
-    expect(((await (await call("GET", A)).json()) as { accounts: unknown[] }).accounts).toEqual([]);
-    // Re-check: register while it speaks the Anthropic API, then it turns OpenAI-only; the stored account is kept as it was.
+    expect(r.status).toBe(200);
+    const { account } = await r.json() as { account: { id: string; api?: string; models: string[]; toolsOk: Record<string, boolean> } };
+    expect([account.api, account.models, account.toolsOk]).toEqual(["openai", ["qwen"], { qwen: true }]);
+    // Re-check: it now speaks the Anthropic API, so the stored row turns api anthropic; then back to OpenAI-only.
     openaiOnly = false;
-    const ok = await call("POST", A, { label: "Later", baseUrl: url });
-    expect(ok.status).toBe(200);
-    const { account } = await ok.json() as { account: { id: string; models: string[] } };
+    const a1 = await call("POST", `${A}/${account.id}/check`);
+    expect(a1.status).toBe(200);
+    expect(((await (await call("GET", A)).json()) as { accounts: { api?: string }[] }).accounts.map((x) => x.api)).toEqual(["anthropic"]);
     openaiOnly = true;
-    const again = await call("POST", `${A}/${account.id}/check`);
-    expect(again.status).toBe(502);
-    expect(((await again.json()) as { code?: string }).code).toBe("local_openai_only");
-    const list = await (await call("GET", A)).json() as { accounts: { label: string; models: string[] }[] };
-    expect(list.accounts.map((x) => [x.label, x.models])).toEqual([["Later", ["qwen"]]]);
+    expect((await call("POST", `${A}/${account.id}/check`)).status).toBe(200);
+    const list = await (await call("GET", A)).json() as { accounts: { label: string; api?: string; models: string[] }[] };
+    expect(list.accounts.map((x) => [x.label, x.api, x.models])).toEqual([["NIM", "openai", ["qwen"]]]);
   });
 
   it("is owner-only and CSRF-protected", async () => {

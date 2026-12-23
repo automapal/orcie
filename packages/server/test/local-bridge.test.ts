@@ -1,5 +1,6 @@
 // #562 criterion 3: an OpenAI-only server (NIM-like) behind an owner-run bridge (a small /v1/messages stub standing in for LiteLLM) is registered
 // as a #558 Local model; an agent hired on it answers and makes one tool call, and nothing leaves for another host. [automapal-orcie-be]
+// Since #562 the server can also be registered directly (api "openai"): the proxy translates to chat completions. [automapal-orcie-be-4]
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,11 +105,11 @@ const drain = async (t: AsyncIterable<unknown>) => { const out: unknown[] = []; 
 describe("an OpenAI-only server behind a bridge, as a Local model (#562 c3)", () => {
   it("the bridge registers, an agent hired on its model makes a tool call and answers, and nothing goes to any other host", async () => {
     const n = await nim(); const b = await bridge(n.url);
-    // The server itself is refused by the probe (the owner is told to bridge it); the bridge passes the same probe a vLLM would.
+    // The server itself registers as api openai (#562); the bridge passes the same probe a vLLM would, as api anthropic.
     const lf = createLocalFetch(async () => { throw new Error("no lookups"); });
-    expect(await probeLocal(lf, n.url)).toEqual({ ok: false, code: "local_openai_only" });
+    expect(await probeLocal(lf, n.url)).toEqual({ ok: true, models: ["qwen"], toolsOk: { qwen: true }, api: "openai" });
     const probed = await probeLocal(lf, b.url, BRIDGE_KEY);
-    expect(probed).toEqual({ ok: true, models: ["qwen"], toolsOk: { qwen: true } });
+    expect(probed).toEqual({ ok: true, models: ["qwen"], toolsOk: { qwen: true }, api: "anthropic" });
     n.seen.length = 0; b.seen.length = 0;
 
     const spy = vi.spyOn(globalThis, "fetch");
@@ -127,6 +128,23 @@ describe("an OpenAI-only server behind a bridge, as a Local model (#562 c3)", ()
     expect(containerCalls.every((u) => u.startsWith("http://") && !u.startsWith(b.url) && !u.startsWith(n.url))).toBe(true);
     expect(JSON.stringify([containerCalls, [...answers.values()]])).not.toMatch(new RegExp(`${BRIDGE_KEY}|${NIM_KEY}`));
     expect(spy.mock.calls.slice(spyBefore).every(([u]) => String(u).startsWith(n.url))).toBe(true);
+  });
+
+  it("registered directly (api openai), an agent on the server makes a tool call and answers; the calls are chat completions with the owner's key (#562) [automapal-orcie-be-4]", async () => {
+    const n = await nim(); n.seen.length = 0;
+    const spy = vi.spyOn(globalThis, "fetch");
+    const { provider, containerCalls, answers } = await boot(n.url, { baseUrl: n.url, hasKey: true, models: ["qwen"], toolsOk: { qwen: true }, api: "openai", lastCheck: "" });
+    const events = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "qwen" }));
+    expect(events).toContainEqual({ type: "text", text: "It is sunny in Paris." });
+    const first = JSON.parse(answers.get(ID1)!);
+    expect(first).toMatchObject({ type: "message", role: "assistant", stop_reason: "tool_use", usage: { input_tokens: 9, output_tokens: 4 } });
+    expect(first.content).toContainEqual({ type: "tool_use", id: "call_1", name: "get_weather", input: { city: "Paris" } });
+    // The owner's key (stored as BRIDGE_KEY here) is the bearer on the server itself; the tool result went back as a tool message.
+    expect(n.seen.map((s) => [s.path, s.auth])).toEqual([["/v1/chat/completions", `Bearer ${BRIDGE_KEY}`], ["/v1/chat/completions", `Bearer ${BRIDGE_KEY}`]]);
+    expect(n.seen[0]!.body.tools).toEqual([{ type: "function", function: { name: "get_weather", description: "weather", parameters: TOOLS[0]!.input_schema } }]);
+    expect(n.seen[1]!.body.messages).toContainEqual({ role: "tool", tool_call_id: "call_1", content: "sunny" });
+    expect(JSON.stringify([containerCalls, [...answers.values()]])).not.toContain(BRIDGE_KEY);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it("when the bridge is down the turn fails as local_unreachable; the server behind it is not tried and no other provider is", async () => {

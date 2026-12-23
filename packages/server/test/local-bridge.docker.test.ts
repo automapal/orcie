@@ -150,9 +150,9 @@ describe.skipIf(!ON)("#562 c3 on real containers: an egress-blocked Claude agent
     rmSync(dir, { recursive: true, force: true });
   }, 120_000);
 
-  it("the probe refuses the chat-only server (local_openai_only) and passes LiteLLM in front of it", async () => {
-    expect(await probeLocal(lf, stubUrl)).toEqual({ ok: false, code: "local_openai_only" });
-    expect(await probeLocal(lf, bridgeUrl, BRIDGE_KEY)).toEqual({ ok: true, models: ["qwen"], toolsOk: { qwen: true } });
+  it("the probe registers the chat-only server as api openai (#562) and passes LiteLLM in front of it as api anthropic", async () => {
+    expect(await probeLocal(lf, stubUrl)).toEqual({ ok: true, models: ["qwen"], toolsOk: { qwen: true }, api: "openai" });
+    expect(await probeLocal(lf, bridgeUrl, BRIDGE_KEY)).toEqual({ ok: true, models: ["qwen"], toolsOk: { qwen: true }, api: "anthropic" });
   }, 120_000);
 
   it("the agent container can reach nothing: not the internet, not LiteLLM, not the chat server, not the host; and holds no key", async () => {

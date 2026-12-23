@@ -243,10 +243,11 @@ export const normalizeAccountLabel = (s: string): string | undefined => {
  * Owner only, CSRF, two-step passed. The endpoint is stored only when the probe passes; the address is fixed at registration.
  * POST /api/providers/local/accounts {label, baseUrl, key?} -> 200 {account: LocalEndpoint}. The probe: GET /v1/models, then a 1-token
  *   POST /v1/messages, then one tool-call round trip per model. 400 `local_bad_url` (address rules), 502 `local_unreachable`,
- *   502 `local_not_anthropic_api` (it answers, but not the Anthropic Messages API); 502 `local_openai_only` (#562: /v1/messages fails
- *   but /v1/models or /v1/chat/completions answers, as on NVIDIA NIM; the refusal text names the next step: put an Anthropic-API bridge
- *   such as LiteLLM in front and register the bridge's address, see docs/local-models/openai-bridge.md); 409 `label_taken`, 400 `bad_label`.
- *   There is no Codex-runner or built-in OpenAI translation path for local models: an OpenAI-only server is used through the owner's bridge.
+ *   502 `local_not_anthropic_api` (it answers, but neither the Anthropic Messages API nor OpenAI chat completions); 409 `label_taken`,
+ *   400 `bad_label`. #562 [automapal-orcie-be-4]: a server where /v1/messages fails but /v1/chat/completions answers (NVIDIA NIM, a plain
+ *   vLLM) is registered with `api: "openai"`; its tool round trip runs over chat completions, and the server translates each agent call
+ *   (Anthropic Messages in, chat completions to the endpoint, the answer and its stream back to Anthropic's shape). No bridge is needed.
+ *   `local_openai_only` is kept in the refusal type for older clients; the server no longer returns it.
  * POST /api/providers/local/accounts/:accountId/check -> 200 {account}: probe again (models and `toolsOk` refreshed); the same refusals.
  * GET /api/providers/local/accounts -> LocalEndpointsView; DELETE .../:accountId -> 204 (as #474). The key and the address are never
  *   sent to a container: the agent only knows the server's tunnel.
@@ -264,6 +265,8 @@ export interface LocalEndpoint extends ProviderAccount {
   /** Per model: whether the probe's tool-call round trip worked. A model that failed is listed but marked. */
   readonly toolsOk: Readonly<Record<string, boolean>>;
   readonly lastCheck: string;
+  /** #562: the API the endpoint speaks; "openai" means chat completions only, translated by the server. Absent on older servers: "anthropic". */
+  readonly api?: "anthropic" | "openai";
 }
 export interface LocalEndpointsView { readonly accounts: readonly LocalEndpoint[] }
 export interface AddLocalEndpointBody { readonly label: string; readonly baseUrl: string; readonly key?: string }

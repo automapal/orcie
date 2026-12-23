@@ -3,7 +3,10 @@
 // model, and the server sends them to the address registered for the agent's account (never one the agent names), pinned to the IP that
 // passed the address check. The key, if any, never enters a container. There is no fallback: an endpoint that does not answer fails the
 // turn (local_unreachable), and no request goes anywhere else. Author: automapal-orcie-be.
+// #562 [automapal-orcie-be-4]: an endpoint registered as api "openai" (chat completions only, e.g. NIM) gets openaiChatRules: the same
+// checks, then the call is translated to /v1/chat/completions and its answer back to Anthropic's shape.
 import { createModelLimiter, localRules, NO_LOCAL_KEY } from "./model-proxy.js";
+import { openaiChatRules } from "./openai-chat-rules.js";
 import { runContainerTurn } from "./claude-provider.js";
 import { createLocalFetch, type Resolve } from "./local-fetch.js";
 import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
@@ -44,7 +47,7 @@ export function createLocalProvider(opts: LocalProviderOptions): AiProvider {
       // An agent whose endpoint was removed fails the turn the same way: there is nowhere else to send it.
       if (!ep) throw new ProviderTurnError("Local model can't be reached", "local_unreachable");
       return runContainerTurn({ providerId: LOCAL_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, upstreamFetch, localLabel: ep.label, limiter,
-        credential: () => accountCredentials(opts.credentials, accountId).get("provider", LOCAL_PROVIDER_ID) ?? NO_LOCAL_KEY, rules: localRules(ep.row.baseUrl),
+        credential: () => accountCredentials(opts.credentials, accountId).get("provider", LOCAL_PROVIDER_ID) ?? NO_LOCAL_KEY, rules: ep.row.api === "openai" ? openaiChatRules(ep.row.baseUrl) : localRules(ep.row.baseUrl),
         ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input);
     },
   };

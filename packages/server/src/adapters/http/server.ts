@@ -5144,7 +5144,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const a = await newAccount("local", label, "key");
           if (!a.ok) return send(res, a.status, a.body);
           credentials.put("provider", accountCredentialName("local", a.account.id), key ?? NO_LOCAL_KEY);
-          store.setLocalEndpoint(a.account.id, { baseUrl: addr.url, hasKey: key !== undefined, models: probe.models, toolsOk: probe.toolsOk, lastCheck: clock.now().toISOString() });
+          store.setLocalEndpoint(a.account.id, { baseUrl: addr.url, hasKey: key !== undefined, models: probe.models, toolsOk: probe.toolsOk, api: probe.api, lastCheck: clock.now().toISOString() });
           audit.record({ kind: "provider.local_added", detail: `local ${a.account.id} ${a.account.label}` }, clock.now());
           return send(res, 200, { account: localView(a.account) });
         }
@@ -5155,7 +5155,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const k = localKeyOf(aid);
           const probe = await probeLocal(localFetch, e.baseUrl, k === undefined || k === NO_LOCAL_KEY ? undefined : k);
           if (!probe.ok) { const r = localRefusal(probe.code); return send(res, r.status, r.body); }
-          store.setLocalEndpoint(aid, { ...e, models: probe.models, toolsOk: probe.toolsOk, lastCheck: clock.now().toISOString() });
+          store.setLocalEndpoint(aid, { ...e, models: probe.models, toolsOk: probe.toolsOk, api: probe.api, lastCheck: clock.now().toISOString() });
           audit.record({ kind: "provider.local_checked", detail: `local ${aid} ${acct.label}` }, clock.now());
           return send(res, 200, { account: localView(acct) });
         }

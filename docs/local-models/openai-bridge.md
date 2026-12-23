@@ -1,5 +1,12 @@
 # Owner recipe: an OpenAI-only server behind a LiteLLM bridge (#562)
 
+> **You no longer need a bridge.** Orcie now registers an OpenAI-only server (NIM on a DGX Spark, a plain vLLM) directly.
+> In Settings → AI providers, add a Local model with the server's own address (for example `http://<spark-host>:8000`,
+> with no `/v1`) and its key, if it has one. The check finds that only `/v1/chat/completions` answers and stores the endpoint
+> as an OpenAI one. It runs the tool round trip over chat completions. Orcie then translates each of the agent's calls,
+> including streaming and tool calls, so the key still stays on the server. The recipe below still works if you would
+> rather run LiteLLM yourself. [automapal-orcie-be-4]
+
 For a model server that offers only `/v1/chat/completions` (NIM, vLLM and similar). Claude Code speaks the Anthropic
 Messages API, so you run LiteLLM yourself, next to the server, to translate `/v1/messages` into chat completions.
 Orcie does not run or ship it. The Codex runner is not used for local models: Codex 0.174 needs `/v1/responses`
@@ -77,8 +84,7 @@ curl -s http://<bridge-host>:4000/v1/messages -H 'authorization: Bearer <bridge-
 ## Troubleshooting
 
 - **Registering the server directly is refused with "that server only speaks the OpenAI API"** (`local_openai_only`).
-  Orcie's probe found that `/v1/messages` fails and `/v1/chat/completions` answers, as NIM does. Do steps 1 to 3 and
-  register the bridge's address instead. Orcie has no translator of its own.
+  Only an Orcie server from before #562 says this. A current one registers the server directly (see the note at the top).
 
 - **Upstream logs `POST /v1/responses` 404, then later calls fail with "no deployments available".** The model is
   written `openai/<name>`. LiteLLM sent the turn to `/v1/responses`, the chat-only server answered 404, and LiteLLM put
