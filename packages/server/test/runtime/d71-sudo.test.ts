@@ -4,12 +4,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { agentSecurityFlags, createDockerRuntime, SUDO_GITCONFIG, SKILLS_LABEL, SKILLS_MOUNT, SUDO_LABEL, SUDO_RO_DIRS, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import type { ContainerSpec } from "../src/ports.js";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { agentSecurityFlags, createDockerRuntime, SUDO_GITCONFIG, SKILLS_LABEL, SKILLS_MOUNT, SUDO_LABEL, SUDO_RO_DIRS, WORKSPACE_LABEL, type Exec } from "../../src/adapters/docker-runtime.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import type { ContainerSpec } from "../../src/ports.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 const spec: ContainerSpec = { agentId: "alice", image: "orcie-agent:1", storageDir: "/srv/a", env: { AGENT_TOKEN: "tok" }, cpus: 1, memoryMb: 512, servicePort: 7000, user: "1001:1002" };
 const inspectJson = (labels: Record<string, string>) => JSON.stringify({ Id: "cid-1", State: { Running: true, StartedAt: "2026-12-05T10:00:00Z" }, Image: "sha256:aaa", Config: { Image: "orcie-agent:1", Labels: labels }, NetworkSettings: { Ports: { "7000/tcp": [{ HostIp: "127.0.0.1", HostPort: "49152" }] } } });

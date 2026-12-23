@@ -5,12 +5,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createClaudeProvider } from "../src/adapters/claude-provider.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { allowedAnthropic, anthropicRules, allowedClaudeModel, betaRefusal, bodyRefusal, droppedBetas, contentRefusal, capOutput, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
-import type { ContainerRuntime } from "../src/ports.js";
-import { toolAllowed, withDecide, type TurnFn } from "../../agent/src/claude.js";
-import { createAgentService } from "../../agent/src/service.js";
+import { createClaudeProvider } from "../../src/adapters/claude-provider.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { allowedAnthropic, anthropicRules, allowedClaudeModel, betaRefusal, bodyRefusal, droppedBetas, contentRefusal, capOutput, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../../src/adapters/model-proxy.js";
+import type { ContainerRuntime } from "../../src/ports.js";
+import { toolAllowed, withDecide, type TurnFn } from "../../../agent/src/claude.js";
+import { createAgentService } from "../../../agent/src/service.js";
 
 // D46 end to end: the real agent service (its CLI played by a runner that calls the tunnel with the key it was given), the real
 // Claude provider, and a fake Anthropic API that records what reached it.

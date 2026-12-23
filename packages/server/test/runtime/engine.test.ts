@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { maxVmSize, recommendedVmSize } from "@orcie/contract";
-import { addPluginDir, APP_START_MS, ensureEngine, findCommand, linuxFix, PROBE_MS, type EngineIo } from "../src/cli/engine.js";
+import { addPluginDir, APP_START_MS, ensureEngine, findCommand, linuxFix, PROBE_MS, type EngineIo } from "../../src/cli/engine.js";
 
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), "orcie-engine-home-")); });

@@ -2,13 +2,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { createAgentContainers } from "../src/domain/agent-containers.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { createAgentContainers } from "../../src/domain/agent-containers.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 // D100: the owner switches an agent's provider after the hire, keeping its memory and work.
 
