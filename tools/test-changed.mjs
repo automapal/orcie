@@ -3,7 +3,8 @@
 //   node tools/test-changed.mjs                      the commits since origin/main, plus what isn't committed
 //   node tools/test-changed.mjs --base A --head B    the files changed from A to B
 //   node tools/test-changed.mjs --dry                print the targets, don't run them
-// A package folder a change touches runs its projects of the root vitest.config.mts in full. Its direct dependents (an @orcie/*
+// A package folder a change touches runs its projects of the root vitest.config.mts in full; a change only inside one of its
+// test folders (apps/web/test/chat/...) runs just that folder's project (web/chat) when there is one. Its direct dependents (an @orcie/*
 // dependency in their package.json) run only their tests that `vitest related` finds reaching the change; they import its built
 // dist, so the changed source files are given as their dist paths (not built: the dependent runs in full).
 // A change to the root config (package.json, the lockfile, vitest.config.mts, tsconfig*, .nvmrc), tools/test-target.sh or this
@@ -52,7 +53,8 @@ const ROOT_CONFIG = /^(package\.json|package-lock\.json|vitest\.config\.[cm]?[jt
  * The targets for a list of changed files (repo-relative): `[{ project, related? }]`, sorted by project. `related` (files for
  * `vitest related`) is set when only a dependent's tests reaching them need to run; without it the project runs in full.
  * `projects` is every project name of the root config (tools/test-target.sh --list); a package's projects are the one named
- * after its folder, or the ones under `<folder>/` (server/peers, ...). A package with no project (e2e) adds nothing.
+ * after its folder, or the ones under `<folder>/` (server/peers, ...); a file in `<package>/test/<f>/` picks only the project
+ * `<folder>/<f>` when it exists (web/chat). A package with no project (e2e) adds nothing.
  * `built(path)` says whether a dist file exists. `full` is the root config or tools file that makes everything run.
  * `selfTest` is true when the picker itself (or the config and script it reads) changed, so its own node tests run too.
  */
@@ -68,7 +70,10 @@ export function plan(changed, packages, projects, built = () => true) {
     const p = pkgOf(f);
     if (!p) continue;
     touched.add(p.dir);
-    of(p.dir).forEach((x) => whole.add(x));
+    const folder = f.slice(p.dir.length).match(/^\/test\/([^/]+)\//)?.[1];
+    const own = folder && `${p.dir.split("/").pop()}/${folder}`;
+    if (own && projects.includes(own)) whole.add(own);
+    else of(p.dir).forEach((x) => whole.add(x));
     const dist = distPath(f);
     for (const d of packages.filter((d) => d.deps.includes(p.name))) {
       for (const x of of(d.dir)) {

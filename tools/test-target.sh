@@ -2,6 +2,7 @@
 # #680 slice 1 [automapal-orcie-be-2]: run one test target (a vitest project of the root vitest.config.mts) on its own,
 # with a fixed worker cap so a target's time doesn't depend on how many cores the machine has free.
 #   tools/test-target.sh packages/server         every project of a package folder (server/peers, server/listeners, server/units)
+#   tools/test-target.sh apps/web/test/chat      one test folder's project (web/chat), for a package split into folders
 #   tools/test-target.sh server/units [args]     one project by name; extra args go to vitest (a file filter, -t, ...)
 #   tools/test-target.sh server/units --related F...   only its tests whose imports reach the files F (vitest related)
 #   tools/test-target.sh --list                  the project names
@@ -12,7 +13,7 @@ workers=${ORCIE_TEST_WORKERS:-4}
 case "$workers" in ''|*[!0-9]*|0) echo "test-target: ORCIE_TEST_WORKERS must be a positive number, not '$workers'" >&2; exit 2;; esac
 vitest=node_modules/.bin/vitest
 [ -x "$vitest" ] || { echo "test-target: $vitest is missing; run npm ci first" >&2; exit 2; }
-[ $# -ge 1 ] || { sed -n '4,8p' "$0" | sed 's/^# //' >&2; exit 2; }
+[ $# -ge 1 ] || { sed -n '4,9p' "$0" | sed 's/^# //' >&2; exit 2; }
 
 projects() { "$vitest" list --filesOnly --json 2>/dev/null | node -e '
   let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
@@ -26,9 +27,18 @@ case "$target" in
   packages/*|apps/*)
     dir=${target%/}
     [ -d "$dir" ] || { echo "test-target: no folder $dir" >&2; exit 2; }
-    name=${dir##*/}
-    # The package's own project, or its split ones (server/...); vitest takes a glob for --project.
-    if projects | grep -qx "$name"; then sel=$name
+    pkg=$(echo "$dir" | cut -d/ -f1-2)
+    name=${pkg##*/}
+    rest=${dir#"$pkg"}
+    if [ -n "$rest" ]; then
+      # A folder inside a package: <package>/test/<folder> is the project <name>/<folder> (apps/web/test/chat: web/chat).
+      case "$rest" in
+        /test/?*) sel=$name/${rest#/test/};;
+        *) echo "test-target: $dir is not a package or a test folder of one (<package>/test/<folder>)" >&2; exit 2;;
+      esac
+      projects | grep -qx "$sel" || { echo "test-target: $dir has no project $sel in vitest.config.mts" >&2; exit 2; }
+    # The package's own project, or its split ones (server/..., web/...); vitest takes a glob for --project.
+    elif projects | grep -qx "$name"; then sel=$name
     elif projects | grep -q "^$name/"; then sel="$name/*"
     else echo "test-target: $dir has no project in vitest.config.mts" >&2; exit 2; fi;;
   *)
