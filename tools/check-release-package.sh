@@ -52,9 +52,12 @@ if [ -f "$main" ]; then
   grep -q 'ORCIE_TEST_LOGIN"\] === "1"' "$main" || bad "test login is not strictly opt-in (ORCIE_TEST_LOGIN === \"1\") in main.js"
 fi
 if [ -f "$ops" ]; then
-  grep -q 'ORCIE_TEST_' "$ops" && bad "orcie up/setup passes a test-only ORCIE_TEST_* setting to the server"
+  # #690: the stores (bundled into cli/orcie.js) read ORCIE_TEST_SQLITE_SYNC, honoured only with VITEST=true: that one guarded
+  # read is allowed; any other ORCIE_TEST_ name in the CLI still fails.
+  test_names() { grep -v 'env\["ORCIE_TEST_SQLITE_SYNC"\] === "OFF" && env\["VITEST"\] === "true"' "$1" | grep -q 'ORCIE_TEST_'; }
+  test_names "$ops" && bad "orcie up/setup passes a test-only ORCIE_TEST_* setting to the server"
   launcher="$(dirname "$ops")/orcie.js"
-  [ -f "$launcher" ] && grep -q 'ORCIE_TEST_' "$launcher" && bad "the launcher passes a test-only ORCIE_TEST_* setting to the server"
+  [ -f "$launcher" ] && test_names "$launcher" && bad "the launcher passes a test-only ORCIE_TEST_* setting to the server"
   grep -q 'prior?.mode ?? "docker"' "$ops" || bad "setup no longer defaults to Docker mode (the fake provider would be the default)"
 fi
 # Behaviour: start the packaged server exactly as \`orcie up\` does in fake mode and confirm the test routes stay shut.
