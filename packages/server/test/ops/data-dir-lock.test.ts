@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync, existsSync, utimesSync, readdirSync, readFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { acquireDataDirLock, DataDirLockedError, lockPath } from "../src/adapters/data-dir-lock.js";
+import { acquireDataDirLock, DataDirLockedError, lockPath } from "../../src/adapters/data-dir-lock.js";
 
 const dir = () => mkdtempSync(join(tmpdir(), "orcie-lock-"));
 

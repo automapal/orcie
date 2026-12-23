@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stackLayout, stackOf, stackRefusal, withoutStack } from "../src/cli/stack.js";
-import { namespaceFor, reset, setup, up, type Deps, type ResetDeps } from "../src/cli/ops.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { stackLayout, stackOf, stackRefusal, withoutStack } from "../../src/cli/stack.js";
+import { namespaceFor, reset, setup, up, type Deps, type ResetDeps } from "../../src/cli/ops.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 
 describe("#192 a second isolated stack", () => {
   const main = "/home/u/orcie/.data/local";

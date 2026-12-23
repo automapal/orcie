@@ -180,7 +180,7 @@ None yet. Entries are added here as code is written: date, author (agent or pers
 
 ## L1.5: setup, up, down, status, provider commands (automapal-backend-dev)
 - Basis: docs/spec 09 section 1 (idempotent setup: prerequisites with fixes and no installs, provider sign-in with at least one required, port with default and refusal of a busy one, loopback only, image build, start, print the address; commands status, up, down; server always starts from its own checkout; settings passed as an allow-list), docs/spec 00 (setup needs one signed-in provider), docs/ARCHITECTURE.md L1.5 and D24, D27.
-- Files: `packages/server/src/cli/{ops,orcie}.ts`, `packages/server/src/cli/signin.ts`, `packages/server/test/ops.test.ts`, `docs/RUNNING.md`, root `package.json` scripts, `ContainerRuntime.stopAll`, `defaultAgent` server option.
+- Files: `packages/server/src/cli/{ops,orcie}.ts`, `packages/server/src/cli/signin.ts`, `packages/server/test/ops/ops.test.ts`, `docs/RUNNING.md`, root `package.json` scripts, `ContainerRuntime.stopAll`, `defaultAgent` server option.
 - Written from the spec only. The settings file, pid file, `--fake` and `--docker` modes (fake = scripted provider, no Docker, for CI and trials), the default agent "Assistant" created at first start, and treating an unreaped zombie as stopped are new decisions. Not done: HR agent (a plain default agent stands in), autostart, restart, logs, provider removal listing the agents that use it, a second isolated stack prefix.
 
 ## Claude sign-in: paste-the-token fallback (automapal-backend-dev)
