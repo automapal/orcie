@@ -8,6 +8,7 @@ import { connectErrorLine } from "./connectError";
 import { breakAtDots, CloudSection } from "./CloudSection";
 import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
+import { ConnectorsSettingsSection } from "./ConnectorsSettingsSection";
 import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
@@ -154,6 +155,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     </>,
     providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} providerSetup={providerSetup} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
     agents: () => <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />,
+    connectors: () => <ConnectorsSettingsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} />,
     browser: () => <BrowserSettingsSection api={api} onSignedOut={onSignedOut} />,
     safety: () => <SafetySection api={api} onSignedOut={onSignedOut} />,
     connections: () => <>

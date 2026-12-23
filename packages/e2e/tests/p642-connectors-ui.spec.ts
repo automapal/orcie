@@ -1,0 +1,120 @@
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { signInAsOwner } from "./helpers";
+
+// #642 slice 2 on the page (Author: automapal-orcie-fe-4): the connectors half of the agent's "Skills and connectors" section
+// and Settings → Connectors, at 1280 and 390, in English and 简体中文. The MCP routes (GET /api/local/mcp, POST
+// /api/mcp-connectors/:name/refresh, PUT /api/agents/:id/mcp-connectors) and the vault list are fed from here: the test server
+// has no Claude Code settings or MCP server to read. Echo is shown as a container agent on the Claude Code runner, which is the
+// only kind that gets connectors. Everything else is the real app.
+const noOverflow = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+const tools = [
+  { name: "create_issue", description: "Create an issue in a team", annotations: { destructiveHint: true } },
+  { name: "search_issues", description: "Search issues by text", annotations: { readOnlyHint: true } },
+];
+const servers = [
+  { name: "linear", transport: "http", host: "mcp.linear.app", envNames: [], headerNames: ["Authorization"], source: { kind: "user" } },
+  { name: "files", transport: "stdio", envNames: ["ROOT_DIR"], headerNames: [], source: { kind: "user" }, refused: "it runs a command on your computer" },
+];
+const vault = { entries: [{ id: "v_linearkey01", service: "linear", account: "me@example.com", grantedTo: [], kind: "login" }] };
+
+async function mockMcp(page: Page) {
+  const state = { connected: false, picked: [] as { server: string; tools: string[] }[], refreshBody: "", putBody: "" };
+  const conn = () => ({ name: "linear", host: "mcp.linear.app", headers: { Authorization: { entry: "v_linearkey01", bearer: true } }, tools, refreshedAt: new Date().toISOString() });
+  await page.route(/\/api\/agents(\?|$)/, async (r: Route) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { agents: { id: string; kind: string; providerId: string }[] };
+    for (const a of body.agents) if (a.id === "echo") { a.kind = "container"; a.providerId = "claude"; }
+    await r.fulfill({ response: res, json: body });
+  });
+  await page.route(/\/api\/vault(\?|$)/, (r) => r.fulfill({ json: vault }));
+  await page.route(/\/api\/local\/mcp(\?|$)/, (r) => r.fulfill({ json: {
+    servers, connectors: state.connected ? [conn()] : [],
+    ...(new URL(r.request().url()).searchParams.get("agentId") ? { picked: state.picked } : {}),
+  } }));
+  await page.route(/\/api\/mcp-connectors\/linear\/refresh$/, (r) => { state.refreshBody = r.request().postData() ?? ""; state.connected = true; return r.fulfill({ json: { ...conn(), dropped: [] } }); });
+  await page.route(/\/api\/agents\/echo\/mcp-connectors$/, (r) => {
+    state.putBody = r.request().postData() ?? "";
+    state.picked = (JSON.parse(state.putBody) as { connectors: { server: string; tools: string[] }[] }).connectors;
+    return r.fulfill({ json: { connectors: state.picked } });
+  });
+  return state;
+}
+
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  for (const zh of [false, true]) {
+    const L = zh
+      ? { title: "连接器", stdio: "在你的电脑上运行", claudeAi: "claude.ai", mapAll: "为每个请求头选好条目后才能连接。", ro: "只读", destructive: "可能修改或删除内容", saved: "下一轮就能用这些工具", usedBy: "使用者：echo", removed: "已从所有智能体移除 linear。" }
+      : { title: "Connectors", stdio: "Runs on your machine", claudeAi: "claude.ai", mapAll: "Pick an entry for every header to connect.", ro: "read only", destructive: "can change or delete things", saved: "gets these tools at its next turn", usedBy: "Used by: echo", removed: "linear is removed from every agent." };
+    test(`connectors: agent section and Settings at ${w}${zh ? " in 简体中文" : ""}`, async ({ page }, info) => {
+      await signInAsOwner(page.request);
+      await page.setViewportSize({ width: w, height: h });
+      if (zh) await page.addInitScript(() => { try { localStorage.setItem("orcie.locale", "zh-CN"); } catch { /* none */ } });
+      const state = await mockMcp(page);
+      const { agents } = (await (await page.request.get("/api/agents")).json()) as { agents: { id: string; dmId: string }[] };
+      await page.goto(`/c/${agents.find((a) => a.id === "echo")!.dmId}`);
+      await page.getByTestId("agent-menu").click();
+      await page.getByTestId("edit-profile").click();
+
+      const section = page.getByTestId("connectors");
+      await expect(section.getByRole("heading", { name: L.title })).toBeVisible();
+      await expect(section.getByTestId("connectors-claudeai")).toContainText(L.claudeAi);
+      const files = section.locator('[data-testid="connector"][data-name="files"]');
+      await expect(files.getByTestId("connector-meta")).toContainText(L.stdio);
+      await expect(files.getByTestId("connector-refused")).toBeVisible();
+      await expect(files.getByTestId("connector-connect")).toHaveCount(0);
+
+      const linear = section.locator('[data-testid="connector"][data-name="linear"]');
+      await expect(linear.getByTestId("connector-meta")).toContainText("mcp.linear.app");
+      await expect(linear.getByTestId("connector-connect")).toBeDisabled();
+      await expect(linear.getByTestId("connector-unmapped")).toHaveText(L.mapAll);
+      await linear.getByTestId("connector-entry").selectOption("v_linearkey01");
+      await linear.getByTestId("connector-bearer").check();
+      await linear.getByTestId("connector-connect").click();
+      // Every tool starts unticked; ticks are per tool.
+      const picks = linear.getByTestId("connector-tool-pick");
+      await expect(picks).toHaveCount(2);
+      for (const p of await picks.all()) await expect(p).not.toBeChecked();
+      expect(JSON.parse(state.refreshBody)).toEqual({ secrets: { Authorization: { entry: "v_linearkey01", bearer: true } } });
+      await expect(linear.locator('[data-testid="connector-tool"][data-name="create_issue"]')).toContainText(L.destructive);
+      await expect(linear.locator('[data-testid="connector-tool"][data-name="search_issues"]')).toContainText(L.ro);
+      await expect(section.getByTestId("connectors-save")).toHaveCount(0);
+      await linear.locator('[data-testid="connector-tool"][data-name="search_issues"]').getByTestId("connector-tool-pick").check();
+      expect(await noOverflow(page)).toBe(0);
+      await section.screenshot({ path: info.outputPath(`p642-connectors-${w}${zh ? "-zh" : ""}.png`) });
+      await section.getByTestId("connectors-save").click();
+      await expect(section.getByTestId("connectors-saved")).toContainText(L.saved);
+      expect(JSON.parse(state.putBody)).toEqual({ connectors: [{ server: "linear", tools: ["search_issues"] }] });
+
+      // Settings → Connectors: who uses it, and remove from every agent.
+      await page.goto("/settings/connectors");
+      const row = page.locator('[data-testid="connectors-settings-row"][data-name="linear"]');
+      await expect(row.getByTestId("connectors-settings-users")).toHaveText(L.usedBy);
+      expect(await noOverflow(page)).toBe(0);
+      await page.screenshot({ path: info.outputPath(`p642-settings-${w}${zh ? "-zh" : ""}.png`), fullPage: true });
+      await row.getByTestId("connectors-settings-remove").click();
+      await row.getByTestId("connectors-settings-confirm-yes").click();
+      await expect(page.getByTestId("connectors-settings-note")).toHaveText(L.removed);
+      expect(JSON.parse(state.putBody)).toEqual({ connectors: [] });
+      expect(await noOverflow(page)).toBe(0);
+    });
+  }
+}
+
+test("the connectors section is hidden when the server has no connector routes", async ({ page }) => {
+  await signInAsOwner(page.request);
+  await page.route(/\/api\/agents(\?|$)/, async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { agents: { id: string; kind: string; providerId: string }[] };
+    for (const a of body.agents) if (a.id === "echo") { a.kind = "container"; a.providerId = "claude"; }
+    await r.fulfill({ response: res, json: body });
+  });
+  await page.route(/\/api\/local\/mcp(\?|$)/, (r) => r.fulfill({ status: 404, json: { error: "missing" } }));
+  const { agents } = (await (await page.request.get("/api/agents")).json()) as { agents: { id: string; dmId: string }[] };
+  await page.goto(`/c/${agents.find((a) => a.id === "echo")!.dmId}`);
+  await page.getByTestId("agent-menu").click();
+  const asked = page.waitForResponse(/\/api\/local\/mcp\?agentId=echo/);
+  await page.getByTestId("edit-profile").click();
+  await asked;
+  await expect(page.getByTestId("profile-form")).toBeVisible();
+  await expect(page.getByTestId("connectors")).toHaveCount(0);
+});
