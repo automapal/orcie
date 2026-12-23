@@ -9,6 +9,7 @@ import { forbiddenText } from "./notEncrypted";
 import { t, useT, type TKey } from "./i18n";
 import { formatDate } from "./i18n/dates";
 import { useReturnFocus } from "./modalFocus";
+import { useFocusAfter, type FocusTo } from "./focusAfter";
 
 const at = (iso: string) => formatDate(iso, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -23,6 +24,16 @@ function errorText(e: unknown): string {
 const STATE_KEY: Readonly<Record<TaskState, TKey>> = {
   queued: "tasks.state.queued", running: "tasks.state.running", done: "tasks.state.done", failed: "tasks.state.failed", blocked: "tasks.state.blocked",
 };
+type TaskAction = "approve" | "cancel" | "retry";
+/** The row buttons a task shows, in screen order (the same rules as the row below). */
+export function taskActions(task: TaskView): TaskAction[] {
+  const out: TaskAction[] = [];
+  if (task.held && !task.cancelled) out.push("approve");
+  if (!task.cancelled && (task.state === "queued" || task.state === "running" || task.state === "blocked")) out.push("cancel");
+  if (task.cancelled || task.state === "failed" || task.state === "blocked") out.push("retry");
+  return out;
+}
+
 export function taskLabel(task: TaskView): string {
   if (task.cancelled) return t("tasks.state.cancelled");
   if (task.held) return t("tasks.state.held");
@@ -48,10 +59,10 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   useReturnFocus({ active: adding, fallback: () => addOpen.current });
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<TaskView[] | undefined> => {
     setLoading(true); setError(undefined);
-    try { setTasks(await api.tasks({ ...(agentId ? { agentId } : {}), ...(state ? { state } : {}) })); }
-    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(t("tasks.err.load")); }
+    try { const list = await api.tasks({ ...(agentId ? { agentId } : {}), ...(state ? { state } : {}) }); setTasks(list); return list; }
+    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return undefined; } setError(t("tasks.err.load")); return undefined; }
     finally { setLoading(false); }
   }, [api, agentId, state, onSignedOut]);
   useEffect(() => { void load(); }, [load]);
@@ -62,6 +73,25 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
     catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(errorText(e)); }
     finally { setBusy(false); }
   }
+  // #269 [automapal-orcie-fe-3]: Approve, Cancel and Retry hide themselves (or the row goes), so focus fell to the page. After
+  // the action: the same button if the row still shows it, else the row's first one, else the page heading; on a refusal the
+  // pressed button again.
+  const focusAfter = useFocusAfter();
+  const button = (id: string, a: TaskAction): FocusTo => ({ testid: `task-${a}`, row: id, rowTestid: "task-row", rowAttr: "id" });
+  async function act(id: string, a: TaskAction) {
+    setBusy(true); setError(undefined);
+    try {
+      await api.taskAction(id, a);
+      const after = (await load())?.find((x) => x.id === id);
+      const shown = after ? taskActions(after) : [];
+      const next = shown.includes(a) ? a : shown[0];
+      focusAfter(next ? button(id, next) : { testid: "tasks-heading" });
+    } catch (e) {
+      if (e instanceof SignedOutError) { onSignedOut(); return; }
+      setError(errorText(e));
+      focusAfter(button(id, a));
+    } finally { setBusy(false); }
+  }
   async function add() {
     if (newAgent === "" || title.trim() === "") return;
     await run(async () => { await api.addTask({ agentId: newAgent, title, text }); setTitle(""); setText(""); setAdding(false); });
@@ -70,7 +100,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
 
   return (
     <section className="admin plans-page tasks-page" data-testid="tasks-page" aria-label={tr("side.tasks")}>
-      <h1 className="org-title">
+      <h1 className="org-title" data-testid="tasks-heading" tabIndex={-1}>
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
         {tr("side.tasks")}
       </h1>
@@ -121,7 +151,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
       {!loading && tasks.length === 0 ? <p className="admin-note" data-testid="tasks-empty">{tr("tasks.empty")}</p> : null}
       <ul className="plans-list">
         {tasks.map((t) => (
-          <li key={t.id} className={`plans-row task-row${t.state === "done" || t.cancelled ? " ended" : ""}`} data-testid="task-row" data-state={t.state} data-held={t.held ? "true" : "false"} data-cancelled={t.cancelled ? "true" : "false"}>
+          <li key={t.id} data-id={t.id} className={`plans-row task-row${t.state === "done" || t.cancelled ? " ended" : ""}`} data-testid="task-row" data-state={t.state} data-held={t.held ? "true" : "false"} data-cancelled={t.cancelled ? "true" : "false"}>
             <span className="plans-text">
               <b>{t.title}</b>
               <small>{name(t.agentId)} · {taskLabel(t)}{t.attempts > 0 ? ` · ${tr("tasks.attempt", { count: t.attempts, max: TASK_LIMITS.maxAttempts })}` : ""} · {t.state === "queued" ? tr("tasks.due", { at: at(t.dueAt), when: when(t.dueAt) }) : tr("tasks.updated", { at: at(t.updatedAt) })}</small>
@@ -129,9 +159,9 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
               {t.result ? <small className="task-result" data-testid="task-result">{tr("tasks.result", { text: t.result })}</small> : null}
             </span>
             <span className="plans-actions">
-              {t.held && !t.cancelled ? <button type="button" data-testid="task-approve" disabled={busy} onClick={() => void run(() => api.taskAction(t.id, "approve"))}>{tr("tasks.approve")}</button> : null}
-              {!t.cancelled && (t.state === "queued" || t.state === "running" || t.state === "blocked") ? <button type="button" className="danger" data-testid="task-cancel" disabled={busy} onClick={() => void run(() => api.taskAction(t.id, "cancel"))}>{tr("common.cancel")}</button> : null}
-              {t.cancelled || t.state === "failed" || t.state === "blocked" ? <button type="button" data-testid="task-retry" disabled={busy} onClick={() => void run(() => api.taskAction(t.id, "retry"))}>{tr("common.retry")}</button> : null}
+              {t.held && !t.cancelled ? <button type="button" data-testid="task-approve" disabled={busy} onClick={() => void act(t.id, "approve")}>{tr("tasks.approve")}</button> : null}
+              {!t.cancelled && (t.state === "queued" || t.state === "running" || t.state === "blocked") ? <button type="button" className="danger" data-testid="task-cancel" disabled={busy} onClick={() => void act(t.id, "cancel")}>{tr("common.cancel")}</button> : null}
+              {t.cancelled || t.state === "failed" || t.state === "blocked" ? <button type="button" data-testid="task-retry" disabled={busy} onClick={() => void act(t.id, "retry")}>{tr("common.retry")}</button> : null}
             </span>
           </li>
         ))}

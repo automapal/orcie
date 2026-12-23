@@ -15,6 +15,7 @@ import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
 import { LocalModelCard } from "./LocalModelCard";
 import { ProviderSetup } from "./ProviderSetup";
+import { useFocusAfter } from "./focusAfter";
 import { ProviderIcon } from "./Icons";
 import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
@@ -341,12 +342,23 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
     finally { setBusy(false); }
   }
   const signedIn = useCallback((p: ProviderInfo) => { setNote({ ok: true, text: t("settings.providers.noteSignedIn", { name: nameOf(p) }) }); void load(); onChanged?.(); }, [load, onChanged]);
-  const setupDone = useCallback((p: ProviderInfo) => { setNote({ ok: true, text: t("settings.providers.setup.readyNote", { name: nameOf(p) }) }); void load(); onChanged?.(); }, [load, onChanged]);
+  // #269 [automapal-orcie-fe-3]: a setup the owner started ends with its block gone (the sign-in takes its place), so focus fell
+  // to the page; it goes to the "ready" note once the new list is shown. Declared before useFocusAfter (same commit).
+  const afterSetup = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const id = afterSetup.current;
+    const p = providers?.find((x) => x.id === id);
+    if (id === undefined || (p && (p.notSetUp || p.setup !== undefined))) return;
+    afterSetup.current = undefined;
+    focusAfter({ testid: "providers-note" });
+  }, [providers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const focusAfter = useFocusAfter();
+  const setupDone = useCallback((p: ProviderInfo, pressed: boolean) => { if (pressed) afterSetup.current = p.id; setNote({ ok: true, text: t("settings.providers.setup.readyNote", { name: nameOf(p) }) }); void load(); onChanged?.(); }, [load, onChanged]);
 
   return (
     <div className="providers-section" data-testid="providers-section">
       <h2>{tr("settings.providers.title")}</h2>
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="providers-note">{note.text}</p> : null}
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="providers-note">{note.text}</p> : null}
       {providers === undefined ? <p>{tr("settings.providers.loading")}</p> : (
         <ul className="provider-list">
           {providers.map((p) => {
@@ -375,7 +387,7 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
               ) : null}
               {p.signedIn && !p.notSetUp && p.setup === undefined && ACCOUNT_PROVIDERS.has(p.id) ? <ProviderAccounts api={api} provider={p} name={nameOf(p)} rev={rev} onSignedOut={onSignedOut} onChanged={() => { void load(); onChanged?.(); }} note={setNote} /> : null}
               {p.id === "local" && !p.notSetUp && p.setup === undefined ? <LocalModelCard api={api} rev={rev} onSignedOut={onSignedOut} onChanged={() => { void load(); onChanged?.(); }} note={setNote} /> : null}
-              {p.notSetUp || p.setup !== undefined ? <ProviderSetup api={api} provider={p} name={nameOf(p)} live={providerSetup?.[p.id]} onDone={() => setupDone(p)} onSignedOut={onSignedOut} onState={reportSetup} /> : null}
+              {p.notSetUp || p.setup !== undefined ? <ProviderSetup api={api} provider={p} name={nameOf(p)} live={providerSetup?.[p.id]} onDone={(pressed) => setupDone(p, pressed)} onSignedOut={onSignedOut} onState={reportSetup} /> : null}
               {p.id === "claude" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
               {p.id === "gemini" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <GeminiSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
               {p.id === "deepseek" && !p.signedIn && !p.notSetUp && p.setup === undefined ? <DeepSeekKey api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}

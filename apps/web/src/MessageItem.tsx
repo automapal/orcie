@@ -20,6 +20,7 @@ import { attachmentHref, displayFileName } from "./fileName";
 import type { ActivityEntry } from "./contract";
 import { UntrustedReplyMark } from "./ConnectedAgents";
 import { TrustMark } from "./TrustMark";
+import { useFocusAfter } from "./focusAfter";
 
 // As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
 const roleWord = (r: MessageView["senderRole"]): string => (r === "member" ? t("msg.role.member") : "");
@@ -200,10 +201,16 @@ export function DeliveryState({ m, onRetry, onDelete }: { m: MessageView; onRetr
   const tr = useT();
   const [busy, setBusy] = useState<"retry" | "delete" | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
+  // #269 [automapal-orcie-fe-3]: the button is disabled while it works; on a refusal focus goes back to it.
+  const box = useRef<HTMLDivElement>(null);
+  const focusAfter = useFocusAfter(box);
   const act = (kind: "retry" | "delete", f: (m: MessageView) => Promise<void>) => {
     if (kind === "delete" && !window.confirm(t("delivery.confirmDelete"))) return;
     setBusy(kind); setError(undefined);
-    f(m).catch((e: unknown) => setError(lanPowerText(e) ?? lanRefusalText(e) ?? (e instanceof Error && e.message ? e.message : tryAgainText(e)))).finally(() => setBusy(undefined));
+    f(m).catch((e: unknown) => {
+      setError(lanPowerText(e) ?? lanRefusalText(e) ?? (e instanceof Error && e.message ? e.message : tryAgainText(e)));
+      focusAfter({ testid: `delivery-${kind}` });
+    }).finally(() => setBusy(undefined));
   };
   if (m.delivery === "pending") return (
     <div className="post-delivery" data-testid="delivery-pending" role="status"><Icon name="clock" /><span>{tr("delivery.sending")}</span></div>
@@ -211,7 +218,7 @@ export function DeliveryState({ m, onRetry, onDelete }: { m: MessageView; onRetr
   const why = m.deliveryFailure ? unsentReason(m.deliveryFailure) : "";
   const canRetry = m.deliveryFailure !== undefined && retriable(m.deliveryFailure);
   return (
-    <div className="post-delivery post-unsent" data-testid="delivery-failed" data-failure={m.deliveryFailure ?? ""}>
+    <div ref={box} className="post-delivery post-unsent" data-testid="delivery-failed" data-failure={m.deliveryFailure ?? ""}>
       <span role="alert" className="pending-reason" data-testid="delivery-reason">{why ? tr("pending.notSentWhy", { why }) : tr("pending.notSent")}</span>
       {canRetry && onRetry ? <button type="button" data-testid="delivery-retry" disabled={busy !== undefined} onClick={() => act("retry", onRetry)}>{busy === "retry" ? tr("pending.sending") : tr("common.retry")}</button> : null}
       {onDelete ? <button type="button" data-testid="delivery-delete" disabled={busy !== undefined} onClick={() => act("delete", onDelete)}>{busy === "delete" ? tr("delivery.deleting") : tr("common.delete")}</button> : null}
