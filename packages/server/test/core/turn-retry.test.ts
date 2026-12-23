@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqliteTurns } from "../src/adapters/sqlite-turns.js";
-import { retryLine } from "../src/domain/conversation-router.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { openSqliteActivity } from "../src/adapters/sqlite-activity.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteTurns } from "../../src/adapters/sqlite-turns.js";
+import { retryLine } from "../../src/domain/conversation-router.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { openSqliteActivity } from "../../src/adapters/sqlite-activity.js";
 
 const j = (r: Response) => r.json() as Promise<any>;
 let dir: string;

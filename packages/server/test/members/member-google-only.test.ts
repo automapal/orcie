@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { M1_ROUTES } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { createFakeIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
-import { openSqliteTwoFactor } from "../src/adapters/sqlite-twofa.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { base32Decode, codeAt } from "../src/domain/totp.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { createFakeIdp, type IdentityProvider } from "../../src/adapters/google-idp.js";
+import { openSqliteTwoFactor } from "../../src/adapters/sqlite-twofa.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { base32Decode, codeAt } from "../../src/domain/totp.js";
 
 const HOST = "app.example.com";
 const ORIGIN = `https://${HOST}`;

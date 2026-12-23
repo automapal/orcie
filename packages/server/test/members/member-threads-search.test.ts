@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
 
 let dir = "", srv: RunningServer | undefined;
 const dirs: string[] = [];

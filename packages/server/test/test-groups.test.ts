@@ -33,6 +33,12 @@ describe("server test groups", () => {
     const folders = readdirSync(new URL("./", import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
     expect(folders).toEqual([...GROUP_FOLDERS].sort());
     expect(groups.signin).toContain("test/signin/d109-password.test.ts");
+    // Slice 3 [automapal-orcie-be-4]: the moved files are in their folders' groups and no longer in listeners.
+    expect(groups.core).toEqual(["test/core/server.e2e.test.ts", "test/core/turn-retry.test.ts"]);
+    expect(groups.cloud).toEqual(["test/cloud/c1-instance.test.ts"]);
+    expect(groups.external).toHaveLength(5);
+    expect(groups.members).toHaveLength(10);
+    expect(groups.listeners.some((f) => /^test\/(server\.e2e|c1-instance|turn-retry|external-|members?-)/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {

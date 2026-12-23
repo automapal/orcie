@@ -1,7 +1,7 @@
 #!/bin/sh
 # #680 slice 1 [automapal-orcie-be-2]: run one test target (a vitest project of the root vitest.config.mts) on its own,
 # with a fixed worker cap so a target's time doesn't depend on how many cores the machine has free.
-#   tools/test-target.sh packages/server         every project of a package folder (server/peers, server/signin, server/listeners, server/units)
+#   tools/test-target.sh packages/server         every project of a package folder (server/<folder> for each GROUP_FOLDERS entry of packages/server/test/test-groups.ts, server/listeners, server/units)
 #   tools/test-target.sh apps/web/test/chat      one test folder's project (web/chat), for a package split into folders
 #   tools/test-target.sh server/units [args]     one project by name; extra args go to vitest (a file filter, -t, ...)
 #   tools/test-target.sh server/units --related F...   only its tests whose imports reach the files F (vitest related)

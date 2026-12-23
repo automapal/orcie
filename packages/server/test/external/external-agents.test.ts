@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { allowedExternalHost } from "../src/adapters/http/external-api.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { allowedExternalHost } from "../../src/adapters/http/external-api.js";
 
 let dir: string; let srv: RunningServer;
 const j = (r: Response) => r.json() as Promise<any>;

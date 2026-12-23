@@ -1,5 +1,5 @@
 // #680 slice 1 [automapal-orcie-be-2]: every package's tests as vitest projects, so one target runs on its own:
-//   tools/test-target.sh packages/server        (server/peers, server/signin, server/listeners, server/units)
+//   tools/test-target.sh packages/server        (server/<folder> for each GROUP_FOLDERS entry of packages/server/test/test-groups.ts, server/listeners, server/units)
 //   tools/test-target.sh server/units           (one project by name)
 // The issue asked for vitest.workspace.ts; Vitest 4 removed that file in favour of `test.projects` here.
 // Each package keeps its own config (timeouts, env), and `npm test` in a package still runs that package's whole folder.
