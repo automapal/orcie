@@ -196,7 +196,7 @@ export interface Store {
   conversation(id: string): ConversationView | undefined;
   messages(conversationId: string, q: { topOnly?: boolean; before?: number; limit?: number }): MessageView[] | undefined;
   /** Message search (U9). `canSee` is the viewer's visibility check, applied to every candidate; `before` is the opaque cursor of the previous page. */
-  search(query: string, opts: { limit: number; before?: number; conversationId?: string; showTaint: boolean; canSee: (conversationId: string) => boolean }): { results: SearchHit[]; nextBefore?: string };
+  search(query: string, opts: { limit: number; before?: number; conversationId?: string; /** #157: only these conversations, filtered in the query (a member's readable set). */ within?: readonly string[]; showTaint: boolean; canSee: (conversationId: string) => boolean }): { results: SearchHit[]; nextBefore?: string };
   thread(conversationId: string, seq: number): { parent: MessageView; replies: MessageView[] } | undefined;
   append(m: NewMessage): AppendResult;
   /** D128 (see delivery.ts): the delivery state of the guest owner's posts in mirrors. */

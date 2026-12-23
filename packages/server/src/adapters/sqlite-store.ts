@@ -615,11 +615,16 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const match = words.map((w, i) => `"${w}"${i === words.length - 1 ? "*" : ""}`).join(" ");
       const out: SearchHit[] = [], rids: number[] = [];
       let cursor = opts.before ?? Number.MAX_SAFE_INTEGER, scanned = 0, more = false;
-      const sql = opts.conversationId
-        ? "SELECT m.rowid AS rid, m.* FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ? AND f.workspace_id=? AND f.conversation_id=? AND f.rowid < ? AND (m.delivery IS NULL OR m.delivery = 'delivered') ORDER BY f.rowid DESC LIMIT 200"
-        : "SELECT m.rowid AS rid, m.* FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ? AND f.workspace_id=? AND f.rowid < ? AND (m.delivery IS NULL OR m.delivery = 'delivered') ORDER BY f.rowid DESC LIMIT 200";
+      // #157 (spec 04.5b): a member's visible conversations are filtered inside the query, so the scan cap below counts only rows
+      // they can read, and matches in rooms they cannot see never cut their page or cursor short. canSee still checks every row.
+      const within = opts.conversationId ? undefined : opts.within;
+      const sql = `SELECT m.rowid AS rid, m.* FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ? AND f.workspace_id=?
+        ${opts.conversationId ? "AND f.conversation_id=?" : ""} ${within ? "AND f.conversation_id IN (SELECT value FROM json_each(?))" : ""}
+        AND f.rowid < ? AND (m.delivery IS NULL OR m.delivery = 'delivered') ORDER BY f.rowid DESC LIMIT 200`;
+      if (within && within.length === 0) return { results: [] };
+      const scope = opts.conversationId ? [opts.conversationId] : within ? [JSON.stringify(within)] : [];
       outer: while (scanned < 5000) {
-        const rows = (opts.conversationId ? q(sql).all(match, workspaceId, opts.conversationId, cursor) : q(sql).all(match, workspaceId, cursor)) as Array<MsgRow & { rid: number }>;
+        const rows = q(sql).all(match, workspaceId, ...scope, cursor) as Array<MsgRow & { rid: number }>;
         if (rows.length === 0) break;
         for (const r of rows) {
           scanned++; cursor = r.rid;

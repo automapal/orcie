@@ -4896,8 +4896,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #211: the vault check is the owner's only. For anyone else a "saved password" refusal would confirm a guess they chose.
           const parsed = parsePostBody(body.value, isOwner ? holdsVaultSecret : undefined);
           if (!parsed.ok) return send(res, 400, { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
-          // A member's post is text only: no thread parent, no attachments.
-          if (!isOwner && (parsed.value.parentSeq !== undefined || parsed.value.attachmentIds)) return send(res, 400, { error: "members post text only" });
+          // A member's post is text only: no attachments. #157 (spec 04.5b): a member may reply in a thread, but only under a parent
+          // they can see; one still pending or failed in delivery is refused exactly like an unknown one, before anything is stored or counted.
+          if (!isOwner && parsed.value.attachmentIds) return send(res, 400, { error: "members post text only" });
+          if (!isOwner && parsed.value.parentSeq !== undefined) {
+            const p = store.messageBySeq?.(id!, parsed.value.parentSeq);
+            const top = p?.parentSeq !== undefined ? store.messageBySeq?.(id!, p.parentSeq) : p; // a reply to a reply goes under the top-level message
+            if (!p || !top || !deliveryVisible(p.delivery, "other") || !deliveryVisible(top.delivery, "other")) return send(res, 400, { error: "parentSeq is not a message of this conversation", code: "bad_parent" });
+          }
           // L2.4 (spec 04 section 5): 20 posts a minute and 200 an hour per member, counted in the database so a restart does not reset them.
           // Checked after the body is valid, so a malformed post costs nothing, and only a post that goes on is counted.
           if (!isOwner) {
@@ -7136,7 +7142,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const v = reqViewer();
           const canSee = (cid: string) => v.role === "owner" ? !v.hides?.(cid) && (cid === only || !store.conversation(cid)?.archived) : v.canSeeConversation(cid); // the owner finds an archived room's text only by opening that room
           if (only !== undefined && !canSee(only)) return send(res, 200, { results: [] });
-          return send(res, 200, store.search(qtext, { limit, ...(before !== undefined ? { before } : {}), ...(only !== undefined ? { conversationId: only } : {}), showTaint: v.role === "owner", canSee }));
+          // #157 (spec 04.5b): a member's readable conversations go into the query, so rooms they cannot see never use up the scan.
+          const within = v.role === "owner" || only !== undefined ? undefined : store.conversations().map((c) => c.id).filter(canSee);
+          return send(res, 200, store.search(qtext, { limit, ...(before !== undefined ? { before } : {}), ...(only !== undefined ? { conversationId: only } : {}), ...(within ? { within } : {}), showTaint: v.role === "owner", canSee }));
         }
         default: return send(res, 501, { error: "not_implemented" });
       }
