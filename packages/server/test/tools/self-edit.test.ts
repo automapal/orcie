@@ -4,9 +4,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openSqliteSelfEdit } from "../src/adapters/sqlite-self-edit.js";
-import { createSelfEdit } from "../src/domain/self-edit.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openSqliteSelfEdit } from "../../src/adapters/sqlite-self-edit.js";
+import { createSelfEdit } from "../../src/domain/self-edit.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 
 const dirs: string[] = [];
 let srv: RunningServer | undefined;
@@ -216,7 +216,7 @@ describe("self-edit: owner routes", () => {
   });
 });
 
-import { runbookNote } from "../src/domain/conversation-router.js";
+import { runbookNote } from "../../src/domain/conversation-router.js";
 describe("runbook names in the system prompt (#576)", () => {
   it("lists names only, and nothing when there are none", () => {
     expect(runbookNote([])).toBe("");
