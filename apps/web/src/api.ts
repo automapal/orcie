@@ -2079,8 +2079,8 @@ export class Api {
     return { ...c, dropped: strList((r as { dropped?: unknown } | null)?.dropped) };
   }
   /**
-   * #642: forget a connector: the server drops it and every agent's ticks for it (204). A 404 means this server has no such
-   * route yet (or no such connector); the caller decides. A bad name never leaves.
+   * #642: forget a connector: the server drops it and every agent's ticks for it (204). A 404 means no such connector (it is
+   * already gone); the caller decides. A bad name never leaves.
    */
   async forgetMcpConnector(name: string): Promise<void> {
     if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "bad_name");

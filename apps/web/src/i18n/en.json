@@ -1953,6 +1953,7 @@
  "connectors.settings.forgetYes": "Forget",
  "connectors.settings.forgotten": "{server} is forgotten.",
  "connectors.settings.forgetFailed": "{server} couldn't be forgotten. Try again.",
+ "connectors.settings.alreadyGone": "{server} was already forgotten. The list is up to date now.",
  "profile.save": "Save",
  "profile.why.long": "Shorten the field marked in red to save.",
  "profile.why.ack": "Tick the box under Web access to save.",

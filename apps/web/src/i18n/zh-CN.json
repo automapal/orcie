@@ -1914,6 +1914,7 @@
  "connectors.settings.forgetYes": "忘记",
  "connectors.settings.forgotten": "已忘记 {server}。",
  "connectors.settings.forgetFailed": "无法忘记 {server}。请再试一次。",
+ "connectors.settings.alreadyGone": "{server} 已经被忘记了。列表现在是最新的。",
  "profile.save": "保存",
  "profile.why.long": "请先缩短标红的字段再保存。",
  "profile.why.ack": "请勾选“联网访问”下面的框再保存。",
