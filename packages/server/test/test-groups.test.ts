@@ -66,6 +66,11 @@ describe("server test groups", () => {
     expect(groups.lan.filter((f) => /^test\/lan\/lan-/.test(f))).toHaveLength(5);
     expect(groups.lan.filter((f) => /^test\/lan\/pairing-/.test(f))).toHaveLength(3);
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(lan|pairing)-/.test(f))).toBe(false);
+    // Slice 11 [automapal-orcie-be]: d229-* in test/connectors/, d144-* in test/lan/, pairing.test in test/peers/, none left flat.
+    expect(groups.connectors.filter((f) => /^test\/connectors\/d229-/.test(f))).toHaveLength(6);
+    expect(groups.lan.filter((f) => /^test\/lan\/d144-/.test(f))).toHaveLength(4);
+    expect(groups.peers).toContain("test/peers/pairing.test.ts");
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(d229-|d144-|pairing\.test)/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {

@@ -1,7 +1,7 @@
 // #229 slice 4: streamed replies in the generic HTTPS connector. The same egress, credential, size and Stop rules as a JSON reply
 // (#647, #661), with an idle timeout while it streams. Author: automapal-orcie-be.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHttpsConnector, ConnectorError, CONNECTOR_LIMITS, NDJSON, type ConnectorResponse, type ConnectorStreamEvent } from "../src/adapters/https-connector.js";
+import { createHttpsConnector, ConnectorError, CONNECTOR_LIMITS, NDJSON, type ConnectorResponse, type ConnectorStreamEvent } from "../../src/adapters/https-connector.js";
 
 type Req = { ip: string; url: URL; headers: Record<string, string>; body: string; signal: AbortSignal };
 /** A body the test feeds one chunk at a time; `pulls` counts reads, so a test can see the body was never read. */

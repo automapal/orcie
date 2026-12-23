@@ -5,8 +5,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { CertOrderAnswer, CertPollAnswer, LanReportAnswer } from "../src/adapters/cloud-client.js";
-import { createLanTlsOrderer, LAN_CHAIN_FILE, LAN_KEY_FILE } from "../src/adapters/lan-tls-order.js";
+import type { CertOrderAnswer, CertPollAnswer, LanReportAnswer } from "../../src/adapters/cloud-client.js";
+import { createLanTlsOrderer, LAN_CHAIN_FILE, LAN_KEY_FILE } from "../../src/adapters/lan-tls-order.js";
 
 const NAME = "h4k2xq", DOMAIN = "lan.orcie.automapal.com", FQDN = `${NAME}.${DOMAIN}`;
 // The fake clock starts an hour after the real one: openssl stamps each certificate with the real time as its start, so a fixed date

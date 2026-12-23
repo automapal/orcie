@@ -1,9 +1,9 @@
 // #229 slice 2 follow-ups on #647: a turn refused for lack of consent is audited and sends nothing. Author: automapal-orcie-be-3.
 import { describe, expect, it } from "vitest";
-import { createConnectedProvider } from "../src/adapters/connected-provider.js";
-import type { AgentConnector } from "../src/adapters/https-connector.js";
-import type { ConnectorStore } from "../src/adapters/sqlite-connectors.js";
-import type { AuditEvent } from "../src/ports.js";
+import { createConnectedProvider } from "../../src/adapters/connected-provider.js";
+import type { AgentConnector } from "../../src/adapters/https-connector.js";
+import type { ConnectorStore } from "../../src/adapters/sqlite-connectors.js";
+import type { AuditEvent } from "../../src/ports.js";
 
 function setup(consented: string[]) {
   const audits: AuditEvent[] = []; let sent = 0;
