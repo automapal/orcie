@@ -5537,6 +5537,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
           return send(res, 200, view);
         }
+        // #642 [automapal-orcie-be-3]: the owner forgets a connector: its row (URL, header mapping, tool list) and every agent's
+        // ticks for it go at once. 204; an unknown name is 404. The vault entries stay. Audited per agent, then once overall.
+        case "DELETE /api/local/mcp/:server": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const name = hit.params["server"] ?? "";
+          if (!CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") || RESERVED_CONNECTORS.has(name)) return send(res, 400, { error: "a connector name must be lower-case letters, digits, - or _ (at most 32), and not Orcie's own", code: "bad_name" });
+          const had = mcpStore.remove(name);
+          if (!had) return notFound(res);
+          for (const agentId of had) audit.record({ kind: "connector.removed", agentId, detail: `${name}: forgotten` }, clock.now());
+          audit.record({ kind: "connector.forgotten", detail: `${name}: ${had.length} agent(s) lost its tools` }, clock.now());
+          return send(res, 204);
+        }
         // #642 slice 2: which connector tools an agent may use (every tool starts unticked). Takes effect at the next turn: the
         // tools travel on the turn, so the container doesn't restart.
         case "PUT /api/agents/:id/mcp-connectors": {

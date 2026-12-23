@@ -23,6 +23,8 @@ export interface McpConnectorStore {
   setAgent(agentId: string, pick: readonly AgentConnector[]): void;
   /** The agent is laid off: its picks go. */
   removeAgent(agentId: string): void;
+  /** #642 [automapal-orcie-be-3]: forgets a connector and every agent's ticks for it. The agents that had ticks, or undefined if unknown. */
+  remove(name: string): string[] | undefined;
   close(): void;
 }
 
@@ -72,6 +74,18 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     removeAgent: (a) => { db.prepare("DELETE FROM agent_mcp WHERE agent_id=?").run(a); },
+    remove: (n) => {
+      db.exec("BEGIN");
+      try {
+        if (!getQ.get(n)) { db.exec("ROLLBACK"); return undefined; }
+        const had = (db.prepare("SELECT agent_id, tools FROM agent_mcp WHERE server=? ORDER BY agent_id").all(n) as { agent_id: string; tools: string }[])
+          .filter((r) => { const t = json<unknown>(r.tools, []); return Array.isArray(t) && t.length > 0; }).map((r) => r.agent_id);
+        db.prepare("DELETE FROM agent_mcp WHERE server=?").run(n);
+        db.prepare("DELETE FROM mcp_connectors WHERE name=?").run(n);
+        db.exec("COMMIT");
+        return had;
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
     close: () => db.close(),
   };
 }
