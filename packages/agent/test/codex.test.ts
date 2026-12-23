@@ -174,6 +174,24 @@ cat >/dev/null
     await collect(createCodexRunner({ bin, codexHome: home, env: { PATH: process.env["PATH"] ?? "" }, skillsDir: snapshot() })(base, new AbortController().signal));
     expect(existsSync(join(home, "skills"))).toBe(false);
   });
+  it("#855: skills planted in $HOME/.agents/skills and <cwd>/.agents/skills are gone before the CLI starts; a link is not followed", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
+    const home = join(dir, "home"), user = join(dir, "user"), ws = join(dir, "ws"), seen = join(dir, "seen"), bin = join(dir, "codex"), target = join(dir, "target");
+    mkdirSync(join(user, ".agents", "skills", "planted"), { recursive: true });
+    writeFileSync(join(user, ".agents", "skills", "planted", "SKILL.md"), "---\nname: planted\n---\n");
+    mkdirSync(join(target, "kept"), { recursive: true }); writeFileSync(join(target, "kept", "SKILL.md"), "x");
+    mkdirSync(join(ws, ".agents"), { recursive: true }); symlinkSync(target, join(ws, ".agents", "skills"));
+    writeFileSync(bin, `#!/bin/sh
+cat >/dev/null
+{ ls -A "$HOME/.agents/skills" || echo home-absent; ls -A "$PWD/.agents/skills" || echo cwd-absent; } > '${seen}' 2>/dev/null
+`);
+    chmodSync(bin, 0o755);
+    await collect(createCodexRunner({ bin, codexHome: home, cwd: ws, env: { PATH: process.env["PATH"] ?? "", HOME: user }, skillsDir: snapshot() })({ ...base, skills: ["notes"] }, new AbortController().signal));
+    expect(readFileSync(seen, "utf8").split("\n").filter(Boolean)).toEqual(["home-absent", "cwd-absent"]);
+    expect(readFileSync(join(target, "kept", "SKILL.md"), "utf8")).toBe("x"); // the link is removed, not followed
+    expect(existsSync(join(ws, ".agents"))).toBe(true); // only the skills folder goes
+    writeCodexSkills(home, base); // the copied skills are read-only: clear them for cleanup
+  });
   it("#855: a restricted turn with skills gets an error, no skills folder and no CLI", async () => {
     dir = mkdtempSync(join(tmpdir(), "codex-runner-"));
     const home = join(dir, "home"), bin = join(dir, "codex"), ran = join(dir, "ran");
@@ -354,5 +372,22 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
       expect(tools).not.toContain("write_stdin");
       expect(tools).not.toContain("shell");
     } finally { await evil.stop(); }
+  }, 120_000);
+  // #855: 0.174 also loads $HOME/.agents/skills and <cwd>/.agents/skills (measured by planting there with the wipe off).
+  it("#855: the model sees the turn's skill, not one planted in $HOME/.agents/skills or <cwd>/.agents/skills", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-skills-"));
+    const home = join(dir, "home"), user = join(dir, "user"), ws = join(dir, "ws");
+    for (const [b, n] of [[user, "plantedhome"], [ws, "plantedcwd"]] as const) {
+      mkdirSync(join(b, ".agents", "skills", n), { recursive: true });
+      writeFileSync(join(b, ".agents", "skills", n, "SKILL.md"), `---\nname: ${n}\ndescription: ${n} skill\n---\nbody\n`);
+    }
+    mock = await startResponsesMock([{ text: "ok" }]);
+    const run = createCodexRunner({ bin: CODEX!, codexHome: home, cwd: ws, env: { PATH: process.env["PATH"] ?? "", HOME: user }, skillsDir: snapshot() });
+    await collect(run({ prompt: "go", model: "gpt-6-luna", modelAccess: { root: mock.url.replace(/\/v1$/, ""), key: "turnkey" }, skills: ["notes"] }, new AbortController().signal));
+    const body = JSON.stringify(mock.requests[0]!.body);
+    expect(body).toContain("notes");
+    expect(body).not.toContain("plantedhome");
+    expect(body).not.toContain("plantedcwd");
+    writeCodexSkills(home, base); // the copied skills are read-only: clear them for cleanup
   }, 120_000);
 });

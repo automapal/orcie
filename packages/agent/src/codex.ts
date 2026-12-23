@@ -6,7 +6,7 @@ import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, BROWSER_PIPE_PATH, BROWSER_HELP_TOOL, isBrowserTool, withDecide, validModel, validSession, ranId, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 import { type ConnectorTools, connectorsNote, validConnectorTools } from "./connectors.js";
-import { copyTurnSkills } from "./skills-copy.js";
+import { copyTurnSkills, removeTree } from "./skills-copy.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -174,10 +174,19 @@ export function removeCodexDotenv(codexHome: string): boolean {
  * #855: Codex reads skills from `$CODEX_HOME/skills/<name>/SKILL.md` (0.174, measured: with --ignore-user-config and plugins off
  * too) and lists them to the model, which reads one through exec. The folder is the turn's skills only, copied fresh from the
  * read-only snapshot before every start (writeCodexSkills); whatever the agent put there is removed first.
+ * 0.174 also loads `$HOME/.agents/skills` and `<cwd>/.agents/skills` (measured; not the parent's, not `$HOME/.codex/skills`),
+ * so a skill the agent planted there would load next turn: both are removed before every start, and the turn is refused if
+ * either is still there.
  */
 export const codexSkillsDir = (codexHome: string) => join(codexHome, "skills");
-export function writeCodexSkills(codexHome: string, input: RunInput, src?: string): void {
+export function writeCodexSkills(codexHome: string, input: RunInput, src?: string, also: { home?: string; cwd?: string } = {}): void {
   if ((input as { restricted?: boolean }).restricted === true) throw new Error("restricted turns are not supported by this runner");
+  for (const base of [also.home, also.cwd]) {
+    if (!base) continue;
+    const p = join(base, ".agents", "skills");
+    removeTree(p);
+    try { lstatSync(p); throw new Error("refused: an old Codex skill could not be removed"); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  }
   copyTurnSkills(codexSkillsDir(codexHome), input.skills, src);
 }
 
@@ -186,7 +195,7 @@ export function createCodexRunner(opts: { bin?: string; cwd?: string; codexHome:
   return withDecide(async function* (input, signal) {
     if (!removeCodexDotenv(opts.codexHome)) { yield { type: "error", message: "refused: Codex's .env could not be removed" }; return; }
     let args: string[];
-    try { args = codexArgs(input, { reaper: opts.reaper, execCwd: opts.cwd, mcpPath: opts.mcpPath }); writeCodexSkills(opts.codexHome, input, opts.skillsDir); } catch (e) { yield { type: "error", message: e instanceof Error ? e.message : "refused" }; return; }
+    try { args = codexArgs(input, { reaper: opts.reaper, execCwd: opts.cwd, mcpPath: opts.mcpPath }); writeCodexSkills(opts.codexHome, input, opts.skillsDir, { home: (opts.env ?? process.env).HOME, cwd: opts.cwd ?? process.cwd() }); } catch (e) { yield { type: "error", message: e instanceof Error ? e.message : "refused" }; return; }
     const child = spawn(opts.bin ?? "codex", args, { cwd: opts.cwd, env: codexEnv(opts.env ?? process.env, opts.codexHome, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     const kill = () => child.kill("SIGTERM");

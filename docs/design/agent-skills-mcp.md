@@ -226,15 +226,17 @@ Each slice is on the hook list (`packages/agent`, vault code), so the lead does 
    `/opt/orcie-skills` for every image.
    - **Codex** (0.174): the turn's skills are copied to `$CODEX_HOME/skills/<name>/` before every start, after the old folder
      is removed (whatever the agent put there). Codex lists them to the model and the model reads one through `exec`, so no
-     new tool is gated. With no skills there is no folder.
+     new tool is gated. With no skills there is no folder. 0.174 also loads `$HOME/.agents/skills` and
+     `<cwd>/.agents/skills` (measured; not the parent's, not `$HOME/.codex/skills`): both are removed before every start, and
+     the turn is refused if either is still there (`codex.test.ts`, stand-in and real CLI).
    - **Gemini** (0.73): the turn's skills are the one extension `.gemini/extensions/orcie-skills` in the agent's Gemini home,
      with our own manifest (name and version only: no MCP servers, hooks or context). Before every start
      `.gemini/extensions`, `.gemini/skills` and `.agents/skills` are removed. The model loads a skill with the CLI's
      `activate_skill` tool. That tool is in `tools.core` and `tools.allowed` only on a turn with skills (the headless policy
      denies it otherwise); the BeforeTool hook still asks the service, which allows it only for a name in the turn's list
      (the CLI also has bundled skills). Measured with the real CLI against a mock API (`gemini.test.ts`).
-   - **Gaps:** (a) skills in the agent's workspace (`<cwd>/.gemini/skills`, `<cwd>/.agents/skills`, and Codex's repo-level
-     folders) are not removed. The agent can only write its own text there, and `activate_skill` is still allowed only for
+   - **Gaps:** (a) Gemini skills in the agent's workspace (`<cwd>/.gemini/skills`, `<cwd>/.agents/skills`) are not
+     removed (Codex's are). The agent can only write its own text there, and `activate_skill` is still allowed only for
      the owner's names. (b) The agent could plant `.gemini/policies` in its home; the hook still decides every call. (c) After
      a `vault_get` the server refuses `activate_skill` (it is not on the D37 safe list): a Gemini agent can't load a skill for
      the rest of that turn. This fails closed, and Gemini has no `vault_get` outside relaxed mode anyway.
@@ -263,5 +265,5 @@ Each slice is on the hook list (`packages/agent`, vault code), so the lead does 
 - **No team-level connectors.** Connectors are ticked per agent. Team-level ones come only if the owner asks.
 - **No claude.ai OAuth connectors** (open question 1). A connector with a public URL and a pasted token works as a remote
   connector.
-- **Codex and Gemini skills: workspace skill folders are not cleared** (open question 4, gaps (a) to (c)). They hold only
+- **Gemini skills: workspace skill folders are not cleared** (Codex's are) (open question 4, gaps (a) to (c)). They hold only
   text the agent wrote itself, and every tool call still goes through the gate.
