@@ -16,11 +16,13 @@ import { CSRF, raw, serviceToken, signInAsOwner } from "./helpers";
 // one that decides. D87 (bb4744c6) also splits taint: the reply written during the web turn is tainted, so the clean
 // follow-ups' fresh session shows it in full since D93 (no placeholder); the owner's own messages stay visible.
 
-interface Turn { agentId: string; prompt: string; system?: string; sessionIn: string | null; sessionOut: string; toolResults?: Array<{ name: string; ok: boolean; out: string }> }
+interface Turn { seq: number; agentId: string; prompt: string; system?: string; sessionIn: string | null; sessionOut: string; toolResults?: Array<{ name: string; ok: boolean; out: string }> }
 interface Msg { seq: number; senderRole: string; senderId: string; text: string; parentSeq?: number | null }
 
 const control = (method: string, route: string, body?: unknown) => raw(method, route, { authorization: `Bearer ${serviceToken()}` }, body === undefined ? undefined : JSON.stringify(body));
 const turns = async (): Promise<Turn[]> => (JSON.parse((await control("GET", "/api/test/turns")).body) as { turns: Turn[] }).turns;
+/** The test provider keeps only its last turns: read new ones by seq, not by list position. */
+const lastSeq = async () => (await turns()).at(-1)?.seq ?? 0;
 const script = async (replies: unknown[]) => expect((await control("POST", "/api/test/script", { replies })).status).toBe(200);
 const letters = () => Array.from({ length: 8 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 const LOST = /don'?t have the earlier|no earlier messages|can'?t see (the )?(earlier|previous)|don'?t have (any )?(context|history)|no (prior|previous) (context|messages)/i;
@@ -52,16 +54,16 @@ const messages = async (r: APIRequestContext, conv: string): Promise<Msg[]> => {
 };
 /** Posts one owner message and waits for its turn to finish and for its one reply. Returns the turn. */
 async function say(r: APIRequestContext, conv: string, text: string, parentSeq?: number) {
-  const before = (await turns()).length;
+  const before = await lastSeq();
   const agentBefore = (await messages(r, conv)).filter((m) => m.senderRole === "agent").length;
   const res = await r.post(`/api/conversations/${conv}/messages`, { data: { text, clientMessageId: `d87-${letters()}`, ...(parentSeq ? { parentSeq } : {}) }, headers: { [CSRF]: csrf } });
   expect(res.ok(), `post "${text}"`).toBe(true);
   const seq = ((await res.json()) as { message: { seq: number } }).message.seq;
-  await expect.poll(async () => (await turns()).length, { timeout: 20_000, message: `a turn for "${text}"` }).toBeGreaterThan(before);
+  await expect.poll(lastSeq, { timeout: 20_000, message: `a turn for "${text}"` }).toBeGreaterThan(before);
   await expect.poll(async () => (await messages(r, conv)).filter((m) => m.senderRole === "agent").length, { timeout: 20_000, message: `a reply to "${text}"` }).toBeGreaterThan(agentBefore);
   await new Promise((ok) => setTimeout(ok, 1500)); // a second reply or a second turn would land in this window
-  const t = await turns();
-  expect(t.length - before, `exactly one turn for "${text}"`).toBe(1);
+  const t = (await turns()).filter((x) => x.seq > before);
+  expect(t.length, `exactly one turn for "${text}"`).toBe(1);
   const replies = (await messages(r, conv)).filter((m) => m.senderRole === "agent").length - agentBefore;
   expect(replies, `exactly one reply to "${text}"`).toBe(1);
   return { turn: t[t.length - 1]!, seq };

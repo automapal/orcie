@@ -100,11 +100,11 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
   let n = 0;
   /** One turn of the agent in its owner DM running `tools`; returns that turn's tool results. */
   async function run(s: S, a: { id: string; dmId: string }, tools: unknown[]) {
-    const before = (await turns()).length;
+    const before = (await turns()).at(-1)?.seq ?? 0; // by seq: the fake keeps only its last turns
     expect((await control("/api/test/script", { replies: [{ text: "done", tools }] })).status).toBe(200);
     expect((await call(s, "POST", `/api/conversations/${a.dmId}/messages`, { text: `go ${++n}`, clientMessageId: `ch-${n}` })).status).toBeLessThan(300);
     await srv.idle();
-    const t = (await turns()).slice(before).find((x) => x.agentId === a.id);
+    const t = (await turns()).find((x) => x.seq > before && x.agentId === a.id);
     expect(t, "the turn ran").toBeDefined();
     return t.toolResults as Array<{ name: string; ok: boolean; out: string }>;
   }
