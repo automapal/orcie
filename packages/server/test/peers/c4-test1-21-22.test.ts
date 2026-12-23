@@ -61,6 +61,8 @@ const messagesOf = async (x: I, cid: string) => ((await x.get(`/api/conversation
 const room = async (x: I, title: string) => (await j(await x.call("POST", "/api/rooms", { title, agentIds: [] }))).id as string;
 const answer = (x: I, id: number, accept: boolean) => x.call("POST", `/api/peers/rooms/pending/${id}/answer`, { accept });
 const waitOne = async (x: I, kind: "invite" | "apply") => { await until(async () => (await pending(x)).some((p) => p.kind === kind)); return (await pending(x)).find((p) => p.kind === kind)!; };
+/** §3 step 4: the host room's "<org> joined" system lines [automapal-orcie-be-2]. */
+const orgJoined = async (x: I, cid: string, org = "Beta") => (await messagesOf(x, cid)).filter((m) => m.senderRole === "system" && m.text === `${org} joined the room.`);
 const ALPHA = "alpha.user.orcie.automapal.com";
 const BETA = "beta.user.orcie.automapal.com";
 const DAY = 86_400_000;
@@ -78,9 +80,22 @@ describe("C4 test 1: invite, apply, decline, 7-day expiry [automapal-orcie-be-2]
     await sleep(200);
     expect(await mirrors(b)).toEqual([]);
     expect(await a.audit("room.agent_joined")).toEqual([]);
+    expect(await orgJoined(a, rid)).toEqual([]);
     expect((await answer(b, item.id, true)).status).toBe(200);
     await until(async () => (await mirrors(b)).length === 1);
     expect((await mirrors(b))[0].title).toBe("Design");
+    // §3 step 4: on accept the host posts "<org> joined" (a system line with its reason, the org from the pairing record), once.
+    await until(async () => (await orgJoined(a, rid)).length === 1);
+    expect((await orgJoined(a, rid))[0]).toMatchObject({ tainted: true, noticeReason: "room.org_joined", noticeParams: { org: "Beta" } });
+    expect(await a.audit("room.org_joined")).toHaveLength(1);
+    // The guest's first agent is not a second acceptance: no second line.
+    const mirror = (await mirrors(b))[0];
+    const bAgent = ((await b.get("/api/agents")).agents as any[])[0];
+    expect((await b.call("POST", `/api/conversations/${mirror.id}/mirror/agents`, { agentId: bAgent.id })).status).toBe(200);
+    await until(async () => (await a.audit("room.agent_joined")).length === 1);
+    expect(await orgJoined(a, rid)).toHaveLength(1);
+    // The guest's copy never gets the host's system line.
+    expect((await messagesOf(b, mirror.id)).some((m) => m.text === "Beta joined the room.")).toBe(false);
     expect(await pending(b)).toEqual([]);
     expect((await a.get(`/api/conversations/${rid}`)).sharedWith).toEqual([{ peerId: aToB, org: "Beta" }]);
     expect((await b.audit("room.pending_answered")).some((d) => d.includes(`invite from`) && d.includes("accepted"))).toBe(true);
@@ -103,6 +118,10 @@ describe("C4 test 1: invite, apply, decline, 7-day expiry [automapal-orcie-be-2]
     expect((await mirrors(b))[0].title).toBe("Plans");
     expect((await a.get(`/api/conversations/${rid}`)).sharedWith).toEqual([{ peerId: aToB, org: "Beta" }]);
     expect(await pending(a)).toEqual([]);
+    // §3 step 4: the approved applicant's copy exists, so the host room shows "Beta joined the room." once.
+    await until(async () => (await orgJoined(a, rid)).length === 1);
+    await sleep(200);
+    expect(await orgJoined(a, rid)).toHaveLength(1);
   });
 
   it("decline leaves nothing: a declined invite tells the host (room.leave), a declined application shares nothing", async () => {
@@ -127,6 +146,10 @@ describe("C4 test 1: invite, apply, decline, 7-day expiry [automapal-orcie-be-2]
     await sleep(200);
     expect(await mirrors(b)).toEqual([]);
     expect(await a.audit("room.agent_joined")).toEqual([]);
+    // Neither declined share posted "Beta joined".
+    expect(await orgJoined(a, invited)).toEqual([]);
+    expect(await orgJoined(a, applied)).toEqual([]);
+    expect(await a.audit("room.org_joined")).toEqual([]);
   });
 
   it("an unanswered invite and an unanswered application expire after 7 days: gone from Needs you, the answer is 404, no mirror", async () => {
@@ -150,6 +173,8 @@ describe("C4 test 1: invite, apply, decline, 7-day expiry [automapal-orcie-be-2]
     expect((await answer(a, ap.id, true)).status).toBe(404);
     expect(await mirrors(b)).toEqual([]);
     expect((await a.get(`/api/conversations/${other}`)).sharedWith ?? []).toEqual([]);
+    expect(await orgJoined(a, rid)).toEqual([]);
+    expect(await orgJoined(a, other)).toEqual([]);
   });
 });
 

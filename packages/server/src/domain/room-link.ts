@@ -4,7 +4,7 @@
 // sender and the org label is that pairing's own record.
 import { labelKey, parseRoomFrame, ROOM_LIMITS, type RoomFileRef, type RoomFrame, type RoomPostResult, type RoomRosterEntry, type RoomSender } from "@orcie/contract";
 import type { PeerFrameContext, PeerLink } from "../adapters/peer-link.js";
-import type { NetRoomStore } from "../adapters/sqlite-netrooms.js";
+import { ORG_REF, type NetRoomStore } from "../adapters/sqlite-netrooms.js";
 import { createRoomReceiver, type RoomReceiver, type RoomReceiverDeps } from "./room-receiver.js";
 import type { RoomActivityStore } from "./room-activity.js";
 
@@ -42,6 +42,8 @@ export interface RoomLinkDeps {
   /** Whether `roomId` is a mirror of a room this pairing hosts. */
   isMirror(roomId: string, peerId: string): boolean;
   host: NonNullable<RoomReceiverDeps["hooks"]>;
+  /** Design §3 step 4: the guest accepted a room hosted here and shared with it (its room.answer after it made its copy) [automapal-orcie-be-2]. */
+  accepted?(r: { peerId: string; org: string; roomId: string }): void;
   guest: GuestHooks;
   /** #484: the file frames (host serving, guest fetching); absent while the feature is not wired. */
   files?: { get(peerId: string, f: { roomId: string; fileId: string }): Promise<void>; onFile(peerId: string, f: { roomId: string; fileId: string; result: "ok" | "not_found" | "too_large" | "rate"; size?: number; chunks?: number }): void; onChunk(peerId: string, f: { roomId: string; fileId: string; n: number; data: string }): void };
@@ -124,7 +126,11 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     // Design §3.1: an invite nobody asked for creates nothing until the owner accepts; one we applied for is the answer to that.
     if (!d.pending?.invited) return refuse(ctx, "room.invite", "not_offered");
     const verdict = d.pending.invited(ctx.peerId, inv);
-    if (verdict === "adopt") await d.guest.invited(inv);
+    if (verdict === "adopt") {
+      await d.guest.invited(inv);
+      // §3 step 4: the approved application is accepted once the copy exists, so the host can post "<org> joined" [automapal-orcie-be-2].
+      if (d.isMirror(f.roomId, ctx.peerId)) send(ctx.peerId, "room.answer", { roomId: f.roomId, accept: true });
+    }
   });
   d.peers.register("room.apply", (ctx) => {
     const got = take(ctx, "room.apply"); if (!got) return;
@@ -133,6 +139,12 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
   });
   d.peers.register("room.answer", (ctx) => {
     const got = take(ctx, "room.answer"); if (!got) return;
+    // §3 step 4: the guest's answer to a share of a room hosted here (not the host's answer to our application) [automapal-orcie-be-2].
+    const roomId = got.frame.roomId;
+    if (d.accepted && !d.isMirror(roomId, ctx.peerId) && d.store.sharedWith(roomId, d.now()).includes(ctx.peerId)) {
+      if (got.frame.accept && !d.store.hasLeft(roomId, ctx.peerId, ORG_REF)) d.accepted({ peerId: ctx.peerId, org: got.org, roomId });
+      return;
+    }
     if (!d.pending) return refuse(ctx, "room.answer", "not_expected");
     d.pending.answer(ctx.peerId, got.frame.roomId, got.frame.accept);
   });
