@@ -12,9 +12,11 @@ import { defineConfig } from "vitest/config";
 // Four workers, and one V8 and two libuv threads in every node the suite starts (the workers and the children their tests
 // spawn, through the env they inherit), keep the suite well under it. A machine that is busy is not faster with more workers.
 const small = "--v8-pool-size=1";
+// ORCIE_TEST_WORKERS (a whole number from 1) overrides the 4, e.g. 1 to rerun a flake alone or more on an idle machine.
+const workers = /^[1-9][0-9]*$/.test(process.env["ORCIE_TEST_WORKERS"] ?? "") ? Number(process.env["ORCIE_TEST_WORKERS"]) : 4;
 process.env["UV_THREADPOOL_SIZE"] ??= "2";
 if (!(process.env["NODE_OPTIONS"] ?? "").includes("--v8-pool-size")) process.env["NODE_OPTIONS"] = `${process.env["NODE_OPTIONS"] ?? ""} ${small}`.trim();
 export default defineConfig({
-  test: { testTimeout: 20_000, hookTimeout: 20_000, maxWorkers: 4, execArgv: [small], env: { ORCIE_TEST_SQLITE_SYNC: "OFF" } },
+  test: { testTimeout: 20_000, hookTimeout: 20_000, maxWorkers: workers, execArgv: [small], env: { ORCIE_TEST_SQLITE_SYNC: "OFF" } },
 });
 // The three slowest end-to-end files (agent-limits, external-client, d148) raise their own limit to 60 s with vi.setConfig; a hang elsewhere shows after 20 s.
