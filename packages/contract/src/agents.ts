@@ -503,6 +503,13 @@ export interface AgentMcpView { readonly connectors: readonly AgentMcpPick[] }
  */
 export interface RefreshMcpBody { readonly secrets?: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly url?: string; readonly folders?: readonly string[] }
 export interface RefreshMcpView extends McpConnectorView { readonly dropped: readonly string[] }
+/**
+ * Refresh's refusal codes [automapal-orcie-be-3]. `secrets_needed` (409): the target's origin is not the stored one (the URL
+ * changed in the owner's config, the body or neither) and no `secrets` were sent, so the stored mapping is not reused there:
+ * send `secrets` again for the new server.
+ */
+export const REFRESH_MCP_ERROR_CODES = ["bad_name", "bad_body", "bad_folder", "bad_url", "bad_header", "connector_refused", "not_found", "secrets_needed", "header_unmapped", "vault_unavailable", "entry_not_found", "connector_failed"] as const;
+export type RefreshMcpErrorCode = (typeof REFRESH_MCP_ERROR_CODES)[number];
 
 /** #229: a connected agent's service sign-in as the owner sees it. Nothing else about the credential is ever shown. */
 export type ConnectorStatus = "connected" | "login expired";
