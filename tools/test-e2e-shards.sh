@@ -18,8 +18,8 @@ echo "  1 passed"
 EOF
 printf '#!/usr/bin/env bash\necho "$*" >> "$BUILDS"\n' > "$t/bin/npm"
 chmod +x "$t/bin/npx" "$t/bin/npm"
-run() { rm -rf "$t/calls"; mkdir "$t/calls"; : > "$t/builds"; env PATH="$t/bin:$PATH" CALLS="$t/calls" BUILDS="$t/builds" ORCIE_E2E_NO_GUARD=1 ORCIE_E2E_PROC_LIMIT=unlimited "$@" "$r/tools/e2e.sh" > "$t/out" 2>&1; }
-run_args() { rm -rf "$t/calls"; mkdir "$t/calls"; : > "$t/builds"; env PATH="$t/bin:$PATH" CALLS="$t/calls" BUILDS="$t/builds" ORCIE_E2E_NO_GUARD=1 ORCIE_E2E_PROC_LIMIT=unlimited "$r/tools/e2e.sh" "$@" > "$t/out" 2>&1; }
+run() { rm -rf "$t/calls"; mkdir "$t/calls"; : > "$t/builds"; env -u ORCIE_PORT -u ORCIE_EXTERNAL_PORT -u ORCIE_PEER_PORT PATH="$t/bin:$PATH" CALLS="$t/calls" BUILDS="$t/builds" ORCIE_E2E_NO_GUARD=1 ORCIE_E2E_PROC_LIMIT=unlimited "$@" "$r/tools/e2e.sh" > "$t/out" 2>&1; }
+run_args() { rm -rf "$t/calls"; mkdir "$t/calls"; : > "$t/builds"; env -u ORCIE_PORT -u ORCIE_EXTERNAL_PORT -u ORCIE_PEER_PORT PATH="$t/bin:$PATH" CALLS="$t/calls" BUILDS="$t/builds" ORCIE_E2E_NO_GUARD=1 ORCIE_E2E_PROC_LIMIT=unlimited "$r/tools/e2e.sh" "$@" > "$t/out" 2>&1; }
 calls() { ls "$t/calls" | wc -l | tr -d ' '; }
 
 # Bad settings are refused before anything runs.
@@ -65,5 +65,5 @@ run ORCIE_E2E_PROC_LIMIT=256 ORCIE_E2E_SHARDS=3; [ $? = 0 ] && [ "$(calls)" = 3 
 run ORCIE_E2E_PROC_LIMIT=2048; [ $? = 0 ] && [ "$(calls)" = 3 ] && ! grep -q "processes" "$t/out" || fail "a 2048-process limit fell back"
 # With no stand-in the limit is measured: here it must give a number or unlimited and run, with or without the fallback.
 rm -rf "$t/calls"; mkdir "$t/calls"; : > "$t/builds"
-env -u ORCIE_E2E_PROC_LIMIT PATH="$t/bin:$PATH" CALLS="$t/calls" BUILDS="$t/builds" ORCIE_E2E_NO_GUARD=1 "$r/tools/e2e.sh" > "$t/out" 2>&1 || fail "the measured-limit run failed: $(cat "$t/out")"
+env -u ORCIE_E2E_PROC_LIMIT -u ORCIE_PORT -u ORCIE_EXTERNAL_PORT -u ORCIE_PEER_PORT PATH="$t/bin:$PATH" CALLS="$t/calls" BUILDS="$t/builds" ORCIE_E2E_NO_GUARD=1 "$r/tools/e2e.sh" > "$t/out" 2>&1 || fail "the measured-limit run failed: $(cat "$t/out")"
 echo "e2e-shards tests passed"
