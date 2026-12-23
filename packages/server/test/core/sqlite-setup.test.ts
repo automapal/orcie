@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { beginSetup, runLevel } from "../src/adapters/sqlite-setup.js";
+import { beginSetup, runLevel } from "../../src/adapters/sqlite-setup.js";
 
 const sync = (db: DatabaseSync) => (db.prepare("PRAGMA synchronous").get() as { synchronous: number }).synchronous;
 let dir: string | undefined;
@@ -50,7 +50,7 @@ describe("runLevel", () => {
 });
 
 describe("every orcie.db store restores FULL before it is used", () => {
-  const srcDir = new URL("../src/adapters/", import.meta.url);
+  const srcDir = new URL("../../src/adapters/", import.meta.url);
   const files = readdirSync(srcDir).filter((f) => f.startsWith("sqlite-") && f.endsWith(".ts") && f !== "sqlite-setup.ts");
   it("finds the stores", () => { expect(files.length).toBeGreaterThan(25); });
   for (const f of files) {

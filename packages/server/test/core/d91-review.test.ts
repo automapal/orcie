@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
-import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
-import { openSqliteTurns } from "../src/adapters/sqlite-turns.js";
-import { createReview, type Review } from "../src/domain/review.js";
-import type { Store } from "../src/ports.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
+import { openSqliteSessions } from "../../src/adapters/sqlite-sessions.js";
+import { openSqliteTurns } from "../../src/adapters/sqlite-turns.js";
+import { createReview, type Review } from "../../src/domain/review.js";
+import type { Store } from "../../src/ports.js";
 
 let dir: string; let store: Store; let delivery: ReturnType<typeof openSqliteDelivery>; let review: Review; let n = 0;
 let mirrors = new Set<string>();

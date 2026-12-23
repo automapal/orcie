@@ -44,6 +44,9 @@
 //   server/files      test/files/ (uploads, file tools, orphan file bytes), slice 23 ([automapal-orcie-be-4])
 //   server/usage      test/usage/ (D120 usage and its route, usage buckets, by-model), slice 23 ([automapal-orcie-be-4])
 //   server/support    test/support/ (checks of the test helpers: the fake provider, the test RSA key), slice 23 ([automapal-orcie-be-4])
+//   slice 25 ([automapal-orcie-be-4]): 9 more files in test/rooms/ (D105-D119, D85, D91 room note, trust room) and
+//                     c2-lan-pairing, connected-agents, d203-scenario43, d195-tmux-link, d91-review and sqlite-setup in lan/,
+//                     connectors/, external/, host/ and core/
 //   server/listeners  every flat test/ file that starts a server or a real listener
 //   server/units      the rest of the flat test/: stores, parsers and pure functions, no listener
 // Each file is in exactly one group (test/test-groups.test.ts). A new file joins a group by its folder, or (in the flat test/) by
