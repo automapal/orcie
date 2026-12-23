@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const root = join(__dirname, "../../..");
+const root = join(__dirname, "../../../..");
 const launcher = readFileSync(join(root, "orcie"), "utf8");
 const cli = readFileSync(join(root, "packages/server/src/cli/orcie.ts"), "utf8");
 

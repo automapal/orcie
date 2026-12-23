@@ -2,9 +2,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { mirrorBuildArgs, mirrorsFromEnv, NODE_IMAGE_DIGEST, NODE_IMAGE_TAG } from "../src/cli/mirrors.js";
+import { mirrorBuildArgs, mirrorsFromEnv, NODE_IMAGE_DIGEST, NODE_IMAGE_TAG } from "../../src/cli/mirrors.js";
 
-const repo = join(__dirname, "../../..");
+const repo = join(__dirname, "../../../..");
 const DOCKERFILES = ["packages/agent/Dockerfile", "packages/agent/Dockerfile.codex", "packages/agent/Dockerfile.gemini", "packages/browser/Dockerfile"];
 
 describe("D139(c): mirror settings", () => {

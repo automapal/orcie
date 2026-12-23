@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-const root = resolve(__dirname, "../../..");
+const root = resolve(__dirname, "../../../..");
 const cli = join(root, "packages/server/dist/cli/orcie.js");
 const isClone = !existsSync(join(root, "RELEASE")) && existsSync(join(root, ".git"));
 const built = existsSync(cli) && existsSync(join(root, "packages/server/dist/main.js"));

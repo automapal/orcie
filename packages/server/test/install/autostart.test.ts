@@ -2,10 +2,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { autostart, labelFor, unitNameFor, watch, type AutostartDeps } from "../src/cli/autostart.js";
-import { down, stoppedMark, type Deps } from "../src/cli/ops.js";
-import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { autostart, labelFor, unitNameFor, watch, type AutostartDeps } from "../../src/cli/autostart.js";
+import { down, stoppedMark, type Deps } from "../../src/cli/ops.js";
+import { openFileCredentials } from "../../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 
 let root: string; let dataDir: string; let home: string;
 beforeEach(() => {
