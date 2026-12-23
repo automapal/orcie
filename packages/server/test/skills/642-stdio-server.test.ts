@@ -6,15 +6,15 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { FakeProvider } from "../src/adapters/fake-provider.js";
-import { openSqliteMcpConnectors } from "../src/adapters/sqlite-mcp-connectors.js";
-import { CONNECTORS_FAILED_NOTE } from "../src/domain/connector-sidecars.js";
-import type { AgentContainers } from "../src/domain/agent-containers.js";
-import type { BrowserLiveStream } from "../src/ports.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { openSqliteMcpConnectors } from "../../src/adapters/sqlite-mcp-connectors.js";
+import { CONNECTORS_FAILED_NOTE } from "../../src/domain/connector-sidecars.js";
+import type { AgentContainers } from "../../src/domain/agent-containers.js";
+import type { BrowserLiveStream } from "../../src/ports.js";
 import { REFRESH_MCP_ERROR_CODES } from "@orcie/contract";
-import { ownerSession } from "../test-support/browser-auth.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 const SECRET = "Canary-local-env-value-42";
 const dirs: string[] = [];
