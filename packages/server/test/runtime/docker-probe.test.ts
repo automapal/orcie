@@ -1,7 +1,7 @@
 // #176: one-shot probe containers are named + labelled, removed on a failed start, and Created leftovers are swept.
 // [automapal-orcie-be-4]
 import { describe, expect, it } from "vitest";
-import { PROBE_LABEL, probeArgs, probeName, runProbe, sweepProbes } from "../src/adapters/docker-probe.js";
+import { PROBE_LABEL, probeArgs, probeName, runProbe, sweepProbes } from "../../src/adapters/docker-probe.js";
 
 type R = { code: number; stdout: string; stderr: string };
 function fakeRun(answer: (argv: readonly string[]) => R | Error) {

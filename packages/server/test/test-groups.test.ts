@@ -72,6 +72,10 @@ describe("server test groups", () => {
     expect(groups.providers).toHaveLength(17);
     expect(groups.providers).toEqual(expect.arrayContaining(["test/providers/providers.test.ts", "test/providers/claude-provider.test.ts", "test/providers/d103-gemini.test.ts"]));
     expect([...groups.listeners, ...groups.units].some((f) => /^test\/(providers?[-.]|(claude|openai|deepseek|hr)-provider|openai-rules|openrouter-|gemini-|d103-|d112-|d138b-)/.test(f))).toBe(false);
+    // Slice 13 [automapal-orcie-be-4]: docker-*, vm-* and resources* are in test/runtime/ and none is left flat.
+    expect(groups.runtime).toHaveLength(7);
+    expect(groups.runtime).toEqual(expect.arrayContaining(["test/runtime/docker-runtime.test.ts", "test/runtime/vm-wiring.test.ts", "test/runtime/resources.test.ts"]));
+    expect([...groups.listeners, ...groups.units].some((f) => /^test\/(docker-|vm-|resources[-.])/.test(f))).toBe(false);
   });
 
   it("sorts a flat test/ file by whether it starts a listener", () => {

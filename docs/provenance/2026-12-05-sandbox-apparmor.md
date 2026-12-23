@@ -2,7 +2,7 @@
   - Anything else, including a failed read: the sidecar is removed at once, the start fails with `WrongProfileError` (`code: "wrong_profile"`), and the agent's container is not started with the browser socket.
   - A running sidecar that isn't under the profile is recreated, then read again.
   - `browserLive` and `browserControl` refuse such a sidecar (undefined), so no view or command reaches it. The read is cached per container id.
-  - Tests in `packages/server/test/docker-runtime.test.ts` (`browser sidecar AppArmor check (D58(d))`). `packages/e2e/tests/browser.spec.ts` checks `SecurityOpt` and the read on a real sidecar.
+  - Tests in `packages/server/test/runtime/docker-runtime.test.ts` (`browser sidecar AppArmor check (D58(d))`). `packages/e2e/tests/browser.spec.ts` checks `SecurityOpt` and the read on a real sidecar.
   - Written from `docs/ARCHITECTURE.md` D58(a) and D58(d) and `docs/design/agent-browser.md` step 5. No legacy code used. No spec change.
 - 2026-12-05, `automapal-backend-dev`: QA's two reviews of #96 (comments 7443355921 and 7443361000) and the lead's decision, written from those and D58(d) as amended in the same change.
   - The sidecar entrypoint (`packages/browser/src/main.mjs`, `profileOk`) reads `/proc/self/attr/current` and exits 78 before anything starts unless it is `orcie-browser (enforce)`.
