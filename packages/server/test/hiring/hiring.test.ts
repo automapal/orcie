@@ -4,16 +4,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRouter, type Router } from "../src/domain/conversation-router.js";
-import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { createToolHandlers } from "../src/domain/agent-tools.js";
-import { createHiring } from "../src/domain/hiring.js";
-import { openSqliteStore } from "../src/adapters/sqlite-store.js";
-import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
-import { openSqliteSessions } from "../src/adapters/sqlite-sessions.js";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
-import { openSqliteDelivery } from "../src/adapters/sqlite-delivery.js";
-import type { AiProvider, AuditLog, SessionRef, Store, TurnEvent, ToolHandler } from "../src/ports.js";
+import { createRouter, type Router } from "../../src/domain/conversation-router.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
+import { createToolHandlers } from "../../src/domain/agent-tools.js";
+import { createHiring } from "../../src/domain/hiring.js";
+import { openSqliteStore } from "../../src/adapters/sqlite-store.js";
+import { openSqliteMemory } from "../../src/adapters/sqlite-memory.js";
+import { openSqliteSessions } from "../../src/adapters/sqlite-sessions.js";
+import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
+import { openSqliteDelivery } from "../../src/adapters/sqlite-delivery.js";
+import type { AiProvider, AuditLog, SessionRef, Store, TurnEvent, ToolHandler } from "../../src/ports.js";
 
 type Script = { tools: Array<[string, unknown]>; text: string };
 let dir: string; let store: Store; let router: Router; let audit: AuditLog & { close(): void };
@@ -287,7 +287,7 @@ describe("P0 in HR's hire", () => {
 
 describe("hiring caps (spec 02.3: 40 agents in total, 10 hires an hour, both configurable)", () => {
   it("refuses a hire past the hourly cap and audits it, then allows it an hour later", async () => {
-    const { checkHireCaps } = await import("../src/domain/hiring.js");
+    const { checkHireCaps } = await import("../../src/domain/hiring.js");
     const now = new Date("2026-12-03T12:01:00Z"); // the store's clock dates the hires at 12:00:0x, just before now
     for (let i = 0; i < 9; i++) store.createAgent({ name: `A${i}`, providerId: "fake", model: "m" });
     // echo (seeded) + 9 just now: the seeded agent counts too, so 10 creations in the last hour
@@ -295,7 +295,7 @@ describe("hiring caps (spec 02.3: 40 agents in total, 10 hires an hour, both con
     expect(checkHireCaps(store, new Date(now.getTime() + 61 * 60_000 + 1), { maxAgents: 40, perHour: 10 })).toBeUndefined();
   });
   it("counts only hires from an hour ago up to now: rows dated after now (the clock set back) never count (QA, scenario31)", async () => {
-    const { checkHireCaps } = await import("../src/domain/hiring.js");
+    const { checkHireCaps } = await import("../../src/domain/hiring.js");
     for (let i = 0; i < 9; i++) store.createAgent({ name: `C${i}`, providerId: "fake", model: "m" }); // dated 12:00:0x, 10 with echo
     const caps = { maxAgents: 40, perHour: 10 };
     expect(checkHireCaps(store, new Date("2026-12-03T12:30:00Z"), caps)).toMatch(/hour/);
@@ -305,7 +305,7 @@ describe("hiring caps (spec 02.3: 40 agents in total, 10 hires an hour, both con
     expect(store.agentsCreatedBetween(new Date("2026-12-03T11:00:00Z"), new Date("2026-12-03T12:00:00Z"))).toBe(1);
   });
   it("refuses past the total cap whatever the time", async () => {
-    const { checkHireCaps } = await import("../src/domain/hiring.js");
+    const { checkHireCaps } = await import("../../src/domain/hiring.js");
     for (let i = 0; i < 4; i++) store.createAgent({ name: `B${i}`, providerId: "fake", model: "m" });
     const later = new Date("2027-01-01T00:00:00Z");
     expect(checkHireCaps(store, later, { maxAgents: 5, perHour: 100 })).toMatch(/at most 5/);

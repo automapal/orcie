@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import { openFileDisk } from "../src/adapters/file-disk.js";
-import { createFileTools, FETCH_BYTES_PER_24H, platformSecretCheck } from "../src/domain/file-tools.js";
-import { uploadBudget } from "../src/domain/files.js";
-import type { AuditEvent, FileIO, StoredFile, ToolContext } from "../src/ports.js";
+import { openFileDisk } from "../../src/adapters/file-disk.js";
+import { createFileTools, FETCH_BYTES_PER_24H, platformSecretCheck } from "../../src/domain/file-tools.js";
+import { uploadBudget } from "../../src/domain/files.js";
+import type { AuditEvent, FileIO, StoredFile, ToolContext } from "../../src/ports.js";
 
 const A = "f_aaaaaaaaaaaaaaaaaaaaaa", B = "f_bbbbbbbbbbbbbbbbbbbbbb";
 let dir = "";
