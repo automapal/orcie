@@ -262,6 +262,35 @@ describe("D80: two Orcies pair and talk through the relay", () => {
     expect(r.map((e) => e.kind)).toContain("peer.address_changed");
   }, 40_000);
 
+  it("a rename while the peer is offline: the next session brings the signed new address, the same pairing redials it, no new pairing", async () => {
+    await startRelay();
+    const a = await node("alpha"), b = await node("bravo");
+    const ab = await pair(a, b);
+    type P = { id: string; address: string; connected: boolean };
+    const peersOf = async (n: Node) => ((await (await api(n, "GET", "/api/peers")).json()) as { peers: P[] }).peers;
+    // The inviter learns where to dial the acceptor back from the pairing session's first address message.
+    await until(async () => (await peersOf(a)).find((p) => p.id === ab.onInviter)?.address === "relay:bravo");
+    // Bravo goes offline: no session on either side, so the rename's announcement reaches nobody.
+    await b.srv.peersForTest!.dropSessions(); await a.srv.peersForTest!.dropSessions();
+    await until(async () => !(await peersOf(a)).some((p) => p.connected) && !(await peersOf(b)).some((p) => p.connected));
+    expect((await api(a, "POST", "/api/cloud/name", { name: "alpha-two" })).status).toBe(200);
+    await until(() => relay!.tunnels().includes("alpha-two"));
+    expect((await peersOf(b)).find((p) => p.id === ab.onAcceptor)?.address).toBe("relay:alpha"); // it missed the rename
+    // Bravo is back: Alpha's redial (to relay:bravo, which did not change) opens a session that starts with the address message.
+    await until(async () => { await a.srv.peersForTest!.dropSessions(); await a.srv.peersForTest!.reconnectNow(); await new Promise((r) => setTimeout(r, 300));
+      return (await peersOf(b)).find((p) => p.id === ab.onAcceptor)?.address === "relay:alpha-two"; }, 15_000);
+    expect(audits(b)).toContain("peer.address_changed");
+    // The same pairing on both sides (no new one), and Bravo now reaches Alpha by its new name. (The rename ended Alpha's
+    // web sign-ins, so Alpha is checked through its audit log.)
+    expect(audits(a).filter((k) => k === "peer.paired")).toHaveLength(1);
+    expect((await peersOf(b)).map((p) => p.id)).toEqual([ab.onAcceptor]);
+    await until(async () => { await a.srv.peersForTest!.dropSessions(); await b.srv.peersForTest!.dropSessions(); await b.srv.peersForTest!.reconnectNow(); await new Promise((r) => setTimeout(r, 300));
+      return (await peersOf(b)).find((p) => p.id === ab.onAcceptor)?.connected === true; }, 15_000);
+    // An address message for the address already held is no refusal: the sessions above sent one each time.
+    for (const n of [a, b]) { const x = openSqliteAudit(n.dir, "default"); const r = x.recent(300); x.close();
+      expect(r.some((e) => e.kind === "peer.refused" && /address message/.test(e.detail ?? ""))).toBe(false); }
+  }, 60_000);
+
   it("over the wire: an address frame with a wrong signature changes nothing", async () => {
     await startRelay();
     const a = await node("alpha"), b = await node("bravo");

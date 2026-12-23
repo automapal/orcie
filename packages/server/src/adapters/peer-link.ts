@@ -72,16 +72,19 @@ interface Conn {
   out: number; in: number; buf: Buffer;
   peerId?: string;
   onFrame: (f: PeerFrame) => void;
+  /** Frames that came in the same read as the first one, before the session was set up; establish() takes them. */
+  early?: PeerFrame[];
 }
 
 /**
  * D80 point 4: an `address` frame from a peer whose key is `pinned`. The new address is taken only if it is a valid
- * "relay:<name>", the pairing already goes through the relay, the signature over peerAddressText(address, at) is the pinned
+ * "relay:<name>", the pairing already goes through the relay (or, with `learn`, has no address yet because this side was
+ * the inviter of a pairing made through the relay: the frame then tells it where to dial back), the signature over peerAddressText(address, at) is the pinned
  * key's, and `at` is within the frame time window of `nowMs`. Returns the address to store, or undefined (ignored).
  */
-export function acceptAddressFrame(pinned: Uint8Array, current: string, f: { address?: unknown; at?: unknown; sig?: unknown }, nowMs: number): string | undefined {
+export function acceptAddressFrame(pinned: Uint8Array, current: string, f: { address?: unknown; at?: unknown; sig?: unknown }, nowMs: number, learn = false): string | undefined {
   if (typeof f.address !== "string" || typeof f.at !== "number" || typeof f.sig !== "string") return undefined;
-  if (!parseRelayAddress(f.address) || !parseRelayAddress(current) || f.address === current) return undefined;
+  if (!parseRelayAddress(f.address) || !(parseRelayAddress(current) || (learn && current === "")) || f.address === current) return undefined;
   if (Math.abs(f.at - nowMs) > PEER_LIMITS.clockSkewMs) return undefined;
   const sig = fromBase64Url(f.sig);
   if (!sig || sig.length !== 64) return undefined;
@@ -192,12 +195,13 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
   /** The next frame, or undefined after `ms`; on that timeout the connection is closed unless `keepOnTimeout`. */
   const firstFrame = (c: Conn, ms: number = PEER_LIMITS.handshakeMs, keepOnTimeout = false) => new Promise<PeerFrame | undefined>((resolve) => {
     const t = setTimeout(() => { resolve(undefined); if (!keepOnTimeout) c.socket.destroy(); }, ms);
-    c.onFrame = (f) => { clearTimeout(t); resolve(f); };
+    c.onFrame = (f) => { clearTimeout(t); resolve(f); c.onFrame = (g) => { if ((c.early ??= []).length < 16) c.early.push(g); else c.socket.destroy(); }; };
     c.socket.once("close", () => { clearTimeout(t); resolve(undefined); });
   });
 
   // ---- an established session with a paired instance ----
-  function establish(c: Conn, p: PeerRow) {
+  /** `first`: a frame the dialer already read while waiting for a refusal; it is handled before any that came after it. */
+  function establish(c: Conn, p: PeerRow, first?: PeerFrame) {
     const old = sessions.get(p.id);
     if (old && old !== c) old.socket.destroy();
     c.peerId = p.id;
@@ -210,6 +214,13 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     const cur = d.store.peer(p.id);
     if (cur?.confirmedByMe && cur.state !== "cut") void fingerprint(cur).then((fp) => { if (!stopped) send(c, { t: "confirm", fingerprint: fp }); });
     // C4 test 9 [automapal-orcie-be-3]: the room frames queued while the pairing was offline go out now, after this tick's handshake frames.
+    // D80 point 4: every new session through the relay starts with this instance's signed cloud address. A peer that was offline
+    // during a rename (or whose rename the relay noticed before the peers were told) still holds the old name; the session this
+    // side dials to it brings the new one, so no new pairing is needed. The same address is acknowledged and changes nothing.
+    const mine = relaySockets.has(c.socket) ? d.relay?.name() : undefined;
+    if (mine) { const address = `relay:${mine}`, at = now().getTime(); send(c, { t: "address", address, at, sig: toBase64Url(sign(null, Buffer.from(peerAddressText(address, at)), d.identity.keyPem)) }); }
+    const early = [...(first ? [first] : []), ...(c.early ?? [])]; c.early = undefined;
+    for (const f of early) { if (c.socket.destroyed) break; onSessionFrame(c, f); }
     if (d.onSession) setImmediate(() => { if (!stopped && sessions.get(p.id) === c) { try { d.onSession!(p.id); } catch { /* the queue stays; the next session tries again */ } } });
   }
   function onSessionFrame(c: Conn, f: PeerFrame) {
@@ -218,8 +229,9 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
     d.store.update(p.id, { lastSeenAt: now().toISOString() });
     if (f.t === "ping") { send(c, { t: "pong" }); return; }
     if (f.t === "address") {
-      const next = acceptAddressFrame(p.key, p.address, f, now().getTime());
-      if (next) { d.store.update(p.id, { address: next }); relayNext.delete(p.id); audit("peer.address_changed", `pairing ${p.id}: the other instance moved to ${next}`); }
+      const next = f.address === p.address ? undefined : acceptAddressFrame(p.key, p.address, f, now().getTime(), relaySockets.has(c.socket));
+      if (f.address === p.address) { /* the address it already has: nothing to change or refuse */ }
+      else if (next) { d.store.update(p.id, { address: next }); relayNext.delete(p.id); audit("peer.address_changed", p.address ? `pairing ${p.id}: the other instance moved to ${next}` : `pairing ${p.id}: the other instance is reachable at ${next}`); }
       else audit("peer.refused", `pairing ${p.id}: an address message that was not signed by the pinned key, or not a cloud address`);
       send(c, { t: "address_ok" });
       return;
@@ -517,8 +529,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
       c.socket.destroy(); return;
     }
     if (c.socket.destroyed) return;
-    establish(c, cur);
-    if (f) onSessionFrame(c, f);
+    establish(c, cur, f);
   }
 
   const timers: NodeJS.Timeout[] = [];
