@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqliteTurns } from "../src/adapters/sqlite-turns.js";
-import { ownerSession } from "./browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteTurns } from "../../src/adapters/sqlite-turns.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 // Each test starts two or three real instances (2FA owner sign-in each), pairs them over real TLS and shares a room before it
 // checks anything: alone that is a few seconds, in the full run it outgrew the 20 s default (release 44b48b9a). On a box loaded

@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openSqliteNetRooms, type NetRoomStore } from "../src/adapters/sqlite-netrooms.js";
-import { createRoomOutbox, RESEND_LIMITS, type RoomOutboxDeps } from "../src/domain/room-outbox.js";
+import { openSqliteNetRooms, type NetRoomStore } from "../../src/adapters/sqlite-netrooms.js";
+import { createRoomOutbox, RESEND_LIMITS, type RoomOutboxDeps } from "../../src/domain/room-outbox.js";
 
 let dir = "", store: (NetRoomStore & { close(): void }) | undefined;
 let t = 0, online: Record<string, boolean> = {};

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { runEnroll, qrText, type EnrollIo } from "../src/cli/twofa-enroll-core.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
-import { keyPath } from "./browser-auth.js";
+import { keyPath } from "../test-support/browser-auth.js";
 import { lanCommand, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";

@@ -11,7 +11,7 @@ import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { claudeProviderKeys } from "../src/adapters/claude-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import type { CredentialStore } from "../src/ports.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 /** The Claude provider as the server sees it: signed in exactly when the store holds its token. */
 class StoreBackedClaude extends FakeProvider {

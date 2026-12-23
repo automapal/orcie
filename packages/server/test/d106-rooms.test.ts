@@ -10,7 +10,7 @@ import { createToolHandlers } from "../src/domain/agent-tools.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 let dir = ""; let srv: RunningServer | undefined; const closers: Array<() => void> = [];
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const c of closers.splice(0)) c(); if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });

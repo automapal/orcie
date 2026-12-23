@@ -10,7 +10,7 @@ import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { accountCredentialName, DEFAULT_ACCOUNT_ID } from "../src/domain/provider-accounts.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 // #474: several accounts per provider; an agent picks one.
 

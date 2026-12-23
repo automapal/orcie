@@ -10,7 +10,7 @@ import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { createHostSessions, createTmuxBridge, runHostTurn, isClaudeCommand, linkableName, listTmuxSessions, type HostRunner, type HostSessions, type TmuxSessionInfo } from "../src/domain/host-agents.js";
 import { createHostWiring } from "../src/adapters/host-wiring.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 const no = { code: 1, stdout: "", stderr: "" };

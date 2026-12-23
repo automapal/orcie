@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 import { openSqliteInvites } from "../src/adapters/sqlite-invites.js";
 import { openSqlitePeople, OWNER_ID } from "../src/adapters/sqlite-people.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";

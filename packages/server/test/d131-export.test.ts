@@ -10,7 +10,7 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { readBundle } from "../src/domain/bundle-format.js";
 import { ExportRace, exportAgents, openUnder } from "../src/adapters/bundle-export.js";
 import { unpack } from "../src/domain/bundle-archive.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 const PASS = "a long export passphrase 42";
 let dir = "", keyDir = "", out = "", srv: RunningServer | undefined;

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
-const src = join(dirname(fileURLToPath(import.meta.url)), "../src");
+const src = join(dirname(fileURLToPath(import.meta.url)), "../../src");
 const C3_FILES = ["adapters/peer-link.ts", "adapters/sqlite-shared-agents.ts", "adapters/sqlite-remote-dms.ts", "domain/shared-agent-dm.ts", "domain/shared-agent-link.ts"];
 
 it.each(C3_FILES)("%s never reads the system clock directly", (f) => {

@@ -6,9 +6,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqliteSharedAgents } from "../src/adapters/sqlite-shared-agents.js";
-import { ownerSession } from "./browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { openSqliteSharedAgents } from "../../src/adapters/sqlite-shared-agents.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 let dirs: string[] = []; let servers: RunningServer[] = [];
 const j = (r: Response) => r.json() as Promise<any>;

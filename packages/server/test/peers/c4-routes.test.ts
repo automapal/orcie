@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { ownerSession } from "./browser-auth.js";
+import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
+import { ownerSession } from "../../test-support/browser-auth.js";
 
 // #2872 [automapal-orcie-be-3]: two real servers per test; under a parallel release run these took 22–48 s, past the 20 s default.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });

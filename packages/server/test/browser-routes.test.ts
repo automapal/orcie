@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { keyPath, ownerSession } from "./browser-auth.js";
+import { keyPath, ownerSession } from "../test-support/browser-auth.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";

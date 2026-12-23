@@ -11,7 +11,7 @@ import type { VaultEntryView } from "@orcie/contract";
 import { CODE_HOST_CONTAINER_PROVIDERS, startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { codeHostEligibility, codeHostGrant, createCodeHost, pickCodeHostEntry } from "../src/domain/code-host.js";
 import type { AgentRow } from "../src/ports.js";
-import { ownerSession } from "./browser-auth.js";
+import { ownerSession } from "../test-support/browser-auth.js";
 
 const TOKEN = "github_pat_CanaryCodeHostToken_0123456789";
 const j = (r: Response) => r.json() as Promise<any>;
