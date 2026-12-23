@@ -1,7 +1,7 @@
 // #191: a local MCP server's args as shown hide a URL's login and query, a key/token/secret/password flag's value and an auth header's value.
 // Author: [automapal-orcie-be-3]
 import { describe, expect, it } from "vitest";
-import { ARG_HIDDEN as H, hideArgSecrets } from "../src/index.js";
+import { ARG_HIDDEN as H, argSecretValues, hideArgSecrets } from "../src/index.js";
 
 describe("#191 hideArgSecrets", () => {
   it("hides a URL's user name, password, query and fragment, keeping its scheme, host and path", () => {
@@ -37,5 +37,17 @@ describe("#191 hideArgSecrets", () => {
   it("hiding twice gives the same result (the web hides what the server already hid)", () => {
     const args = ["postgresql://a:b@h/d?x=1", "--token", "t", "--key=k", "SECRET=s", "--header", "Authorization: Bearer x", "--header=X-Api-Key: k"];
     expect(hideArgSecrets(hideArgSecrets(args))).toEqual(hideArgSecrets(args));
+  });
+  // #191 QA: `.` stops at a newline, so a value with one was shown whole.
+  it("hides a multi-line header, flag or NAME= value whole", () => {
+    expect(hideArgSecrets(["--header", "Authorization: Bearer x\nfoo", "--header=X-Api-Key: k\r\nX: y", "--api-key=a\nb", "API_TOKEN=a\nb"]))
+      .toEqual(["--header", `Authorization: ${H}`, `--header=X-Api-Key: ${H}`, `--api-key=${H}`, `API_TOKEN=${H}`]);
+  });
+  it("argSecretValues gives every value hideArgSecrets hides (and a header's token), longest first, and no others", () => {
+    const v = argSecretValues(["-y", "@acme/mcp@1", "pg://u:pw1@db.example/a?k=q1&x=2#f", "--token", "t0k", "--api-key=BSA1", "-H", "Authorization: Bearer hx", "--port", "80"]);
+    expect(v).toEqual(expect.arrayContaining(["u:pw1", "u", "pw1", "k=q1&x=2", "k=q1", "q1", "x=2", "2", "f", "t0k", "BSA1", "Bearer hx", "hx"]));
+    for (const x of ["-y", "@acme/mcp@1", "80", "db.example", "Authorization"]) expect(v).not.toContain(x);
+    expect(v.map((x) => x.length)).toEqual([...v.map((x) => x.length)].sort((a, b) => b - a));
+    expect(argSecretValues(hideArgSecrets(["--token", "t", "--key=k"]))).toEqual([]);
   });
 });

@@ -26,7 +26,7 @@ import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type Doc
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { BUNDLE_MAX_BYTES, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
+import { argSecretValues, BUNDLE_MAX_BYTES, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
 import { pairingFingerprint, ROOM_NOTE_MAX } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
@@ -827,7 +827,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       session = await openStdioMcp({ write: (d) => pipe.write(Buffer.from(d)), onData: (fn) => pipe.onData(fn), onEnd: (fn) => pipe.onEnd(fn), close: () => pipe.close() }, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS));
       return await fn(session);
     } catch (err) {
-      throw new McpError(hideSecrets(err instanceof McpError ? err.message : "the connector did not answer", e.secrets), err instanceof McpError ? err.code : "no_answer");
+      // #191 [automapal-orcie-be-3]: a server that echoes its argv must not show a secret arg in the error either, not only env values.
+      throw new McpError(hideSecrets(err instanceof McpError ? err.message : "the connector did not answer", [...e.secrets, ...argSecretValues(def.args)]), err instanceof McpError ? err.code : "no_answer");
     } finally { session?.close(); }
   };
   /** A stdio row is used only while its pin still matches what it holds and it would still pass the refusal rules. */
