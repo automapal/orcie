@@ -1,9 +1,9 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { signInAsOwner } from "./helpers";
 
-// #642 slice 2 on the page (Author: automapal-orcie-fe-4): the connectors half of the agent's "Skills and connectors" section
+// #642 slice 2 on the page (Author: automapal-orcie-fe-4; Forget: automapal-orcie-fe-2): the connectors half of the agent's "Skills and connectors" section
 // and Settings → Connectors, at 1280 and 390, in English and 简体中文. The MCP routes (GET /api/local/mcp, POST
-// /api/mcp-connectors/:name/refresh, PUT /api/agents/:id/mcp-connectors) and the vault list are fed from here: the test server
+// /api/mcp-connectors/:name/refresh, PUT /api/agents/:id/mcp-connectors, DELETE /api/local/mcp/:server) and the vault list are fed from here: the test server
 // has no Claude Code settings or MCP server to read. Echo is shown as a container agent on the Claude Code runner, which is the
 // only kind that gets connectors. Everything else is the real app.
 const noOverflow = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -18,7 +18,7 @@ const servers = [
 const vault = { entries: [{ id: "v_linearkey01", service: "linear", account: "me@example.com", grantedTo: [], kind: "login" }] };
 
 async function mockMcp(page: Page) {
-  const state = { connected: false, picked: [] as { server: string; tools: string[] }[], refreshBody: "", putBody: "" };
+  const state = { connected: false, picked: [] as { server: string; tools: string[] }[], refreshBody: "", putBody: "", deletes: [] as string[], deleteStatus: 204 };
   const conn = () => ({ name: "linear", host: "mcp.linear.app", headers: { Authorization: { entry: "v_linearkey01", bearer: true } }, tools, refreshedAt: new Date().toISOString() });
   await page.route(/\/api\/agents(\?|$)/, async (r: Route) => {
     const res = await r.fetch();
@@ -37,14 +37,20 @@ async function mockMcp(page: Page) {
     state.picked = (JSON.parse(state.putBody) as { connectors: { server: string; tools: string[] }[] }).connectors;
     return r.fulfill({ json: { connectors: state.picked } });
   });
+  // Forget: 204 with no body when it drops the connector, 404 when it is already gone (either way the server has no linear now).
+  await page.route(/\/api\/local\/mcp\/[^/?]+$/, (r) => {
+    state.deletes.push(`${r.request().method()} ${new URL(r.request().url()).pathname}`);
+    state.connected = false; state.picked = [];
+    return state.deleteStatus === 204 ? r.fulfill({ status: 204 }) : r.fulfill({ status: 404, json: { error: "not_found" } });
+  });
   return state;
 }
 
 for (const [w, h] of [[1280, 800], [390, 844]] as const) {
   for (const zh of [false, true]) {
     const L = zh
-      ? { title: "连接器", stdio: "在你的电脑上运行", claudeAi: "claude.ai", mapAll: "为每个请求头选好条目后才能连接。", ro: "只读", destructive: "可能修改或删除内容", saved: "下一轮就能用这些工具", usedBy: "使用者：echo", removed: "已从所有智能体移除 linear。" }
-      : { title: "Connectors", stdio: "Runs on your machine", claudeAi: "claude.ai", mapAll: "Pick an entry for every header to connect.", ro: "read only", destructive: "can change or delete things", saved: "gets these tools at its next turn", usedBy: "Used by: echo", removed: "linear is removed from every agent." };
+      ? { title: "连接器", stdio: "在你的电脑上运行", claudeAi: "claude.ai", mapAll: "为每个请求头选好条目后才能连接。", ro: "只读", destructive: "可能修改或删除内容", saved: "下一轮就能用这些工具", usedBy: "使用者：echo", removed: "已从所有智能体移除 linear。", forgotten: "已忘记 linear。", gone: "linear 已经被忘记了。列表现在是最新的。" }
+      : { title: "Connectors", stdio: "Runs on your machine", claudeAi: "claude.ai", mapAll: "Pick an entry for every header to connect.", ro: "read only", destructive: "can change or delete things", saved: "gets these tools at its next turn", usedBy: "Used by: echo", removed: "linear is removed from every agent.", forgotten: "linear is forgotten.", gone: "linear was already forgotten. The list is up to date now." };
     test(`connectors: agent section and Settings at ${w}${zh ? " in 简体中文" : ""}`, async ({ page }, info) => {
       await signInAsOwner(page.request);
       await page.setViewportSize({ width: w, height: h });
@@ -95,6 +101,32 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
       await row.getByTestId("connectors-settings-confirm-yes").click();
       await expect(page.getByTestId("connectors-settings-note")).toHaveText(L.removed);
       expect(JSON.parse(state.putBody)).toEqual({ connectors: [] });
+      expect(await noOverflow(page)).toBe(0);
+
+      // Forget [automapal-orcie-fe-2]: a confirm step first; Cancel sends nothing.
+      await row.getByTestId("connectors-settings-forget").click();
+      const card = row.getByTestId("connectors-settings-forget-confirm");
+      await expect(card).toBeVisible();
+      expect(await noOverflow(page)).toBe(0);
+      await card.screenshot({ path: info.outputPath(`p642-forget-confirm-${w}${zh ? "-zh" : ""}.png`) });
+      await card.getByTestId("connectors-settings-forget-no").click();
+      await expect(card).toHaveCount(0);
+      expect(state.deletes).toEqual([]);
+      // Yes: DELETE /api/local/mcp/linear, 204, the row is gone and the note says so.
+      await row.getByTestId("connectors-settings-forget").click();
+      await card.getByTestId("connectors-settings-forget-yes").click();
+      await expect(page.getByTestId("connectors-settings-note")).toHaveText(L.forgotten);
+      await expect(row).toHaveCount(0);
+      expect(state.deletes).toEqual(["DELETE /api/local/mcp/linear"]);
+      // A stale list: linear is back on this page, but the server has already forgotten it (404). The list reloads and says so.
+      state.connected = true; state.deleteStatus = 404;
+      await page.reload();
+      await row.getByTestId("connectors-settings-forget").click();
+      await card.getByTestId("connectors-settings-forget-yes").click();
+      await expect(page.getByTestId("connectors-settings-note")).toHaveText(L.gone);
+      await expect(row).toHaveCount(0);
+      await expect(page.getByTestId("connectors-settings-unserved")).toHaveCount(0);
+      expect(state.deletes).toEqual(["DELETE /api/local/mcp/linear", "DELETE /api/local/mcp/linear"]);
       expect(await noOverflow(page)).toBe(0);
     });
   }

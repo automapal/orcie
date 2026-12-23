@@ -2078,6 +2078,14 @@ export class Api {
     if (!c) throw new Error("bad connector answer");
     return { ...c, dropped: strList((r as { dropped?: unknown } | null)?.dropped) };
   }
+  /**
+   * #642: forget a connector: the server drops it and every agent's ticks for it (204). A 404 means no such connector (it is
+   * already gone); the caller decides. A bad name never leaves.
+   */
+  async forgetMcpConnector(name: string): Promise<void> {
+    if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "bad_name");
+    await this.call<unknown>("DELETE", `/api/local/mcp/${encodeURIComponent(name)}`);
+  }
   /** #642 slice 2: which connector tools the agent may use, all of them (a server left out is taken away). Next turn, no restart. */
   async setAgentMcp(agentId: string, connectors: readonly AgentMcpPick[]): Promise<readonly AgentMcpPick[]> {
     const body: SetAgentMcpBody = { connectors: connectors.map((c) => ({ server: c.server, tools: [...c.tools] })) };

@@ -10,8 +10,9 @@ type Uses = { agent: AgentView; picked: readonly AgentMcpPick[] };
 
 /**
  * #642 slice 2, Settings → Connectors (docs/design/agent-skills-mcp.md §4): every connector the owner connected and which agents
- * use it. "Remove from all agents" takes it away from each of them (their other connectors stay). There is no route to forget a
- * connector yet, so it stays connected, with every tool unticked, until a later step adds one.
+ * use it. "Remove from all agents" takes it away from each of them (their other connectors stay); it stays connected.
+ * "Forget connector" (after a confirm step) asks the server to drop it and every agent's ticks (DELETE /api/local/mcp/:server),
+ * then reloads the page. A 404 means it was already gone (the list was stale): the page reloads and says so.
  */
 export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
   api: Api; onSignedOut: () => void; onSetUpTwoFactor?: (() => void) | undefined;
@@ -23,6 +24,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [confirm, setConfirm] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [forgetting, setForgetting] = useState<string | undefined>(undefined);
 
   const fail = useCallback((e: unknown): boolean => {
     if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { onSignedOut(); return true; }
@@ -67,6 +69,24 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
     setNote(failed.length ? { ok: false, text: tr("connectors.settings.removeFailed", { server, names: failed.join(", ") }) } : { ok: true, text: tr("connectors.settings.removed", { server }) });
   };
 
+  const forget = async (server: string) => {
+    setBusy(true); setNote(undefined);
+    try {
+      await api.forgetMcpConnector(server);
+    } catch (e) {
+      setBusy(false); setForgetting(undefined);
+      if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { onSignedOut(); return; }
+      // Already gone (the list was stale): show the list as the server has it now, and say so.
+      if (e instanceof ApiError && e.status === 404) { await load(); setNote({ ok: true, text: tr("connectors.settings.alreadyGone", { server }) }); return; }
+      setNote({ ok: false, text: tr("connectors.settings.forgetFailed", { server }) });
+      return;
+    }
+    setForgetting(undefined);
+    await load();
+    setBusy(false);
+    setNote({ ok: true, text: tr("connectors.settings.forgotten", { server }) });
+  };
+
   const heading = <><h2>{tr("connectors.settings.heading")}</h2><p className="admin-sub">{tr("connectors.settings.lead")}</p></>;
   if (state === "unserved") return <>{heading}<p className="admin-sub" data-testid="connectors-settings-unserved">{tr("connectors.settings.unserved")}</p></>;
   if (state === "needs2fa") {
@@ -87,8 +107,8 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
               <li key={c.name} data-testid="connectors-settings-row" data-name={c.name}>
                 <p><strong>{c.name}</strong> <span className="admin-sub">· {c.host} · {tr("connectors.refreshed", { n: c.tools.length })} {c.refreshedAt ? ago(c.refreshedAt) : ""}</span></p>
                 <p className="admin-sub" data-testid="connectors-settings-users">{users.length ? tr("connectors.settings.usedBy", { names: users.map((u) => u.agent.name).join(", ") }) : tr("connectors.settings.unused")}</p>
-                {users.length > 0 && confirm !== c.name ? (
-                  <button type="button" data-testid="connectors-settings-remove" disabled={busy} onClick={() => setConfirm(c.name)}>{tr("connectors.settings.remove")}</button>
+                {users.length > 0 && confirm !== c.name && forgetting !== c.name ? (
+                  <button type="button" data-testid="connectors-settings-remove" disabled={busy} onClick={() => { setForgetting(undefined); setConfirm(c.name); }}>{tr("connectors.settings.remove")}</button>
                 ) : null}
                 {confirm === c.name ? (
                   <div className="confirm-card" role="note" data-testid="connectors-settings-confirm">
@@ -96,6 +116,18 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
                     <div className="row">
                       <button type="button" className="danger" data-testid="connectors-settings-confirm-yes" disabled={busy} onClick={() => void removeAll(c.name)}>{busy ? tr("profile.saving") : tr("connectors.settings.removeYes")}</button>
                       <button type="button" data-testid="connectors-settings-confirm-no" disabled={busy} onClick={() => setConfirm(undefined)}>{tr("common.cancel")}</button>
+                    </div>
+                  </div>
+                ) : null}
+                {confirm !== c.name && forgetting !== c.name ? (
+                  <button type="button" data-testid="connectors-settings-forget" disabled={busy} onClick={() => { setConfirm(undefined); setForgetting(c.name); }}>{tr("connectors.settings.forget")}</button>
+                ) : null}
+                {forgetting === c.name ? (
+                  <div className="confirm-card" role="note" data-testid="connectors-settings-forget-confirm">
+                    <p>{users.length ? tr("connectors.settings.forgetConfirm", { server: c.name, names: users.map((u) => u.agent.name).join(", ") }) : tr("connectors.settings.forgetConfirmUnused", { server: c.name })}</p>
+                    <div className="row">
+                      <button type="button" className="danger" data-testid="connectors-settings-forget-yes" disabled={busy} onClick={() => void forget(c.name)}>{busy ? tr("profile.saving") : tr("connectors.settings.forgetYes")}</button>
+                      <button type="button" data-testid="connectors-settings-forget-no" disabled={busy} onClick={() => setForgetting(undefined)}>{tr("common.cancel")}</button>
                     </div>
                   </div>
                 ) : null}
