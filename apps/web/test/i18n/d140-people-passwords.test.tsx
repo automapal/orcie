@@ -106,6 +106,16 @@ describe("D140 Passwords page in Chinese", () => {
     expect(screen.getByTestId("vault-remove-ask-github")).toHaveTextContent("删除 github 的密码？正在使用它的智能体也会失去它。此操作无法撤销。");
   });
 
+  it("#455: an agent with sudo is tagged 管理员（sudo） in the grant list and can still be given the password [automapal-orcie-frontend]", async () => {
+    act(() => setLocale("zh-CN"));
+    const api = { vaultList: vi.fn(async () => [entry("mail", { url: "https://mail.example/" })]) } as unknown as Api;
+    render(<PasswordsPage api={api} agents={[...AGENTS, { id: "a_root", name: "Root", external: false, sudo: true }]} agentsUse onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("vault-open-mail"));
+    expect(screen.getByTestId("vault-sudo-mail-Root").textContent?.trim()).toBe("管理员（sudo）");
+    expect(screen.queryByTestId("vault-sudo-mail-Ada")).toBeNull();
+    expect(screen.getByTestId("vault-grant-mail-Root")).not.toBeDisabled();
+  });
+
   it("refusals and the code-host line follow the language", () => {
     act(() => setLocale("zh-CN"));
     expect(vaultErrorText(new ApiError(409, "duplicate_service"), "github")).toBe("你已经保存了名为“github”的密码。请改为修改那一个，或换一个名称。");
