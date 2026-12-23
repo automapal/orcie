@@ -1924,6 +1924,8 @@
  "connectors.refreshed": "Tools: {n}",
  "connectors.dropped": "No longer offered, so unticked: {list}",
  "connectors.noTools": "This server offers no tools.",
+ "connectors.toolMore": "More",
+ "connectors.toolLess": "Less",
  "connectors.toolsLabel": "Tools from {server}",
  "connectors.readOnly": "read only",
  "connectors.destructive": "can change or delete things",

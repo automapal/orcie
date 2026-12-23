@@ -1885,6 +1885,8 @@
  "connectors.refreshed": "工具：{n} 个",
  "connectors.dropped": "已不再提供，因此取消勾选：{list}",
  "connectors.noTools": "这个服务器没有提供工具。",
+ "connectors.toolMore": "展开",
+ "connectors.toolLess": "收起",
  "connectors.toolsLabel": "{server} 的工具",
  "connectors.readOnly": "只读",
  "connectors.destructive": "可能修改或删除内容",

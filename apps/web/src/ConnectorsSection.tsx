@@ -234,7 +234,7 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
                     {Object.keys(mapped).length > 0 && !mapping ? <p className="hint" data-testid="connector-secrets">
                       {tr("connectors.secrets", { list: Object.entries(mapped).map(([h, m]) => `${h} → ${entryLabel(m.entry)}`).join(tr("common.listSep")) })}</p> : null}
                     <p className="hint" data-testid="connector-refreshed">
-                      {tr("connectors.refreshed", { n: conn.tools.length })} <time dateTime={conn.refreshedAt} title={conn.refreshedAt ? formatDate(conn.refreshedAt, FULL) : undefined}>{conn.refreshedAt ? ago(conn.refreshedAt) : ""}</time></p>
+                      {tr("connectors.refreshed", { n: conn.tools.length })}{conn.refreshedAt ? " · " : ""}<time dateTime={conn.refreshedAt} title={conn.refreshedAt ? formatDate(conn.refreshedAt, FULL) : undefined}>{conn.refreshedAt ? ago(conn.refreshedAt) : ""}</time></p>
                     {(dropped[row] ?? []).length > 0 ? <p className="hint" role="status" data-testid="connector-dropped">{tr("connectors.dropped", { list: dropped[row]!.join(tr("common.listSep")) })}</p> : null}
                     {conn.tools.length === 0 ? <p className="hint" data-testid="connector-no-tools">{tr("connectors.noTools")}</p> : (
                       <ul className="connector-tools" data-testid="connector-tools" aria-label={tr("connectors.toolsLabel", { server: row })}>
@@ -248,7 +248,7 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
                                 <code>{t.name}</code>
                               </label>
                               {hints.length > 0 ? <span className="hint" data-testid="connector-tool-hints">{` ${hints.join(" · ")}`}</span> : null}
-                              {t.description ? <p className="hint skill-desc" title={t.description}>{t.description}</p> : null}
+                              {t.description ? <ToolDescription text={t.description} /> : null}
                             </li>
                           );
                         })}
@@ -277,5 +277,21 @@ export function ConnectorsSection({ api, agentId, name, onSignedOut, onSetUpTwoF
         {saved ? <p className="hint" role="status" data-testid="connectors-saved">{tr("connectors.saved", { name })}</p> : null}
       </> : null}
     </section>
+  );
+}
+
+// #750 [automapal-orcie-fe]: a tool's description wraps in full; a long one shows two lines and a More/Less button, so it can
+// be read on touch and by keyboard (a title tooltip can't).
+export const TOOL_DESC_LONG = 140;
+function ToolDescription({ text }: { readonly text: string }) {
+  const tr = useT();
+  const [open, setOpen] = useState(false);
+  const long = text.length > TOOL_DESC_LONG;
+  return (
+    <div className="connector-tool-desc">
+      <p className={long && !open ? "hint clamp" : "hint"} data-testid="connector-tool-desc">{text}</p>
+      {long ? <button type="button" className="link" data-testid="connector-tool-desc-toggle" aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}>{tr(open ? "connectors.toolLess" : "connectors.toolMore")}</button> : null}
+    </div>
   );
 }

@@ -1579,6 +1579,10 @@ select:disabled { opacity: .55; cursor: default; }
 .skills-folder { margin-top: 6px; }
 .skill-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* #642 slice 2 connectors [automapal-orcie-fe-4] */
+/* #750 [automapal-orcie-fe]: tool descriptions wrap; a long one is two lines until More. */
+.connector-tool-desc p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.connector-tool-desc p.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.connector-tool-desc button { background: none; border: none; padding: 2px 0; min-height: 24px; color: var(--accent); cursor: pointer; font-size: inherit; }
 .connectors-list .connector { display: grid; gap: 4px; min-width: 0; }
 .connector-head { margin: 0; overflow-wrap: anywhere; }
 .connector .hint { margin: 0; overflow-wrap: anywhere; }

@@ -105,7 +105,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
             const users = usersOf(c.name);
             return (
               <li key={c.name} data-testid="connectors-settings-row" data-name={c.name}>
-                <p><strong>{c.name}</strong> <span className="admin-sub">· {c.transport === "stdio" ? tr("connectors.local") : c.host} · {tr("connectors.refreshed", { n: c.tools.length })} {c.refreshedAt ? ago(c.refreshedAt) : ""}</span></p>
+                <p><strong>{c.name}</strong> <span className="admin-sub">· {c.transport === "stdio" ? tr("connectors.local") : c.host} · {tr("connectors.refreshed", { n: c.tools.length })}{c.refreshedAt ? ` · ${ago(c.refreshedAt)}` : ""}</span></p>
                 <p className="admin-sub" data-testid="connectors-settings-users">{users.length ? tr("connectors.settings.usedBy", { names: users.map((u) => u.agent.name).join(tr("common.listSep")) }) : tr("connectors.settings.unused")}</p>
                 {users.length > 0 && confirm !== c.name && forgetting !== c.name ? (
                   <button type="button" data-testid="connectors-settings-remove" disabled={busy} onClick={() => { setForgetting(undefined); setConfirm(c.name); }}>{tr("connectors.settings.remove")}</button>
