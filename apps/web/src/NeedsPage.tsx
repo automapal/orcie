@@ -283,12 +283,13 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
       {open ? (
         <div className="req-tools">
           {r.state === "open" ? (
+            // #857 [automapal-orcie-fe-4]: Snooze and its Cancel hide themselves, so focus moves to the first duration, and back.
             snooze ? (
               <span className="req-snooze" role="group" aria-label={tr("needs.snoozeFor")}>
                 {SNOOZES.map((s) => <button key={s.minutes} type="button" className="gs-link" data-testid="request-snooze-for" disabled={busy} onClick={() => answer(() => api.snoozeRequest(r.id, s.minutes), here("request-snooze-for"))}>{tr(s.key)}</button>)}
-                <button type="button" className="gs-link" onClick={() => setSnooze(false)}>{tr("common.cancel")}</button>
+                <button type="button" className="gs-link" data-testid="request-snooze-cancel" onClick={() => { setSnooze(false); focusAfter(here("request-snooze")); }}>{tr("common.cancel")}</button>
               </span>
-            ) : <button type="button" className="gs-link" data-testid="request-snooze" onClick={() => setSnooze(true)}>{tr("needs.snooze")}</button>
+            ) : <button type="button" className="gs-link" data-testid="request-snooze" onClick={() => { setSnooze(true); focusAfter(here("request-snooze-for")); }}>{tr("needs.snooze")}</button>
           ) : null}
           <button type="button" className="gs-link" data-testid="request-dismiss" disabled={busy} onClick={() => answer(() => api.dismissRequest(r.id), here("request-dismiss"))}>{tr("needs.dismiss")}</button>
         </div>
