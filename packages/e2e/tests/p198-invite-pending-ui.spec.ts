@@ -35,6 +35,8 @@ async function stubInvite(page: Page): Promise<Array<Record<string, unknown>>> {
 
 for (const locale of ["en", "zh-CN"] as const) {
   for (const width of [1280, 390] as const) {
+    // #280: en 1280 is covered by apps/web/test/p198-invite-pending.test.tsx:16, :82 and :102; zh-CN 390 still accepts.
+    if (locale === "en" && width === 1280) continue;
     const accept = locale === "en" ? width === 1280 : width === 390;
     test(`kind=invite Needs-you card, ${locale} ${width}, ${accept ? "accept" : "decline"}`, async ({ page }) => {
       await signInAsOwner(page.request);
