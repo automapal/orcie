@@ -52,6 +52,15 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
   const applied = useRef(onApplied); applied.current = onApplied;
+  // [automapal-orcie-fe] An approve, reject or revert disables every button (and approve/reject remove the row), so focus would
+  // fall to <body>; once it settles, focus moves to the notice or the error that says what happened.
+  const focusNext = useRef<"note" | "error" | undefined>(undefined);
+  const noteEl = useRef<HTMLParagraphElement>(null), errorEl = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (focusNext.current === undefined || busy !== undefined) return;
+    const el = focusNext.current === "note" ? noteEl.current : errorEl.current;
+    if (el) { focusNext.current = undefined; el.focus(); }
+  });
 
   const loadHistory = useCallback(async (showLoading = false) => {
     if (showLoading) setVersions(null);
@@ -72,12 +81,12 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
     setBusy(`revert-${v}`); setError(undefined); setNotice(undefined);
     try {
       const version = await api.revertProfile(agentId, v);
-      setNotice(tr("profile.history.reverted", { v }));
+      setNotice(tr("profile.history.reverted", { v })); focusNext.current = "note";
       await Promise.all([loadHistory(), loadProposals()]);
       try { await applied.current?.(version); } catch { /* the revert itself succeeded; a refresh failure shows on the page */ }
     } catch (e) {
       if (e instanceof SignedOutError) { signedOut.current(); return; }
-      setError(revertErrorText(e));
+      setError(revertErrorText(e)); focusNext.current = "error";
     } finally { setBusy(undefined); }
   }
   async function decide(p: HeldProposal, action: "approve" | "reject") {
@@ -86,17 +95,17 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
     try {
       if (action === "approve") {
         const r = await api.approveProposal(agentId, p.id);
-        setNotice(tr("proposals.approved"));
+        setNotice(tr("proposals.approved")); focusNext.current = "note";
         await Promise.all([loadHistory(), loadProposals()]);
         try { await applied.current?.(r.version); } catch { /* the approval itself succeeded */ }
       } else {
         await api.rejectProposal(agentId, p.id);
-        setNotice(tr("proposals.rejected"));
+        setNotice(tr("proposals.rejected")); focusNext.current = "note";
         await loadProposals();
       }
     } catch (e) {
       if (e instanceof SignedOutError) { signedOut.current(); return; }
-      setError(proposalErrorText(e));
+      setError(proposalErrorText(e)); focusNext.current = "error";
     } finally { setBusy(undefined); }
   }
 
@@ -104,8 +113,8 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
     <section className="self-edit-panel" data-testid="profile-history" aria-label={tr("profile.history.title")}>
       <h2 className="form-section">{tr("profile.history.title")}</h2>
       <p className="hint">{tr("profile.history.lead")}</p>
-      {notice ? <p className="notice" role="status" data-testid="profile-history-note">{notice}</p> : null}
-      {error ? <p className="error" role="alert" data-testid="profile-history-action-error">{error}</p> : null}
+      {notice ? <p className="notice" role="status" data-testid="profile-history-note" ref={noteEl} tabIndex={-1}>{notice}</p> : null}
+      {error ? <p className="error" role="alert" data-testid="profile-history-action-error" ref={errorEl} tabIndex={-1}>{error}</p> : null}
 
       <section className="self-edit-sub" data-testid="held-proposals" aria-labelledby="held-proposals-title">
         <h3 id="held-proposals-title">{tr("proposals.title")}</h3>

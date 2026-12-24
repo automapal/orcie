@@ -46,6 +46,17 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
   // useT() returns a new function each render; read it through a ref so `load` (and the mount effect) stay stable.
   const words = useRef({ tr, name }); words.current = { tr, name };
+  // [automapal-orcie-fe] Where focus goes after an action unmounts or disables the button it was on (else it falls to <body>).
+  const focusNext = useRef<"review" | "back" | "saved" | "error" | undefined>(undefined);
+  const reviewCard = useRef<HTMLDivElement>(null), reviewOpen = useRef<HTMLButtonElement>(null), refreshBtn = useRef<HTMLButtonElement>(null);
+  const savedNote = useRef<HTMLParagraphElement>(null), errorNote = useRef<HTMLParagraphElement>(null), title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const k = focusNext.current;
+    if (k === undefined) return;
+    const el = k === "review" ? reviewCard.current : k === "saved" ? savedNote.current : k === "error" ? errorNote.current
+      : reviewOpen.current ?? refreshBtn.current ?? title.current;
+    if (el) { focusNext.current = undefined; el.focus(); }
+  });
 
   /** Shared handling for the errors any of the three calls can get; returns the text to show, or undefined when handled. */
   const failText = useCallback((e: unknown): string | undefined => {
@@ -111,12 +122,13 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
   async function startReview() {
     if (busy) return;
     setSaveError(undefined); setRefused([]); setSaved(false);
-    if (pickList.length === 0) { setReview({ names: [], diff: null }); return; }
+    if (pickList.length === 0) { focusNext.current = "review"; setReview({ names: [], diff: null }); return; }
     setBusy(true);
     try {
       const v = await api.localSkills(agentId, { folders: sendFolders, names: pickList });
+      focusNext.current = "review";
       setReview({ names: pickList, diff: v.diff ?? { added: [], changed: [], removed: [] } });
-    } catch (e) { const text = failText(e); if (text) setSaveError(text); }
+    } catch (e) { const text = failText(e); if (text) { focusNext.current = "error"; setSaveError(text); } }
     finally { setBusy(false); }
   }
   async function confirm() {
@@ -125,10 +137,11 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
     try {
       const r = await api.setAgentSkills(agentId, review.names, review.names.length > 0 ? sendFolders : []);
       setView((cur) => cur ? { ...cur, picked: r.names, ...(r.hash !== undefined ? { hash: r.hash } : {}), diff: { added: [], changed: [], removed: [] } } : cur);
+      focusNext.current = "saved";
       touched.current = false; setPick(new Set(r.names)); setReview(undefined); setSaved(true);
     } catch (e) {
-      if (e instanceof ApiError && e.code === "skills_refused") { setRefused(e.extra?.refused ?? []); setSaveError(tr("skills.refused")); }
-      else { const text = failText(e); if (text) setSaveError(text); }
+      if (e instanceof ApiError && e.code === "skills_refused") { focusNext.current = "error"; setRefused(e.extra?.refused ?? []); setSaveError(tr("skills.refused")); }
+      else { const text = failText(e); if (text) { focusNext.current = "error"; setSaveError(text); } }
     } finally { setBusy(false); }
   }
   /** #150: a refusal in the page's own words when the server sent its code; its English text otherwise. */
@@ -138,7 +151,7 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
 
   return (
     <section className="profile-skills" data-testid="skills" aria-labelledby="skills-title" aria-busy={loading || busy || undefined}>
-      <h2 className="form-section" id="skills-title">{tr("skills.title")}</h2>
+      <h2 className="form-section" id="skills-title" ref={title} tabIndex={-1}>{tr("skills.title")}</h2>
       <p className="hint">{tr("skills.hint", { name })}</p>
       {loadError ? <p className="error" role="alert" data-testid="skills-load-error">{loadError} <button type="button" className="link" onClick={() => void load(folders)}>{tr("skills.retry")}</button></p> : null}
       {!view && loading ? <p className="hint" data-testid="skills-loading">{tr("common.loading")}</p> : null}
@@ -146,7 +159,7 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
         {drift ? (
           <div className="confirm-card" data-testid="skills-drift" role="note">
             <p>{tr("skills.drift", { name })}</p>
-            <button type="button" data-testid="skills-refresh" disabled={busy} onClick={() => void startReview()}>{tr("skills.refresh")}</button>
+            <button type="button" ref={refreshBtn} data-testid="skills-refresh" disabled={busy} onClick={() => void startReview()}>{tr("skills.refresh")}</button>
           </div>
         ) : null}
         {view.skills.length === 0 && gone.length === 0 ? <p className="hint" data-testid="skills-none">{tr("skills.none")}</p> : (
@@ -186,7 +199,7 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
           {view.folders.length > 0 ? <p className="hint" data-testid="skills-folders">{tr("skills.folders", { list: view.folders.join(tr("skills.listSep")) })}</p> : null}
         </div>
         {review ? (
-          <div className="confirm-card" data-testid="skills-review" role="note">
+          <div className="confirm-card" data-testid="skills-review" role="note" ref={reviewCard} tabIndex={-1}>
             {review.diff === null ? <p>{tr("skills.removeAll", { name })}</p> : <>
               {review.diff.added.length + review.diff.changed.length + review.diff.removed.length === 0 ? <p>{tr("skills.noFileChanges")}</p> : (
                 <dl className="skills-diff">
@@ -203,17 +216,17 @@ export function SkillsSection({ api, agentId, name, onSignedOut, onSetUpTwoFacto
             <p className="hint">{tr("profile.browserRestart", { name })}</p>
             <div className="actions">
               <button type="button" data-testid="skills-confirm" disabled={busy} onClick={() => void confirm()}>{busy ? tr("profile.saving") : tr("skills.confirm")}</button>
-              <button type="button" data-testid="skills-review-cancel" disabled={busy} onClick={() => setReview(undefined)}>{tr("common.cancel")}</button>
+              <button type="button" data-testid="skills-review-cancel" disabled={busy} onClick={() => { focusNext.current = "back"; setReview(undefined); }}>{tr("common.cancel")}</button>
             </div>
           </div>
         ) : pickChanged ? (
-          <button type="button" data-testid="skills-review-open" disabled={busy || loading} onClick={() => void startReview()}>{tr("skills.review")}</button>
+          <button type="button" ref={reviewOpen} data-testid="skills-review-open" disabled={busy || loading} onClick={() => void startReview()}>{tr("skills.review")}</button>
         ) : null}
-        {saveError ? <p className="error" role="alert" data-testid="skills-error">{saveError}</p> : null}
+        {saveError ? <p className="error" role="alert" data-testid="skills-error" ref={errorNote} tabIndex={-1}>{saveError}</p> : null}
         {refused.length > 0 ? (
           <ul data-testid="skills-refused">{refused.map((r) => <li key={r.name}>{r.code === "too_many_skills" ? whyText(r.code, r.reason) : rich(tr("skills.refusedLine"), { name: <strong>{r.name}</strong>, reason: whyText(r.code, r.reason) })}</li>)}</ul>
         ) : null}
-        {saved ? <p className="hint" role="status" data-testid="skills-saved">{tr("skills.saved", { name })}</p> : null}
+        {saved ? <p className="hint" role="status" data-testid="skills-saved" ref={savedNote} tabIndex={-1}>{tr("skills.saved", { name })}</p> : null}
       </> : null}
     </section>
   );
