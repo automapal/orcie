@@ -112,3 +112,28 @@ describe("#885 argSecretValues", () => {
     expect(argSecretValues(hideArgSecrets(args, { secretShortFlags: ["-k"] }), { secretShortFlags: ["-k"] })).toEqual([]);
   });
 });
+
+// QA-1 on #191: post-merge review of #912. Author: [automapal-orcie-be]
+describe("QA-1 on #191: hideArgSecrets after #912", () => {
+  const gh = "ghp_" + "a1".repeat(18), sk = "sk-ant-api03-" + "b2".repeat(10);
+  it("hides NAME=value when the name starts with the secret word, and after a flag's =", () => {
+    expect(hideArgSecrets(["PASSWORD=hunter2", "TOKEN=t1", "auth=a1", "-e", "KEY=k1", "--env=PASSWORD=p1", "--env=LOG_LEVEL=debug", "1TOKEN=x"]))
+      .toEqual([`PASSWORD=${H}`, `TOKEN=${H}`, `auth=${H}`, "-e", `KEY=${H}`, `--env=PASSWORD=${H}`, "--env=LOG_LEVEL=debug", "1TOKEN=x"]);
+  });
+  it("hides a scheme-less login whose password has an @ in it, all of it", () => {
+    expect(hideArgSecrets(["user:p@ss@db.example.com", "--dsn=u:a@b@c@h.example:5432"])).toEqual([`${H}@db.example.com`, `--dsn=${H}@h.example:5432`]);
+  });
+  it("hides a well-known token anywhere in an arg, and keeps names that only contain its prefix", () => {
+    expect(hideArgSecrets(["--header", `X-Custom: ${gh}`, `--x=Bearer ${sk}`, `{"a":"${gh}"}`, `a ${gh} b`]))
+      .toEqual(["--header", `X-Custom: ${H}`, `--x=Bearer ${H}`, `{"a":"${H}"}`, `a ${H} b`]);
+    const kept = ["/opt/sk-learn-datasets-examples", "task-runner-for-everything", "my.sk-abcdefghijklmnopq", "x_ghp_" + "a1".repeat(18)];
+    expect(hideArgSecrets(kept)).toEqual(kept);
+  });
+  it("gives the error-text cleaner the same values, and hiding twice gives the same result", () => {
+    const args = ["PASSWORD=hunter2", "--env=TOKEN=t1", "user:p@ss@db.example.com", `X-Custom: ${gh}`, `--x=Bearer ${sk}`];
+    expect(argSecretValues(args)).toEqual(expect.arrayContaining(["hunter2", "t1", "user:p@ss", "p@ss", gh, sk]));
+    expect(argSecretValues(args)).not.toContain("db.example.com");
+    expect(argSecretValues(hideArgSecrets(args))).toEqual([]);
+    expect(hideArgSecrets(hideArgSecrets(args))).toEqual(hideArgSecrets(args));
+  });
+});
