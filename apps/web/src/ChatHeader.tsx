@@ -1,7 +1,7 @@
 import { ApiError } from "./api";
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { HeaderNoteContext, type HeaderNote } from "./headerNote";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
@@ -108,13 +108,14 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const purposeLine = isRoom ? roomPurpose(conversation) : undefined;
   // The agent menu's note (a new size, a restart, a failure), as a slim banner under the header; it belongs to this chat only.
   const [banner, setBanner] = useState<HeaderNote | undefined>(undefined);
+  const headerEl = useRef<HTMLElement>(null);
   const [bannerFor, setBannerFor] = useState(conversation.id);
   if (bannerFor !== conversation.id) { setBannerFor(conversation.id); setBanner(undefined); } // another chat: its note isn't this one's
   const titleText = isRoom ? `#${conversation.title}` : conversation.title;
   const meta = [role ? { k: "role", v: role } : undefined, model ? { k: "model", v: model } : undefined, resources ? { k: "resources", v: resources } : undefined].filter((x): x is { k: string; v: string } => !!x);
   return (
     <>
-    <header className={trustedLine ? "chat-header has-trusted" : "chat-header"}>
+    <header ref={headerEl} className={trustedLine ? "chat-header has-trusted" : "chat-header"}>
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
       {isRoom ? null : isPair && pair.length >= 2
         ? <span className="pair-avatars" data-testid="pair-avatars" aria-hidden="true"><Avatar name={pair[0]!} /><Avatar name={pair[1]!} /></span>
@@ -198,13 +199,16 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       ) : null}
       {trustedLine ? <p className="chat-status room-trusted" data-testid="room-trusted">{TRUST_TEXT.line}</p> : null}
     </header>
+    {/* #463: only the message is the live region, not the close button beside it. Board #232 [automapal-orcie-fe-4]: it is
+        always there, empty until a note, so the note is said when it comes; dismissing puts focus back on the agent menu. */}
     {banner ? (
       <div className={banner.error ? "header-banner error" : "header-banner"} data-testid="header-banner">
-        {/* #463: only the message is the live region; around the close button it was read as "… Dismiss" */}
-        <span className="header-banner-text" role="status" data-testid="agent-menu-note">{banner.text}</span>
-        <button type="button" className="header-banner-close" data-testid="header-banner-close" aria-label={tr("app.dismiss")} onClick={() => setBanner(undefined)}>×</button>
+        <span className="header-banner-text" aria-hidden="true" data-testid="agent-menu-note">{banner.text}</span>
+        <button type="button" className="header-banner-close" data-testid="header-banner-close" aria-label={tr("app.dismiss")}
+          onClick={() => { setBanner(undefined); headerEl.current?.querySelector<HTMLElement>("[data-testid=agent-menu]")?.focus(); }}>×</button>
       </div>
     ) : null}
+    {!isRoom && agent && agentMenu ? <span className="sr-only" role="status" data-testid="header-banner-live">{banner?.text ?? ""}</span> : null}
     </>
   );
 }
