@@ -50,7 +50,9 @@ export function DeepSeekKey({ api, onSignedIn, onSignedOut, label, startOpen = f
     );
   }
   return (
-    <div className="provider-signin deepseek-signin" data-testid="deepseek-key-card">
+    // [automapal-orcie-fe-2] a11y pass: Escape from Save or Cancel closes the card too (the field handles its own Escape and marks it handled).
+    <div className="provider-signin deepseek-signin" data-testid="deepseek-key-card"
+      onKeyDown={(ev) => { if (ev.key === "Escape" && !ev.defaultPrevented) { ev.preventDefault(); close(); } }}>
       <p className="admin-sub">{tr("settings.providers.deepseek.steps")}</p>
       <SecretInput testId="deepseek-key" label={tr("settings.providers.deepseek.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} autoFocus />
       <div className="row">
@@ -58,6 +60,7 @@ export function DeepSeekKey({ api, onSignedIn, onSignedOut, label, startOpen = f
         <button type="button" data-testid="deepseek-key-cancel" aria-disabled={busy} onClick={close}>{tr("settings.providers.deepseek.cancel")}</button>
       </div>
       {error ? <p className="error" role="alert" data-testid="deepseek-key-error">{error}</p> : null}
+      <p className="sr-only" role="status" data-testid="deepseek-key-status">{busy ? tr("settings.providers.deepseek.saving") : ""}</p>
       <p className="admin-sub">{tr("settings.providers.deepseek.privacy")}</p>
     </div>
   );
