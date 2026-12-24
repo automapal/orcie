@@ -210,7 +210,7 @@ describe("D140 chat header in Chinese", () => {
     const room = { id: "r", kind: "room", title: "general" } as unknown as ConversationView;
     render(<ChatHeader conversation={room} working={false} isOwner roster={{ people: [{ name: "Lin", you: true }], agents: [{ name: "Ada", answersYou: true }, { name: "Bo", answersYou: false }] }} />);
     expect(screen.getByTestId("conversation-status")).toHaveTextContent("Ada 会回复你");
-    expect(screen.getByTestId("member-stack").getAttribute("aria-label")).toBe("这个房间里有 3 位");
+    expect(screen.getByTestId("member-stack")).toHaveAccessibleName("3 位在此房间");
     expect(screen.getAllByTestId("roster-agent")[1]).toHaveTextContent("智能体，不回复你");
   });
 });

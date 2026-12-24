@@ -8,6 +8,8 @@ import { tryAgainText } from "./notEncrypted";
 import { reportedWhen, type AgentReport } from "./reportStatus";
 import { ProfileHistory } from "./ProfileHistory";
 import { RunbooksPanel } from "./RunbooksPanel";
+import { useFocusOnOpen } from "./focusOnOpen";
+import { useReturnFocus } from "./modalFocus";
 
 export interface AgentChange { profile?: Partial<AgentProfile>; org?: { team: string }; web?: boolean; browser?: boolean }
 
@@ -50,6 +52,11 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   onSave: (change: AgentChange) => Promise<void>; onCancel: () => void;
 }) {
   const tr = useT();
+  // Rooms a11y [automapal-orcie-fe-3]: the editor replaces the chat, so focus starts on its title (the next Tab is the back
+  // button) instead of on the body. Closing it puts focus back on the control that opened it; that control went away with the
+  // chat, so the room's member list or the agent's Profile button, which come back with the chat, take it.
+  const title = useFocusOnOpen();
+  useReturnFocus({ fallback: () => document.querySelector<HTMLElement>('[data-testid="member-stack"], [data-testid="edit-profile"]') });
   const showTabs = !!(api && agentId);
   const [tab, setTab] = useState<"profile" | "runbooks" | "history">("profile");
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -139,7 +146,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   }
   return (
     <form className="create-form profile-form" data-testid="profile-form" onSubmit={(e) => { if (tab !== "profile") { e.preventDefault(); return; } void submit(e); }} aria-label={tr("profile.formLabel", { name })}>
-      <h1><button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("profile.back")}>‹</button>{tr("profile.title", { name })}</h1>
+      <h1 ref={title} tabIndex={-1}><button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("profile.back")}>‹</button>{tr("profile.title", { name })}</h1>
       {showTabs ? (
         <div className="profile-tabs audit-tabs" role="tablist" aria-label={tr("profile.tabs")}>
           {tabs.map((x, i) => (
