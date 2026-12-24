@@ -116,8 +116,24 @@ for (const [lang, w] of LANGS) {
     await signInAsOwner(page.request);
     await page.setViewportSize(PHONE);
     await setLang(page, lang);
+    // State, not timing (it flaked under load): the row stays "failed" with Retry focused while a retry is in flight, so
+    // a focus check right after Enter passed at once and the next Enter raced the first retry. Each step now waits for
+    // its POST to be refused (or counted) before the test looks at focus or presses again.
     let abortNext = 0;
-    await page.route(/\/api\/conversations\/[^/]+\/messages$/, (r) => r.request().method() === "POST" && abortNext > 0 ? (abortNext--, r.abort()) : r.fallback());
+    let posts = 0;
+    await page.route(/\/api\/conversations\/[^/]+\/messages$/, (r) => {
+      if (r.request().method() !== "POST") return r.fallback();
+      posts++;
+      return abortNext > 0 ? (abortNext--, r.abort()) : r.fallback();
+    });
+    const pending = (text: string) => page.locator('[data-testid="pending-message"]', { hasText: text });
+    /** Runs `act`, then waits until its POST (number `n`) has been refused. */
+    const refused = async (n: number, act: () => Promise<void>) => {
+      const failed = page.waitForEvent("requestfailed", (q) => q.method() === "POST" && /\/messages$/.test(q.url()));
+      await act();
+      await failed;
+      expect(posts).toBe(n);
+    };
     await page.goto(`/c/${ECHO_DM}`);
     const input = page.getByTestId("composer-input");
     const send = async (text: string) => { await input.focus(); await input.fill(text); await page.keyboard.press("Enter"); };
@@ -126,22 +142,23 @@ for (const [lang, w] of LANGS) {
     // Retry that fails again: focus back on Retry; Retry that works: focus on the composer.
     abortNext = 2;
     const one = `qa2 retry ${lang} ${Date.now()}`;
-    await send(one);
+    await refused(1, () => send(one));
     await expect(unsent(one).getByTestId("pending-retry")).toHaveText(w.retry);
     await unsent(one).getByTestId("pending-retry").focus();
-    await page.keyboard.press("Enter");
+    await refused(2, () => page.keyboard.press("Enter"));
     await expect(unsent(one).getByTestId("pending-retry")).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(page.locator('[data-testid="pending-message"]', { hasText: one })).toHaveCount(0);
+    await expect.poll(() => posts).toBe(3);
+    await expect(pending(one)).toHaveCount(0);
     await expect(input).toBeFocused();
 
     // Delete: the post goes, focus on the composer.
     abortNext = 1;
     const two = `qa2 delete ${lang} ${Date.now()}`;
-    await send(two);
+    await refused(4, () => send(two));
     await unsent(two).getByTestId("pending-delete").focus();
     await page.keyboard.press("Enter");
-    await expect(page.locator('[data-testid="pending-message"]', { hasText: two })).toHaveCount(0);
+    await expect(pending(two)).toHaveCount(0);
     await expect(input).toBeFocused();
     expect(await noSideways(page)).toBe(true);
   });
