@@ -54,8 +54,11 @@ describe("D131 slice 2: POST /api/exports", () => {
       const ws = String((db.prepare("SELECT workspace_id AS w FROM agents LIMIT 1").get() as { w: string }).w), now = new Date().toISOString();
       const req = db.prepare("INSERT INTO requests (workspace_id, id, agent_id, conversation_id, kind, state, urgency, title, created_at) VALUES (?,?,?,?,?,?,?,?,?)");
       req.run(ws, 901, ada.id, ada.dmId, "decision", "open", "normal", "In the DM", now); req.run(ws, 902, ada.id, "room-elsewhere", "decision", "open", "normal", "In a room", now);
+      // #872 [automapal-orcie-be-2]: due a day from now, not now. The server fires due reminders every 5 s, and one firing
+      // mid-export would mark them fired and post DM messages, breaking the "source unchanged" check below.
+      const due = new Date(Date.now() + 86_400_000).toISOString();
       const rem = db.prepare("INSERT INTO reminders (workspace_id, id, agent_id, note, due_at, created_at, conversation_id) VALUES (?,?,?,?,?,?,?)");
-      rem.run(ws, "r-dm", ada.id, "dm", now, now, ada.dmId); rem.run(ws, "r-room", ada.id, "room", now, now, "room-elsewhere"); rem.run(ws, "r-none", ada.id, "none", now, now, null);
+      rem.run(ws, "r-dm", ada.id, "dm", due, now, ada.dmId); rem.run(ws, "r-room", ada.id, "room", due, now, "room-elsewhere"); rem.run(ws, "r-none", ada.id, "none", due, now, null);
     } finally { db.close(); } }
     const before = tableJson(dir), beforeData = treeHash(data);
     const r = await call(owner, "POST", "/api/exports", { scope: { kind: "agents", agentIds: [ada.id, bo.id] }, passphrase: PASS });
