@@ -35,3 +35,19 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
   // #287 [automapal-orcie-fe-3]: the same function every render, so callbacks built on it can sit in effect deps.
   return useCallback((to: FocusTo) => { want.current = to; }, []);
 }
+
+/**
+ * #298 [automapal-orcie-fe-3]: for a control that removes itself (a banner whose last button worked). After the page has
+ * rendered, if focus fell back on <body>, it moves to the first of `selectors` that is shown and enabled; else it is left alone.
+ */
+export function focusIfLost(selectors: readonly string[]): void {
+  setTimeout(() => {
+    const now = document.activeElement;
+    // Focus on a control that turned disabled (it may not have left yet) counts as lost, as in useFocusAfter.
+    if (now && now !== document.body && now.isConnected && !now.matches(":disabled")) return;
+    for (const sel of selectors) {
+      const el = [...document.querySelectorAll<HTMLElement>(sel)].find((e) => e.getClientRects().length > 0 && !e.matches(":disabled"));
+      if (el) { el.focus(); return; }
+    }
+  }, 0);
+}

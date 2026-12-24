@@ -1487,8 +1487,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {isOwner ? <DrainBanner state={drain} onSkip={skipDrain} /> : null}
         <BrowserHelpNotice asks={helpAsks.filter((h) => h.id !== browserFor)} onOpen={openHelp} />
         {stale ? (
-          <p className="notice update-notice" role="status" data-testid="update-available">
-            <span>{version && version.version !== "dev" ? tr("app.updated.to", { version: version.version }) : tr("app.updated")}</span>
+          <p className="notice update-notice" data-testid="update-available">
+            {/* #298 [automapal-orcie-fe-3]: the live region is the words only; a button inside one is read out as part of the news. */}
+            <span role="status">{version && version.version !== "dev" ? tr("app.updated.to", { version: version.version }) : tr("app.updated")}</span>
             <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>{tr("app.reload")}</button>
           </p>
         ) : null}
