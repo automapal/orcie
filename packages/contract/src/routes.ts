@@ -256,6 +256,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/agents/:id/browser", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/browser/take", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/browser/release", access: "owner" },
+  { method: "POST", pattern: "/api/agents/:id/browser/decline", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/browser/type", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/browser/restart", access: "owner" },
   { method: "GET", pattern: "/api/agents/:id/browser/screenshot", access: "owner" },

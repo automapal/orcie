@@ -106,7 +106,7 @@ export interface AppProps {
 }
 
 type Action = { type: "clear-live" } | { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "remove"; id: string; seq: number } | { type: "resync-done" } | { type: "reset" }
-  | { type: "browser-seed"; agentId: string; state: BrowserView };
+  | { type: "browser-seed"; agentId: string; state: BrowserView } | { type: "browser-set"; agentId: string; state: BrowserView };
 
 function reducer(s: StreamState, a: Action): StreamState {
   switch (a.type) {
@@ -118,6 +118,11 @@ function reducer(s: StreamState, a: Action): StreamState {
     // A browser state read at load counts only until the stream says something newer.
     case "browser-seed": {
       const b = s.browsers?.[a.agentId] ? undefined : normalizeBrowserState(a.state);
+      return b ? { ...s, browsers: { ...(s.browsers ?? {}), [a.agentId]: b } } : s;
+    }
+    // #955: the owner's own action answered with the browser's state now (the stream's event may come after it).
+    case "browser-set": {
+      const b = normalizeBrowserState(a.state);
       return b ? { ...s, browsers: { ...(s.browsers ?? {}), [a.agentId]: b } } : s;
     }
     // D128: the owner deleted their failed post to a shared room (a refetch merges, so it would never drop the line).
@@ -845,6 +850,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     if (browserAgents.some((x) => x.id === agentId)) setBrowserFor(agentId);
     else openDm(a.dmId); // the panel opens by itself there: the request is pending and wasn't closed
   };
+  // #955 [automapal-orcie-fe-4]: Dismiss on a help notice ends the request; the agent is told the owner declined.
+  const dismissHelp = async (agentId: string) => {
+    const v = await api.browserDecline(agentId);
+    dispatch({ type: "browser-set", agentId, state: v });
+  };
   const closeBrowser = () => { if (browserFor) browserClosed.current[browserFor] = browsers?.[browserFor]?.session ?? 0; setBrowserFor(undefined); };
   const browserAgent = browserFor ? browserAgents.find((a) => a.id === browserFor) : undefined;
   const browserButton = browserAgents.length > 0 ? (
@@ -1487,7 +1497,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
         {isOwner ? <DrainBanner state={drain} onSkip={skipDrain} /> : null}
-        <BrowserHelpNotice asks={helpAsks.filter((h) => h.id !== browserFor)} onOpen={openHelp} />
+        <BrowserHelpNotice asks={helpAsks.filter((h) => h.id !== browserFor)} onOpen={openHelp} onDismiss={dismissHelp} />
         {stale ? (
           <p className="notice update-notice" role="status" data-testid="update-available">
             <span>{version && version.version !== "dev" ? tr("app.updated.to", { version: version.version }) : tr("app.updated")}</span>

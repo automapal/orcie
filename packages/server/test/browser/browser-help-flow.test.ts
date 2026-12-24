@@ -25,6 +25,7 @@ function sidecar() {
       case "state": return { running: true, host: "bank.example", title: "Sign in", control: view(), active: s.holder === "human" || s.pending, session: 1 };
       case "request": s.pending = true; s.reason = typeof c["reason"] === "string" ? c["reason"] : null; s.note = null; return view();
       case "take": s.holder = "human"; s.pending = false; return view(); // as packages/browser/src/main.mjs: taking answers the request
+      case "cancel": s.pending = false; s.reason = null; back?.(); return view(); // #955, as main.mjs
       case "release": s.holder = "agent"; s.pending = false; s.reason = null; s.note = typeof c["note"] === "string" ? c["note"] : null; back?.(); return view();
       case "wait":
         if (s.holder === "agent" && !s.pending) return view();
@@ -112,5 +113,39 @@ describe("request_browser_help through a real turn (GAPS row 41)", () => {
     const log = JSON.stringify(await (await call("GET", "/api/audit")).json());
     expect(log).toContain("browser.help");
     expect(log).not.toContain("Entered the code");
+  });
+
+  // #955 [automapal-orcie-fe-4]: the owner dismisses the request instead of taking control.
+  it("Dismiss: the waiting call is told the owner declined, never that it was handed back; audited", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-help-decline-"));
+    const sc = sidecar();
+    const providers = createProviderRegistry();
+    const fake = new FakeProvider("fake");
+    providers.register(fake);
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "fake", containers: sc.containers, browserAvailable: true, serverKeyPath: keyPath() });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, true);
+    const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const cy = (await (await call("POST", "/api/agents", { name: "Cy", providerId: "fake", browser: true })).json()) as { id: string; dmId: string };
+    fake.script([{ tools: [{ name: "request_browser_help", args: { reason: "a code" } }] }]);
+    expect((await call("POST", `/api/conversations/${cy.dmId}/messages`, { text: "pay it", clientMessageId: "m1" })).status).toBe(201);
+    await until("the wait", () => sc.s.cmds.includes("wait") && sc.s.pending);
+
+    expect((await call("POST", `/api/agents/${cy.id}/browser/decline`, { x: 1 })).status).toBe(400);
+    const r = await call("POST", `/api/agents/${cy.id}/browser/decline`, {});
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ agentId: cy.id, holder: "agent", helpPending: false });
+    await srv.idle();
+
+    const res = fake.turns.at(-1)!.toolResults as Array<{ out: string }>;
+    expect(res[0]!.out).toMatch(/^The owner declined your request for help/);
+    expect(res[0]!.out).not.toMatch(/handed/);
+    expect(sc.s.cmds).toContain("cancel");
+    expect(sc.s.cmds).not.toContain("release");
+    // Nothing pending now: a second Dismiss is a no-op answer, and nobody is woken again.
+    const turns = fake.turns.length;
+    expect((await call("POST", `/api/agents/${cy.id}/browser/decline`, {})).status).toBe(200);
+    await srv.idle();
+    expect(fake.turns.length).toBe(turns);
+    expect(JSON.stringify(await (await call("GET", "/api/audit")).json())).toContain("browser.decline");
   });
 });

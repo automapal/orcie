@@ -2388,6 +2388,8 @@ export class Api {
     return this.browserCall("POST", agentId, "/release", n ? { note: n } : {});
   }
   async browserRestart(agentId: string): Promise<BrowserView> { return this.browserCall("POST", agentId, "/restart", {}); }
+  /** #955 [automapal-orcie-fe-4]: dismisses the agent's request for help; the agent is told the owner declined. */
+  async browserDecline(agentId: string): Promise<BrowserView> { return this.browserCall("POST", agentId, "/decline", {}); }
   /** #568: what the browser saved into the agent's downloads/ folder, and the per-file cap in MB (owner only). */
   async browserDownloads(agentId: string): Promise<BrowserDownloads> {
     const r = await this.call<{ files?: unknown; maxMb?: unknown }>("GET", `/api/agents/${Api.id(agentId)}/browser/downloads`);

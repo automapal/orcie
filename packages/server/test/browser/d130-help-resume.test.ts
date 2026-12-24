@@ -74,6 +74,67 @@ describe("D130 the tracker", () => {
   });
 });
 
+// #955 [automapal-orcie-fe-4]: the owner's Dismiss. The agent is told the owner declined, never that the work is done.
+describe("#955 the owner declines", () => {
+  const mk = () => { const calls: Array<[string, string, string, boolean]> = []; const t = createHelpResume({ resume: (a, c, x, tn) => calls.push([a, c, x, tn]) }); return { t, calls }; };
+
+  it("the turn ended: the agent is woken with the decline line, the request named, its taint kept; once only", () => {
+    const { t, calls } = mk();
+    t.opened("a1", { conversationId: "c1", why: "2-step code", tainted: false });
+    t.declining("a1"); t.ownerDeclined("a1", true);
+    expect(calls).toEqual([["a1", "c1", "The owner declined your request for help in your browser with: 2-step code. They did not do it. Don't ask again for this; carry on without it, or tell them what you couldn't finish.", false]]);
+    expect(calls[0]![2]).not.toMatch(/handed|done|carry on with:/);
+    t.ownerDeclined("a1", true); t.ownerReleased("a1");
+    expect(calls).toHaveLength(1);
+    expect(t.takeDeclined("a1")).toBe(false); // no mark left for a later wait
+  });
+  it("a tainted request has no reason in the line", () => {
+    const { t, calls } = mk();
+    t.opened("a1", { conversationId: "c1", tainted: true });
+    t.declining("a1"); t.ownerDeclined("a1", true);
+    expect(calls).toEqual([["a1", "c1", "The owner declined your request for help in your browser. They did not do it. Don't ask again for this; carry on without it, or tell them what you couldn't finish.", true]]);
+  });
+  it("a wait in flight reads the decline once, and nobody is woken (not even by a later release)", () => {
+    const { t, calls } = mk();
+    t.opened("a1", { conversationId: "c1", why: "x", tainted: false });
+    t.waitStart("a1"); t.declining("a1"); t.ownerDeclined("a1", true); t.waitEnd("a1");
+    expect(t.takeDeclined("a1")).toBe(true);
+    expect(t.takeDeclined("a1")).toBe(false);
+    t.ownerReleased("a1");
+    expect(calls).toEqual([]);
+  });
+  it("the sidecar didn't answer: no wake, no mark, the request stays open", () => {
+    const { t, calls } = mk();
+    t.opened("a1", { conversationId: "c1", why: "x", tainted: false });
+    t.waitStart("a1"); t.declining("a1"); t.ownerDeclined("a1", false); t.waitEnd("a1");
+    expect(t.takeDeclined("a1")).toBe(false);
+    expect(calls).toEqual([]);
+    t.ownerReleased("a1");
+    expect(calls).toHaveLength(1);
+  });
+  it("a new request clears an old mark", () => {
+    const { t } = mk();
+    t.waitStart("a1"); t.declining("a1"); t.ownerDeclined("a1", true); t.waitEnd("a1");
+    t.opened("a1", { conversationId: "c1", tainted: false });
+    expect(t.takeDeclined("a1")).toBe(false);
+  });
+  it("createBrowserHelp: the wait the Dismiss wakes returns the decline, not the hand-back", async () => {
+    const { t, calls } = mk();
+    let held: (() => void) | undefined;
+    const help = createBrowserHelp({
+      hasBrowser: () => true, agentName: () => "Ada", agentTainted: () => false, today: () => "2026-12-16", tellOwner: () => undefined, audit: () => undefined, noteState: () => undefined, track: t,
+      control: async (_a, c) => c["cmd"] === "state" ? { running: true, control: { holder: "agent", since: 1, pending: false } } as never
+        : c["cmd"] === "wait" ? await new Promise((r) => { held = () => r({ holder: "agent", pending: false }); }) : { ok: true } as never,
+    });
+    const p = help({ agentId: "a1", conversationId: "c1" } as never, "sign in");
+    await new Promise((r) => setTimeout(r, 20));
+    t.declining("a1"); t.ownerDeclined("a1", true); held?.();
+    const out = await p;
+    expect(out).toBe("The owner declined your request for help in your browser. They did not do it. Don't ask again for this; carry on without it, or tell them what you couldn't finish.");
+    expect(calls).toEqual([]);
+  });
+});
+
 describe("D130 the router", () => {
   let dir: string; let store: Store; let router: Router; let fake: FakeProvider; let closers: Array<{ close(): void }>; let mkRouter: (extra: Record<string, unknown>) => Router; let delivery: ReturnType<typeof openSqliteDelivery>;
   const clock = { now: () => new Date(Date.UTC(2026, 11, 16, 9, 0, 0)) };
