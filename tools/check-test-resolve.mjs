@@ -10,9 +10,10 @@
 // Known cases are listed in tools/check-test-resolve.allow as "<file> <import as written>  # why"; a stale entry fails too.
 // Usage: node tools/check-test-resolve.mjs   (inside the git checkout; prints each refused import as file: "import" why)
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { dirname, join, normalize, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
 const allowFile = process.env.ORCIE_TEST_RESOLVE_ALLOW ?? join(root, "tools/check-test-resolve.allow");
@@ -166,4 +167,5 @@ function main() {
   if (bad) { console.error(`${bad} test import(s) don't resolve to one file (QA-1 #916). Fix the path, drop the stale file, or add the subpath to the package's "exports".`); process.exit(1); }
   console.log(`test-resolve check: ok (${files.length} files)`);
 }
-if (import.meta.url === `file://${process.argv[1]}`) main();
+// Compare real paths: /var/folders is a link to /private/var/folders, so a check run from a temp checkout never ran (#942 release).
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) main();
