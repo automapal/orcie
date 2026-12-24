@@ -178,6 +178,31 @@ describe("D139(b): the release mirror", () => {
     expect(releasePath("/releases/node/v1.2.3/node-v1.2.4-darwin-x64.tar.gz")).toBeUndefined();
   });
 
+  // #643 step 1 [automapal-orcie-be-4]: the single binaries and their .sha256, for the four platforms install.sh knows.
+  it("#643: serves the single binaries (bytes, immutable) and their .sha256, and nothing like them", async () => {
+    for (const p of ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"]) {
+      expect(releasePath(`/releases/1.2.3/orcie-1.2.3-${p}`)).toEqual(["1.2.3", `orcie-1.2.3-${p}`]);
+      expect(releasePath(`/releases/1.2.3/orcie-1.2.3-${p}.sha256`)).toEqual(["1.2.3", `orcie-1.2.3-${p}.sha256`]);
+    }
+    for (const p of ["/releases/1.2.3/orcie-1.2.4-linux-x64", "/releases/1.2.3/orcie-1.2.3-win-x64", "/releases/1.2.3/orcie-1.2.3-linux-x86",
+      "/releases/1.2.3/orcie-1.2.3-linux-x64.exe", "/releases/1.2.3/orcie-1.2.3-linux-x64.tar.gz", "/releases/1.2.3/orcie-1.2.3-linux-x64.sha256.sig",
+      "/releases/1.2.3/orcie-1.2.3", "/releases/1.2.3/orcie-1.2.3-linux", "/releases/node/v1.2.3/orcie-1.2.3-linux-x64"]) expect(releasePath(p), p).toBeUndefined();
+    const { dir } = folder();
+    const bin = Buffer.from(Array.from({ length: 300 }, (_, i) => (i * 7) % 256));
+    writeFileSync(join(dir, "0.1.108", "orcie-0.1.108-linux-arm64"), bin);
+    writeFileSync(join(dir, "0.1.108", "orcie-0.1.108-linux-arm64.sha256"), "cd".repeat(32) + "  orcie-0.1.108-linux-arm64\n");
+    const base = await serve(dir);
+    const b = await fetch(`${base}/releases/0.1.108/orcie-0.1.108-linux-arm64`);
+    expect([b.status, b.headers.get("content-type"), b.headers.get("content-length"), b.headers.get("cache-control")]).toEqual([200, "application/octet-stream", "300", "public, max-age=86400, immutable"]);
+    expect(Buffer.from(await b.arrayBuffer())).toEqual(bin);
+    const s = await fetch(`${base}/releases/0.1.108/orcie-0.1.108-linux-arm64.sha256`);
+    expect([s.status, s.headers.get("content-type"), await s.text()]).toEqual([200, "text/plain; charset=utf-8", "cd".repeat(32) + "  orcie-0.1.108-linux-arm64\n"]);
+    const r = await fetch(`${base}/releases/0.1.108/orcie-0.1.108-linux-arm64`, { headers: { range: "bytes=10-19" } });
+    expect([r.status, r.headers.get("content-range")]).toEqual([206, "bytes 10-19/300"]);
+    expect(Buffer.from(await r.arrayBuffer())).toEqual(bin.subarray(10, 20));
+    expect((await fetch(`${base}/releases/0.1.108/orcie-0.1.108-darwin-x64`)).status).toBe(404); // in the layout, not in the folder
+  });
+
   it("the cloud serves it only with ORCIE_CLOUD_RELEASES_DIR, which must be a folder", async () => {
     const { dir } = folder();
     const boot = async (releasesDir?: string) => {

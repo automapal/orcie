@@ -115,6 +115,17 @@ describe("#643 install.sh from the mirror", { timeout: 60_000 }, () => {
     expect(r.launcher).not.toContain("PATH=");
   });
 
+  // #643 step 1 [automapal-orcie-be-4]: a cloud deployed before the mirror served binaries answers 404 for one the list names.
+  it("a binary the signed list names but the mirror can't serve: the signed package instead, and it says so", () => {
+    const x = mirror(true);
+    rmSync(join(x.m, V, BIN_NAME));
+    const r = install({ ORCIE_MIRROR: "automapal", ORCIE_MIRROR_BASE: x.m }, ["node"], x.sc);
+    expect(r.status, r.out).toBe(0);
+    expect(r.ran).toBe("package");
+    expect(r.out).toContain(`The single binary for ${plat}-${narch} couldn't be downloaded; using the package instead.`);
+    expect(r.out).not.toContain("Using the single binary");
+  });
+
   it("a binary the signed list doesn't name is never used: the package (and its signed checks) instead", () => {
     const x = mirror(false);
     const r = install({ ORCIE_MIRROR: "automapal", ORCIE_MIRROR_BASE: x.m }, ["node"], x.sc);
