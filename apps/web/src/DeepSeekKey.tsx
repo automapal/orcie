@@ -7,22 +7,26 @@ import { useCallback, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { useT } from "./i18n";
 import { SecretInput, clearSecret } from "./SecretInput";
+import { useBusy } from "./Providers";
+import { useFocusAfter } from "./focusAfter";
 
 export function DeepSeekKey({ api, onSignedIn, onSignedOut, label, startOpen = false }: { api: Api; onSignedIn: () => void; onSignedOut: () => void; /** #474: makes a new account with this label; the form opens at once. */ label?: string; startOpen?: boolean }) {
   const tr = useT();
   const [open, setOpen] = useState(startOpen);
   const field = useRef<HTMLInputElement>(null);
   const [filled, setFilled] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, start: startBusy, end: endBusy, isBusy } = useBusy();
+  const focusAfter = useFocusAfter();
   const [error, setError] = useState<string | undefined>(undefined);
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
-  const close = useCallback(() => { wipe(); setOpen(false); setError(undefined); }, [wipe]);
+  // #304 [automapal-orcie-fe-2]: closing gives focus back to the button that opened the card.
+  const close = useCallback(() => { if (isBusy()) return; wipe(); setOpen(false); setError(undefined); focusAfter({ testid: "deepseek-key-open" }); }, [wipe, isBusy, focusAfter]);
 
   async function send() {
+    if (!startBusy()) return;
     const pasted = field.current?.value ?? "";
     wipe(); // cleared on send, whatever the answer
     setError(undefined);
-    setBusy(true);
     try { await (label === undefined ? api.saveProviderKey("deepseek", pasted) : api.saveProviderKey("deepseek", pasted, label)); setOpen(false); onSignedIn(); }
     catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
@@ -32,7 +36,9 @@ export function DeepSeekKey({ api, onSignedIn, onSignedOut, label, startOpen = f
         : code === "token_invalid" ? tr("settings.providers.deepseek.invalid")
         : code === "needs_encrypted_connection" ? tr("settings.providers.deepseek.needsHttps")
         : tr("settings.providers.deepseek.failed"));
-    } finally { setBusy(false); }
+      // The emptied field turns Save off: focus goes back to the field, next to the error.
+      focusAfter({ testid: "deepseek-key" });
+    } finally { endBusy(); }
   }
 
   if (!open) {
@@ -48,8 +54,8 @@ export function DeepSeekKey({ api, onSignedIn, onSignedOut, label, startOpen = f
       <p className="admin-sub">{tr("settings.providers.deepseek.steps")}</p>
       <SecretInput testId="deepseek-key" label={tr("settings.providers.deepseek.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} autoFocus />
       <div className="row">
-        <button type="button" className="primary" data-testid="deepseek-key-save" disabled={busy || !filled} onClick={() => void send()}>{busy ? tr("settings.providers.deepseek.saving") : tr("settings.providers.deepseek.save")}</button>
-        <button type="button" data-testid="deepseek-key-cancel" disabled={busy} onClick={close}>{tr("settings.providers.deepseek.cancel")}</button>
+        <button type="button" className="primary" data-testid="deepseek-key-save" disabled={!filled && !busy} aria-disabled={busy} onClick={() => void send()}>{busy ? tr("settings.providers.deepseek.saving") : tr("settings.providers.deepseek.save")}</button>
+        <button type="button" data-testid="deepseek-key-cancel" aria-disabled={busy} onClick={close}>{tr("settings.providers.deepseek.cancel")}</button>
       </div>
       {error ? <p className="error" role="alert" data-testid="deepseek-key-error">{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.deepseek.privacy")}</p>

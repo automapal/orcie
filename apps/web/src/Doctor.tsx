@@ -1,6 +1,6 @@
 // Item 4 (commander, Phase 1 onboarding): the `orcie doctor` checks in the web, in Settings and on Home while something is wrong,
 // each with its fix. The server runs the same checks as the CLI (GET /api/doctor, owner only); this only shows them.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { SignedOutError, type Api, type DoctorCheck } from "./api";
 import { t, useT } from "./i18n";
 import { doctorWords } from "./doctorText";
@@ -35,12 +35,15 @@ type DoctorApi = Pick<Api, "doctor" | "restartAgent">;
 function useDoctor(api: DoctorApi, onSignedOut: () => void) {
   const [checks, setChecks] = useState<DoctorCheck[] | undefined | null>(null); // null: loading; undefined: not served
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState(false);
+  // #304 [automapal-orcie-fe-2]: Run again stays focusable while it runs (aria-disabled); a second press does nothing.
   const run = useCallback(async () => {
-    setBusy(true); setError(false);
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true); setError(false);
     try { setChecks(typeof api.doctor === "function" ? await api.doctor() : undefined); }
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(true); setChecks((c) => c ?? []); } }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   }, [api, onSignedOut]);
   useEffect(() => { void run(); }, [run]);
   return { checks, busy, error, run };
@@ -58,7 +61,7 @@ function CheckRow({ c, onAction, busy }: { c: DoctorCheck; onAction: (c: DoctorC
         <small data-testid="doctor-detail">{withCode(w.detail)}</small>
         {c.level !== "ok" && w.fix ? <small className="doctor-fix" data-testid="doctor-fix">{tr("doctor.fix")}{withCode(w.fix)}</small> : null}
       </span>
-      {c.level !== "ok" && label ? <button type="button" className="gs-action" data-testid="doctor-action" data-action={c.action} disabled={busy} onClick={() => onAction(c)}>{label}</button> : null}
+      {c.level !== "ok" && label ? <button type="button" className="gs-action" data-testid="doctor-action" data-action={c.action} aria-disabled={busy} onClick={() => { if (!busy) onAction(c); }}>{label}</button> : null}
     </li>
   );
 }
@@ -66,15 +69,25 @@ function CheckRow({ c, onAction, busy }: { c: DoctorCheck; onAction: (c: DoctorC
 function useActions(api: DoctorApi, run: () => Promise<void>, onOpenProviders: (() => void) | undefined, onSignedOut: () => void) {
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [acting, setActing] = useState(false);
+  const actingRef = useRef(false);
+  // #304 [automapal-orcie-fe-2]: after a restart focus goes to the note that says how it went (the button may stay or go
+  // on the new run, so this moves focus off it rather than waiting for it to drop).
+  const noteFocus = useRef(false);
+  useEffect(() => {
+    if (!note || !noteFocus.current) return;
+    noteFocus.current = false;
+    document.querySelector<HTMLElement>("[data-testid=doctor-note]")?.focus();
+  }, [note]);
   const act = useCallback((c: DoctorCheck) => {
+    if (actingRef.current) return;
     setNote(undefined);
     if (c.action === "providers") { onOpenProviders?.(); return; }
     if (c.action !== "restart-agents" || !c.agentIds?.length) return;
-    setActing(true);
+    actingRef.current = true; setActing(true);
     Promise.all(c.agentIds.map((id) => api.restartAgent(id)))
-      .then(() => { setNote({ ok: true, text: DOCTOR_TEXT.restarted }); })
-      .catch((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: DOCTOR_TEXT.restartFailed }); })
-      .finally(() => { setActing(false); void run(); });
+      .then(() => { noteFocus.current = true; setNote({ ok: true, text: DOCTOR_TEXT.restarted }); })
+      .catch((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else { noteFocus.current = true; setNote({ ok: false, text: DOCTOR_TEXT.restartFailed }); } })
+      .finally(() => { actingRef.current = false; setActing(false); void run(); });
   }, [api, run, onOpenProviders, onSignedOut]);
   return { note, acting, act };
 }
@@ -91,15 +104,15 @@ export function DoctorSection({ api, onSignedOut, onOpenProviders }: { api: Doct
     <div className="doctor" data-testid="doctor-section" id="doctor-section">
       <h2>{DOCTOR_TEXT.title}</h2>
       <p className="admin-sub">{withCode(DOCTOR_TEXT.lead)}</p>
-      {checks === null ? <p data-testid="doctor-loading">{tr("doctor.checking")}</p> : <>
+      {checks === null ? <p role="status" data-testid="doctor-loading">{tr("doctor.checking")}</p> : <>
         {error ? <p className="error" role="alert" data-testid="doctor-error">{DOCTOR_TEXT.failed}</p> : null}
         {problems.length > 0 ? <ul className="doctor-list" data-testid="doctor-problems">{problems.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul> : null}
         {!error && checks.length > 0 && (ok.length > 0 || problems.length === 0) ? <p className={problems.length ? "admin-sub" : "admin-ok"} data-testid="doctor-summary">{problems.length ? DOCTOR_TEXT.okCount(ok.length) : DOCTOR_TEXT.allOk(ok.length)}</p> : null}
         {ok.length > 0 ? <details className="doctor-passed"><summary>{tr("doctor.showPassed")}</summary>
           <ul className="doctor-list" data-testid="doctor-passed">{ok.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul></details> : null}
       </>}
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="doctor-note">{withCode(note.text)}</p> : null}
-      <div className="row"><button type="button" data-testid="doctor-run" disabled={busy || acting} onClick={() => void run()}>{busy ? tr("doctor.checking") : tr("doctor.runAgain")}</button></div>
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="doctor-note">{withCode(note.text)}</p> : null}
+      <div className="row"><button type="button" data-testid="doctor-run" aria-disabled={busy || acting} onClick={() => { if (!acting) void run(); }}>{busy ? tr("doctor.checking") : tr("doctor.runAgain")}</button></div>
     </div>
   );
 }
@@ -118,8 +131,8 @@ export function DoctorHomeBanner({ api, onSignedOut, onOpenProviders }: { api: D
         <b data-testid="doctor-home-title">{failing ? DOCTOR_TEXT.homeTitle : DOCTOR_TEXT.homeWarn}</b>
         <ul className="doctor-list">{problems.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul>
       </> : null}
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="doctor-note">{withCode(note.text)}</p> : null}
-      <div className="row"><button type="button" data-testid="doctor-home-run" disabled={busy || acting} onClick={() => void run()}>{busy ? tr("doctor.checking") : tr("doctor.checkAgain")}</button></div>
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="doctor-note">{withCode(note.text)}</p> : null}
+      <div className="row"><button type="button" data-testid="doctor-home-run" aria-disabled={busy || acting} onClick={() => { if (!acting) void run(); }}>{busy ? tr("doctor.checking") : tr("doctor.checkAgain")}</button></div>
     </div>
   );
 }

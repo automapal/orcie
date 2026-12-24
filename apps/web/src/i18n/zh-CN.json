@@ -976,7 +976,7 @@
  "settings.providers.accounts.save": "保存",
  "settings.providers.accounts.rename": "重命名",
  "settings.providers.accounts.renameAria": "重命名 {label}",
- "settings.providers.accounts.signOutAria": "退出 {label}",
+ "settings.providers.accounts.signOutAria": "退出登录 {label}",
  "settings.providers.accounts.signOutAsk": "退出 {label}？",
  "settings.providers.accounts.signOutWarn": "使用此账号的智能体将无法回复，直到你重新登录。它们不会被切换到其他账号。",
  "settings.providers.accounts.add": "添加账号",
