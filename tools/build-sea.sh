@@ -94,7 +94,8 @@ if [ "$mode" = cjs ]; then
 else
   # One ES module: a loader per script (bundled in, each run only when asked for), then the launcher. The banner gives the
   # launcher's require() (esbuild turns it into a call of the module's own require); the define does not touch the banner, so its
-  # import.meta.url is the main's own.
+  # import.meta.url is the main's own. Its name is not __orcieCreateRequire: a release's dist (scripts/bundle-server.mjs) already
+  # imports that one at the top of each script, and esbuild, which does not see the banner, keeps that name in the bundle.
   abs=$(cd "$dist" && pwd)
   {
     printf 'const LOADERS = {\n'
@@ -102,7 +103,7 @@ else
     printf '};\nglobalThis.__orcieSeaLoad = (e) => LOADERS[e]();\nawait import(%s);\n' "\"$PWD/tools/sea-launcher.cjs\""
   } > "$work/sea-main.mjs"
   esb "$work/sea-main.mjs" --metafile="$work/main.meta.json" --outfile="$work/main.mjs" \
-    --banner:js='import { createRequire as __orcieCreateRequire } from "node:module"; const require = __orcieCreateRequire(import.meta.url);'
+    --banner:js='import { createRequire as __orcieSeaCreateRequire } from "node:module"; const require = __orcieSeaCreateRequire(import.meta.url);'
   builtins_only "$work/main.meta.json" "the main"
   total=$(wc -c < "$work/main.mjs" | tr -d ' '); main="$work/main.mjs"
 fi

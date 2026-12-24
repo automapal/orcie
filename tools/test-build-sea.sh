@@ -24,6 +24,19 @@ ORCIE_SEA_TARGET=darwin-arm64 ORCIE_SEA_TARGET_NODE="$(command -v "${ORCIE_SEA_N
   && no "it built a darwin binary from a Linux node"
 grep -q "not a 64-bit Mach-O" "$t/darwin.log" || no "a Linux node as the darwin one was not refused: $(cat "$t/darwin.log")"
 
+# From a release's dist (scripts/bundle-server.mjs, as package-release.sh makes it), whose scripts carry their own createRequire
+# banner: the binary starts (#643 step 4's end-to-end check, where a Node 26 build of it failed on a doubly declared name).
+mkdir -p "$t/rel"
+if node scripts/bundle-server.mjs "$t/rel" >"$t/bundle.log" 2>&1; then
+  if ORCIE_SEA_DIST="$t/rel/packages/server/dist" tools/build-sea.sh "$t/out-rel" >"$t/rel.log" 2>&1; then
+    got=$("$t"/out-rel/orcie-server-linux-* --version 2>&1); rc=$?
+    [ "$rc" = 0 ] && case "$got" in "orcie "*) true ;; *) false ;; esac || no "from a release's dist, --version gave '$got' (exit $rc)"
+    "$t"/out-rel/orcie-server-linux-* help >"$t/rel-help.log" 2>&1 && grep -q "Usage" "$t/rel-help.log" \
+      || no "from a release's dist, help failed: $(head -c 2000 "$t/rel-help.log")"
+  else no "the build from a release's dist failed: $(cat "$t/rel.log")"; fi
+else no "scripts/bundle-server.mjs failed: $(cat "$t/bundle.log")"; fi
+rm -rf "$t/rel" "$t/out-rel"
+
 tools/build-sea.sh "$t/out" >"$t/build.log" 2>&1 || { cat "$t/build.log"; echo "build-sea test FAILED: the build failed"; exit 1; }
 case "$(uname -m)" in x86_64) arch=x64 ;; *) arch=arm64 ;; esac
 bin="$t/out/orcie-server-linux-$arch"
