@@ -58,6 +58,30 @@ describe("Cloud: Unlink confirm", () => {
   });
 });
 
+describe("Cloud: Claim name", () => {
+  // [automapal-orcie-fe-2] The busy Claim button is only aria-disabled, so it keeps focus; a refusal still moves focus to the name.
+  const NONE: CloudStatus = { offered: true, registered: true, signInReady: true, nameState: "none" };
+  for (const answer of ["refused", "error"] as const) {
+    it(`${answer === "refused" ? "a refused" : "a failed"} claim sends focus from Claim back to the name field`, async () => {
+      const d = deferred<{ state: "refused"; code: "name_taken" }>();
+      const a = { cloudStatus: vi.fn(async () => NONE), cloudRegister: vi.fn(), cloudClaimName: vi.fn(() => d.p) };
+      render(<CloudSection api={a} onSignedOut={() => undefined} pollMs={0} />);
+      fireEvent.change(await screen.findByTestId("cloud-name"), { target: { value: "ann" } });
+      const claim = screen.getByTestId("cloud-name-claim");
+      act(() => claim.focus());
+      fireEvent.click(claim);
+      await waitFor(() => expect(screen.getByTestId("cloud-name-claim")).toHaveAttribute("aria-disabled", "true"));
+      expect(focused()).toBe("cloud-name-claim");
+      await act(async () => {
+        if (answer === "refused") d.resolve({ state: "refused", code: "name_taken" }); else d.reject(new ApiError(409, "name_taken"));
+        await d.p.catch(() => undefined);
+      });
+      expect(await screen.findByTestId("cloud-error")).toHaveTextContent(/\S/);
+      await waitFor(() => expect(focused()).toBe("cloud-name"));
+    });
+  }
+});
+
 describe("DeepSeek key card", () => {
   it("Escape from Save closes the card and focuses the open button; Escape in the field closes it once", async () => {
     const onSignedIn = vi.fn();
