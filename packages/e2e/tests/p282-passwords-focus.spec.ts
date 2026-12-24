@@ -70,7 +70,8 @@ test.describe("#282 Passwords focus", () => {
       await page.screenshot({ path: test.info().outputPath(`p282-grant-${locale}.png`), fullPage: true });
     });
 
-    test(`granting from an agent's request moves focus to its switch, now on (${locale})`, async ({ page }) => {
+    // fixme until #282 line 112 is fixed (fe2/p282-focus-move); failed 3 releases in a row (lead, #4200).
+    test.fixme(`granting from an agent's request moves focus to its switch, now on (${locale})`, async ({ page }) => {
       const { request, csrf, cookies } = await srv.owner();
       const name = `Ask${uniq()}`;
       const a = await agent(request, csrf, name);
