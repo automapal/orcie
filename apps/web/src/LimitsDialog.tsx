@@ -117,16 +117,16 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
             <label className="res-row">
               <span className="res-label">{tr("limits.tokens")} <span className="res-range">{tr("limits.range", { min: num(b.tokensMin), max: num(b.tokensMax) })}</span></span>
               <input className="res-num lim-num" inputMode="numeric" data-testid="limits-tokens" value={tokens} placeholder={tr("limits.default", { n: num(AGENT_LIMIT_DEFAULTS.dailyTokens) })}
-                onChange={(e) => setTokens(e.target.value)} disabled={busy} aria-invalid={!tOk} />
+                onChange={(e) => setTokens(e.target.value)} disabled={busy} aria-invalid={!tOk} aria-describedby={tOk ? undefined : "lim-invalid"} />
             </label>
             <label className="res-row">
               <span className="res-label">{tr("limits.actions")} <span className="res-range">{tr("limits.range", { min: num(b.actionsMin), max: num(b.actionsMax) })}</span></span>
               <input className="res-num lim-num" inputMode="numeric" data-testid="limits-actions" value={actions} placeholder={tr("limits.default", { n: num(AGENT_LIMIT_DEFAULTS.dailyActions) })}
-                onChange={(e) => setActions(e.target.value)} disabled={busy} aria-invalid={!aOk} />
+                onChange={(e) => setActions(e.target.value)} disabled={busy} aria-invalid={!aOk} aria-describedby={aOk ? undefined : "lim-invalid"} />
             </label>
             <p className="res-note">{tr("limits.note")}</p>
             </>)}
-            {!tOk || !aOk ? <p className="error" data-testid="limits-invalid">{tr("limits.invalid")}</p> : null}
+            {!tOk || !aOk ? <p className="error" id="lim-invalid" data-testid="limits-invalid">{tr("limits.invalid")}</p> : null}
           </>
         ) : null}
         {error ? <p className="error" role="alert" data-testid="limits-error">{error}</p> : null}
