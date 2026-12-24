@@ -7,7 +7,7 @@ machine you control and listens on `127.0.0.1` only, until you choose otherwise.
 
 | | |
 |---|---|
-| **Node.js** | 22.13 or newer. The `orcie` command refuses an older one and says so. |
+| **Node.js** | 22.13 or newer, for npm. Not needed for the installer's single binary (Linux x86_64 and arm64, below). The `orcie` command refuses an older one and says so. |
 | **A container engine** | For real agents: Docker Desktop (macOS, Windows), Docker Engine (Linux), or on a Mac Colima or OrbStack. It must be running. `orcie setup` stops with a plain message when it is missing or not running, and never installs anything itself. |
 | **An AI account** | Claude, ChatGPT or Gemini, or an OpenRouter key. One is enough. |
 
@@ -39,7 +39,34 @@ To keep Orcie running across logins: `orcie autostart on` (a LaunchAgent; `off` 
 
 ### Linux
 
-npm works as above, with Docker Engine running and usable by your user. `orcie autostart on` starts Orcie at login with a
+npm works as above, with Docker Engine running and usable by your user. Or use the installer, which needs no Node.js on
+x86_64 and arm64: from a release that has them, it installs a single `orcie` binary for your machine, with its own Node inside.
+
+```sh
+curl -fsSL https://orcie.automapal.com/releases/install.sh | sh
+orcie setup
+```
+
+It says `Using the single binary for linux-x64` (or `linux-arm64`) and `Node.js: not needed`, puts the binary in
+`~/.local/share/automapal-orcie/install` and the `orcie` command in `~/.local/bin`. It checks the download against its sha256 before it writes
+anything. To check the binary yourself first:
+
+```sh
+rel=https://github.com/automapal/orcie-releases/releases
+v=$(curl -fsSL $rel/latest/download/LATEST)
+a=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
+cd "$(mktemp -d "$HOME/orcie-check.XXXXXX")"      # not /tmp, which may not allow running programs
+curl -fsSLO $rel/download/v$v/orcie-$v-linux-$a
+curl -fsSLO $rel/download/v$v/orcie-$v-linux-$a.sha256
+sha256sum -c orcie-$v-linux-$a.sha256       # must say: OK
+chmod +x orcie-$v-linux-$a && ./orcie-$v-linux-$a --version
+```
+
+The installer gets the package and Node.js instead, as before, in three cases: when you set `ORCIE_NO_BINARY=1`, when a release
+has no binary for your machine, and when it installs from the mirror (the mirror doesn't serve the binaries yet). On macOS the
+installer still uses the package. [automapal-orcie-be-4]
+
+`orcie autostart on` starts Orcie at login with a
 systemd user unit. Whether it also runs while you are logged out (`loginctl enable-linger`) is your choice: Orcie prints the
 command and does not run it.
 
@@ -115,9 +142,9 @@ sudo sh orcie-$v/install.sh --version $v
 sudo orcie setup
 ```
 
-The installer downloads that release again and checks it against the same sha256 before it writes anything. It uses your
-Node.js 22.13 or newer (or puts the official build in Orcie's own folder, never system-wide) and links `orcie` into
-`/usr/local/bin`. If Docker is not running it shows the exact `apt-get` command that would install Docker (`docker.io`) and asks
+The installer downloads that release again and checks it against the same sha256 before it writes anything. When the release
+has a single binary for the box (x86_64 or arm64) it installs that and needs no Node.js; otherwise it uses your Node.js 22.13 or
+newer (or puts the official build in Orcie's own folder, never system-wide). Either way it links `orcie` into `/usr/local/bin`. If Docker is not running it shows the exact `apt-get` command that would install Docker (`docker.io`) and asks
 first; answer no and install Docker your own way. (Adding `--yes` to the installer answers that question yes for you.)
 
 Run it once over SSH. It creates the system user `orcie` (no login shell, no sudo; it is added to the `docker` group, which is
