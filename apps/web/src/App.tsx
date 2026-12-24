@@ -965,6 +965,20 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [hireFocus, setHireFocus] = useState(0);
   // Closed, it forgets the press: a plan from HR that opens it later mounts it with 0 and leaves focus alone.
   useEffect(() => { if (panel !== "hire") { setPlanHidden(false); setHireFocus(0); } }, [panel]);
+  // Focus after the Hire window closes, hides or shows again (it dropped to the page body): the chat's message box, or the
+  // form's name field. The target can mount a render or two later (a new DM loads first), so it is tried after each render
+  // for a few seconds, then forgotten. [automapal-orcie-fe]
+  const hireFocusNext = useRef<{ sel: string; until: number } | undefined>(undefined);
+  const focusAfterHire = (sel: string) => { hireFocusNext.current = { sel, until: Date.now() + 3000 }; bump((n) => n + 1); };
+  useEffect(() => {
+    const next = hireFocusNext.current;
+    if (!next) return;
+    if (Date.now() > next.until) { hireFocusNext.current = undefined; return; }
+    const el = document.querySelector<HTMLElement>(next.sel);
+    if (!el || el.closest("[hidden]")) return;
+    hireFocusNext.current = undefined;
+    el.focus();
+  });
   function hire() {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
     if (!hr) return;
@@ -1025,6 +1039,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     await Promise.all([loadAgentsRef.current(), refreshConversations()]);
     setPanel("none");
     openById(made.dmId);
+    focusAfterHire("#message-box");
   }
   // #195: link a new host agent to a tmux session already running on the Mac. The session is untouched (Orcie never
   // starts, restarts or stops it); optional profile/org fields are applied after the link, then its DM opens. [automapal-orcie-fe-4]
@@ -1041,6 +1056,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     await Promise.all([loadAgentsRef.current(), refreshConversations()]);
     setPanel("none");
     openById(made.dmId);
+    focusAfterHire("#message-box");
   }
   async function sendPlan(text: string) {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
@@ -1050,6 +1066,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
     setPanel("none");
+    focusAfterHire("#message-box");
   }
   function toHr(text: string) {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
@@ -1578,7 +1595,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 : tr("app.empty.room", { title: selected.title })) : tr("app.empty.dm", { name: openAgent?.name ?? selected.title })} />
             {panel === "hire" && planHidden && selected.id === hrDmId ? (
               <div className="plan-bar" data-testid="plan-bar"><span>{tr(hirePlan ? "app.plan.ready" : "app.plan.open")}</span>
-                <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>{tr("app.plan.show")}</button></div>
+                <button type="button" className="primary" data-testid="plan-open" onClick={() => { setPlanHidden(false); focusAfterHire("[data-testid=hire-plan] [data-testid=hire-name]"); }}>{tr("app.plan.show")}</button></div>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView}
@@ -1593,9 +1610,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       </main>
       </RelaxedHere.Provider>
       {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label={t("hire.titleSide")} hidden={planHidden}>
-        <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ {t("hire.backToChat")}</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
+        <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => { setPlanHidden(true); focusAfterHire("#message-box"); }}>‹ {t("hire.backToChat")}</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
           loadProviders={() => api.modelsByProvider()} loadAccounts={listAccounts} loadTmuxSessions={hostOn ? loadTmuxSessions : undefined} onOpenSettings={openProviders}
-          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onLinkHost={hostOn ? linkHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} focusKey={hireFocus} /></aside> : null}
+          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onLinkHost={hostOn ? linkHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => { setPanel("none"); focusAfterHire("#message-box"); }} focusKey={hireFocus} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
         <RelaxedHere.Provider value={relaxedHere}><ThreadPanel
           parent={messages.find((x) => x.seq === thread.seq)!}
