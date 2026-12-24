@@ -2468,6 +2468,10 @@
  "audit.lead": "Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, and tool calls the platform refused. Newest first.",
  "audit.show": "Show",
  "audit.empty": "Nothing recorded here yet.",
+ "audit.shown": {
+  "one": "{count} entry shown",
+  "other": "{count} entries shown"
+ },
  "audit.loadOlder": "Load older",
  "audit.deleted": "(deleted)",
  "activity.state.ok": "worked",

@@ -155,18 +155,23 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
     request: (id) => extra.requests.get(id),
   };
 
+  // #196: only the newest read may fill the list, so a filter picked while another area (or an older page) is still loading
+  // never shows that other area's rows under the filter that is on.
+  const seq = useRef(0);
   const load = useCallback(async (kind: string, before: number | undefined): Promise<readonly AuditEntry[] | undefined> => {
+    const mine = ++seq.current;
     setLoading(true); setError(undefined);
     try {
       const page = await api.audit({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(kind ? { kind } : { exclude: AUDIT_ALL_EXCLUDES }) });
+      if (mine !== seq.current) return undefined;
       setEntries((old) => (before === undefined ? page : [...old, ...page.filter((e) => !old.some((o) => o.id === e.id))]));
       setMore(page.length === PAGE);
       return page;
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return undefined; }
-      setError(t("audit.loadError"));
+      if (mine === seq.current) setError(t("audit.loadError"));
       return undefined;
-    } finally { setLoading(false); }
+    } finally { if (mine === seq.current) setLoading(false); }
   }, [api, onSignedOut]);
 
   useEffect(() => { void load(area, undefined); }, [area, load]);
@@ -219,6 +224,8 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
           <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => { setFirstNew(undefined); setArea(a.id); }}>{tr(a.label)}</button>
         ))}
       </div>
+      {/* #196: what the list now shows, said once after a filter or Load older (the error has its own alert). */}
+      <p className="sr-only" role="status" data-testid="audit-status">{loading || error ? "" : entries.length === 0 ? tr("audit.empty") : tr("audit.shown", { count: entries.length })}</p>
       {error ? <p className="error" role="alert" data-testid="audit-error">{error}</p> : null}
       {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="audit-empty">{tr("audit.empty")}</p> : null}
       <ol className="audit-list">
