@@ -68,10 +68,14 @@ function relTargets(p) {
 }
 
 const pkgCache = new Map();
-/** The workspace packages by name: name -> folder. */
+/** The workspace packages by name: name -> folder, from the root package.json "workspaces" ("packages/*", "tools"). */
 const workspace = (() => {
   const m = new Map();
-  for (const f of tracked) if (/^(?:packages|apps)\/[^/]+\/package\.json$/.test(f) || f === "package.json") {
+  let globs = [];
+  try { const w = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).workspaces; globs = Array.isArray(w) ? w : w?.packages ?? []; } catch { /* no root package */ }
+  const esc = (s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  const res = globs.map((g) => new RegExp(`^${esc(g.replace(/\/$/, "")).replaceAll("**", "\0").replaceAll("*", "[^/]+").replaceAll("\0", ".*")}/package\\.json$`));
+  for (const f of tracked) if (f === "package.json" || res.some((r) => r.test(f))) {
     try { const j = JSON.parse(readFileSync(join(root, f), "utf8")); if (j.name) m.set(j.name, dirname(f)); } catch { /* not JSON */ }
   }
   return m;

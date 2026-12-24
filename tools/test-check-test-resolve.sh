@@ -16,6 +16,9 @@ pass() { check || { echo "FAIL: $1 was refused:" >&2; cat "$tmp/out" >&2; exit 1
 refuse() { if check; then echo "FAIL: $1 was accepted" >&2; exit 1; fi; grep -qF -- "$2" "$tmp/out" || { echo "FAIL: $1: no '$2' in:" >&2; cat "$tmp/out" >&2; exit 1; }; }
 add() { printf '%s\n' "$2" > "$1"; git add -A; }
 
+add package.json '{"name":"root","private":true,"workspaces":["packages/*","tools"]}'
+add tools/package.json '{"name":"@orcie/tools","exports":{"./ext":"./ext.mjs"}}' # a workspace outside packages/ (#926)
+add tools/ext.mjs 'export const e = 1;'
 add packages/lib/package.json '{"name":"@orcie/lib","exports":{".":"./dist/main.js","./tools":{"types":"./src/tools.ts","import":"./src/tools.ts"},"./x/*":"./src/x/*.ts"}}'
 add packages/lib/src/tools.ts 'export const t = 1;'
 mkdir -p packages/lib/src/x; add packages/lib/src/x/one.ts 'export const o = 1;'
@@ -36,6 +39,7 @@ import type { T } from "./support/helper";
 import { lib } from "@orcie/lib";
 import { t } from "@orcie/lib/tools";
 import { o } from "@orcie/lib/x/one";
+import { e } from "@orcie/tools/ext";
 export { c as d } from "../src/core.js";
 vi.mock("../src/core.js", () => ({}));
 const later = await import("./support/helper.js");
@@ -64,6 +68,10 @@ rm packages/app/test/untracked.ts; git rm -qf packages/app/test/local.test.ts
 add packages/app/test/sub.test.ts 'import { x } from "@orcie/lib/secret";'
 refuse "a subpath not in exports" '"@orcie/lib/secret" is not in the "exports" of @orcie/lib'
 git rm -qf packages/app/test/sub.test.ts
+
+add packages/app/test/tools.test.ts 'import { x } from "@orcie/tools/other";'
+refuse "a subpath a root-level workspace doesn't export" '"@orcie/tools/other" is not in the "exports" of @orcie/tools'
+git rm -qf packages/app/test/tools.test.ts
 
 add packages/app/test/star.test.ts 'import { x } from "@orcie/lib/x/two";'
 refuse "an exports target that is not there" '"@orcie/lib/x/two" resolves to packages/lib/src/x/two.ts through @orcie/lib'
