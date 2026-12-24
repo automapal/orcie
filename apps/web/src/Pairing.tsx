@@ -207,7 +207,7 @@ export function FingerprintPanel({ api, peer, onDone, onFail }: { api: Api; peer
   return (
     <div className="pair-panel" data-testid="pair-fingerprint-panel">
       <p>{rich(tr("settings.pairing.fp.check"), { name: <b className="pair-name">{peer.name}</b> })}</p>
-      <p className="pair-fingerprint" data-testid="pair-fingerprint">{peer.fingerprint}</p>
+      <p className="pair-fingerprint" data-testid="pair-fingerprint" tabIndex={-1}>{peer.fingerprint}</p>
       {peer.confirmedByMe
         ? <p className="muted" data-testid="pair-waiting">{tr("settings.pairing.fp.waiting")}</p>
         : (
@@ -319,7 +319,10 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
   };
   const codeClosed = useCallback(() => close(), [close]);
   const reload = useCallback(() => { void load(); }, [load]);
-  const accepted = useCallback((peerId: string) => { void load().then(() => setPanel({ kind: "check", peerId })); }, [load]);
+  // #174 [automapal-orcie-frontend]: the check panel replaces the code (A) or the paste box (B), so focus fell to the page; it goes to
+  // the fingerprint the owner compares (only when focus was lost: A's panel opens on its own when B accepts).
+  const check = useCallback((peerId: string) => { focusAfter({ testid: "pair-fingerprint" }); setPanel({ kind: "check", peerId }); }, [focusAfter]);
+  const accepted = useCallback((peerId: string) => { void load().then(() => check(peerId)); }, [load, check]);
 
   async function makeCode() {
     setBusy(true); setError(undefined); setNote(undefined);
@@ -373,7 +376,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
         </div>
       ) : null}
       {panel.kind === "code" ? <CodePanel api={api} made={panel.made} onAccepted={accepted} onClose={codeClosed} onFail={fail} pollMs={pollMs} /> : null}
-      {panel.kind === "paste" ? <PastePanel api={api} onClose={() => close("pair-enter")} onFail={fail} onAccepted={(p) => { void load(); setPanel({ kind: "check", peerId: p.id }); }} /> : null}
+      {panel.kind === "paste" ? <PastePanel api={api} onClose={() => close("pair-enter")} onFail={fail} onAccepted={(p) => { void load(); check(p.id); }} /> : null}
       {panel.kind === "check" && checking ? (
         <FingerprintPanel api={api} peer={checking} onFail={fail} onDone={(p) => {
           setNote(p && p.state === "cut" ? t("settings.pairing.cancelled") : p?.state === "active" ? t("settings.pairing.paired", { name: p.name }) : undefined);
@@ -388,7 +391,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
             {peers.map((p) => {
               const canShare = sharedAgents && p.state === "active";
               return (
-                <PeerRow key={p.id} p={p} now={now} domain={nameDomain} onCheck={() => setPanel({ kind: "check", peerId: p.id })} onCut={() => cut(p.id)}
+                <PeerRow key={p.id} p={p} now={now} domain={nameDomain} onCheck={() => check(p.id)} onCut={() => cut(p.id)}
                   onShare={canShare ? () => toggle(p.id, "mine") : undefined} onTheirs={canShare ? () => toggle(p.id, "theirs") : undefined}>
                   {canShare && sharing?.peerId === p.id && sharing.kind === "mine" ? <PeerSharesPanel api={api} peer={{ id: p.id, name: p.name }} onClose={() => closeSharing(p.id, "mine")} onSignedOut={onSignedOut} /> : null}
                   {canShare && sharing?.peerId === p.id && sharing.kind === "theirs" ? <PeerAgentsPanel api={api} peer={{ id: p.id, name: p.name }} changes={remoteDms} onClose={() => closeSharing(p.id, "theirs")} onSignedOut={onSignedOut} /> : null}

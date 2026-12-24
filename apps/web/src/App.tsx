@@ -1,5 +1,6 @@
 import { useRoomRequestCount } from "./RoomApply";
 import { useFocusAfter } from "./focusAfter";
+import { focusLost } from "./focusOnOpen";
 import { reloadInto, type SwitcherProps } from "./sessions";
 import { unarchived } from "./archived";
 import { parseAccount, type AccountView } from "./account";
@@ -186,6 +187,9 @@ export function mirrorRosterEntries(mirror: object): readonly RoomRosterEntry[] 
     && typeof (e as RoomRosterEntry).name === "string" && typeof (e as RoomRosterEntry).org === "string"
     && ((e as RoomRosterEntry).kind === "person" || (e as RoomRosterEntry).kind === "agent"));
 }
+
+/** #174: set by Continue after two-factor set-up, read once by the App that Root mounts next (see the effect in App). */
+let focusHomeAfterTwoFactor = false;
 
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
   const tr = useT();
@@ -936,6 +940,19 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [homeOnPhone, setHomeOnPhone] = useState(false);
   // #167: Back from the phone's checklist puts focus on the "Get started" row that opened it, not on <body>.
   const focusAfter = useFocusAfter();
+  // #174 [automapal-orcie-frontend]: Get started's chat steps open a DM and the step's button goes away; focus goes to the composer.
+  const openFromGs = (run: () => void) => () => { focusAfter({ testid: "composer-input" }); run(); };
+  // #174: Continue after the recovery codes restarts the app (Root's restart), so focus fell to <body> on Home; once Home shows,
+  // it goes to the phone's "Get started" row or the checklist title (Settings, when `then` leads there, focuses its own title).
+  useEffect(() => {
+    if (!focusHomeAfterTwoFactor) return;
+    if (location.kind !== "home") { focusHomeAfterTwoFactor = false; return; }
+    const shown = (id: string) => { const e = document.querySelector<HTMLElement & { checkVisibility?: () => boolean }>(`[data-testid="${id}"]`); return e && (typeof e.checkVisibility !== "function" || e.checkVisibility()) ? e : undefined; };
+    const el = shown("gs-phone") ?? shown("gs-title");
+    if (!el) return; // not loaded yet: the next render tries again
+    focusHomeAfterTwoFactor = false;
+    if (focusLost()) el.focus();
+  });
   const closeGsPhone = () => {
     setHomeOnPhone(false);
     focusAfter({ testid: "gs-phone" }); // #167: Back on the phone checklist returns focus to its sidebar row
@@ -1430,7 +1447,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           twoFactor?.enrolled && !codesUp
             ? <p className="notice">{tr("app.twofaOn")}</p>
             : onTwoFactorDone
-              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", afterTwoFactor(new URLSearchParams(window.location.search).get("then"))); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
+              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", afterTwoFactor(new URLSearchParams(window.location.search).get("then"))); focusHomeAfterTwoFactor = true; onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
               : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} team={profileAgent.org?.team ?? ""} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external"} hostAgent={profileAgent.kind === "host"}
@@ -1466,7 +1483,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <h1>{tr(conversations.length > 0 ? "app.member.pick" : "app.member.none")}</h1>
           </section>
         ) : null}
-        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? closeGsPhone : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? () => openDm(firstChat.dm!.id) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? closeGsPhone : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? openFromGs(() => openDm(firstChat.dm!.id)) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFromGs(openFirstRoom), onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && agentsOpen && isOwner ? <AgentsOverview api={api} agents={allAgents} onSet={setResources} onSignedOut={goSignedOut} onBack={goHome} /> : null}

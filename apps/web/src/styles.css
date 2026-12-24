@@ -1913,7 +1913,7 @@ select:disabled { opacity: .55; cursor: default; }
 .settings-nav-item[aria-current="page"] { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-weight: 600; }
 .settings-nav-hint { display: none; }
 .settings-title-section { display: none; }
-h1[tabindex="-1"]:focus { outline: none; } /* #463: a page title focused by script on open, not a control; no ring */
+h1[tabindex="-1"]:focus, p[tabindex="-1"]:focus { outline: none; } /* #463: a page title (#174: or a step's lead) focused by script, not a control; no ring */
 .settings-content { min-width: 0; max-width: 720px; }
 .settings-content > :first-child, .settings-content > :first-child > h2:first-child, .settings-content > :first-child > :first-child > h2:first-child { margin-top: 0; }
 @media (max-width: 640px) {

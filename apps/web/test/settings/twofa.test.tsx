@@ -402,3 +402,31 @@ describe("Root on a server without two-factor yet", () => {
     expect(screen.queryByTestId("twofa-setup")).toBeNull();
   });
 });
+
+// #174 [automapal-orcie-frontend]: keyboard focus after each step of setting up two-factor, in English and Chinese. The page's
+// title takes focus when it opens, the scan step's lead after Start, and the recovery codes' lead (inside the cover) after confirm.
+describe("EnrollScreen focus (#174)", () => {
+  it("title on open, scan lead after Start, codes lead after confirm", async () => {
+    const { setLocale } = await import("../../src/i18n");
+    for (const loc of ["en", "zh-CN"] as const) {
+      act(() => setLocale(loc));
+      const api = {
+        twoFactorEnroll: vi.fn(async () => ({ secret: "JBSWY3DPEHPK3PXP", otpauthUri: "otpauth://totp/Orcie:owner?secret=JBSWY3DPEHPK3PXP&issuer=Orcie" })),
+        twoFactorConfirm: vi.fn(async () => ({ recoveryCodes: ["aaaa-1111", "bbbb-2222"] })),
+      } as unknown as Api;
+      const { unmount } = render(<EnrollScreen api={api} required={false} onDone={() => undefined} onSignedOut={() => undefined} />);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("twofa-title")));
+      fireEvent.click(screen.getByTestId("twofa-start"));
+      await screen.findByTestId("qr-code");
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("twofa-scan-lead")));
+      fireEvent.change(screen.getByTestId("twofa-code"), { target: { value: "654321" } });
+      fireEvent.click(screen.getByTestId("twofa-confirm"));
+      await screen.findByTestId("recovery-codes");
+      const lead = screen.getByTestId("twofa-codes-lead");
+      await waitFor(() => expect(document.activeElement).toBe(lead));
+      expect(screen.getByTestId("twofa-enroll")).toContainElement(lead);
+      unmount();
+      act(() => setLocale("en"));
+    }
+  });
+});
