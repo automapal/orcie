@@ -1,7 +1,8 @@
 // D98/D101: pairing with another Orcie by its cloud name. The sender invites from Settings → Other Orcies; the receiver accepts
 // from Needs you (and sees the same card in Settings). Both sides show a 6-digit code their own server computed, which the two
 // people compare outside Orcie before the receiver accepts. Wording is D98's, word for word. Plain JSX, text only.
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useBusy } from "./busy";
 import { ApiError, SignedOutError, type Api, type InviteView } from "./api";
 import { checkName, NAME_MAX } from "./contract";
 import { t, useT, type TKey } from "./i18n";
@@ -49,7 +50,7 @@ function CodeBlock({ code, lead, publicAddress, testId }: { code: string; lead: 
   const tr = useT();
   return (
     <div className="invite-code-block">
-      <p className="invite-code" data-testid={testId} aria-label={tr("invite.codeLabel", { digits: code.split("").join(" ") })}>{code}</p>
+      <p className="invite-code" data-testid={testId} role="img" aria-label={tr("invite.codeLabel", { digits: code.split("").join(" ") })}>{code}</p>
       <p>{lead}</p>
       {publicAddress ? <p className="admin-sub" data-testid="invite-public-note">{INVITE_TEXT.publicAddress}</p> : null}
       <p className="admin-sub">{INVITE_TEXT.compareOutside}</p>
@@ -76,13 +77,14 @@ function useInvites(api: Api, onSignedOut: () => void, pollMs: number, changes =
 /** The receiver's card: "{name} wants to connect…", the code, Accept and Decline; then the confirming and failed states. */
 export function IncomingInvite({ invite, api, publicAddress, onDone, onSignedOut }: { invite: Extract<InviteView, { direction: "in" }>; api: Api; publicAddress: boolean; onDone: () => void; onSignedOut: () => void }) {
   const tr = useT();
-  const [busy, setBusy] = useState(false);
+  // #305 [automapal-orcie-fe-2]: a busy Accept or Decline keeps focus (aria-disabled) and sends once.
+  const { busy, start, end } = useBusy();
   const [error, setError] = useState<string | undefined>(undefined);
   async function act(f: () => Promise<void>) {
-    setBusy(true); setError(undefined);
-    try { await f(); onDone(); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else if (!twoStep(e)) setError(inviteErrorText(e)); }
-    finally { setBusy(false); }
+    if (!start()) return;
+    setError(undefined);
+    try { await f(); end(); onDone(); }
+    catch (e) { end(); if (e instanceof SignedOutError) onSignedOut(); else if (!twoStep(e)) setError(inviteErrorText(e)); }
   }
   return (
     <li className="invite-card" data-testid="invite-in" data-id={invite.id} data-state={invite.state}>
@@ -90,8 +92,8 @@ export function IncomingInvite({ invite, api, publicAddress, onDone, onSignedOut
         <p><b>{INVITE_TEXT.wants(invite.name)}</b></p>
         <CodeBlock code={invite.code} lead={INVITE_TEXT.checkIt} publicAddress={publicAddress} testId="invite-in-code" />
         <div className="row">
-          <button type="button" className="primary" data-testid="invite-accept" disabled={busy} onClick={() => void act(() => api.acceptInvite(invite.id))}>{tr("invite.accept")}</button>
-          <button type="button" data-testid="invite-decline" disabled={busy} onClick={() => void act(() => api.declineInvite(invite.id))}>{tr("invite.decline")}</button>
+          <button type="button" className="primary" data-testid="invite-accept" aria-disabled={busy} onClick={() => void act(() => api.acceptInvite(invite.id))}>{tr("invite.accept")}</button>
+          <button type="button" data-testid="invite-decline" aria-disabled={busy} onClick={() => void act(() => api.declineInvite(invite.id))}>{tr("invite.decline")}</button>
         </div>
       </> : invite.state === "confirming" ? <>
         {/* D98 (lead, 4fea7d9e): after Accept only the sender can cancel; the row ends as paired or failed, or at expiry. */}
@@ -125,13 +127,13 @@ export function IncomingInvites({ api, publicAddress, changes = 0, pollMs = 5000
 /** One sent invite: waiting, then the code with Cancel, then gone once paired; "Not accepted" and failed say so. */
 function OutgoingInvite({ invite, api, publicAddress, onDone, onSignedOut }: { invite: Extract<InviteView, { direction: "out" }>; api: Api; publicAddress: boolean; onDone: () => void; onSignedOut: () => void }) {
   const tr = useT();
-  const [busy, setBusy] = useState(false);
+  const { busy, start, end } = useBusy();
   const [error, setError] = useState<string | undefined>(undefined);
   async function cancel() {
-    setBusy(true); setError(undefined);
-    try { await api.cancelInvite(invite.id); onDone(); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else if (!twoStep(e)) setError(inviteErrorText(e)); }
-    finally { setBusy(false); }
+    if (!start()) return;
+    setError(undefined);
+    try { await api.cancelInvite(invite.id); end(); onDone(); }
+    catch (e) { end(); if (e instanceof SignedOutError) onSignedOut(); else if (!twoStep(e)) setError(inviteErrorText(e)); }
   }
   const open = invite.state === "waiting" || invite.state === "code";
   return (
@@ -143,7 +145,7 @@ function OutgoingInvite({ invite, api, publicAddress, onDone, onSignedOut }: { i
         </>
         : invite.state === "not_accepted" ? <p data-testid="invite-not-accepted"><b>{invite.name}</b>: {INVITE_TEXT.notAccepted}</p>
         : invite.state === "failed" ? <p className="error" data-testid="invite-out-failed"><b>{invite.name}</b>: {INVITE_TEXT.failedSender}</p> : null}
-      {open ? <div className="row"><button type="button" data-testid="invite-cancel" disabled={busy} onClick={() => void cancel()}>{tr("common.cancel")}</button></div> : null}
+      {open ? <div className="row"><button type="button" data-testid="invite-cancel" aria-disabled={busy} onClick={() => void cancel()}>{tr("common.cancel")}</button></div> : null}
       {error ? <p className="error" role="alert" data-testid="invite-error">{error}</p> : null}
     </li>
   );
@@ -158,8 +160,10 @@ export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, 
   const tr = useT();
   const { invites, load } = useInvites(api, onSignedOut, pollMs, changes);
   const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, start, end } = useBusy();
   const [error, setError] = useState<string | undefined>(undefined);
+  // #305 [automapal-orcie-fe-2]: a refused name puts focus back in the field next to the error.
+  const field = useRef<HTMLInputElement>(null);
   const paired = (invites ?? []).filter((i) => i.state === "paired").map((i) => i.id).join(",");
   // A pairing that completes shows up in the list of Other Orcies, so that list reloads.
   useEffect(() => { if (paired) onPaired?.(); }, [paired, onPaired]);
@@ -170,11 +174,11 @@ export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, 
     setError(undefined);
     // The contract's own rule, the one the cloud applies. A reserved name can't belong to any Orcie, so it reads as unknown.
     const check = checkName(n);
-    if (check !== "ok") { setError(inviteErrorText(new ApiError(400, check === "name_reserved" ? "name_unknown" : "name_invalid"))); return; }
-    setBusy(true);
+    if (check !== "ok") { setError(inviteErrorText(new ApiError(400, check === "name_reserved" ? "name_unknown" : "name_invalid"))); field.current?.focus(); return; }
+    if (!start()) return;
     try { await api.sendInvite(n); setName(""); await load(); }
-    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else if (!twoStep(err)) setError(inviteErrorText(err)); }
-    finally { setBusy(false); }
+    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else if (!twoStep(err)) { setError(inviteErrorText(err)); field.current?.focus(); } }
+    finally { end(); }
   }
   const out = invites.filter((i): i is Extract<InviteView, { direction: "out" }> => i.direction === "out" && i.state !== "paired" && i.state !== "cancelled");
   const incoming = invites.filter(showIncoming).filter(actionable);
@@ -187,10 +191,10 @@ export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, 
         <label htmlFor="invite-name">{INVITE_TEXT.label}</label>
         {linked.length > 0 ? <ul className="invite-list">{linked.map((n) => <li key={n} className="admin-ok" data-testid="invite-linked"><b>{n}</b>: {INVITE_TEXT.linked}</li>)}</ul> : null}
         <div className="row">
-          <input id="invite-name" data-testid="invite-name" value={name} maxLength={NAME_MAX} placeholder={INVITE_TEXT.placeholder} autoComplete="off" autoCapitalize="none" spellCheck={false}
+          <input id="invite-name" ref={field} data-testid="invite-name" value={name} maxLength={NAME_MAX} placeholder={INVITE_TEXT.placeholder} autoComplete="off" autoCapitalize="none" spellCheck={false}
             aria-invalid={error !== undefined} aria-describedby={error ? "invite-form-error" : undefined}
             onChange={(e) => { setName(e.target.value.toLowerCase()); setError(undefined); }} />
-          <button type="submit" className="primary" data-testid="invite-send" disabled={busy || name.trim() === ""}>{busy ? tr("invite.inviting") : INVITE_TEXT.button}</button>
+          <button type="submit" className="primary" data-testid="invite-send" disabled={!busy && name.trim() === ""} aria-disabled={busy}>{busy ? tr("invite.inviting") : INVITE_TEXT.button}</button>
         </div>
         {error ? <p className="error" role="alert" id="invite-form-error" data-testid="invite-form-error">{error}</p> : null}
       </form>
