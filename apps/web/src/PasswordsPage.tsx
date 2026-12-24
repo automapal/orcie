@@ -3,7 +3,7 @@
 // field when sending and cleared at once (on save, Cancel and leaving the page), never kept in React state, storage, the
 // address or the page's text. No route ever sends a secret back, so the page can't show one.
 import { OrgTreeList, withPeople } from "./OrgTreeList";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError, SignedOutError, isVaultService, isVaultUrl, originOf, type Api } from "./api";
 import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView } from "./contract";
 import { Icon } from "./Icons";
@@ -107,12 +107,25 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
   const busyNow = useRef(false);
   const [query, setQuery] = useState("");
   const page = useRef<HTMLElement>(null);
+  const uid = useId();
   const focusAfter = useFocusAfter(page);
 
-  const load = useCallback(async () => {
-    try { setEntries(await api.vaultList()); setLoadError(undefined); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setLoadError(vaultErrorText(e)); }
-  }, [api, onSignedOut]);
+  // [automapal-orcie-frontend] a11y: only the newest read lands (a reload after "not found" or Try again can overtake an older
+  // one, which would bring back a deleted row or an old error).
+  const loadSeq = useRef(0);
+  const load = useCallback(async (retry = false) => {
+    const seq = ++loadSeq.current;
+    try {
+      const list = await api.vaultList();
+      if (seq !== loadSeq.current) return;
+      setEntries(list); setLoadError(undefined);
+      // Try again goes once the list is in: focus moves to Add (on the toolbar or the empty step), not to the page.
+      if (retry) focusAfter({ testid: "vault-add" });
+    } catch (e) {
+      if (seq !== loadSeq.current) return;
+      if (e instanceof SignedOutError) onSignedOut(); else setLoadError(vaultErrorText(e));
+    }
+  }, [api, onSignedOut, focusAfter]);
   useEffect(() => { void load(); }, [load]);
   // D122: an agent's request, applied once the list is in. Only a login whose site has exactly the asked origin matches; a
   // lookalike never does. Nothing is granted here: the owner confirms on the panel or in the Add form.
@@ -176,7 +189,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
       <p className="admin-sub page-lead">{tr("passwords.lead")}</p>
       {!agentsUse ? <p className="admin-note vault-off" role="status" data-testid="vault-off">{tr("passwords.off")}</p> : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="vault-note">{note.text}</p> : null}
-      {loadError ? <p className="error" role="alert" data-testid="vault-load-error">{loadError} <button type="button" className="link" onClick={() => void load()}>{tr("passwords.tryAgain")}</button></p> : null}
+      {loadError ? <p className="error" role="alert" data-testid="vault-load-error">{loadError} <button type="button" className="link" data-testid="vault-load-retry" onClick={() => void load(true)}>{tr("passwords.tryAgain")}</button></p> : null}
 
       {mode.kind === "add" ? (
         <VaultForm key={ask && !askMatch ? `add-ask-${ask.requestId}` : "add"} busy={busy} onCancel={() => { if (ask && !askMatch) onAskDone?.(); open({ kind: "list" }); focusAfter({ testid: "vault-add" }); }}
@@ -185,6 +198,8 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
           askGrant={ask && !askMatch && grantable(askAgent) ? { name: askName } : undefined}
           onSave={(v) => write(async () => {
             const e = await api.vaultCreate(v);
+            // [automapal-orcie-frontend] a11y: a search that hides the new row would leave focus nowhere; clear it.
+            setQuery("");
             // The asking agent gets it only when the owner left its box ticked, and only once the login is saved.
             if (v.grantAsker && ask && grantable(askAgent)) {
               replace(await api.vaultSetGrants(e.id, [ask.agentId]));
@@ -197,7 +212,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
           }, v.service, { kind: "list" }, { testid: `vault-open-${v.service}` }, { testid: "vault-new-secret" })} />
       ) : mode.kind === "addCode" ? (
         <CodeHostForm key="add-code" busy={busy} onCancel={() => { open({ kind: "list" }); focusAfter({ testid: "vault-add-codehost" }); }}
-          onSave={(v) => write(async () => { const e = await api.vaultCreateCodeHost(v); replace(e); return t("passwords.saved.code", { service: e.service }); }, v.service, { kind: "list" }, { testid: `vault-open-${v.service}` }, { testid: "codehost-new-secret" })} />
+          onSave={(v) => write(async () => { const e = await api.vaultCreateCodeHost(v); setQuery(""); replace(e); return t("passwords.saved.code", { service: e.service }); }, v.service, { kind: "list" }, { testid: `vault-open-${v.service}` }, { testid: "codehost-new-secret" })} />
       ) : entries !== undefined && list.length > 0 ? (
         <div className="vault-toolbar">
           <input className="vault-search" type="search" data-testid="vault-search" aria-label={tr("passwords.search.aria")} placeholder={tr("passwords.search.ph")} value={query}
@@ -225,6 +240,12 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
         </div>
       ) : null}
       {list.length > 0 && shown.length === 0 ? <p className="admin-sub" data-testid="vault-no-match">{tr("passwords.noMatch", { q: query.trim() })}</p> : null}
+      {/* [automapal-orcie-frontend] a11y: always mounted, so a screen reader hears how many rows a search leaves (or that none match). */}
+      {list.length > 0 ? (
+        <span className="sr-only" role="status" data-testid="vault-search-status">
+          {query.trim() === "" ? "" : shown.length === 0 ? tr("passwords.noMatch", { q: query.trim() }) : tr("passwords.search.count", { count: shown.length })}
+        </span>
+      ) : null}
       {shown.length > 0 ? (
         <ul className="vault-list" data-testid="vault-list">
           {shown.map((e) => {
@@ -313,8 +334,8 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                         onSave={(ids, prefixes) => write(async () => { const n = await api.vaultSetGrants(e.id, ids, prefixes); replace(n); return t("passwords.share.saved", { service: e.service }); }, e.service, { kind: "open", id: e.id, view: "details" }, { testid: `vault-share-${e.service}` })} />
                     ) : null}
                     {mode.view === "remove" ? (
-                      <div className="provider-confirm" role="alertdialog" aria-label={tr("passwords.remove.aria", { service: e.service })} data-testid={`vault-remove-ask-${e.service}`}>
-                        <p>{tr(e.grantedTo.length > 0 ? "passwords.remove.askGranted" : "passwords.remove.ask", { service: e.service })}</p>
+                      <div className="provider-confirm" role="alertdialog" aria-label={tr("passwords.remove.aria", { service: e.service })} aria-describedby={`${uid}-remove-q`} data-testid={`vault-remove-ask-${e.service}`}>
+                        <p id={`${uid}-remove-q`}>{tr(e.grantedTo.length > 0 ? "passwords.remove.askGranted" : "passwords.remove.ask", { service: e.service })}</p>
                         <div className="row">
                           <button type="button" className="danger" data-testid={`vault-remove-confirm-${e.service}`} aria-disabled={busy} autoFocus
                             onClick={() => void write(async () => { await api.vaultRemove(e.id); setEntries((l) => (l ?? []).filter((x) => x.id !== e.id)); return t("passwords.deleted", { service: e.service }); }, e.service, { kind: "list" }, { testid: "vault-add" })}>{tr("common.delete")}</button>
