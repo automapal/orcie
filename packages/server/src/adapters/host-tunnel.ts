@@ -5,7 +5,7 @@
 // else. The call then gets exactly D46's checks (the hired provider's rules: allow-listed paths, betas, body, the model lock),
 // the per-agent limiter and the audit, and goes upstream with the real credential; redirects are never followed.
 import { createHash, randomBytes } from "node:crypto";
-import { capOutput, droppedBetas, MODEL_BODY_MAX, type ModelLimiter, type ModelRules } from "./model-proxy.js";
+import { capOutput, droppedBetas, MODEL_BODY_MAX, resetAt, resumeLabel, type ModelLimiter, type ModelRules, type ProviderCooldown } from "./model-proxy.js";
 
 export const HOST_KEY_PREFIX = "orcie-host-";
 
@@ -50,7 +50,12 @@ export interface HostTunnelDeps {
   enabled(): boolean;
   credential(): string | undefined | Promise<string | undefined>;
   limiter: ModelLimiter;
-  audit(agentId: string, detail: string): void;
+  /** #1007 follow-up [automapal-orcie-be-2]: the provider's cooldown after a 429, shared with the container agents of the same
+   *  account, and the key the host credential has in it (the owner's default account: ""). Absent: no cooldown. */
+  cooldown?: ProviderCooldown;
+  cooldownKey?: string;
+  /** `repeatKey` (#1007): the rows of one cooldown's 429s carry the same key, so the sink may collapse them into one. */
+  audit(agentId: string, detail: string, repeatKey?: string): void;
 }
 
 const error = (status: number, message: string) => new Response(JSON.stringify({ type: "error", error: { type: status === 429 ? "rate_limit_error" : status === 401 ? "authentication_error" : "permission_error", message } }), { status, headers: { "content-type": "application/json" } });
@@ -88,6 +93,13 @@ export async function hostModelCall(d: HostTunnelDeps, c: HostModelCall, signal:
   if ("refused" in target) return refuse(503, target.refused);
   if (body && a.rules.rewrite) body = a.rules.rewrite(body, c.path, credential);
   if (body && a.maxTokens !== undefined) body = capOutput(body, a.maxTokens);
+  // #1007: while the provider's usage limit is in force, the call is refused here with the reset time, not sent upstream.
+  const ck = d.cooldownKey ?? "", cooled = d.cooldown?.until(ck);
+  if (cooled !== undefined) {
+    const message = `the provider's usage limit was reached; it resumes at ${resumeLabel(cooled)}`;
+    d.audit(agentId, `refused 429 ${c.method} ${c.path.split("?")[0]?.slice(0, 120)}: ${message}`, `429:${d.cooldown!.gen(ck)}`);
+    return error(429, message);
+  }
   if (!d.limiter.take(agentId)) return refuse(429, "too many model calls from this agent; slow down");
   const started = Date.now();
   let up: Response;
@@ -99,7 +111,9 @@ export async function hostModelCall(d: HostTunnelDeps, c: HostModelCall, signal:
   }
   if (up.status >= 300 && up.status < 400) { d.limiter.done(agentId); await up.body?.cancel(); return refuse(502, "the provider answered with a redirect, which is refused"); }
   const gone = droppedBetas(headers);
-  d.audit(agentId, `${c.method} ${c.path.split("?")[0]} ${up.status} ${Date.now() - started}ms${gone.length ? ` (dropped beta ${gone.join(",")})` : ""}`);
+  // #1007: a 429 puts the account on one cooldown until its reset; that cooldown's 429s are one audit event.
+  const tripped = up.status === 429 ? d.cooldown?.trip(ck, resetAt(up.headers, Date.now())) : undefined;
+  d.audit(agentId, `${c.method} ${c.path.split("?")[0]} ${up.status} ${Date.now() - started}ms${gone.length ? ` (dropped beta ${gone.join(",")})` : ""}`, ...(tripped ? [`429:${tripped.gen}`] : []));
   const shaped = up.body && up.ok && a.rules.transformResponse ? up.body.pipeThrough(a.rules.transformResponse(c.path)) : up.body;
   // The limiter slot is held until the answer has been passed on (or the client went away).
   let released = false;

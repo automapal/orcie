@@ -11,7 +11,7 @@ import { createHostProvider } from "./host-provider.js";
 import { createHostKeys, type HostTunnelDeps } from "./host-tunnel.js";
 import { createHostTurns, HOST_PRE_HOOK, hostConnectorServer, type HostHookDeps } from "./host-hook.js";
 import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostMcpConfig, writeHostSettings, writeHostSkills } from "./host-tmux.js";
-import { anthropicRules, createModelLimiter } from "./model-proxy.js";
+import { anthropicRules, createModelLimiter, createProviderCooldown, type ProviderCooldown } from "./model-proxy.js";
 import type { AiProvider, ConnectorTools } from "../ports.js";
 
 export interface HostAgentsConfig {
@@ -51,6 +51,11 @@ export interface HostWiringDeps {
   /** #195: where Claude Code keeps its transcripts for sessions the owner started (default: ~/.claude). */
   claudeHome?: string;
   audit(kind: string, agentId: string, detail?: string): void;
+  /** #1007 follow-up [automapal-orcie-be-2]: the Claude provider's cooldown, so a 429 on the owner's sign-in (the host
+   *  credential, key "") also stops the container agents on it, and theirs stops the tunnel. Absent: the tunnel's own. */
+  cooldown?: ProviderCooldown;
+  /** The model-call audit sink that honours a repeatKey (one row per cooldown's 429s). Absent: audit("model.call", ...). */
+  modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
 }
 
 export interface HostWiring { tmux: { list(): Promise<TmuxSessionInfo[]> }; sessions: HostSessions; provider: AiProvider; tunnel: HostTunnelDeps; hook: HostHookDeps }
@@ -126,7 +131,8 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
     enabled: d.enabled,
     credential: d.credential,
     limiter: createModelLimiter(),
-    audit: (id, detail) => d.audit("model.call", id, detail),
+    cooldown: d.cooldown ?? createProviderCooldown(), cooldownKey: "",
+    audit: d.modelAudit ? (id, detail, repeatKey) => d.modelAudit!(id, detail, repeatKey) : (id, detail) => d.audit("model.call", id, detail),
   };
   const hook: HostHookDeps = { keys, turns, files: (id) => { const a = d.agent(id); return a ? { folder: a.folder, dataDir: d.dataDir } : undefined; }, enabled: d.enabled, isHost: (id) => d.agent(id) !== undefined, audit: (id, detail) => d.audit("host.tool", id, detail), ...(d.connectors ? { connectors: (id: string) => d.connectors!(id) } : {}) };
   return { tmux: { list: () => listTmuxSessions(runner, d.cfg.tmux) }, sessions, provider, tunnel, hook };

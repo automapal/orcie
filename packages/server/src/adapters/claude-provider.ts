@@ -74,6 +74,8 @@ export interface ClaudeProviderOptions {
   askToken?(): Promise<string | undefined>;
   /** D46: every model call an agent makes through the server, and every refusal (no headers, ever). */
   modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
+  /** #1007 follow-up [automapal-orcie-be-2]: the cooldown to use, shared with the host tunnel (main.ts); absent: one of its own. */
+  cooldown?: ProviderCooldown;
   /** One structured line per upstream model call, for the server log. */
   modelLog?(line: string): void;
   /** D46: the provider's API host; a test points it at a fake. */
@@ -139,7 +141,7 @@ const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args
 
 export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
   const doFetch = opts.fetch ?? fetch;
-  const limiter = createModelLimiter(), cooldown = createProviderCooldown(); // #1007: one cooldown per account after a 429
+  const limiter = createModelLimiter(), cooldown = opts.cooldown ?? createProviderCooldown(); // #1007: one cooldown per account after a 429
   return {
     id: CLAUDE_PROVIDER_ID,
     async signIn() {
