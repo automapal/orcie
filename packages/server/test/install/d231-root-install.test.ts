@@ -83,6 +83,18 @@ describe("#231 install.sh as root", { timeout: 60_000 }, () => {
     expect(existsSync(join(r.home, ".local", "bin", "orcie"))).toBe(true);
     expect(r.out).toContain("Next:  orcie setup\n");
   });
+
+  it("lead #201: a non-root Linux install points to the root install for a server (sudo can't find ~/.local/bin); root and macOS don't", () => {
+    const SERVER = "For a server on your network (https, cloud link): curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh, then sudo orcie setup.";
+    const user = install(1000);
+    expect(user.status, user.out).toBe(0);
+    if (process.platform === "linux") expect(user.out).toContain(`Next:  orcie setup\n${SERVER}\n`);
+    else expect(user.out).not.toContain(SERVER);
+    const d = tmp("orcie-sys-");
+    const root = install(0, { env: { ORCIE_INSTALL_DIR: join(d, "opt"), ORCIE_BIN_DIR: join(d, "bin") } });
+    expect(root.status, root.out).toBe(0);
+    expect(root.out).not.toContain(SERVER);
+  });
 });
 
 describe("sudo orcie setup on Linux is the server setup (owner, 2026-12-18)", () => {
