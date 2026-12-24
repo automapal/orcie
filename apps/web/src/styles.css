@@ -578,7 +578,9 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .audit-page { max-width: 860px; }
 .audit-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 14px; }
 .chip { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
-.chip[aria-pressed="true"], .chip[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chip[aria-pressed="true"], .chip[aria-checked="true"], .chip[role="tab"][aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* [automapal-orcie-fe] The base button hover (0,3,0) beat the rule above, so a hovered selected chip went light grey under white text (1.1:1). */
+.chip:is([aria-pressed="true"], [aria-checked="true"], [role="tab"][aria-selected="true"]):hover:not(:disabled) { background-color: var(--accent); }
 .audit-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
 /* Desktop sweep: with no entries the list is empty; without this its border showed as a thin empty strip under "Nothing recorded". */
 .audit-list:empty { display: none; }

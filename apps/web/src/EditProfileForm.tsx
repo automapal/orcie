@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ORG_LIMITS, type AgentProfile, type ProfileVersion } from "./contract";
 import { profileErrorText } from "./formError";
 import { draftOf, ProfileFields, profileTooLong, type ProfileDraft } from "./ProfileFields";
@@ -52,6 +52,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   const tr = useT();
   const showTabs = !!(api && agentId);
   const [tab, setTab] = useState<"profile" | "runbooks" | "history">("profile");
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [draft, setDraft] = useState<ProfileDraft>(draftOf(profile));
   const lastProfile = useRef(draftOf(profile));
   useEffect(() => {
@@ -127,14 +128,24 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
     return undefined;
   }
   const tabs = [{ id: "profile" as const, key: "profile.tab.profile" as const }, { id: "runbooks" as const, key: "profile.tab.runbooks" as const }, { id: "history" as const, key: "profile.tab.history" as const }];
+  // [automapal-orcie-fe] ARIA tabs: one tab stop (roving tabindex); arrows wrap, Home/End jump, and focus follows the selection.
+  function tabKey(e: KeyboardEvent<HTMLButtonElement>, i: number) {
+    const n = tabs.length;
+    const to = e.key === "ArrowRight" ? (i + 1) % n : e.key === "ArrowLeft" ? (i - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    setTab(tabs[to]!.id);
+    tabRefs.current[to]?.focus();
+  }
   return (
     <form className="create-form profile-form" data-testid="profile-form" onSubmit={(e) => { if (tab !== "profile") { e.preventDefault(); return; } void submit(e); }} aria-label={tr("profile.formLabel", { name })}>
       <h1><button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("profile.back")}>‹</button>{tr("profile.title", { name })}</h1>
       {showTabs ? (
         <div className="profile-tabs audit-tabs" role="tablist" aria-label={tr("profile.tabs")}>
-          {tabs.map((x) => (
-            <button key={x.id} type="button" role="tab" className="chip" id={`profile-tab-${x.id}`} data-testid={`profile-tab-${x.id}`}
-              aria-selected={tab === x.id} aria-pressed={tab === x.id} aria-controls={`profile-panel-${x.id}`} onClick={() => setTab(x.id)}>{tr(x.key)}</button>
+          {tabs.map((x, i) => (
+            <button key={x.id} ref={(el) => { tabRefs.current[i] = el; }} type="button" role="tab" className="chip" id={`profile-tab-${x.id}`} data-testid={`profile-tab-${x.id}`}
+              aria-selected={tab === x.id} tabIndex={tab === x.id ? 0 : -1} aria-controls={tab === x.id ? `profile-panel-${x.id}` : undefined}
+              onKeyDown={(e) => tabKey(e, i)} onClick={() => setTab(x.id)}>{tr(x.key)}</button>
           ))}
         </div>
       ) : null}
