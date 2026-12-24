@@ -68,7 +68,7 @@ describe("C4 rooms over a real link", () => {
     expect(got.map((g) => [g.sender.kind, g.text])).toEqual([["person", "hello there"], ["agent", "echo: hello there"]]);
   });
 
-  it("the host takes a guest's room.agents only for a room shared with that pairing, stamps the org from the pairing and ends it on a cut", async () => {
+  it("C4 test 8 [automapal-orcie-be-2]: the host takes a guest's room.agents only for a room shared with that pairing, stamps the org from the pairing and ends it on a cut", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const { aToB, bToA } = await pair(a, b);
     const shared = await room(a), other = await room(a);

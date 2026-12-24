@@ -235,7 +235,7 @@ describe("C4 guest: a shared room", () => {
     expect(sent.filter((s) => s.type === "room.slow")).toEqual([{ peerId: "pH", type: "room.slow", body: { roomId: expect.any(String) } }]);
   });
 
-  it("Add my agent: only the owner's own agents, sent to the host as room.agents add; nothing changes if the host can't be told", async () => {
+  it("C4 test 3 [automapal-orcie-be-2]: Add my agent: only the owner's own agents, sent to the host as room.agents add; nothing changes if the host can't be told", async () => {
     const g = guest();
     await g.hooks.invited(invite());
     expect(g.addAgent("conv_1", "not-mine")).toEqual({ ok: false, status: 404, code: "not_found" });
@@ -276,7 +276,7 @@ describe("C4 guest: a shared room", () => {
     expect(refusals()).toEqual(["pairing pH: room.leave refused: no_mirror"]);
   });
 
-  it("the host removing this Orcie, or one of its agents, is final; a pairing cut ends every mirror of that pairing", async () => {
+  it("C4 test 3 [automapal-orcie-be-2]: the host removing this Orcie, or one of its agents, is final; a pairing cut ends every mirror of that pairing", async () => {
     const g = guest();
     await g.hooks.invited(invite());
     await g.hooks.invited(invite("pH", "room2", "Ops"));

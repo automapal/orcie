@@ -36,7 +36,7 @@ beforeEach(() => {
 afterEach(() => { store?.close(); store = undefined; rmSync(dir, { recursive: true, force: true }); });
 
 describe("C4 link: registration and roles", () => {
-  it("registers each room frame type once, and no other (an unknown room type reaches no handler)", () => {
+  it("C4 test 8 [automapal-orcie-be-2]: registers each room frame type once, and no other (an unknown room type reaches no handler)", () => {
     expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.activity", "room.agents", "room.answer", "room.apply", "room.file", "room.file_chunk", "room.file_get", "room.invite", "room.leave", "room.msg", "room.orgs", "room.post", "room.post_result", "room.reply", "room.roster", "room.slow"]);
   });
 
@@ -59,7 +59,7 @@ describe("C4 link: registration and roles", () => {
     expect(refusals()).toEqual(["room.refused: pairing pA: room.invite refused: not_offered"]);
   });
 
-  it("a bad, extra-field, inactive-pairing or already-known room.invite reaches no hook", async () => {
+  it("C4 test 8 [automapal-orcie-be-2]: a bad, extra-field, inactive-pairing or already-known room.invite reaches no hook", async () => {
     await call("room.invite", "pA", fr("room.invite", { roomId: "r2", roomName: "Plan", orgs: [], agentId: "x" }));
     await call("room.invite", "pC", fr("room.invite", { roomId: "r3", roomName: "Plan", orgs: [] }));
     mirrors.add("pA/r1"); await call("room.invite", "pA", fr("room.invite", { roomId: "r1", roomName: "Again", orgs: [] }));

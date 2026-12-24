@@ -48,7 +48,7 @@ describe("C4 receiver: who may send what", () => {
     expect(refusals()).toEqual(["pairing pA: room.reply refused: bad_frame"]); // #122: one row a minute per peer, type and reason
   });
 
-  it("a guest cannot speak for another peer's agent or room, or for an agent that is not in the room", async () => {
+  it("C4 test 8 [automapal-orcie-be-2]: a guest cannot speak for another peer's agent or room, or for an agent that is not in the room", async () => {
     const r = boot(); join_("r1", "pA", "ag1");
     await r.handlers["room.reply"](reply("pB", "r1", "ag1"));       // B using A's room and agent
     await r.handlers["room.reply"](reply("pA", "r1", "ag-other"));  // A's other agent, not invited
@@ -185,7 +185,7 @@ describe("C4 receiver: limits (test 12)", () => {
 });
 
 describe("C4 receiver: room.agents, the whole Orcie leaving, and acks", () => {
-  it("an add for a room that is not shared with this pairing is refused, and so is one from another pairing", async () => {
+  it("C4 test 8 [automapal-orcie-be-2]: an add for a room that is not shared with this pairing is refused, and so is one from another pairing", async () => {
     const r = boot();
     await r.handlers["room.agents"](agents("pA", "r1", { add: [add("ag1")] }));
     share("r1", "pA"); await r.handlers["room.agents"](agents("pB", "r1", { add: [add("bg1")] }));
@@ -204,7 +204,17 @@ describe("C4 receiver: room.agents, the whole Orcie leaving, and acks", () => {
     expect(refusals()).toEqual(["pairing pA: room.agents refused: already_in"]);
   });
 
-  it("a remove takes only an agent this pairing has in the room; a remove of anything else is refused", async () => {
+  it("C4 test 3 [automapal-orcie-be-2]: an add naming another side's agent never takes it over: the add only ever joins an agent of the sending pairing", async () => {
+    const joined: any[] = []; const r = boot({ hooks: { joined: (j) => joined.push(j) } });
+    share("r1", "pA"); share("r1", "pB"); join_("r1", "pB", "bg1");
+    await r.handlers["room.agents"](agents("pA", "r1", { add: [add("bg1", "Not Mine")] }));
+    expect(store!.member("r1", "pB", "bg1")).toMatchObject({ peerId: "pB", agentRef: "bg1" }); // the other pairing's agent is untouched
+    expect(joined).toEqual([{ peerId: "pA", org: "Alpha Org", roomId: "r1", agentRef: "bg1", name: "Not Mine" }]); // keyed by the sender's pairing, labelled with its org
+    await r.handlers["room.agents"](agents("pB", "r1", { remove: ["bg1"] }));
+    expect(store!.member("r1", "pA", "bg1")).toBeDefined(); // and pB's remove can't take pA's
+  });
+
+  it("C4 test 3 [automapal-orcie-be-2]: a remove takes only an agent this pairing has in the room; a remove of anything else is refused", async () => {
     const left: any[] = []; const r = boot({ hooks: { left: (l) => left.push(l) } });
     share("r1", "pA"); join_("r1", "pA", "ag1"); join_("r1", "pB", "bg1");
     await r.handlers["room.agents"](agents("pA", "r1", { remove: ["bg1", "nope", "ag1"] }));
@@ -213,7 +223,7 @@ describe("C4 receiver: room.agents, the whole Orcie leaving, and acks", () => {
     expect(refusals()).toEqual(["pairing pA: room.agents refused: not_in_room"]);
   });
 
-  it("the guest taking out its own agent is not final: the same pairing may add it back; the host's removal stays final", async () => {
+  it("C4 test 3 [automapal-orcie-be-2]: the guest taking out its own agent is not final: the same pairing may add it back; the host's removal stays final", async () => {
     const r = boot(); share("r1", "pA");
     await r.handlers["room.agents"](agents("pA", "r1", { add: [add("ag1", "Scout")] }));
     await r.handlers["room.agents"](agents("pA", "r1", { remove: ["ag1"] }));

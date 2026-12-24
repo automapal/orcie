@@ -234,7 +234,7 @@ describe("C4 guest turns", () => {
     expect(homeTurn.prompt).not.toContain("GUEST6-NOTE");
   }, 90_000);
 
-  it("D105: the guest owner posts in the mirror: the host shows it as Beta's owner, its agent answers tainted, the guest's own agent answers too, nothing echoes", async () => {
+  it("C4 test 19 [automapal-orcie-be-2]: D105: the guest owner posts in the mirror: the host shows it as Beta's owner, its agent answers tainted, the guest's own agent answers too, nothing echoes", async () => {
     const { a, b, rid, mirror, bAgent, aAgent } = await sharedRoom();
     await a.ctl("/api/test/script", { replies: [{ text: "Alpha's answer", tools: [{ name: "remember", args: { text: "HOST-NOTE" } }] }] });
     const r = await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "hello from Beta's owner", clientMessageId: "g1" });
