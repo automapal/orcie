@@ -202,14 +202,15 @@ fi
 # The cask pins the release commit as well as the tag: Homebrew refuses the download if the tag was moved since.
 rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
 # #643 step 4: the single Linux binaries (x64, arm64) and their .sha256, which install.sh prefers when the release has them
-# (tools/release-binaries.sh, from the bundled package). None made (an older commit, or a failure): a note, and the release
-# ships the tarball as before. They reach the mirror too (#643 step 1): copied beside the tarball for publish-mirror below.
+# (tools/release-binaries.sh, from the bundled package). Step 2: on a Mac also the darwin ones (x64, arm64), ad-hoc signed.
+# None made (an older commit, or a failure): a note, and the release ships the tarball as before. They reach the mirror too
+# (#643 step 1): copied beside the tarball for publish-mirror below.
 # [automapal-orcie-be-4]
 bin_files=()
 if [ -x "$work/src/tools/release-binaries.sh" ]; then
   "$work/src/tools/release-binaries.sh" "$ver" "$sha" "$work/pkg" "$work/bin" 2>&1 | shown \
     || echo "note: no single binaries for $ver; the release has the tarball only (tools/release-binaries.sh $ver by hand, then gh release upload)."
-  for p in linux-x64 linux-arm64; do
+  for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
     if [ -f "$work/bin/orcie-$ver-$p" ] && [ -f "$work/bin/orcie-$ver-$p.sha256" ]; then bin_files+=("bin/orcie-$ver-$p" "bin/orcie-$ver-$p.sha256"); fi
   done
 fi
