@@ -8,7 +8,7 @@ Written from the code on main (963bb598), not run: the Expected lines are what t
 
 ## 0. Before you start
 
-`scripts/walk-200.mjs` (added for #200) does the shell-side steps and pauses at the human ones: `up` (step 1), `link` (steps 2-4, with the code compared for you), `check` (peers on both sides), `down` (step 6). Written from the code, not run; the browser steps stay by hand. `node scripts/walk-200.mjs up walka200 walkb200`.
+`scripts/walk-200.mjs` (added for #200) does the shell-side steps and pauses at the human ones: `up` (step 1), `link` (steps 2-4, with the code compared for you), `check` (peers on both sides), `room` (step 5 by API), `down` (step 6). Written from the code; `room` and the sign-in headers (cookie, Origin, `x-csrf-token` from `GET /api/session`) follow the #223 two-instance pass, which ran the same API on two local instances. Not run against production yet. Sign-in, Connect and naming stay in the browser. `node scripts/walk-200.mjs up walka200 walkb200`.
 
 - Two Google accounts, one per stack (A = `alice@…`, B = `bob@…`). One account for both may be refused, since the cloud binds an instance to the Google owner (`owner_linked_elsewhere`); if you try it, record the result.
 - Two **different** names, e.g. `walka200` and `walkb200` (3+ letters/digits, lowercase). The same name is refused; same instance name makes the room guest refuse with `own_org`.
@@ -81,6 +81,20 @@ Expected: both pages show the same room. agA answers on A's side. agB answers on
 
 Pass needs one answer from each side. Record who posted and which side each answer came from.
 
+**By script instead of steps 1-6:** `node scripts/walk-200.mjs room walka200 walkb200` (`AGENT_A=<name>` / `AGENT_B=<name>` pick agents by name; the default is each stack's first agent; `WALK_WAIT_MS` sets the wait for each answer, default 180000). It makes the same calls the #223 pass did:
+
+| What | Call | Expected |
+|---|---|---|
+| A makes the room with agA | `POST /api/rooms {title:"walk200", agentIds:[agA]}` | 201 with the room id |
+| A shares it with B | `POST /api/conversations/<room>/peers {peerId}` | 200 |
+| B sees the invite | `GET /api/peers/rooms/pending` | an `invite` item for that room id, within 60s |
+| B accepts | `POST /api/peers/rooms/pending/<id>/answer {accept:true}` | 200 |
+| B has its copy | `GET /api/conversations` | an entry with `mirror` (host org = A's name, `active`) |
+| B adds agB | `POST /api/conversations/<mirror>/mirror/agents {agentId}` | 200 |
+| A asks agA, then B asks agB | `POST /api/conversations/<id>/messages {text, clientMessageId}` | 201 each |
+
+Then it waits for agA's answer on A (an agent message with no `senderOrg`) and for the same text on B's copy, and then for agB's answer seen on A (its `senderOrg` is B's org) and on B. `@agA` / `@agB` reach the poster's own Orcie's agent even when both default agents have the same name (D111). It prints `step 5 pass|fail: …` lines and exits 1 on the first failure. Still look at both pages for an agent loop.
+
 ## 6. Reset both
 
 Reset releases the cloud name first. Do B, then A:
@@ -112,4 +126,4 @@ One line per step: `step N pass|fail: <what showed>`, then `#200 two-instance wa
 - Whether the second stack's Docker namespace and ports start with the first running (D48).
 - Whether the room guest side stays under the limits (5 invites/day) if you rerun: reruns the same day may hit 5/day. Use new names, not new accounts.
 
-[automapal-orcie-be-2] (script and step 2 fix: [automapal-orcie-be-4])
+[automapal-orcie-be-2] (script and step 2 fix: [automapal-orcie-be-4]; step 5 `room` and the CSRF fix: [automapal-orcie-be-2])
