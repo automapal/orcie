@@ -288,10 +288,13 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
     const run = createCodexRunner({ bin: wrap, codexHome: dir, cwd: dir, mcpPath: MCP_DIST, env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
     await collect(run({ prompt: "go", model: "gpt-6-luna", modelAccess: { root, key: "turnkey" }, tools: { url: "http://127.0.0.1:9/tool", token: "t" } }, new AbortController().signal));
     expect(existsSync(target)).toBe(false);
+    const outs = mock.requests.flatMap((r) => toolOutputs(r.body)).map((o) => o.output).join("\n");
+    // #900: if Codex's code-mode host dies (an x64 CLI run under emulation on arm64 does), exec's JS never runs and no nested
+    // call reaches the hook; say so here rather than fail on the hook list below.
+    expect(outs, `exec's JavaScript did not run (is CODEX_BIN built for ${process.arch}?)`).not.toMatch(/code-mode (host|execution)[^\n]*failed/i);
     const hooked = readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => (JSON.parse(l) as { tool_name: string }).tool_name);
     expect(hooked).toEqual(expect.arrayContaining(["apply_patch", "mcp__orcie__remember"]));
     expect(hooked.some((t) => t.includes("spawn_agent"))).toBe(true);
-    const outs = mock.requests.flatMap((r) => toolOutputs(r.body)).map((o) => o.output).join("\n");
     expect(outs).toContain("blocked by PreToolUse hook");
     expect(outs).toContain("undefined,undefined,undefined,undefined");
   }, 180_000);
