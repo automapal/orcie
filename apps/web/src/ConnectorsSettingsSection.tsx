@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { AgentView } from "@orcie/contract";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { AgentMcpPick, McpConnectorView } from "./contract";
@@ -29,6 +29,11 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [confirm, setConfirm] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  /** [automapal-orcie-fe-2] Settings → Connectors a11y: busy buttons stay focusable (aria-disabled, as in #858); this ref stops a second
+   * click or Enter while a Remove or Forget is still running. */
+  const busyRef = useRef(false);
+  const startBusy = (): boolean => { if (busyRef.current) return false; busyRef.current = true; setBusy(true); return true; };
+  const endBusy = () => { busyRef.current = false; setBusy(false); };
   const [forgetting, setForgetting] = useState<string | undefined>(undefined);
   /** #748: focus moves to the first safe new control (Cancel) or back to the trigger; after Remove or Forget, to the note. */
   const focusAfter = useFocusAfter();
@@ -65,26 +70,28 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   const usersOf = (server: string) => uses.filter((u) => u.picked.some((p) => p.server === server && p.tools.length > 0));
 
   const removeAll = async (server: string) => {
-    setBusy(true); setNote(undefined);
+    if (!startBusy()) return;
+    setNote(undefined);
     const failed: string[] = [];
     const next = [...uses];
     for (const [i, u] of uses.entries()) {
       if (!u.picked.some((p) => p.server === server)) continue;
       try { next[i] = { agent: u.agent, picked: await api.setAgentMcp(u.agent.id, u.picked.filter((p) => p.server !== server)) }; } catch (e) {
-        if (e instanceof SignedOutError) { onSignedOut(); setBusy(false); return; }
+        if (e instanceof SignedOutError) { onSignedOut(); endBusy(); return; }
         failed.push(u.agent.name);
       }
     }
-    setUses(next); setBusy(false); setConfirm(undefined); toNote();
+    setUses(next); endBusy(); setConfirm(undefined); toNote();
     setNote(failed.length ? { ok: false, text: tr("connectors.settings.removeFailed", { server, names: failed.join(tr("common.listSep")) }) } : { ok: true, text: tr("connectors.settings.removed", { server }) });
   };
 
   const forget = async (server: string) => {
-    setBusy(true); setNote(undefined);
+    if (!startBusy()) return;
+    setNote(undefined);
     try {
       await api.forgetMcpConnector(server);
     } catch (e) {
-      setBusy(false); setForgetting(undefined);
+      endBusy(); setForgetting(undefined);
       if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { onSignedOut(); return; }
       // Already gone (the list was stale): show the list as the server has it now, and say so.
       if (e instanceof ApiError && e.status === 404) { await load(); setNote({ ok: true, text: tr("connectors.settings.alreadyGone", { server }) }); toNote(); return; }
@@ -93,9 +100,14 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
     }
     setForgetting(undefined);
     await load();
-    setBusy(false);
+    endBusy();
     setNote({ ok: true, text: tr("connectors.settings.forgotten", { server }) }); toNote();
   };
+
+  // Cancel (and Escape inside a confirm) closes it and gives focus back to the button that opened it; not while it is running.
+  const closeRemove = (server: string) => { if (busyRef.current) return; setConfirm(undefined); inRow(server, "connectors-settings-remove"); };
+  const closeForget = (server: string) => { if (busyRef.current) return; setForgetting(undefined); inRow(server, "connectors-settings-forget"); };
+  const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
 
   const heading = <><h2>{tr("connectors.settings.heading")}</h2><p className="admin-sub">{tr("connectors.settings.lead")}</p></>;
   if (state === "unserved") return <>{heading}<p className="admin-sub" data-testid="connectors-settings-unserved">{tr("connectors.settings.unserved")}</p></>;
@@ -109,7 +121,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
     <>
       {heading}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="connectors-settings-note">{note.text}</p> : null}
-      {connectors === undefined ? (note ? null : <p>{tr("common.loading")}</p>) : connectors.length === 0 ? <p className="admin-sub" data-testid="connectors-settings-none">{tr("connectors.settings.none")}</p> : (
+      {connectors === undefined ? (note ? null : <p role="status">{tr("common.loading")}</p>) : connectors.length === 0 ? <p className="admin-sub" data-testid="connectors-settings-none">{tr("connectors.settings.none")}</p> : (
         <ul className="provider-list connectors-settings" data-testid="connectors-settings-list">
           {connectors.map((c, i) => {
             const users = usersOf(c.name);
@@ -117,28 +129,28 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
             return (
               <li key={c.name} data-testid="connectors-settings-row" data-name={c.name}>
                 <p><strong id={nameId}>{c.name}</strong> <span className="admin-sub">· {c.transport === "stdio" ? tr("connectors.local") : c.host} · {tr("connectors.refreshed", { n: c.tools.length })}{c.refreshedAt ? ` · ${ago(c.refreshedAt)}` : ""}</span></p>
-                <p className="admin-sub" data-testid="connectors-settings-users">{!usesLoaded ? tr("common.loading") : users.length ? tr("connectors.settings.usedBy", { names: users.map((u) => u.agent.name).join(tr("common.listSep")) }) : tr("connectors.settings.unused")}</p>
+                <p className="admin-sub" data-testid="connectors-settings-users" role={usesLoaded ? undefined : "status"}>{!usesLoaded ? tr("common.loading") : users.length ? tr("connectors.settings.usedBy", { names: users.map((u) => u.agent.name).join(tr("common.listSep")) }) : tr("connectors.settings.unused")}</p>
                 {usesLoaded && users.length > 0 && confirm !== c.name && forgetting !== c.name ? (
-                  <button type="button" data-testid="connectors-settings-remove" aria-describedby={nameId} disabled={busy} onClick={() => { setForgetting(undefined); setConfirm(c.name); inRow(c.name, "connectors-settings-confirm-no"); }}>{tr("connectors.settings.remove")}</button>
+                  <button type="button" data-testid="connectors-settings-remove" aria-describedby={nameId} aria-disabled={busy} onClick={() => { if (busyRef.current) return; setForgetting(undefined); setConfirm(c.name); inRow(c.name, "connectors-settings-confirm-no"); }}>{tr("connectors.settings.remove")}</button>
                 ) : null}
                 {confirm === c.name ? (
-                  <div className="confirm-card" role="note" data-testid="connectors-settings-confirm">
+                  <div className="confirm-card" role="note" data-testid="connectors-settings-confirm" onKeyDown={onEscape(() => closeRemove(c.name))}>
                     <p>{tr("connectors.settings.confirm", { server: c.name, names: users.map((u) => u.agent.name).join(tr("common.listSep")) })}</p>
                     <div className="row">
-                      <button type="button" className="danger" data-testid="connectors-settings-confirm-yes" aria-describedby={nameId} disabled={busy} onClick={() => void removeAll(c.name)}>{busy ? tr("profile.saving") : tr("connectors.settings.removeYes")}</button>
-                      <button type="button" data-testid="connectors-settings-confirm-no" aria-describedby={nameId} disabled={busy} onClick={() => { setConfirm(undefined); inRow(c.name, "connectors-settings-remove"); }}>{tr("common.cancel")}</button>
+                      <button type="button" className="danger" data-testid="connectors-settings-confirm-yes" aria-describedby={nameId} aria-disabled={busy} onClick={() => void removeAll(c.name)}>{busy ? tr("profile.saving") : tr("connectors.settings.removeYes")}</button>
+                      <button type="button" data-testid="connectors-settings-confirm-no" aria-describedby={nameId} aria-disabled={busy} onClick={() => closeRemove(c.name)}>{tr("common.cancel")}</button>
                     </div>
                   </div>
                 ) : null}
                 {usesLoaded && confirm !== c.name && forgetting !== c.name ? (
-                  <button type="button" data-testid="connectors-settings-forget" aria-describedby={nameId} disabled={busy} onClick={() => { setConfirm(undefined); setForgetting(c.name); inRow(c.name, "connectors-settings-forget-no"); }}>{tr("connectors.settings.forget")}</button>
+                  <button type="button" data-testid="connectors-settings-forget" aria-describedby={nameId} aria-disabled={busy} onClick={() => { if (busyRef.current) return; setConfirm(undefined); setForgetting(c.name); inRow(c.name, "connectors-settings-forget-no"); }}>{tr("connectors.settings.forget")}</button>
                 ) : null}
                 {forgetting === c.name ? (
-                  <div className="confirm-card" role="note" data-testid="connectors-settings-forget-confirm">
+                  <div className="confirm-card" role="note" data-testid="connectors-settings-forget-confirm" onKeyDown={onEscape(() => closeForget(c.name))}>
                     <p>{users.length ? tr("connectors.settings.forgetConfirm", { server: c.name, names: users.map((u) => u.agent.name).join(tr("common.listSep")) }) : tr("connectors.settings.forgetConfirmUnused", { server: c.name })}</p>
                     <div className="row">
-                      <button type="button" className="danger" data-testid="connectors-settings-forget-yes" aria-describedby={nameId} disabled={busy} onClick={() => void forget(c.name)}>{busy ? tr("profile.saving") : tr("connectors.settings.forgetYes")}</button>
-                      <button type="button" data-testid="connectors-settings-forget-no" aria-describedby={nameId} disabled={busy} onClick={() => { setForgetting(undefined); inRow(c.name, "connectors-settings-forget"); }}>{tr("common.cancel")}</button>
+                      <button type="button" className="danger" data-testid="connectors-settings-forget-yes" aria-describedby={nameId} aria-disabled={busy} onClick={() => void forget(c.name)}>{busy ? tr("profile.saving") : tr("connectors.settings.forgetYes")}</button>
+                      <button type="button" data-testid="connectors-settings-forget-no" aria-describedby={nameId} aria-disabled={busy} onClick={() => closeForget(c.name)}>{tr("common.cancel")}</button>
                     </div>
                   </div>
                 ) : null}
