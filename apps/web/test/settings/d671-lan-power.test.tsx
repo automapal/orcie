@@ -44,7 +44,8 @@ describe("#671 Allow agent to read", () => {
     const api = notices({}, true);
     const allow = await screen.findByTestId("notice-allow");
     expect(allow).toBeDisabled();
-    expect(allow).toHaveAttribute("aria-describedby", "notice-lan-20");
+    // #212: the notice's own line first, then the reason.
+    expect(allow.getAttribute("aria-describedby")?.split(" ")).toContain("notice-lan-20");
     expect(document.getElementById("notice-lan-20")).toBe(screen.getByTestId("notice-lan"));
     expect(screen.getByTestId("notice-lan-why")).toHaveTextContent(LAN_REFUSAL_TEXT.lan_owner_power);
     expect(screen.getByTestId("notice-lan-hint")).toHaveTextContent(HINT_EN);
@@ -55,7 +56,7 @@ describe("#671 Allow agent to read", () => {
     notices({ browserClearDownloads: refuse() });
     const allow = await screen.findByTestId("notice-allow");
     expect(allow).toBeEnabled();
-    expect(allow).not.toHaveAttribute("aria-describedby");
+    expect(allow.getAttribute("aria-describedby")?.split(" ")).not.toContain("notice-lan-20");
     fireEvent.click(allow);
     expect(await screen.findByTestId("notice-error-why")).toHaveTextContent(LAN_REFUSAL_TEXT.lan_owner_power);
     expect(screen.getByTestId("notice-error-hint")).toHaveTextContent(HINT_EN);
