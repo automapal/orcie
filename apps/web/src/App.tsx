@@ -1517,8 +1517,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {isOwner ? <DrainBanner state={drain} onSkip={skipDrain} /> : null}
         <BrowserHelpNotice asks={helpAsks.filter((h) => h.id !== browserFor)} onOpen={openHelp} onDismiss={dismissHelp} />
         {stale ? (
-          <p className="notice update-notice" role="status" data-testid="update-available">
-            <span>{version && version.version !== "dev" ? tr("app.updated.to", { version: version.version }) : tr("app.updated")}</span>
+          // [automapal-orcie-fe-3] Only the words are the live region, not the Reload button beside them.
+          <p className="notice update-notice" data-testid="update-available">
+            <span role="status" data-testid="update-available-text">{version && version.version !== "dev" ? tr("app.updated.to", { version: version.version }) : tr("app.updated")}</span>
             <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>{tr("app.reload")}</button>
           </p>
         ) : null}
