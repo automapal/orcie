@@ -49,12 +49,25 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   const box = useRef<HTMLTextAreaElement>(null);
   // Room chat a11y [automapal-orcie-fe]: sending with the Send button disabled it (the box is empty again), so focus fell to
   // <body> and the next message was many Tabs away. After a send, focus that fell off a control comes back to the box.
+  // The check repeats each frame for up to a second: the browser may move focus off the disabled button only at its next
+  // render, and the box may re-render in between. It stops once focus is on the box or on any other live control.
   const refocus = useRef(false);
+  const refocusFrame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(refocusFrame.current), []);
   useEffect(() => {
     if (!refocus.current) return;
     refocus.current = false;
-    const now = document.activeElement;
-    if (box.current && !box.current.disabled && (!now || now === document.body || !now.isConnected || now.matches(":disabled"))) box.current.focus();
+    const until = Date.now() + 1000;
+    const check = () => {
+      const now = document.activeElement;
+      if (now === box.current) return;
+      const onSend = now?.getAttribute("data-testid") === `${testIdPrefix}-send`;
+      const lost = !now || now === document.body || !now.isConnected || now.matches(":disabled");
+      if (lost && box.current && !box.current.disabled) { box.current.focus(); return; }
+      if ((lost || onSend) && Date.now() < until) refocusFrame.current = requestAnimationFrame(check);
+    };
+    cancelAnimationFrame(refocusFrame.current);
+    check();
   });
   const caretTo = useRef<number | undefined>(undefined);
   const selectTo = useRef<[number, number] | undefined>(undefined);
