@@ -2,6 +2,3 @@
 # Remove an entry when its test moves the shared part to test-support or imports the package by name; the check fails on a stale entry.
 # A package's source by name: add the file to its package.json "exports" (@orcie/agent/claude, @orcie/browser/egress) and the
 # package to packages/server devDependencies, as test/browser does [automapal-orcie-be].
-packages/server/test/external/external-adapter.test.ts ../../../../tools/orcie-external.mjs  # a repo script, tested from the server suite
-packages/server/test/external/external-client.test.ts ../../../../tools/orcie-external.mjs  # a repo script, tested from the server suite
-packages/server/test/router/notice-gate.test.ts ../../../../scripts/notice-gate.mjs  # a repo script, tested from the server suite

@@ -5,7 +5,9 @@
   "author": "Automapal Inc.",
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "scripts",
+    "tools"
   ],
   "scripts": {
     "build": "npm run build -w @orcie/contract && npm run build --workspaces --if-present",

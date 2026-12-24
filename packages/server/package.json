@@ -22,6 +22,8 @@
     "@orcie/agent": "*",
     "@orcie/browser": "*",
     "@orcie/cloud": "*",
-    "@orcie/connectors": "*"
+    "@orcie/connectors": "*",
+    "@orcie/scripts": "*",
+    "@orcie/tools": "*"
   }
 }
