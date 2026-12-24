@@ -44,11 +44,18 @@ describe("#191 hideArgSecrets", () => {
       .toEqual(["--header", `Authorization: ${H}`, `--header=X-Api-Key: ${H}`, `--api-key=${H}`, `API_TOKEN=${H}`]);
   });
   it("argSecretValues gives every value hideArgSecrets hides (and a header's token), longest first, and no others", () => {
-    const v = argSecretValues(["-y", "@acme/mcp@1", "pg://u:pw1@db.example/a?k=q1&x=2#f", "--token", "t0k", "--api-key=BSA1", "-H", "Authorization: Bearer hx", "--port", "80"]);
-    expect(v).toEqual(expect.arrayContaining(["u:pw1", "u", "pw1", "k=q1&x=2", "k=q1", "q1", "x=2", "2", "f", "t0k", "BSA1", "Bearer hx", "hx"]));
+    const v = argSecretValues(["-y", "@acme/mcp@1", "pg://usr1:pw123@db.example/a?k=q123&x=2#frag", "--token", "t0k9", "--api-key=BSA1", "-H", "Authorization: Bearer hx12", "--port", "80"]);
+    expect(v).toEqual(expect.arrayContaining(["usr1:pw123", "usr1", "pw123", "k=q123&x=2", "k=q123", "q123", "frag", "t0k9", "BSA1", "Bearer hx12", "hx12"]));
     for (const x of ["-y", "@acme/mcp@1", "80", "db.example", "Authorization"]) expect(v).not.toContain(x);
     expect(v.map((x) => x.length)).toEqual([...v.map((x) => x.length)].sort((a, b) => b - a));
     expect(argSecretValues(hideArgSecrets(["--token", "t", "--key=k"]))).toEqual([]);
+  });
+  // Follow-up to #962 [automapal-orcie-be]: a value under 4 characters is hidden in the view but not masked in echoed text.
+  it("argSecretValues leaves out values under 4 characters, which hideArgSecrets still hides", () => {
+    const args = ["--keyboard-layout", "us", "pg://u:pw1@db.example/a?x=2#f", "--token", "t0k", "-H", "Authorization: Bearer hx", "sh -c 'srv --token ab'"];
+    expect(hideArgSecrets(args)).toEqual(["--keyboard-layout", H, `pg://${H}@db.example/a?${H}#${H}`, "--token", H, "-H", `Authorization: ${H}`, `sh -c 'srv --token ${H}'`]);
+    expect(argSecretValues(args)).toEqual(["Bearer hx", "u:pw1"]);
+    expect(argSecretValues(["--keyboard-layout", "us", "--token", "t0k9"])).toEqual(["t0k9"]);
   });
 });
 
@@ -103,12 +110,12 @@ describe("#885 argSecretValues", () => {
   it("gives the values of each #885 case, and none of what stays shown", () => {
     const tok = "ghp_" + "a1".repeat(12);
     const seg = "T00000000B00000000XXXXXXXXXXXXXXXX1";
-    const args = ["--api-key", "-abc123", "--token", "--verbose", "-k", "kv1", "-p", "5432", `https://hooks.example/services/${seg}`,
-      "u2:pw2@db.example", '{"apiKey":"jv1","name":"n"}', tok, `GH=${tok}x`];
+    const args = ["--api-key", "-abc123", "--token", "--verbose", "-k", "kv12", "-p", "5432", `https://hooks.example/services/${seg}`,
+      "u2:pw23@db.example", '{"apiKey":"jv12","name":"n"}', tok, `GH=${tok}x`];
     const v = argSecretValues(args, { secretShortFlags: ["-k"] });
-    expect(v).toEqual(expect.arrayContaining(["-abc123", "kv1", seg, "u2:pw2", "pw2", "jv1", tok, `${tok}x`]));
+    expect(v).toEqual(expect.arrayContaining(["-abc123", "kv12", seg, "u2:pw23", "pw23", "jv12", tok, `${tok}x`]));
     for (const x of ["--verbose", "5432", "services", "db.example", "n", "hooks.example"]) expect(v).not.toContain(x);
-    expect(argSecretValues(["-k", "kv1"])).not.toContain("kv1");
+    expect(argSecretValues(["-k", "kv12"])).not.toContain("kv12");
     expect(argSecretValues(hideArgSecrets(args, { secretShortFlags: ["-k"] }), { secretShortFlags: ["-k"] })).toEqual([]);
   });
 });
@@ -116,9 +123,9 @@ describe("#885 argSecretValues", () => {
 // #191: follow-ups to #947 from the lead's review. Author: [automapal-orcie-be]
 describe("#191 hideArgSecrets: multi-line values and word boundaries", () => {
   it("hides a flag's NAME=value whose value spans lines", () => {
-    const args = ["--env=PASSWORD=a\nb", "--env=TOKEN=x\r\ny"];
+    const args = ["--env=PASSWORD=ab\ncd", "--env=TOKEN=xy\r\nzw"];
     expect(hideArgSecrets(args)).toEqual([`--env=PASSWORD=${H}`, `--env=TOKEN=${H}`]);
-    expect(argSecretValues(args)).toEqual(expect.arrayContaining(["a\nb", "x\r\ny"]));
+    expect(argSecretValues(args)).toEqual(expect.arrayContaining(["ab\ncd", "xy\r\nzw"]));
     expect(argSecretValues(hideArgSecrets(args))).toEqual([]);
   });
   it("needs a boundary after the word when the name starts with it", () => {
@@ -146,8 +153,8 @@ describe("QA-1 on #191: hideArgSecrets after #912", () => {
     expect(hideArgSecrets(kept)).toEqual(kept);
   });
   it("gives the error-text cleaner the same values, and hiding twice gives the same result", () => {
-    const args = ["PASSWORD=hunter2", "--env=TOKEN=t1", "user:p@ss@db.example.com", `X-Custom: ${gh}`, `--x=Bearer ${sk}`];
-    expect(argSecretValues(args)).toEqual(expect.arrayContaining(["hunter2", "t1", "user:p@ss", "p@ss", gh, sk]));
+    const args = ["PASSWORD=hunter2", "--env=TOKEN=t1t1", "user:p@ss@db.example.com", `X-Custom: ${gh}`, `--x=Bearer ${sk}`];
+    expect(argSecretValues(args)).toEqual(expect.arrayContaining(["hunter2", "t1t1", "user:p@ss", "p@ss", gh, sk]));
     expect(argSecretValues(args)).not.toContain("db.example.com");
     expect(argSecretValues(hideArgSecrets(args))).toEqual([]);
     expect(hideArgSecrets(hideArgSecrets(args))).toEqual(hideArgSecrets(args));
