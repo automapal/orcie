@@ -169,6 +169,25 @@ describe("C4 receiver: limits (test 12)", () => {
     expect(refusals()).toEqual(["pairing q10: room.agents refused: room_full"]);
   });
 
+  it("C4 test 12: a room.agents frame naming more than agentsPerFrame agents is refused and audited, joins no one and spends no change budget [automapal-orcie-be-2]", async () => {
+    const r = boot(); share("r1", "pA");
+    const many = Array.from({ length: ROOM_LIMITS.agentsPerFrame + 1 }, (_, i) => `a${i}`);
+    await r.handlers["room.agents"](agents("pA", "r1", { add: many.map((x) => add(x)) }));
+    expect(store!.members("r1")).toEqual([]);
+    expect(refusals()).toEqual(["pairing pA: room.agents refused: bad_frame"]);
+    t0 += 61_000; audits = []; // the audit is one row a minute per peer
+    await r.handlers["room.agents"](agents("pA", "r1", { remove: many }));
+    expect(refusals()).toEqual(["pairing pA: room.agents refused: bad_frame"]);
+    // Neither refused frame used the hour's 30 changes: three frames of agentsPerFrame changes still go through.
+    audits = [];
+    const ten = many.slice(0, ROOM_LIMITS.agentsPerFrame);
+    await r.handlers["room.agents"](agents("pA", "r1", { add: ten.map((x) => add(x)) }));
+    await r.handlers["room.agents"](agents("pA", "r1", { remove: ten }));
+    await r.handlers["room.agents"](agents("pA", "r1", { add: ten.map((x) => add(x)) }));
+    expect(refusals()).toEqual([]);
+    expect(store!.members("r1")).toHaveLength(ROOM_LIMITS.agentsPerFrame);
+  });
+
   it("the 31st agent change in an hour is refused, and the hour starts fresh", async () => {
     const r = boot(); share("r1", "pA");
     for (let i = 0; i < 10; i++) await r.handlers["room.agents"](agents("pA", "r1", { add: [add(`a${i}`)], remove: [`a${i}`], }));

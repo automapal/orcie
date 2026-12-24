@@ -84,6 +84,16 @@ describe("room frames (C4)", () => {
     expect(parseRoomFrame({ ...none, remove: ["x", "x"] })).toBeUndefined();
   });
 
+  it("C4 test 12: one room.agents frame adds or removes at most agentsPerFrame agents [automapal-orcie-be-2]", () => {
+    const { add: _ad, remove: _rm, ...none } = good["room.agents"]!;
+    const ids = (k: number) => Array.from({ length: k }, (_, i) => `agent_${i}`);
+    const max = ROOM_LIMITS.agentsPerFrame;
+    expect(parseRoomFrame({ ...none, add: ids(max).map((agentId) => ({ agentId, displayName: "A" })) })).toBeDefined();
+    expect(parseRoomFrame({ ...none, add: ids(max + 1).map((agentId) => ({ agentId, displayName: "A" })) })).toBeUndefined();
+    expect(parseRoomFrame({ ...none, remove: ids(max) })).toBeDefined();
+    expect(parseRoomFrame({ ...none, remove: ids(max + 1) })).toBeUndefined();
+  });
+
   it("checks seq, ts, ids, counters and the org list", () => {
     expect(parseRoomFrame({ ...good["room.ack"], seq: 0 })).toBeUndefined();
     expect(parseRoomFrame({ ...good["room.ack"], seq: 1.5 })).toBeUndefined();
