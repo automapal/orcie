@@ -763,10 +763,11 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .qs-label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qs-sub { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qs-kind { margin-left: auto; font-size: 11px; color: var(--muted); }
-.qs-empty { padding: 12px; color: var(--muted); }
+.qs-empty { margin: 0; padding: 12px; color: var(--muted); }
 .qs-help { margin: 0; padding: 8px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); display: flex; gap: 4px; align-items: center; }
 .qs-help kbd { font: 11px/1 inherit; padding: 1px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; }
-@media (max-width: 640px) { .qs-backdrop { padding-top: 8px; } .qs-help { display: none; } }
+/* A11y pass [automapal-orcie-fe]: on a phone each result is a 44 px touch target. */
+@media (max-width: 640px) { .qs-backdrop { padding-top: 8px; } .qs-help { display: none; } .qs-item { min-height: 44px; } }
 /* U5 review fixes: tools in a readable grey, avatars and roles in the @ list, and a height cap on phones. */
 .mbox-tool { color: color-mix(in srgb, var(--fg) 60%, transparent); }
 .mention-list li { display: flex; align-items: center; gap: 8px; }

@@ -2788,6 +2788,10 @@
  "qs.where": "in {where}",
  "qs.searching": "Searching messages…",
  "qs.none": "Nothing matches “{query}”.",
+ "qs.count": {
+  "one": "{count} result",
+  "other": "{count} results"
+ },
  "qs.help.move": "to move",
  "qs.help.open": "to open",
  "qs.help.close": "to close",
