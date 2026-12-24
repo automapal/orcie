@@ -22,7 +22,7 @@ export const defaultEcho = (text: string): string => /^\s*echo\s*:/i.test(text) 
 export type ScriptedUsage = { readonly inputTokens?: number; readonly cacheWriteTokens?: number; readonly cacheReadTokens?: number; readonly outputTokens?: number; readonly estimated?: boolean };
 export type ScriptedReply = string | { blocks: readonly string[] } | { text?: string; tools?: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error"; input?: string; output?: string; exitCode?: number; signal?: string; errorSummary?: string }>; usage?: ScriptedUsage | null; /** #454: the model the CLI says ran, and its per-model split. */ ran?: string; models?: ReadonlyArray<{ model: string } & ScriptedUsage> }
   /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
-  | { fail: "model_not_found" | "transient" | "stopped_vault" | "restricted_unsupported" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude" };
+  | { fail: "model_not_found" | "transient" | "stopped_vault" | "restricted_unsupported" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude"; /** #1007: with provider_limit, when the limit resets (ms). */ resumeAt?: number };
 
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
@@ -88,18 +88,19 @@ export class FakeProvider implements AiProvider {
         ...(u === null ? [] : [{ type: "usage" as const, inputTokens: u?.inputTokens ?? input.prompt.length, cacheWriteTokens: u?.cacheWriteTokens ?? 0, cacheReadTokens: u?.cacheReadTokens ?? 0, outputTokens: u?.outputTokens ?? input.prompt.length + 6, ...(u?.estimated === true ? { estimated: true } : {}) }]),
         ...(split ? [{ type: "models" as const, models: split.map((m) => ({ model: m.model, inputTokens: m.inputTokens ?? 0, cacheWriteTokens: m.cacheWriteTokens ?? 0, cacheReadTokens: m.cacheReadTokens ?? 0, outputTokens: m.outputTokens ?? 0 })) }] : []),
       ];
-      return { fail, calls, events };
+      const resumeAt = typeof next === "object" && next !== null && "resumeAt" in next ? next.resumeAt : undefined;
+      return { fail, calls, events, resumeAt };
     };
     const holds = this.holds;
     return {
       session: Promise.resolve(session),
       async *[Symbol.asyncIterator]() {
         if (gate) await gate.promise;
-        const { fail, calls, events } = plan(gate ? self.takeFor(input.agentId) : early);
+        const { fail, calls, events, resumeAt } = plan(gate ? self.takeFor(input.agentId) : early);
         if (fail === "model_not_found") throw new ProviderTurnError("the provider reports that this model doesn't exist", "model_not_found");
         if (fail === "stopped_vault") throw new ProviderTurnError("stopped: another turn signed in with a password", "stopped_vault");
         if (fail === "container_down") throw new ProviderTurnError("agent container is not running", "container_down");
-        if (fail === "provider_limit") throw new ProviderTurnError("the provider answered 429", "provider_limit");
+        if (fail === "provider_limit") throw new ProviderTurnError("the provider answered 429", "provider_limit", undefined, resumeAt);
         if (fail === "host_folder_shared" || fail === "host_not_claude") throw new ProviderTurnError("scripted host session refusal", fail);
         if (fail === "restricted_unsupported") throw new Error(RESTRICTED_UNSUPPORTED);
         if (fail === "transient") throw new Error("the provider is overloaded (scripted transient failure)");

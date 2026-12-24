@@ -6284,11 +6284,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/audit": {
           const p = url.searchParams;
           const num = (k: string) => (p.has(k) ? (/^[0-9]{1,15}$/.test(p.get(k)!) ? Number(p.get(k)) : NaN) : undefined);
-          const limit = num("limit"), before = num("before"), kind = p.get("kind") ?? undefined;
+          const limit = num("limit"), before = num("before"), kind = p.get("kind") ?? undefined, exclude = p.get("exclude") ?? undefined;
           if (Number.isNaN(limit) || (limit !== undefined && (limit < 1 || limit > 500))) return send(res, 400, { error: "limit must be 1 to 500" });
           if (Number.isNaN(before)) return send(res, 400, { error: "before must be an entry id" });
           if (kind !== undefined && !/^[a-z0-9_]+(\.[a-z0-9_]+)*\.?$/.test(kind)) return send(res, 400, { error: "kind is not a valid kind" });
-          return send(res, 200, { entries: audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}) }) });
+          // #1007: `exclude` leaves out a kind or a prefix ending in "." (the web's Changes list without model calls).
+          if (exclude !== undefined && !/^[a-z0-9_]+(\.[a-z0-9_]+)*\.?$/.test(exclude)) return send(res, 400, { error: "exclude is not a valid kind" });
+          return send(res, 200, { entries: audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}), ...(exclude !== undefined ? { exclude } : {}) }) });
         }
         case "GET /api/activity/:id/detail": {
           // D77: owner only (members never reach an owner route: they get this same 404 above), on demand, never on the stream.

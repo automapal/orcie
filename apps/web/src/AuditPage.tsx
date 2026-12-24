@@ -26,7 +26,10 @@ export const AUDIT_AREAS: readonly { id: string; label: TKey }[] = [
   { id: "2fa.", label: "audit.area.twofa" },
   { id: "google.", label: "audit.area.google" },
   { id: "browser.", label: "audit.area.browser" },
+  { id: "model.", label: "audit.area.model" },
 ];
+/** #1007: model calls are many and are not changes; "Everything" leaves them out, and they have their own area. */
+export const AUDIT_ALL_EXCLUDES = "model.";
 
 const WORDS: Readonly<Record<string, TKey>> = {
   "agent.laid_off": "audit.kind.agent.laid_off",
@@ -155,7 +158,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   const load = useCallback(async (kind: string, before: number | undefined): Promise<readonly AuditEntry[] | undefined> => {
     setLoading(true); setError(undefined);
     try {
-      const page = await api.audit({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(kind ? { kind } : {}) });
+      const page = await api.audit({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(kind ? { kind } : { exclude: AUDIT_ALL_EXCLUDES }) });
       setEntries((old) => (before === undefined ? page : [...old, ...page.filter((e) => !old.some((o) => o.id === e.id))]));
       setMore(page.length === PAGE);
       return page;

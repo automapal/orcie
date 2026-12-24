@@ -4,7 +4,7 @@ import { roomLines } from "./agent-tools.js";
 import type { VaultEgress } from "./vault-egress.js";
 import { fitUsageBuckets, type UsageCounter } from "./usage.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
-import { CONNECTOR_RATE, ConnectorError, ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
+import { CONNECTOR_RATE, ConnectorError, ProviderTurnError, reasonFields, resumeLabel, type NoticeReasonOf } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ConnectorTools, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
@@ -415,6 +415,14 @@ export function createRouter(d: RouterDeps): Router {
   /** #210: turns that failed while the agent images were rebuilt, woken again by tick() once the build is over. */
   const buildWaiting = new Map<string, { agentId: string; conversationId: string; asked: boolean }>();
   const lastAsked = new Map<string, boolean>(); // the `asked` of each agent and conversation's latest turn
+  /** #1007: turns a provider's usage limit stopped, woken by tick() at the reset; and until when each agent waits (ms). */
+  const limitWaiting = new Map<string, { agentId: string; conversationId: string; asked: boolean; until: number }>();
+  const limitUntil = new Map<string, number>();
+  const waitForLimit = (agentId: string, conversationId: string, asked: boolean, until: number) => {
+    const k = pkey(agentId, conversationId), was = limitWaiting.get(k);
+    limitWaiting.set(k, { agentId, conversationId, asked: (was?.asked ?? false) || asked, until: Math.max(was?.until ?? 0, until) });
+    limitUntil.set(agentId, Math.max(limitUntil.get(agentId) ?? 0, until));
+  };
   function limitState(agentId: string) {
     const c = d.control!;
     const lim = effectiveLimits(c.agentLimits(agentId));
@@ -462,6 +470,9 @@ export function createRouter(d: RouterDeps): Router {
     const kind = d.delivery.kind(conversationId);
     if (!agent || !kind) return;
     if (agent.providerId === EXTERNAL_PROVIDER) return; // external (07.5): its remote client reads the inbox; nothing runs here
+    // #1007: its provider's usage limit hasn't reset yet: no call is made; the messages stay unseen and tick() wakes it at the reset.
+    const cooled = limitUntil.get(agentId);
+    if (cooled !== undefined && cooled > d.clock.now().getTime()) { waitForLimit(agentId, conversationId, asked, cooled); return; }
     if (!d.delivery.members(conversationId).some((m) => m.id === agentId)) return; // left the room since the wake
     // D87: the position this turn starts from; at the end the turn claims its batch from exactly here, so one message gets one reply.
     const startPos = d.delivery.position(agentId, conversationId);
@@ -1124,6 +1135,14 @@ export function createRouter(d: RouterDeps): Router {
     // Commander item 3b: the cause, as a code the owner's client acts on (Restart for a container that is down), with the agent.
     if (e instanceof ProviderTurnError && e.code === "container_down") { const r = e.reason ?? { cause: "not_running" as const }; const why = r.cause === "no_port" ? "Docker published no port the server can call" : r.cause === "no_connect" ? `the server couldn't connect to it on 127.0.0.1:${r.port}` : r.cause === "http" ? `the agent answered the server with HTTP ${r.status}` : "its container isn't running"; return notice(conversationId, ["turn.container_down", { agent: agent.name, ...r }], `${agent.name} could not answer: ${why}. Restart it, then send the message again. If it keeps happening, run \`orcie doctor\`.`, "agent-container-down", true, agent.id); }
     if (e instanceof ProviderTurnError && e.code === "local_unreachable") return notice(conversationId, ["turn.local_unreachable", { agent: agent.name }], `${agent.name} could not answer: ${e.message}. Nothing was sent anywhere else. Check that it is running, then send the message again.`, "local_unreachable", true, agent.id);
+    // #1007: the provider said when its limit resets: the turn waits for it, and one notice per room says when (no agent named, so
+    // every agent that hits the same limit there shares it).
+    if (e instanceof ProviderTurnError && e.code === "provider_limit" && e.resumeAt !== undefined && e.resumeAt > d.clock.now().getTime()) {
+      const k = pkey(agentId, conversationId);
+      waitForLimit(agentId, conversationId, lastAsked.get(k) ?? false, e.resumeAt);
+      const at = resumeLabel(e.resumeAt, d.clock.now().getTime());
+      return notice(conversationId, ["turn.provider_limit_until", { at }], `The AI provider's usage limit was reached. Agents resume at ${at} and answer then; nothing needs to be sent again.`, "provider-limit");
+    }
     if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, ["turn.provider_limit", { agent: agent.name }], `${agent.name} could not answer: its AI provider's usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
     // #195: a linked tmux session the turn can't safely use; the owner is told which and what to do (the agent view shows the same as attention).
     if (e instanceof ProviderTurnError && e.code === "host_folder_shared") return notice(conversationId, ["turn.host_folder_shared", { agent: agent.name }], `${agent.name} could not answer: another tmux session runs Claude Code in the same folder as its session, so their replies can't be told apart. Nothing was sent. Close the other session or unlink the agent, then send the message again.`, "agent-failed", true, agent.id);
@@ -1403,6 +1422,13 @@ export function createRouter(d: RouterDeps): Router {
         if (b === "tokens" || b === "actions") continue;
         overBudget.delete(id);
         if (b === undefined) this.wakeAgent(id);
+      }
+      for (const [id, until] of [...limitUntil]) if (until <= nowMs) limitUntil.delete(id);
+      // #1007: the turns a usage limit stopped, at its reset; only where something is still unseen, as for a build below.
+      for (const [k, w] of [...limitWaiting]) {
+        if (w.until > nowMs) continue;
+        limitWaiting.delete(k);
+        if (d.wakesFromPeerOnly?.(w.conversationId) !== true && d.delivery.members(w.conversationId).some((m) => m.id === w.agentId) && d.delivery.unseen(w.agentId, w.conversationId, 1).length > 0) scheduler.wake(w.agentId, w.conversationId, w.asked);
       }
       if (buildWaiting.size > 0 && !d.imagesBuilding?.()) {
         const waiting = [...buildWaiting.values()];

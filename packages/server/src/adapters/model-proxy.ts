@@ -5,6 +5,9 @@
 // - Only allow-listed methods and paths on the provider's own host; redirects are never followed.
 // - Errors carry no request headers. Every call is audited per agent and rate-limited.
 
+import { resumeLabel } from "../ports.js";
+
+export { resumeLabel };
 export const ANTHROPIC_API = "https://api.anthropic.com";
 export const MODEL_BODY_MAX = 32 * 1024 * 1024;
 export const MODEL_CALLS_PER_MINUTE = 300;
@@ -292,8 +295,12 @@ export interface ModelProxyDeps {
   onUnreachable?: () => void;
   /** The container's agent service and its token. */
   base: string; agentToken: string;
-  /** Commander item 3b: told the provider's status for each answer that came back (the turn uses a 429 to name a usage limit). */
-  onUpstreamStatus?: (status: number) => void;
+  /** Commander item 3b: told the provider's status for each answer that came back (the turn uses a 429 to name a usage limit).
+   *  #1007: with a 429, also when the provider's limit resets (ms since epoch), from its headers or the cooldown already running. */
+  onUpstreamStatus?: (status: number, resumeAt?: number) => void;
+  /** #1007: the provider's cooldown after a 429, shared by all its agents (see createProviderCooldown), and the key in it
+   *  (the account the agent's calls use). While it runs, calls are refused here without reaching the provider. */
+  cooldown?: ProviderCooldown; cooldownKey?: string;
   agentId: string;
   /** The model the agent was hired with, for the model lock. */
   hiredModel: string;
@@ -304,7 +311,8 @@ export interface ModelProxyDeps {
   rules: ModelRules;
   /** Per-agent limits, shared across turns (see createModelLimiter). */
   limiter: ModelLimiter;
-  audit?: (agentId: string, detail: string) => void;
+  /** `repeatKey` (#1007): rows with the same key are one event (a provider's 429s during one cooldown); the sink may collapse them into one row with a count. */
+  audit?: (agentId: string, detail: string, repeatKey?: string) => void;
   /** One JSON line per upstream call (see modelCallLine); the server log. Never a body, key or header value but retry-after. */
   log?: (line: string) => void;
   /** Restricted turns: the most output tokens one call may ask for. The request is rewritten down to it (and extended thinking dropped, which needs a larger budget). */
@@ -351,6 +359,63 @@ export function createModelLimiter(now: () => number = Date.now, perMinute = MOD
   };
 }
 
+/** #1007: how long a provider stays cooled down after a 429 that names no reset, and the longest cooldown a header may ask for. */
+export const COOLDOWN_DEFAULT_MS = 60_000;
+export const COOLDOWN_MAX_MS = 7 * 24 * 3600_000;
+
+/** #1007: after a provider answers 429, every agent on the same account waits until the limit resets instead of each retrying on its own. */
+export interface ProviderCooldown {
+  /** When the cooldown on `key` ends, while it runs; undefined when there is none. */
+  until(key: string): number | undefined;
+  /** Starts or extends the cooldown on `key` to `untilMs`. `gen` names this cooldown (the same while it runs); `fresh` is true when it was not running. */
+  trip(key: string, untilMs: number): { gen: number; fresh: boolean };
+  /** The running cooldown's generation on `key`, or undefined. */
+  gen(key: string): number | undefined;
+}
+/** Module-wide, so a generation names one cooldown across every provider's (the audit sink is shared). */
+let cooldownGens = 0;
+export function createProviderCooldown(now: () => number = Date.now): ProviderCooldown {
+  const m = new Map<string, { until: number; gen: number }>();
+  const live = (key: string) => { const c = m.get(key); if (c && c.until > now()) return c; if (c) m.delete(key); return undefined; };
+  return {
+    until: (key) => live(key)?.until,
+    gen: (key) => live(key)?.gen,
+    trip(key, untilMs) {
+      const c = live(key);
+      if (c) { c.until = Math.max(c.until, untilMs); return { gen: c.gen, fresh: false }; }
+      const gen = ++cooldownGens; m.set(key, { until: untilMs, gen });
+      return { gen, fresh: true };
+    },
+  };
+}
+
+/** #1007: when a 429's limit resets, from retry-after (seconds or an HTTP date) or the rate-limit reset headers (epoch seconds or
+ *  RFC 3339); the latest reset named wins. Nothing usable: now + COOLDOWN_DEFAULT_MS. Never more than COOLDOWN_MAX_MS away. */
+export function resetAt(h: Headers, now: number): number {
+  const at = (v: string | null, secondsAreDelta: boolean): number | undefined => {
+    const s = v?.trim();
+    if (!s) return undefined;
+    if (/^[0-9]{1,12}(\.[0-9]+)?$/.test(s)) { const n = Number(s); return secondsAreDelta || n < 1e9 ? now + n * 1000 : n * 1000; }
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? t : undefined;
+  };
+  const named = [at(h.get("retry-after"), true)];
+  for (const k of ["anthropic-ratelimit-unified-reset", "anthropic-ratelimit-requests-reset", "anthropic-ratelimit-tokens-reset", "anthropic-ratelimit-input-tokens-reset", "anthropic-ratelimit-output-tokens-reset", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"]) {
+    const v = h.get(k);
+    // OpenAI's x-ratelimit-reset-* are durations like "6m0s" / "20ms": read those as a delta.
+    const dur = v && /^([0-9]+(\.[0-9]+)?(ms|h|m|s))+$/.test(v.trim()) ? durationMs(v.trim()) : undefined;
+    named.push(dur !== undefined ? now + dur : at(v, false));
+  }
+  const ok = named.filter((t): t is number => t !== undefined && t > now);
+  const t = ok.length ? Math.max(...ok) : now + COOLDOWN_DEFAULT_MS;
+  return Math.min(t, now + COOLDOWN_MAX_MS);
+}
+function durationMs(s: string): number {
+  let ms = 0;
+  for (const [, n, u] of s.matchAll(/([0-9]+(?:\.[0-9]+)?)(ms|h|m|s)/g)) ms += Number(n) * ({ h: 3600_000, m: 60_000, s: 1000, ms: 1 } as Record<string, number>)[u!]!;
+  return ms;
+}
+
 /** Handles one model_request: always ends by answering the container (the provider's answer, or a refusal). */
 export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal: AbortSignal): Promise<void> {
   const auth = { Authorization: `Bearer ${d.agentToken}` };
@@ -373,6 +438,14 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
   if (!credential) return refuse(503, "the provider is not signed in");
   const target = d.rules.upstream(l.path, l.headers, credential);
   if ("refused" in target) return refuse(503, target.refused);
+  // #1007: the provider said its limit was reached: nobody on this account calls it again before the reset.
+  const ck = d.cooldownKey ?? "", cooled = d.cooldown?.until(ck);
+  if (cooled !== undefined) {
+    const message = `the provider's usage limit was reached; it resumes at ${resumeLabel(cooled)}`;
+    d.onUpstreamStatus?.(429, cooled);
+    d.audit?.(d.agentId, `refused 429 ${l.method} ${l.path.split("?")[0]?.slice(0, 120)}: ${message}`, `429:${d.cooldown!.gen(ck)}`);
+    return reply(429, "application/json", JSON.stringify({ type: "error", error: { type: "rate_limit_error", message } }));
+  }
   if (!d.limiter.take(d.agentId)) return refuse(429, "too many model calls from this agent; slow down");
   const prev = lastOutcome.get(d.limiter)?.get(d.agentId);
   const retried = prev !== undefined && prev.path === l.path.split("?")[0] && (prev.status >= 429 || prev.status === 0);
@@ -404,10 +477,13 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
     // A redirect would carry the real credential elsewhere: never followed, and its target is not passed on either.
     if (up.status >= 300 && up.status < 400) { await up.body?.cancel(); return refuse(502, "the provider answered with a redirect, which is refused"); }
     const gone = droppedBetas(l.headers);
-    d.audit?.(d.agentId, `${l.method} ${l.path.split("?")[0]} ${up.status} ${Date.now() - started}ms${gone.length ? ` (dropped beta ${gone.join(",")})` : ""}`);
+    // #1007: a 429 puts the provider (this account) on one cooldown until its reset; the 429s of that cooldown are one audit event.
+    const resume = up.status === 429 ? resetAt(up.headers, Date.now()) : undefined;
+    const tripped = resume !== undefined ? d.cooldown?.trip(ck, resume) : undefined;
+    d.audit?.(d.agentId, `${l.method} ${l.path.split("?")[0]} ${up.status} ${Date.now() - started}ms${gone.length ? ` (dropped beta ${gone.join(",")})` : ""}`, ...(tripped ? [`429:${tripped.gen}`] : []));
     const headersMs = Date.now() - started, retryAfter = up.headers.get("retry-after");
     remember(up.status);
-    d.onUpstreamStatus?.(up.status);
+    if (resume !== undefined) d.onUpstreamStatus?.(up.status, d.cooldown?.until(ck) ?? resume); else d.onUpstreamStatus?.(up.status);
     // The answer's bytes are counted as they pass (counts and times only): a call that hangs shows whether upstream went quiet or kept sending.
     let bytes = 0, firstByteMs: number | undefined, lastByteMs: number | undefined;
     const shaped = up.body && up.ok && d.rules.transformResponse ? up.body.pipeThrough(d.rules.transformResponse(l.path)) : up.body;
