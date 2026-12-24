@@ -66,9 +66,12 @@ export function RelaxedChatBar({ relaxed, canChange, onSet, onSignedOut }: {
             <label key={m}><input type="radio" name="chat-relaxed" data-testid={`chat-relaxed-${m}`} checked={pick === m} onChange={() => { setPick(m); setAsking(false); setError(undefined); }} /> {RELAXED_CHAT_TEXT.modes[m]}</label>
           ))}
           {asking ? (
-            <div className="confirm-card" role="alert" data-testid="chat-relaxed-confirm">
-              {pick === "default" ? <p data-testid="chat-relaxed-confirm-why">{RELAXED_CHAT_TEXT.followRelaxes}</p> : null}
-              <p>{SAFETY_TEXT.risk}</p>
+            <div className="confirm-card" data-testid="chat-relaxed-confirm">
+              {/* #298 [automapal-orcie-fe-3]: the alert is the words only; a live region around the buttons reads them out too. */}
+              <div className="confirm-text" role="alert" data-testid="chat-relaxed-confirm-text">
+                {pick === "default" ? <p data-testid="chat-relaxed-confirm-why">{RELAXED_CHAT_TEXT.followRelaxes}</p> : null}
+                <p>{SAFETY_TEXT.risk}</p>
+              </div>
               <div className="row">
                 <button type="button" className="danger" data-testid="chat-relaxed-confirm-yes" onClick={() => void save(pick)}>{tr("relaxedChat.confirm")}</button>
                 <button type="button" data-testid="chat-relaxed-confirm-no" onClick={() => setAsking(false)}>{tr("common.cancel")}</button>

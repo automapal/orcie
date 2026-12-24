@@ -87,8 +87,9 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
         {readOnly ? <p className="admin-sub" data-testid="host-agents-first-owner">{HOST_TEXT.firstOwner}</p> : null}
         <p className="admin-sub">{tr("settings.host.sub")}</p>
         {confirming ? (
-          <div className="confirm-card" role="alert" data-testid="host-agents-confirm" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } }}>
-            <p id={riskId}>{HOST_TEXT.risk}</p>
+          // #298 [automapal-orcie-fe-3]: the alert is the warning only (a live region read out with its buttons says "Turn on Cancel" too).
+          <div className="confirm-card" data-testid="host-agents-confirm" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } }}>
+            <p id={riskId} role="alert" data-testid="host-agents-confirm-text">{HOST_TEXT.risk}</p>
             <div className="row">
               <button type="button" className="danger" data-testid="host-agents-confirm-yes" aria-describedby={riskId} aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.host.confirm")}</button>
               <button type="button" data-testid="host-agents-confirm-no" ref={noRef} aria-describedby={riskId} aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
