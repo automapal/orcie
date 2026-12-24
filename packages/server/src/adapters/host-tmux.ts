@@ -55,7 +55,7 @@ export function privateTempFiles(dir: string): { write(text: string): string; re
 }
 
 /** Writes the settings file fresh and read-only (0400): an old one is removed first, so the agent can't have edited it in between. */
-export function writeHostSettings(dir: string, o: { node: string; preHook: string; postHook: string }): string {
+export function writeHostSettings(dir: string, o: { node: string; nodeArgs?: readonly string[]; preHook: string; postHook: string }): string {
   const p = join(dir, "settings.json");
   rmSync(p, { force: true });
   writeFileSync(p, JSON.stringify(hostSettings(o), null, 2), { mode: 0o400, flag: "wx" });
