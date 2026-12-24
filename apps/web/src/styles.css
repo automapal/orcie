@@ -2012,7 +2012,9 @@ h1[tabindex="-1"]:focus, p[tabindex="-1"]:focus { outline: none; } /* #463: a pa
 .xi-card legend { font-weight: 600; margin-bottom: 4px; }
 .xi-field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; }
 .xi-field input, .xi-field select { max-width: 420px; }
-.xi-warn { margin: 0 0 6px 24px; color: var(--warn, #9a5b00); font-size: 13px; }
+/* #183 [automapal-orcie-frontend]: --warn is the dot's amber (2.3:1 on white); --warn-text reads 4.5:1 in both schemes. */
+.xi-warn { margin: 0 0 6px 24px; color: var(--warn-text); font-size: 13px; }
+.xi-card [tabindex="-1"]:focus { outline: none; } /* #183: a heading or line focused by script after a step, not a control */
 .xi-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .xi-warn-flat { margin-left: 0; }
 .xi-download { display: inline-flex; align-items: center; min-height: 36px; padding: 0 16px; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
