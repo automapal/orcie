@@ -30,7 +30,7 @@ import { leaveStartFolder } from "./safe-cwd.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
 import { runningAsBinary, selfArgs } from "./self-spawn.js";
 import { rootMeansServer, serverSetup, serverStartRefusal, serverUninstall, unitPath, type ServerIo } from "./server-install.js";
-import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync as rmSyncFs, realpathSync, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
 import { childEnv, findOnPath, hostPlatform, launcherSpawn, openUrlCommand, spawnPlan, userSid } from "../adapters/platform.js";
 import { delimiter } from "node:path";
@@ -254,7 +254,7 @@ const serverIo = (): ServerIo => ({
   platform: process.platform, arch: process.arch, uid: process.getuid?.(), interactive: process.stdin.isTTY === true,
   launcher: launcherFrom(process.env, root), root,
   path: unitPath(dirname(process.execPath)),
-  exists: (p) => existsSync(p), stat: (p) => { try { const st = statSync(p); return { uid: st.uid, mode: st.mode }; } catch { return undefined; } }, read: (p) => { try { return readFileSync(p, "utf8"); } catch { return undefined; } },
+  exists: (p) => existsSync(p), stat: (p) => { try { const st = statSync(p); return { uid: st.uid, mode: st.mode }; } catch { return undefined; } }, realpath: (p) => { try { return realpathSync(p); } catch { return undefined; } }, read: (p) => { try { return readFileSync(p, "utf8"); } catch { return undefined; } },
   write: (p, c, m) => { writeFileSync(p, c, { mode: m }); chmodSync(p, m); },
   mkdir: (p, m) => { mkdirSync(p, { recursive: true, mode: m }); },
   remove: (p, rec) => rmSyncFs(p, { recursive: rec === true, force: true }),

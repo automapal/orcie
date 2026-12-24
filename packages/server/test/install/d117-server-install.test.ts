@@ -13,7 +13,7 @@ import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { serverStartRefusal, systemBin } from "../../src/cli/server-install.js";
 import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../../src/cli/server-install.js";
 import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
-import { unitDocker, unitPath } from "../../src/cli/server-install.js";
+import { isSnap, unitDocker, unitPath } from "../../src/cli/server-install.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
 function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string; lanLink?: string; lanLinkRun?: { code: number; stdout: string } } = {}) {
@@ -115,6 +115,33 @@ describe("#213 snap Docker is refused, and the unit's PATH has no /snap/bin", ()
     expect(unitDocker({ path: "bin::/usr/bin", exists: has("bin/docker", "/docker") })).toBeUndefined();
     expect(unitDocker({ path: "/usr/bin:/bin", exists: has("/snap/bin/docker") })).toBeUndefined();
   });
+  // QA nit on #1080 (be #4727, be-3 #4744): a link in the unit's folders to the snap's docker passed `--version` under sudo.
+  it("setup with a link on the unit's PATH to the snap's docker: refuses, names the link, and changes nothing", async () => {
+    const w = world({ path: unitPath("/opt/orcie/node/bin"), files: { "/usr/local/bin/docker": "", "/snap/bin/docker": "" },
+      realpath: (p) => (p === "/usr/local/bin/docker" || p === "/snap/bin/docker" ? "/usr/bin/snap" : p) });
+    w.files.delete("/usr/bin/docker");
+    expect(await serverSetup(w.io, { yes: true })).toBe(1);
+    const said = w.out.join("\n");
+    expect(said).toMatch(/Docker here is the snap \(\/usr\/local\/bin\/docker is a link to \/usr\/bin\/snap\)/);
+    expect(said).toMatch(/apt install docker\.io/);
+    expect(said).toMatch(/Nothing changed\./);
+    expect(w.ran).toEqual([]);
+    expect(w.files.has(SERVER_UNIT_FILE)).toBe(false);
+  });
+  it("setup with a link on the unit's PATH to a real docker goes ahead", async () => {
+    const w = world({ path: unitPath("/opt/orcie/node/bin"), files: { "/usr/local/bin/docker": "" },
+      realpath: (p) => (p === "/usr/local/bin/docker" ? "/usr/bin/docker" : p) });
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(w.ran).toContain("/usr/local/bin/docker --version");
+  });
+  it("isSnap: snapd's launcher or a file in a mounted snap, nothing else", () => {
+    expect(isSnap("/usr/bin/snap")).toBe(true);
+    expect(isSnap("/snap/docker/2932/bin/docker")).toBe(true);
+    expect(isSnap("/usr/bin/docker")).toBe(false);
+    expect(isSnap("/usr/bin/snapper")).toBe(false);
+    expect(isSnap("/home/snap-user/docker")).toBe(false);
+    expect(isSnap(undefined)).toBe(false);
+  });
   it("a docker on the unit's PATH that fails --version is refused as not installed", async () => {
     const w = world({ fail: (c, a) => c === "/usr/bin/docker" && a[0] === "--version" });
     expect(await serverSetup(w.io, { yes: true })).toBe(1);
@@ -125,6 +152,7 @@ describe("#213 snap Docker is refused, and the unit's PATH has no /snap/bin", ()
     const src = readFileSync(new URL("../../src/cli/orcie.ts", import.meta.url), "utf8");
     expect(src).toMatch(/path: unitPath\(dirname\(process\.execPath\)\),/);
     expect(src).not.toContain('"/usr/local/sbin"');
+    expect(src).toMatch(/realpath: \(p\) => \{ try \{ return realpathSync\(p\); \} catch \{ return undefined; \} \},/);
   });
 });
 
