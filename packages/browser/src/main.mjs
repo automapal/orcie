@@ -17,6 +17,7 @@ import { holdAllows, holdHosts, navigateAllowed } from "./hold.mjs";
 import { COVERED, createCacheHold } from "./nocache.mjs";
 import { createFillGuard } from "./fillguard.mjs";
 import { createDownloads, dropSaved, listSaved, readSaved } from "./downloads.mjs";
+import { keepSessionCookies } from "./profile.mjs";
 
 const DISPLAY = ":99", PROXY = 9223;
 /** The egress proxy container, the only thing this sidecar's network reaches (set by the server; host:port). */
@@ -105,6 +106,8 @@ function supervise(name, cmd, args, env = {}) {
 const chromiumArgs = () => {
   // A crash leaves lock files that stop the next start.
   try { for (const f of readdirSync(PROFILE)) if (f.startsWith("Singleton")) rmSync(`${PROFILE}/${f}`, { force: true }); } catch { /* none */ }
+  // #635: a restart (after the idle sweep, an upgrade) would drop the owner's session-only sign-in cookies; keep them.
+  keepSessionCookies(PROFILE);
   // The sandbox stays on (the container's seccomp profile allows its namespaces); never --no-sandbox. CDP over a pipe (fds 3
   // and 4), never a TCP port. All traffic goes to the egress proxy container, loopback included; WebRTC cannot go around it,
   // and the sidecar's --internal network has no other way out anyway.

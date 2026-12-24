@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { chromium, expect, test, type BrowserContext } from "@playwright/test";
 // The server's own sidecar manager (a domain file with no adapter imports), never a copy here.
 import { createBrowserSidecars } from "../../server/src/domain/browser-sidecars";
+// The sidecar's own profile seed, run by main.mjs before each Chromium start (#635 reopened).
+import { keepSessionCookies } from "../../browser/src/profile.mjs";
 
 // #635 [automapal-orcie-fe-2]: the owner signs in to a site while holding the agent's browser for a help request, hands it back,
 // and the agent's next navigate must be signed in the first time. The sidecar here is a real Chromium on a persistent profile
@@ -87,6 +89,62 @@ test("#635: a sign-in made while the owner holds the browser survives hand-back;
     now += IDLE_MS;
     await sidecars.sweep();
     expect(removed).toEqual(["a"]);
+  } finally {
+    await ctx?.close().catch(() => undefined);
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+// #635 reopened [automapal-orcie-be-3] (12-24, with #663 on main): the owner signs in, hands back, and the agent is idle past the
+// idle time. The sweep removes the sidecar (a clean close since #663) and the next lease starts a new Chromium on the same
+// profile, like the container's. A default profile deletes session-only cookies on every start, so the sign-in is gone while
+// the site's persistent cookies survive. The sidecar's start seeds the profile (keepSessionCookies) so they are kept, and no
+// old tab comes back. Full Chromium here: the headless shell keeps no Preferences, so it can't show this.
+test("#635: a sign-in survives the idle sweep and a fresh Chromium on the same profile; no old tab is restored", async () => {
+  const profile = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "p635-restart-"));
+  let now = Date.parse("2026-12-24T10:00:00Z");
+  let ctx: BrowserContext | undefined;
+  const starts: string[] = [], removed: string[] = [], opened: string[][] = [];
+  const sidecars = createBrowserSidecars({
+    clock: { now: () => new Date(now) },
+    idleMs: IDLE_MS, readyMs: 30_000,
+    busy: () => false,
+    port: {
+      async startBrowser(id) {
+        starts.push(id);
+        keepSessionCookies(profile); // what main.mjs runs before it spawns Chromium
+        ctx = await chromium.launchPersistentContext(profile, { channel: "chromium", headless: true });
+        await new Promise((r) => setTimeout(r, 500)); // a restored tab would open by now
+        opened.push(ctx.pages().map((p) => p.url()));
+      },
+      async removeBrowser(id) { removed.push(id); await ctx?.close(); ctx = undefined; },
+      async browserControl() { return ctx ? { pages: ctx.pages().length } : undefined; },
+      async freeMemoryMb() { return undefined; },
+    },
+  });
+  const page = async () => ctx!.pages()[0] ?? await ctx!.newPage();
+  try {
+    const help = await sidecars.lease("a");
+    expect(help.ok).toBe(true);
+    const owner = await page();
+    await owner.goto(`${siteUrl}/login`);
+    await expect(owner.locator("h1")).toHaveText("Signed in");
+    help.release();
+
+    // Hand-back, then no turn for longer than the idle time: the sweep removes the sidecar, as it should (D62).
+    sidecars.touch("a");
+    for (let i = 0; i < 25; i++) { now += 30_000; await sidecars.sweep(); }
+    expect(removed).toEqual(["a"]);
+
+    // The next turn: a fresh Chromium on the same profile, and its first navigate is signed in.
+    const next = await sidecars.lease("a");
+    expect(next.ok).toBe(true);
+    expect(starts).toEqual(["a", "a"]);
+    expect((opened[1] ?? []).filter((u) => u.startsWith(siteUrl)), "no tab of the last session is restored").toEqual([]);
+    const agent = await page();
+    await agent.goto(siteUrl);
+    await expect(agent.locator("h1")).toHaveText("Signed in", { timeout: 2_000 });
+    next.release();
   } finally {
     await ctx?.close().catch(() => undefined);
     rmSync(profile, { recursive: true, force: true });
