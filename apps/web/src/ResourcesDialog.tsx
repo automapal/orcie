@@ -2,7 +2,7 @@
 // from the earlier Orcie "Resources and model" dialog (model picker, sliders with a number box beside each, whole CPUs and
 // whole GB, bounds from the container engine): plain JSX and CSS classes only.
 import { ModelSelect } from "./ModelSelect";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ApiError, type LocalEndpointModels } from "./api";
 import { endpointOptions, pickEndpoint } from "./localModels";
 import { DISK_HEADROOM_GB, DISK_SIZES_GB, type ProviderAccount, type ResourceHostView } from "./contract";
@@ -124,7 +124,9 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
 
   const minGb = host ? host.memoryMinMb / 1024 : 1, maxGb = host ? host.memoryMaxMb / 1024 : 1;
   // Without the limits only the model (or provider) can change; CPU and memory stay as they are.
-  const valid = !host ? loaded : Number.isInteger(cpus) && Number.isInteger(gb) && cpus >= host.cpusMin && cpus <= host.cpusMax && gb >= minGb && gb <= maxGb;
+  const cpusOk = !host || (Number.isInteger(cpus) && cpus >= host.cpusMin && cpus <= host.cpusMax);
+  const gbOk = !host || (Number.isInteger(gb) && gb >= minGb && gb <= maxGb);
+  const valid = !host ? loaded : cpusOk && gbOk;
   // D100: another provider goes with one of its own models, together; the agent's memory and work carry over.
   const canMove = !switching && providers.some((p) => p.id !== ownProvider && p.signedIn);
   const moving = canMove && provider !== undefined && provider !== ownProvider;
@@ -159,6 +161,21 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
     if (p) setModel(p.defaultModel);
   }
   const changed = Object.keys(change).length > 0 && !(moving && !("providerId" in change));
+  // #232 [automapal-orcie-fe-4]: the disk sizes are one radio group, so one Tab stop (the chosen size); the arrow keys move to the
+  // next size that fits, wrapping, and pick it.
+  function diskKey(e: ReactKeyboardEvent<HTMLDivElement>) {
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (step === 0) return;
+    e.preventDefault();
+    const radios = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    const at = radios.indexOf(document.activeElement as HTMLButtonElement);
+    for (let i = 1; i < radios.length; i++) {
+      const next = radios[(at + step * i + radios.length * i) % radios.length]!;
+      if (next.disabled) continue;
+      next.focus(); next.click();
+      return;
+    }
+  }
   const shrinking = disk !== undefined && current.diskGb !== undefined && disk < current.diskGb;
   const tooSmall = (gb: number) => current.diskUsedGb !== undefined && current.diskUsedGb + DISK_HEADROOM_GB > gb;
   async function saveDisk() {
@@ -239,7 +256,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
               <span className="res-pair">
                 <input type="range" data-testid="resources-cpus-range" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label={tr("res.cpu")}
                   onChange={(e) => setCpus(Number(e.target.value))} disabled={busy || moving} />
-                <input type="number" className="res-num" data-testid="resources-cpus" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label={tr("res.cpuNumber")}
+                <input type="number" className="res-num" data-testid="resources-cpus" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label={tr("res.cpuNumber")} aria-invalid={!cpusOk} aria-describedby={cpusOk ? undefined : "res-invalid"}
                   onChange={(e) => setCpus(Number(e.target.value))} disabled={busy || moving} />
               </span>
             </label>
@@ -248,14 +265,14 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
               <span className="res-pair">
                 <input type="range" data-testid="resources-memory-range" min={minGb} max={maxGb} step={1} value={gb} aria-label={tr("res.memoryGb")}
                   onChange={(e) => setGb(Number(e.target.value))} disabled={busy || moving} />
-                <input type="number" className="res-num" data-testid="resources-memory" min={minGb} max={maxGb} step={1} value={gb} aria-label={tr("res.memoryNumber")}
+                <input type="number" className="res-num" data-testid="resources-memory" min={minGb} max={maxGb} step={1} value={gb} aria-label={tr("res.memoryNumber")} aria-invalid={!gbOk} aria-describedby={gbOk ? undefined : "res-invalid"}
                   onChange={(e) => setGb(Number(e.target.value))} disabled={busy || moving} />
               </span>
             </label>
             <p className="res-note" data-testid="resources-host">{tr("res.host", { cpus: host.cpus, mem: Math.round(host.memoryMb / 102.4) / 10, max: maxGb })}</p>
               </>
             ) : null}
-            {host && !valid ? <p className="error" data-testid="resources-invalid">{tr("res.invalid")}</p> : null}
+            {host && !valid ? <p className="error" id="res-invalid" data-testid="resources-invalid">{tr("res.invalid")}</p> : null}
           </>
         ) : null}
         {current.diskGb !== undefined && disk !== undefined ? (
@@ -269,9 +286,9 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
                 <span data-testid="resources-disk-used">{tr("res.diskUsed", { used: current.diskUsedGb, total: current.diskGb })}</span>
               </div>
             ) : <p className="res-note" data-testid="resources-disk-used">{tr("res.diskNoUse", { total: current.diskGb, name })}</p>}
-            <div className="res-presets" role="radiogroup" aria-label={tr("res.diskSize")}>
+            <div className="res-presets" role="radiogroup" aria-label={tr("res.diskSize")} onKeyDown={diskKey}>
               {DISK_SIZES_GB.map((gb) => (
-                <button key={gb} type="button" role="radio" className="chip" data-testid={`resources-disk-${gb}`} aria-checked={disk === gb}
+                <button key={gb} type="button" role="radio" className="chip" data-testid={`resources-disk-${gb}`} aria-checked={disk === gb} tabIndex={disk === gb ? 0 : -1}
                   disabled={anyBusy || (gb < current.diskGb! && tooSmall(gb))} title={gb < current.diskGb! && tooSmall(gb) ? tr("res.diskNoFit") : undefined}
                   onClick={() => { setDisk(gb); setDiskError(undefined); }}>{tr("res.gb", { gb })}{gb === current.diskGb ? tr("res.now") : ""}</button>
               ))}
