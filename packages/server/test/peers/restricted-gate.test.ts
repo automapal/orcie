@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { containerGateTurns, containerProbes, dockerNamespaceOf, gateAllowed, runContainerGate, gateDeps, GATE_TOOL_RESULT, resolveAgentId } from "../../src/adapters/restricted-gate.js";
 import { RESTRICTED_UNSUPPORTED } from "../../src/adapters/claude-provider.js";
+import { createProviderCooldown } from "../../src/adapters/model-proxy.js";
 import type { ContainerRuntime } from "../../src/ports.js";
 
 const dirs: string[] = [];
@@ -221,5 +222,57 @@ describe("runContainerGate (what the script runs)", () => {
     expect(none).toMatchObject({ exit: 2 });
     expect((none as { message: string }).message).toContain("--workspace");
     expect(await make({ state: "running" }).run({ credentials: { get: () => undefined } })).toMatchObject({ exit: 2 });
+  });
+});
+
+describe("[automapal-orcie-be-3] the gate's cooldown and model-call audit", () => {
+  const id = "0123456789abcdef01234567", B = JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 100, messages: [{ role: "user", content: "q" }] });
+  /** An agent service whose turn asks for one model call (`provider`, `path`); counts what reaches the provider. */
+  const agentService = (provider: string, path: string) => {
+    const enc = new TextEncoder();
+    let answered: (() => void) | undefined;
+    const seen = { upstream: 0, statuses: [] as Array<string | null> };
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      const u = new URL(url);
+      if (u.pathname === "/capabilities") return new Response(JSON.stringify({ restricted: true }));
+      if (u.pathname === "/turn") {
+        const done = new Promise<void>((r) => { answered = r; });
+        return new Response(new ReadableStream({ async start(c) { c.enqueue(enc.encode(nd({ type: "model_request", id, provider, method: "POST", path, headers: { "content-type": "application/json" }, length: B.length }))); await done; c.close(); } }), { headers: { "X-Orcie-Restricted": "1" } });
+      }
+      if (u.pathname.startsWith("/modelbody/")) return new Response(B);
+      if (u.pathname.startsWith("/modelresponse/")) { seen.statuses.push(new Headers(init?.headers).get("x-orcie-status")); answered?.(); return new Response("{}"); }
+      seen.upstream++;
+      return new Response('{"ok":true}', { headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    return { fetchFn, seen };
+  };
+
+  it("runContainerGate uses the cooldown it is given (one for every --repeat run) and hands each model call's line to modelAudit", async () => {
+    const d = mkdtempSync(join(tmpdir(), "orcie-gate-")); dirs.push(d);
+    const db = new DatabaseSync(join(d, "orcie.db"));
+    db.exec("CREATE TABLE agents (workspace_id TEXT, id TEXT, name TEXT)"); db.exec("INSERT INTO agents VALUES ('acc','answerer','answerer')"); db.close();
+    const secrets: Record<string, string> = { "agent/answerer": "agent-token-1234567890", "provider/claude": "sk-ant-oat01-fake" };
+    const cooldown = createProviderCooldown();
+    const { gen } = cooldown.trip("", Date.now() + 600_000); // an earlier run's 429 on the owner's default account
+    const s = agentService("anthropic", "/v1/messages?beta=true");
+    const audits: Array<[string, string, string | undefined]> = [];
+    const r = await runContainerGate({
+      dataDir: d, workspace: "acc", container: "answerer", model: "sonnet", credentials: { get: (k, n) => secrets[`${k}/${n}`] },
+      exec: async (argv) => ({ code: 0, stderr: "", stdout: argv.join(" ").includes("hostname") ? "h1\n" : "" }),
+      runtimeFor: () => runtime, containerNameOf: (ns, a) => `${ns}-${a}`, fetch: s.fetchFn, cooldown, modelAudit: (a, line, k) => audits.push([a, line, k]),
+      runChecks: async (turns, o) => { await turns("check", o.model, 5000); return [{ name: "x", ok: true, detail: "ok" }]; },
+    });
+    expect(r).toMatchObject({ exit: 0 });
+    expect(s.seen.upstream).toBe(0);
+    expect(s.seen.statuses).toEqual(["429"]);
+    expect(audits).toEqual([["answerer", expect.stringMatching(/^refused 429 POST \/v1\/messages: the provider's usage limit was reached; it resumes at /), `429:${gen}`]]);
+  });
+
+  it("a refused model call's audit line never carries the query string, a header or a credential", async () => {
+    const s = agentService("openai", "/v1/messages?beta=true&token=leak-q-123");
+    const audits: string[] = [];
+    await containerGateTurns({ agentId: "answerer", deps: gateDeps({ runtime, agentToken: () => "agent-token-1234567890", credential: () => "sk-ant-oat01-not-used", fetch: s.fetchFn, modelAudit: (_a, line) => audits.push(line) }) })("go", "sonnet", 5000);
+    expect(s.seen.upstream).toBe(0);
+    expect(audits).toEqual(["refused 403 POST /v1/messages: this agent's provider is Anthropic"]);
   });
 });

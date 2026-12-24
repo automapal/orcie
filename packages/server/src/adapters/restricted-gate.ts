@@ -147,6 +147,9 @@ export async function runContainerGate(o: {
   dataDir: string; workspace: string; container: string; model: string; exec: Exec; fetch?: typeof fetch; runChecks: RunChecks;
   credentials: { get(kind: "agent" | "provider", name: string): string | undefined };
   runtimeFor: (namespace: string, exec: Exec) => ContainerRuntime; containerNameOf: (namespace: string, agentId: string) => string;
+  /** [automapal-orcie-be-3] The Claude cooldown to use, so the script's --repeat runs share one (a 429 in run 1 stops run 2's calls);
+   *  and the sink for each model call's audit line (method, path without its query, status; never a header or credential). */
+  cooldown?: ProviderCooldown; modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
 }): Promise<{ exit: 2; message: string } | { exit: 0 | 1; header: string; results: GateResult[] }> {
   const agentId = resolveAgentId(o.dataDir, o.workspace, o.container);
   if (!agentId) return { exit: 2, message: `no single agent "${o.container}" in workspace "${o.workspace}" of that data folder (pass --workspace <id> if the stack's workspace is not "${o.workspace}")` };
@@ -160,7 +163,7 @@ export async function runContainerGate(o: {
     const runtime = o.runtimeFor(ns, o.exec);
     const info = await runtime.inspect(agentId);
     if (info.state !== "running") throw new Error(`the agent's container is ${info.state === "missing" ? "not found" : "not running"}: wake the agent once from its chat so the server starts it, then run this again`);
-    const deps = gateDeps({ runtime, agentToken: (id) => o.credentials.get("agent", id), credential: () => o.credentials.get("provider", "claude"), ...(o.fetch ? { fetch: o.fetch } : {}) });
+    const deps = gateDeps({ runtime, agentToken: (id) => o.credentials.get("agent", id), credential: () => o.credentials.get("provider", "claude"), ...(o.fetch ? { fetch: o.fetch } : {}), ...(o.cooldown ? { cooldown: o.cooldown } : {}), ...(o.modelAudit ? { modelAudit: o.modelAudit } : {}) });
     const probes = containerProbes(o.exec, name);
     results = await o.runChecks(containerGateTurns({ agentId, deps }), { model: o.model, host: await probes.host(), listDirs: probes.listDirs });
   } catch (e) {

@@ -44,6 +44,13 @@ if (saveDir) mkdirSync(saveDir, { recursive: true });
 let run = 0;
 const saver = (digest) => (t) => { if (!saveDir) return; writeFileSync(join(saveDir, `run${run}-turn${t.check}.json`), JSON.stringify({ run, variant: variant ?? "none", argvDigest: digest, ...t, ...(saveRaw ? { raw: rawLines } : {}) }, null, 2)); };
 let allResults = [];
+// [automapal-orcie-be-3] Container mode: one Claude cooldown for every --repeat run (after a 429 the later calls are refused locally
+// with the reset time), and each model call's audit line on stderr; one cooldown's 429s (same repeat key) print once.
+const gateModel = container === undefined ? undefined : await (async () => {
+  const { createProviderCooldown } = await import("../packages/server/dist/adapters/model-proxy.js");
+  const shown = new Set();
+  return { cooldown: createProviderCooldown(), modelAudit: (agentId, detail, repeatKey) => { if (repeatKey && shown.has(repeatKey)) return; if (repeatKey) shown.add(repeatKey); console.error(`model.call ${agentId}: ${detail}`); } };
+})();
 for (run = 1; run <= repeat; run++) {
 let results;
 if (container === undefined) {
@@ -85,7 +92,7 @@ if (container === undefined) {
   const credentials = openFileCredentials(dataDir, workspace);
   const r = await gate.runContainerGate({
     dataDir, workspace, container, model: arg("--model", "sonnet"), exec: cliExec(arg("--docker", "docker")), credentials, runChecks: (t, o) => runChecks(t, { ...o, onTurn: saver("container") }),
-    runtimeFor: (namespace, exec) => createDockerRuntime({ workspaceId: namespace, exec }), containerNameOf: containerName,
+    runtimeFor: (namespace, exec) => createDockerRuntime({ workspaceId: namespace, exec }), containerNameOf: containerName, ...gateModel,
   });
   if (r.exit === 2) { console.error(r.message); process.exit(2); }
   console.log(r.header);

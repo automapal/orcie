@@ -125,4 +125,13 @@ describe("#1007 follow-up: createHostWiring shares the Claude cooldown and audit
       expect(rows.map((r) => r.replace(/\d+ms/, "Nms"))).toEqual(["model.call POST /v1/messages 429 Nms", expect.stringMatching(/^model\.call refused 429 POST \/v1\/messages: the provider's usage limit was reached/)]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+  it("[automapal-orcie-be-3] a refused call's audit line never carries the path's query string", async () => {
+    const w = world([{ status: 200 }]);
+    w.d.enabled = () => false;
+    const key = w.keys.issue("h1");
+    const r = await hostModelCall(w.d, { method: "POST", path: "/v1/messages?beta=true&token=leak-q-123", headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": key }, body: good() }, new AbortController().signal);
+    expect(r.status).toBe(403);
+    expect(w.audits).toEqual([{ id: "h1", line: "refused 403 POST /v1/messages: host agents are turned off in Settings" }]);
+    expect(w.sent()).toBe(0);
+  });
 });
