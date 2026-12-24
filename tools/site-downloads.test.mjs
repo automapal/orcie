@@ -20,14 +20,16 @@ test("the binary names are the ones scripts/install.sh downloads", () => {
   assert.deepEqual(MACHINES.map((m) => m.id), ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"]);
 });
 
-test("a full release: a button and a sha256 for each machine and the package", () => {
+test("a full release: a button and a sha256 for each Linux server and the package, and no Mac row (owner #1172)", () => {
   const html = render(filesOf(release(ALL), SUMS));
-  for (const n of ALL) {
+  for (const n of ALL.filter((n) => !n.includes("darwin"))) {
     assert.ok(html.includes(`href="${REL}${n}" download`), n);
     assert.ok(html.includes(`<code>${SUMS[n]}</code>`), `${n} sha256`);
   }
-  assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 5);
+  assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 3);
+  assert.doesNotMatch(html, /darwin|macOS|Mac\b|Windows/);
   assert.ok(html.includes(`<code>${INSTALL}</code>`));
+  assert.equal(INSTALL, "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup");
   assert.ok(html.startsWith(START) && html.endsWith(END));
   assert.doesNotMatch(html, /<script|\son[a-z]+=|javascript:/i);
   assert.doesNotMatch(html, /No single binary/);
@@ -36,8 +38,8 @@ test("a full release: a button and a sha256 for each machine and the package", (
 test("a release without binaries (like 0.1.238): no buttons for them, the package and the one-liner still there", () => {
   const html = render(filesOf(release(["orcie-1.2.3.tar.gz"]), SUMS));
   assert.equal((html.match(/class="btn dl-btn"/g) ?? []).length, 1);
-  assert.equal((html.match(/No single binary in 1\.2\.3 yet/g) ?? []).length, 4);
-  for (const m of MACHINES) assert.ok(html.includes(m.label), m.label);
+  assert.equal((html.match(/No single binary in 1\.2\.3 yet/g) ?? []).length, 2);
+  for (const m of MACHINES) assert.equal(html.includes(m.label), m.id.startsWith("linux-"), m.label);
   assert.ok(html.includes(`<code>${INSTALL}</code>`));
 });
 

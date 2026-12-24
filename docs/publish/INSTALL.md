@@ -95,11 +95,12 @@ installer, so install with the installer, not with npm. Two commands, over SSH:
 
 ```sh
 curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh
-sudo orcie setup --name=<name> --port=<port>
+sudo orcie setup
 ```
 
-Run as root, the installer puts Orcie in `/opt/orcie` and the command in `/usr/local/bin`, and says so. `--server` is
-always headless. Plain `sudo orcie setup` on Linux stops and points you to `--server`. To check the release yourself
+Run as root, the installer puts Orcie in `/opt/orcie` and the command in `/usr/local/bin`, and says so. Plain
+`sudo orcie setup` on Linux is the server setup (D147), always headless; `--server` is the same, and `--name=<name>`
+and `--port=<port>` (default 8088) are optional. To check the release yourself
 before anything runs, get it, check it, and run the `install.sh` inside it instead:
 
 ```sh
@@ -111,7 +112,7 @@ curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz.sha256
 sha256sum -c orcie-$v.tar.gz.sha256        # must say: OK
 tar -xzf orcie-$v.tar.gz
 sudo sh orcie-$v/install.sh --version $v
-sudo orcie setup --name=<name> --port=<port>
+sudo orcie setup
 ```
 
 The installer downloads that release again and checks it against the same sha256 before it writes anything. It uses your
