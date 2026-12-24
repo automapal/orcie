@@ -39,7 +39,7 @@ describe("site/download.html", () => {
     // owner #1172: only the server install, as two lines, and no desktop, npm or Homebrew way. [automapal-orcie-frontend]
     expect(html).toContain("<code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup</code>");
     expect(html.match(/install\.sh \| sudo sh\nsudo orcie setup/g)).toHaveLength(1);
-    expect(html).toContain("| ORCIE_MIRROR=automapal sudo sh</code>");
+    expect(html).toContain("| sudo ORCIE_MIRROR=automapal sh</code>");
     expect(html).toContain("sudo sh orcie-$v/install.sh --version $v</code>");
     expect(html).not.toMatch(/\| sh\b|npm install|brew install|--name=|--port=|Mac\b|macOS|Windows|darwin/);
     const fp = /^RELEASE_KEY_FP="([^"]+)"/m.exec(sh)?.[1];

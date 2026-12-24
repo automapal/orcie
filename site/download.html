@@ -74,7 +74,7 @@ sudo orcie setup</code></pre>
 
       <h3>Where GitHub can't be reached</h3>
       <p>The installer falls back to the Orcie mirror by itself. To use the mirror from the start:</p>
-      <pre tabindex="0" aria-label="Mirror install command"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | ORCIE_MIRROR=automapal sudo sh</code></pre>
+      <pre tabindex="0" aria-label="Mirror install command"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo ORCIE_MIRROR=automapal sh</code></pre>
       <p class="muted">From the mirror it installs only what the release's checksum list names, and only if that list is signed by the Orcie release key (below).</p>
     </section>
 
