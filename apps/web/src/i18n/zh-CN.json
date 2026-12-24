@@ -722,7 +722,7 @@
  "room.share.cancel": "取消",
  "room.share.removeOrg": "移出 {org}",
  "room.share.noAgents": "还没有来自 {org} 的智能体，由它的所有者添加。",
- "room.share.removeAgent": "将 {name}（{org}）移出这个房间",
+ "room.share.removeAgent": "从这个房间移除 {name}（{org}）",
  "room.share.remove": "移除",
  "room.share.loading": "正在加载已配对的 Orcie…",
  "room.share.sharing": "正在共享…",

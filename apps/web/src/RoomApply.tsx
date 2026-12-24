@@ -1,6 +1,6 @@
 // C4 r2: joining a shared room by Orcie identifier. Guest: a form (Settings → Other Orcies) that asks another Orcie to let this one
 // into a room. Host: the waiting invites and applications (Needs you), each with Accept and Decline. Plain JSX, text only.
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api, type PendingRoomRequest } from "./api";
 import { useT, t } from "./i18n";
 import { tryAgainText } from "./notEncrypted";
@@ -34,8 +34,10 @@ export function RoomApplyForm({ api, onSignedOut }: { api: Api; onSignedOut: () 
   const [identifier, setIdentifier] = useState("");
   const [roomId, setRoomId] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [error, setError] = useState<{ readonly text: string; readonly badId: boolean } | undefined>(undefined);
   const [sent, setSent] = useState(false);
+  // #209 [automapal-orcie-frontend]: a refusal is tied to the boxes (aria-describedby), and a bad identifier marks that box invalid.
+  const errorId = `${useId()}-error`;
   // #198 [automapal-orcie-fe-4]: Send is disabled while sending, so focus fell to the page. After a send the cleared form starts
   // again at the first box; after a refusal focus goes back to Send.
   const box = useRef<HTMLFormElement>(null);
@@ -44,7 +46,7 @@ export function RoomApplyForm({ api, onSignedOut }: { api: Api; onSignedOut: () 
     e.preventDefault();
     setBusy(true); setError(undefined); setSent(false);
     try { await api.applyToRoom(identifier.trim(), roomId.trim()); focusAfter({ testid: "room-apply-identifier" }); setSent(true); setIdentifier(""); setRoomId(""); }
-    catch (err) { focusAfter({ testid: "room-apply-send" }); if (err instanceof SignedOutError) onSignedOut(); else if (!twoStep(err)) setError(roomApplyErrorText(err)); }
+    catch (err) { focusAfter({ testid: "room-apply-send" }); if (err instanceof SignedOutError) onSignedOut(); else if (!twoStep(err)) setError({ text: roomApplyErrorText(err), badId: err instanceof ApiError && err.code === "bad_identifier" }); }
     finally { setBusy(false); }
   }
   return (
@@ -52,15 +54,18 @@ export function RoomApplyForm({ api, onSignedOut }: { api: Api; onSignedOut: () 
       <h3 className="room-apply-heading">{tr("roomApply.heading")}</h3>
       <label htmlFor="room-apply-identifier">{tr("roomApply.identifier")}</label>
       <input id="room-apply-identifier" data-testid="room-apply-identifier" value={identifier} autoComplete="off" autoCapitalize="none" spellCheck={false}
+        aria-invalid={error?.badId || undefined} aria-describedby={error ? errorId : undefined}
         onChange={(e) => { setIdentifier(e.target.value); setError(undefined); setSent(false); }} />
       <label htmlFor="room-apply-room">{tr("roomApply.room")}</label>
       <input id="room-apply-room" data-testid="room-apply-room" value={roomId} autoComplete="off" autoCapitalize="none" spellCheck={false}
+        aria-describedby={error ? errorId : undefined}
         onChange={(e) => { setRoomId(e.target.value); setError(undefined); setSent(false); }} />
       <div className="row">
         <button type="submit" className="primary" data-testid="room-apply-send" disabled={busy || identifier.trim() === "" || roomId.trim() === ""}>{busy ? tr("roomApply.sending") : tr("roomApply.send")}</button>
       </div>
-      {sent ? <p className="admin-ok" role="status" data-testid="room-apply-sent">{tr("roomApply.sent")}</p> : null}
-      {error ? <p className="error" role="alert" data-testid="room-apply-error">{error}</p> : null}
+      {/* #209: the live region stays in the page so "sent" is read out when it is filled in. */}
+      <div role="status">{sent ? <p className="admin-ok" data-testid="room-apply-sent">{tr("roomApply.sent")}</p> : null}</div>
+      {error ? <p className="error" role="alert" id={errorId} data-testid="room-apply-error">{error.text}</p> : null}
     </form>
   );
 }
@@ -72,6 +77,7 @@ export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onS
   const [busy, setBusy] = useState<{ id: number; accept: boolean } | undefined>(undefined);
   const [error, setError] = useState<{ id: number; text: string } | undefined>(undefined);
   const focusAfter = useFocusAfter();
+  const errIds = useId();
   const load = useCallback(async () => {
     try { setRows((await api.pendingRoomRequests()) ?? []); }
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); }
@@ -117,6 +123,8 @@ export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onS
         {rows.map((r) => {
           const untilText = expiresIn(r.expiresAt);
           const mine = busy?.id === r.id;
+          // #209: a refusal on this row is read with its Accept and Decline, where focus is left.
+          const why = error?.id === r.id ? `${errIds}-${r.id}` : undefined;
           return (
             <li key={r.id} className="invite-card" data-testid="room-pending-row" data-id={r.id} data-kind={r.kind}>
               <p>{tr(r.kind === "apply" ? "roomPending.apply" : "roomPending.invite", { who: r.org ? `${r.org} (${r.identifier})` : r.identifier, room: r.title ?? r.roomId })}</p>
@@ -130,12 +138,12 @@ export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onS
                 </div>
               ) : null}
               <div className="row">
-                <button type="button" className="primary" data-testid="room-pending-accept" disabled={mine} aria-busy={busy?.id === r.id && busy.accept}
+                <button type="button" className="primary" data-testid="room-pending-accept" disabled={mine} aria-busy={busy?.id === r.id && busy.accept} aria-describedby={why}
                   onClick={() => void answer(r, true)}>{mine && busy.accept ? tr("roomPending.accepting") : tr("roomPending.accept")}</button>
-                <button type="button" data-testid="room-pending-decline" disabled={mine} aria-busy={busy?.id === r.id && !busy.accept}
+                <button type="button" data-testid="room-pending-decline" disabled={mine} aria-busy={busy?.id === r.id && !busy.accept} aria-describedby={why}
                   onClick={() => void answer(r, false)}>{mine && !busy.accept ? tr("roomPending.declining") : tr("roomPending.decline")}</button>
               </div>
-              {error?.id === r.id ? <p className="error" role="alert" data-testid="room-pending-error">{error.text}</p> : null}
+              {error?.id === r.id ? <p className="error" role="alert" id={why} data-testid="room-pending-error">{error.text}</p> : null}
             </li>
           );
         })}
