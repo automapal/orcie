@@ -13,12 +13,15 @@ const fromSetup = process.argv.slice(2).includes("--from-setup"); // #180: `setu
 const unknown = process.argv.slice(2).find((a) => !a.startsWith("--name=") && a !== "--from-setup");
 if (unknown !== undefined) { console.error(`orcie connect: unknown option '${unknown}' (only --name=NAME)`); process.exit(2); }
 
+const tokenFile = join(dataDir, "service-token");
 let token: string;
-try { token = readFileSync(join(dataDir, "service-token"), "utf8").trim(); } catch {
+try { token = readFileSync(tokenFile, "utf8").trim(); } catch {
   console.error(`No service token in ${dataDir}. Is the server running? Start it with \`./orcie up\` first.`);
   process.exit(1);
 }
+// #1189: the server writes a new token at every start, so it is read again for every call (a restart after `wait` gave a 401).
 const post = async (path: string, body?: unknown) => {
+  try { token = readFileSync(tokenFile, "utf8").trim() || token; } catch { /* mid-write or gone: the last one read */ }
   const res = await fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   return { status: res.status, json: await res.json().catch(() => undefined) };
 };

@@ -41,12 +41,31 @@ const WHY: Record<string, string> = {
   refused: "The cloud refused the request. Run `orcie connect` again.",
 };
 const POLL_MS = 5000, LIFE_MS = 10 * 60_000 + 15_000;
+/** #1189: how long the first call keeps trying through a 401 or no answer, and how often. */
+export const SETTLE_MS = 20_000, SETTLE_STEP_MS = 1000;
+
+/**
+ * #1189: `orcie wait` checks only /api/health, which needs no token. Right after `setup --server` starts the unit, the server that
+ * answers can still be the first-run one on its way out, or one that restarts under the watchdog and writes a new service-token
+ * (new at every start). The token is read again for every call (connect.ts), so a 401 or no answer here is retried for a short while
+ * before it is reported. A token that is really wrong still ends in the same "refused" line, only SETTLE_MS later.
+ */
+async function firstCall(io: ConnectIo): Promise<{ status: number; json: unknown }> {
+  const until = io.now() + SETTLE_MS;
+  for (;;) {
+    let r: { status: number; json: unknown } | undefined, err: unknown;
+    try { r = await io.post("/api/2fa/local-status"); } catch (e) { err = e; }
+    if (r && r.status !== 401) return r;
+    if (io.now() >= until) { if (r) return r; throw err; }
+    await io.sleep(SETTLE_STEP_MS);
+  }
+}
 
 /** Returns the process exit code. */
 export async function runConnect(raw: ConnectIo, opts: ConnectOpts = {}): Promise<number> {
   const io: ConnectIo = opts.fromSetup ? { ...raw, log: (l) => raw.log(l.replace(RETRY, "")) } : raw;
   // Two-step first: the cloud address is on the internet, so it never serves an owner who has only a cloud account.
-  const st = await io.post("/api/2fa/local-status");
+  const st = await firstCall(io);
   if (st.status !== 200) { io.log(`The server refused (${st.status}). Is it running, and is it the one for this data folder?`); return 1; }
   let skippedTwoStep = false;
   if ((st.json as { enrolled?: boolean } | undefined)?.enrolled !== true) {
