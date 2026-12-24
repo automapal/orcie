@@ -67,6 +67,12 @@ export function RanModels({ models, name }: { models: readonly UsageModel[] | un
   );
 }
 
+/** #190: a radio group moves with the arrow keys (wrapping) and Home/End; one Tab stop, on the chosen range. */
+export function rangeKeyTarget(cur: UsageRange, key: string): UsageRange | undefined {
+  const i = USAGE_RANGES.indexOf(cur), n = USAGE_RANGES.length;
+  const j = key === "ArrowRight" || key === "ArrowDown" ? (i + 1) % n : key === "ArrowLeft" || key === "ArrowUp" ? (i - 1 + n) % n : key === "Home" ? 0 : key === "End" ? n - 1 : -1;
+  return j < 0 || j === i ? undefined : USAGE_RANGES[j];
+}
 /** 1234 → "1.2k", 2_500_000 → "2.5M". */
 export function compact(n: number): string {
   if (n < 1000) return String(n);
@@ -124,6 +130,7 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
     const label = r.ranProviderId ? accountLabels[`${r.ranProviderId}\u0000${r.providerAccountId}`] : undefined;
     return label ?? (r.providerAccountId === "default" ? tr("settings.usage.defaultAccount") : r.providerAccountId);
   };
+  const pick = (r: UsageRange) => { setOpen(undefined); setRange(r); };
   const names = (rows: readonly UsageLine[]) => new Map(rows.map((r) => [r.key, r.name]));
   return (
     <section className="usage-section" data-testid="usage-section" aria-labelledby="usage-title">
@@ -131,10 +138,17 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
       <p className="admin-sub">{USAGE_TEXT.intro}</p>
       <div className="seg usage-range" role="radiogroup" aria-label={tr("settings.usage.rangeLabel")}>
         {USAGE_RANGES.map((r) => (
-          <button key={r} type="button" role="radio" aria-checked={range === r} data-testid={`usage-range-${r}`} onClick={() => { setOpen(undefined); setRange(r); }}>{USAGE_TEXT.ranges[r]}</button>
+          <button key={r} type="button" role="radio" aria-checked={range === r} tabIndex={range === r ? 0 : -1} data-testid={`usage-range-${r}`} onClick={() => pick(r)}
+            onKeyDown={(e) => {
+              const to = rangeKeyTarget(range, e.key);
+              if (!to) return;
+              e.preventDefault();
+              pick(to);
+              (e.currentTarget.parentElement?.querySelector(`[data-testid="usage-range-${to}"]`) as HTMLElement | null)?.focus();
+            }}>{USAGE_TEXT.ranges[r]}</button>
         ))}
       </div>
-      {report === null ? <p className="admin-sub" data-testid="usage-loading">{tr("settings.usage.loading")}</p>
+      {report === null ? <p className="admin-sub" role="status" data-testid="usage-loading">{tr("settings.usage.loading")}</p>
         : report === undefined ? <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed}</p>
         : (
           <>

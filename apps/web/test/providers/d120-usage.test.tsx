@@ -4,7 +4,7 @@
 // (with the column headers described by it), and the old-server fallback when the four buckets are absent.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { UsageSection, compact, costText, totalTokensText, USAGE_TEXT } from "../../src/UsageSection";
+import { UsageSection, compact, costText, rangeKeyTarget, totalTokensText, USAGE_TEXT } from "../../src/UsageSection";
 import { usageReportOf, type UsageReport } from "../../src/api";
 
 const report: UsageReport = {
@@ -122,5 +122,37 @@ describe("#474 default account label", () => {
       await waitFor(() => expect(row).toHaveTextContent("默认"));
       expect(row).not.toHaveTextContent("Default");
     } finally { act(() => setLocale("en")); }
+  });
+});
+
+// #190 (QA-2 walk) [automapal-orcie-frontend]: the range radio group is one Tab stop and moves with the arrow keys, Home and End,
+// choosing as it moves; the loading line is a status so a screen reader hears it.
+describe("#190 range keys", () => {
+  it("rangeKeyTarget wraps and knows Home/End", () => {
+    expect(rangeKeyTarget("today", "ArrowRight")).toBe("7d");
+    expect(rangeKeyTarget("30d", "ArrowDown")).toBe("today");
+    expect(rangeKeyTarget("today", "ArrowLeft")).toBe("30d");
+    expect(rangeKeyTarget("7d", "ArrowUp")).toBe("today");
+    expect(rangeKeyTarget("7d", "End")).toBe("30d");
+    expect(rangeKeyTarget("7d", "Home")).toBe("today");
+    expect(rangeKeyTarget("today", "Home")).toBeUndefined();
+    expect(rangeKeyTarget("today", "Tab")).toBeUndefined();
+  });
+  it("one Tab stop, arrows choose and move focus, loading is a status", async () => {
+    const usage = vi.fn(async (r: string) => ({ ...report, range: r as UsageReport["range"] }));
+    render(<UsageSection api={{ usage } as never} onSignedOut={() => undefined} />);
+    expect(screen.getByTestId("usage-loading")).toHaveAttribute("role", "status");
+    await screen.findByTestId("usage-since");
+    const tabIndexes = () => ["today", "7d", "30d"].map((r) => screen.getByTestId(`usage-range-${r}`).tabIndex);
+    expect(tabIndexes()).toEqual([0, -1, -1]);
+    screen.getByTestId("usage-range-today").focus();
+    fireEvent.keyDown(screen.getByTestId("usage-range-today"), { key: "ArrowRight" });
+    expect(screen.getByTestId("usage-range-7d")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("usage-range-7d")).toHaveFocus();
+    expect(tabIndexes()).toEqual([-1, 0, -1]);
+    await waitFor(() => expect(usage).toHaveBeenLastCalledWith("7d"));
+    fireEvent.keyDown(screen.getByTestId("usage-range-7d"), { key: "End" });
+    expect(screen.getByTestId("usage-range-30d")).toHaveFocus();
+    await waitFor(() => expect(usage).toHaveBeenLastCalledWith("30d"));
   });
 });
