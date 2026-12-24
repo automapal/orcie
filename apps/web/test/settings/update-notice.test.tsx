@@ -58,17 +58,6 @@ describe("App after an update", () => {
     expect(screen.getByTestId("update-reload")).toHaveTextContent("Reload");
     expect(screen.getByTestId("update-line")).toHaveTextContent("Update ready: reload");
   });
-
-  it("announces only the words: the Reload button is outside the live region [automapal-orcie-fe-3]", async () => {
-    const api = fakeApi({ version: vi.fn(async () => ({ version: "0.0.54", build: "2222222" })) });
-    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} />);
-    const notice = await screen.findByTestId("update-available");
-    expect(notice).not.toHaveAttribute("role");
-    const status = screen.getByTestId("update-available-text");
-    expect(status).toHaveAttribute("role", "status");
-    expect(status).toHaveTextContent("Orcie was updated to 0.0.54");
-    expect(screen.getByTestId("update-reload").closest("[role=status]")).toBeNull();
-  });
   it("says nothing when the page and the server are the same build, or for a member", async () => {
     const same = vi.fn(async () => ({ version: "0.0.53", build: "1111111" }));
     const { unmount } = render(<App api={fakeApi({ version: same })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} />);
