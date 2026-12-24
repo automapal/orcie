@@ -1,0 +1,151 @@
+// #643 step 4 [automapal-orcie-be-4]: tools/release-binaries.sh, which makes the single Linux binaries a release attaches, and
+// release-brew.sh's use of it. Runs the real script in a repo copy whose tools/build-sea.sh is a stub that records what it was
+// given, against a local Node dist (file://) with fake tarballs: the host's node only answers -v.
+import * as cp from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+const BOUND = { timeout: 30_000, killSignal: "SIGKILL" as const, encoding: "utf8" as const };
+const run = (c: string, a: readonly string[], o: { env?: NodeJS.ProcessEnv } = {}) => cp.spawnSync(c, a, { ...BOUND, ...o });
+const repo = join(__dirname, "../../../..");
+const NODE_VERSION = /^NODE_VERSION="\$\{ORCIE_NODE_VERSION:-([0-9.]+)\}"/m.exec(readFileSync(join(repo, "scripts/install.sh"), "utf8"))![1]!;
+const HOST = `${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
+const V = "0.9.4", COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const tmps: string[] = [];
+afterEach(() => { for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true }); });
+const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); tmps.push(d); return d; };
+const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
+
+/** step 3's build-sea.sh takes ORCIE_SEA_TARGET_NODE; the stub writes a shell script instead of a binary, with one comment line per
+ *  input, or fails for FAIL_TARGET. The script answers --version as the binary does; RUN_SAYS / RUN_FAILS (read when it runs) change that. */
+const STUB = `#!/bin/sh
+# a stub of build-sea.sh (ORCIE_SEA_TARGET, ORCIE_SEA_TARGET_NODE)
+set -eu
+cd "$(dirname "$0")/.."
+[ "\${ORCIE_SEA_TARGET}" != "\${FAIL_TARGET:-}" ] || { echo "build-sea: stub failure" >&2; exit 1; }
+mkdir -p "$1"
+v="$(head -1 RELEASE)"
+{ echo '#!/bin/sh'; echo '[ -z "\${RUN_FAILS:-}" ] || { echo "SyntaxError: stub" >&2; exit 1; }'
+  printf '%s\\n' '[ "$1" = --version ] && echo "\${RUN_SAYS:-orcie '"$v"' (built from stub)}"'
+  echo "# target=$ORCIE_SEA_TARGET"; echo "# sea-node=$("$ORCIE_SEA_NODE" -v)"; echo "# target-node=$(head -1 "$ORCIE_SEA_TARGET_NODE")"
+  echo "# dist=$ORCIE_SEA_DIST"; echo "# web=$ORCIE_SEA_WEB"; echo "# release=$(tr '\\n' ' ' < RELEASE)"; } > "$1/orcie-server-$ORCIE_SEA_TARGET"
+`;
+const STEP1 = "#!/bin/sh\n# step 1: the host's server only\nmkdir -p \"$1\"; echo server > \"$1/orcie-server-linux-x64\"\n";
+
+function setup(buildSea = STUB) {
+  const d = tmp("orcie-relbin-");
+  const src = join(d, "src"), pkg = join(d, "pkg"), nd = join(d, "node", `v${NODE_VERSION}`);
+  for (const p of [join(src, "tools"), join(src, "scripts"), join(pkg, "packages/server/dist"), join(pkg, "apps/web/dist"), nd]) mkdirSync(p, { recursive: true });
+  copyFileSync(join(repo, "tools/release-binaries.sh"), join(src, "tools/release-binaries.sh"));
+  copyFileSync(join(repo, "scripts/install.sh"), join(src, "scripts/install.sh"));
+  writeFileSync(join(src, "tools/build-sea.sh"), buildSea); chmodSync(join(src, "tools/build-sea.sh"), 0o755);
+  const sums: string[] = [];
+  for (const p of new Set([HOST, "linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"])) {
+    const name = `node-v${NODE_VERSION}-${p}`, b = join(d, "t", name, "bin");
+    mkdirSync(b, { recursive: true });
+    writeFileSync(join(b, "node"), p === HOST ? `#!/bin/sh\necho v${NODE_VERSION}\n` : `node for ${p}`, { mode: 0o755 });
+    const r = run("tar", ["-czf", join(nd, `${name}.tar.gz`), "-C", join(d, "t"), name]);
+    expect(r.status, r.stderr).toBe(0);
+    sums.push(`${sha(join(nd, `${name}.tar.gz`))}  ${name}.tar.gz`);
+  }
+  writeFileSync(join(nd, "SHASUMS256.txt"), sums.join("\n") + "\n");
+  const go = (env: Record<string, string> = {}) => run("sh", [join(src, "tools/release-binaries.sh"), V, COMMIT, pkg, join(d, "bin")],
+    { env: { ...process.env, ORCIE_NODE_DIST: `file://${join(d, "node")}`, ...env } });
+  return { d, src, pkg, nd, out: join(d, "bin"), go };
+}
+
+describe("#643 step 4: tools/release-binaries.sh", () => {
+  it("makes orcie-<version>-linux-x64 and -linux-arm64, each with a .sha256 as install.sh reads it, from the package with the pinned Node", () => {
+    const s = setup();
+    writeFileSync(join(s.src, "RELEASE"), "kept\n");
+    const r = s.go();
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    expect(readdirSync(s.out).sort()).toEqual([`orcie-${V}-linux-arm64`, `orcie-${V}-linux-arm64.sha256`, `orcie-${V}-linux-x64`, `orcie-${V}-linux-x64.sha256`]);
+    for (const t of ["linux-x64", "linux-arm64"]) {
+      const b = join(s.out, `orcie-${V}-${t}`);
+      expect(readFileSync(`${b}.sha256`, "utf8")).toBe(`${sha(b)}  orcie-${V}-${t}\n`);
+      const got = readFileSync(b, "utf8");
+      expect(got).toContain(`target=${t}\n`);
+      expect(got).toContain(`sea-node=v${NODE_VERSION}\n`);
+      expect(got).toContain(t === HOST ? `target-node=#!/bin/sh` : `target-node=node for ${t}\n`);
+      expect(got).toContain(`dist=${join(s.pkg, "packages/server/dist")}\n`);
+      expect(got).toContain(`web=${join(s.pkg, "apps/web/dist")}\n`);
+      expect(got).toContain(`release=${V} ${COMMIT} \n`);
+      expect(r.stdout).toContain(`${b} ${sha(b)}`);
+    }
+    // The checkout's own RELEASE is put back.
+    expect(readFileSync(join(s.src, "RELEASE"), "utf8")).toBe("kept\n");
+    expect(existsSync(join(s.src, "RELEASE.binaries"))).toBe(false);
+  });
+
+  it("a Node tarball that doesn't match SHASUMS256.txt: nothing made, exit 1", () => {
+    const s = setup();
+    const t = join(s.nd, `node-v${NODE_VERSION}-linux-x64.tar.gz`);
+    writeFileSync(t, Buffer.concat([readFileSync(t), Buffer.from("x")]));
+    const r = s.go();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("didn't match Node's SHASUMS256.txt");
+    expect(existsSync(s.out)).toBe(false);
+    expect(existsSync(join(s.src, "RELEASE"))).toBe(false);
+  });
+
+  it("both or neither: one target's build failing leaves no binary, and no RELEASE in the checkout", () => {
+    for (const fail of ["linux-x64", "linux-arm64"]) {
+      const s = setup();
+      const r = s.go({ FAIL_TARGET: fail });
+      expect(r.status, fail).toBe(1);
+      expect(r.stderr).toContain(`the ${fail} binary was not made`);
+      expect(existsSync(s.out), fail).toBe(false);
+      expect(existsSync(join(s.src, "RELEASE")), fail).toBe(false);
+    }
+  });
+
+  it("runs this host's binary: one whose --version fails or names another version is never attached", () => {
+    if (!["linux-x64", "linux-arm64"].includes(HOST)) return;
+    for (const [env, says] of [[{ RUN_FAILS: "1" }, "binary doesn't start: SyntaxError: stub"], [{ RUN_SAYS: "orcie 0.9.3" }, "binary's --version said 'orcie 0.9.3', not orcie 0.9.4"]] as const) {
+      const s = setup();
+      const r = s.go(env);
+      expect(r.status, r.stdout).toBe(1);
+      expect(r.stderr).toContain(`the ${HOST} ${says}`);
+      expect(existsSync(s.out)).toBe(false);
+      expect(existsSync(join(s.src, "RELEASE"))).toBe(false);
+    }
+  });
+
+  it("a step-1 build-sea.sh (the host's server only): a note, exit 0, nothing made", () => {
+    const s = setup(STEP1);
+    const r = s.go();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(`note: no single binaries for ${V}`);
+    expect(existsSync(s.out)).toBe(false);
+  });
+
+  it("refuses a bad version or commit, and a package without the server or web build", () => {
+    const s = setup();
+    for (const [v, c] of [["0.9.4; rm -rf /", COMMIT], [V, "HEAD"]] as const) {
+      const r = run("sh", [join(s.src, "tools/release-binaries.sh"), v, c, s.pkg, s.out]);
+      expect(r.status).toBe(2);
+    }
+    rmSync(join(s.pkg, "apps/web/dist"), { recursive: true });
+    const r = s.go();
+    expect(r.status).toBe(1); expect(r.stderr).toContain("apps/web/dist");
+  });
+
+  it("release-brew makes them from the release checkout before the GitHub release, attaches them, and keeps them off the mirror", () => {
+    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const call = rb.indexOf('"$work/src/tools/release-binaries.sh" "$ver" "$sha" "$work/pkg" "$work/bin"');
+    const gh = rb.indexOf("gh release create");
+    expect(call).toBeGreaterThan(rb.indexOf('scripts/package-release.sh "$ver" "$work/pkg"'));
+    expect(call).toBeLessThan(gh);
+    expect(rb.slice(gh, rb.indexOf("\n", rb.indexOf("assets/LATEST", gh)))).toContain('${bin_files[@]+"${bin_files[@]}"}');
+    expect(rb).toContain('bin_files+=("bin/orcie-$ver-$p" "bin/orcie-$ver-$p.sha256")');
+    // A failure is a note, never the end of the release.
+    expect(rb.slice(call, gh)).toMatch(/\| shown \\\n\s+\|\| echo "note: no single binaries/);
+    // publish-mirror is given the tarball's folder only.
+    expect(rb).toContain('"$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh"');
+    expect(rb).not.toMatch(/publish-mirror\.sh[^\n]*work\/bin/);
+  });
+});
