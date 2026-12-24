@@ -7,6 +7,8 @@ import { copyText } from "./copyText";
 import { ApiError, SignedOutError, type Api, type InviteRow } from "./api";
 import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { until } from "./relativeTime";
+import { useFocusAfter, type FocusTo } from "./focusAfter";
+import { InlineConfirm } from "./InlineConfirm";
 import { t, useT } from "./i18n";
 
 export function inviteErrorText(e: unknown, when: "load" | "act" = "act"): string {
@@ -44,6 +46,9 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
   // D109: the invite's own join link, for someone who'd rather set a password than use Google. Shown once, kept only here.
   const [made, setMade] = useState<{ email: string; url: string } | undefined>(undefined);
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
+  // Board #232 [automapal-orcie-fe-4]: buttons that hide themselves hand focus on instead of dropping it on the page.
+  const focusAfter = useFocusAfter();
+  const inRow = (id: string, testid: string): FocusTo => ({ testid, row: id, rowTestid: "invite-row", rowAttr: "id" });
 
   const load = useCallback(async () => {
     try { setInvites(await api.invites()); }
@@ -68,7 +73,8 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
     if (await run(async () => { url = (await api.createInvite({ email: addr, ...grants.body() })).joinUrl; })) {
       setEmail(""); setCreating(false); setCopied("");
       setMade(url ? { email: addr, url } : undefined);
-    }
+      focusAfter({ testid: url ? "invite-join-url" : "invite-new" });
+    } else focusAfter({ testid: "invite-email" });
   }
 
   return (
@@ -85,8 +91,9 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
             <button type="button" className="primary" data-testid="invite-join-copy" onClick={() => { void Promise.resolve().then(() => copyText(made.url)).then(() => setCopied("ok"), () => setCopied("fail")); }}>{tr("common.copy")}</button>
           </div>
           <p className="admin-sub" data-testid="invite-join-once">{tr("people.invite.once")}</p>
-          {copied ? <p className={copied === "ok" ? "admin-ok" : "error"} role="status" data-testid="invite-join-copied">{tr(copied === "ok" ? "people.copied" : "people.copyFailed")}</p> : null}
-          <div className="req-options"><button type="button" data-testid="invite-join-done" onClick={() => { setMade(undefined); setCopied(""); }}>{tr("people.done")}</button></div>
+          {/* Mounted before its text, so "Copied" is read out. */}
+          <p className={copied === "ok" ? "admin-ok" : copied ? "error" : undefined} role="status" data-testid="invite-join-copied">{copied ? tr(copied === "ok" ? "people.copied" : "people.copyFailed") : ""}</p>
+          <div className="req-options"><button type="button" data-testid="invite-join-done" onClick={() => { setMade(undefined); setCopied(""); focusAfter({ testid: "invite-new" }); }}>{tr("people.done")}</button></div>
         </div>
       ) : null}
       {creating ? (
@@ -97,29 +104,34 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
           <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} />
           <div className="req-options">
             <button type="submit" className="primary" data-testid="invite-create" disabled={busy || email.trim() === ""}>{tr("people.invite.send")}</button>
-            <button type="button" data-testid="invite-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); }}>{tr("common.cancel")}</button>
+            <button type="button" data-testid="invite-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); focusAfter({ testid: "invite-new" }); }}>{tr("common.cancel")}</button>
           </div>
         </form>
-      ) : <button type="button" className="primary" data-testid="invite-new" onClick={() => setCreating(true)}>{tr("people.invite.new")}</button>}
+      ) : <button type="button" className="primary" data-testid="invite-new" onClick={() => { setCreating(true); focusAfter({ testid: "invite-email" }); }}>{tr("people.invite.new")}</button>}
       {invites === undefined ? null : invites.length === 0 ? <p className="admin-note" data-testid="invite-empty">{tr("people.invite.empty")}</p> : (
         <ul className="admin-list">
           {invites.map((i) => (
-            <li key={i.id} className="admin-row" data-testid="invite-row" data-status={i.status}>
+            <li key={i.id} className="admin-row" data-testid="invite-row" data-id={i.id} data-status={i.status}>
               <div className="admin-main">
                 <span className="admin-name" data-testid="invite-email-text">{i.email}</span>
                 <span className="admin-sub"><span data-testid="invite-status">{tr(WORD_KEY[i.status])}</span>{i.status === "open" ? ` · ${tr("people.expires", { when: until(i.expiresAt) })}` : ""}</span>
               </div>
               {i.status === "open" && editing === i.id && i.grants ? (
-                <EditInvite invite={i} grants={i.grants} rooms={rooms} busy={busy} onCancel={() => setEditing(undefined)}
-                  onSave={async (body) => { if (await run(() => api.editInvite(i.id, body))) setEditing(undefined); }} />
+                <EditInvite invite={i} grants={i.grants} rooms={rooms} busy={busy} onCancel={() => { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }}
+                  onSave={async (body) => {
+                    if (await run(() => api.editInvite(i.id, body))) { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }
+                    else focusAfter(inRow(i.id, "invite-edit-save"));
+                  }} />
               ) : i.status === "open" ? (
                 <div className="admin-actions">
-                  {i.grants && confirming !== i.id ? <button type="button" data-testid="invite-edit" disabled={busy} onClick={() => { setError(undefined); setEditing(i.id); }}>{tr("people.invite.edit")}</button> : null}
+                  {i.grants && confirming !== i.id ? <button type="button" data-testid="invite-edit" disabled={busy} onClick={() => { setError(undefined); setEditing(i.id); focusAfter(inRow(i.id, `access-role-${i.grants?.choice ?? "member"}`)); }}>{tr("people.invite.edit")}</button> : null}
                   {confirming === i.id
-                    ? <span className="admin-confirm"><span>{tr("people.invite.revokeAsk", { email: i.email })}</span>
-                        <button type="button" className="danger" data-testid="invite-revoke-confirm" disabled={busy} onClick={() => { setConfirming(undefined); void run(() => api.deleteInvite(i.id)); }}>{tr("people.revoke")}</button>
-                        <button type="button" onClick={() => setConfirming(undefined)}>{tr("common.cancel")}</button></span>
-                    : <button type="button" data-testid="invite-revoke" disabled={busy} onClick={() => setConfirming(i.id)}>{tr("people.revokeDots")}</button>}
+                    ? <InlineConfirm ask={tr("people.invite.revokeAsk", { email: i.email })} cancelTestid="invite-revoke-cancel" onCancel={() => { setConfirming(undefined); focusAfter(inRow(i.id, "invite-revoke")); }}>
+                        <button type="button" className="danger" data-testid="invite-revoke-confirm" disabled={busy} onClick={() => {
+                          setConfirming(undefined);
+                          void run(() => api.deleteInvite(i.id)).then((ok) => focusAfter(ok ? { testid: "invite-new" } : inRow(i.id, "invite-revoke")));
+                        }}>{tr("people.revoke")}</button></InlineConfirm>
+                    : <button type="button" data-testid="invite-revoke" disabled={busy} onClick={() => { setConfirming(i.id); focusAfter(inRow(i.id, "invite-revoke-cancel")); }}>{tr("people.revokeDots")}</button>}
                   {/* The picker can't show these choices (a member who may not post, or agents), so there's no Edit…: say why (lead). */}
                   {!i.grants && confirming !== i.id ? <span className="admin-sub invite-edit-why" data-testid="invite-edit-why">{tr("people.invite.editWhy")}</span> : null}
                 </div>
