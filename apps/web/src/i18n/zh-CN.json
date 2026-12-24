@@ -447,6 +447,7 @@
  "resLine.memory": "{size} 内存",
  "resLine.disk": "{gb} GB 磁盘",
  "resLine.diskUsed": "已用 {used} / {gb} GB 磁盘",
+ "resLine.diskAlmostFull": "已用 {used} / {gb} GB 磁盘，快满了",
  "resLine.line": "{cpu}，{memory}",
  "resLine.lineDisk": "{cpu}，{memory}，{disk}",
  "agent.res.nowModel": "{name} 现在有 {what} 和 {model}。",

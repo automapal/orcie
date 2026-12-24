@@ -17,7 +17,7 @@ import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
 import { activitySummary, builtinSummary, CONNECTOR_PROVIDERS, connectorName, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
-import { buildTurnPrompt, capWake, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, roomNoteBlock, ROOM_NOTE_CLEARED, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
+import { buildTurnPrompt, capWake, diskNote, classifyAsk, nameOnly, type WakeReason, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, roomNoteBlock, ROOM_NOTE_CLEARED, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** D129: how long a read of the sidecar's browser call counter may take before the turn is tainted instead (docker exec). */
@@ -136,6 +136,8 @@ export interface RouterDeps {
    * False: no browser note and no lease; the agent is told instead that its browser is off on this provider. Absent: true.
    */
   browserForProvider?: ((agentId: string) => boolean) | undefined;
+  /** #194: the agent's /data disk size and last reading of its use (no docker call); an ordinary turn says when it is almost full. */
+  diskSpace?: ((agentId: string) => { readonly diskGb?: number | undefined; readonly diskUsedGb?: number | undefined } | undefined) | undefined;
   /**
    * D129 rule 4: the sidecar bridge's tools/call counter for the agent (one per sidecar, never reset while it runs). Read for a
    * turn with a browser on a runner that isn't Claude Code: at the start (the baseline), before each platform tool call and at
@@ -652,7 +654,7 @@ export function createRouter(d: RouterDeps): Router {
       wakeWhy.delete(wakeKey);
       const run = kind === "room" || kind === "agent-pair" ? agentRun(conversationId) : { count: 0 };
       const senseRun = run.count >= AGENT_RUN_SENSE ? { count: run.count, ...(run.lastPersonAt ? { since: run.lastPersonAt.slice(0, 16).replace("T", " ") + " UTC" } : {}) } : undefined;
-      let prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}), ...(sendNote ? { roomNote: noteText || ROOM_NOTE_CLEARED } : {}) });
+      let prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, disk: diskNote(d.diskSpace?.(agentId)), note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, reason: wakeReason, ...(senseRun ? { agentRun: senseRun } : {}), ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}), ...(sendNote ? { roomNote: noteText || ROOM_NOTE_CLEARED } : {}) });
       let usedTools = false;
       let refusedRestricted = false;
       let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home

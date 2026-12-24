@@ -50,6 +50,18 @@ reads a host path the agent controls.
   shrink. If resize2fs says the files don't fit, `disk_too_small` and the old size; any other failure `disk_resize_failed`.
 - The size is stored per agent (`agents.disk_gb`, NULL = the install's default) and used by every later start.
 
+## Almost full (#194)
+
+- `diskAlmostFull` (contract): the last reading is 90% (`DISK_ALMOST_FULL`) of `diskGb` or more. Unknown size or use is never
+  almost full.
+- The agent: an ordinary turn (not a member or restricted one) starts with
+  `[Your disk (/data) is almost full: 18.4 of 20 GB used. Writes there fail with "No space left on device" once it is full.
+  Delete what you no longer need (caches, build output, old downloads), or ask the owner for a larger disk (Profile, Resources).]`
+  ("is full" at 100%). The router reads the size and the background reading through `diskSpace`; a turn never waits on
+  `docker exec`. When the disk is full the agent's tools see ENOSPC as usual; the note is how it knows why and what to do.
+- The owner: the DM header's resources line ends "19 of 20 GB disk used, almost full"; Resources has the use bar.
+- Tests: `packages/server/test/agent/disk-full-note.test.ts`, `apps/web/test/agents/agent-info.test.ts`.
+
 ## Not done yet
 
 - Checked on Colima (macOS, arm64) only; Docker Desktop needs a run. Linux: `setup --server` leaves the limit on, and sets `ORCIE_DISK_LIMIT=0` in the env file (with a note) when the box has no loop device support or Docker is rootless (#194). A real run on an Ubuntu/Debian VM is still needed: `ORCIE_DISK_DOCKER=1 ORCIE_DISK_IMAGE=<agent image> npx vitest run agent-disks.docker.test.ts`, then one agent start and a `dd` fill to ENOSPC.

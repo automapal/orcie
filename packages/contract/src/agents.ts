@@ -25,6 +25,12 @@ export interface AgentResources {
 export const DISK_SIZES_GB = [10, 20, 40] as const;
 /** A shrink must leave this much free beyond what is in use. */
 export const DISK_HEADROOM_GB = 1;
+/** #194: a /data disk is almost full at this share in use; the agent page warns and the agent's turn says so. */
+export const DISK_ALMOST_FULL = 0.9;
+/** #194: true when the last reading of /data is at DISK_ALMOST_FULL or more of its size; false when either is unknown. */
+export function diskAlmostFull(r: { readonly diskGb?: number | undefined; readonly diskUsedGb?: number | undefined }): boolean {
+  return r.diskGb !== undefined && r.diskUsedGb !== undefined && r.diskGb > 0 && r.diskUsedGb >= r.diskGb * DISK_ALMOST_FULL;
+}
 
 /** Claude's models (aliases the Claude CLI resolves to the current release). Per provider: PROVIDERS in providers.ts. */
 export const AGENT_MODELS = ["sonnet", "opus", "haiku"] as const;

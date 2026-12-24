@@ -455,6 +455,7 @@
  "resLine.memory": "{size} memory",
  "resLine.disk": "{gb} GB disk",
  "resLine.diskUsed": "{used} of {gb} GB disk used",
+ "resLine.diskAlmostFull": "{used} of {gb} GB disk used, almost full",
  "resLine.line": "{cpu}, {memory}",
  "resLine.lineDisk": "{cpu}, {memory}, {disk}",
  "agent.res.nowModel": "{name} now has {what} and {model}.",
