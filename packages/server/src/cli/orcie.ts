@@ -7,7 +7,6 @@ import { cleanOpenRouterKey } from "../adapters/openrouter-provider.js";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -28,6 +27,7 @@ import { vaultLeaks } from "./vault-leaks.js";
 import { disconnect, doctor, logs, recreate, restart } from "./fleet.js";
 import { leaveStartFolder } from "./safe-cwd.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
+import { runningAsBinary, selfArgs } from "./self-spawn.js";
 import { rootMeansServer, serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
@@ -140,7 +140,7 @@ const deps: Deps = {
   spawnServer: (env) => {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const fd = openSync(logFile(deps), "a", 0o600);
-    const child = spawn(process.execPath, ["--no-warnings", join(root, "packages/server/dist/main.js")], {
+    const child = spawn(process.execPath, selfArgs(join(root, "packages/server/dist/main.js")), {
       // windowsHide: a detached child gets its own console window on Windows otherwise (Windows audit B4).
       cwd: root, detached: true, windowsHide: true, stdio: ["ignore", fd, fd],
       // Nothing else from this shell is passed on; the 2FA settings, the config folder (where the server key lives) and the
@@ -167,7 +167,8 @@ const deps: Deps = {
   serverMode: process.env["ORCIE_SERVER_MODE"] === "1",
   nodeVersion: process.version,
   // Lead #200: the single binary (#643, Node's single executable application, or Bun) checks no Node.js version: it carries its own.
-  ownNode: typeof process.versions["bun"] === "string" || (() => { try { return (createRequire(import.meta.url)("node:sea") as { isSea(): boolean }).isSea(); } catch { return false; } })(),
+  ownNode: typeof process.versions["bun"] === "string" || runningAsBinary(),
+  bundled: runningAsBinary(),
   npmBin: join(dirname(process.execPath), "npm"),
   now: () => Date.now(),
   engineEnv: {
@@ -328,7 +329,7 @@ const run = async (): Promise<number> => {
       { const no = serverStartRefusal(process.env); if (no !== undefined) { console.log(no); return 1; } }
       let stop = false;
       for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stop = true; });
-      return watch(deps, { stopped: () => stop, ownFile: join(root, "packages/server/dist/cli/orcie.js") });
+      return watch(deps, { stopped: () => stop, ownFile: runningAsBinary() ? process.execPath : join(root, "packages/server/dist/cli/orcie.js") });
     }
     case "autostart": {
       const binDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", dirname(process.execPath)];

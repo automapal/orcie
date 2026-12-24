@@ -86,6 +86,8 @@ export interface Deps {
   readonly nodeVersion: string;
   /** Lead #200: the single binary (#643) carries its own Node.js, so setup and doctor don't check its version. */
   readonly ownNode?: boolean;
+  /** #643 step 2: the single binary, which carries the server's scripts itself: no packages/server/dist on disk to find or build. */
+  readonly bundled?: boolean;
   /** The npm next to Node.js, when known. Used by doctor for bundled Linux releases. */
   readonly npmBin?: string;
   readonly credentials: CredentialStore;
@@ -468,7 +470,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
     await hardenVm(engineIo(d, false), d.root, d.dataDir, { ask: true });
   }
   if (!(await d.portFree(s0.port))) { d.log(`Port ${s0.port} is in use by something else. Run \`${localCmd(d, "setup")}\` to choose another port.`); return 1; }
-  if (!existsSync(join(d.root, "packages/server/dist/main.js"))) { d.log(`The server is not built. Run \`${localCmd(d, "setup")}\`.`); return 1; }
+  if (!d.bundled && !existsSync(join(d.root, "packages/server/dist/main.js"))) { d.log(`The server is not built. Run \`${localCmd(d, "setup")}\`.`); return 1; }
   let s = s0;
   // D48: an install from before keeps its settings and gets its namespace now (its old containers are moved by the server).
   if (s.mode === "docker" && !s.dockerNamespace) { s = { ...s, dockerNamespace: namespaceFor(d.dataDir) }; writeSettings(d, s); }
@@ -671,7 +673,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   d.log("\nBuilding (this can take a few minutes the first time)...");
   let codexBuilt = false;
   let geminiBuilt = false;
-  for (const w of d.prebuilt ? [] : ["@orcie/contract", "@orcie/relay", "@orcie/web", "@orcie/server", ...(mode === "docker" ? ["@orcie/agent"] : [])]) {
+  for (const w of d.prebuilt || d.bundled ? [] : ["@orcie/contract", "@orcie/relay", "@orcie/web", "@orcie/server", ...(mode === "docker" ? ["@orcie/agent"] : [])]) {
     const r = await d.run("npm", ["run", "build", "-w", w], { cwd: d.root });
     if (r.code !== 0) { d.log(`Build failed for ${w}:\n${r.stderr.trim().split("\n").slice(-8).join("\n")}`); return 1; }
   }

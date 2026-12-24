@@ -282,6 +282,11 @@ describe("D114 per-turn settings", () => {
     expect(s.hooks.PreToolUse[0].hooks[0].command).toMatch(/^\/usr\/bin\/env -u NODE_OPTIONS .*-u DYLD_INSERT_LIBRARIES '\/opt\/homebrew\/bin\/node' '\/Users\/o\/Library\/Orcie'\\''s\/pre\.js' \|\| exit 2$/);
     expect(s.hooks.PostToolUse[0].hooks[0].command).not.toMatch(/exit 2/);
   });
+  it("#643: runs the hooks through the single executable's __hook", () => {
+    const s = hostSettings({ node: "/opt/orcie/orcie", nodeArgs: ["__hook"], preHook: "/d/pre.cjs", postHook: "/d/post.cjs" }) as any;
+    expect(s.hooks.PreToolUse[0].hooks[0].command).toMatch(/ '\/opt\/orcie\/orcie' '__hook' '\/d\/pre\.cjs' \|\| exit 2$/);
+    expect(s.hooks.PostToolUse[0].hooks[0].command).toMatch(/ '\/opt\/orcie\/orcie' '__hook' '\/d\/post\.cjs'$/);
+  });
 });
 
 describe("D114 one host turn", () => {

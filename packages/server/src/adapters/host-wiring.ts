@@ -18,6 +18,8 @@ export interface HostAgentsConfig {
   /** Absolute paths: the Claude Code CLI and the node that runs the hook scripts. */
   readonly claude: string;
   readonly node: string;
+  /** #643: arguments before the hook script (the single executable: ["__hook"]). */
+  readonly nodeArgs?: readonly string[];
   readonly tmux?: string;
   /** Tests: a fake tmux. */
   readonly runner?: HostRunner;
@@ -72,7 +74,7 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
   // One bridge per call site is cheap; the temp files go in the typing agent's own folder.
   const bridgeFor = (agentId: string) => createTmuxBridge({ runner, tempFile: tmpFor(agentId), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), ...(d.cfg.tmux ? { tmux: d.cfg.tmux } : {}), ...(d.linked ? { sessionOf: d.linked } : {}) });
   const bridge = new Proxy({} as ReturnType<typeof createTmuxBridge>, { get: (_t, prop: string) => (agentId: string, ...rest: unknown[]) => (bridgeFor(agentId) as unknown as Record<string, (...a: unknown[]) => unknown>)[prop]!(agentId, ...rest) });
-  const settings = (agentId: string) => writeHostSettings(hostAgentDir(d.dataDir, agentId), { node: d.cfg.node, preHook: hooks.pre, postHook: hooks.post });
+  const settings = (agentId: string) => writeHostSettings(hostAgentDir(d.dataDir, agentId), { node: d.cfg.node, ...(d.cfg.nodeArgs ? { nodeArgs: d.cfg.nodeArgs } : {}), preHook: hooks.pre, postHook: hooks.post });
   const inner = createHostSessions({
     bridge,
     launch(agentId) {

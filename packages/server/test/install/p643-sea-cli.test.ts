@@ -1,0 +1,226 @@
+// #643 step 2 [automapal-orcie-be-4]: the single executable is a whole orcie. tools/sea-launcher.cjs (its main) picks a bundle by
+// the arguments as the `orcie` wrapper picks a script, and Orcie's own self-spawns (the server from `orcie up`, the update check,
+// the watchdog) pass `__entry <name>` to process.execPath when that is the binary. The binary itself is built and run by
+// tools/test-build-sea.sh; this checks the pieces that decide what it runs. Step 3: the server-install part (serverPlan), the web
+// UI it writes to a cache folder (webCacheDir, extractWeb) and host agents' hooks (`__hook`).
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { launcherFrom } from "../../src/cli/autostart.js";
+import { entryName, runningAsBinary, selfArgs } from "../../src/cli/self-spawn.js";
+
+const root = join(__dirname, "../../../..");
+type Facts = { env: Record<string, string | undefined>; uid: number; user: string; platform: string; home: string; exe: string; envFile: string | null };
+const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
+  plan(argv: string[]): { exit: number; version?: true; err?: string } | { entry: string; args: string[]; cli: boolean } | { hook: string; args: string[] };
+  serverPlan(argv: string[], f: Facts): any;
+  webCacheDir(env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
+  extractWeb(dir: string, files: string[], read: (rel: string) => Buffer): string;
+  envLines(text: string): [string, string][];
+  COMMANDS: string[];
+  ENTRIES: string[];
+};
+
+describe("self-spawn: how Orcie starts its own scripts", () => {
+  it("is not the binary under vitest", () => expect(runningAsBinary()).toBe(false));
+  it("names a dist script by its path under dist, without .js", () => {
+    expect(entryName("/r/packages/server/dist/main.js")).toBe("main");
+    expect(entryName("/r/packages/server/dist/cli/orcie.js")).toBe("cli/orcie");
+    expect(entryName("C:\\r\\packages\\server\\dist\\cli\\update-check.js")).toBe("cli/update-check");
+  });
+  it("runs a script under Node, or the named bundle in the binary", () => {
+    expect(selfArgs("/r/packages/server/dist/main.js", [], false)).toEqual(["--no-warnings", "/r/packages/server/dist/main.js"]);
+    expect(selfArgs("/r/packages/server/dist/cli/update-check.js", ["/d"], false)).toEqual(["--no-warnings", "/r/packages/server/dist/cli/update-check.js", "/d"]);
+    expect(selfArgs("/r/packages/server/dist/main.js", [], true)).toEqual(["__entry", "main"]);
+    expect(selfArgs("/r/packages/server/dist/cli/orcie.js", ["watch"], true)).toEqual(["__entry", "cli/orcie", "watch"]);
+    expect(selfArgs("/r/packages/server/dist/main.js")).toEqual(["--no-warnings", "/r/packages/server/dist/main.js"]);
+  });
+  it("every bundle the binary can be asked for is a script it carries", () => {
+    for (const e of sea.ENTRIES) expect(existsSync(join(root, "packages/server/src", `${e}.ts`)), e).toBe(true);
+    for (const s of ["main", "cli/orcie", "cli/update-check", "cli/login-start"]) expect(sea.ENTRIES).toContain(s);
+  });
+});
+
+describe("autostart's launcher in the binary", () => {
+  it("is the binary itself (its units run `<binary> watch`), whatever ORCIE_LAUNCHER says", () => {
+    expect(launcherFrom({}, "/r", "linux", "/opt/orcie/orcie-server-linux-x64")).toBe("/opt/orcie/orcie-server-linux-x64");
+    expect(launcherFrom({ ORCIE_LAUNCHER: "/x/orcie" }, "/r", "darwin", "/opt/orcie/orcie")).toBe("/opt/orcie/orcie");
+  });
+  it("is unchanged out of the binary", () => {
+    expect(launcherFrom({}, "/r", "linux", undefined)).toBe(join("/r", "orcie"));
+    expect(launcherFrom({}, "/r", "linux")).toBe(join("/r", "orcie"));
+  });
+});
+
+describe("the binary's arguments (tools/sea-launcher.cjs plan)", () => {
+  const { plan } = sea;
+  it("runs the server with no arguments or `serve`, and refuses arguments to it", () => {
+    expect(plan([])).toEqual({ entry: "main", args: [], cli: false });
+    expect(plan(["serve"])).toEqual({ entry: "main", args: [], cli: false });
+    expect(plan(["serve", "--port", "1"])).toMatchObject({ exit: 2 });
+  });
+  it("prints the version", () => {
+    for (const a of ["--version", "-v", "version"]) expect(plan([a])).toEqual({ exit: 0, version: true });
+  });
+  it("runs the CLI for its commands, from the binary's folder, with the whole argv", () => {
+    expect(plan(["up"])).toEqual({ entry: "cli/orcie", args: ["up"], cli: true });
+    expect(plan(["public", "on"])).toEqual({ entry: "cli/orcie", args: ["public", "on"], cli: true });
+    expect(plan(["watch"])).toEqual({ entry: "cli/orcie", args: ["watch"], cli: true });
+    for (const h of ["help", "-h", "--help"]) expect(plan([h])).toEqual({ entry: "cli/orcie", args: ["help"], cli: true });
+  });
+  it("runs the commands with their own scripts as the wrapper does", () => {
+    expect(plan(["signin"])).toEqual({ entry: "cli/signin", args: [], cli: true });
+    expect(plan(["connect", "https://x.example", "code"])).toEqual({ entry: "cli/connect", args: ["https://x.example", "code"], cli: true });
+    expect(plan(["2fa-reset"])).toEqual({ entry: "cli/twofa-reset", args: [], cli: true });
+    expect(plan(["2fa", "enroll"])).toEqual({ entry: "cli/twofa-enroll", args: [], cli: true });
+    expect(plan(["2fa", "setup-code"])).toEqual({ entry: "cli/twofa-setup-code", args: [], cli: true });
+    expect(plan(["2fa"])).toMatchObject({ exit: 2 });
+    expect(plan(["2fa", "nope"])).toMatchObject({ exit: 2 });
+  });
+  it("runs a bundle by name for a self-spawn, and refuses one it does not carry", () => {
+    expect(plan(["__entry", "main"])).toEqual({ entry: "main", args: [], cli: false });
+    expect(plan(["__entry", "cli/update-check", "/d"])).toEqual({ entry: "cli/update-check", args: ["/d"], cli: false });
+    expect(plan(["__entry", "nope"])).toMatchObject({ exit: 2, err: expect.stringContaining("no bundle 'nope'") });
+    expect(plan(["__entry", "../main"])).toMatchObject({ exit: 2 });
+    expect(plan(["__entry"])).toMatchObject({ exit: 2 });
+  });
+  it("refuses an unknown command, and runs upgrade as the CLI (serverPlan decides)", () => {
+    expect(plan(["--serve"])).toMatchObject({ exit: 2, err: expect.stringContaining("unknown command '--serve'") });
+    expect(plan(["frobnicate"])).toMatchObject({ exit: 2 });
+    expect(plan(["upgrade", "--version", "1.2.3"])).toEqual({ entry: "cli/orcie", args: ["upgrade", "--version", "1.2.3"], cli: true });
+  });
+  it("runs a hook script by its absolute path, and refuses any other", () => {
+    expect(plan(["__hook", "/d/pre.cjs"])).toEqual({ hook: "/d/pre.cjs", args: [] });
+    expect(plan(["__hook", "/d/post.cjs", "a"])).toEqual({ hook: "/d/post.cjs", args: ["a"] });
+    expect(plan(["__hook", "pre.cjs"])).toMatchObject({ exit: 2, err: expect.stringContaining("absolute path") });
+    expect(plan(["__hook"])).toMatchObject({ exit: 2 });
+  });
+  it("knows the same commands as the orcie wrapper and bin/orcie.cjs", () => {
+    const wrapper = readFileSync(join(root, "orcie"), "utf8").split("\n").find((l) => /^\s+setup\|up\|/.test(l)) ?? "";
+    expect(sea.COMMANDS).toEqual(wrapper.trim().replace(/\)\s*;;\s*$/, "").split("|"));
+    const cjs = readFileSync(join(root, "bin/orcie.cjs"), "utf8").match(/const COMMANDS = (\[[^\]]*\])/)?.[1] ?? "[]";
+    expect(sea.COMMANDS).toEqual(JSON.parse(cjs));
+  });
+});
+
+describe("the binary's server-install part (tools/sea-launcher.cjs serverPlan)", () => {
+  const { serverPlan, envLines } = sea;
+  const exe = "/opt/orcie/releases/1.2.3/orcie";
+  const envFile = "ORCIE_DATA_DIR=/var/lib/orcie/data\nORCIE_WORKSPACE=main\r\nORCIE_PORT=8080\nORCIE_SERVER_MODE=docker\nOTHER=x\nORCIE_PORT=9\n";
+  const owner: Facts = { env: {}, uid: 1000, user: "ann", platform: "linux", home: "/home/ann", exe, envFile: null };
+  const server = (o: Partial<Facts> = {}): Facts => ({ ...owner, envFile, ...o });
+  const svc = (L: string, ...args: string[]) => ["runuser", "-u", "orcie", "--", "env", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", `ORCIE_LAUNCHER=${L}`, L, ...args];
+
+  it("reads an env file's KEY=value lines in order", () => {
+    expect(envLines("A=1\r\n# c\nB=x=y\n\nC=\n")).toEqual([["A", "1"], ["B", "x=y"], ["C", ""]]);
+  });
+  it("not a server install: the CLI with its data folder outside the binary's", () => {
+    expect(serverPlan(["up"], owner)).toEqual({ env: { ORCIE_DATA_DIR: "/home/ann/.local/share/automapal-orcie/default" }, mkdir: "/home/ann/.local/share/automapal-orcie/default" });
+    expect(serverPlan(["up"], { ...owner, env: { XDG_DATA_HOME: "/x" } }).env.ORCIE_DATA_DIR).toBe("/x/automapal-orcie/default");
+    expect(serverPlan(["up"], { ...owner, platform: "darwin", home: "/Users/ann" }).env.ORCIE_DATA_DIR).toBe("/Users/ann/Library/Application Support/automapal-orcie/default");
+    expect(serverPlan(["status"], { ...owner, env: { ORCIE_DATA_DIR: "/d" } })).toEqual({ env: {}, mkdir: "/d" });
+    for (const c of ["uninstall", "reset"]) expect(serverPlan([c], owner).mkdir).toBeUndefined();
+  });
+  it("refuses upgrade where there is no server install", () => {
+    expect(serverPlan(["upgrade"], owner)).toMatchObject({ exit: 1, err: expect.stringContaining("is for a server install") });
+    expect(serverPlan(["upgrade"], { ...owner, uid: 0, user: "root" })).toMatchObject({ exit: 1 });
+  });
+  it("the service user: the env file's service settings, the first line of each, never over the environment's", () => {
+    expect(serverPlan(["status"], server({ user: "orcie", home: "/var/lib/orcie" }))).toEqual({
+      env: { ORCIE_DATA_DIR: "/var/lib/orcie/data", ORCIE_WORKSPACE: "main", ORCIE_PORT: "8080", ORCIE_SERVER_MODE: "docker" }, mkdir: "/var/lib/orcie/data",
+    });
+    expect(serverPlan(["status"], server({ user: "orcie", env: { ORCIE_PORT: "1" } })).env).not.toHaveProperty("ORCIE_PORT");
+    expect(serverPlan(["status"], server({ user: "svc", env: { ORCIE_SERVER_USER: "svc" } })).env.ORCIE_WORKSPACE).toBe("main");
+  });
+  it("root runs a command again as the service user; anyone else is sent to sudo", () => {
+    expect(serverPlan(["status"], server({ uid: 0, user: "root" }))).toEqual({ exec: svc(exe, "status") });
+    expect(serverPlan(["logs", "-f"], server({ uid: 0, user: "root", env: { ORCIE_LAUNCHER: "/usr/local/bin/orcie" } }))).toEqual({ exec: svc("/usr/local/bin/orcie", "logs", "-f") });
+    expect(serverPlan(["status"], server())).toMatchObject({ exit: 1, err: "This Orcie runs as a system service; use sudo orcie status.\n" });
+  });
+  it("down, up and restart go through systemd, as root", () => {
+    const root = server({ uid: 0, user: "root" });
+    expect(serverPlan(["down"], root)).toEqual({ steps: [{ argv: ["systemctl", "stop", "orcie.service"] }, { argv: svc(exe, "down"), okIfOutput: "Nothing was running" }] });
+    const restart = { argv: ["systemctl", "restart", "orcie.service"] };
+    expect(serverPlan(["restart"], root)).toEqual({ steps: [restart, { argv: svc(exe, "wait") }] });
+    expect(serverPlan(["up"], root)).toEqual({ steps: [{ rm: "/var/lib/orcie/data/stopped" }, restart, { argv: svc(exe, "wait") }] });
+    expect(serverPlan(["up"], server({ uid: 0, user: "root", envFile: "ORCIE_PORT=1\n" }))).toEqual({ steps: [restart, { argv: svc(exe, "wait") }] });
+    for (const c of ["down", "up", "restart", "upgrade"]) expect(serverPlan([c], server())).toMatchObject({ exit: 1, err: expect.stringContaining(`use sudo orcie ${c}`) });
+    // the service user's own down/up/restart are the CLI's
+    expect(serverPlan(["down"], server({ user: "orcie" }))).toHaveProperty("env");
+  });
+  it("upgrade runs the installer the binary carries over its release folder, as root, then restarts the unit", () => {
+    const L = "/usr/local/bin/orcie";
+    expect(serverPlan(["upgrade", "--version", "1.3.0"], server({ uid: 0, user: "root", env: { ORCIE_LAUNCHER: L } }))).toEqual({
+      steps: [
+        { install: ["--yes", "--dir", "/opt/orcie", "--version", "1.3.0"], env: { ORCIE_BIN_DIR: "/usr/local/bin" } },
+        { argv: ["systemctl", "restart", "orcie.service"] },
+        { argv: svc(L, "wait") },
+      ],
+    });
+    // even for the service user, which can't write the program folder
+    expect(serverPlan(["upgrade"], server({ user: "orcie" }))).toMatchObject({ exit: 1 });
+  });
+  it("server setup and uninstall (sudo, or --server) are the CLI's own, with no service user's re-run", () => {
+    const root = server({ uid: 0, user: "root" });
+    expect(serverPlan(["setup", "--headless"], root)).toHaveProperty("env");
+    expect(serverPlan(["uninstall", "--server"], root)).toEqual({ env: { ORCIE_DATA_DIR: "/home/ann/.local/share/automapal-orcie/default" } });
+    expect(serverPlan(["setup", "--headless"], server({ uid: 0, user: "root", platform: "darwin" }))).toHaveProperty("exec");
+    expect(serverPlan(["status", "--server"], root)).toHaveProperty("exec");
+  });
+});
+
+describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, extractWeb)", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  const tmp = () => { const d = mkdtempSync(join(process.env["TMPDIR"] || tmpdir(), "p643-web-")); dirs.push(d); return d; };
+  const files: Record<string, string> = { "index.html": "<html>", "assets/app.js": "js", "third-party/a/b.txt": "b" };
+  const read = (rel: string) => Buffer.from(files[rel] ?? "");
+
+  it("is one folder per build of the UI in the owner's cache folder", () => {
+    expect(sea.webCacheDir({}, "linux", "/home/ann", "abc")).toBe("/home/ann/.cache/automapal-orcie/web/abc");
+    expect(sea.webCacheDir({ XDG_CACHE_HOME: "/c" }, "linux", "/home/ann", "abc")).toBe("/c/automapal-orcie/web/abc");
+    expect(sea.webCacheDir({ XDG_CACHE_HOME: "/c" }, "darwin", "/Users/ann", "abc")).toBe("/Users/ann/Library/Caches/automapal-orcie/web/abc");
+  });
+  it("writes the files once, whole, and then uses them as they are", () => {
+    const dir = join(tmp(), "web", "h1");
+    expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+    expect(readFileSync(join(dir, "assets/app.js"), "utf8")).toBe("js");
+    expect(readFileSync(join(dir, "third-party/a/b.txt"), "utf8")).toBe("b");
+    expect(existsSync(join(dir, ".complete"))).toBe(true);
+    let reads = 0;
+    expect(sea.extractWeb(dir, Object.keys(files), (r) => { reads++; return read(r); })).toBe(dir);
+    expect(reads).toBe(0);
+    expect(readdirSync(join(dir, ".."))).toEqual(["h1"]); // no temporary folder left
+  });
+  it("replaces a folder left half written (no mark)", () => {
+    const dir = join(tmp(), "h2");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "index.html"), "half");
+    writeFileSync(join(dir, "stale.js"), "x");
+    sea.extractWeb(dir, Object.keys(files), read);
+    expect(readFileSync(join(dir, "index.html"), "utf8")).toBe("<html>");
+    expect(existsSync(join(dir, "stale.js"))).toBe(false);
+  });
+  it("ends with the other's folder when another server wrote it first", () => {
+    const dir = join(tmp(), "h3");
+    // the other server finishes while this one writes its last file
+    const racing = (rel: string) => {
+      if (rel === "third-party/a/b.txt" && !existsSync(dir)) { mkdirSync(dir); writeFileSync(join(dir, "index.html"), "other"); writeFileSync(join(dir, ".complete"), ""); }
+      return read(rel);
+    };
+    expect(sea.extractWeb(dir, Object.keys(files), racing)).toBe(dir);
+    expect(readFileSync(join(dir, "index.html"), "utf8")).toBe("other");
+    expect(readdirSync(join(dir, "..")).filter((n) => n.startsWith(".new-"))).toEqual([]);
+  });
+  it("refuses a file name out of its folder, and leaves nothing", () => {
+    const base = tmp();
+    for (const bad of ["../x", "/etc/x", "a/../../x"]) {
+      expect(() => sea.extractWeb(join(base, "h4"), ["index.html", bad], read)).toThrow(/bad web file name/);
+      expect(existsSync(join(base, "h4"))).toBe(false);
+    }
+    expect(existsSync(join(base, "x"))).toBe(false);
+    expect(readdirSync(base)).toEqual([]);
+  });
+});

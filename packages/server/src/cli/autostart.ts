@@ -4,6 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { down, imagesBuilding, namespaceFor, readPid, readSettings, stoppedMark, up, type Deps } from "./ops.js";
+import { runningAsBinary } from "./self-spawn.js";
 
 export interface AutostartDeps {
   /** "darwin", "linux", ... */
@@ -311,8 +312,13 @@ export async function watch(d: Deps, o: WatchOptions = {}): Promise<number> {
   return 0;
 }
 
-/** The launcher's own path as given in ORCIE_LAUNCHER, when it is a file that exists. */
-export function launcherFrom(env: NodeJS.ProcessEnv, root: string, os: NodeJS.Platform | string = process.platform): string {
+/**
+ * The launcher's own path as given in ORCIE_LAUNCHER, when it is a file that exists. In the single executable (#643) the
+ * launcher is the binary itself (`binary`, its path): it takes the same commands, and there is no wrapper next to it.
+ */
+export function launcherFrom(env: NodeJS.ProcessEnv, root: string, os: NodeJS.Platform | string = process.platform,
+  binary: string | undefined = runningAsBinary() ? process.execPath : undefined): string {
+  if (binary) return binary;
   const l = env["ORCIE_LAUNCHER"];
   if (l && existsSync(l)) { try { if (readFileSync(l, "utf8").startsWith("#!")) return l; } catch { /* fall through */ } }
   // Windows has no bash: its launcher is the Node entry point (D121), run by launcherSpawn.

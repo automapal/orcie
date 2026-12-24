@@ -407,6 +407,16 @@ describe("up, down, status", () => {
     const d = world(); await setup(d.deps, { fake: false }); await down(d.deps); d.deps.credentials.remove("provider", "claude");
     expect(await up(d.deps)).toBe(0); expect(d.logs.join("\n")).toMatch(/Claude is not signed in: agents on Claude wait/);
   });
+  it("#643 step 2 [automapal-orcie-be-4]: the single binary carries the server, so setup builds nothing and up needs no dist on disk", async () => {
+    const w = world({ bundled: true });
+    rmSync(join(root, "packages/server/dist/main.js"));
+    expect(await setup(w.deps, { fake: true })).toBe(0);
+    expect(w.ran.some((c) => c.startsWith("npm"))).toBe(false);
+    await down(w.deps);
+    expect(await up(w.deps)).toBe(0); expect(w.logs.join("\n")).not.toMatch(/not built/);
+    await down(w.deps);
+    writeFileSync(join(root, "packages/server/dist/main.js"), "");
+  });
   it("a re-run keeps the earlier mode unless told otherwise", async () => {
     const w = world(); await setup(w.deps, { fake: true });
     await setup(w.deps, {}); expect(readSettings(w.deps)!.mode).toBe("fake");

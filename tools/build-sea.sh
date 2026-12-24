@@ -1,32 +1,60 @@
 #!/usr/bin/env bash
-# #643 step 1 (spike) [automapal-orcie-be-4]: one Linux x64 Node single executable (SEA) of the server, from the built server dist.
+# #643 [automapal-orcie-be-4]: one Node single executable (SEA) that is a whole orcie, from the built server dist and web UI.
 # Usage: npm run build && tools/build-sea.sh [out dir]      (default out dir: dist/sea; prints the binary's path and size)
-#   ORCIE_SEA_DIST   the server dist to bundle (default packages/server/dist; tests point it elsewhere)
-#   ORCIE_SEA_NODE   the Node binary the executable is made from (default: the node running this script)
-# The binary runs the server (dist/main.js) with the usual ORCIE_* settings; `--version` (or -v, version) prints the version
-# and exits. Not signed, and no release job builds it yet (#643 step 1).
+#   ORCIE_SEA_DIST         the server dist to bundle (default packages/server/dist; tests point it elsewhere)
+#   ORCIE_SEA_WEB          the built web UI the binary carries (default apps/web/dist)
+#   ORCIE_SEA_NODE         the Node that makes the executable (default: the node running this script): 24, or 26 and newer
+#   ORCIE_SEA_TARGET       linux-x64, linux-arm64, darwin-arm64 or darwin-x64 (default: this host's)
+#   ORCIE_SEA_TARGET_NODE  for a target other than this host's: that platform's `node` binary, the same version as ORCIE_SEA_NODE
+#                          (from the nodejs.org tarball); the executable is a copy of it
+# The binary runs the server with no arguments (the usual ORCIE_* settings), prints `--version`, and runs `setup`, `up`, `status`,
+# `upgrade`, ... as the `orcie` wrapper does (tools/sea-launcher.cjs). A darwin binary is ad-hoc signed when built on a Mac; built
+# elsewhere it must be signed on a Mac (codesign --sign - <binary>) before it runs. No release job builds it yet.
 #
-# How: esbuild bundles dist/main.js and its packages (@orcie/contract, @orcie/relay, qrcode-generator) into one ES module, which
-# then imports only node: builtins. Node 24's SEA runs only a CommonJS main and the server has a top-level await, so the main is
-# a small CommonJS launcher that reads the bundle from the executable's assets and imports it as a data: URL. import.meta.url in
-# the bundle is <the executable's folder>/packages/server/dist/main.js, so that folder is the server's release root, as the
-# checkout is for dist/main.js: a RELEASE file and packages/browser/seccomp/chromium.json are looked for there.
+# How: esbuild bundles each script the binary runs (dist/main.js and the CLI scripts: tools/sea-launcher.cjs ENTRIES) with its
+# packages, so the executable imports only node: builtins. A bundle's import.meta.url is <the executable's folder>/packages/server/
+# dist/<script>.js, so that folder is the release root, as the checkout is for dist/main.js: a RELEASE file and
+# packages/browser/seccomp/chromium.json are looked for there. Node 24's SEA runs only a CommonJS main and the scripts have
+# top-level awaits, so there the main is tools/sea-launcher.cjs, which imports a bundle from the assets as a data: URL. Node 26's
+# SEA main imports only builtins (a data: URL fails), but runs an ES module main: there the main is one bundle of the launcher and
+# every script. The web UI's files are assets (web/<file>, and web-index.json), which the binary writes to a cache folder once;
+# install.sh is one too (stamped with this version for a release), which `orcie upgrade` runs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "build-sea: $*" >&2; exit 1; }
 
-# The target is Linux x64 (#643); the binary is built for the host's arch, so an arm64 Linux host (a dev container) builds and
-# smoke-tests orcie-server-linux-arm64 the same way.
-[ "$(uname -s)" = Linux ] || fail "this spike builds Linux binaries only, on Linux (this is $(uname -s))"
-case "$(uname -m)" in x86_64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) fail "no Linux $(uname -m) build; x64 or arm64 only" ;; esac
+host_os=$(uname -s | tr '[:upper:]' '[:lower:]')
+case "$(uname -m)" in x86_64) host_arch=x64 ;; aarch64|arm64) host_arch=arm64 ;; *) fail "no build on $(uname -m); x64 or arm64 only" ;; esac
+target="${ORCIE_SEA_TARGET:-$host_os-$host_arch}"
+case "$target" in linux-x64|linux-arm64|darwin-x64|darwin-arm64) ;; *) fail "no target '$target'; linux-x64, linux-arm64, darwin-arm64 or darwin-x64" ;; esac
+case "$host_os" in linux|darwin) ;; *) fail "this builds on Linux or macOS (this is $(uname -s))" ;; esac
 out="${1:-dist/sea}"
 dist="${ORCIE_SEA_DIST:-packages/server/dist}"
+web="${ORCIE_SEA_WEB:-apps/web/dist}"
 node_bin="${ORCIE_SEA_NODE:-$(command -v node)}"
 [ -f "$dist/main.js" ] || fail "no $dist/main.js; build the server first (npm run build)"
+[ -f "$web/index.html" ] || fail "no $web/index.html; build the web UI first (npm run build)"
 [ -x node_modules/.bin/esbuild ] && [ -x node_modules/.bin/postject ] || fail "esbuild or postject is missing; run npm ci"
 [ -x "$node_bin" ] || fail "no Node binary at $node_bin"
-"$node_bin" -e 'require("node:sea")' 2>/dev/null || fail "$node_bin has no node:sea (Node 20 or newer is needed)"
-[ "$("$node_bin" -p 'process.platform+"-"+process.arch' 2>/dev/null)" = "linux-$arch" ] || fail "$node_bin is not a Linux $arch Node"
+"$node_bin" -e 'require("node:sea")' 2>/dev/null || fail "$node_bin has no node:sea (Node 24 or newer is needed)"
+node_version=$("$node_bin" -p 'process.versions.node')
+major=${node_version%%.*}
+# 24: a CommonJS main (data: URL bundles). 26 and newer: an ES module main. 25 (and older than 24) has not been tried.
+if [ "$major" = 24 ]; then mode=cjs; elif [ "$major" -ge 26 ]; then mode=module; else fail "Node $node_version is not supported here; use Node 24, or 26 or newer"; fi
+if [ "$target" = "$host_os-$host_arch" ]; then
+  target_node="${ORCIE_SEA_TARGET_NODE:-$node_bin}"
+  [ "$("$target_node" -p 'process.platform+"-"+process.arch+" "+process.versions.node' 2>/dev/null)" = "$target $node_version" ] \
+    || fail "$target_node is not Node $node_version for $target"
+else
+  target_node="${ORCIE_SEA_TARGET_NODE:-}"
+  [ -n "$target_node" ] && [ -f "$target_node" ] || fail "a $target binary needs ORCIE_SEA_TARGET_NODE: the node binary of Node $node_version for $target"
+  # It can't run here: check it is the right kind of file, and carries this version's string.
+  case "$target" in
+    darwin-*) magic=$(od -An -tx1 -N4 "$target_node" | tr -d ' \n'); [ "$magic" = cffaedfe ] || fail "$target_node is not a 64-bit Mach-O binary" ;;
+    linux-*) [ "$(od -An -c -N4 "$target_node" | tr -d ' \n')" = 177ELF ] || fail "$target_node is not an ELF binary" ;;
+  esac
+  LC_ALL=C grep -aq "v$node_version" "$target_node" || fail "$target_node is not Node $node_version (ORCIE_SEA_NODE's version)"
+fi
 
 # The version, as bin/orcie.cjs prints it: "<version> (built from <commit>)" from a release's RELEASE file, else "dev" and the
 # checkout's commit.
@@ -39,48 +67,95 @@ case "$v" in ''|*[!A-Za-z0-9.+-]*) fail "the version '$v' is not a version" ;; e
 version="orcie $v${c:+ (built from ${c:0:7})}"
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-node_modules/.bin/esbuild "$dist/main.js" --bundle --platform=node --format=esm --target=node22 --log-level=warning \
-  --define:import.meta.url=globalThis.__orcieSeaUrl --metafile="$work/meta.json" --outfile="$work/server.mjs"
-# Every import left in the bundle must be a builtin: a data: URL module can't load a package from disk. esbuild's metafile lists
-# the imports it left external, whether import or require().
-"$node_bin" -e '
-  const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-  const bad = [...new Set(Object.values(m.outputs).flatMap((o) => o.imports).filter((i) => i.external && !i.path.startsWith("node:")).map((i) => i.path))];
-  if (bad.length) { console.error(bad.join("\n")); process.exit(1); }' "$work/meta.json" \
-  || fail "the bundle still imports the modules above; only node: builtins can be imported in the executable"
+# Every import left in a bundle must be a builtin: the executable can't load a package from disk. esbuild's metafile lists the
+# imports it left external, whether import or require().
+builtins_only() {
+  "$node_bin" -e '
+    const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+    const bad = [...new Set(Object.values(m.outputs).flatMap((o) => o.imports).filter((i) => i.external && !i.path.startsWith("node:")).map((i) => i.path))];
+    if (bad.length) { console.error(bad.join("\n")); process.exit(1); }' "$1" \
+    || fail "the bundle of $2 still imports the modules above; only node: builtins can be imported in the executable"
+}
+esb() { node_modules/.bin/esbuild "$@" --bundle --platform=node --format=esm --target=node22 --log-level=warning --define:import.meta.url=globalThis.__orcieSeaUrl; }
+entries=$("$node_bin" -p 'require("./tools/sea-launcher.cjs").ENTRIES.join(" ")')
+for e in $entries; do [ -f "$dist/$e.js" ] || fail "no $dist/$e.js; build the server first (npm run build)"; done
+assets="$work/assets.tsv"; : > "$assets"   # asset name <tab> file
+total=0
+if [ "$mode" = cjs ]; then
+  # Each script (tools/sea-launcher.cjs ENTRIES: the server and the CLI scripts) is bundled on its own, as an asset.
+  mkdir -p "$work/cli"
+  for e in $entries; do
+    esb "$dist/$e.js" --metafile="$work/$e.meta.json" --outfile="$work/$e.mjs"
+    builtins_only "$work/$e.meta.json" "$e"
+    printf '%s\t%s\n' "$e.mjs" "$work/$e.mjs" >> "$assets"
+    total=$((total + $(wc -c < "$work/$e.mjs" | tr -d ' ')))
+  done
+  cp tools/sea-launcher.cjs "$work/main.cjs"; main="$work/main.cjs"
+else
+  # One ES module: a loader per script (bundled in, each run only when asked for), then the launcher. The banner gives the
+  # launcher's require() (esbuild turns it into a call of the module's own require); the define does not touch the banner, so its
+  # import.meta.url is the main's own. Its name is not __orcieCreateRequire: a release's dist (scripts/bundle-server.mjs) already
+  # imports that one at the top of each script, and esbuild, which does not see the banner, keeps that name in the bundle.
+  abs=$(cd "$dist" && pwd)
+  {
+    printf 'const LOADERS = {\n'
+    for e in $entries; do printf '  %s: () => import(%s),\n' "\"$e\"" "\"$abs/$e.js\""; done
+    printf '};\nglobalThis.__orcieSeaLoad = (e) => LOADERS[e]();\nawait import(%s);\n' "\"$PWD/tools/sea-launcher.cjs\""
+  } > "$work/sea-main.mjs"
+  esb "$work/sea-main.mjs" --metafile="$work/main.meta.json" --outfile="$work/main.mjs" \
+    --banner:js='import { createRequire as __orcieSeaCreateRequire } from "node:module"; const require = __orcieSeaCreateRequire(import.meta.url);'
+  builtins_only "$work/main.meta.json" "the main"
+  total=$(wc -c < "$work/main.mjs" | tr -d ' '); main="$work/main.mjs"
+fi
 printf '%s\n' "$version" > "$work/version.txt"
-cat > "$work/launcher.cjs" <<'EOF'
-"use strict";
-// The SEA main (tools/build-sea.sh, #643): --version, else the server bundle.
-const sea = require("node:sea");
-const args = process.argv.slice(2);
-if (args.length === 1 && ["--version", "-v", "version"].includes(args[0])) {
-  process.stdout.write(sea.getAsset("version.txt", "utf8"));
-  process.exit(0);
-}
-if (args.length > 0) {
-  process.stderr.write(`orcie: unknown argument '${args[0]}'; the server takes no arguments, only --version (its settings are ORCIE_* variables)\n`);
-  process.exit(2);
-}
-const { dirname, join } = require("node:path");
-globalThis.__orcieSeaUrl = require("node:url").pathToFileURL(join(dirname(process.execPath), "packages/server/dist/main.js")).href;
-// The sourceURL names the bundle in stack traces; without it each frame would carry the whole data: URL.
-const src = sea.getAsset("server.mjs", "utf8") + "\n//# sourceURL=orcie-server.mjs\n";
-import("data:text/javascript;base64," + Buffer.from(src).toString("base64")).catch((e) => {
-  process.stderr.write(`orcie: the server did not start: ${e && e.stack ? e.stack : e}\n`);
-  process.exit(1);
-});
-EOF
-cat > "$work/sea.json" <<EOF
-{ "main": "$work/launcher.cjs", "output": "$work/sea.blob", "disableExperimentalSEAWarning": true, "useSnapshot": false, "useCodeCache": false,
-  "assets": { "server.mjs": "$work/server.mjs", "version.txt": "$work/version.txt" } }
-EOF
+printf '%s\t%s\n' version.txt "$work/version.txt" >> "$assets"
+# The installer `orcie upgrade` runs; a release's is stamped with its version as scripts/package-release.sh stamps it, so an
+# upgrade never goes below it.
+if [ -f RELEASE ]; then
+  sed 's/^RELEASE_FLOOR=""$/RELEASE_FLOOR="'"$v"'"/' scripts/install.sh > "$work/install.sh"
+  grep -qx "RELEASE_FLOOR=\"$v\"" "$work/install.sh" || fail "couldn't stamp install.sh with $v"
+else cp scripts/install.sh "$work/install.sh"; fi
+printf '%s\t%s\n' install.sh "$work/install.sh" >> "$assets"
+# The web UI: each file as web/<path>, and web-index.json (its files, and a hash of them that names its cache folder).
+"$node_bin" -e '
+  const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
+  const [web, index, assets] = process.argv.slice(1);
+  const files = [];
+  const walk = (d) => { for (const n of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const p = path.join(d, n.name);
+    if (n.isDirectory()) walk(p); else if (n.isFile()) files.push(path.relative(web, p).split(path.sep).join("/"));
+  } };
+  walk(web);
+  const h = crypto.createHash("sha256");
+  for (const f of files) { if (/[\t\n]/.test(f)) throw new Error("bad name " + f); h.update(f + "\0"); h.update(fs.readFileSync(path.join(web, f))); h.update("\0"); }
+  fs.writeFileSync(index, JSON.stringify({ hash: h.digest("hex").slice(0, 16), files }));
+  fs.appendFileSync(assets, files.map((f) => "web/" + f + "\t" + path.resolve(web, f) + "\n").join("") + "web-index.json\t" + index + "\n");
+' "$web" "$work/web-index.json" "$assets"
+"$node_bin" -e '
+  const fs = require("node:fs");
+  const [main, blob, assets, mode, out] = process.argv.slice(1);
+  const a = Object.fromEntries(fs.readFileSync(assets, "utf8").split("\n").filter(Boolean).map((l) => l.split("\t")));
+  fs.writeFileSync(out, JSON.stringify({ main, output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false,
+    ...(mode === "module" ? { mainFormat: "module" } : {}), assets: a }, null, 1));
+' "$main" "$work/sea.blob" "$assets" "$mode" "$work/sea.json"
 "$node_bin" --experimental-sea-config "$work/sea.json" >"$work/blob.log" 2>&1 || { cat "$work/blob.log" >&2; fail "the SEA blob was not made"; }
+
 mkdir -p "$out"
-bin="$out/orcie-server-linux-$arch"
-rm -f "$bin"; cp "$node_bin" "$bin"; chmod u+w "$bin"
-# postject prints a "Can't find string offset" warning per ELF note section of the official Node binary; the injection is fine.
-node_modules/.bin/postject "$bin" NODE_SEA_BLOB "$work/sea.blob" --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 >"$work/postject.log" 2>&1 \
-  || { cat "$work/postject.log" >&2; fail "postject failed"; }
+bin="$out/orcie-server-$target"
+rm -f "$bin"; cp "$target_node" "$bin"; chmod u+w "$bin"
+signed=
+case "$target" in
+  darwin-*)
+    # A Mac binary carries a signature, which injecting breaks: remove it first and sign again (ad hoc) after, on a Mac.
+    if [ "$host_os" = darwin ]; then codesign --remove-signature "$bin" || fail "codesign --remove-signature failed"; fi
+    node_modules/.bin/postject "$bin" NODE_SEA_BLOB "$work/sea.blob" --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 \
+      --macho-segment-name NODE_SEA >"$work/postject.log" 2>&1 || { cat "$work/postject.log" >&2; fail "postject failed"; }
+    if [ "$host_os" = darwin ]; then codesign --force --sign - "$bin" || fail "codesign failed"; signed=", ad-hoc signed"
+    else signed=", not signed: sign it on a Mac (codesign --sign - $(basename "$bin")) before it runs"; fi ;;
+  *)
+    # postject prints a "Can't find string offset" warning per ELF note section of the official Node binary; the injection is fine.
+    node_modules/.bin/postject "$bin" NODE_SEA_BLOB "$work/sea.blob" --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 \
+      >"$work/postject.log" 2>&1 || { cat "$work/postject.log" >&2; fail "postject failed"; } ;;
+esac
 chmod 755 "$bin"
-echo "build-sea: $bin, $(wc -c < "$bin" | tr -d ' ') bytes (Node $("$node_bin" -p process.version), bundle $(wc -c < "$work/server.mjs" | tr -d ' ') bytes), $version"
+echo "build-sea: $bin, $(wc -c < "$bin" | tr -d ' ') bytes (Node $node_version, $mode main, $(echo $entries | wc -w | tr -d ' ') scripts $total bytes$signed), $version"

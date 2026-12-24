@@ -31,6 +31,7 @@ import { parseLocalCloud } from "./adapters/local-cloud.js";
 import { parseCloudProfile } from "./adapters/cloud-profile.js";
 import { currentVersion, installKind, parseCache, startUpdateChecks, updateInfo } from "./cli/update.js";
 import { readCacheText, refreshInBackground } from "./cli/update-npm.js";
+import { runningAsBinary } from "./cli/self-spawn.js";
 
 const env = process.env;
 // A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
@@ -245,7 +246,7 @@ const browserIdleMin = posInt(env["ORCIE_BROWSER_IDLE_MIN"], 1440), browserMax =
 const onPath = (name: string): string | undefined => findOnPath(name, { os: process.platform, path: env["PATH"] ?? "", pathext: env["PATHEXT"],
   exists: (p) => { try { accessSync(p, process.platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK); return true; } catch { return false; } } });
 const hostTmux = env["ORCIE_TMUX"] ?? onPath("tmux"), hostClaude = env["ORCIE_CLAUDE_BIN"] ?? onPath("claude");
-const hostAgents = real && process.platform === "darwin" && env["ORCIE_SERVER_MODE"] !== "1" && hostTmux && hostClaude ? { tmux: hostTmux, claude: hostClaude, node: process.execPath } : undefined;
+const hostAgents = real && process.platform === "darwin" && env["ORCIE_SERVER_MODE"] !== "1" && hostTmux && hostClaude ? { tmux: hostTmux, claude: hostClaude, node: process.execPath, ...(runningAsBinary() ? { nodeArgs: ["__hook"] } : {}) } : undefined;
 // D121: the daily update check, for npm and brew installs (cli/update.ts). The server reads the cache the CLI also uses and,
 // when it is a day old, starts the same detached refresh; `GET /api/update` tells the owner. ORCIE_NO_UPDATE_CHECK=1: off.
 const updateKind = installKind({ root: releaseRoot, exists: existsSync, read: (p) => { try { return readFileSync(p, "utf8"); } catch { return undefined; } }, serverEnv: env["ORCIE_SERVER_ENV_FILE"] ?? "/etc/orcie/orcie.env" });
