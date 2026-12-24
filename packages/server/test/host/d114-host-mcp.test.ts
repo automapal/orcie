@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { HOST_MCP_TOOLS } from "../../src/adapters/host-mcp-tools.js";
 import { HOST_TOOLS } from "../../src/adapters/host-hook.js";
-import { TOOLS } from "../../../agent/src/tools.js";
+import { TOOLS } from "@orcie/agent/tools";
 
 describe("D114 host MCP tool schemas", () => {
   it("are the agent package's own, for exactly the Orcie tools on HOST_TOOLS", () => {
