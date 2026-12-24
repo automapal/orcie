@@ -615,7 +615,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .plans-row button.danger { border-color: var(--bad); color: var(--bad); }
 .plans-actions { display: inline-flex; gap: 6px; }
 /* Reminders: "Overdue" is a small pill like the app's other tags (Archived, Web, Paused), not bare red text. */
-.overdue-tag { display: inline-block; flex: none; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); line-height: 1.4; white-space: nowrap; }
+.overdue-tag { display: inline-block; flex: none; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--bad); color: color-mix(in srgb, var(--bad) 70%, var(--fg)); background: color-mix(in srgb, var(--bad) 8%, transparent); line-height: 1.4; white-space: nowrap; }
+/* Tasks a11y [automapal-orcie-fe-3]: the tag's 11 px red on the overdue row's red tint was under 4.5:1; mixing in the text colour keeps it red and readable in light and dark. */
 .plans-page h2 .overdue-tag { margin-left: 8px; vertical-align: middle; }
 
 /* Pause all (U8) */

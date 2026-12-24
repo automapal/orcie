@@ -14,6 +14,8 @@ import { setLocale } from "../../src/i18n";
 
 afterEach(() => { cleanup(); act(() => setLocale("en")); vi.restoreAllMocks(); localStorage.clear(); });
 const focused = () => document.activeElement;
+/** A browser focuses a button when it is clicked; jsdom does not (and the Tasks title now has focus when the page opens). */
+const press = (b: HTMLElement) => { b.focus(); fireEvent.click(b); };
 
 describe("#269 Tasks: Approve, Cancel and Retry keep focus", () => {
   const task = (id: string, over: Record<string, unknown> = {}) => ({
@@ -28,23 +30,23 @@ describe("#269 Tasks: Approve, Cancel and Retry keep focus", () => {
   };
   it("Retry on a task that is still blocked comes back to Retry", async () => {
     page([[task("t1", { state: "blocked" })], [task("t1", { state: "blocked", attempts: 1 })]]);
-    fireEvent.click(await screen.findByTestId("task-retry"));
+    press(await screen.findByTestId("task-retry"));
     await waitFor(() => expect(focused()).toBe(screen.getByTestId("task-retry")));
   });
   it("Retry on a failed task that is queued again goes to its Cancel", async () => {
     page([[task("t1", { state: "failed" })], [task("t1")]]);
-    fireEvent.click(await screen.findByTestId("task-retry"));
+    press(await screen.findByTestId("task-retry"));
     await waitFor(() => expect(focused()).toBe(screen.getByTestId("task-cancel")));
     expect(screen.queryByTestId("task-retry")).toBeNull();
   });
   it("Cancel on a task that leaves the list goes to the page heading", async () => {
     page([[task("t1")], []]);
-    fireEvent.click(await screen.findByTestId("task-cancel"));
+    press(await screen.findByTestId("task-cancel"));
     await waitFor(() => expect(focused()).toBe(screen.getByTestId("tasks-heading")));
   });
   it("a refused action comes back to the pressed button", async () => {
     page([[task("t1", { state: "blocked" })]], async () => { throw new ApiError(400, "refused"); });
-    fireEvent.click(await screen.findByTestId("task-cancel"));
+    press(await screen.findByTestId("task-cancel"));
     expect(await screen.findByTestId("tasks-error")).toBeInTheDocument();
     await waitFor(() => expect(focused()).toBe(screen.getByTestId("task-cancel")));
   });
