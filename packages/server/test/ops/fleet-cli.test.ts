@@ -7,7 +7,7 @@ import type { Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { lanHttpsCheck, vmCheck } from "../../src/domain/doctor.js";
-import { doctorReport, JOURNAL_LINES, journalTail, knownSecrets, lastTurnError, redactReport, REPORT_END, REPORT_HIDDEN, REPORT_START } from "../../src/cli/doctor-report.js";
+import { doctorReport, fileTail, JOURNAL_LINES, journalTail, knownSecrets, lastTurnError, macLogs, redactReport, REPORT_END, REPORT_HIDDEN, REPORT_START } from "../../src/cli/doctor-report.js";
 
 let root: string; let dataDir: string;
 beforeEach(() => {
@@ -485,6 +485,34 @@ describe("#176 orcie doctor --report", () => {
     expect(redactReport('  "client_email": "bot@proj.iam.gserviceaccount.com"', multi)).not.toContain("bot@proj.iam");
     expect(redactReport("j: MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", multi)).toBe(`j: ${REPORT_HIDDEN}`);
     expect(redactReport("j: BKcwggSjAgEAAoIBAQC7 x", multi)).toBe(`j: ${REPORT_HIDDEN} x`);
+  });
+  it("on macOS carries the server log and the launchd watchdog log instead of the journal, redacted [automapal-orcie-be-3]", async () => {
+    settings();
+    const seen: string[] = [];
+    const w = world({ statuses: [["idle"]], run: journal({ seen }) });
+    w.deps.credentials.put("provider", "anthropic", "my-provider-key-123456");
+    writeFileSync(join(dataDir, "server.log"), Array.from({ length: 60 }, (_, i) => `s${i}`).join("\n") + "\nagent turn failed: key my-provider-key-123456\n");
+    writeFileSync(join(dataDir, "watch.log"), "2026-12-24 10:00 server not answering: restarting\nw: token=abcdef123456\n");
+    await doctorReport({ ...w.deps, os: "darwin" });
+    const text = w.out.join("\n");
+    expect(seen).toEqual([]); // no journalctl on a Mac
+    expect(text).not.toContain("orcie.service journal");
+    const server = Array.from({ length: 60 }, (_, i) => `s${i}`).slice(-(JOURNAL_LINES - 1)).join("\n");
+    expect(text).toContain(`== Server log (last ${JOURNAL_LINES} lines) ==\n${server}\nagent turn failed: key ${REPORT_HIDDEN}\n\n== Watchdog log, launchd (last ${JOURNAL_LINES} lines) ==\n2026-12-24 10:00 server not answering: restarting\nw: token=${REPORT_HIDDEN}\n${REPORT_END}`);
+    expect(text).not.toContain("s9\n");
+    expect(text).not.toContain("my-provider-key-123456");
+  });
+  it("says why a Mac log is missing or empty, and drops a line cut by the tail limit", () => {
+    const w = world({ running: false });
+    expect(macLogs(w.deps)).toEqual([
+      `== Server log (last ${JOURNAL_LINES} lines) ==`, `none (no server log in ${dataDir})`, "",
+      `== Watchdog log, launchd (last ${JOURNAL_LINES} lines) ==`, "none (no watch.log: autostart is off, see `orcie autostart status`)",
+    ]);
+    const f = join(dataDir, "watch.log");
+    writeFileSync(f, "\n\n");
+    expect(fileTail(f, "x")).toEqual(["none (the log is empty)"]);
+    writeFileSync(f, "CUT" + "x".repeat(1024 * 1024) + "\nwhole line\n");
+    expect(fileTail(f, "x")).toEqual(["whole line"]);
   });
   it("says why there is no failed turn: no log, or no failure in it", () => {
     const w = world({ running: false });

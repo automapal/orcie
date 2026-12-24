@@ -4,6 +4,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { redactTokens } from "../adapters/claude-provider.js";
+import { watchLog } from "./autostart.js";
 import { doctor } from "./fleet.js";
 import { logFile, type Deps } from "./ops.js";
 
@@ -49,18 +50,43 @@ export function knownSecrets(d: Deps): string[] {
 /** journalctl's own marker lines ("-- No entries --", "-- Boot 1a2b… --"), not log lines. */
 const JOURNAL_MARKER = /^-- .* --$/;
 
-/** The last "agent turn failed:" line in the end of the server log, or why there is none. */
-export function lastTurnError(d: Deps): string {
-  const f = logFile(d);
-  let text: string;
+/** The last `LOG_TAIL_BYTES` of a file as text (from its first whole line when cut), or undefined when it can't be read. */
+function readTail(f: string): string | undefined {
   try {
     const size = statSync(f).size, n = Math.min(size, LOG_TAIL_BYTES), buf = Buffer.alloc(n);
     const fd = openSync(f, "r");
     try { readSync(fd, buf, 0, n, size - n); } finally { closeSync(fd); }
-    text = buf.toString("utf8");
-  } catch { return `none (no server log in ${d.dataDir})`; }
+    const text = buf.toString("utf8");
+    return n < size ? text.slice(text.indexOf("\n") + 1) : text;
+  } catch { return undefined; }
+}
+
+/** The last "agent turn failed:" line in the end of the server log, or why there is none. */
+export function lastTurnError(d: Deps): string {
+  const text = readTail(logFile(d));
+  if (text === undefined) return `none (no server log in ${d.dataDir})`;
   const line = text.split("\n").reverse().find((l) => l.includes(TURN_FAILED));
   return line ? line.trim() : "none in the server log";
+}
+
+/** The last `JOURNAL_LINES` non-empty lines of a log file, or `missing` when there is none. */
+export function fileTail(f: string, missing: string): string[] {
+  const text = readTail(f);
+  if (text === undefined) return [missing];
+  const lines = text.split("\n").filter((l) => l.trim() !== "");
+  return lines.length === 0 ? ["none (the log is empty)"] : lines.slice(-JOURNAL_LINES);
+}
+
+/** macOS: no journal, so the report carries the server log and the launchd watchdog's log (the LaunchAgent's
+ *  StandardOutPath/StandardErrorPath, autostart.ts), both from the data folder. */
+export function macLogs(d: Deps): string[] {
+  return [
+    `== Server log (last ${JOURNAL_LINES} lines) ==`,
+    ...fileTail(logFile(d), `none (no server log in ${d.dataDir})`),
+    "",
+    `== Watchdog log, launchd (last ${JOURNAL_LINES} lines) ==`,
+    ...fileTail(watchLog(d), "none (no watch.log: autostart is off, see `orcie autostart status`)"),
+  ];
 }
 
 /** The orcie.service journal tail, on a Linux system install; otherwise a line saying why there is none. */
@@ -94,8 +120,7 @@ export async function doctorReport(d: Deps): Promise<number> {
     "== Last failed agent turn ==",
     lastTurnError(d),
     "",
-    `== orcie.service journal (last ${JOURNAL_LINES} lines) ==`,
-    ...await journalTail(d),
+    ...os === "darwin" ? macLogs(d) : [`== orcie.service journal (last ${JOURNAL_LINES} lines) ==`, ...await journalTail(d)],
     REPORT_END,
   ];
   const secrets = knownSecrets(d);
