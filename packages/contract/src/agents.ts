@@ -541,7 +541,9 @@ const SECRET_FLAG = new RegExp(`^-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0-9_.
 // The value runs to the end of the arg, across newlines too (`[\s\S]`; `.` stops at one) [automapal-orcie-be-3].
 const SECRET_FLAG_EQ = new RegExp(`^(-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0-9_.-]*=)[\\s\\S]+$`, "i");
 // QA-1 on #191 [automapal-orcie-be]: the name may start with the secret word (`PASSWORD=x`, `TOKEN=x`), not only contain it.
-const SECRET_ASSIGN = new RegExp(`^((?=[A-Za-z_])[A-Za-z0-9_]*${SECRET_WORD}[A-Za-z0-9_]*=)[\\s\\S]+$`, "i");
+// #191 [automapal-orcie-be]: a name that starts with the word needs a boundary after it (`PASSWORD=`, `TOKEN_2=`, `KEY_ID=`), so
+// `AUTHOR=`, `KEYBOARD=` and `TOKENIZER=` stay shown, as on main.
+const SECRET_ASSIGN = new RegExp(`^((?:[A-Za-z_][A-Za-z0-9_]*${SECRET_WORD}[A-Za-z0-9_]*|${SECRET_WORD}(?:[_0-9][A-Za-z0-9_]*)?)=)[\\s\\S]+$`, "i");
 // `Name: value` (an optional `--flag=` before it), the name with a secret word or "cookie"; `:` then `//` is a URL's, not a header's.
 const SECRET_HEADER = new RegExp(`^((?:-{1,2}[A-Za-z0-9_.-]+=)?[A-Za-z0-9_-]*(?:${SECRET_WORD}|cookie)[A-Za-z0-9_-]*\\s*:(?!//)\\s*)\\S[\\s\\S]*$`, "i");
 // #885: what reads as the next flag rather than a value that starts with "-".
@@ -562,7 +564,8 @@ const KNOWN_TOKEN = /^(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abpos
 // QA-1 on #191: the same tokens inside an arg (`X-Custom: ghp_…`, `--x=Bearer sk-…`, a JSON value under any key), as a whole
 // word: not after a letter, digit, "_", "-", "." or "/", so a path or name that merely contains "sk-" stays.
 const KNOWN_TOKEN_IN = new RegExp(`(?<![\\w./-])${KNOWN_TOKEN.source.slice(1, -1)}(?![\\w-])`, "g");
-const ASSIGN = /^([A-Za-z_][A-Za-z0-9_.-]*=|-{1,2}[A-Za-z0-9_.-]+=)(.+)$/;
+// #191: the value may span lines (`--env=PASSWORD=a\nb`), as in SECRET_FLAG_EQ.
+const ASSIGN = /^([A-Za-z_][A-Za-z0-9_.-]*=|-{1,2}[A-Za-z0-9_.-]+=)([\s\S]+)$/;
 
 export function hideArgSecrets(args: readonly string[], opts: HideArgSecretsOptions = {}): string[] {
   const short = new Set(opts.secretShortFlags ?? []);
