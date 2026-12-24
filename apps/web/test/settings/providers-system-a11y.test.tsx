@@ -189,7 +189,7 @@ describe.each(["en", "zh-CN"] as const)("#304 Providers + System by keyboard (%s
     press(screen.getByTestId("vm-resize"));
     const dialog = screen.getByTestId("vm-confirm");
     expect(dialog).toHaveAttribute("role", "alertdialog");
-    expect(dialog.getAttribute("aria-describedby")).toBe("vm-confirm-text");
+    expect(dialog.getAttribute("aria-describedby")?.split(" ")).toContain("vm-confirm-text"); // #308: and the list of what else stops
     expect(document.getElementById("vm-confirm-text")).not.toBeNull();
     expect(focused()).toBe("vm-resize-cancel");
     esc();
