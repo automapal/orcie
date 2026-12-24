@@ -6,7 +6,8 @@ import { signInAsOwner } from "./helpers";
 // Each action leaves focus somewhere useful, the Needs tabs work with the arrow keys, and nothing scrolls sideways.
 // The repo has no axe-core. If ORCIE_AXE names an axe.min.js file, each step is also checked with axe (WCAG 2.2 AA plus best
 // practice) and must have 0 violations. Requests and MCP are mocked here, because the test server has neither.
-test.use({ bypassCSP: true });
+// Motion off [automapal-orcie-frontend]: the selected tab's background fades in over .12s, and axe run mid-fade read the mix as low contrast.
+test.use({ bypassCSP: true, reducedMotion: "reduce" });
 const AXE = process.env.ORCIE_AXE && existsSync(process.env.ORCIE_AXE) ? readFileSync(process.env.ORCIE_AXE, "utf8") : "";
 async function axeClean(page: Page, label: string) {
   if (!AXE) return;
