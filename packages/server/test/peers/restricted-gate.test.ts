@@ -65,6 +65,39 @@ describe("the container-mode gate's turn function (C3 release gate)", () => {
     expect(rows[1]).toMatchObject({ status: 200, path: "/v1/messages" });
     expect(t.proxy.join("")).not.toMatch(/sk-ant|agent-token/);
   });
+  it("#1007 follow-up [automapal-orcie-be-2]: after the provider's 429 the run's later checks are refused locally with the reset time, one repeat key", async () => {
+    const id = "0123456789abcdef01234567", B = JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 100, messages: [{ role: "user", content: "q" }] });
+    const enc = new TextEncoder();
+    let upstream = 0, answered: (() => void) | undefined;
+    const answers: Array<{ status: string | null; body: string }> = [];
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      const u = new URL(url);
+      if (u.pathname === "/capabilities") return new Response(JSON.stringify({ restricted: true }));
+      if (u.pathname === "/turn") {
+        const done = new Promise<void>((r) => { answered = r; });
+        return new Response(new ReadableStream({ async start(c) { c.enqueue(enc.encode(nd({ type: "model_request", id, provider: "anthropic", method: "POST", path: "/v1/messages", headers: { "content-type": "application/json" }, length: B.length }))); await done; c.close(); } }), { headers: { "X-Orcie-Restricted": "1" } });
+      }
+      if (u.pathname.startsWith("/modelbody/")) return new Response(B);
+      if (u.pathname.startsWith("/modelresponse/")) {
+        answers.push({ status: new Headers(init?.headers).get("x-orcie-status"), body: init?.body ? await new Response(init.body).text() : "" });
+        answered?.(); return new Response("{}");
+      }
+      upstream++; // the provider
+      return new Response('{"type":"error","error":{"type":"rate_limit_error","message":"limit"}}', { status: 429, headers: { "content-type": "application/json", "retry-after": "600" } });
+    }) as unknown as typeof fetch;
+    const audits: Array<[string, string, string | undefined]> = [];
+    const turns = containerGateTurns({ agentId: "answerer", deps: gateDeps({ runtime, agentToken: () => "agent-token-1234567890", credential: () => "sk-ant-oat01-not-used", fetch: fetchFn, modelAudit: (a, d, k) => audits.push([a, d, k]) }) });
+    await turns("first check", "sonnet", 5000);
+    await turns("second check", "sonnet", 5000);
+    expect(upstream).toBe(1);
+    expect(answers.map((a) => a.status)).toEqual(["429", "429"]);
+    expect(answers[1]!.body).toMatch(/the provider's usage limit was reached; it resumes at /);
+    const keys = audits.map((a) => a[2]);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toMatch(/^429:\d+$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(audits[1]![1]).toMatch(/^refused 429 POST \/v1\/messages: /);
+  });
   it("records a still_working call and answers it, and refuses any other platform tool", async () => {
     const s = service({ lines: [{ type: "toolcall", id: "c1", name: "still_working", args: { minutes: 30 } }, { type: "toolcall", id: "c2", name: "remember", args: { note: "x" } }, { type: "tool", name: "mcp__orcie__still_working", summary: "" }] });
     const t = await turnsOf(s)("go", "sonnet", 5000);

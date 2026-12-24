@@ -344,6 +344,10 @@ export interface ServerOptions {
   readonly hostTmux?: { list(): Promise<import("../../domain/host-agents.js").TmuxSessionInfo[]> };
   /** D114: host agents on this Mac (main.ts sets it where tmux and Claude Code are found); builds the sessions, provider and tunnel. */
   readonly hostAgents?: import("../host-wiring.js").HostAgentsConfig;
+  /** #1007 follow-up [automapal-orcie-be-2]: the Claude provider's cooldown (main.ts), so the host tunnel shares it; and the
+   *  model-call audit sink that collapses one cooldown's 429s. Absent: the tunnel's own cooldown and the plain audit. */
+  readonly hostCooldown?: import("../model-proxy.js").ProviderCooldown;
+  readonly hostModelAudit?: (agentId: string, detail: string, repeatKey?: string) => void;
   /** D114: the host agents' model tunnel (at HOST_TUNNEL_PREFIX on loopback); unset, the prefix is 404. */
   readonly hostTunnel?: HostTunnelDeps;
   /** D114: the owner's home folder for the host-agent folder rule (default: this process's home). Tests set it. */
@@ -703,6 +707,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     skills: (id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; },
     linked: (id) => control.hostLink?.(id),
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
+    ...(opts.hostCooldown ? { cooldown: opts.hostCooldown } : {}),
+    ...(opts.hostModelAudit ? { modelAudit: opts.hostModelAudit } : {}),
   }) : undefined;
   const hostTmux = opts.hostTmux ?? hostWiring?.tmux;
   if (hostWiring) providers.register(hostWiring.provider);

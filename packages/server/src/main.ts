@@ -6,6 +6,7 @@ import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSy
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-provider.js";
+import { createProviderCooldown, type ProviderCooldown } from "./adapters/model-proxy.js";
 import { createLocalProvider } from "./adapters/local-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "./adapters/openai-provider.js";
 import { createGeminiProvider, geminiProviderKeys } from "./adapters/gemini-provider.js";
@@ -79,7 +80,7 @@ const openaiIssuer = testOpenAIIssuer(env);
 const issuerOpt = openaiIssuer ? { issuer: openaiIssuer } : {};
 /** A disk size in whole GB from the environment (1 to 2000); anything else keeps the default. */
 const diskGb = (v: string | undefined, dflt: number) => (v !== undefined && /^[0-9]{1,4}$/.test(v) && Number(v) >= 1 && Number(v) <= 2000 ? Number(v) : dflt);
-let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder; localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]> } | undefined;
+let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder; localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]>; hostCooldown: ProviderCooldown; hostModelAudit: (agentId: string, detail: string, repeatKey?: string) => void } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -152,7 +153,9 @@ if (image) {
   const modelRows = collapsingAudit(modelAudit);
   const audited = (agentId: string, detail: string, repeatKey?: string) => modelRows({ kind: "model.call", agentId, detail }, repeatKey);
   diskAudit = (e) => modelAudit.record({ kind: e.kind, agentId: e.agentId, detail: "" }, new Date());
-  providers.register(createClaudeProvider({ runtime, credentials, accountOf: (id) => containers.accountOf?.(id), agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
+  // #1007 follow-up: one Claude cooldown per account, shared by the container agents and the host tunnel (the owner's sign-in, "").
+  const claudeCooldown = createProviderCooldown();
+  providers.register(createClaudeProvider({ runtime, credentials, accountOf: (id) => containers.accountOf?.(id), agentToken: containers.token, modelAudit: audited, cooldown: claudeCooldown, modelLog: (line) => console.log(line) }));
   // D59: the page's pasted-token sign-in for Claude (owner, CSRF and two-step gated in the server).
   const providerKeys: Record<string, ProviderKeys> = { claude: claudeProviderKeys(credentials) };
   // D112: OpenRouter agents run Claude Code in the Claude image, so it needs no image of its own; the owner's key is the sign-in.
@@ -182,7 +185,7 @@ if (image) {
   });
   // #558: the local provider needs the store (accounts and endpoints), so the server builds it once that is open.
   const localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]> = (d) => createLocalProvider({ runtime, credentials, accountOf: d.accountOf, endpointOf: d.endpointOf, resolve: d.resolve, allModels: d.allModels, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) });
-  real = { providers, containers, providerKeys, localProvider, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
+  real = { providers, containers, providerKeys, localProvider, hostCooldown: claudeCooldown, hostModelAudit: audited, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
 }
 // Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
 // end to end. Its turns never run there (no containers); only sign-in, refresh and sign-out are exercised.
