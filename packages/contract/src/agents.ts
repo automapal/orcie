@@ -620,7 +620,10 @@ export function hideArgSecrets(args: readonly string[], opts: HideArgSecretsOpti
  * #191 [automapal-orcie-be-3]: the values hideArgSecrets hides, so text a server sends back (an error that echoes its argv) can
  * be cleaned of them too: each whole value, a header value's part after its scheme (`Bearer x` → `x`), and a URL's user part,
  * query, fragment and each query value.
+ * Values shorter than SECRET_VALUE_MIN are left out [automapal-orcie-be]: in prose or a short option (`the --token flag is
+ * required`, `--keyboard-layout us`) they are ordinary words, and scrubbing them from a message garbles it.
  */
+export const SECRET_VALUE_MIN = 4;
 export function argSecretValues(args: readonly string[], opts: HideArgSecretsOptions = {}): string[] {
   const short = new Set(opts.secretShortFlags ?? []);
   const secretFlag = (f: string) => SECRET_FLAG.test(f) || short.has(f);
@@ -662,7 +665,7 @@ export function argSecretValues(args: readonly string[], opts: HideArgSecretsOpt
     for (const re of [INLINE_FLAG, INLINE_ASSIGN]) for (const m of a.matchAll(re)) out.push(m[3]!, unquote(m[3]!));
     for (const m of a.matchAll(KNOWN_TOKEN_IN)) out.push(m[0]);
   });
-  return [...new Set(out.filter((v) => v && v !== ARG_HIDDEN))].sort((x, y) => y.length - x.length);
+  return [...new Set(out.filter((v) => v.length >= SECRET_VALUE_MIN && v !== ARG_HIDDEN))].sort((x, y) => y.length - x.length);
 }
 /** One server and the tools ticked on it for an agent. */
 export interface AgentMcpPick { readonly server: string; readonly tools: readonly string[] }
