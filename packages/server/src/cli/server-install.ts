@@ -119,6 +119,9 @@ export async function diskLimitUnsupported(io: ServerIo): Promise<string | undef
   return undefined;
 }
 
+/** #231: the exact system-wide reinstall, as the docs give it (a `curl | sh` install leaves no install.sh to run with sudo). */
+export const REINSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh";
+
 export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promise<number> {
   const say = io.log;
   if (io.platform === "darwin") { say("--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed."); return 1; }
@@ -128,9 +131,9 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   if (!supportedOs(io.read("/etc/os-release") ?? "") || !["x64", "arm64"].includes(io.arch)) { say("--server supports Ubuntu 22.04/24.04 and Debian 12 on x86_64 or arm64. Nothing changed."); return 1; }
   if (!io.interactive && flags.yes !== true) { say("There is no terminal to ask on: run it again with --yes to go ahead. Nothing changed."); return 1; }
   if (!io.exists("/run/systemd/system")) { say("This box does not run systemd, which the service needs. Nothing changed."); return 1; }
-  if (/^\/(home|root)(\/|$)/.test(io.root) || /^\/(home|root)(\/|$)/.test(io.launcher)) { say(`Orcie is installed under ${io.root}, which the service can't read (it runs with home folders hidden). Install it system-wide and run setup again: sudo sh install.sh, which installs to /opt/orcie and /usr/local/bin as root. Nothing changed.`); return 1; }
+  if (/^\/(home|root)(\/|$)/.test(io.root) || /^\/(home|root)(\/|$)/.test(io.launcher)) { say(`Orcie is installed under ${io.root}, which the service can't read (it runs with home folders hidden). Install it system-wide and run setup again: ${REINSTALL}, which installs to /opt/orcie and /usr/local/bin as root. Nothing changed.`); return 1; }
   const prog = io.stat(io.root);
-  if (prog === undefined || prog.uid !== 0 || (prog.mode & 0o022) !== 0) { say(`The program folder ${io.root} must be owned by root and not writable by anyone else, so the service user can't change the code it runs. Install it as root (sudo sh install.sh, which installs to /opt/orcie and /usr/local/bin as root). Nothing changed.`); return 1; }
+  if (prog === undefined || prog.uid !== 0 || (prog.mode & 0o022) !== 0) { say(`The program folder ${io.root} must be owned by root and not writable by anyone else, so the service user can't change the code it runs. Install it as root (${REINSTALL}, which installs to /opt/orcie and /usr/local/bin as root). Nothing changed.`); return 1; }
   const bad = [io.launcher, io.path].find(unsafeForUnit);
   if (bad !== undefined) { say(`A path has a character a systemd unit can't hold safely (${JSON.stringify(bad)}). Nothing changed.`); return 1; }
   if (flags.port !== undefined && !(Number.isInteger(flags.port) && flags.port >= 1024 && flags.port <= 65535)) { say("--port must be 1024 to 65535. Nothing changed."); return 1; }
