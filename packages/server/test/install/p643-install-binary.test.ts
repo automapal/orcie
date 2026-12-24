@@ -148,4 +148,10 @@ describe("#643: INSTALL.md matches install.sh's binary path", () => {
     expect(doc).toContain('mktemp -d "$HOME/orcie-check.XXXXXX"');
     expect(doc).toContain("sha256sum -c orcie-$v-linux-$a.sha256");
   });
+  // #1069 review [automapal-orcie-be-4]: the mirror path takes a binary its signed SHA256SUMS lists; the doc must not say otherwise.
+  it("the mirror case says what install.sh does: a binary only when the signed list names it", () => {
+    expect(script).toContain('bsum="$(signed "$bname")"');
+    expect(doc).toContain("From the mirror, it uses a binary only when the release's signed checksum list names it.");
+    expect(doc).not.toContain("doesn't serve the binaries");
+  });
 });

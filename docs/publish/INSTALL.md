@@ -62,9 +62,10 @@ sha256sum -c orcie-$v-linux-$a.sha256       # must say: OK
 chmod +x orcie-$v-linux-$a && ./orcie-$v-linux-$a --version
 ```
 
-The installer gets the package and Node.js instead, as before, in three cases: when you set `ORCIE_NO_BINARY=1`, when a release
-has no binary for your machine, and when it installs from the mirror (the mirror doesn't serve the binaries yet). On macOS the
-installer still uses the package. [automapal-orcie-be-4]
+From the mirror, it uses a binary only when the release's signed checksum list names it. The installer gets the package and
+Node.js instead, as before, when you set `ORCIE_NO_BINARY=1` or when a release has no binary for your machine. On macOS the
+installer still uses the package.
+<!-- [automapal-orcie-be-4] -->
 
 `orcie autostart on` starts Orcie at login with a
 systemd user unit. Whether it also runs while you are logged out (`loginctl enable-linger`) is your choice: Orcie prints the
