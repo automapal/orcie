@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { t, useT, type TKey, type TVars } from "./i18n";
 import { rich } from "./i18n/rich";
 // First-run path on the home screen (web-ui-parity U12), after `orcie setup`. Each step is checked off from live
@@ -89,9 +89,14 @@ export function GetStarted({ state, actions, onBack, health }: { state: GetStart
   const steps = stepsFor(state, actions, tr);
   const done = steps.filter((s) => s.done).length;
   const next = steps.find((s) => !s.done);
+  // #167: on a phone the checklist opens over the sidebar (onBack set), where the pressed "Get started" row goes out of
+  // view and focus fell to <body>; the title takes it, as other pages' titles do (#463). [automapal-orcie-frontend]
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const phoneOpen = onBack !== undefined;
+  useEffect(() => { if (phoneOpen) titleRef.current?.focus(); }, [phoneOpen]);
   return (
     <section className="get-started" data-testid="get-started" aria-label={tr("gs.aria")}>
-      <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}{next ? tr("gs.title.welcome") : tr("gs.title.done")}</h1>
+      <h1 ref={titleRef} tabIndex={-1} data-testid="gs-title">{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}{next ? tr("gs.title.welcome") : tr("gs.title.done")}</h1>
       <p className="gs-lead" data-testid="gs-progress">
         {next ? tr("gs.progress", { done, total: steps.length }) : tr("gs.progress.done")}
       </p>
