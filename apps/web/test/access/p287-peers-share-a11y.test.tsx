@@ -10,6 +10,7 @@ import { InviteSection } from "../../src/PeerInvites";
 import type { InviteView } from "../../src/api";
 import type { PeerView } from "../../src/contract";
 import { setLocale } from "../../src/i18n";
+import { encodePairingCode } from "@orcie/contract";
 
 afterEach(() => { cleanup(); act(() => setLocale("en")); });
 
@@ -18,6 +19,8 @@ const peer = (o: Partial<PeerView> = {}): PeerView => ({
   id: "peer_1", instanceId: "0".repeat(32), name: "Studio Mac", fingerprint: "a1b2 c3d4 e5f6 0718 293a 4b5c", state: "active", confirmedByMe: true,
   confirmedByPeer: true, connected: true, via: "direct", address: "100.64.0.7:7792", createdAt: "2026-12-04T10:00:00Z", ...o,
 });
+const B32 = "A".repeat(43);
+const GOOD_CODE = () => encodePairingCode({ v: 1, c: "code_12345", i: "f".repeat(32), n: "Studio", k: B32, a: "100.64.0.7:7792", s: B32, e: new Date(Date.now() + 600_000).toISOString() });
 const focused = () => document.activeElement as HTMLElement | null;
 const inRow = (id: string, testid: string) => document.querySelector(`[data-testid="pair-row"][data-id="${id}"] [data-testid="${testid}"]`);
 
@@ -52,6 +55,21 @@ describe("#287 pairing: focus follows the panels and the cut", () => {
     await waitFor(() => expect(focused()).toBe(screen.getByTestId("pair-paste")));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(focused()).toBe(screen.getByTestId("pair-enter")));
+  });
+  it("#174: a pasted code that is accepted moves focus to the fingerprint to compare, in English and Chinese [automapal-orcie-frontend]", async () => {
+    for (const loc of ["en", "zh-CN"] as const) {
+      act(() => setLocale(loc));
+      const api = pairingApi([]) as unknown as Record<string, unknown>;
+      const fresh = peer({ state: "pending_confirm", confirmedByMe: false, confirmedByPeer: false, connected: false });
+      api.acceptPairingCode = vi.fn(async () => fresh);
+      api.peers = vi.fn(async () => ({ peers: [fresh], codes: [] }));
+      const { unmount } = render(<PairingSection api={api as unknown as Api} onSignedOut={vi.fn()} pollMs={0} />);
+      fireEvent.click(await screen.findByTestId("pair-enter"));
+      fireEvent.change(screen.getByTestId("pair-paste"), { target: { value: GOOD_CODE() } });
+      fireEvent.click(screen.getByTestId("pair-accept"));
+      await waitFor(() => expect(focused()).toBe(screen.getByTestId("pair-fingerprint")));
+      unmount();
+    }
   });
   it("Cut → its confirm; Keep → Cut again; confirming moves to the next row's Cut, then the one before, then Make a code", async () => {
     render(<PairingSection api={pairingApi([peer({ id: "peer_a" }), peer({ id: "peer_b", name: "Laptop" })])} onSignedOut={vi.fn()} pollMs={0} />);
