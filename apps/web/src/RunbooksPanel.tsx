@@ -1,5 +1,5 @@
 // #576 autonomous mode: the owner's view and editor for an agent's named markdown runbooks. Every word comes from the catalogs.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { RUNBOOK_LIMITS, isRunbookName, runbookBytes, type RunbookSummary } from "./contract";
 import { formatDate } from "./i18n/dates";
@@ -47,34 +47,44 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
     if (el) { focusNext.current = undefined; el.focus(); }
   });
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
+  // [automapal-orcie-frontend] Only the latest list read, and the latest open of a runbook, may land: opening B while A is still
+  // loading, or Cancel / New while one loads, never shows A's text (or brings the closed editor back).
+  const listSeq = useRef(0), openSeq = useRef(0);
+  const id = useId();
+  const ids = { title: `${id}-title`, editor: `${id}-editor`, nameHint: `${id}-name-hint`, text: `${id}-text`, bytes: `${id}-bytes`, tooBig: `${id}-too-big`, why: `${id}-why` };
 
   const loadList = useCallback(async () => {
+    const mine = ++listSeq.current;
     setError(undefined);
-    try { setList(await api.runbooks(agentId)); }
+    try { const l = await api.runbooks(agentId); if (mine === listSeq.current) setList(l); }
     catch (e) {
       if (e instanceof SignedOutError) { signedOut.current(); return; }
-      setList(undefined);
+      if (mine === listSeq.current) setList(undefined);
     }
   }, [api, agentId]);
   useEffect(() => { void loadList(); }, [loadList]);
   useEffect(() => { if (draft && !draft.existing) nameInput.current?.focus(); }, [draft?.existing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function startNew() {
+    openSeq.current++;
     setDraft({ name: "", text: "", existing: false }); setConfirmDelete(false); setError(undefined); setNotice(undefined); setOpening(false);
   }
   async function openRunbook(runbookName: string) {
+    const mine = ++openSeq.current;
     setDraft({ name: runbookName, text: "", existing: true }); setConfirmDelete(false); setError(undefined); setNotice(undefined); setOpening(true);
     try {
       const r = await api.runbook(agentId, runbookName);
+      if (mine !== openSeq.current) return;
       focusNext.current = { to: "text" };
       setDraft({ name: r.name, text: r.text, existing: true });
     } catch (e) {
       if (e instanceof SignedOutError) { signedOut.current(); return; }
+      if (mine !== openSeq.current) return;
       focusNext.current = { to: "error" };
       setDraft(undefined); setError(runbookErrorText(e, "load"));
-    } finally { setOpening(false); }
+    } finally { if (mine === openSeq.current) setOpening(false); }
   }
-  function closeEditor() { focusNext.current = { to: "row", ...(draft?.existing ? { name: draft.name } : {}) }; setDraft(undefined); setConfirmDelete(false); setError(undefined); }
+  function closeEditor() { openSeq.current++; setOpening(false); focusNext.current = { to: "row", ...(draft?.existing ? { name: draft.name } : {}) }; setDraft(undefined); setConfirmDelete(false); setError(undefined); }
   function askDelete(on: boolean) { focusNext.current = { to: on ? "ask" : "delete" }; setConfirmDelete(on); }
   async function save() {
     if (!draft || busy || opening) return;
@@ -114,9 +124,11 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
   const bytes = draft ? runbookBytes(draft.text) : 0;
   const tooBig = bytes > RUNBOOK_LIMITS.bytes;
   const badName = draft ? (draft.existing || isRunbookName(draft.name.trim())) : false;
+  // Why Save is off, said next to it (as the profile form's Save does); the field itself is marked and described too.
+  const why = !draft || busy ? undefined : !badName ? (draft.name.trim() ? tr("runbooks.err.name") : tr("runbooks.why.name")) : tooBig ? tr("runbooks.err.tooBig", { max: RUNBOOK_LIMITS.bytes }) : undefined;
   return (
-    <section ref={root} className="self-edit-panel" data-testid="runbooks-panel" aria-label={tr("runbooks.listLabel", { name })}>
-      <h2 className="form-section">{tr("runbooks.title")}</h2>
+    <section ref={root} className="self-edit-panel" data-testid="runbooks-panel" aria-labelledby={ids.title}>
+      <h2 className="form-section" id={ids.title}>{tr("runbooks.title")}</h2>
       <p className="hint">{tr("runbooks.lead", { name, max: RUNBOOK_LIMITS.perAgent, kb: RUNBOOK_LIMITS.bytes / 1024 })}</p>
       {notice ? <p className="notice" role="status" data-testid="runbooks-note" ref={noteEl} tabIndex={-1}>{notice}</p> : null}
       {error ? <p className="error" role="alert" data-testid="runbooks-error" ref={errorEl} tabIndex={-1}>{error}</p> : null}
@@ -141,28 +153,33 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
         </div>
       ) : null}
       {draft ? (
-        <section className="self-edit-editor" data-testid="runbook-editor" aria-label={draft.existing ? tr("runbooks.editLabel", { name: draft.name }) : tr("runbooks.newTitle")}>
-          <h3>{draft.existing ? draft.name : tr("runbooks.newTitle")}</h3>
+        <section className="self-edit-editor" data-testid="runbook-editor" aria-labelledby={ids.editor}>
+          <h3 id={ids.editor}>{draft.existing ? draft.name : tr("runbooks.newTitle")}</h3>
           {opening ? <p className="hint" data-testid="runbook-loading">{tr("runbooks.loading")}</p> : (
             <>
               {!draft.existing ? (
                 <label className="profile-field">
                   <span className="label-row">{tr("runbooks.name")}</span>
                   <input ref={nameInput} data-testid="runbook-name" value={draft.name} maxLength={RUNBOOK_LIMITS.nameMax} placeholder={tr("runbooks.namePh")}
-                    autoComplete="off" spellCheck={false} aria-invalid={!badName || undefined} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-                  <span className="hint">{tr("runbooks.nameHint")}</span>
+                    autoComplete="off" spellCheck={false} aria-invalid={!badName || undefined}
+                    aria-describedby={ids.nameHint} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+                  <span className="hint" id={ids.nameHint} data-testid="runbook-name-hint">{tr("runbooks.nameHint")}</span>
                 </label>
               ) : null}
-              <label className="profile-field">
-                <span className="label-row">{tr("runbooks.text")} <span className="counter" data-testid="runbook-bytes" data-over={tooBig ? "true" : "false"}>{tr("runbooks.bytesCount", { bytes, max: RUNBOOK_LIMITS.bytes })}</span></span>
-                <textarea ref={textArea} data-testid="runbook-text" rows={10} value={draft.text} placeholder={tr("runbooks.textPh")} spellCheck={false} aria-invalid={tooBig || undefined}
-                  onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
-              </label>
+              {/* The count is the field's description, not part of its name (else the name changes with every key). */}
+              <div className="profile-field">
+                <span className="label-row"><label htmlFor={ids.text}>{tr("runbooks.text")}</label> <span className="counter" id={ids.bytes} data-testid="runbook-bytes" data-over={tooBig ? "true" : "false"}>{tr("runbooks.bytesCount", { bytes, max: RUNBOOK_LIMITS.bytes })}</span></span>
+                <textarea ref={textArea} id={ids.text} data-testid="runbook-text" rows={10} value={draft.text} placeholder={tr("runbooks.textPh")} spellCheck={false} aria-invalid={tooBig || undefined}
+                  aria-describedby={tooBig ? `${ids.bytes} ${ids.tooBig}` : ids.bytes} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
+                {tooBig ? <span className="error" id={ids.tooBig} data-testid="runbook-too-big">{tr("runbooks.err.tooBig", { max: RUNBOOK_LIMITS.bytes })}</span> : null}
+              </div>
               <div className="actions self-edit-actions">
-                <button type="button" data-testid="runbook-save" disabled={busy || tooBig || !badName} onClick={() => void save()}>{busy ? tr("runbooks.saving") : tr("runbooks.save")}</button>
+                <button type="button" data-testid="runbook-save" disabled={busy || tooBig || !badName}
+                  aria-describedby={why ? ids.why : undefined} onClick={() => void save()}>{busy ? tr("runbooks.saving") : tr("runbooks.save")}</button>
                 <button type="button" data-testid="runbook-cancel" disabled={busy} onClick={closeEditor}>{tr("common.cancel")}</button>
                 {draft.existing && !confirmDelete ? <button type="button" ref={deleteBtn} className="danger" data-testid="runbook-delete" disabled={busy} onClick={() => askDelete(true)}>{tr("runbooks.delete")}</button> : null}
               </div>
+              {why ? <p className="hint" id={ids.why} data-testid="runbook-save-why">{why}</p> : null}
               {draft.existing && confirmDelete ? (
                 <div className="provider-confirm" role="alertdialog" aria-label={tr("runbooks.deleteAsk", { name: draft.name })} data-testid="runbook-delete-ask"
                   onKeyDown={(e) => { if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); askDelete(false); } }}>
