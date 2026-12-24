@@ -202,8 +202,8 @@ fi
 # The cask pins the release commit as well as the tag: Homebrew refuses the download if the tag was moved since.
 rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
 # #643 step 4: the single Linux binaries (x64, arm64) and their .sha256, which install.sh prefers when the release has them
-# (tools/release-binaries.sh, from the bundled package). In their own folder: the mirror doesn't serve them yet, so publish-mirror
-# is not given them. None made (an older commit, or a failure): a note, and the release ships the tarball as before.
+# (tools/release-binaries.sh, from the bundled package). None made (an older commit, or a failure): a note, and the release
+# ships the tarball as before. They reach the mirror too (#643 step 1): copied beside the tarball for publish-mirror below.
 # [automapal-orcie-be-4]
 bin_files=()
 if [ -x "$work/src/tools/release-binaries.sh" ]; then
@@ -222,7 +222,10 @@ fi
   || echo "note: the GitHub release files for v$ver (Linux install) weren't made; make them by hand."
 # D139(b): the same files on the Orcie mirror, signed with the release key from this Mac's keychain (tools/publish-mirror.sh:
 # a 0600 temp file for this run only; ORCIE_MIRROR_DEST names the mirror folder). A failure never undoes the release above.
+# #643 step 1: the single binaries made above go with it (publish-mirror checks each against its .sha256 and lists it in the
+# signed SHA256SUMS; the cloud serves them, so install.sh there prefers one). [automapal-orcie-be-4]
 if [ -x "$work/src/tools/publish-mirror.sh" ] && [ -f "$work/assets/orcie-$ver.tar.gz" ]; then
+  for f in ${bin_files[@]+"${bin_files[@]}"}; do cp "$work/$f" "$work/assets/"; done
   "$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh" 2>&1 | shown \
     || echo "note: orcie $ver is not on the mirror; run tools/publish-mirror.sh $ver by hand."
 else echo "note: no mirror upload for $ver (no tools/publish-mirror.sh at $short, or no release tarball)."; fi
