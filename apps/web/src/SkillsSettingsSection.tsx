@@ -97,18 +97,19 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
   if (state === "error") {
     return <>{heading}<p className="error" role="alert" data-testid="skills-settings-error">{tr("skills.settings.loadFailed")}{tr("common.sentenceSep")}<button type="button" className="link" data-testid="skills-settings-retry" onClick={() => void load(true)}>{tr("skills.retry")}</button></p></>;
   }
-  if (skills === undefined || mcp === undefined) return <>{heading}<p data-testid="skills-settings-loading">{tr("common.loading")}</p></>;
+  if (skills === undefined || mcp === undefined) return <>{heading}<p role="status" data-testid="skills-settings-loading">{tr("common.loading")}</p></>;
 
   const gone = typeof skills === "object" ? [...new Set(skills.uses.flatMap((u) => u.names))].filter((n) => !skills.found.some((s) => s.name === n)).sort() : [];
   return (
     <>
       {heading}
-      <h3>{tr("skills.settings.skills")}</h3>
+      {/* #215 [automapal-orcie-frontend]: each list is named by the heading above it. */}
+      <h3 id={`${idBase}-skills`}>{tr("skills.settings.skills")}</h3>
       {skills === "unserved" ? <p className="admin-sub" data-testid="skills-settings-unserved">{tr("skills.settings.unserved")}</p>
         : skills === "no_agent" ? <p className="admin-sub" data-testid="skills-settings-noagent">{tr("skills.settings.noAgent")}</p>
         : skills.found.length === 0 && gone.length === 0 ? <p className="admin-sub" data-testid="skills-settings-none">{tr("skills.settings.none")}</p>
         : (
-          <ul className="provider-list connectors-settings" data-testid="skills-settings-list">
+          <ul className="provider-list connectors-settings" aria-labelledby={`${idBase}-skills`} data-testid="skills-settings-list">
             {skills.found.map((s, i) => (
               <li key={s.name} data-testid="skills-settings-row" data-name={s.name}>
                 <p><strong id={`${idBase}-skill-${i}`}>{s.name}</strong> <span className="admin-sub" data-testid="skills-settings-meta">· {tr("skills.meta", { source: sourceText(s.source), count: s.files, size: bytesText(s.bytes) })}</span></p>
@@ -127,9 +128,9 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
           </ul>
         )}
       {mcp === "unserved" ? null : <>
-        <h3>{tr("skills.settings.mcp")}</h3>
+        <h3 id={`${idBase}-mcp`}>{tr("skills.settings.mcp")}</h3>
         {mcp.view.servers.length === 0 ? <p className="admin-sub" data-testid="skills-settings-mcp-none">{tr("skills.settings.mcpNone")}</p> : (
-          <ul className="provider-list connectors-settings" data-testid="skills-settings-mcp-list">
+          <ul className="provider-list connectors-settings" aria-labelledby={`${idBase}-mcp`} data-testid="skills-settings-mcp-list">
             {mcp.view.servers.map((sv) => {
               const connected = mcp.view.connectors.some((c) => c.name === sv.name);
               const secrets = [...sv.envNames, ...sv.headerNames];
