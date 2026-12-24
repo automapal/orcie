@@ -405,7 +405,8 @@ describe("up, down, status", () => {
     rmSync(join(root, "packages/server/dist/main.js")); expect(await up(w.deps)).toBe(1); expect(w.logs.at(-1)).toMatch(/not built/);
     writeFileSync(join(root, "packages/server/dist/main.js"), "");
     const d = world(); await setup(d.deps, { fake: false }); await down(d.deps); d.deps.credentials.remove("provider", "claude");
-    expect(await up(d.deps)).toBe(0); expect(d.logs.join("\n")).toMatch(/Claude is not signed in: agents on Claude wait/);
+    expect(await up(d.deps)).toBe(0); expect(d.logs.join("\n")).toMatch(/No AI provider is signed in: agents wait until you sign in .*provider signin <name>/);
+    expect(d.logs.join("\n")).not.toMatch(/Claude/);
   });
   it("#643 step 2 [automapal-orcie-be-4]: the single binary carries the server, so setup builds nothing and up needs no dist on disk", async () => {
     const w = world({ bundled: true });
@@ -539,6 +540,20 @@ describe("setup and OpenAI (P1)", () => {
     expect(asked).toBe(0);
     expect(readSettings(w.deps)?.codexImage).toBeUndefined();
     expect(w.spawned[0]!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
+  });
+  it("#1001 [automapal-orcie-be-4]: an OpenAI-only install is never asked for Claude by up; a missing Codex image is named instead", async () => {
+    const w = world({ confirm: async () => false });
+    expect(await setup(w.deps)).toBe(0); await down(w.deps);
+    w.deps.credentials.remove("provider", "claude"); w.deps.credentials.put("provider", "openai", KEY);
+    w.logs.length = 0; expect(await up(w.deps)).toBe(0);
+    expect(w.logs.join("\n")).not.toMatch(/Claude|No AI provider is signed in|OpenAI is signed in but/);
+    await down(w.deps);
+    const failing = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.codex") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });
+    expect(await setup(failing.deps)).toBe(0); await down(failing.deps);
+    failing.deps.credentials.remove("provider", "claude"); failing.deps.credentials.put("provider", "openai", KEY);
+    failing.logs.length = 0; expect(await up(failing.deps)).toBe(0);
+    expect(failing.logs.join("\n")).toMatch(/OpenAI is signed in but its agent image isn't set up/);
+    expect(failing.logs.join("\n")).not.toMatch(/Claude/);
   });
   it("a re-run on a running stack restarts it when the settings changed, so the server picks up ORCIE_CODEX_IMAGE; unchanged, it doesn't", async () => {
     const failing = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.codex") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });

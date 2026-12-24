@@ -74,7 +74,9 @@ describe("D139(c): the Dockerfiles take the mirrors", () => {
       expect(text, f).toContain(`ARG NODE_IMAGE=${NODE_IMAGE_TAG}\n`);
       // Split into stages: each FROM starts one, and ARGs before a FROM don't reach inside it.
       for (const stage of text.split(/^FROM /m).slice(1)) {
-        const runs = stage.split("\n").filter((l) => /^RUN .*(apt-get update|npm (install|ci))/.test(l));
+        // #1001: a RUN's continuation lines count, and so do the pinned CLI fetches (fetch-codex.sh/fetch-gemini.sh run `npm pack`),
+        // which skipped the mirror script and so failed where only the mirror reaches npm. [automapal-orcie-be-4]
+        const runs = stage.replace(/\\\n/g, " ").split("\n").filter((l) => /^RUN .*(apt-get update|npm (install|ci|pack)|fetch-(codex|gemini)\.sh)/.test(l));
         if (runs.length === 0) continue;
         expect(stage, f).toMatch(/^ARG APT_MIRROR=$/m);
         expect(stage, f).toMatch(/^ARG NPM_REGISTRY=$/m);

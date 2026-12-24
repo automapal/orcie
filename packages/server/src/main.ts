@@ -8,7 +8,7 @@ import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-prov
 import { createLocalProvider } from "./adapters/local-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "./adapters/openai-provider.js";
 import { createGeminiProvider, geminiProviderKeys } from "./adapters/gemini-provider.js";
-import { hrProviderFor } from "./domain/hr-provider.js";
+import { hrProviderFor, registeredSignIn } from "./domain/hr-provider.js";
 import { createDeepSeekProvider, deepseekProviderKeys } from "./adapters/deepseek-provider.js";
 import { createOpenRouterProvider, openrouterProviderKeys } from "./adapters/openrouter-provider.js";
 import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
@@ -258,7 +258,8 @@ const stopUpdateChecks = startUpdateChecks({
   every: (fn, ms) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); },
 });
 // D138c: HR is first created on the first signed-in provider (Claude, then DeepSeek); an HR that already exists keeps its own.
-const hrStart = real ? hrProviderFor((id) => openFileCredentials(dataDir, workspaceId).get("provider", id) !== undefined, env["ORCIE_MODEL"] ?? "sonnet") : { providerId: "fake", model: "fake" };
+// #1001: only registered providers count (a stored OpenAI sign-in without the Codex image would stop the server starting).
+const hrStart = real ? hrProviderFor(registeredSignIn(real.providers.ids(), (id) => openFileCredentials(dataDir, workspaceId).get("provider", id) !== undefined), env["ORCIE_MODEL"] ?? "sonnet") : { providerId: "fake", model: "fake" };
 const server = await startServer({
   ...(real ? { localProvider: real.localProvider } : {}),
   onStopRequest: () => stop(),

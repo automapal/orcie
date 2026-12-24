@@ -1,7 +1,7 @@
 // D138c: HR's first provider. Author: automapal-backend-dev-2.
 import { describe, expect, it } from "vitest";
 import { defaultModel, firstSignedIn, PROVIDER_ORDER, PROVIDERS } from "@orcie/contract";
-import { hrFollowTarget, hrProviderFor } from "../../src/domain/hr-provider.js";
+import { hrFollowTarget, hrProviderFor, registeredSignIn } from "../../src/domain/hr-provider.js";
 
 const has = (...ids: string[]) => (id: string) => ids.includes(id);
 describe("hrProviderFor", () => {
@@ -19,6 +19,14 @@ describe("hrProviderFor", () => {
     expect(hrProviderFor(has("openai", "gemini"), "sonnet")).toEqual({ providerId: "openai", model: defaultModel("openai") });
     expect(hrProviderFor(has("gemini"), "sonnet")).toEqual({ providerId: "gemini", model: defaultModel("gemini") });
     expect(hrProviderFor(has("deepseek", "openai"), "sonnet").providerId).toBe(PROVIDER_ORDER.find((p) => p === "deepseek" || p === "openai"));
+  });
+});
+
+describe("#1001 registeredSignIn [automapal-orcie-be-4]", () => {
+  it("counts a stored sign-in only for a registered provider, so HR never starts on one without its image", () => {
+    expect(hrProviderFor(registeredSignIn(["claude", "openai"], has("openai")), "sonnet")).toEqual({ providerId: "openai", model: defaultModel("openai") });
+    expect(hrProviderFor(registeredSignIn(["claude"], has("openai")), "sonnet")).toEqual({ providerId: "claude", model: "sonnet" });
+    expect(registeredSignIn(["claude", "openai"], has("claude"))("openai")).toBe(false);
   });
 });
 
@@ -50,8 +58,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 describe("main.ts HR wiring", () => {
   const main = readFileSync(fileURLToPath(new URL("../../src/main.ts", import.meta.url)), "utf8");
-  it("chooses HR's provider and model with hrProviderFor, from the stored sign-ins", () => {
-    expect(main).toMatch(/const hrStart = real \? hrProviderFor\(\(id\) => openFileCredentials\(dataDir, workspaceId\)\.get\("provider", id\) !== undefined, /);
+  it("chooses HR's provider and model with hrProviderFor, from the stored sign-ins of registered providers only (#1001)", () => {
+    // #1001: only a registered provider's sign-in counts (an OpenAI sign-in without the Codex image refused to start). [automapal-orcie-be-4]
+    expect(main).toMatch(/const hrStart = real \? hrProviderFor\(registeredSignIn\(real\.providers\.ids\(\), \(id\) => openFileCredentials\(dataDir, workspaceId\)\.get\("provider", id\) !== undefined\), /);
   });
   it("passes that choice to the server, and nowhere writes hrProviderId as a literal", () => {
     expect(main).toMatch(/hrProviderId: hrStart\.providerId/);

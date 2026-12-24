@@ -13,6 +13,15 @@ export function hrProviderFor(has: (providerId: string) => boolean, claudeModel:
 }
 
 /**
+ * #1001: only a provider this server registered counts for HR's start. A sign-in stored for one whose image isn't set up (OpenAI
+ * signed in from the CLI before the Codex image was built) must not pick it: the server refuses to start on an unregistered HR
+ * provider. HR follows to it once its image is built (D148). [automapal-orcie-be-4]
+ */
+export function registeredSignIn(registered: readonly string[], stored: (providerId: string) => boolean): (providerId: string) => boolean {
+  return (id) => registered.includes(id) && stored(id);
+}
+
+/**
  * D148: where HR moves now, or undefined to stay. It moves only when its own provider isn't signed in and another one is; an HR the
  * owner put on a signed-in provider is never moved. `model` picks the model the account offers (see `followModel`).
  */

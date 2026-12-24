@@ -459,9 +459,17 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
     const stopped = await down(d).catch(async (e) => { await endDrain(d); throw e; });
     if (stopped !== 0) { await endDrain(d); return stopped; }
   }
-  // D59: Orcie starts without Claude; agents on it show "not signed in" and the owner's page asks for the sign-in.
+  // D59: Orcie starts without a provider; its agents show "not signed in" and the owner's page asks for the sign-in.
   // #234: setup ends with its own line about providers instead.
-  if (s0.mode === "docker" && !o.fromSetup && (await d.credentials.get("provider", "claude")) === undefined) d.log(`Claude is not signed in: agents on Claude wait until you sign in (on the page under Settings → AI providers, or \`${localCmd(d, "provider signin claude")}\`).`);
+  // #1001: only when no provider is signed in, and naming none: an OpenAI-only install was told to sign in to Claude. A provider
+  // signed in without its image (a failed Codex or Gemini build) is named, since its agents, HR included, can't run on it yet.
+  if (s0.mode === "docker" && !o.fromSetup) {
+    const signedIn = d.credentials.list("provider");
+    if (signedIn.length === 0) d.log(`No AI provider is signed in: agents wait until you sign in (on the page under Settings → AI providers, or \`${localCmd(d, "provider signin <name>")}\`).`);
+    for (const [pid, name, has] of [["openai", "OpenAI", s0.codexImage !== undefined], ["gemini", "Gemini", s0.geminiImage !== undefined]] as const) {
+      if (signedIn.includes(pid) && !has) d.log(`${name} is signed in but its agent image isn't set up, so nothing runs on it yet: build it on the page under Settings → AI providers, or run \`${localCmd(d, "setup")}\` again.`);
+    }
+  }
   // D79: after a restart or a login (the watchdog runs this), Orcie's engine is started too. Never installs, never asks.
   if (s0.mode === "docker") {
     const e = await ensureEngine(engineIo(d, false), "up");

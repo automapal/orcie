@@ -32,7 +32,7 @@ ARG APT_MIRROR=
 ARG NPM_REGISTRY=
 COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
 COPY tools/fetch-gemini.sh tools/versions.env /tools/
-RUN entry="$(/tools/fetch-gemini.sh /fetch)" && mkdir -p /opt && cp -r "$(dirname "$(dirname "$entry")")" /opt/gemini-cli
+RUN sh /tmp/docker-mirrors.sh && entry="$(/tools/fetch-gemini.sh /fetch)" && mkdir -p /opt && cp -r "$(dirname "$(dirname "$entry")")" /opt/gemini-cli
 
 # whisper.cpp's whisper-cli for watch-video's transcript (#196, automapal-orcie-be-4): built here from the pinned source
 # (tools/fetch-whisper-src.sh checks size and SHA-256), static and portable (GGML_NATIVE off: AVX2 on x86_64, NEON on arm64),
