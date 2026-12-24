@@ -12,11 +12,11 @@ const focused = (page: Page) => page.evaluate(() => {
 });
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-/** Presses Tab until the control with this test id has focus; returns the stops on the way. */
-async function tabTo(page: Page, testId: string, max = 80): Promise<string[]> {
+/** Presses Tab (or Shift+Tab, back) until the control with this test id has focus; returns the stops on the way. */
+async function tabTo(page: Page, testId: string, max = 80, back = false): Promise<string[]> {
   const path: string[] = [];
   for (let i = 0; i < max; i++) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(back ? "Shift+Tab" : "Tab");
     const f = await focused(page);
     path.push(f);
     if (f === testId) return path;
@@ -37,8 +37,14 @@ for (const locale of ["en", "zh-CN"] as const) for (const width of [1280, 390] a
     await page.goto(`/c/${room.id}`);
     await expect(page.getByTestId("room-menu")).toBeVisible();
     // No clicks and no .focus(): Tab reaches the menu button, Enter opens it.
+    // [automapal-orcie-fe-3] The way in does not cross the sidebar, whose length depends on how many rooms other specs made on the
+    // shared server (in full runs the walk ran out in conversation-item × 20+): the first Tab is the skip link (#463), Enter
+    // puts focus in the message box, and Shift+Tab walks back up the chat to the menu button in the header.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await tabTo(page, "room-menu");
+    await tabTo(page, "skip-to-composer", 3);
+    await page.keyboard.press("Enter");
+    await expect(page.locator("main .mbox-input")).toBeFocused();
+    await tabTo(page, "room-menu", 30, true);
     await page.keyboard.press("Enter");
     const panel = page.getByTestId("room-menu-panel");
     await expect(panel).toBeVisible();
