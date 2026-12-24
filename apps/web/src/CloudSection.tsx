@@ -3,7 +3,7 @@
 // C0 (D40): connect this Orcie to the Automapal cloud, so the owner can sign in with Google from anywhere. The owner starts it
 // here, approves it at the cloud after signing in with Google there, and this page follows along until it is done. Shown only
 // when this build offers the cloud. The approve address is the server's, shown as a link only when it is plain https.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { tryAgainText, isLanPower } from "./notEncrypted";
 import { LanPowerNote } from "./LanPowerNote";
 import { twoFactorErrorText } from "./TwoFactor";
@@ -133,6 +133,8 @@ function NameField({ value, onChange, disabled, testId, availability, domain }: 
       <p className={problem ? "error" : "admin-sub"} id={`${testId}-hint`} data-testid={`${testId}-hint`}>{problem
         ?? (value ? <>{availability?.available ? `${tr("settings.cloud.name.free")} ` : null}{rich(tr("settings.cloud.name.address"), { address: <code>{`https://${value}.${domain}`}</code> })}</>
           : tr("settings.cloud.name.hint", { min: NAME_MIN, max: NAME_MAX, example: `https://<${tr("settings.cloud.name.word")}>.${domain}` }))}</p>
+      {/* #286 [automapal-orcie-fe-2]: the hint changes on every key, so only the cloud's answer is read out. */}
+      <p className="sr-only" role="status" data-testid={`${testId}-avail`}>{availability ? (availability.available ? tr("settings.cloud.name.free") : availabilityText(availability)) : ""}</p>
     </div>
   );
 }
@@ -201,6 +203,9 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   // heading when the view is replaced by plain text, or the pressed button again after a refusal.
   const focusAfter = useFocusAfter();
   const HEADING = { testid: "cloud-heading" };
+  const confirmText = useId();
+  // [automapal-orcie-fe-2] Cancel and Escape on the disconnect confirm both go back to the button that opened it.
+  const cancelConfirm = () => { if (busy) return; setConfirming(false); focusAfter({ testid: "cloud-disconnect" }); };
   const fail = useCallback((e: unknown, forName = false) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     const code = e instanceof ApiError ? e.code : undefined;
@@ -260,7 +265,9 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     return () => clearTimeout(t);
   }, [link?.state, pollMs, lanFlow, linkEnded, fail, linkTick]);
 
+  // #286 [automapal-orcie-fe-2]: a control that can get focus back stays focusable while busy (aria-disabled), so every action is checked here.
   async function connect() {
+    if (busy) return;
     setBusy(true); setError(undefined); setNeedsTwoStep(false);
     try {
       if (lanFlow) {
@@ -284,7 +291,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     finally { setBusy(false); }
   }
   async function confirmLink() {
-    if (!lanFlow?.lanLinkConfirm || link?.state !== "confirm") return;
+    if (busy || !lanFlow?.lanLinkConfirm || link?.state !== "confirm") return;
     setBusy(true); setError(undefined);
     try { await lanFlow.lanLinkConfirm(link.codeNeeded ? twoStepCode : undefined); setTwoStepCode(""); setLink(undefined); await load(); focusAfter(HEADING); }
     catch (e) {
@@ -300,12 +307,14 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     finally { setBusy(false); }
   }
   async function cancelLink() {
+    if (busy) return;
     setBusy(true); setError(undefined); setNeedsTwoStep(false);
     try { await lanFlow?.lanLinkCancel?.(); setLink(undefined); setTwoStepCode(""); focusAfter({ testid: "cloud-connect" }); }
     catch (e) { fail(e); focusAfter({ testid: "cloud-lan-cancel" }); }
     finally { setBusy(false); }
   }
   async function claim() {
+    if (busy) return;
     setBusy(true); setError(undefined);
     try {
       const r = await api.cloudClaimName(name);
@@ -332,7 +341,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     finally { accessBusy.current = false; focusAfter({ testid: "cloud-access" }); setBusy(false); }
   }
   async function disconnect() {
-    if (!api.cloudDisconnect) return;
+    if (busy || !api.cloudDisconnect) return;
     setBusy(true); setError(undefined);
     try { const r = await api.cloudDisconnect(); setConfirming(false); setStarted(false); setLeft(r.cloud); await load(); focusAfter(HEADING); }
     catch (e) { setConfirming(false); fail(e); focusAfter({ testid: "cloud-disconnect" }); }
@@ -369,7 +378,8 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
               <p className="cloud-address">{rich(tr("settings.cloud.address"), { address: s.address
                 ? <a data-testid="cloud-address" href={s.address} target="_blank" rel="noopener noreferrer">{breakAtDots(s.address)}</a>
                 : <code data-testid="cloud-address">{breakAtDots(`https://${s.name}.${s.nameDomain ?? NAME_DOMAIN}`)}</code> })}
-                {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${s.nameDomain ?? NAME_DOMAIN}`)}>{tr(copied ? "common.copied" : "common.copy")}</button></p>
+                {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${s.nameDomain ?? NAME_DOMAIN}`)}>{tr("common.copy")}</button></p>
+              <p className={copied ? "admin-ok" : "sr-only"} role="status" data-testid="cloud-address-copied">{copied ? tr("common.copied") : ""}</p>
               <p className={s.tunnel === "error" ? "error" : "admin-sub"} role="status" data-testid="cloud-tunnel">{tunnelText(s)}</p>
               {api.cloudSetAccess ? (
                 <div data-testid="cloud-access-row" data-state={exposed ? "exposed" : "hidden"}>
@@ -406,23 +416,24 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
               <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-name" availability={availability} domain={s.nameDomain ?? NAME_DOMAIN} />
               <div className="cloud-suggest" data-testid="cloud-name-suggested">
                 <p className="admin-sub">{tr(suggested ? "settings.cloud.suggested" : "settings.cloud.suggestAsk")}</p>
-                <button type="button" data-testid="cloud-name-suggest" disabled={busy} onClick={() => { suggestTries.current = 0; newSuggestion(); }}>{tr(suggested ? "settings.cloud.another" : "settings.cloud.suggest")}</button>
+                <button type="button" data-testid="cloud-name-suggest" aria-disabled={busy} onClick={() => { if (busy) return; suggestTries.current = 0; newSuggestion(); }}>{tr(suggested ? "settings.cloud.another" : "settings.cloud.suggest")}</button>
               </div>
-              <div className="row"><button type="button" className="primary" data-testid="cloud-name-claim" disabled={busy || !nameOk} onClick={() => void claim()}>{tr(busy ? "settings.cloud.claiming" : "settings.cloud.claim")}</button></div>
+              <div className="row"><button type="button" className="primary" data-testid="cloud-name-claim" disabled={!nameOk && !busy} aria-disabled={busy} onClick={() => void claim()}>{tr(busy ? "settings.cloud.claiming" : "settings.cloud.claim")}</button></div>
             </div>
           )}
           {api.cloudDisconnect ? (confirming ? (
-            <div className="cloud-disconnect-confirm" role="group" aria-label={tr("settings.cloud.disconnect.aria")} data-testid="cloud-disconnect-confirm">
+            <div className="cloud-disconnect-confirm" role="alertdialog" aria-label={tr("settings.cloud.disconnect.aria")} aria-describedby={confirmText} data-testid="cloud-disconnect-confirm"
+              onKeyDown={(ev) => { if (ev.key === "Escape") { ev.preventDefault(); cancelConfirm(); } }}>
               <p><b>{tr("settings.cloud.disconnect.title")}</b></p>
-              <p>{tr("settings.cloud.disconnect.stops")}</p>
+              <p id={confirmText}>{tr("settings.cloud.disconnect.stops")}</p>
               <p className="admin-sub">{tr("settings.cloud.disconnect.signedOut")}</p>
               <div className="row">
-                <button type="button" className="danger" data-testid="cloud-disconnect-yes" disabled={busy} onClick={() => void disconnect()}>{tr(busy ? "settings.cloud.disconnecting" : "settings.cloud.disconnect")}</button>
-                <button type="button" data-testid="cloud-disconnect-cancel" disabled={busy} onClick={() => { setConfirming(false); focusAfter({ testid: "cloud-disconnect" }); }}>{tr("common.cancel")}</button>
+                <button type="button" className="danger" data-testid="cloud-disconnect-yes" aria-disabled={busy} onClick={() => void disconnect()}>{tr(busy ? "settings.cloud.disconnecting" : "settings.cloud.disconnect")}</button>
+                <button type="button" data-testid="cloud-disconnect-cancel" aria-disabled={busy} onClick={cancelConfirm}>{tr("common.cancel")}</button>
               </div>
             </div>
           ) : (
-            <div className="row cloud-disconnect-row"><button type="button" className="cloud-disconnect" data-testid="cloud-disconnect" disabled={busy} onClick={() => { setError(undefined); setConfirming(true); focusAfter({ testid: "cloud-disconnect-cancel" }); }}>{tr("settings.cloud.disconnect.open")}</button></div>
+            <div className="row cloud-disconnect-row"><button type="button" className="cloud-disconnect" data-testid="cloud-disconnect" aria-disabled={busy} onClick={() => { if (busy) return; setError(undefined); setConfirming(true); focusAfter({ testid: "cloud-disconnect-cancel" }); }}>{tr("settings.cloud.disconnect.open")}</button></div>
           )) : null}
         </>
       ) : link?.state === "waiting" ? (
@@ -434,7 +445,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
           <p><a className="google-signin" data-testid="cloud-lan-open" href={link.linkUrl} target="_blank" rel="noopener noreferrer">{tr("settings.cloud.lan.open")}</a></p>
           <p className="cloud-approve-url" data-testid="cloud-lan-url">{breakAtDots(link.linkUrl)}</p>
           <p className="admin-sub">{tr("settings.cloud.lan.expires", { count: linkMinutes })}</p>
-          <div className="row"><button type="button" data-testid="cloud-lan-cancel" disabled={busy} onClick={() => void cancelLink()}>{tr("common.cancel")}</button></div>
+          <div className="row"><button type="button" data-testid="cloud-lan-cancel" aria-disabled={busy} onClick={() => void cancelLink()}>{tr("common.cancel")}</button></div>
         </div>
       ) : link?.state === "confirm" ? (
         <div data-testid="cloud-lan-confirm">
@@ -455,8 +466,8 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
           ) : null}
           <div className="row">
             {link.codeNeeded && (!link.twoStep || needsTwoStep) ? null
-              : <button type="button" className="primary" data-testid="cloud-lan-confirm-yes" disabled={busy || (link.codeNeeded && twoStepCode.length !== 6)} onClick={() => void confirmLink()}>{tr(busy ? "settings.cloud.lan.confirming" : "settings.cloud.lan.confirmBtn")}</button>}
-            <button type="button" data-testid="cloud-lan-cancel" disabled={busy} onClick={() => void cancelLink()}>{tr("common.cancel")}</button>
+              : <button type="button" className="primary" data-testid="cloud-lan-confirm-yes" disabled={link.codeNeeded && twoStepCode.length !== 6} aria-disabled={busy} onClick={() => void confirmLink()}>{tr(busy ? "settings.cloud.lan.confirming" : "settings.cloud.lan.confirmBtn")}</button>}
+            <button type="button" data-testid="cloud-lan-cancel" aria-disabled={busy} onClick={() => void cancelLink()}>{tr("common.cancel")}</button>
           </div>
         </div>
       ) : waiting ? (
@@ -487,7 +498,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
               <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-lan-name" availability={availability} domain={s.nameDomain ?? NAME_DOMAIN} />
             </>
           ) : null}
-          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || (lan && !lanFlow) || (lanFlow !== undefined && !nameOk)} aria-describedby={lan && !lanFlow ? "cloud-connect-lan" : undefined} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
+          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={(lan && !lanFlow) || (lanFlow !== undefined && !nameOk)} aria-disabled={busy} aria-describedby={lan && !lanFlow ? "cloud-connect-lan" : undefined} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
           {/* #671: without the LAN link calls, right under the greyed-out button, why and what to do instead. */}
           {lan && !lanFlow ? <LanPowerNote id="cloud-connect-lan" testId="cloud-connect-lan" /> : null}
         </>
