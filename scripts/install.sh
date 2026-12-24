@@ -177,12 +177,13 @@ if [ -z "${ORCIE_NO_BINARY:-}" ]; then
   if [ "${#bsum}" -eq 64 ]; then
     # Listed but not downloadable (say a mirror that doesn't serve binaries yet): the package, checked as before. A binary that
     # downloads but doesn't match its checksum still stops the install below. [automapal-orcie-be-4]
-    if fetch "$burl" "$tmp/download" 2>/dev/null; then KIND=binary; sum="$bsum"; url="$burl"; say "Using the single binary for $plat-$narch."
+    if fetch "$burl" "$tmp/download" 2>/dev/null; then KIND=binary; sum="$bsum"; url="$burl"
     else rm -f "$tmp/download"; say "The single binary for $plat-$narch couldn't be downloaded; using the package instead."; fi
   fi
 fi
 [ "$KIND" = binary ] || fetch "$url" "$tmp/download" || die "couldn't download $url"
 [ "$sum" = "$(sha256_of "$tmp/download")" ] || die "the download didn't match its checksum; nothing installed."
+if [ "$KIND" = binary ]; then say "Using the single binary for $plat-$narch."; fi
 mkdir -p "$DIR" "$BIN"
 
 # 2. Node.js
