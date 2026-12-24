@@ -77,24 +77,39 @@ test.describe("#282 Passwords focus", () => {
       const host = `portal${uniq()}.example.net`;
       const service = `a${uniq()}`;
       await login(request, csrf, service, `https://${host}/login`);
-      expect((await srv.control("POST", "/api/test/script", { replies: [{ text: "asked", tools: [{ name: "vault_request", args: { site: `https://${host}/login`, reason: "invoices" } }] }] })).status).toBe(200);
+      // [automapal-orcie-fe-2] Every step waits on state (release 7412d69a failed here under load): the script is this agent's
+      // only, so another agent's late turn can't take it; the card is the request's own; Enter goes only to an enabled, focused
+      // button; and focus is checked only after the grants PUT answered and the page settled.
+      expect((await srv.control("POST", "/api/test/script", { agentId: a.id, replies: [{ text: "asked", tools: [{ name: "vault_request", args: { site: `https://${host}/login`, reason: "invoices" } }] }] })).status).toBe(200);
       expect((await request.post(`/api/conversations/${a.dmId}/messages`, { data: { text: "go", clientMessageId: `p282-${uniq()}` }, headers: { [CSRF]: csrf } })).ok()).toBe(true);
+      let id = 0;
       await expect.poll(async () => {
-        const r = (await (await request.get(`/api/requests?state=all&agentId=${a.id}`)).json()) as { requests: { kind: string; state: string }[] };
-        return r.requests.some((x) => x.kind === "password" && x.state === "open");
-      }, { timeout: 20_000, intervals: [1000] }).toBe(true);
+        const r = (await (await request.get(`/api/requests?state=all&agentId=${a.id}`)).json()) as { requests: { id: number; kind: string; state: string }[] };
+        const q = r.requests.find((x) => x.kind === "password" && x.state === "open");
+        id = q?.id ?? 0;
+        return id > 0;
+      }, { message: "the agent's password request is open", timeout: 45_000, intervals: [500, 1000] }).toBe(true);
 
       await openPage(page, locale, cookies, "/needs");
-      await page.getByTestId("request-card").filter({ hasText: host }).getByTestId("request-add-password").click();
-      await expect(page.getByTestId("vault-ask-site")).toHaveText(`https://${host}`);
-      await expect(page.getByTestId(`vault-panel-${service}`)).toBeVisible();
+      const card = page.locator(`[data-testid="request-card"][data-id="${id}"]`);
+      await expect(card, "the request's card is on Needs you").toBeVisible({ timeout: 15_000 });
+      await card.getByTestId("request-add-password").click();
+      await expect(page.getByTestId("passwords-page"), "Passwords opened").toBeVisible();
+      await expect(page.getByTestId("vault-ask-site"), "the request line names the site").toHaveText(`https://${host}`);
+      await expect(page.getByTestId(`vault-panel-${service}`), "the matching login is open").toBeVisible();
       expect(await sideways(page)).toBe(0);
-      await page.getByTestId("vault-ask-grant").focus();
+      const grant = page.getByTestId("vault-ask-grant");
+      await expect(grant, "the grant button is ready").toHaveAttribute("aria-disabled", "false");
+      await grant.focus();
+      await expect(grant, "the grant button has focus before Enter").toBeFocused();
+      const put = page.waitForResponse((r) => r.request().method() === "PUT" && /\/api\/vault\/[^/]+\/grants$/.test(new URL(r.url()).pathname));
       await page.keyboard.press("Enter");
+      expect((await put).ok(), "the grants PUT succeeded").toBe(true);
       const sw = page.getByTestId(`vault-grant-${service}-${name}`);
-      await expect(sw).toBeChecked();
-      await expect(page.getByTestId("vault-ask-grant")).toHaveCount(0);
-      await expect(sw).toBeFocused();
+      await expect(page.getByTestId("vault-ask-grant"), "the request line is gone").toHaveCount(0);
+      await expect(sw, "the agent's switch is on").toBeChecked();
+      await expect(sw, "the switch is enabled again").toHaveAttribute("aria-disabled", "false");
+      await expect(sw, "focus moved to the agent's switch").toBeFocused({ timeout: 10_000 });
       expect(await onBody(page)).toBe(false);
     });
 
