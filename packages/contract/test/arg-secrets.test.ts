@@ -137,3 +137,19 @@ describe("QA-1 on #191: hideArgSecrets after #912", () => {
     expect(hideArgSecrets(hideArgSecrets(args))).toEqual(hideArgSecrets(args));
   });
 });
+
+// #191: follow-ups to #947 from the lead's review. Author: [automapal-orcie-be]
+describe("#191 hideArgSecrets: multi-line values and word boundaries", () => {
+  it("hides a flag's NAME=value whose value spans lines", () => {
+    const args = ["--env=PASSWORD=a\nb", "--env=TOKEN=x\r\ny"];
+    expect(hideArgSecrets(args)).toEqual([`--env=PASSWORD=${H}`, `--env=TOKEN=${H}`]);
+    expect(argSecretValues(args)).toEqual(expect.arrayContaining(["a\nb", "x\r\ny"]));
+    expect(argSecretValues(hideArgSecrets(args))).toEqual([]);
+  });
+  it("needs a boundary after the word when the name starts with it", () => {
+    expect(hideArgSecrets(["PASSWORD=p", "TOKEN_2=t", "KEY_ID=k", "AUTH=a", "--env=KEY_FILE=f"]))
+      .toEqual([`PASSWORD=${H}`, `TOKEN_2=${H}`, `KEY_ID=${H}`, `AUTH=${H}`, `--env=KEY_FILE=${H}`]);
+    const kept = ["AUTHOR=jane", "KEYBOARD=us", "TOKENIZER=bpe", "--env=AUTHOR=jane", "SECRETARY=x"];
+    expect(hideArgSecrets(kept)).toEqual(kept);
+  });
+});
