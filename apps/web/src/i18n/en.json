@@ -174,6 +174,9 @@
  "composer.members": "Members",
  "composer.uploading": "Uploading…",
  "composer.remove": "Remove {name}",
+ "composer.files": "Files to send",
+ "composer.attached": "{name} attached",
+ "composer.attachFailed": "{name} not attached: {error}",
  "composer.leftOut": {
   "one": "{count} file was left out: a message takes up to {max} files.",
   "other": "{count} files were left out: a message takes up to {max} files."

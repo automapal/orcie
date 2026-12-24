@@ -171,6 +171,9 @@
  "composer.members": "成员",
  "composer.uploading": "正在上传…",
  "composer.remove": "移除 {name}",
+ "composer.files": "待发送的文件",
+ "composer.attached": "已附加 {name}",
+ "composer.attachFailed": "未能附加 {name}：{error}",
  "composer.leftOut": {
   "other": "有 {count} 个文件没有附加：一条消息最多带 {max} 个文件。"
  },
