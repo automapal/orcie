@@ -1,5 +1,6 @@
 import { useRoomRequestCount } from "./RoomApply";
 import { useFocusAfter } from "./focusAfter";
+import { focusLost } from "./focusOnOpen";
 import { reloadInto, type SwitcherProps } from "./sessions";
 import { unarchived } from "./archived";
 import { parseAccount, type AccountView } from "./account";
@@ -255,6 +256,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [stopping, setStopping] = useState(false);
   const [newMarker, setNewMarker] = useState<{ id: string; unread: number; lastSeq: number } | undefined>(undefined);
   const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
+  const threadOpener = useRef<HTMLElement | null>(null); // the message control that opened the thread
+  const threadBack = useRef<number | undefined>(undefined); // set by an explicit close: return focus to that message
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
   const [allAgents, setAllAgents] = useState<readonly AgentView[]>([]);
   const [retiredNames, setRetiredNames] = useState<Readonly<Record<string, string>>>({});
@@ -585,6 +588,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // Open a thread: fetch the parent and its replies into state; a failure keeps the panel open with a notice.
   const openThread = useCallback(async (seq: number) => {
     if (!selectedId) return;
+    const from = document.activeElement;
+    threadOpener.current = from instanceof HTMLElement && from.closest('[data-testid="message"]') ? from : null;
     setThread({ seq });
     try {
       const t = await api.thread(selectedId, seq);
@@ -595,6 +600,20 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     }
   }, [api, selectedId, goSignedOut]);
   useEffect(() => { setThread(undefined); }, [selectedId]);
+  // Room chat a11y [automapal-orcie-fe]: closing the thread (Close or Esc) put focus on <body>. It goes back to the control
+  // that opened the thread, or to the message's own thread button when that control is gone (WCAG 2.4.3).
+  const closeThread = () => { threadBack.current = thread?.seq; setThread(undefined); };
+  useEffect(() => {
+    const seq = threadBack.current;
+    if (thread || seq === undefined) return;
+    threadBack.current = undefined;
+    const opener = threadOpener.current;
+    threadOpener.current = null;
+    if (!focusLost()) return;
+    const row = document.querySelector(`[data-testid="message"][data-seq="${seq}"]`);
+    const el = opener?.isConnected && row?.contains(opener) ? opener : row?.querySelector<HTMLElement>('[data-testid="open-thread"], [data-testid="reply-action"]');
+    el?.focus();
+  }, [thread]);
   // A search hit inside a thread opens that thread once its conversation is open (U9).
   const [threadAfterOpen, setThreadAfterOpen] = useState<{ id: string; seq: number } | undefined>(undefined);
   useEffect(() => {
@@ -1606,7 +1625,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           error={thread.error}
           onReply={(t, ids) => void send(t, thread.seq, ids)}
           onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined}
-          onClose={() => setThread(undefined)}
+          onClose={closeThread}
           mentionables={mentionables}
           onRetry={retryPending} onDiscard={discardPending}
         /></RelaxedHere.Provider>

@@ -135,6 +135,9 @@ const msg =(seq: number, extra: Partial<MessageView> = {}): MessageView => ({
 const pend = (state: Pending["state"]): Pending => ({ clientId: "c1", clientMessageId: "m1", conversationId: "r", text: "hi", state, ...(state === "failed" ? { error: "network" } : {}) } as Pending);
 
 describe("#269 an unsent post's Retry and Delete keep focus", () => {
+  // Room chat a11y [automapal-orcie-fe]: a click focuses the button first, as a browser does; the open thread's heading
+  // holds focus otherwise, and focus that was never lost is left where it is.
+  const press = (id: string) => { const b = screen.getByTestId(id); b.focus(); fireEvent.click(b); };
   for (const where of ["pane", "thread"] as const) {
     const composer = where === "pane" ? "composer-input" : "thread-composer-input";
     const view = (pending: Pending[], onRetry = vi.fn(), onDiscard = vi.fn()) => where === "pane"
@@ -142,7 +145,7 @@ describe("#269 an unsent post's Retry and Delete keep focus", () => {
       : <ThreadPanel parent={msg(1)} replies={[]} isOwner onReply={vi.fn()} onClose={vi.fn()} pending={pending} onRetry={onRetry} onDiscard={onDiscard} />;
     it(`${where}: Retry that sends goes to the composer`, async () => {
       const { rerender } = render(view([pend("failed")]));
-      fireEvent.click(screen.getByTestId("pending-retry"));
+      press("pending-retry");
       rerender(view([pend("sending")]));
       expect(focused()).toBe(document.body);
       rerender(view([]));
@@ -150,14 +153,14 @@ describe("#269 an unsent post's Retry and Delete keep focus", () => {
     });
     it(`${where}: Retry that fails again comes back to Retry`, async () => {
       const { rerender } = render(view([pend("failed")]));
-      fireEvent.click(screen.getByTestId("pending-retry"));
+      press("pending-retry");
       rerender(view([pend("sending")]));
       rerender(view([pend("failed")]));
       await waitFor(() => expect(focused()).toBe(screen.getByTestId("pending-retry")));
     });
     it(`${where}: Delete goes to the composer`, async () => {
       const { rerender } = render(view([pend("failed")]));
-      fireEvent.click(screen.getByTestId("pending-delete"));
+      press("pending-delete");
       rerender(view([]));
       await waitFor(() => expect(focused()).toBe(screen.getByTestId(composer)));
     });

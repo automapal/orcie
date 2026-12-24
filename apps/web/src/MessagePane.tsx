@@ -194,8 +194,8 @@ export function MessagePane(props: MessagePaneProps) {
         {posts.length === 0 && pending.length === 0 && emptyText ? <p className="pane-empty" data-testid="empty-conversation">{emptyText}</p> : null}
         <ol className="pane-items">
           {entries.map((e) => {
-            if (e.kind === "day") return <li key={e.key} className="pane-day" role="separator" aria-label={e.label}><span>{e.label}</span></li>;
-            if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider" role="separator" aria-label={tr("pane.newAria")}><span>{tr("pane.new")}</span></li>;
+            if (e.kind === "day") return <li key={e.key} className="pane-day"><span role="separator" aria-label={e.label}>{e.label}</span></li>;
+            if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider"><span role="separator" aria-label={tr("pane.newAria")}>{tr("pane.new")}</span></li>;
             return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onDeliveryRetry={deliveryRetry} onDeliveryDelete={deliveryDelete} onNoticeAction={props.onNoticeAction} agentName={props.agentName} agentAccount={props.agentAccount} connectedSender={props.connectedSender} ownOrg={props.ownOrg?.(e.message)} hostOrg={props.hostOrg} />;
           })}
           {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}

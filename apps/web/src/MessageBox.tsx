@@ -47,6 +47,15 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   const [mention, setMention] = useState<MentionQuery | undefined>(undefined);
   const [pick, setPick] = useState(0);
   const box = useRef<HTMLTextAreaElement>(null);
+  // Room chat a11y [automapal-orcie-fe]: sending with the Send button disabled it (the box is empty again), so focus fell to
+  // <body> and the next message was many Tabs away. After a send, focus that fell off a control comes back to the box.
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    const now = document.activeElement;
+    if (box.current && !box.current.disabled && (!now || now === document.body || !now.isConnected || now.matches(":disabled"))) box.current.focus();
+  });
   const caretTo = useRef<number | undefined>(undefined);
   const selectTo = useRef<[number, number] | undefined>(undefined);
   const keyRef = useRef(draftKey);
@@ -143,6 +152,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
     const names = ready.map((f) => f.name).join(", ");
     const body = text.trim() || (names.length <= 80 ? names : tr("composer.sentFiles", { count: ready.length }));
     if (ready.length > 0) onSend(body, ready.map((f) => f.id)); else onSend(body);
+    refocus.current = true;
     setFiles([]); setLeftOut(0);
     setText("");
     setMention(undefined);
