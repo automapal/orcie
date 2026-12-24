@@ -96,19 +96,25 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   // Needs a11y [automapal-orcie-frontend]: only the newest read is shown, so a slow read of a tab left behind never fills the one
   // now selected (or moves focus there).
   const loadSeq = useRef(0);
+  // Lead review of #1025: the focus move after an answer belongs to whichever read of that tab is shown. Answering sends a change
+  // event, whose newer read would otherwise win and drop it, leaving focus on the page. A read of another tab drops it.
+  const pendingSeen = useRef<{ t: NeedsTab; seen: (rows: readonly RequestView[] | undefined) => void } | undefined>(undefined);
   /** `seen` hears the reloaded rows (undefined when they couldn't be read) just before they are shown. */
   const load = useCallback(async (t: NeedsTab, seen?: (rows: readonly RequestView[] | undefined) => void) => {
     const mine = ++loadSeq.current;
     const current = () => mine === loadSeq.current;
+    if (seen) pendingSeen.current = { t, seen };
+    else if (pendingSeen.current?.t !== t) pendingSeen.current = undefined;
+    const takeSeen = () => { const p = pendingSeen.current; pendingSeen.current = undefined; return p?.t === t ? p.seen : undefined; };
     setError(undefined);
     try {
       const r = await api.requests({ state: t });
       if (!current()) return;
-      seen?.(r.requests); setList(r.requests); onCount(r.openCount);
+      takeSeen()?.(r.requests); setList(r.requests); onCount(r.openCount);
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
       if (!current()) return;
-      seen?.(undefined); setError(needsErrorText(e)); setList([]);
+      takeSeen()?.(undefined); setError(needsErrorText(e)); setList([]);
     } finally { if (current()) setLoading(false); }
     if (t === "open") {
       let rows: PromiseView[] = [];

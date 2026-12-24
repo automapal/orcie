@@ -48,4 +48,27 @@ describe("needs page a11y", () => {
     expect(screen.getAllByTestId("request-title").map((e) => e.textContent)).toEqual(["Old one"]);
     expect(screen.getByTestId("needs-panel")).not.toHaveAttribute("aria-busy");
   });
+
+  it("lead review #1025: focus still moves after Dismiss when the change event's newer read wins", async () => {
+    type R = { requests: ReturnType<typeof normalizeRequests>; openCount: number };
+    const waits: ((v: R) => void)[] = [];
+    const requests = vi.fn()
+      .mockResolvedValueOnce({ requests: normalizeRequests([decision, approval]), openCount: 2 })
+      .mockImplementation(() => new Promise<R>((r) => { waits.push(r); }));
+    const api = { promises: async () => [], requests, dismissRequest: vi.fn(async () => undefined) } as unknown as Api;
+    const props = { api, agents: [{ id: "ada", name: "Ada" }], onOpenConversation: () => undefined, onSignedOut: () => undefined, onCount: () => undefined };
+    const { rerender } = render(<NeedsPage {...props} changes={0} />);
+    await screen.findAllByTestId("request-card");
+    const dismiss = inCard(7, "request-dismiss")[0]!;
+    dismiss.focus();
+    fireEvent.click(dismiss);
+    await waitFor(() => expect(waits).toHaveLength(1)); // the read after the answer
+    rerender(<NeedsPage {...props} changes={1} />); // the answer's change event
+    await waitFor(() => expect(waits).toHaveLength(2));
+    const left = { requests: normalizeRequests([approval]), openCount: 1 };
+    await act(async () => { waits[1]!(left); });
+    await act(async () => { waits[0]!(left); });
+    await waitFor(() => expect(card(8).contains(document.activeElement)).toBe(true));
+    expect(document.activeElement).not.toBe(document.body);
+  });
 });
