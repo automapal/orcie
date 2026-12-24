@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { focusLost, useFocusOnOpen } from "./focusOnOpen";
+import { useFocusAfter } from "./focusAfter";
 import { reducedMotion } from "./motion";
 import { UpdateNotice } from "./UpdateNotice";
 import { ApiError, SignedOutError, versionText, type Api, type AppVersion, type ProviderSetupStatus } from "./api";
@@ -117,11 +118,16 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   const toCloud = () => jump("connections", () => document.getElementById("cloud-section"), (el) => el.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true }));
   const toProviders = () => jump("providers", () => document.querySelector<HTMLElement>("[data-testid=providers-section]"), (el) => el.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true }));
 
+  // [automapal-orcie-fe-2] #297: Unlink stays focusable while it saves (aria-disabled, #858), and once it is gone focus moves to
+  // the Link button that takes its place (or the cloud button when Google sign-in isn't set up), never to the page.
+  const unlinking = useRef(false);
+  const focusAfter = useFocusAfter();
   async function unlink() {
-    setBusy(true); setNote(undefined);
-    try { await api.unlinkGoogle(); setNote({ ok: true, text: t("settings.google.unlinked") }); await load(); }
+    if (unlinking.current) return;
+    unlinking.current = true; setBusy(true); setNote(undefined);
+    try { await api.unlinkGoogle(); setNote({ ok: true, text: t("settings.google.unlinked") }); focusAfter({ testid: google ? "google-link" : "google-to-cloud" }); await load(); }
     catch (err) { fail(err); }
-    finally { setBusy(false); }
+    finally { unlinking.current = false; setBusy(false); }
   }
 
   // The Claude card opening (banner, Home step, back from two-step set-up) shows AI providers; a Google link return shows Account.
@@ -147,8 +153,8 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       {/* D115 (owner): a co-owner has every owner setting except the first owner's own Google sign-in, which only they link. */}
       {coOwner ? null : <>
       <h2>{tr("settings.google.heading")}</h2>
-      {google === undefined ? <p>{tr("common.loading")}</p> : linked
-        ? <p>{tr("settings.google.linkedLine")} <button type="button" className="link" data-testid="google-unlink" disabled={busy} onClick={() => void unlink()}>{tr("settings.google.unlink")}</button></p>
+      {google === undefined ? <p role="status">{tr("common.loading")}</p> : linked
+        ? <p>{tr("settings.google.linkedLine")} <button type="button" className="link" data-testid="google-unlink" aria-disabled={busy} onClick={() => void unlink()}>{tr("settings.google.unlink")}</button></p>
         : google
           ? <p>{tr("settings.google.linkLead")} <a className="google-signin" data-testid="google-link" href="/api/auth/google/link">{tr("settings.google.link")}</a></p>
           : <p className="admin-sub" data-testid="google-status">{rich(tr("settings.google.notSetUp"), { cmd: <code>{SIGNIN_CMD}</code>, cmd2: <code>{SIGNIN_CMD_LOCAL}</code>, cmd3: <code>{serverForm(SIGNIN_CMD)}</code> })}<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>{tr("settings.google.toCloud")}</button></p>}

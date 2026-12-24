@@ -1,7 +1,7 @@
 // D114: host agents. Claude Code in a tmux session on the owner's own Mac, in a folder the owner picks, with no container: it
 // runs as the owner. One switch per install, off by default, any owner (D115); turning it on needs two-step and asks once
 // with the warning; turning it off ends every host session.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { t, useT } from "./i18n";
 import { tryAgainText } from "./notEncrypted";
@@ -33,6 +33,12 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   const busyRef = useRef(false);
   const switchRef = useRef<HTMLInputElement>(null);
   const closeConfirm = () => { setConfirming(false); switchRef.current?.focus(); };
+  // [automapal-orcie-fe-2] #297: the confirm takes focus on its Cancel (the safe choice), names its risk line on both buttons,
+  // and Escape closes it, giving focus back to the switch as Cancel does.
+  const noRef = useRef<HTMLButtonElement>(null);
+  const riskId = useId();
+  useEffect(() => { if (confirming) noRef.current?.focus(); }, [confirming]);
+  const cancel = () => { if (!busyRef.current) closeConfirm(); };
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const fail = useCallback((e: unknown) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
@@ -67,7 +73,7 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   );
   return (
     <div data-testid="host-agents-section">
-      {on === null ? <p>{tr("common.loading")}</p> : <>
+      {on === null ? <p role="status">{tr("common.loading")}</p> : <>
         <label className="sudo-label">
           <span className="sudo-text">
             <strong>{HOST_TEXT.label}</strong>
@@ -81,11 +87,11 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
         {readOnly ? <p className="admin-sub" data-testid="host-agents-first-owner">{HOST_TEXT.firstOwner}</p> : null}
         <p className="admin-sub">{tr("settings.host.sub")}</p>
         {confirming ? (
-          <div className="confirm-card" role="alert" data-testid="host-agents-confirm">
-            <p>{HOST_TEXT.risk}</p>
+          <div className="confirm-card" role="alert" data-testid="host-agents-confirm" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } }}>
+            <p id={riskId}>{HOST_TEXT.risk}</p>
             <div className="row">
-              <button type="button" className="danger" data-testid="host-agents-confirm-yes" aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.host.confirm")}</button>
-              <button type="button" data-testid="host-agents-confirm-no" disabled={busy} onClick={closeConfirm}>{tr("common.cancel")}</button>
+              <button type="button" className="danger" data-testid="host-agents-confirm-yes" aria-describedby={riskId} aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.host.confirm")}</button>
+              <button type="button" data-testid="host-agents-confirm-no" ref={noRef} aria-describedby={riskId} aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
             </div>
           </div>
         ) : null}
