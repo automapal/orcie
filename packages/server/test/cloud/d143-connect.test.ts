@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
-import { plain, RETRY, runConnect, type ConnectIo } from "../../src/cli/connect-core.js";
+import { plain, RETRY, runConnect, SETTLE_MS, SETTLE_STEP_MS, type ConnectIo } from "../../src/cli/connect-core.js";
 
 let dir = "", srv: RunningServer | undefined, nowMs = 0;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-d143c-")); nowMs = Date.now(); });
@@ -170,6 +170,57 @@ describe("orcie connect", () => {
     expect(text(w)).toContain("3 to 32 characters");
     const w2 = await world({ enrolled: true });
     expect(await runConnect(w2.io, { name: "No_Way" })).toBe(1);
+  });
+  // #1189 [automapal-orcie-be-3]: `setup --server` ran `wait` (health, no token), then connect got 401 from local-status: the server had
+  // started again and written a new service-token. The first call now keeps trying for a short while, with the token read again.
+  it("#1189: a server that restarted (new service-token) after `wait` does not end in 'refused': the link still goes ahead", async () => {
+    const w = await world({ enrolled: true });
+    const stale = token();
+    await srv!.stop();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } }); // a new token at start
+    expect(token()).not.toBe(stale);
+    let first = true, settles = 0;
+    const io: ConnectIo = {
+      ...w.io,
+      post: async (path, body) => {
+        if (!first) return w.io.post(path, body);
+        first = false; // what connect read before the restart: a real 401 from the new server
+        const res = await fetch(`${srv!.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${stale}` } });
+        expect(res.status).toBe(401);
+        return { status: res.status, json: undefined };
+      },
+      sleep: async (ms) => { if (ms === SETTLE_STEP_MS) { settles++; nowMs += ms; return; } return w.io.sleep(ms); },
+    };
+    expect(await runConnect(io, { fromSetup: true, name: "alice" })).toBe(0);
+    expect(settles).toBe(1);
+    expect(text(w)).not.toContain("refused");
+    expect(w.calls).toContain("/api/cloud/device/confirm");
+    expect((await w.get("/api/session"))["owner"]).toEqual({ email: "owner@example.com" });
+  });
+  it("#1189: no answer at first (the unit still starting) is waited out the same way", async () => {
+    const w = await world({ enrolled: true });
+    let tries = 0;
+    const io: ConnectIo = {
+      ...w.io,
+      post: async (path, body) => { if (tries++ < 2) throw new Error("ECONNREFUSED"); return w.io.post(path, body); },
+      sleep: async (ms) => { if (ms === SETTLE_STEP_MS) { nowMs += ms; return; } return w.io.sleep(ms); },
+    };
+    expect(await runConnect(io, { name: "alice" })).toBe(0);
+    expect(tries).toBeGreaterThan(2);
+  });
+  it("#1189: a token that stays wrong still says 'refused' (after the settle time) and starts nothing", async () => {
+    const w = await world({ enrolled: true });
+    const start = nowMs;
+    const io: ConnectIo = {
+      ...w.io,
+      post: async (path) => { w.calls.push(path); return { status: 401, json: { error: "unauthorized" } }; },
+      sleep: async (ms) => { nowMs += ms; },
+    };
+    expect(await runConnect(io, { name: "alice" })).toBe(1);
+    expect(text(w)).toContain("The server refused (401).");
+    expect(nowMs - start).toBeGreaterThanOrEqual(SETTLE_MS);
+    expect(nowMs - start).toBeLessThan(SETTLE_MS + 2 * SETTLE_STEP_MS);
+    expect(w.calls.every((c) => c === "/api/2fa/local-status")).toBe(true);
   });
   it("what the cloud or token supplies is printed without escape sequences", () => {
     expect(plain("ow\u001b[31mner\u0007@x.org")).toBe("owner@x.org");
