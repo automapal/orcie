@@ -101,6 +101,9 @@ test("#635: a sign-in made while the owner holds the browser survives hand-back;
 // the site's persistent cookies survive. The sidecar's start seeds the profile (keepSessionCookies) so they are kept, and no
 // old tab comes back. Full Chromium here: the headless shell keeps no Preferences, so it can't show this.
 test("#635: a sign-in survives the idle sweep and a fresh Chromium on the same profile; no old tab is restored", async () => {
+  // Two cold starts of full Chromium: a startup cost, not a speed claim. Under CI load (load average ~49) one start alone took
+  // most of the 60 s default.
+  test.setTimeout(180_000);
   const profile = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "p635-restart-"));
   let now = Date.parse("2026-12-24T10:00:00Z");
   let ctx: BrowserContext | undefined;
