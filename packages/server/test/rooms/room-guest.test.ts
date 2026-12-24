@@ -239,7 +239,11 @@ describe("C4 guest: a shared room", () => {
     const g = guest();
     await g.hooks.invited(invite());
     expect(g.addAgent("conv_1", "not-mine")).toEqual({ ok: false, status: 404, code: "not_found" });
+    // C4 test 3: an add naming an agent that is not this Orcie's own is refused and audited, with the reason only.
+    expect(audits.filter((a) => a.kind === "room.agent_add_refused")).toEqual([{ kind: "room.agent_add_refused", detail: "mirror conv_1: agent add refused: not_own_agent" }]);
+    expect(JSON.stringify(audits)).not.toContain("not-mine");
     expect(g.addAgent("conv_x", "me1")).toEqual({ ok: false, status: 404, code: "not_found" });
+    expect(audits.filter((a) => a.kind === "room.agent_add_refused")).toHaveLength(1); // an unknown mirror is just not found
     reachable = false;
     expect(g.addAgent("conv_1", "me1")).toEqual({ ok: false, status: 409, code: "peer_unreachable" });
     expect(g.view("conv_1")?.agents).toEqual([]);
