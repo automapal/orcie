@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { signInAsOwner } from "./helpers";
 
 // Next 2 a11y, Settings → Usage. An axe-core run (WCAG 2.0/2.1/2.2 A/AA + best-practice) over the section, with rows closed
@@ -15,12 +15,6 @@ const MOCK = {
     { person: "p_mia", agent: "router", turns: 7, inputTokens: 8400, outputTokens: 2100, estTurns: 0, costUsd: 0.42 }],
 };
 
-async function focused(page: Page): Promise<string> {
-  return page.evaluate(() => {
-    const e = document.activeElement as HTMLElement | null;
-    return e?.getAttribute("data-testid") ?? e?.tagName.toLowerCase() ?? "(none)";
-  });
-}
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 for (const loc of ["en", "zh-CN"] as const) for (const w of [390, 1280]) {
@@ -36,30 +30,41 @@ for (const loc of ["en", "zh-CN"] as const) for (const w of [390, 1280]) {
     await expect(sec.getByRole("table")).toHaveCount(2);
     await expect(sec.getByRole("radiogroup").getByRole("radio")).toHaveCount(3);
 
+    // #911 (commander): wait on state, not timing. The first answer is shown (no loading line) and the chosen range holds focus
+    // before Tab, and each focus check retries until focus settles. The message says how many usage requests were made, so a
+    // reload that took the rows away shows up in a failure. [automapal-orcie-fe]
+    const range = (r: string) => sec.getByTestId(`usage-range-${r}`);
+    const firstName = sec.getByTestId("usage-people-open").first();
+    const tabTo = async (key: string, want: Locator) => {
+      await page.keyboard.press(key);
+      await expect(want, `${key} (usage asked: ${asked.join(",")})`).toBeFocused();
+    };
+    await expect(sec.getByTestId("usage-loading")).toHaveCount(0);
+
     // One tab stop: Tab from the chosen range skips the other two and lands on the first name button.
-    await sec.getByTestId("usage-range-today").focus();
-    await page.keyboard.press("Tab");
-    expect(await focused(page)).toBe("usage-people-open");
-    await page.keyboard.press("Shift+Tab");
-    expect(await focused(page)).toBe("usage-range-today");
+    await range("today").focus();
+    await expect(range("today")).toBeFocused();
+    await tabTo("Tab", firstName);
+    await tabTo("Shift+Tab", range("today"));
 
     for (const [key, want] of [["ArrowRight", "7d"], ["ArrowRight", "30d"], ["ArrowRight", "today"], ["End", "30d"], ["Home", "today"], ["ArrowLeft", "30d"]] as const) {
       await page.keyboard.press(key);
-      await expect(sec.getByTestId(`usage-range-${want}`), `${key} → ${want}`).toHaveAttribute("aria-checked", "true");
-      expect(await focused(page)).toBe(`usage-range-${want}`);
+      await expect(range(want), `${key} → ${want}`).toHaveAttribute("aria-checked", "true");
+      await expect(range(want), `${key} → ${want} focused`).toBeFocused();
     }
     await expect.poll(() => asked.at(-1)).toBe("30d");
+    await expect(sec.getByTestId("usage-loading")).toHaveCount(0);
     await expect(sec.getByTestId("usage-people-row")).toHaveCount(2);
+    await expect(range("30d")).toBeFocused();
 
     // The chosen range is still the one tab stop; Enter on a name opens the other split and says so, Enter again closes it.
-    await page.keyboard.press("Tab");
-    expect(await focused(page)).toBe("usage-people-open");
+    await tabTo("Tab", firstName);
     await page.keyboard.press("Enter");
-    await expect(sec.getByTestId("usage-people-open").first()).toHaveAttribute("aria-expanded", "true");
+    await expect(firstName).toHaveAttribute("aria-expanded", "true");
     await expect(sec.getByTestId("usage-people-detail")).toHaveCount(1);
     await page.keyboard.press("Enter");
-    await expect(sec.getByTestId("usage-people-open").first()).toHaveAttribute("aria-expanded", "false");
-    expect(await focused(page)).toBe("usage-people-open");
+    await expect(firstName).toHaveAttribute("aria-expanded", "false");
+    await expect(firstName).toBeFocused();
     expect(await sideways(page)).toBe(0);
   });
 }

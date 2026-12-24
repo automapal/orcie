@@ -88,13 +88,20 @@ export function costText(l: { costUsd?: number | null; included?: boolean; estTu
 export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSignedOut: () => void; /** #454: each agent's set model by id, to flag a turn that ran on another. */ setModels?: ReadonlyMap<string, string> | undefined }) {
   const tr = useT();
   const [range, setRange] = useState<UsageRange>("today");
-  const [report, setReport] = useState<UsageReport | undefined | null>(null); // null: loading; undefined: failed
+  const [report, setReport] = useState<UsageReport | undefined | null>(null); // null: not answered yet; undefined: failed
+  // #911: a reload keeps the last answer shown (marked busy) under the loading line, so the rows are not taken away and a
+  // focused name button keeps its focus instead of dropping it to the page. [automapal-orcie-fe]
+  const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState<string | undefined>(undefined);
   const [accountLabels, setAccountLabels] = useState<Readonly<Record<string, string>>>({});
   const load = useCallback((r: UsageRange) => {
     let live = true;
-    setReport(null);
-    Promise.resolve().then(() => api.usage(r)).then((v) => { if (live) setReport(v); }, (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setReport(undefined); });
+    setLoading(true);
+    Promise.resolve().then(() => api.usage(r)).then((v) => { if (live) { setReport(v); setLoading(false); } }, (e) => {
+      if (!live) return;
+      setLoading(false);
+      if (e instanceof SignedOutError) onSignedOut(); else setReport(undefined);
+    });
     return () => { live = false; };
   }, [api, onSignedOut]);
   useEffect(() => load(range), [load, range]);
@@ -148,10 +155,11 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
             data-testid={`usage-range-${r}`} onClick={() => pick(r)} onKeyDown={onRangeKey}>{USAGE_TEXT.ranges[r]}</button>
         ))}
       </div>
-      {report === null ? <p className="admin-sub" role="status" data-testid="usage-loading">{tr("settings.usage.loading")}</p>
-        : report === undefined ? <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed}</p>
+      {loading ? <p className="admin-sub" role="status" data-testid="usage-loading">{tr("settings.usage.loading")}</p> : null}
+      {report === null ? null
+        : report === undefined ? (loading ? null : <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed}</p>)
         : (
-          <>
+          <div className="usage-report" aria-busy={loading}>
             {report.since ? <p className="admin-sub" data-testid="usage-since">{USAGE_TEXT.since(report.since)}</p> : null}
             {report.people.length === 0 && report.agents.length === 0 ? <p className="admin-sub" data-testid="usage-empty">{USAGE_TEXT.empty}</p> : (
               <>
@@ -163,7 +171,7 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
               </>
             )}
             <p className="admin-sub" data-testid="usage-note">{USAGE_TEXT.note(report.pricesDate)}</p>
-          </>
+          </div>
         )}
     </section>
   );
