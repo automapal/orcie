@@ -59,7 +59,7 @@ for (const locale of ["en", "zh-CN"] as const) {
       const allow = page.getByTestId("notice-allow");
       await expect(allow).toBeVisible();
       await expect(allow).toBeDisabled();
-      await expect(allow).toHaveAttribute("aria-describedby", "notice-lan-671");
+      await expect(allow).toHaveAttribute("aria-describedby", /(^| )notice-lan-671( |$)/); // #212: the notice text describes it too
       await expect(page.locator("#notice-lan-671")).toBeVisible();
       await expect(page.getByTestId("notice-lan-why")).toHaveText(WHY[locale]);
       await expect(page.getByTestId("notice-lan-hint")).toHaveText(HINT[locale]);
