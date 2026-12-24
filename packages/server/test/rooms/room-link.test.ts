@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseRoomFrame } from "@orcie/contract";
+import { parseRoomFrame, ROOM_LIMITS } from "@orcie/contract";
 import type { PeerFrameHandler } from "../../src/adapters/peer-link.js";
 import { openSqliteNetRooms, ORG_REF, type NetRoomStore } from "../../src/adapters/sqlite-netrooms.js";
 import { createRoomLink, type RoomLink } from "../../src/domain/room-link.js";
@@ -107,6 +107,19 @@ describe("C4 link: registration and roles", () => {
     expect(refusals()).toEqual(["not_a_mirror", "own_org", "own_org"].map((r) => `room.refused: pairing pA: room.msg refused: ${r}`));
     await msg({ org: "Alpha Org", displayName: "Dana", kind: "person" }, "r1", "pB");
     expect(refusals()).toHaveLength(4);
+  });
+
+  it("C4 test 12: a room.msg naming more than filesPerMsg files is refused and audited, and nothing of it reaches the guest [automapal-orcie-be-2]", async () => {
+    mirrors.add("pA/r1");
+    const files = (k: number) => Array.from({ length: k }, (_, i) => ({ fileId: "f_" + String(i).padStart(22, "a"), name: `f${i}.txt`, size: 10, contentType: "text/plain" }));
+    const msg = (roomSeq: number, k: number) => call("room.msg", "pA", fr("room.msg", { roomId: "r1", roomSeq, sender: { org: "Alpha Org", displayName: "Dana", kind: "person" }, text: "hi", wake: [], files: files(k) }));
+    await msg(1, ROOM_LIMITS.filesPerMsg + 1);
+    expect(guest).toEqual([]);
+    expect(refusals()).toEqual(["room.refused: pairing pA: room.msg refused: bad_frame"]);
+    await msg(2, ROOM_LIMITS.filesPerMsg);
+    expect(guest).toHaveLength(1); expect((guest[0] as any[])[1]).toMatchObject({ roomSeq: 2 });
+    expect((guest[0] as any[])[1].files).toHaveLength(ROOM_LIMITS.filesPerMsg);
+    expect(refusals()).toHaveLength(1);
   });
 
   it("room.leave for a mirror is the host ending it; for a hosted room it is the guest leaving", async () => {
