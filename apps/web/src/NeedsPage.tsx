@@ -129,9 +129,10 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
         {tr("needs.title")}
       </h1>
       <p className="admin-sub page-lead">{tr("needs.lead")}</p>
+      {/* #286 [automapal-orcie-fe-2]: tabs carry aria-selected only; aria-pressed is not allowed on role=tab (axe aria-allowed-attr). */}
       <div className="audit-filters" role="tablist" aria-label={tr("needs.tabs")}>
         {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" className="chip" data-testid="needs-tab" data-tab={t.id} aria-selected={tab === t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>{tr(t.key)}</button>
+          <button key={t.id} type="button" role="tab" className="chip" data-testid="needs-tab" data-tab={t.id} aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{tr(t.key)}</button>
         ))}
       </div>
       {tab === "open" && onInvitesCount ? <IncomingInvites api={api} publicAddress={api.publicAddress} changes={invitesChanges} onCount={reportInvites} onSignedOut={onSignedOut} /> : null}
