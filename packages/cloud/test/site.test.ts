@@ -58,6 +58,7 @@ describe("site/index.html downloads", () => {
     const html = page();
     const s = html.slice(html.indexOf("<!-- downloads:start"), html.indexOf("<!-- downloads:end -->"));
     expect(s).toContain("<code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup</code>");
+    expect(s).toContain("<code>npm install -g @automapal/orcie\norcie setup</code>"); // owner 12-24
     for (const l of ["Linux, x86_64", "Linux, arm64"]) expect(s).toContain(l);
     expect(s).not.toMatch(/\| sh\b|macOS|darwin/);
     const links = [...s.matchAll(/<a class="btn dl-btn" href="([^"]+)"[^>]*>.*?<\/a><span class="dl-sum">.*?<code>([0-9a-f]{64})<\/code>/g)];
