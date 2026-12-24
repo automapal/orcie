@@ -35,7 +35,7 @@ describe("the roster in a member's room header", () => {
     render(<ChatHeader conversation={{ ...base } as never} members={[]} working={false} roster={{ people: [{ name: "Mia", you: true }], agents: [{ name: "open1", answersYou: true }] }} />);
     expect(screen.queryByText("No agent here answers you")).toBeNull();
     expect(screen.getByText("open1 answers you")).toBeInTheDocument();
-    expect(screen.getByTestId("member-stack")).toHaveAttribute("aria-label", "2 in this room");
+    expect(screen.getByTestId("member-stack")).toHaveAccessibleName("2 in this room");
     expect(screen.getByTestId("member-stack")).toHaveTextContent("2");
     expect(document.body.textContent).not.toContain("2 members");
   });

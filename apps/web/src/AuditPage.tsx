@@ -173,8 +173,8 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       </h1>
       {toolCalls ? (
         <div className="audit-tabs" role="tablist" aria-label={tr("audit.views")}>
-          <button type="button" role="tab" className="chip" data-testid="audit-tab-changes" aria-selected={tab === "changes"} aria-pressed={tab === "changes"} onClick={() => setTab("changes")}>{tr("audit.tab.changes")}</button>
-          <button type="button" role="tab" className="chip" data-testid="audit-tab-calls" aria-selected={tab === "calls"} aria-pressed={tab === "calls"} onClick={() => setTab("calls")}>{tr("audit.tab.calls")}</button>
+          <button type="button" role="tab" className="chip" data-testid="audit-tab-changes" aria-selected={tab === "changes"} onClick={() => setTab("changes")}>{tr("audit.tab.changes")}</button>
+          <button type="button" role="tab" className="chip" data-testid="audit-tab-calls" aria-selected={tab === "calls"} onClick={() => setTab("calls")}>{tr("audit.tab.calls")}</button>
         </div>
       ) : null}
       {tab === "calls" && toolCalls ? toolCalls : <>
