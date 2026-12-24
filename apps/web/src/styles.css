@@ -1228,6 +1228,7 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 /* Signed out: a branded card with numbered steps and a copyable command. */
 .signed-out { max-width: 460px; margin: 0 auto; padding: 12vh 16px 24px; text-align: left; }
 .signed-out h1 { margin: 8px 0 6px; font-size: 24px; }
+.signed-out h1:focus { outline: none; } /* takes focus by script only (tabIndex -1), when a whole-page notice replaces the page */
 .so-brand { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 700; font-size: 18px; }
 .so-brand .logo { width: 26px; height: 26px; fill: currentColor; }
 .so-lead { margin: 0 0 20px; color: var(--muted); }
@@ -1520,7 +1521,14 @@ a.vault-site { color: var(--accent); }
 .code-block pre { margin: 0; overflow-x: auto; }
 .code-copy { position: absolute; top: 4px; right: 4px; font-size: 12px; padding: 2px 8px; opacity: .85; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
 .code-copy:hover { opacity: 1; }
-@media (max-width: 600px) { .code-copy { min-height: 44px; min-width: 44px; } }
+/* On a phone the 44px Copy sits above the code, so it never covers the code's first line. [automapal-orcie-fe-4] */
+@media (max-width: 600px) {
+  .code-block { display: flex; flex-direction: column; margin: 6px 0; }
+  .code-copy { position: static; align-self: flex-end; min-height: 44px; min-width: 44px; margin-bottom: 4px; }
+  .post-body .code-block pre { margin: 0; }
+}
+/* A code block or table that scrolls sideways is a tab stop (see MessageText); show where focus is. */
+.code-block pre[tabindex]:focus-visible, .post-table[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The HR onboarding window: HR's chat in the middle, the agent plan in the side column (a full overlay below 900px). */
 .hire-plan { width: 400px; overflow-y: auto; background: var(--bg); }
 .hire-plan .hire-form { max-width: none; padding: 16px; }

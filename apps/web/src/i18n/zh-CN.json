@@ -2798,6 +2798,8 @@
  },
  "msgText.copyCode": "复制代码",
  "msgText.copyFailed": "复制失败",
+ "msgText.codeScrolls": "代码，可横向滚动",
+ "msgText.tableScrolls": "表格，可横向滚动",
  "qs.key.enter": "Enter",
  "qs.key.esc": "Esc",
  "toolCalls.count": {

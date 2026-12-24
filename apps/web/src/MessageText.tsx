@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { copyText } from "./copyText";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useContext } from "react";
 import { MentionNames, remarkMentions } from "./MentionChips";
@@ -30,23 +30,75 @@ function textOf(n: ReactNode): string {
   return "";
 }
 
+// True while the element is wider than its box, so it scrolls sideways. Such a box is a tab stop and a named region, so a
+// keyboard user can reach and scroll it (axe scrollable-region-focusable); one that fits adds no tab stop. [automapal-orcie-fe-4]
+function useScrolls<T extends HTMLElement>(): [RefObject<T | null>, boolean] {
+  const ref = useRef<T | null>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setScrolls(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, scrolls];
+}
+
 function CodeBlock({ children }: { children?: ReactNode }) {
   const tr = useT();
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<number | undefined>(undefined);
+  const [pre, scrolls] = useScrolls<HTMLPreElement>();
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   async function copy() {
+    window.clearTimeout(timer.current);
     try { await copyText(textOf(children).replace(/\n$/, "")); setState("copied"); }
     catch { setState("failed"); }
-    window.setTimeout(() => setState("idle"), 1500);
+    timer.current = window.setTimeout(() => setState("idle"), 1500);
   }
+  const said = state === "copied" ? tr("common.copied") : state === "failed" ? tr("msgText.copyFailed") : "";
+  // The button's name stays "Copy code"; the result is said once through an always-mounted status beside it (not inside
+  // the button), and focus stays on the button.
   return (
-    <div className="code-block">
+    <div className="code-block" data-testid="code-block">
       <button type="button" className="code-copy" data-testid="code-copy" onClick={() => void copy()} aria-label={tr("msgText.copyCode")}>
-        {tr(state === "copied" ? "common.copied" : state === "failed" ? "msgText.copyFailed" : "common.copy")}
+        <span aria-hidden="true">{said || tr("common.copy")}</span>
       </button>
-      <pre>{children}</pre>
+      <span role="status" className="sr-only" data-testid="code-copy-live">{said}</span>
+      <pre ref={pre} {...(scrolls ? { tabIndex: 0, role: "region", "aria-label": tr("msgText.codeScrolls") } : {})}>{children}</pre>
     </div>
   );
 }
+
+function PostTable({ children }: { children?: ReactNode }) {
+  const tr = useT();
+  const [box, scrolls] = useScrolls<HTMLDivElement>();
+  return (
+    <div ref={box} className="post-table" data-testid="post-table" {...(scrolls ? { tabIndex: 0, role: "region", "aria-label": tr("msgText.tableScrolls") } : {})}>
+      <table>{children}</table>
+    </div>
+  );
+}
+
+// Module-level so the element types stay the same across renders: a map rebuilt on each render remounts every code block
+// and table whenever the list re-renders, which drops keyboard focus from a scroll region or Copy. [automapal-orcie-fe-4]
+const COMPONENTS: Components = {
+  a: ({ href, children }) => (
+    <a href={href || undefined} target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
+  ),
+  // Images would load third-party resources (blocked by img-src 'self', and a tracking route),
+  // so an image is shown as its alt text only.
+  img: ({ alt }) => <span>{alt}</span>,
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  // A wide table scrolls inside its own box instead of stretching the page on a phone.
+  table: ({ children }) => <PostTable>{children}</PostTable>,
+};
 
 export function MessageText({ text, mentionNames }: { text: string; mentionNames?: readonly string[] }) {
   const known = useContext(MentionNames), names = mentionNames ?? known;
@@ -54,19 +106,7 @@ export function MessageText({ text, mentionNames }: { text: string; mentionNames
     <Markdown
       remarkPlugins={[remarkGfm, [remarkMentions, { names }]]}
       urlTransform={safeUrl}
-      components={{
-        a: ({ href, children }) => (
-          <a href={href || undefined} target="_blank" rel="noopener noreferrer">
-            {children}
-          </a>
-        ),
-        // Images would load third-party resources (blocked by img-src 'self', and a tracking route),
-        // so an image is shown as its alt text only.
-        img: ({ alt }) => <span>{alt}</span>,
-        // A wide table scrolls inside its own box instead of stretching the page on a phone.
-        pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-        table: ({ children }) => <div className="post-table"><table>{children}</table></div>,
-      }}
+      components={COMPONENTS}
     >
       {text}
     </Markdown>
