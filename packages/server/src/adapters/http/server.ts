@@ -6529,6 +6529,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/agents/:id/browser":
         case "POST /api/agents/:id/browser/take":
         case "POST /api/agents/:id/browser/release":
+        case "POST /api/agents/:id/browser/decline":
         case "POST /api/agents/:id/browser/type":
         case "POST /api/agents/:id/browser/restart":
         case "GET /api/agents/:id/browser/screenshot": {
@@ -6637,6 +6638,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               sidecars.touch(a.id); // #635: idle from the hand-back, so the resumed turn finds the browser the owner signed in
               helpResume.ownerReleased(a.id, note || undefined);
               audit.record({ kind: "browser.release", agentId: a.id, detail: note ? "with a note" : "" }, clock.now());
+              const v = await viewNow(); return v ? send(res, 200, v) : down();
+            }
+            case "POST /api/agents/:id/browser/decline": {
+              // #955 [automapal-orcie-fe-4]: the owner dismisses a help request. It ends like a hand-back (help no longer pending, the
+              // agent keeps control) but the agent is told the owner declined, not that the work is done. Nothing pending: the view, no audit.
+              if (!only([])) return send(res, 400, { error: "the body must be {}", code: "bad_body" });
+              const st = browserStateOf(await ctl({ cmd: "state" }));
+              if (!st) return down();
+              noteBrowserState(a.id, st);
+              if (!st.helpPending) return send(res, 200, { agentId: a.id, ...st });
+              helpResume.declining(a.id);
+              helpResume.releasing(a.id, true);
+              const cancelled = await ctl({ cmd: "cancel" }).finally(() => helpResume.releasing(a.id, false));
+              helpResume.ownerDeclined(a.id, cancelled !== undefined);
+              if (!cancelled) return down();
+              audit.record({ kind: "browser.decline", agentId: a.id, detail: "" }, clock.now());
               const v = await viewNow(); return v ? send(res, 200, v) : down();
             }
             case "POST /api/agents/:id/browser/type": {

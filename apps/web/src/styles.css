@@ -1249,6 +1249,11 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .notice.help-ask { font-style: normal; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0; padding: 8px 12px; border: 1px solid var(--warn); border-left-width: 4px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 14%, var(--bg)); font-size: 13px; }
 .help-ask-text { color: var(--fg); flex: 1 1 220px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .help-ask-reason { overflow-wrap: anywhere; white-space: pre-wrap; }
+/* #955: Open and Dismiss side by side; on a phone they wrap under the text, at least 44px tall to tap. */
+.help-ask-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.help-ask-error { color: var(--fg); font-weight: 600; }
+.help-asks-all { margin: 0; display: flex; justify-content: flex-end; }
+@media (max-width: 640px) { .help-ask-actions { flex: 1 1 100%; } .help-ask-actions .gs-action, .help-asks-all .gs-action { min-height: 44px; flex: 1 1 0; } .help-asks-all .gs-action { flex: 0 1 auto; } }
 .sidebar .row .tag.help-tag { background: #8a5a00; color: #fff; }
 .sidebar .update-line { display: block; margin: 4px 0 0; padding: 0; border: 0; background: none; color: var(--side-title); font: inherit; font-size: 12px; font-weight: 700; text-align: left; cursor: pointer; }
 .sidebar .update-line:hover { text-decoration: underline; }
