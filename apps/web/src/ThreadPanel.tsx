@@ -1,3 +1,4 @@
+import { useEffect, useRef, type KeyboardEvent } from "react";
 import { MessageBox } from "./MessageBox";
 import { UntrustedReplyMark } from "./ConnectedAgents";
 import { t, useT } from "./i18n";
@@ -20,10 +21,15 @@ export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onR
   useT(); // re-render in the new language
   const pend = usePendingFocus(pending, isOwner ? "thread-composer-input" : undefined, onRetry, onDiscard); // #269
   const sorted = [...replies].sort((a, b) => a.seq - b.seq);
+  // Room chat a11y [automapal-orcie-fe]: opening a thread left focus on the message, so the panel was many Tabs away (at 390
+  // it covers the list). Its heading takes focus when a thread opens, and Esc closes it (a mention list's Esc is its own).
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, [parent.conversationId, parent.seq]);
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } };
   return (
-    <aside className="thread" data-testid="thread-panel" aria-label={t("thread.label")}>
+    <aside className="thread" data-testid="thread-panel" aria-label={t("thread.label")} onKeyDown={onKey}>
       <header className="thread-header">
-        <h2>{t("thread.heading")}</h2>
+        <h2 ref={heading} tabIndex={-1} data-testid="thread-heading">{t("thread.heading")}</h2>
         <button type="button" data-testid="thread-close" onClick={onClose} aria-label={t("thread.closeLabel")}>{t("thread.close")}</button>
       </header>
       {error ? <p data-testid="thread-error" role="alert" className="error">{t("thread.error")}</p> : null}

@@ -305,6 +305,25 @@ describe("App threads", () => {
     expect(cid).toBe("dm-echo");
     expect(body).toMatchObject({ text: "my reply", parentSeq: 1 });
   });
+  // Room chat a11y [automapal-orcie-fe]: the thread panel takes focus when it opens and gives it back when it closes.
+  it("focuses the thread's heading on open and returns focus to the opener on Close and on Esc", async () => {
+    window.history.pushState({}, "", "/c/dm-echo");
+    render(<App api={threadApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByText("parent text");
+    const opener = screen.getByTestId("open-thread");
+    opener.focus();
+    fireEvent.click(opener);
+    await waitFor(() => expect(screen.getByTestId("thread-heading")).toHaveFocus());
+    fireEvent.click(screen.getByTestId("thread-close"));
+    await waitFor(() => expect(screen.queryByTestId("thread-panel")).toBeNull());
+    expect(opener).toHaveFocus();
+    opener.focus();
+    fireEvent.click(opener);
+    await waitFor(() => expect(screen.getByTestId("thread-heading")).toHaveFocus());
+    fireEvent.keyDown(screen.getByTestId("thread-composer-input"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("thread-panel")).toBeNull());
+    expect(opener).toHaveFocus();
+  });
   it("shows a live reply in the open thread and bumps the parent's count", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const esBefore = FakeES.last;
