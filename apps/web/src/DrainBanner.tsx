@@ -1,8 +1,9 @@
 // #453: the owner's banner while an upgrade waits for running turns. It lists who is still working and offers
 // "Update now" (POST /api/drain/skip). Like PauseBanner, it catches its own refusal so the banner stays useful.
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ApiError } from "./api";
 import type { ServerDrain } from "./drain";
+import { focusSoon } from "./focusSoon";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 
@@ -19,22 +20,26 @@ export function DrainBanner({ state, onSkip, testId = "drain-banner" }: { state:
   const tr = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const textId = useId();
   if (!state?.draining) return null;
   async function skip() {
     setBusy(true);
     setError(undefined);
-    try { await onSkip(); } catch (e) { setError(drainErrorText(e)); } finally { setBusy(false); }
+    // #232: on success the banner goes, so focus moves to the composer (on a phone's Home with no chat, to the first page in the sidebar); a refusal returns focus to Update now.
+    try { await onSkip(); focusSoon(["main .mbox-input", ".side-nav button"]); }
+    catch (e) { setError(drainErrorText(e)); focusSoon([`[data-testid="${testId}-skip"]`]); }
+    finally { setBusy(false); }
   }
   const count = state.running.length;
   const names = state.running.map((r) => r.name).join(tr("status.listSep"));
   return (
     <div className="drain-banner" role="status" data-testid={testId}>
-      <span className="drain-text">
+      <span className="drain-text" id={textId}>
         <b>{tr("drain.banner", { count })}</b>
         {names ? <small data-testid={`${testId}-running`}>{tr("drain.running", { names })}</small> : null}
       </span>
       {error ? <span className="drain-error" role="alert" data-testid={`${testId}-error`}>{error}</span> : null}
-      <button type="button" className="drain-skip" data-testid={`${testId}-skip`} disabled={busy} onClick={() => void skip()}>
+      <button type="button" className="drain-skip" data-testid={`${testId}-skip`} aria-describedby={textId} disabled={busy} onClick={() => void skip()}>
         {busy ? tr("drain.skipping") : tr("drain.skip")}
       </button>
     </div>
