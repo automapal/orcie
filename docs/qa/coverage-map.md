@@ -58,9 +58,9 @@ Facts on main that decide many rows:
 | S38 | Restart-interrupted turn retried ≤2, told it's a retry | none | not covered | NOT BUILT |
 | S39 | Agent-to-agent chats don't change owner unread | none | partly | Unit/web only (contract.test, components.test "leaves agent chats out of the owner's unread total") |
 | S40 | Setup with one provider ends with UI up; none refuses | restart.spec: "agents, rooms, history, the event log and sign-ins survive down and up; a new service token is written" (runs `./orcie setup --fake`) | partly | Fake mode only; "no provider → refuse" is unit (ops.test) |
-| S41 | Provider token isolation; removed provider's agents stop with notice | providers.spec: "provider_signed_out: set and cleared in the view and the stream, notice coded, nothing deleted"; "provider_signed_out while paused…" | partly | Token isolation unit only (agent-containers-provider.test D46); connected agents NOT BUILT |
+| S41 | Provider token isolation; removed provider's agents stop with notice | providers.spec: "provider_signed_out: set and cleared in the view and the stream, notice coded, nothing deleted"; "provider_signed_out while paused…" | partly | Token isolation unit only (agent-containers-provider.test D46). Connected agents: credential isolation in server connected-agents.test and d229-closing.test (d229 Built) |
 | S42 | Two rooms + DM = three sessions; DM fact via memory only | l1.spec: "separate sessions, memory only through the block, addressing, and no secret shown to the agent" | covered | - |
-| S43 | Connected agent sessions, consent, taint, held delivery | none | not covered | NOT BUILT (07.5b connectors) |
+| S43 | Connected agent sessions, consent, taint, held delivery | p229-consent-ui.spec; server connected-agents, d203-scenario43, d229-closing | covered | Server suites use a fake service (connectorSend); map in d229 Built |
 | Testability hooks | Clock, restart harness, mid-turn block, fake adapter, test login | time.spec, twofa.spec, restart.spec, live.spec, security.spec "is refused for a request that is not local" | partly | Hooks exist and are used; "refuses public mode with test login on" not tested (public mode not built) |
 
 ## Spec 01: conversations and routing (items beyond the scenarios)
@@ -85,7 +85,7 @@ Facts on main that decide many rows:
 | 02.2 container agent | Isolated non-root container, token-checked service | containers.spec "every labelled agent container: not privileged, not root, read-only (sudo: D71 set), no capabilities (sudo: D71 set), own limits, loopback only"; "containers of different agents do not share a storage directory or a published port" | partly | Skips without Docker/running agents; suite runs fake runtime |
 | 02.2 host session agent | Owner's terminal AI session linked as agent | none | not covered | NOT BUILT |
 | 02.2 external agent | Remote client polls inbox (see X) | external.spec, external-ui.spec | covered | See X rows |
-| 02.2 connected agent | Third-party agent via connector | none | not covered | NOT BUILT |
+| 02.2 connected agent | Third-party agent via connector | p229-consent-ui.spec, p229-cards-ui.spec; server connected-agents, d229-* | covered | Generic HTTPS connector only; no vendor connector yet |
 | 02.3 HR + hire rules | HR only hires; owner's clean message; caps | scenario31.spec (6 tests); profile.spec "HR sets a profile only when it hires…" | covered | Total-agent cap (40) unit only (hiring.test) |
 | 02.3 interview wizard | Chat with HR beside live editable plan; Skip | profile-ui.spec "Hire: the wizard writes the request into HR's message box…" | partly | Built as a form that pre-fills HR's DM; live plan / Skip not built |
 | 02.3 profile fields, managers | Role, team, manager (no loops), instructions… | profile-ui.spec (5 tests); org.spec "org chart lists every agent under You and opens the DM on click"; profile.spec (4 tests) | covered | Manager-loop refusal unit only (org-chart.test) |
@@ -156,7 +156,7 @@ Facts on main that decide many rows:
 | V vault (07.2, D37) | Owner secrets, per-agent grants, egress lock after get | vault.spec (11 tests, all `test.fail`), e.g. "after a vault get: Bash, Write and remember are refused", "redaction: the secret never appears in messages, the stream or another agent's prompt" | not covered | NOT BUILT on main (`VAULT_ENABLED=false`, routes 501); tests are expected failures |
 | 07.3 apps/connectors | Per-agent apps, QR login in live view | none | not covered | NOT BUILT |
 | 07.4 host session agents | Terminal session agent, HOST tag, deny list | none | not covered | NOT BUILT |
-| 07.5b connected agents | Third-party agents, consent, tainted, no tools | none | not covered | NOT BUILT |
+| 07.5b connected agents | Third-party agents, consent, tainted, no tools | p229-consent-ui.spec; server connected-agents, d229-security, d229-closing | covered | Text only in v1; map in d229 Built |
 | 07.6 code-host credential | Per-agent repo-scoped credential, reach check | code-host.test.ts, git-credential.test.ts, codehost-ui.spec.ts | partly | D66 built; reach check not built |
 | 07.8 acceptance | Tainted: no help/secrets; takeover blocks nav; member no view | none | not covered | Depends on V and B3/B4 (not built/held) |
 
