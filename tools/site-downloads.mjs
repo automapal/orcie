@@ -19,6 +19,8 @@ import { fileURLToPath } from "node:url";
 export const REPO = "automapal/orcie-releases";
 // owner #1172: the site shows only the server install (D147: `sudo orcie setup` on Linux is the server setup).
 export const INSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup";
+// owner 12-24: show the npm way too, for a desktop or a laptop (not the server service: sudo orcie upgrade needs the installer).
+export const NPM = "npm install -g @automapal/orcie\norcie setup";
 export const START = "<!-- downloads:start (written by tools/site-downloads.mjs; edit that, not this) -->";
 export const END = "<!-- downloads:end -->";
 /** The machines, in the order the page shows them, with install.sh's platform-arch names. */
@@ -67,6 +69,8 @@ export function render(files) {
     `      <h2>Install</h2>`,
     `      <p class="lead" style="margin: 0 auto 18px;">On a Linux server, two commands install Orcie as a system service. The installer checks the download against its sha256 first:</p>`,
     `      <pre tabindex="0" aria-label="Server install commands"><code>${esc(INSTALL)}</code></pre>`,
+    `      <p class="lead" style="margin: 18px auto 18px;">Or on your own computer, with Node.js 22.13 or newer and Docker, install it with npm:</p>`,
+    `      <pre tabindex="0" aria-label="npm install commands"><code>${esc(NPM)}</code></pre>`,
     `      <h3 id="downloads">Or download Orcie ${esc(version)}</h3>`,
     `      <ul class="downloads" aria-labelledby="downloads">`,
     ...files.binaries.filter((b) => b.id.startsWith("linux-")).map((b) => row(b.label, b.file, `No single binary in ${version} yet: the installer uses the package.`)),
