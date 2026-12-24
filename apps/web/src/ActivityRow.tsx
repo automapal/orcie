@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { StatusDot } from "./Avatar";
 import { callDetail, callDetailText } from "./toolText";
 import { duration, outcomeWords } from "./ActivityFeed";
@@ -35,6 +35,10 @@ function turnSoFar(calls: readonly ActivityCall[], now: number): string {
 // (tool name plus an allowed argument) and render as plain text. DSH-like: "Deep diving for 34s…" at the foot.
 // #208: with onStop (the owner's view), each agent's line has its own Stop, which stops that agent only, without asking
 // first. It reads "Stopping…" from the click until the agent leaves the row; if the stop fails it can be clicked again.
+// [automapal-orcie-fe-4] #232: each agent's line was a <summary> with the Stop button inside it, a control inside a control
+// (axe nested-interactive; a screen reader read the line and Stop as one). Now the line is a disclosure button (aria-expanded,
+// aria-controls) for the call list, with Stop beside it, not in it. With no calls yet there is nothing to open, so the line
+// is plain text. "Thinking…" pulses its colour between the muted and the body text, both readable, instead of fading to 35%.
 export function ActivityRow({ working, tickMs = 1000, onStop }: {
   working: readonly WorkingAgent[]; tickMs?: number; onStop?: ((agentId: string) => Promise<void>) | undefined;
 }) {
@@ -42,11 +46,16 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
   const ticking = working.some((w) => w.calls.some((c) => !c.done));
   const now = useNow(ticking, tickMs);
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
+  // Agents whose call list the owner has closed; a list starts open (D150).
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  const uid = useId();
   const ids = working.map((w) => w.agentId).join("\n");
   // An agent that has left the row is no longer stopping, so a later turn of it gets a fresh Stop.
   useEffect(() => {
     const here = new Set(ids.split("\n"));
-    setStopping((old) => ([...old].every((id) => here.has(id)) ? old : new Set([...old].filter((id) => here.has(id)))));
+    const keep = (old: ReadonlySet<string>) => ([...old].every((id) => here.has(id)) ? old : new Set([...old].filter((id) => here.has(id))));
+    setStopping(keep);
+    setClosed(keep);
   }, [ids]);
   if (working.length === 0) return null;
   function stop(agentId: string) {
@@ -56,61 +65,74 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
   }
   return (
     <div className="activity" data-testid="activity-row" aria-live="polite">
-      {working.map((w) => {
+      {working.map((w, i) => {
         const running = [...w.calls].reverse().find((c) => !c.done);
         const n = w.calls.length;
         const failed = w.calls.filter((c) => c.done && c.ok === false).length;
         const total = turnSoFar(w.calls, now);
-        return (
-          <details key={w.agentId} className="activity-agent" open>
-            <summary>
-              <StatusDot status="working" />
-              <span className="who">{w.name}</span>{" "}
-              <span className="what">
-                {running ? (
-                  <span className="activity-now">
-                    <Icon name={activityToolIcon(running.tool)} />
-                    <b className="activity-tool">{activityToolName(running.tool)}</b>
-                    {callDetail(running.tool, running.summary) ? <span className="call-detail"> {callDetail(running.tool, running.summary)}</span> : null}
-                  </span>
-                ) : <span className="shimmer">{tr("activityRow.thinking")}</span>}
-              </span>
-              {n > 0 ? (
-                <span className="count" data-testid="activity-turn" title={tr("activityRow.showCalls")}>
-                  {tr("activityRow.calls", { count: n })}{failed ? ` · ${tr("activityRow.failed", { count: failed })}` : ""}{total ? ` · ${total}` : ""}
+        const open = !closed.has(w.agentId);
+        const listId = `${uid}-calls-${i}`;
+        const line = (
+          <>
+            <StatusDot status="working" />
+            <span className="who">{w.name}</span>{" "}
+            <span className="what">
+              {running ? (
+                <span className="activity-now">
+                  <Icon name={activityToolIcon(running.tool)} />
+                  <b className="activity-tool">{activityToolName(running.tool)}</b>
+                  {callDetail(running.tool, running.summary) ? <span className="call-detail"> {callDetail(running.tool, running.summary)}</span> : null}
                 </span>
-              ) : null}
+              ) : <span className="shimmer">{tr("activityRow.thinking")}</span>}
+            </span>
+            {n > 0 ? (
+              <span className="count" data-testid="activity-turn" title={tr("activityRow.showCalls")}>
+                {tr("activityRow.calls", { count: n })}{failed ? ` · ${tr("activityRow.failed", { count: failed })}` : ""}{total ? ` · ${total}` : ""}
+              </span>
+            ) : null}
+          </>
+        );
+        return (
+          <div key={w.agentId} className="activity-agent">
+            <div className="activity-head">
+              {n > 0 ? (
+                <button type="button" className="activity-toggle" data-testid="activity-toggle" aria-expanded={open} aria-controls={listId}
+                  onClick={() => setClosed((old) => { const next = new Set(old); if (open) next.add(w.agentId); else next.delete(w.agentId); return next; })}>
+                  {line}
+                </button>
+              ) : <div className="activity-toggle">{line}</div>}
               {onStop ? (
                 <button type="button" className="activity-stop" data-testid="activity-stop" disabled={stopping.has(w.agentId)}
-                  aria-label={`${tr("header.stop")} ${w.name}`}
-                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); stop(w.agentId); }}>
+                  aria-label={`${tr("header.stop")} ${w.name}`} onClick={() => stop(w.agentId)}>
                   {stopping.has(w.agentId) ? tr("header.stopping") : tr("header.stop")}
                 </button>
               ) : null}
-            </summary>
-            {n > 0 ? (
-              <ol className="activity-calls">
-                {w.calls.map((c) => {
-                  const detail = callDetailText(c, c.done && c.ok === false);
-                  const took = c.done && c.endedAt ? duration(c.startedAt, c.endedAt) : "";
-                  return (
-                    <li key={c.id} data-testid="activity-call" className={c.done ? (c.ok === false ? "failed" : "done") : "running"}>
-                      <span className="activity-call-line">
-                        <Icon name={activityToolIcon(c.tool)} />
-                        <b className="activity-tool">{activityToolName(c.tool)}</b>
-                        {detail ? <span className="call-detail"> {detail}</span> : null}
-                        <span className="activity-call-state">
-                          {c.done ? (c.ok === false ? ` · ${outcomeWords("failed", c.reason, c.exitCode, c.signal)}` : ` · ${tr("activityRow.done")}`) : ` · ${runningFor(c, now)}`}{took ? ` · ${took}` : ""}
+            </div>
+            <div id={listId} hidden={!open}>
+              {n > 0 ? (
+                <ol className="activity-calls">
+                  {w.calls.map((c) => {
+                    const detail = callDetailText(c, c.done && c.ok === false);
+                    const took = c.done && c.endedAt ? duration(c.startedAt, c.endedAt) : "";
+                    return (
+                      <li key={c.id} data-testid="activity-call" className={c.done ? (c.ok === false ? "failed" : "done") : "running"}>
+                        <span className="activity-call-line">
+                          <Icon name={activityToolIcon(c.tool)} />
+                          <b className="activity-tool">{activityToolName(c.tool)}</b>
+                          {detail ? <span className="call-detail"> {detail}</span> : null}
+                          <span className="activity-call-state">
+                            {c.done ? (c.ok === false ? ` · ${outcomeWords("failed", c.reason, c.exitCode, c.signal)}` : ` · ${tr("activityRow.done")}`) : ` · ${runningFor(c, now)}`}{took ? ` · ${took}` : ""}
+                          </span>
                         </span>
-                      </span>
-                      {c.done ? <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} /> : null}
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : null}
-            {running ? <div className="activity-foot shimmer" data-testid="activity-elapsed">{runningFor(running, now)}</div> : null}
-          </details>
+                        {c.done ? <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} /> : null}
+                      </li>
+                    );
+                  })}
+                </ol>
+              ) : null}
+              {running ? <div className="activity-foot shimmer" data-testid="activity-elapsed">{runningFor(running, now)}</div> : null}
+            </div>
+          </div>
         );
       })}
     </div>
