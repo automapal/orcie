@@ -73,7 +73,7 @@ describe("server test groups", () => {
     expect(groups.units.some((f) => /^test\/(d229-|d144-|pairing\.test)/.test(f))).toBe(false);
     // Slice 12 [automapal-orcie-be-4]: the model provider tests (claude, openai, openrouter, gemini, deepseek, hr, provider-*) are in
     // test/providers/ and none is left flat.
-    expect(groups.providers).toHaveLength(32); // 17 + 15 from slice 24 [automapal-orcie-be-2]
+    expect(groups.providers).toHaveLength(34); // 17 + 15 from slice 24, + 2 for #1007 [automapal-orcie-be-2]
     expect(groups.providers).toEqual(expect.arrayContaining(["test/providers/providers.test.ts", "test/providers/claude-provider.test.ts", "test/providers/d103-gemini.test.ts"]));
     expect(groups.units.some((f) => /^test\/(providers?[-.]|(claude|openai|deepseek|hr)-provider|openai-rules|openrouter-|gemini-|d103-|d112-|d138b-)/.test(f))).toBe(false);
     // Slice 13 [automapal-orcie-be-4]: docker-*, vm-* and resources* are in test/runtime/ and none is left flat.
@@ -91,7 +91,7 @@ describe("server test groups", () => {
     expect(groups.skills.filter((f) => /^test\/skills\/642-/.test(f))).toHaveLength(9);
     expect(groups.units.some((f) => /^test\/642-/.test(f))).toBe(false);
     // Slice 14 [automapal-orcie-be]: the 16 security files (taint, relaxed mode, gates, redaction, secrets in chat, audit) are in test/security/.
-    expect(groups.security).toHaveLength(16);
+    expect(groups.security).toHaveLength(17); // 16, plus audit-exclude (#1007) [automapal-orcie-be-2]
     expect(groups.security).toEqual(expect.arrayContaining(["test/security/tool-gate.test.ts", "test/security/redact.test.ts", "test/security/d102-relaxed.test.ts"]));
     expect(groups.units.some((f) => /^test\/(audit-gaps|code-host|credentials|cross-turn-token|d102-|d108-host-relaxed|d145-|d207-|d211-|d224-|d34-|egress-recheck|redact|tool-detail-redact|tool-gate)/.test(f))).toBe(false);
     // Slice 15 [automapal-orcie-be]: the 13 agent tool files (activity, requests, tasks, report, memory, search, self-edit, profile) are in test/tools/.
