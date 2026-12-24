@@ -1,5 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, expect, test, type BrowserContext } from "@playwright/test";
@@ -15,17 +15,27 @@ import { keepSessionCookies } from "../../browser/src/profile.mjs";
 // next turn signs the agent out, which is the bug.
 
 const IDLE_MS = 10 * 60_000;
+/** The test site's session cookie; a name long enough to find in Chromium's cookie database. */
+const COOKIE = "p635_owner_sid";
+
+/** Wait until Chromium has written the cookie to the profile's cookie database. Chromium commits cookie changes in batches
+ *  (about every 30 s), so a Chromium closed right after a sign-in can lose it; the sidecar's idle sweep only removes a browser
+ *  after 10 idle minutes, long past that. The name is stored in plain text even where the value is encrypted (macOS). */
+async function cookieOnDisk(profile: string): Promise<void> {
+  const files = ["Default/Network/Cookies", "Default/Network/Cookies-journal", "Default/Cookies", "Default/Cookies-journal"].map((f) => join(profile, f));
+  await expect.poll(() => files.some((f) => existsSync(f) && readFileSync(f).includes(COOKIE)), { timeout: 90_000, intervals: [1_000] }).toBe(true);
+}
 
 let site: Server;
 let siteUrl = "";
 test.beforeAll(async () => {
   site = createServer((req, res) => {
     if (req.url === "/login") {
-      res.writeHead(302, { "set-cookie": "sid=owner-signed-in; Path=/; HttpOnly; SameSite=Lax", location: "/" });
+      res.writeHead(302, { "set-cookie": `${COOKIE}=owner-signed-in; Path=/; HttpOnly; SameSite=Lax`, location: "/" });
       res.end();
       return;
     }
-    const signedIn = /(?:^|;\s*)sid=owner-signed-in(?:;|$)/.test(req.headers.cookie ?? "");
+    const signedIn = new RegExp(`(?:^|;\\s*)${COOKIE}=owner-signed-in(?:;|$)`).test(req.headers.cookie ?? "");
     res.writeHead(200, { "content-type": "text/html" });
     res.end(`<!doctype html><title>test site</title><h1>${signedIn ? "Signed in" : "Signed out"}</h1>`);
   });
@@ -102,8 +112,8 @@ test("#635: a sign-in made while the owner holds the browser survives hand-back;
 // old tab comes back. Full Chromium here: the headless shell keeps no Preferences, so it can't show this.
 test("#635: a sign-in survives the idle sweep and a fresh Chromium on the same profile; no old tab is restored", async () => {
   // Two cold starts of full Chromium: a startup cost, not a speed claim. Under CI load (load average ~36-49) one start took
-  // longer than Playwright's 30 s launch default, so the lease failed; each launch gets 120 s and the test 300 s.
-  test.setTimeout(300_000);
+  // longer than Playwright's 30 s launch default, so the lease failed; each launch gets 120 s, the cookie commit up to 90 s, and the test 420 s.
+  test.setTimeout(420_000);
   const profile = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "p635-restart-"));
   let now = Date.parse("2026-12-24T10:00:00Z");
   let ctx: BrowserContext | undefined;
@@ -132,6 +142,7 @@ test("#635: a sign-in survives the idle sweep and a fresh Chromium on the same p
     const owner = await page();
     await owner.goto(`${siteUrl}/login`);
     await expect(owner.locator("h1")).toHaveText("Signed in");
+    await cookieOnDisk(profile);
     help.release();
 
     // Hand-back, then no turn for longer than the idle time: the sweep removes the sidecar, as it should (D62).
