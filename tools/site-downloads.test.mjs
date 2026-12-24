@@ -2,10 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { END, INSTALL, MACHINES, MIRROR, START, filesOf, latest, render, splice } from "./site-downloads.mjs";
+import { END, INSTALL, MACHINES, START, filesOf, latest, render, splice } from "./site-downloads.mjs";
 
 const REL = "https://github.com/automapal/orcie-releases/releases/download/v1.2.3/";
 const sum = (c) => c.repeat(64);
+import { MIRROR } from "./site-downloads.mjs"; // #186
 const release = (names) => ({ tag_name: "v1.2.3", assets: names.flatMap((n) => [n, `${n}.sha256`]).map((name) => ({ name, browser_download_url: REL + name })) });
 const ALL = ["orcie-1.2.3.tar.gz", ...MACHINES.map((m) => `orcie-1.2.3-${m.id}`)];
 const SUMS = Object.fromEntries(ALL.map((n, i) => [n, sum("abcdef0123"[i])]));
@@ -30,11 +31,11 @@ test("a full release: a button and a sha256 for each Linux server and the packag
   assert.doesNotMatch(html, /darwin|macOS|Mac\b|Windows/);
   assert.ok(html.includes(`<code>${INSTALL}</code>`));
   assert.equal(INSTALL, "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup");
-  assert.ok(html.includes(`<code>${MIRROR}</code>`)); // #186: the sudo mirror line, as on /download
-  assert.equal(MIRROR, "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo ORCIE_MIRROR=automapal sh");
   assert.ok(html.startsWith(START) && html.endsWith(END));
   assert.doesNotMatch(html, /<script|\son[a-z]+=|javascript:/i);
   assert.doesNotMatch(html, /No single binary/);
+  assert.ok(html.includes(`<code>${MIRROR}</code>`)); // #186: the sudo mirror line, as on /download
+  assert.equal(MIRROR, "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo ORCIE_MIRROR=automapal sh");
 });
 
 test("a release without binaries (like 0.1.238): no buttons for them, the package and the one-liner still there", () => {
