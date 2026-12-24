@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { CSRF, signInAsOwner } from "./helpers";
 
-// Org chart + HR (hire form) a11y [automapal-orcie-fe-3]: at 1280 and 390, in English and 简体中文, by keyboard.
+// Org chart a11y [automapal-orcie-fe-3]: at 1280 and 390, in English and 简体中文, by keyboard. (Hire focus: hire-a11y.spec, #956.)
 // The repo has no axe-core. If ORCIE_AXE names an axe.min.js file, each step is also checked with axe (WCAG 2.2 AA plus best
 // practice) and must have 0 violations.
 test.use({ bypassCSP: true });
@@ -54,17 +54,40 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) for (const loc
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("org-form")).toHaveCount(0);
     await expect.poll(() => focused(page)).toBe("org-edit");
-  });
 
-  test(`hire form (${width}, ${locale})`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await signInAsOwner(page.request);
-    await page.addInitScript((l) => localStorage.setItem("orcie.locale", l), locale);
-    await page.goto("/");
-    await page.getByTestId("hire-top").focus();
+    // #293: focus after each action in the dialog, never left on <body>.
+    const openEdit = async () => { await edit.focus(); await page.keyboard.press("Enter"); await expect(page.getByTestId("org-manager")).toBeFocused(); };
+    const typeTeam = async (v: string) => { await page.getByTestId("org-team").fill(v); await page.getByTestId("org-save").focus(); };
+    // Cancel: back on Edit.
+    await openEdit();
+    await page.getByTestId("org-cancel").focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByTestId("hire-name")).toBeFocused();
-    await axeClean(page, "hire");
+    await expect(page.getByTestId("org-form")).toHaveCount(0);
+    await expect.poll(() => focused(page)).toBe("org-edit");
+    // A refused save: on Save, beside the error.
+    const patch = `**/api/agents/${report}`;
+    await page.route(patch, (r) => r.request().method() === "PATCH" ? r.fulfill({ status: 400, json: { code: "bad_request", message: "no" } }) : r.fallback());
+    await openEdit();
+    await typeTeam(`Docs ${tag} ${width} ${locale}`); // a value of its own: an earlier case saved its value for real at the end
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("org-error")).toBeVisible();
+    await expect.poll(() => focused(page)).toBe("org-save");
+    await axeClean(page, "org edit error");
+    await page.unroute(patch);
+    // The manager confirm: on its Cancel; Cancel puts focus back on Save.
+    await page.route(patch, (r) => r.request().method() === "PATCH" ? r.fulfill({ status: 409, json: { code: "manager_confirm", agents: [{ id: report, name: `org-report-${tag}` }] } }) : r.fallback());
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("org-confirm")).toBeVisible();
+    await expect.poll(() => focused(page)).toBe("org-confirm-no");
+    await axeClean(page, "org confirm");
     expect(await overflow(page)).toBeLessThanOrEqual(0);
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("org-confirm")).toHaveCount(0);
+    await expect.poll(() => focused(page)).toBe("org-save");
+    await page.unroute(patch);
+    // A real save: the dialog closes onto Edit.
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("org-form")).toHaveCount(0);
+    await expect.poll(() => focused(page)).toBe("org-edit");
   });
 }

@@ -27,9 +27,10 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
     const el = scope instanceof HTMLElement && scope.matches(sel) ? scope : scope?.querySelector<HTMLElement>(sel);
     if (!el || el.matches(":disabled")) return; // not shown yet (still busy): try again after the next render
     want.current = undefined;
-    // A control that turned disabled has lost focus even where the browser still reports it (focus fixup; not every engine).
+    // A control that turned disabled, or that sits in a part of the page just hidden, has lost focus even where the browser still
+    // reports it (focus fixup runs after this effect; not every engine). #293: a button can hide the panel it is in.
     const now = document.activeElement;
-    if (now && now !== document.body && now !== el && !now.matches(":disabled")) return;
+    if (now && now !== document.body && now !== el && !now.matches(":disabled") && !now.closest("[hidden]")) return;
     el.focus();
   });
   // #287 [automapal-orcie-fe-3]: the same function every render, so callbacks built on it can sit in effect deps.
