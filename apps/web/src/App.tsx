@@ -1516,12 +1516,15 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
         {isOwner ? <DrainBanner state={drain} onSkip={skipDrain} /> : null}
         <BrowserHelpNotice asks={helpAsks.filter((h) => h.id !== browserFor)} onOpen={openHelp} onDismiss={dismissHelp} />
-        {stale ? (
-          <p className="notice update-notice" role="status" data-testid="update-available">
-            <span>{version && version.version !== "dev" ? tr("app.updated.to", { version: version.version }) : tr("app.updated")}</span>
-            <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>{tr("app.reload")}</button>
-          </p>
-        ) : null}
+        {/* Board #232 [automapal-orcie-fe-4]: a status that is there before the notice, so the notice is said when it comes. */}
+        <div role="status" data-testid="update-available-live">
+          {stale ? (
+            <p className="notice update-notice" data-testid="update-available">
+              <span>{version && version.version !== "dev" ? tr("app.updated.to", { version: version.version }) : tr("app.updated")}</span>
+              <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>{tr("app.reload")}</button>
+            </p>
+          ) : null}
+        </div>
         {showClaudeBanner ? claudeBanner("claude-banner") : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>{tr("app.dismiss")}</button></p> : null}
         {panel === "none" && location.kind === "home" && isOwner && vmOk ? <VmHomeBanner api={api} onOpenSettings={ownerPages ? () => openPage("settings") : undefined} /> : null}

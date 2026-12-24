@@ -54,7 +54,11 @@ describe("App after an update", () => {
   it("offers a reload when the server runs a newer build, above the page and in the sidebar footer", async () => {
     const api = fakeApi({ version: vi.fn(async () => ({ version: "0.0.54", build: "2222222" })) });
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} />);
+    const live = await screen.findByTestId("update-available-live"); // board #232: a status there before the notice
+    expect(live).toHaveAttribute("role", "status");
     expect(await screen.findByTestId("update-available")).toHaveTextContent("Orcie was updated to 0.0.54");
+    expect(screen.getByTestId("update-available-live")).toBe(live);
+    expect(live.contains(screen.getByTestId("update-available"))).toBe(true);
     expect(screen.getByTestId("update-reload")).toHaveTextContent("Reload");
     expect(screen.getByTestId("update-line")).toHaveTextContent("Update ready: reload");
   });
