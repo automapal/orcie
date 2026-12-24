@@ -239,7 +239,7 @@ describe("D140 sidebar in Chinese", () => {
       onOpenNeeds={() => undefined} needsCount={2} agents={[{ id: "a", name: "Ada", status: "working", dmId: "d", model: "m", role: "worker" }, { id: "b", name: "Bo", status: "idle", dmId: "e", model: "m", role: "worker" }]}
       agentsLoaded onSignOut={() => undefined} />);
     expect(screen.getByTestId("open-home").textContent).toBe("首页");
-    expect(screen.getByTestId("open-needs").getAttribute("aria-label")).toBe("待你处理，2 项在等");
+    expect(screen.getByTestId("open-needs")).toHaveAccessibleName("待你处理 2 项在等"); // [automapal-orcie-fe-4] from its text, no aria-label
     expect(screen.getByTestId("toggle-section-rooms").textContent).toContain("房间");
     expect(screen.getByTestId("section-rooms-empty").textContent).toBe("还没有房间。房间是和多个智能体的群聊。");
     expect(screen.getByTestId("hire-top").textContent).toBe("招聘");

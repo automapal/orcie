@@ -601,7 +601,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .plans-list:empty { display: none; }
 .plans-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; font-size: 14px; }
 .plans-row + .plans-row { border-top: 1px solid var(--line); }
-.plans-row.ended { opacity: .6; }
+/* An ended row reads quieter by its title colour, not by fading the whole row: opacity .6 put its small lines at 2.5:1. */
+.plans-row.ended .plans-text b { color: var(--muted); }
 .plans-row.overdue { background: color-mix(in srgb, var(--bad) 6%, transparent); }
 .plans-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .plans-text b { font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }

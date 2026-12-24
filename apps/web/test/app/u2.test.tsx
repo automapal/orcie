@@ -112,7 +112,10 @@ describe("sidebar pages and Account menu", () => {
       onOpenReminders={onOpenReminders} onOpenAudit={onOpenAudit} onOpenPage={onOpenPage} onOpenOrg={onOpenOrg} onSetUpTwoFactor={onSetUpTwoFactor} />);
     const pages = screen.getByRole("list", { name: "Pages" });
     expect(pages).toHaveTextContent(/Home.*Needs you.*3.*Reminders.*Org chart.*People.*Audit log.*Settings.*Set up two-factor/);
-    expect(screen.getByTestId("open-needs")).toHaveAccessibleName("Needs you, 3 waiting");
+    // Tasks a11y [automapal-orcie-fe-4]: named by its own text ("Needs you 3") plus a hidden "waiting", never an aria-label that
+    // leaves the visible text out (axe label-content-name-mismatch).
+    expect(screen.getByTestId("open-needs")).toHaveAccessibleName("Needs you 3 waiting");
+    expect(screen.getByTestId("open-needs").hasAttribute("aria-label")).toBe(false);
     expect(screen.getByTestId("needs-count")).toHaveTextContent("3");
     for (const [id, fn] of [["open-home", onOpenHome], ["open-needs", onOpenNeeds], ["open-reminders", onOpenReminders], ["open-audit", onOpenAudit], ["open-org", onOpenOrg], ["twofa-setup", onSetUpTwoFactor]] as const) {
       fireEvent.click(screen.getByTestId(id)); expect(fn).toHaveBeenCalled();

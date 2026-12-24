@@ -476,7 +476,7 @@
   "other": "有 {count} 个问题或审批在等你"
  },
  "side.needs.hint": "智能体的问题和审批会出现在这里",
- "side.needs.aria": "待你处理，{count} 项在等",
+ "side.needs.after": "项在等",
  "side.reminders": "提醒",
  "side.reminders.hint": "智能体承诺要做的事和要求被提醒的事",
  "side.tasks": "任务",

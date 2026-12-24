@@ -281,10 +281,11 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
           {onOpenHome ? <NavRow icon="home" label={tr("side.home")} testId="open-home" current={!!homeOpen} onClick={onOpenHome} hint={tr("side.home.hint")} /> : null}
           {getStarted && getStarted.done < getStarted.total ? <NavRow icon="home" label={tr("side.getStarted", { done: getStarted.done, total: getStarted.total })} testId="gs-phone" className="phone-only" attention onClick={getStarted.onOpen} /> : null}
           {onOpenNeeds ? (
+            // Tasks a11y [automapal-orcie-fe-4]: the name comes from the row's own text plus a hidden "waiting" ("Needs you 3 waiting"),
+            // not an aria-label, so a speech user who says the visible "Needs you 3" still hits it (axe label-content-name-mismatch).
             <NavRow icon="bell" label={tr("gs.tip.needs.name")} testId="open-needs" current={!!needsOpen} onClick={onOpenNeeds} alert={needsCount > 0}
               hint={needsCount > 0 ? tr("side.needs.waiting", { count: needsCount }) : tr("side.needs.hint")}
-              ariaLabel={needsCount > 0 ? tr("side.needs.aria", { count: needsCount }) : tr("gs.tip.needs.name")}
-              badge={needsCount > 0 ? <span className="badge alert" data-testid="needs-count">{needsCount > 99 ? "99+" : needsCount}</span> : undefined} />
+              badge={needsCount > 0 ? <>{" "}<span className="badge alert" data-testid="needs-count">{needsCount > 99 ? "99+" : needsCount}</span>{" "}<span className="vh">{tr("side.needs.after")}</span></> : undefined} />
           ) : null}
           {onOpenReminders ? <NavRow icon="clock" label={tr("side.reminders")} testId="open-reminders" current={!!remindersOpen} onClick={onOpenReminders} ariaLabel={tr("agent.menu.reminders")} hint={tr("side.reminders.hint")} /> : null}
           {onOpenAgents ? <NavRow icon="people" label={tr("side.agents")} testId="open-agents" current={!!agentsOpen} onClick={onOpenAgents} hint={tr("side.agents.hint")} /> : null}
