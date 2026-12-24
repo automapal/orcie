@@ -12,7 +12,8 @@
 // Asset names follow scripts/install.sh (#643 part 2): orcie-<version>-<darwin|linux>-<arm64|x64> for the single binaries,
 // orcie-<version>.tar.gz for the package, each with a .sha256 beside it. A machine whose binary isn't in the release yet gets
 // no button, and the section says the installer uses the package there.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 export const REPO = "automapal/orcie-releases";
 export const INSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sh";
@@ -102,7 +103,9 @@ export async function latest(get = fetch) {
   return { release, sums };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Run as a script, also from a path through a symlink (macOS TMPDIR is /var/folders, a link to /private/var/folders, and
+// import.meta.url is the resolved path): comparing the raw argv path skipped the whole run with exit 0. [automapal-commander]
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   const page = new URL("../site/index.html", import.meta.url);
   const from = process.argv.indexOf("--release");
   const { release, sums } = from > 0 ? JSON.parse(readFileSync(process.argv[from + 1], "utf8")) : await latest();
