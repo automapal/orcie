@@ -11,7 +11,9 @@
 #   says so and exits 0. A step-1 build-sea.sh makes a server-only binary, which install.sh must never be offered.
 # - Node is the NODE_VERSION install.sh pins: this host's tarball makes the executables, each target's is copied into one. All
 #   come from nodejs.org (ORCIE_NODE_DIST), each checked against its SHASUMS256.txt.
-# - Both binaries or neither: one that fails leaves the out folder as it was, and the run exits 1.
+# - Both binaries or neither: one that fails leaves the out folder as it was, and the run exits 1. The binary for this host is
+#   also run: its --version must print "orcie <version>" (a binary that can't start, as the 0.9.4 test build did, is never
+#   attached). On a host that is neither target (a Mac) that check can't run, and it says so.
 # The binaries go to their own folder, not the tarball's: tools/publish-mirror.sh stages every binary in the folder it is given,
 # and the mirror doesn't serve them yet, so a mirror install would be offered a binary it then can't download.
 set -eu
@@ -67,8 +69,13 @@ for t in $TARGETS; do
   b="orcie-$ver-$t"
   [ -s "$work/sea/orcie-server-$t" ] || { echo "build-sea.sh made no orcie-server-$t" >&2; exit 1; }
   mv "$work/sea/orcie-server-$t" "$built/$b"; chmod 755 "$built/$b"
+  if [ "$t" = "$host" ]; then
+    got="$(HOME="$work/home" "$built/$b" --version 2>&1)" || { echo "the $t binary doesn't start: ${got:-no output}" >&2; exit 1; }
+    case "$got" in "orcie $ver"|"orcie $ver "*) ;; *) echo "the $t binary's --version said '$got', not orcie $ver" >&2; exit 1 ;; esac
+  fi
   (cd "$built" && printf '%s  %s\n' "$(sha "$b")" "$b" > "$b.sha256")
 done
+case " $TARGETS " in *" $host "*) ;; *) echo "note: $host is not a target, so neither binary was run here." ;; esac
 restore
 mkdir -p "$out"
 for t in $TARGETS; do b="orcie-$ver-$t"; mv "$built/$b" "$built/$b.sha256" "$out/"; echo "$out/$b $(cut -d' ' -f1 < "$out/$b.sha256")"; done

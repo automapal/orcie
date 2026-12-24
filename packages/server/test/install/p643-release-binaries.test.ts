@@ -19,15 +19,19 @@ afterEach(() => { for (const d of tmps.splice(0)) rmSync(d, { recursive: true, f
 const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); tmps.push(d); return d; };
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
-/** step 3's build-sea.sh takes ORCIE_SEA_TARGET_NODE; the stub writes one line per input instead of a binary, or fails for FAIL_TARGET. */
+/** step 3's build-sea.sh takes ORCIE_SEA_TARGET_NODE; the stub writes a shell script instead of a binary, with one comment line per
+ *  input, or fails for FAIL_TARGET. The script answers --version as the binary does; RUN_SAYS / RUN_FAILS (read when it runs) change that. */
 const STUB = `#!/bin/sh
 # a stub of build-sea.sh (ORCIE_SEA_TARGET, ORCIE_SEA_TARGET_NODE)
 set -eu
 cd "$(dirname "$0")/.."
 [ "\${ORCIE_SEA_TARGET}" != "\${FAIL_TARGET:-}" ] || { echo "build-sea: stub failure" >&2; exit 1; }
 mkdir -p "$1"
-{ echo "target=$ORCIE_SEA_TARGET"; echo "sea-node=$("$ORCIE_SEA_NODE" -v)"; echo "target-node=$(cat "$ORCIE_SEA_TARGET_NODE")"
-  echo "dist=$ORCIE_SEA_DIST"; echo "web=$ORCIE_SEA_WEB"; echo "release=$(tr '\\n' ' ' < RELEASE)"; } > "$1/orcie-server-$ORCIE_SEA_TARGET"
+v="$(head -1 RELEASE)"
+{ echo '#!/bin/sh'; echo '[ -z "\${RUN_FAILS:-}" ] || { echo "SyntaxError: stub" >&2; exit 1; }'
+  printf '%s\\n' '[ "$1" = --version ] && echo "\${RUN_SAYS:-orcie '"$v"' (built from stub)}"'
+  echo "# target=$ORCIE_SEA_TARGET"; echo "# sea-node=$("$ORCIE_SEA_NODE" -v)"; echo "# target-node=$(head -1 "$ORCIE_SEA_TARGET_NODE")"
+  echo "# dist=$ORCIE_SEA_DIST"; echo "# web=$ORCIE_SEA_WEB"; echo "# release=$(tr '\\n' ' ' < RELEASE)"; } > "$1/orcie-server-$ORCIE_SEA_TARGET"
 `;
 const STEP1 = "#!/bin/sh\n# step 1: the host's server only\nmkdir -p \"$1\"; echo server > \"$1/orcie-server-linux-x64\"\n";
 
@@ -96,6 +100,18 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
       expect(r.stderr).toContain(`the ${fail} binary was not made`);
       expect(existsSync(s.out), fail).toBe(false);
       expect(existsSync(join(s.src, "RELEASE")), fail).toBe(false);
+    }
+  });
+
+  it("runs this host's binary: one whose --version fails or names another version is never attached", () => {
+    if (!["linux-x64", "linux-arm64"].includes(HOST)) return;
+    for (const [env, says] of [[{ RUN_FAILS: "1" }, "binary doesn't start: SyntaxError: stub"], [{ RUN_SAYS: "orcie 0.9.3" }, "binary's --version said 'orcie 0.9.3', not orcie 0.9.4"]] as const) {
+      const s = setup();
+      const r = s.go(env);
+      expect(r.status, r.stdout).toBe(1);
+      expect(r.stderr).toContain(`the ${HOST} ${says}`);
+      expect(existsSync(s.out)).toBe(false);
+      expect(existsSync(join(s.src, "RELEASE"))).toBe(false);
     }
   });
 
