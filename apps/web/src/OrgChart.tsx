@@ -11,6 +11,7 @@ import { uiStatus } from "./status";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { trapTab, useReturnFocus } from "./modalFocus";
+import { useFocusAfter } from "./focusAfter";
 
 export interface OrgChartAgent extends OrgAgent {
   readonly status: string;
@@ -91,6 +92,9 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
   const [error, setError] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const first = useRef<HTMLSelectElement>(null);
+  // #293 [automapal-orcie-fe-3]: Save and the confirm's buttons turn disabled or go while saving, which drops focus on <body>.
+  const box = useRef<HTMLDivElement>(null);
+  const focusAfter = useFocusAfter(box);
   const below = reportsOf(agents, agent.id);
   const choices = agents.filter((a) => a.id !== agent.id && !below.has(a.id));
   const offerPeople = personManageable(agent) && people.length > 0;
@@ -117,8 +121,8 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
     if (Object.keys(change).length === 0) { onDone(); return; }
     setSaving(true); setError(undefined);
     try { await onSave(agent.id, change); onDone(); } catch (err) {
-      if (err instanceof ApiError && err.code === "manager_confirm" && err.extra?.confirm) { setConfirm({ view: err.extra.confirm, change }); setSaving(false); return; }
-      setError(orgErrorText(err)); setSaving(false);
+      if (err instanceof ApiError && err.code === "manager_confirm" && err.extra?.confirm) { setConfirm({ view: err.extra.confirm, change }); setSaving(false); focusAfter({ testid: "org-confirm-no" }); return; }
+      setError(orgErrorText(err)); setSaving(false); focusAfter({ testid: "org-save" });
     }
   }
   async function confirmed() {
@@ -126,8 +130,8 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
     setSaving(true); setError(undefined);
     try { await onSave(agent.id, confirm.change, confirm.view.agents.map((a) => a.id)); onDone(); } catch (err) {
       // The chart changed in between: the server sends the new list to confirm.
-      if (err instanceof ApiError && err.code === "manager_confirm" && err.extra?.confirm) { setConfirm({ view: err.extra.confirm, change: confirm.change }); setSaving(false); return; }
-      setConfirm(undefined); setError(orgErrorText(err)); setSaving(false);
+      if (err instanceof ApiError && err.code === "manager_confirm" && err.extra?.confirm) { setConfirm({ view: err.extra.confirm, change: confirm.change }); setSaving(false); focusAfter({ testid: "org-confirm-no" }); return; }
+      setConfirm(undefined); setError(orgErrorText(err)); setSaving(false); focusAfter({ testid: "org-save" });
     }
   }
   // A counter shows only near the limit, so an empty field is not a row of "0/60"s.
@@ -136,7 +140,7 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
   return (
     <div className="modal-backdrop" data-testid="org-dialog" onMouseDown={(e) => { if (e.target === e.currentTarget && !saving) onDone(); }}>
       {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
-      <div className="modal org-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={titleId}>
+      <div ref={box} className="modal org-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={titleId}>
       <form className="modal-form" data-testid="org-form" onSubmit={(e) => void submit(e)}>
         <div className="org-modal-head">
           <Avatar name={agent.name} />
@@ -166,7 +170,7 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
           {count(chars(resp), ORG_LIMITS.responsibilities)}
         </label>
         {error ? <p className="error" role="alert" data-testid="org-error">{error}</p> : null}
-        {confirm ? <ConfirmManagers confirm={confirm.view} people={people} busy={saving} onConfirm={() => void confirmed()} onCancel={() => setConfirm(undefined)} /> : null}
+        {confirm ? <ConfirmManagers confirm={confirm.view} people={people} busy={saving} onConfirm={() => void confirmed()} onCancel={() => { setConfirm(undefined); focusAfter({ testid: "org-save" }); }} /> : null}
         {confirm ? null : <div className="modal-actions">
           <button type="button" data-testid="org-cancel" onClick={onDone} disabled={saving}>{tr("common.cancel")}</button>
           <button type="submit" className="primary" data-testid="org-save" disabled={tooLong || saving || !changed} title={!changed ? tr("org.form.unchanged") : undefined}>{saving ? tr("org.saving") : tr("org.save")}</button>
