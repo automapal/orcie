@@ -5,7 +5,7 @@ import { createDockerRuntime as createRuntimeOn, enginePlan, isDockerDesktop, DO
 import { LINUX } from "../../test-support/linux-platform.js";
 import type { ContainerSpec } from "../../src/ports.js";
 import { withNets } from "../../test-support/fake-nets.js";
-import { hostBlocked, runStamp, waitForHostBlock } from "../../../agent/src/host-block.js";
+import { hostBlocked, runStamp, waitForHostBlock } from "@orcie/agent/host-block";
 /** Linux unless a test says otherwise (see linux-platform.ts). */
 const createDockerRuntime = (o: Parameters<typeof createRuntimeOn>[0]) => createRuntimeOn({ platform: LINUX, ...o });
 

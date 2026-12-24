@@ -3,7 +3,7 @@
 // (the lead's rule; the cloud's copy since e9a27dc0).
 import { generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { checkIdpToken as cloudCheck, createReplaySet as cloudReplay } from "../../../cloud/src/idp.js";
+import { checkIdpToken as cloudCheck, createReplaySet as cloudReplay } from "@orcie/cloud/idp";
 import { checkIdpToken as ourCheck, createIdpChecker, createReplaySet as ourReplay, IDP_PROJECT } from "../../src/adapters/idp-checker.js";
 
 const kp = generateKeyPairSync("rsa", { modulusLength: 2048 });

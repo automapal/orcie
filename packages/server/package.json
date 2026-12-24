@@ -20,6 +20,8 @@
   "main": "dist/main.js",
   "devDependencies": {
     "@orcie/agent": "*",
-    "@orcie/browser": "*"
+    "@orcie/browser": "*",
+    "@orcie/cloud": "*",
+    "@orcie/connectors": "*"
   }
 }

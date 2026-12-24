@@ -7,7 +7,7 @@ export { openSqliteCloud } from "../../server/src/adapters/sqlite-cloud.js";
 export { cloudClockMs } from "../../server/src/adapters/cloud-time.js";
 export { createInviteClient } from "../../server/src/adapters/invite-client.js";
 export { SEAL_VECTOR } from "../../contract/src/seal-vector.js";
-export { cloudCertFlows, cloudConformance, cloudSignedFlows, cloudInviteFlows, cloudRelayFlows, type CloudUnderTest } from "../../contract/test/cloud-conformance.js";
+export { cloudCertFlows, cloudConformance, cloudSignedFlows, cloudInviteFlows, cloudRelayFlows, type CloudUnderTest } from "../../contract/conformance/cloud-conformance.js";
 export { buildCsr } from "../../server/src/adapters/instance-tls-csr.js";
 export { TrafficCap } from "../../relay/src/cap.js";
 export type { Lookups } from "../../relay/src/lookup.js";
