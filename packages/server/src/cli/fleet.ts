@@ -196,7 +196,7 @@ export async function doctor(d: Deps): Promise<number> {
       const providers = d.credentials.list("provider");
       add(providers.length
         ? { name: "AI providers", level: "ok", detail: providers.join(", ") }
-        : { name: "AI providers", level: "fail", detail: "none signed in, so no agent can answer", fix: "Sign in on the page under Settings → AI providers, or run `orcie provider signin claude`." });
+        : { name: "AI providers", level: "fail", detail: "none signed in, so no agent can answer", fix: "Sign in on the page under Settings → AI providers, or run `orcie provider signin <name>`." }); // #1001: names no provider
       if (d.buildId) {
         const img = imagesFor(d.buildId);
         let browserBuilt = false;
