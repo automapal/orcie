@@ -561,6 +561,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .modal { width: min(460px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 20px; border-radius: 12px; background: var(--bg); color: var(--fg); box-shadow: 0 12px 40px rgb(0 0 0 / 25%);
   /* A tall dialog scrolls inside the screen, so its title and its buttons can always be reached (commander's 390 check on dbcb1412). */
   max-height: calc(100dvh - 32px); overflow-y: auto; box-sizing: border-box; }
+.modal-form { display: contents; } /* a form inside a role=dialog box: its fields are the box's flex items */
 .modal h2 { margin: 0; font-size: 17px; }
 .modal p { margin: 0; color: var(--muted); font-size: 14px; }
 .modal label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }

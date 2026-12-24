@@ -3091,5 +3091,11 @@
  "connected.credential.for": "New credential for {name}",
  "connected.signin": "Sign in",
  "connected.signinFailed": "{name} was added, but signing in to the service failed. Sign in again below.",
- "connected.nameTaken": "An agent with that name already exists. Pick another name."
+ "connected.nameTaken": "An agent with that name already exists. Pick another name.",
+ "dot.idle": "Idle",
+ "dot.working": "Working",
+ "dot.browsing": "Browsing",
+ "dot.queued": "Queued",
+ "dot.stopped": "Stopped",
+ "dot.unhealthy": "Not responding"
 }

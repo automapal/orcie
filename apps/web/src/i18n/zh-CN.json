@@ -3045,5 +3045,11 @@
  "connected.credential.for": "{name} 的新凭据",
  "connected.signin": "登录",
  "connected.signinFailed": "{name} 已添加，但登录该服务失败。请在下方重新登录。",
- "connected.nameTaken": "已有同名代理。请换一个名称。"
+ "connected.nameTaken": "已有同名代理。请换一个名称。",
+ "dot.idle": "空闲",
+ "dot.working": "正在工作",
+ "dot.browsing": "正在浏览",
+ "dot.queued": "排队中",
+ "dot.stopped": "已停止",
+ "dot.unhealthy": "无响应"
 }

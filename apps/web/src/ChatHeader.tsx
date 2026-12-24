@@ -128,7 +128,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title={tr("header.tag.paused.title")}>{tr("header.paused")}</span> : null}
           {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title={tr("header.tag.limit.title")}>{tr("header.tag.limit")}</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
-          {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
+          {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} decorative /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
           {signedOut && onOpenSettings ? <> <button type="button" className="link" data-testid="provider-signed-out-settings" onClick={onOpenSettings}>{providerOff ? tr("header.signInTo", { name: providerOff }) : tr("notice.action.settings")}</button></> : null}
         </p>
         {/* The owner's report: the status gets its own line, in full; role, model and size go on the line under it. */}
