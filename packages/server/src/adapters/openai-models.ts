@@ -7,7 +7,7 @@
 import { CHATGPT_CODEX, parseOpenAICredential } from "./openai-rules.js";
 
 /** tools/versions.env CODEX_VERSION (a test checks they match): the list depends on the client version asking. */
-export const CODEX_CLIENT_VERSION = "0.174.0";
+export const CODEX_CLIENT_VERSION = "0.180.0";
 const OK_FOR_MS = 10 * 60_000;
 const FAILED_FOR_MS = 60_000;
 const MAX_BYTES = 1024 * 1024;

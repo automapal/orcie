@@ -36,6 +36,16 @@ describe("OpenAI allow-lists: code-mode models (D65)", () => {
   it("lets through the measured additional_tools item", () => {
     expect(openaiBodyRefusal("gpt-6-luna", luna(codeModeTools()))).toBeUndefined();
   });
+  it("0.180 (#236): lets through list_agent_models and send_message_to_user_async, as functions only", () => {
+    const t = codeModeTools();
+    const fns = (...extra: Array<{ type: string; name: string }>) => ({ ...t, tools: [{ ...t.tools[0]!, tools: [...t.tools[0]!.tools, ...extra] }, ...t.tools.slice(1)] });
+    const lam = { type: "function", name: "list_agent_models" }, smu = { type: "function", name: "send_message_to_user_async" };
+    expect(openaiBodyRefusal("gpt-6-luna", luna(fns(lam)))).toBeUndefined();
+    expect(openaiBodyRefusal("gpt-6.3-astra", enc({ ...ok(), model: "gpt-6.3-astra", tools: undefined, input: [fns(smu, lam), ...ok().input] }))).toBeUndefined();
+    for (const bad of [{ ...lam, type: "custom" }, { ...smu, type: "custom" }]) expect(openaiBodyRefusal("gpt-6-luna", luna(fns(bad))), bad.name).toMatch(/not allowed/);
+    // Only in functions: not in another namespace.
+    expect(openaiBodyRefusal("gpt-6-luna", luna({ ...t, tools: [t.tools[0]!, { ...t.tools[1]!, tools: [smu] }] }))).toMatch(/clock.send_message_to_user_async is not allowed/);
+  });
   it("refuses anything else in it: an unknown tool or namespace, a wrong type, a hosted tool, another role or field", () => {
     const t = codeModeTools();
     const variants: Array<[string, unknown]> = [
