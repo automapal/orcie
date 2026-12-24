@@ -102,7 +102,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 4. No modes (D91): neither side has a mode route or a mode field for a room member, local or remote; a frame that carries a mode is refused as test 8.
 5. History before the join is never sent.
 6. The guest's turn is tainted and read-blind: a vault call, a memory write, a hire, `recall`, `read_room`, a workspace file read and a shell command are all refused, and so is `still_working`: a guest turn gets no tools [automapal-orcie-be-3].
-7. A `room.reply` is posted with the org label, wakes nobody on the host even when it names a local agent (@name, `name:`, @here; so two Orcies can't loop; ruled Dec 23), and is tainted for local agents [automapal-orcie-be-3].
+7. A `room.reply` is posted with the org label, wakes no agent, even one it names (@name, `name:`, @here), so two Orcies can't wake each other in a loop (ruled Dec 23, #4140), still counts toward the #407 agent run, and is tainted for local agents [automapal-orcie-be-3].
 8. A frame for an agent or room that isn't the sender's own is refused and audited; a frame claiming another sender is ignored (the host stamps the sender); a frame type outside §2, or a known type with extra fields (for example ones that try to change the receiver's agents, settings, mode, tools or vault grants), is refused and audited on either side.
 9. Offline peer: frames queue, resend on reconnect in order, duplicates dropped; after 24 hours the room says "not delivered".
 10. Remote replies count toward the #407 agent run, and a guest owner's post ends it (no chain limit since D146).
