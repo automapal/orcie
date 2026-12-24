@@ -1282,7 +1282,8 @@ export async function ensureLanTls(d: Deps, o: { timeoutS?: number; quietUnlinke
     // Right after a link the name is still being claimed ("none" for a few seconds): keep looking for the wait, then say what is missing.
     // A box that is not linked at all says so at once (older servers send no `linked`: they get the wait).
     // #180: setup (`--wait`) says it once itself, after the link.
-    if (st?.tls.state === "none" && (st.linked === false || waited >= (o.timeoutS ?? 90))) { if (!o.quietUnlinked) d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
+    // QA-2 [automapal-orcie-be]: a linked box still at "none" when the wait ends is not told to link: it gets "isn't ready yet" below.
+    if (st?.tls.state === "none" && (st.linked === false || (st.linked === undefined && waited >= (o.timeoutS ?? 90)))) { if (!o.quietUnlinked) d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
     if (waited >= (o.timeoutS ?? 90)) { d.log("HTTPS for the home network isn't ready yet; the http link works meanwhile, and it goes on in the background. `orcie lan status` shows when it is."); return false; }
     await d.sleep(3000);
   }

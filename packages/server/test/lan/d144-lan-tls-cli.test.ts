@@ -62,6 +62,10 @@ describe("D144 setup waits for the HTTPS name", () => {
     // Linked but "none" (the name is still being claimed): it waits.
     const k2 = mk(() => ({ on: true, https: false, linked: true, tls: { state: "none" } }));
     expect(await ensureLanTls(k2.deps, { timeoutS: 6 })).toBe(false); expect(k2.polls()).toBeGreaterThan(1);
+    // QA-2 [automapal-orcie-be]: and when the wait ends it is not told to link (it is linked), nor left silent under quietUnlinked.
+    expect(k2.out.join("\n")).not.toMatch(/needs this server linked|orcie connect/); expect(k2.out.join("\n")).toContain("isn't ready yet");
+    const k3 = mk(() => ({ on: true, https: false, linked: true, tls: { state: "none" } }));
+    expect(await ensureLanTls(k3.deps, { timeoutS: 3, quietUnlinked: true })).toBe(false); expect(k3.out.join("\n")).toContain("isn't ready yet");
     // Right after a link the server answers "none" for a few seconds, then the order starts and HTTPS comes up.
     let j = 0; const l = mk(() => (++j < 3 ? { on: true, https: false, tls: { state: "none" } } : { on: true, https: true, port: 7787, tls: { state: "active", name: "x.lan.orcie.automapal.com" } }));
     expect(await ensureLanTls(l.deps)).toBe(true); expect(l.polls()).toBe(3);
