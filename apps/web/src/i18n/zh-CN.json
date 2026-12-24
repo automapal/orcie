@@ -2657,6 +2657,7 @@
  "access.approveAsk": "批准…",
  "access.deny": "拒绝",
  "access.denyAskButton": "拒绝…",
+ "access.pickerLabel": "{name} 可以使用的内容",
  "access.denyAsk": "要拒绝 {name} 吗？对方 {days} 天内不能再次申请。",
  "invite.label": "与另一个 Orcie 关联",
  "invite.placeholder": "它的名称，例如 ann",
