@@ -389,8 +389,10 @@ export function createProviderCooldown(now: () => number = Date.now): ProviderCo
   };
 }
 
-/** #1007: when a 429's limit resets, from retry-after (seconds or an HTTP date) or the rate-limit reset headers (epoch seconds or
- *  RFC 3339); the latest reset named wins. Nothing usable: now + COOLDOWN_DEFAULT_MS. Never more than COOLDOWN_MAX_MS away. */
+/** #1007: when a 429's limit resets. retry-after (seconds or an HTTP date) wins when it is usable: it is the server's own answer.
+ *  Otherwise the latest of the rate-limit reset headers (epoch seconds, RFC 3339 or OpenAI durations). Anthropic's unified reset is
+ *  the 5-hour window, so it counts only when anthropic-ratelimit-unified-status is "rejected": a per-minute 429 must not stop the
+ *  account for hours. Nothing usable: now + COOLDOWN_DEFAULT_MS. Never more than COOLDOWN_MAX_MS away. */
 export function resetAt(h: Headers, now: number): number {
   const at = (v: string | null, secondsAreDelta: boolean): number | undefined => {
     const s = v?.trim();
@@ -399,16 +401,19 @@ export function resetAt(h: Headers, now: number): number {
     const t = Date.parse(s);
     return Number.isFinite(t) ? t : undefined;
   };
-  const named = [at(h.get("retry-after"), true)];
-  for (const k of ["anthropic-ratelimit-unified-reset", "anthropic-ratelimit-requests-reset", "anthropic-ratelimit-tokens-reset", "anthropic-ratelimit-input-tokens-reset", "anthropic-ratelimit-output-tokens-reset", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"]) {
+  const cap = (t: number) => Math.min(t, now + COOLDOWN_MAX_MS);
+  const retry = at(h.get("retry-after"), true);
+  if (retry !== undefined && retry > now) return cap(retry);
+  const named: (number | undefined)[] = [];
+  if (h.get("anthropic-ratelimit-unified-status")?.trim().toLowerCase() === "rejected") named.push(at(h.get("anthropic-ratelimit-unified-reset"), false));
+  for (const k of ["anthropic-ratelimit-requests-reset", "anthropic-ratelimit-tokens-reset", "anthropic-ratelimit-input-tokens-reset", "anthropic-ratelimit-output-tokens-reset", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"]) {
     const v = h.get(k);
     // OpenAI's x-ratelimit-reset-* are durations like "6m0s" / "20ms": read those as a delta.
     const dur = v && /^([0-9]+(\.[0-9]+)?(ms|h|m|s))+$/.test(v.trim()) ? durationMs(v.trim()) : undefined;
     named.push(dur !== undefined ? now + dur : at(v, false));
   }
   const ok = named.filter((t): t is number => t !== undefined && t > now);
-  const t = ok.length ? Math.max(...ok) : now + COOLDOWN_DEFAULT_MS;
-  return Math.min(t, now + COOLDOWN_MAX_MS);
+  return cap(ok.length ? Math.max(...ok) : now + COOLDOWN_DEFAULT_MS);
 }
 function durationMs(s: string): number {
   let ms = 0;

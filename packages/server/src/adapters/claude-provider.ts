@@ -122,7 +122,7 @@ const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args
 
 export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
   const doFetch = opts.fetch ?? fetch;
-  const limiter = createModelLimiter(), cooldown = createProviderCooldown(); // #1007: one cooldown per account after a 429 // per agent, across all its turns
+  const limiter = createModelLimiter(), cooldown = createProviderCooldown(); // #1007: one cooldown per account after a 429
   return {
     id: CLAUDE_PROVIDER_ID,
     async signIn() {

@@ -41,9 +41,18 @@ describe("#1007 resetAt", () => {
     expect(resetAt(h({ "retry-after": "30" }), NOW)).toBe(NOW + 30_000);
     expect(resetAt(h({ "retry-after": new Date(NOW + 120_000).toUTCString() }), NOW)).toBe(NOW + 120_000);
   });
-  it("reads Anthropic's reset headers (RFC 3339 or epoch seconds) and the latest one wins", () => {
-    expect(resetAt(h({ "anthropic-ratelimit-requests-reset": new Date(NOW + 600_000).toISOString(), "retry-after": "5" }), NOW)).toBe(NOW + 600_000);
-    expect(resetAt(h({ "anthropic-ratelimit-unified-reset": String((NOW + 3_600_000) / 1000) }), NOW)).toBe(NOW + 3_600_000);
+  it("retry-after wins over a later reset header", () => {
+    expect(resetAt(h({ "anthropic-ratelimit-requests-reset": new Date(NOW + 600_000).toISOString(), "retry-after": "5" }), NOW)).toBe(NOW + 5_000);
+    expect(resetAt(h({ "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String((NOW + 3_600_000) / 1000), "retry-after": "5" }), NOW)).toBe(NOW + 5_000);
+  });
+  it("without retry-after: the latest of Anthropic's reset headers (RFC 3339 or epoch seconds)", () => {
+    expect(resetAt(h({ "anthropic-ratelimit-requests-reset": new Date(NOW + 60_000).toISOString(), "anthropic-ratelimit-tokens-reset": new Date(NOW + 90_000).toISOString() }), NOW)).toBe(NOW + 90_000);
+  });
+  it("the unified (5-hour) reset counts only when unified-status is rejected", () => {
+    const unified = String((NOW + 3_600_000) / 1000), requests = new Date(NOW + 60_000).toISOString();
+    expect(resetAt(h({ "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": unified, "anthropic-ratelimit-requests-reset": requests }), NOW)).toBe(NOW + 3_600_000);
+    expect(resetAt(h({ "anthropic-ratelimit-unified-status": "allowed", "anthropic-ratelimit-unified-reset": unified, "anthropic-ratelimit-requests-reset": requests }), NOW)).toBe(NOW + 60_000);
+    expect(resetAt(h({ "anthropic-ratelimit-unified-reset": unified }), NOW)).toBe(NOW + COOLDOWN_DEFAULT_MS);
   });
   it("reads OpenAI's durations", () => {
     expect(resetAt(h({ "x-ratelimit-reset-requests": "6m0s" }), NOW)).toBe(NOW + 360_000);
