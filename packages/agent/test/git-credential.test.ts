@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { withDecide, toolAllowed, type HookAccess, type TurnFn } from "../src/claude.js";
-import { credentialHost, parseCredentialInput } from "../src/git-credential.js";
+import { HOST, REFUSAL, credentialHost, parseCredentialInput, refusalMessage } from "../src/git-credential.js";
+import { CODE_HOST_PATTERN } from "../../contract/src/vault.js";
 import { createAgentService } from "../src/service.js";
 
 const TOKEN = "t".repeat(32);
@@ -25,13 +26,29 @@ describe("git credential input", () => {
   it("reads git's key=value lines up to the first empty line", () => {
     expect(parseCredentialInput("protocol=https\nhost=github.com\npath=a/b.git\n\nhost=evil.example\n")).toEqual({ protocol: "https", host: "github.com", path: "a/b.git" });
   });
-  it("asks only for an https host with a plain name: no http, no port, no user-info, no odd characters", () => {
+  it("asks only for an https host name or IPv4 address with an optional port (#1017): no http, no user-info, no odd characters", () => {
     expect(credentialHost({ protocol: "https", host: "GitHub.com" })).toBe("github.com");
     expect(credentialHost({ protocol: "http", host: "github.com" })).toBeUndefined();
-    expect(credentialHost({ protocol: "https", host: "github.com:8443" })).toBeUndefined();
+    expect(credentialHost({ protocol: "https", host: "git.corp.internal:8443" })).toBe("git.corp.internal:8443");
+    expect(credentialHost({ protocol: "https", host: "10.0.0.5" })).toBe("10.0.0.5");
+    expect(credentialHost({ protocol: "https", host: "10.0.0.5:8080" })).toBe("10.0.0.5:8080");
+    expect(credentialHost({ protocol: "https", host: "github.com:0" })).toBeUndefined();
+    expect(credentialHost({ protocol: "https", host: "256.0.0.1" })).toBeUndefined();
+    expect(credentialHost({ protocol: "https", host: "[::1]" })).toBeUndefined();
     expect(credentialHost({ protocol: "https", host: "me@github.com" })).toBeUndefined();
     expect(credentialHost({ protocol: "https", host: "localhost" })).toBeUndefined();
     expect(credentialHost({ protocol: "https" })).toBeUndefined();
+  });
+  it("uses the contract's code-host pattern (this package doesn't depend on @orcie/contract, so the copy is checked here)", () => {
+    expect(HOST.source).toBe(CODE_HOST_PATTERN.source);
+  });
+  it("says why the server refused, in words, and never repeats anything that isn't a refusal code (#1017)", () => {
+    expect(refusalMessage("gitlab.com", "token_scope:personal")).toBe("orcie: no code-host credential for gitlab.com: this agent has sudo, and the GitLab token is a personal one; the owner must use a project or group access token\n");
+    expect(refusalMessage("github.com", "not_granted")).toContain("has not granted this agent");
+    expect(refusalMessage("github.com", "token_scope:new_kind")).toContain("not one D73 allows");
+    expect(refusalMessage("github.com", "some_code")).toBe("orcie: no code-host credential for github.com: refused (some_code)\n");
+    for (const bad of [undefined, 5, "", "Has Spaces", "glpat-secret0123456789", "a:b:c", "x".repeat(40)]) expect(refusalMessage("github.com", bad)).toBe("orcie: no code-host credential for github.com: refused\n");
+    expect(REFUSAL.test("token_scope:unreachable")).toBe(true);
   });
 });
 
@@ -58,7 +75,7 @@ describe("the agent service's /credential (D66)", () => {
   const turn = (url: string, body: object) => fetch(`${url}/turn`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const post = (url: string, path: string, token: string, body: object) => fetch(`${url}${path}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   /** Reads the turn's stream and answers each credential line with `answer(host)`; returns the lines seen. */
-  function serve(tp: Promise<Response>, url: string, answer: (host: string) => { username: string; password: string } | undefined) {
+  function serve(tp: Promise<Response>, url: string, answer: (host: string) => { username: string; password: string } | { refused: string } | undefined) {
     const seen: any[] = [];
     void (async () => {
       const reader = (await tp).body!.getReader(); const dec = new TextDecoder(); let buf = "";
@@ -80,8 +97,9 @@ describe("the agent service's /credential (D66)", () => {
     const child = spawn(process.execPath, [HELPER, action], { env: { PATH: process.env["PATH"] ?? "", AGENT_PORT: String(port), [tokenVar]: token }, stdio: ["pipe", "pipe", "pipe"] });
     child.stdin.end(input);
     let out = ""; child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
+    let err = ""; child.stderr.on("data", (d: Buffer) => { err += d.toString(); });
     const [code] = await once(child, "close");
-    return { code, out };
+    return { code, out, err };
   }
 
   it("the helper gets the credential for a granted host from the server, over the turn's stream, and prints it for git only", async () => {
@@ -91,15 +109,15 @@ describe("the agent service's /credential (D66)", () => {
     await h.started;
     const lines = serve(tp, url, (host) => (host === "github.com" ? { username: "x-access-token", password: SECRET } : undefined));
     const got = await helper(port, h.hook().token, "protocol=https\nhost=github.com\n\n");
-    expect(got).toEqual({ code: 0, out: `username=x-access-token\npassword=${SECRET}\n` });
+    expect(got).toMatchObject({ code: 0, out: `username=x-access-token\npassword=${SECRET}\n` });
     // A host the server refuses: nothing, exit 0, so git's authentication fails.
-    expect(await helper(port, h.hook().token, "protocol=https\nhost=gitlab.com\n\n")).toEqual({ code: 0, out: "" });
+    expect(await helper(port, h.hook().token, "protocol=https\nhost=gitlab.com\n\n")).toMatchObject({ code: 0, out: "" });
     // The server was asked with the host only; the token is never in the turn's stream.
     expect(lines.filter((l) => l.type === "credential").map((l) => l.host)).toEqual(["github.com", "gitlab.com"]);
     expect(JSON.stringify(lines)).not.toContain(SECRET);
     // store and erase do nothing; http is never asked.
-    expect(await helper(port, h.hook().token, `protocol=https\nhost=github.com\nusername=x\npassword=${SECRET}\n\n`, "store")).toEqual({ code: 0, out: "" });
-    expect(await helper(port, h.hook().token, "protocol=http\nhost=github.com\n\n")).toEqual({ code: 0, out: "" });
+    expect(await helper(port, h.hook().token, `protocol=https\nhost=github.com\nusername=x\npassword=${SECRET}\n\n`, "store")).toMatchObject({ code: 0, out: "" });
+    expect(await helper(port, h.hook().token, "protocol=http\nhost=github.com\n\n")).toMatchObject({ code: 0, out: "" });
     expect(lines.filter((l) => l.type === "credential")).toHaveLength(2);
     h.release();
     await (await tp).text().catch(() => "");
@@ -112,7 +130,7 @@ describe("the agent service's /credential (D66)", () => {
     await h.started;
     serve(tp, url, (host) => (host === "github.com" ? { username: "x-access-token", password: SECRET } : undefined));
     const got = await helper(port, h.hook().token, "protocol=https\nhost=github.com\n\n", "get", "ORCIE_HOOK_TICKET");
-    expect(got).toEqual({ code: 0, out: `username=x-access-token\npassword=${SECRET}\n` });
+    expect(got).toMatchObject({ code: 0, out: `username=x-access-token\npassword=${SECRET}\n` });
     h.release();
     await (await tp).text().catch(() => "");
   });
@@ -126,7 +144,8 @@ describe("the agent service's /credential (D66)", () => {
     const tok = h.hook().token;
     expect((await post(url, "/credential", TOKEN, { host: "github.com" })).status).toBe(401);
     expect((await post(url, "/credential", "f".repeat(48), { host: "github.com" })).status).toBe(401);
-    expect((await post(url, "/credential", tok, { host: "github.com:22" })).status).toBe(400);
+    expect((await post(url, "/credential", tok, { host: "github.com:0" })).status).toBe(400);
+    expect((await post(url, "/credential", tok, { host: "localhost" })).status).toBe(400);
     expect((await post(url, "/credential", tok, { host: "github.com" })).status).toBe(200);
     // An answer needs the agent token and an open request.
     expect((await post(url, "/credentialresult", tok, { id: "x" })).status).toBe(401);
@@ -134,7 +153,7 @@ describe("the agent service's /credential (D66)", () => {
     h.release();
     await (await tp).text().catch(() => "");
     expect((await post(url, "/credential", tok, { host: "github.com" })).status).toBe(401); // the token dies with the turn
-    expect(await helper(port, tok, "protocol=https\nhost=github.com\n\n")).toEqual({ code: 0, out: "" });
+    expect(await helper(port, tok, "protocol=https\nhost=github.com\n\n")).toMatchObject({ code: 0, out: "" });
     // Without serverDecides (no server behind the turn), no credential is ever asked for.
     const h2 = holdingRunner();
     server!.close(); server = undefined;
@@ -144,6 +163,25 @@ describe("the agent service's /credential (D66)", () => {
     expect((await post(s2.url, "/credential", h2.hook().token, { host: "github.com" })).status).toBe(401);
     h2.release();
     await (await tp2).text().catch(() => "");
+  });
+
+  it("passes the server's refusal code to the helper, which tells git why on stderr and still prints nothing for git (#1017)", async () => {
+    const h = holdingRunner();
+    const { url, port } = await start(h.runner);
+    const tp = turn(url, { prompt: "x", model: "m", serverDecides: true });
+    await h.started;
+    serve(tp, url, (host) => (host === "gitlab.example.com:8443" ? { refused: "token_scope:personal" } : host === "gitlab.com" ? { refused: "Not A Code; glpat-x" } : undefined));
+    const r = await post(url, "/credential", h.hook().token, { host: "gitlab.example.com:8443" });
+    expect(r.status).toBe(404);
+    expect(await r.json()).toEqual({ error: "no credential for this host", reason: "token_scope:personal" });
+    const got = await helper(port, h.hook().token, "protocol=https\nhost=gitlab.example.com:8443\n\n");
+    expect(got).toEqual({ code: 0, out: "", err: refusalMessage("gitlab.example.com:8443", "token_scope:personal") });
+    // A refusal that isn't a code is dropped by the service: a plain 404, and the helper says only "refused".
+    const r2 = await post(url, "/credential", h.hook().token, { host: "gitlab.com" });
+    expect(await r2.json()).toEqual({ error: "no credential for this host" });
+    expect((await helper(port, h.hook().token, "protocol=https\nhost=gitlab.com\n\n")).err).toBe("orcie: no code-host credential for gitlab.com: refused\n");
+    h.release();
+    await (await tp).text().catch(() => "");
   });
 
   it("a request still open when the turn ends gets nothing", async () => {

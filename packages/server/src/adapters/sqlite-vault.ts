@@ -14,7 +14,7 @@ import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { derive, keyFingerprint, type ServerKey } from "./server-key.js";
-import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryKind, type VaultEntryView } from "@orcie/contract";
+import { codeHostDefaultAccount, codeHostSecretOk, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryKind, type VaultEntryView } from "@orcie/contract";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -35,9 +35,12 @@ export const VAULT_FP_MISSING = "vault key fingerprint missing while entries exi
 export const VAULT_KEY_CHANGED = "the server key is not the one the vault was sealed with; restore the server key";
 export const VAULT_ENTRY_UNREADABLE = "a vault entry could not be decrypted";
 
-/** kind "code_host" (D66): `host` is required, `url` refused, `account` defaults to CODE_HOST_DEFAULT_ACCOUNT, `access` to "read". */
-export interface VaultEntryInput { service: string; account: string; secret: string; url?: string; kind?: VaultEntryKind; host?: string; access?: CodeHostAccess }
-export interface VaultEntryPatch { account?: string; secret?: string; url?: string; access?: CodeHostAccess }
+/**
+ * kind "code_host" (D66): `host` is required, `url` refused, `account` defaults to "oauth2" for a GitLab token and
+ * "x-access-token" otherwise (#1017, codeHostDefaultAccount), `access` to "read". `allowApi` (#1017) is a code-host field only.
+ */
+export interface VaultEntryInput { service: string; account: string; secret: string; url?: string; kind?: VaultEntryKind; host?: string; access?: CodeHostAccess; allowApi?: boolean }
+export interface VaultEntryPatch { account?: string; secret?: string; url?: string; access?: CodeHostAccess; allowApi?: boolean }
 /** D66: prefix grants and exclusions, code_host entries only. */
 export interface VaultPrefixes { grantPrefixes: readonly string[]; excludePrefixes: readonly string[] }
 
@@ -124,7 +127,7 @@ function lockDown(dataDir: string): void {
 }
 
 interface Row { id: string; service: string; account: string; url: string | null; short: number; created_at: string; updated_at: string;
-  kind: string; host: string | null; access: string | null; grant_prefixes: string; exclude_prefixes: string; last_used_at: string | null; last_used_by: string | null }
+  kind: string; host: string | null; access: string | null; grant_prefixes: string; exclude_prefixes: string; last_used_at: string | null; last_used_by: string | null; allow_api: number }
 const prefixList = (raw: string): string[] => { try { const v = JSON.parse(raw) as unknown; return Array.isArray(v) ? v.filter(isAgentPrefix) : []; } catch { return []; } };
 const cleanPrefixes = (v: readonly string[] | undefined): string[] | undefined => {
   if (v === undefined) return [];
@@ -166,6 +169,8 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
     // D122: last used, added in place; an older row was never used as far as this vault knows.
     if (!cols.has("last_used_at")) db.exec("ALTER TABLE vault_entries ADD COLUMN last_used_at TEXT");
     if (!cols.has("last_used_by")) db.exec("ALTER TABLE vault_entries ADD COLUMN last_used_by TEXT");
+    // #1017: the owner allows a GitLab token with the api scope to go to an agent with sudo; an older row didn't.
+    if (!cols.has("allow_api")) db.exec("ALTER TABLE vault_entries ADD COLUMN allow_api INTEGER NOT NULL DEFAULT 0");
   } finally { process.umask(oldUmask); }
   lockDown(dataDir);
   const q = (sql: string) => db.prepare(sql);
@@ -203,12 +208,12 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
       id: r.id, service: r.service, account: r.account, ...(r.url ? { url: r.url } : {}),
       grantedTo: grantsOf(r.id), short: Number(r.short) === 1, createdAt: r.created_at, updatedAt: r.updated_at,
       kind: code ? "code_host" : "login",
-      ...(code && r.host ? { host: r.host } : {}), ...(code ? { access: r.access === "write" ? "write" as const : "read" as const } : {}),
+      ...(code && r.host ? { host: r.host } : {}), ...(code ? { access: r.access === "write" ? "write" as const : "read" as const, allowApi: Number(r.allow_api) === 1 } : {}),
       grantPrefixes: code ? prefixList(r.grant_prefixes) : [], excludePrefixes: code ? prefixList(r.exclude_prefixes) : [],
       ...(r.last_used_at && r.last_used_by ? { lastUsedAt: r.last_used_at, lastUsedBy: r.last_used_by } : {}),
     };
   };
-  const COLS = "id, service, account, url, short, created_at, updated_at, kind, host, access, grant_prefixes, exclude_prefixes, last_used_at, last_used_by";
+  const COLS = "id, service, account, url, short, created_at, updated_at, kind, host, access, grant_prefixes, exclude_prefixes, last_used_at, last_used_by, allow_api";
   const row = (id: string) => q(`SELECT ${COLS} FROM vault_entries WHERE workspace_id=? AND id=?`).get(workspaceId, id) as Row | undefined;
   const must = (id: string) => { const r = row(id); if (!r) throw new VaultRefused("not_found"); return r; };
   const text = (v: unknown, max = 512) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\0\r\n]/.test(v);
@@ -222,8 +227,9 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
       if (e && e.kind !== undefined && e.kind !== "login" && !code) throw new VaultRefused("bad_request");
       // D66: a code-host entry names its host and has no sign-in page; a login entry has no host or access label.
       if (e && code && (!isCodeHost(e.host) || e.url !== undefined || (e.access !== undefined && e.access !== "read" && e.access !== "write"))) throw new VaultRefused("bad_request");
-      if (e && !code && (e.host !== undefined || e.access !== undefined)) throw new VaultRefused("bad_request");
-      if (e && code && (e.account === undefined || e.account === "")) e = { ...e, account: CODE_HOST_DEFAULT_ACCOUNT };
+      if (e && !code && (e.host !== undefined || e.access !== undefined || e.allowApi !== undefined)) throw new VaultRefused("bad_request");
+      if (e && e.allowApi !== undefined && typeof e.allowApi !== "boolean") throw new VaultRefused("bad_request");
+      if (e && code && (e.account === undefined || e.account === "")) e = { ...e, account: codeHostDefaultAccount(typeof e.secret === "string" ? e.secret : "") };
       if (e && code && typeof e.secret === "string" && e.secret.length > 0 && !codeHostSecretOk(e.host!, e.secret)) throw new VaultRefused("not_a_token");
       if (!e || !SERVICE.test(e.service ?? "") || !text(e.account) || typeof e.secret !== "string" || e.secret.length === 0 || e.secret.length > VAULT_SECRET_MAX
         || (e.url !== undefined && !URL_RE.test(e.url))) throw new VaultRefused("bad_request");
@@ -231,9 +237,9 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
       return tx(() => {
         if (q("SELECT 1 FROM vault_entries WHERE workspace_id=? AND service_lc=?").get(workspaceId, serviceKey(e.service))) throw new VaultRefused("duplicate_service");
         const id = newEntryId(), at = now();
-        q("INSERT INTO vault_entries (id, workspace_id, service, service_lc, account, url, secret_enc, short, created_at, updated_at, kind, host, access) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        q("INSERT INTO vault_entries (id, workspace_id, service, service_lc, account, url, secret_enc, short, created_at, updated_at, kind, host, access, allow_api) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
           .run(id, workspaceId, e.service, serviceKey(e.service), e.account, e.url ?? null, sealSecret(k, vaultId!, id, e.secret), e.secret.length < VAULT_MIN_GRANTABLE ? 1 : 0, at, at,
-            code ? "code_host" : "login", code ? e.host! : null, code ? (e.access ?? "read") : null);
+            code ? "code_host" : "login", code ? e.host! : null, code ? (e.access ?? "read") : null, code && e.allowApi === true ? 1 : 0);
         lockDown(dataDir);
         return view(must(id));
       });
@@ -242,11 +248,12 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
       if (!p || (p.account !== undefined && !text(p.account)) || (p.secret !== undefined && (typeof p.secret !== "string" || p.secret.length === 0 || p.secret.length > VAULT_SECRET_MAX))
         || (p.url !== undefined && p.url !== "" && !URL_RE.test(p.url))) throw new VaultRefused("bad_request");
       if (p.access !== undefined && p.access !== "read" && p.access !== "write") throw new VaultRefused("bad_request");
+      if (p.allowApi !== undefined && typeof p.allowApi !== "boolean") throw new VaultRefused("bad_request");
       const k = p.secret !== undefined ? key() : undefined;
       return tx(() => {
         const r = must(id);
         // D66: the access label is a code-host field; a code-host entry has no sign-in page.
-        if (p.access !== undefined && r.kind !== "code_host") throw new VaultRefused("bad_request");
+        if ((p.access !== undefined || p.allowApi !== undefined) && r.kind !== "code_host") throw new VaultRefused("bad_request");
         if (p.url !== undefined && p.url !== "" && r.kind === "code_host") throw new VaultRefused("bad_request");
         if (p.secret !== undefined && r.kind === "code_host" && !codeHostSecretOk(r.host ?? "", p.secret)) throw new VaultRefused("not_a_token");
         if (p.secret !== undefined && p.secret.length < VAULT_MIN_GRANTABLE && (grantsOf(id).length > 0 || prefixList(r.grant_prefixes).length > 0)) throw new VaultRefused("secret_too_short");
@@ -254,6 +261,7 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
         if (p.account !== undefined) q("UPDATE vault_entries SET account=? WHERE id=?").run(p.account, id);
         if (p.url !== undefined) q("UPDATE vault_entries SET url=? WHERE id=?").run(p.url === "" ? null : p.url, id);
         if (p.access !== undefined) q("UPDATE vault_entries SET access=? WHERE id=?").run(p.access, id);
+        if (p.allowApi !== undefined) q("UPDATE vault_entries SET allow_api=? WHERE id=?").run(p.allowApi ? 1 : 0, id);
         if (p.secret !== undefined) q("UPDATE vault_entries SET secret_enc=?, short=? WHERE id=?").run(sealSecret(k!, vaultId!, id, p.secret), p.secret.length < VAULT_MIN_GRANTABLE ? 1 : 0, id);
         q("UPDATE vault_entries SET updated_at=? WHERE id=?").run(at, r.id);
         return view(must(id));

@@ -5,7 +5,7 @@ import type { VaultEgress } from "./vault-egress.js";
 import { fitUsageBuckets, type UsageCounter } from "./usage.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { CONNECTOR_RATE, ConnectorError, ProviderTurnError, reasonFields, resumeLabel, type NoticeReasonOf } from "../ports.js";
-import type { ActivityLog, AgentRow, AuditLog, Clock, ConnectorTools, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
+import type { ActivityLog, AgentRow, AuditLog, Clock, CodeHostAnswer, ConnectorTools, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
 import { createReview, type Review } from "./review.js";
@@ -57,7 +57,7 @@ export interface RouterDeps {
   readonly skills?: (agentId: string) => readonly string[] | undefined;
   /** #642 slice 2: the owner's remote MCP connectors, run by the server (domain/mcp-connectors.ts). Absent: none is offered. */
   readonly connectors?: RouterConnectors;
-  readonly codeHost?: (ctx: ToolContext, host: string) => { readonly username: string; readonly password: string } | undefined;
+  readonly codeHost?: (ctx: ToolContext, host: string) => CodeHostAnswer;
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
   /** D125: the cleaned name of a member who wrote part of an agent's profile, for the quoted block's label. */

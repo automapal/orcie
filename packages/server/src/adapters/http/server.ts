@@ -115,7 +115,8 @@ import { createOwnActivity, createRoomActivity } from "../../domain/room-activit
 import { isWebTool } from "../../domain/activity.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
-import { codeHostSudoScopeOk } from "@orcie/contract";
+import { codeHostSudoTokenKind, type GitlabSudoCheck } from "@orcie/contract";
+import { createGitlabChecks } from "../../domain/gitlab-token-check.js";
 import { safeReturn } from "../../domain/return-path.js";
 import { openGoogleKeys, type GoogleKeys } from "../google-keys.js";
 import { createIdpChecker, IDP_PROJECT, isIdpToken, type IdpChecker } from "../idp-checker.js";
@@ -233,6 +234,8 @@ export interface ServerOptions {
   readonly mcpClaudeJson?: string;
   /** #642 slice 2: how the server reaches a remote connector (default fetch). Tests set a fake. */
   readonly mcpFetch?: Fetch;
+  /** #1017, D73 amendment: how the server asks a GitLab about a glpat- token (default fetch). Tests set a fake GitLab. */
+  readonly gitlabFetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** The machine's size, for refusing a per-agent request the host cannot give. Defaults to this machine. */
   readonly hostResources?: HostResources;
   /** Creates the HR agent on this provider if it does not exist. The provider must be registered. */
@@ -2269,8 +2272,26 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   // D66: the code-host credential for git in an agent's container. Only providers whose turns run in an agent container count
   // (external and any host-session agent never do); the test provider only on a test server.
+  // #1017, D73 amendment: a GitLab token (glpat-) goes to an agent with sudo only while its last check with that GitLab passed
+  // (a project or group token with repository scopes). Checked when saved, when stale at a use, at start and every 30 minutes.
+  const gitlabChecks = createGitlabChecks({ fetch: opts.gitlabFetch ?? ((u, init) => fetch(u, init)), now: () => clock.now().getTime(),
+    onResult: (id, host, outcome) => audit.record({ kind: "codehost.check", detail: `${id} ${host} ${outcome}` }, clock.now()) }); // never the token
+  /** The entry's GitLab check, for the owner's view and the grant route; undefined when it isn't a GitLab code-host entry. */
+  const gitlabCheckOf = (e: VaultEntryView, start: boolean): GitlabSudoCheck | undefined => {
+    if (e.kind !== "code_host" || !e.host || !vault) return undefined;
+    let secret: string;
+    try { secret = vault.secretFor(e.id); } catch { return undefined; }
+    if (codeHostSudoTokenKind(e.host, secret) !== "gitlab") return undefined;
+    return start ? gitlabChecks.ensure(e.id, e.host, secret, e.allowApi === true) : gitlabChecks.status(e.id, e.host, secret, e.allowApi === true);
+  };
+  const withGitlabCheck = (e: VaultEntryView): VaultEntryView => { const c = gitlabCheckOf(e, false); return c ? { ...e, sudoCheck: c } : e; };
+  const recheckGitlab = () => { if (vault) for (const e of vault.list()) gitlabCheckOf(e, true); };
+  recheckGitlab();
+  const gitlabRecheck = setInterval(recheckGitlab, 30 * 60_000);
+  gitlabRecheck.unref();
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
-    containerProviders: new Set([...CODE_HOST_CONTAINER_PROVIDERS, ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true });
+    containerProviders: new Set([...CODE_HOST_CONTAINER_PROVIDERS, ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true,
+    gitlabCheck: (e, secret) => gitlabChecks.ensure(e.id, e.host ?? "", secret, e.allowApi === true) });
   // A mirror room's turns are chat-only and tainted; the test hook, if set, is asked first.
   const guestHook = guestRestricted({
     mirror: (cid) => { const m = mirrors.byConversation(cid); return m ? { roomName: m.roomName } : undefined; },
@@ -7004,7 +7025,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const bad = (code?: "site_required") => send(res, 400, { error: code ?? "bad_request" });
           try {
             switch (key) {
-              case "GET /api/vault": return send(res, 200, { entries: v.list() });
+              case "GET /api/vault": return send(res, 200, { entries: v.list().map(withGitlabCheck) });
               case "POST /api/vault": {
                 const body = await readJson(req);
                 if (!body.ok) return send(res, body.status, { error: "bad_request" });
@@ -7013,7 +7034,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 const e = v.create(p.value);
                 audit.record({ kind: "vault.created", detail: `${e.id} ${e.service}${e.short ? " (short: owner's own use)" : ""}` }, clock.now());
                 recordSensitive(session!, "vault_used");
-                return send(res, 201, e);
+                gitlabCheckOf(e, true); // #1017: check a GitLab token now, so a grant right after finds the answer
+                return send(res, 201, withGitlabCheck(e));
               }
               case "PATCH /api/vault/:id": {
                 const body = await readJson(req);
@@ -7024,11 +7046,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 audit.record({ kind: "vault.updated", detail: `${e.id} ${Object.keys(p.value).sort().join(",")}` }, clock.now()); // field names only
                 recordSensitive(session!, "vault_used");
                 settlePasswordRequests(e, session!.person); // D122: e.g. the site set on a login already granted
-                return send(res, 200, e);
+                gitlabCheckOf(e, true); // #1017: a new token or api choice is checked again
+                return send(res, 200, withGitlabCheck(e));
               }
               case "DELETE /api/vault/:id": {
                 req.resume();
                 v.remove(vid);
+                gitlabChecks.forget(vid);
                 audit.record({ kind: "vault.removed", detail: vid }, clock.now());
                 recordSensitive(session!, "vault_used");
                 res.writeHead(204).end();
@@ -7048,14 +7072,26 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 const had = new Set(v.get(vid)?.grantedTo ?? []); // D152: sudo no longer blocks a grant (was grant_sudo)
                 // D66: a code-host token never goes to the HR agent or an agent outside an agent container (checked again at every use).
                 if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && !codeHost.eligible(active.get(a)!).ok)) return send(res, 400, { error: "bad_request", code: "grant_not_eligible" });
-                // D73: a new code-host grant to an agent with sudo needs a token limited to chosen repositories (github_pat_); checked
-                // again at every use, so a token edited later or sudo turned on later is refused there too.
-                if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && active.get(a)!.sudo) && !codeHostSudoScopeOk(v.get(vid)!.host ?? "", v.secretFor(vid))) return send(res, 400, { error: "bad_request", code: "token_scope" });
+                // D73 as amended (#1017): a new code-host grant to an agent with sudo needs a token limited to chosen repositories: a
+                // GitHub fine-grained token (github_pat_) for github.com, or a GitLab project or group token whose check passed (waited
+                // for here when none is fresh). Checked again at every use, so a token edited later or sudo turned on later is refused there too.
+                const ce = v.get(vid);
+                if (ce?.kind === "code_host" && ids.some((a) => !had.has(a) && active.get(a)!.sudo)) {
+                  const secret = v.secretFor(vid);
+                  const kind = codeHostSudoTokenKind(ce.host ?? "", secret);
+                  let reason: string | undefined = kind === undefined ? "not_allowed" : undefined;
+                  if (kind === "gitlab") {
+                    let c: GitlabSudoCheck = gitlabChecks.status(vid, ce.host!, secret, ce.allowApi === true);
+                    if (c === "pending") c = await gitlabChecks.check(vid, ce.host!, secret, ce.allowApi === true);
+                    if (c !== "ok") reason = c;
+                  }
+                  if (reason) return send(res, 400, { error: "bad_request", code: "token_scope", reason });
+                }
                 const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes });
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 recordSensitive(session!, "vault_used");
                 settlePasswordRequests(e, session!.person); // D122
-                return send(res, 200, e);
+                return send(res, 200, withGitlabCheck(e));
               }
             }
           } catch (e) { return refused(e); }
@@ -7980,7 +8016,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       sweepCredentialless();
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
-      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(connectorSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
+      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(connectorSweep); clearInterval(providerPoll); clearInterval(gitlabRecheck); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep); clearInterval(appliedSweep);
       await peers?.stop();
       roomFiles.close(); offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();

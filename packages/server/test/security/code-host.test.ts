@@ -64,15 +64,15 @@ describe("who gets a code-host entry (D66)", () => {
       audit: { record: (e: any) => { rows.push(e); } } as any, clock: { now: () => new Date(AT) } as any });
     const ctx = (agentId: string, tainted = false) => ({ agentId, conversationId: `dm-${agentId}`, tainted });
     expect(ch.credential(ctx("dev-ada"), "GitHub.com")).toEqual({ username: "x-access-token", password: TOKEN });
-    for (const id of ["hr", "far", "sess"]) expect(ch.credential(ctx(id), "github.com"), id).toBeUndefined();
+    for (const [id, why] of [["hr", "hr"], ["far", "not_container"], ["sess", "not_container"]]) expect(ch.credential(ctx(id!), "github.com"), id).toEqual({ refused: why });
     expect(ch.credential(ctx("root"), "github.com")).toEqual({ username: "x-access-token", password: TOKEN }); // sudo: given (owner, #59)
-    expect(ch.credential(ctx("dev-ada", true), "github.com")).toBeUndefined();
+    expect(ch.credential(ctx("dev-ada", true), "github.com")).toEqual({ refused: "tainted" });
     // D102: in relaxed mode a tainted turn gets the credential too (owner bug, 0.1.117: git push was still refused).
     expect(ch.credential({ ...ctx("dev-ada", true), relaxed: true }, "github.com")).toEqual({ username: "x-access-token", password: TOKEN });
-    expect(ch.credential(ctx("dev-ada"), "gitlab.com")).toBeUndefined();
-    expect(ch.credential(ctx("dev-ada"), "github.com:443\nx")).toBeUndefined();
+    expect(ch.credential(ctx("dev-ada"), "gitlab.com")).toEqual({ refused: "not_granted" });
+    expect(ch.credential(ctx("dev-ada"), "github.com:443\nx")).toEqual({ refused: "bad_host" });
     expect(createCodeHost({ enabled: false, vault: () => vault, agent: (id) => agents[id], containerProviders: new Set(["claude"]), audit: { record: () => undefined } as any, clock: { now: () => new Date(AT) } as any })
-      .credential(ctx("dev-ada"), "github.com")).toBeUndefined();
+      .credential(ctx("dev-ada"), "github.com")).toEqual({ refused: "vault_off" });
     expect(rows.map((r) => r.detail)).toEqual([
       "v_aaaaaaaaaaaa github.com given read", "github.com refused hr", "github.com refused not_container", "github.com refused not_container",
       "v_aaaaaaaaaaaa github.com given read (sudo)", "github.com refused tainted", "v_aaaaaaaaaaaa github.com given read", "gitlab.com refused not_granted", "refused bad_host",
@@ -171,9 +171,9 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
     expect((await call(s, "PUT", `/api/vault/${e.id}/grants`, { agentIds: [intern.id], grantPrefixes: ["d", "H"], excludePrefixes: ["dev-intern"] })).status).toBe(200);
     expect(await gitCredential(s, dev)).toEqual({ name: "git_credential", ok: true, out: "credential for x-access-token" });
     // Excluded by prefix even though granted by id: nothing, so its git can't authenticate.
-    expect(await gitCredential(s, intern)).toEqual({ name: "git_credential", ok: false, out: "no credential" });
-    expect(await gitCredential(s, qa)).toEqual({ name: "git_credential", ok: false, out: "no credential" });
-    expect(await gitCredential(s, { id: "hr", dmId: "dm-hr" })).toEqual({ name: "git_credential", ok: false, out: "no credential" }); // "H" matches HR's name
+    expect(await gitCredential(s, intern)).toEqual({ name: "git_credential", ok: false, out: "no credential: not_granted" });
+    expect(await gitCredential(s, qa)).toEqual({ name: "git_credential", ok: false, out: "no credential: not_granted" });
+    expect(await gitCredential(s, { id: "hr", dmId: "dm-hr" })).toEqual({ name: "git_credential", ok: false, out: "no credential: hr" }); // "H" matches HR's name
     expect(await gitCredential(s, dev, "gitlab.com")).toMatchObject({ ok: false });
     // An exclusion added later applies at the next use.
     expect((await call(s, "PUT", `/api/vault/${e.id}/grants`, { agentIds: [], grantPrefixes: ["d"], excludePrefixes: ["DEV-"] })).status).toBe(200);
@@ -210,7 +210,8 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
     expect((await call(s, "PUT", `/api/agents/${dev.id}/sudo`, { on: true })).status).toBe(200);
     // At the grant: the classic token is refused for the agent with sudo, and nothing is stored.
     const r = await call(s, "PUT", `/api/vault/${classic.id}/grants`, { agentIds: [dev.id] });
-    expect([r.status, (await j(r)).code]).toEqual([400, "token_scope"]);
+    expect(await j(r)).toEqual({ error: "bad_request", code: "token_scope", reason: "not_allowed" });
+    expect(r.status).toBe(400);
     expect((await j(await call(s, "GET", "/api/vault"))).entries.find((e: any) => e.id === classic.id).grantedTo).toEqual([]);
     expect((await call(s, "PUT", `/api/vault/${fine.id}/grants`, { agentIds: [dev.id] })).status).toBe(200);
     expect(await gitCredential(s, dev)).toMatchObject({ ok: true });
@@ -219,13 +220,13 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
     expect((await call(s, "PUT", `/api/vault/${classic.id}/grants`, { agentIds: [held.id] })).status).toBe(200);
     expect(await gitCredential(s, held)).toMatchObject({ ok: true });
     expect((await call(s, "PUT", `/api/agents/${held.id}/sudo`, { on: true })).status).toBe(200); // D152: no 409 any more; the grant is refused at use
-    expect(await gitCredential(s, held)).toEqual({ name: "git_credential", ok: false, out: "no credential" });
+    expect(await gitCredential(s, held)).toEqual({ name: "git_credential", ok: false, out: "no credential: token_scope:not_allowed" });
     expect((await call(s, "PUT", `/api/vault/${classic.id}/grants`, { agentIds: [], grantPrefixes: ["dev-"] })).status).toBe(200);
     expect(await gitCredential(s, dev)).toMatchObject({ ok: false });
     // OAuth tokens (gho_) can't be stored for github.com at all (not_a_token), so they never reach an agent.
     expect((await createToken(s, { service: "gh-oauth", secret: "gho_OAuthCodeHostToken_0123456789" })).status).toBe(400);
     const rows = (await j(await call(s, "GET", "/api/audit?kind=codehost.use"))).entries as any[];
-    expect(rows.map((x) => `${x.agentId} ${x.detail}`)).toEqual(expect.arrayContaining([`${held.id} github.com refused token_scope`, `${dev.id} github.com refused token_scope`]));
+    expect(rows.map((x) => `${x.agentId} ${x.detail}`)).toEqual(expect.arrayContaining([`${held.id} github.com refused token_scope:not_allowed`, `${dev.id} github.com refused token_scope:not_allowed`]));
     expect(JSON.stringify(rows)).not.toContain("ghp_Classic");
   });
 
@@ -247,7 +248,7 @@ describe("code-host credential through the server (D66, scenario 29)", () => {
     const dev = await hire(s, "dev-web", { web: true });
     expect((await call(s, "PUT", `/api/vault/${e.id}/grants`, { agentIds: [dev.id] })).status).toBe(200);
     const r = await run(s, dev, [{ name: "WebFetch", args: { url: "https://docs.example/" } }, { name: "git_credential", args: { host: "github.com" } }]);
-    expect(r[1]).toEqual({ name: "git_credential", ok: false, out: "no credential" });
+    expect(r[1]).toEqual({ name: "git_credential", ok: false, out: "no credential: tainted" });
     const rows = (await j(await call(s, "GET", "/api/audit?kind=codehost.use"))).entries as any[];
     expect(rows.map((x) => x.detail)).toContain("github.com refused tainted");
   });

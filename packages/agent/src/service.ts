@@ -6,6 +6,7 @@ import { type ConnectorTools, connectorListing, connectorToolNames, validConnect
 import { GEMINI_SKILL_TOOL, geminiSkillCallAllowed } from "./gemini.js";
 import { createModelTunnel } from "./model-tunnel.js";
 import type { ProcId } from "./sweep.js";
+import { HOST, REFUSAL } from "./git-credential.js";
 
 /** The server's id for this container's start (docker-runtime's readiness wait); only shapes like a hex id are echoed. */
 const RUN_ID = /^[a-f0-9]{16,64}$/.test(process.env["ORCIE_RUN_ID"] ?? "") ? process.env["ORCIE_RUN_ID"] : undefined;
@@ -30,7 +31,7 @@ function decisionInput(tool: string, input: unknown): Record<string, unknown> | 
 }
 /** D66: how long git's credential helper waits for the server's answer. */
 const CREDENTIAL_TIMEOUT_MS = 10_000;
-const CODE_HOST = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$/;
+const CODE_HOST = HOST; // #1017: host[:port] or IPv4, as the contract
 const MAX_TURNS = 4;
 const MAX_QUEUED = 64; // turns waiting for a free slot; beyond this the service says busy
 const MAX_TOOL_BYTES = 64 * 1024;
@@ -122,9 +123,9 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
   // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
   // ask: set when the server decides this turn's calls (D37): the question goes out on the turn's own stream and the answer
   // comes back on /decideresult. Unset (an older caller, or the D39 hook test driving /turn itself): the local rule alone.
-  const hookTurns = new Map<string, { web: boolean; browser: boolean; relaxed: boolean; limited: boolean; skills: readonly string[]; connectors: ReadonlySet<string>; inFlight: Set<string>; decide: Runner["decide"]; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string) => Promise<{ username: string; password: string } | undefined> }>();
+  const hookTurns = new Map<string, { web: boolean; browser: boolean; relaxed: boolean; limited: boolean; skills: readonly string[]; connectors: ReadonlySet<string>; inFlight: Set<string>; decide: Runner["decide"]; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string) => Promise<{ username: string; password: string } | { refused: string } | undefined> }>();
   // D66: code-host credentials asked by git's credential helper, by request id, until /credentialresult or the turn ends.
-  const credentials = new Map<string, (c: { username: string; password: string } | undefined) => void>();
+  const credentials = new Map<string, (c: { username: string; password: string } | { refused: string } | undefined) => void>();
   const decisions = new Map<string, (d: { allow: boolean; reason?: string }) => void>();
   const cliPids = new Map<string, number>(); // hook token -> the turn's CLI pid, spared by the sweep while the turn runs
   // D69: hook token -> the CLI and the processes it was started with, recorded at the turn's first hook call (before any tool ran).
@@ -205,7 +206,9 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       const host = typeof b["host"] === "string" ? b["host"].toLowerCase() : "";
       if (host.length > 253 || !CODE_HOST.test(host)) return json(400, { error: "bad request" });
       const c = await ht.credential(host);
-      return c ? json(200, c) : json(404, { error: "no credential for this host" });
+      // #1017: a refusal's code (never a secret) goes to the helper, which tells git why, so the turn can say it.
+      if (c && "password" in c) return json(200, c);
+      return json(404, { error: "no credential for this host", ...(c ? { reason: c.refused } : {}) });
     }
     if (req.method === "POST" && (path === "/decide" || path === "/posttool")) {
       const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
@@ -290,7 +293,8 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       const settle = typeof b["id"] === "string" ? credentials.get(b["id"]) : undefined;
       if (!settle) return json(404, { error: "no such request" });
       const ok = typeof b["username"] === "string" && typeof b["password"] === "string" && b["username"].length <= 512 && b["password"].length > 0 && b["password"].length <= 4096 && !/[\0\r\n]/.test(b["username"] + b["password"]);
-      settle(ok ? { username: b["username"] as string, password: b["password"] as string } : undefined);
+      const refused = typeof b["refused"] === "string" && REFUSAL.test(b["refused"]) ? b["refused"] : undefined;
+      settle(ok ? { username: b["username"] as string, password: b["password"] as string } : refused ? { refused } : undefined);
       return json(200, { ok: true });
     }
     if (req.method === "POST" && path === "/decideresult") {
@@ -363,7 +367,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       mine.emit({ type: "decide", id: rid, tool, input });
     });
     const askedCredentials = new Set<string>();
-    const credential = (host: string) => new Promise<{ username: string; password: string } | undefined>((resolve) => {
+    const credential = (host: string) => new Promise<{ username: string; password: string } | { refused: string } | undefined>((resolve) => {
       const rid = randomBytes(12).toString("hex");
       const timer = setTimeout(() => { credentials.delete(rid); askedCredentials.delete(rid); resolve(undefined); }, CREDENTIAL_TIMEOUT_MS);
       credentials.set(rid, (c) => { clearTimeout(timer); credentials.delete(rid); askedCredentials.delete(rid); resolve(c); });

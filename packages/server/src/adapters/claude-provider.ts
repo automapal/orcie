@@ -6,7 +6,7 @@ import { CONNECTOR_PROVIDERS, safeHost } from "../domain/activity.js";
 import { anthropicRules, createModelLimiter, createProviderCooldown, proxyModelCall, type ModelLimiter, type ModelRules, type ProviderCooldown } from "./model-proxy.js";
 import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
 import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
-import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type FileIO, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
+import { ProviderTurnError, type AiProvider, type CodeHostAnswer, type ContainerRuntime, type CredentialStore, type FileIO, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
 
 /** A tool_use id as the CLI makes them; anything else from the container is dropped. */
 const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -307,11 +307,13 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         void t.fetch(`${base}/decideresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ id, allow: d.allow === true, ...(d.reason ? { reason: d.reason.slice(0, 300) } : {}) }) }).catch(() => undefined);
       };
       // D66: git's credential helper in the container asks for a code-host credential. Answered only for this turn's agent, on
-      // its own container's port with the agent token; a refusal (no codeHost, not granted, excluded) is an empty answer.
+      // its own container's port with the agent token; a refusal (no codeHost, not granted, excluded) is an empty answer, with the
+      // refusal's code when there is one (#1017), which git's helper shows so the turn can say why.
       const answerCredential = (id: string, host: string) => {
-        let c: { username: string; password: string } | undefined;
+        let c: CodeHostAnswer;
         try { c = input.codeHost?.(host); } catch { c = undefined; }
-        void t.fetch(`${base}/credentialresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(c ? { id, username: c.username, password: c.password } : { id }) }).catch(() => undefined);
+        const body = c && "password" in c ? { id, username: c.username, password: c.password } : c ? { id, refused: c.refused } : { id };
+        void t.fetch(`${base}/credentialresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
       };
       const decoder = new TextDecoder(); let buf = "";
       const handle = function* (raw: string): Generator<TurnEvent> {

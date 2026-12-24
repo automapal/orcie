@@ -2,12 +2,41 @@
 // named in the image's /etc/gitconfig. git runs it as `git-credential-orcie get` with key=value lines on stdin; for an https
 // host it asks the agent service (with the running turn's hook token, which git inherits from the CLI's Bash), and the service
 // asks the server on the turn's own stream. The server answers only if the owner granted this agent a code-host entry for that
-// host. No answer, no grant, no running turn, any error: it prints nothing and exits 0, so git's authentication simply fails.
+// host. No answer, no grant, no running turn, any error: it prints nothing on stdout and exits 0, so git's authentication simply
+// fails; when the server refused, it says why on stderr (#1017), which git shows, so the agent's turn can tell the owner.
 // `store` and `erase` do nothing: the token is never written anywhere in the container.
 
 const MAX_INPUT = 64 * 1024;
 const TIMEOUT_MS = 12_000;
-const HOST = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$/;
+// #1017: a host name or an IPv4 address, then an optional :port; the same pattern as CODE_HOST_PATTERN in @orcie/contract
+// (packages/contract/src/vault.ts), which this package doesn't depend on (test/git-credential.test.ts checks they match).
+export const HOST = /^((?![0-9.]+(:|$))[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+|((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9]))(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$/;
+/** #1017: a server refusal's code, e.g. "not_granted" or "token_scope:personal". Never holds a secret or the agent's text. */
+export const REFUSAL = /^[a-z_]{1,32}(:[a-z_]{1,32})?$/;
+
+const REASONS: Record<string, string> = {
+  not_granted: "the owner has not granted this agent a code-host credential for this host (Passwords page)",
+  ambiguous: "two code-host entries for this host are granted to this agent at the same level; the owner must remove one",
+  tainted: "this turn read untrusted content, so no credential is given in it",
+  vault_off: "the vault is not switched on", vault_closed: "the vault can't be opened", unreadable: "the entry can't be read",
+  hr: "the HR agent never gets a code-host credential", not_container: "this agent doesn't run in an agent container",
+  token_scope: "this agent has sudo, and the token is not one D73 allows for an agent with sudo",
+  "token_scope:not_allowed": "this agent has sudo, and only a GitHub fine-grained token (github.com) or a GitLab project or group token may go to it",
+  "token_scope:pending": "this agent has sudo, and the server has not checked this GitLab token yet; try again in a minute",
+  "token_scope:personal": "this agent has sudo, and the GitLab token is a personal one; the owner must use a project or group access token",
+  "token_scope:scopes": "this agent has sudo, and the GitLab token's scopes are wider than read_repository/write_repository",
+  "token_scope:inactive": "this agent has sudo, and the GitLab token is revoked or expired",
+  "token_scope:rejected": "this agent has sudo, and GitLab does not accept the token",
+  "token_scope:unreachable": "this agent has sudo, and the server could not reach the GitLab API to check the token",
+  "token_scope:unverified": "this agent has sudo, and GitLab's answer did not show a project or group token",
+};
+
+/** The line git shows (it passes a helper's stderr through) when the server gives no credential, so the turn can say why. */
+export function refusalMessage(host: string, reason: unknown): string {
+  const code = typeof reason === "string" && REFUSAL.test(reason) ? reason : "";
+  const why = REASONS[code] ?? (code.startsWith("token_scope") ? REASONS["token_scope"] : code ? `refused (${code})` : "refused");
+  return `orcie: no code-host credential for ${host}: ${why}\n`;
+}
 
 /** git's key=value lines, up to the first empty line. Unknown keys are ignored. */
 export function parseCredentialInput(text: string): Record<string, string> {
@@ -21,7 +50,7 @@ export function parseCredentialInput(text: string): Record<string, string> {
   return out;
 }
 
-/** The host to ask for, or undefined: https only, a plain host name (no port, no user-info). */
+/** The host to ask for, or undefined: https only, a host name or IPv4 address with an optional :port (#1017), no user-info. */
 export function credentialHost(input: Record<string, string>): string | undefined {
   if (input["protocol"] !== "https") return undefined;
   const host = (input["host"] ?? "").toLowerCase();
@@ -50,6 +79,11 @@ async function main(): Promise<void> {
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ host }),
     });
+    if (r.status === 404) {
+      const b = (await r.json().catch(() => ({}))) as { reason?: unknown };
+      process.stderr.write(refusalMessage(host, b.reason));
+      return;
+    }
     if (r.status !== 200) return;
     const c = (await r.json()) as { username?: unknown; password?: unknown };
     if (typeof c.username !== "string" || typeof c.password !== "string" || /[\0\r\n]/.test(c.username + c.password)) return;

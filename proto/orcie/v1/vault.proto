@@ -49,6 +49,16 @@ message VaultEntryView {
   optional string last_used_at = 14;
   // D122: the id of the agent that last used it, with last_used_at. The agent may have been laid off since.
   optional string last_used_by = 15;
+  // code_host only (#1017): the owner allows a GitLab token with the "api" scope to go to an agent with sudo.
+  optional bool allow_api = 16;
+  // code_host with a GitLab token (glpat-) only (#1017, D73 amendment): the server's last check of it with that
+  // GitLab, which decides whether an agent with sudo may be given it. "ok": a project or group token (a bot
+  // user's) with scopes no wider than read_repository and write_repository (and api when allowed). "pending":
+  // not checked yet, or the check is out of date (refused until it passes). Otherwise why it is refused:
+  // "personal" (a person's token, not a project or group one), "scopes" (wider scopes), "inactive" (revoked
+  // or expired), "rejected" (GitLab refused the token), "unreachable" (no answer from https://<host>/api/v4),
+  // "unverified" (GitLab's answer did not show a bot user or the scopes).
+  optional string sudo_check = 17 [(rules) = {allowed: ["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified"]}];
 }
 
 message VaultList {
@@ -63,10 +73,15 @@ message VaultEntryCreate {
   // Required for a login entry (site_required, D69); a code_host entry has none.
   optional string url = 4 [(rules).pattern = "^https://[^\\s/]{1,253}(/.*)?$"];
   // "login" when left out. "code_host" needs host and no url; its account (the user name git sends) may
-  // be left out and is then "x-access-token".
+  // be left out and is then "oauth2" for a GitLab token (glpat-, #1017), else "x-access-token".
   optional string kind = 5 [(rules) = {allowed: ["login", "code_host"]}];
-  optional string host = 6 [(rules).pattern = "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$"];
+  // #1017: a host name (lower-case DNS labels, at least one dot) or an IPv4 address, then an optional ":port"
+  // (1-65535). git's credential helper asks with the same host[:port], so an entry is for one port only.
+  optional string host = 6 [(rules).pattern = "^((?![0-9.]+(:|$))[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+|((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9]))(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$"];
   optional string access = 7 [(rules) = {allowed: ["read", "write"]}];
+  // code_host only (#1017, D73 amendment): the owner allows a GitLab token with the "api" scope to go to an
+  // agent with sudo. Left out: false.
+  optional bool allow_api = 8;
 }
 
 // PATCH /api/vault/:id. Any of the fields; a field left out is unchanged. Making a granted secret
@@ -78,6 +93,8 @@ message VaultEntryUpdate {
   optional string url = 3 [(rules).pattern = "^https://[^\\s/]{1,253}(/.*)?$"];
   // code_host only.
   optional string access = 4 [(rules) = {allowed: ["read", "write"]}];
+  // code_host only (#1017): see VaultEntryCreate.allow_api.
+  optional bool allow_api = 5;
 }
 
 // PUT /api/vault/:id/grants: the full list of agents that may get this entry. Granting a short secret
@@ -101,6 +118,12 @@ message VaultGrants {
 // only while the turn is not tainted, and audits codehost.use (entry id and host, never the token).
 // vault_list and vault_get never show or return a code_host entry. An agent without a grant, or
 // excluded, gets nothing and git's authentication fails.
+//
+// Host (#1017): host[:port] or IPv4[:port], e.g. gitlab.com, git.corp.internal:8443, 10.0.0.5:8443.
+// A GitLab token's user name defaults to oauth2 (x-access-token otherwise). A refused ask gives git's
+// helper the reason (no credential: <code>), which shows in the agent's turn. D73 as amended: an agent
+// with sudo gets only a github_pat_ token on github.com, or a glpat- project or group token whose last
+// check with that GitLab passed (sudo_check "ok"); otherwise token_scope:<sudo_check>.
 
 // Refusals on the vault routes, as {error}.
 // - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
@@ -109,6 +132,9 @@ message VaultGrants {
 // - not_found (404), bad_request (400).
 // - not_a_token (400): a code_host entry for github.com whose secret is not a GitHub token (github_pat_ or
 //   ghp_). git over https needs a token there, never the account password (D66).
+// - token_scope (400, as {error: "bad_request", code: "token_scope", reason}): a new code-host grant to an agent
+//   with sudo whose token isn't one D73 allows: a GitHub fine-grained token for github.com, or a GitLab project or
+//   group token that passed the check (reason is the entry's sudo_check, or "not_allowed" for any other token).
 // - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
 //   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the
 //   rest of the server keeps running.

@@ -1,5 +1,5 @@
 import { RESTRICTED_UNSUPPORTED } from "../domain/turns.js";
-import { ProviderTurnError, type AiProvider, type ConnectorTools, type DecideTool, type LoginState, type SessionRef, type ToolHandler, type TurnEvent } from "../ports.js";
+import { ProviderTurnError, type AiProvider, type CodeHostAnswer, type ConnectorTools, type DecideTool, type LoginState, type SessionRef, type ToolHandler, type TurnEvent } from "../ports.js";
 
 /** The text of the last "#<seq> <author>: <text>" line of a turn prompt (indented continuation lines belong to it), else the prompt. */
 export function lastMessageText(prompt: string): string {
@@ -60,7 +60,7 @@ export class FakeProvider implements AiProvider {
   constructor(readonly id = "fake") {}
   async signIn() { this.login = "ok"; }
   async checkLogin() { return this.login; }
-  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; connectorTools?: ConnectorTools; decide?: DecideTool; codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }) {
+  runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; connectorTools?: ConnectorTools; decide?: DecideTool; codeHost?: (host: string) => CodeHostAnswer }) {
     const session: SessionRef = input.sessionRef ?? { providerId: this.id, value: `fake-session-${++this.n}` };
     const toolResults: Array<{ name: string; ok: boolean; out: string }> = [];
     this.turns.push({ ...input, seq: ++this.turnCount, sessionOut: session.value, toolResults });
@@ -132,7 +132,8 @@ export class FakeProvider implements AiProvider {
           // says only whether one came and its user name, never the token.
           if (c.name === "git_credential") {
             const got = input.codeHost?.(String(c.args["host"] ?? ""));
-            toolResults.push({ name: c.name, ok: got !== undefined, out: got ? `credential for ${got.username}` : "no credential" });
+            const given = got && "password" in got ? got : undefined;
+            toolResults.push({ name: c.name, ok: given !== undefined, out: given ? `credential for ${given.username}` : got && "refused" in got ? `no credential: ${got.refused}` : "no credential" });
             continue;
           }
           // A provider-own call that says how it ended (the agent service's tool_end), e.g. a ToolSearch the CLI refused.

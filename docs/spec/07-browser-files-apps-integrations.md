@@ -56,6 +56,8 @@
 
 ## 6. Code-host credential
 - Credentials are per agent or group and repository-scoped (see 02.5). Commits are attributed to the agent. A check confirms each agent can reach the host from inside its container.
+- **GitLab (D73 as amended, #1017):** the owner adds a GitLab token on the Passwords page (GitLab, server `gitlab.com` or their own as `host[:port]`/IPv4, user name `oauth2` unless they enter another). An agent without sudo gets it like any token. Before it goes to an agent with sudo, Orcie checks it with that GitLab server: on save, on a change, when the grant is made, and again every hour. Only a project or group access token whose scopes stay within read_repository and write_repository (api only if the owner ticked it) passes.
+  - *Scenario:* the owner saves a personal GitLab token for `git.corp.internal:8443` and grants it to dev-root, which has sudo. The grant is refused: "This GitLab token can't be given to an agent with sudo: it's a personal token…". The entry shows the same check. Granted to an agent without sudo, its git signs in as oauth2. If that agent is later given sudo, its next `git push` fails, and the turn shows `no credential: token_scope:personal`, so the agent tells the owner why. An unreachable server, an expired token or wider scopes are refused the same way, each with its reason.
 
 ## 7. Files and attachments: see 03.5.
 
