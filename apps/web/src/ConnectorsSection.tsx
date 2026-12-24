@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolView, type VaultEntryView } from "./contract";
 import { formatDate } from "./i18n/dates";
@@ -76,6 +76,14 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
   const focusAfter = useFocusAfter(sectionRef);
   const inRow = (row: string, testid: string) => focusAfter({ row, rowTestid: "connector", testid });
   const idBase = useId();
+  const titleId = `${idBase}-title`;
+  /**
+   * #311 [automapal-orcie-fe-2]: a busy button stays focusable (aria-disabled, as in Settings → Connectors) so focus does not fall
+   * to the page while it runs; this ref stops a second press (or Escape) from starting anything until the first answer is in.
+   */
+  const busyRef = useRef(false);
+  const startBusy = (what: string): boolean => { if (busyRef.current) return false; busyRef.current = true; setBusy(what); return true; };
+  const endBusy = () => { busyRef.current = false; setBusy(undefined); };
 
   /** Errors every call can get; returns the text to show, or undefined when handled. */
   const failText = useCallback((e: unknown): string | undefined => {
@@ -100,26 +108,28 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
     return w("common.tryAgain");
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true); setLoadError(undefined);
+  /** #311: on Retry the error (and its button, which keeps focus) stays until the answer; once loaded, focus goes to the heading. */
+  const load = useCallback(async (retry = false) => {
+    setLoading(true);
     try {
       const [v, entries] = await Promise.all([api.localMcp(agentId), api.vaultList().catch(() => [] as VaultEntryView[])]);
-      setView(v); setVault(entries);
+      setView(v); setVault(entries); setLoadError(undefined);
       if (!touched.current) setPick(pickMap(v.picked));
+      if (retry) focusAfter({ testid: "connectors-title" });
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) { setUnserved(true); return; }
       const text = failText(e);
       if (text) setLoadError(text);
     } finally { setLoading(false); }
-  }, [api, agentId, failText]);
+  }, [api, agentId, failText, focusAfter]);
 
   useEffect(() => { void load(); }, [load]);
 
   if (unserved) return null;
-  const head = <h2 className="form-section" id="connectors-title">{tr("connectors.title")}</h2>;
+  const head = <h2 className="form-section" id={titleId} data-testid="connectors-title" tabIndex={-1}>{tr("connectors.title")}</h2>;
   if (needs2fa) {
     return (
-      <section className="profile-skills" data-testid="connectors" aria-labelledby="connectors-title">
+      <section className="profile-skills" data-testid="connectors" aria-labelledby={titleId}>
         {head}
         <p className="hint" data-testid="connectors-needs2fa" role="note">{tr("connectors.needs2fa")}</p>
         {onSetUpTwoFactor ? <button type="button" data-testid="connectors-setup-2fa" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}
@@ -152,7 +162,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
 
   /** `names` are the headers (remote) or env names (stdio) to send; a stdio probe runs in this agent's sidecar, so it names the agent. */
   const connect = async (row: string, names: readonly string[], withSecrets: boolean, stdio: boolean) => {
-    setBusy(row); setRowError((r) => { const { [row]: _, ...rest } = r; return rest; });
+    if (!startBusy(row)) return;
+    setRowError((r) => { const { [row]: _, ...rest } = r; return rest; });
     try {
       const draft = drafts[row] ?? {};
       const secrets = withSecrets ? Object.fromEntries(names.map((h) => [h, stdio ? { entry: draft[h]!.entry } : draft[h]!])) : undefined;
@@ -168,11 +179,12 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
       if (e instanceof ApiError && (e.code === "header_unmapped" || e.code === "env_unmapped" || e.code === "secrets_needed")) { setRemap((s) => new Set(s).add(row)); inRow(row, "connector-entry"); }
       else inRow(row, withSecrets ? "connector-connect" : "connector-refresh");
       if (text) setRowError((r) => ({ ...r, [row]: text }));
-    } finally { setBusy(undefined); }
+    } finally { endBusy(); }
   };
 
   const save = async () => {
-    setBusy("save"); setSaveError(undefined); setSaved(false);
+    if (!startBusy("save")) return;
+    setSaveError(undefined); setSaved(false);
     try {
       const got = await api.setAgentMcp(agentId, picksOf(pick));
       setView((v) => v && { ...v, picked: got });
@@ -182,8 +194,16 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
       const text = failText(e);
       if (text) setSaveError(text);
       focusAfter({ testid: "connectors-save" });
-    } finally { setBusy(undefined); }
+    } finally { endBusy(); }
   };
+
+  /** Cancel, or Escape inside the secrets being changed: back to the connected row, focus on Change secrets. Not while it runs. */
+  const cancelRemap = (row: string) => {
+    if (busyRef.current) return;
+    setRemap((s) => { const n = new Set(s); n.delete(row); return n; }); inRow(row, "connector-remap");
+  };
+  const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
+  const isBusy = busy !== undefined || undefined;
 
   const toolHints = (t: McpToolView) => [
     t.annotations?.["readOnlyHint"] === true ? tr("connectors.readOnly") : undefined,
@@ -191,12 +211,12 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
   ].filter((x): x is string => x !== undefined);
 
   return (
-    <section ref={sectionRef} className="profile-skills" data-testid="connectors" aria-labelledby="connectors-title" aria-busy={loading || busy !== undefined || undefined}>
+    <section ref={sectionRef} className="profile-skills" data-testid="connectors" aria-labelledby={titleId} aria-busy={loading || busy !== undefined || undefined}>
       {head}
       <p className="hint">{tr("connectors.hint", { name })}</p>
       {runner ? <p className="hint" data-testid="connectors-runner" role="note">{tr("connectors.runner", { name, runner })}</p> : null}
-      {loadError ? <p className="error" role="alert" data-testid="connectors-load-error">{loadError} <button type="button" className="link" onClick={() => void load()}>{tr("skills.retry")}</button></p> : null}
-      {!view && loading ? <p className="hint" data-testid="connectors-loading">{tr("common.loading")}</p> : null}
+      {loadError ? <p className="error" role="alert" data-testid="connectors-load-error">{loadError} <button type="button" className="link" data-testid="connectors-retry" aria-disabled={loading || undefined} onClick={() => { if (!loading) void load(true); }}>{tr("skills.retry")}</button></p> : null}
+      {!view && loading && !loadError ? <p className="hint" role="status" data-testid="connectors-loading">{tr("common.loading")}</p> : null}
       {view ? <>
         {rows.length === 0 ? <p className="hint" data-testid="connectors-none">{tr("connectors.none")}</p> : (
           <ul className="skills-list connectors-list" data-testid="connectors-list">
@@ -227,7 +247,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                   {server?.refused !== undefined ? <p className="hint error" data-testid="connector-refused">{tr("connectors.cantUse", { reason: server.refusedCode ? tr(`connectors.refusedCode.${server.refusedCode}`) : server.refused })}</p> : null}
                   {!server && conn ? <p className="hint" data-testid="connector-not-found">{tr("connectors.notInConfig")}</p> : null}
                   {mapping ? (
-                    <div className="connector-map" data-testid="connector-map">
+                    <div className="connector-map" data-testid="connector-map" onKeyDown={conn ? onEscape(() => cancelRemap(row)) : undefined}>
                       {names.length > 0 ? <p className="hint">{tr(stdio ? "connectors.mapEnvHint" : "connectors.mapHint")}</p> : null}
                       {names.map((h) => (
                         <div key={h} className="connector-header" data-testid="connector-header" data-header={h}>
@@ -248,10 +268,10 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                       ))}
                       {names.length > 0 && vault.length === 0 ? <p className="hint" data-testid="connector-no-vault">{tr("connectors.noVault")}</p> : null}
                       <div className="row">
-                        <button type="button" data-testid="connector-connect" aria-describedby={nameId} disabled={busy !== undefined || !ready} onClick={() => void connect(row, names, true, stdio)}>
+                        <button type="button" data-testid="connector-connect" aria-describedby={nameId} disabled={!ready} aria-disabled={isBusy} onClick={() => void connect(row, names, true, stdio)}>
                           {busy === row ? tr("connectors.connecting") : tr("connectors.connect")}</button>
-                        {conn ? <button type="button" data-testid="connector-remap-cancel" aria-describedby={nameId} disabled={busy !== undefined}
-                          onClick={() => { setRemap((s) => { const n = new Set(s); n.delete(row); return n; }); inRow(row, "connector-remap"); }}>{tr("common.cancel")}</button> : null}
+                        {conn ? <button type="button" data-testid="connector-remap-cancel" aria-describedby={nameId} aria-disabled={isBusy}
+                          onClick={() => cancelRemap(row)}>{tr("common.cancel")}</button> : null}
                       </div>
                       {!ready && names.length > 0 ? <p className="hint" data-testid="connector-unmapped">{tr(stdio ? "connectors.mapAllEnv" : "connectors.mapAll")}</p> : null}
                     </div>
@@ -283,10 +303,10 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                     )}
                     {!mapping && server?.refused === undefined ? (
                       <div className="row">
-                        <button type="button" data-testid="connector-refresh" aria-describedby={nameId} disabled={busy !== undefined} onClick={() => void connect(row, names, false, stdio)}>
+                        <button type="button" data-testid="connector-refresh" aria-describedby={nameId} aria-disabled={isBusy} onClick={() => void connect(row, names, false, stdio)}>
                           {busy === row ? tr("connectors.connecting") : tr("connectors.refresh")}</button>
-                        {names.length > 0 ? <button type="button" data-testid="connector-remap" aria-describedby={nameId} disabled={busy !== undefined}
-                          onClick={() => { setDrafts((d) => ({ ...d, [row]: { ...mapped } })); setRemap((s) => new Set(s).add(row)); inRow(row, "connector-entry"); }}>{tr("connectors.remap")}</button> : null}
+                        {names.length > 0 ? <button type="button" data-testid="connector-remap" aria-describedby={nameId} aria-disabled={isBusy}
+                          onClick={() => { if (busyRef.current) return; setDrafts((d) => ({ ...d, [row]: { ...mapped } })); setRemap((s) => new Set(s).add(row)); inRow(row, "connector-entry"); }}>{tr("connectors.remap")}</button> : null}
                       </div>
                     ) : null}
                   </> : null}
@@ -298,7 +318,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
         )}
         <p className="hint" data-testid="connectors-claudeai" role="note">{tr("connectors.claudeAi")}</p>
         {dirty || busy === "save" ? (
-          <button type="button" data-testid="connectors-save" disabled={busy !== undefined} onClick={() => void save()}>{busy === "save" ? tr("profile.saving") : tr("connectors.save")}</button>
+          <button type="button" data-testid="connectors-save" aria-disabled={isBusy} onClick={() => void save()}>{busy === "save" ? tr("profile.saving") : tr("connectors.save")}</button>
         ) : null}
         {saveError ? <p className="error" role="alert" data-testid="connectors-error">{saveError}</p> : null}
         {saved ? <p className="hint" role="status" tabIndex={-1} data-testid="connectors-saved">{tr("connectors.saved", { name })}</p> : null}
