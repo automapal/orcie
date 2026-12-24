@@ -3,8 +3,9 @@
 // The passphrase lives only in the inputs and this component's state: never storage, a URL, a log or an error. It is cleared
 // as soon as its request is sent, on Cancel, on unmount and after 5 minutes without typing. Everything from a bundle is
 // rendered as plain text. Design: docs/design/d131-web.md (approved 464328c2). Author: automapal-frontend-dev.
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { copyText } from "./copyText";
+import { useFocusAfter } from "./focusAfter";
 import { Api, ApiError, SignedOutError } from "./api";
 import { PASSPHRASE_MAX, PASSPHRASE_MIN, type AgentView, type ExportView } from "./contract";
 import {
@@ -94,6 +95,11 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
   const [sent, setSent] = useState<readonly string[]>(lastExport?.agentIds ?? []);
   const [copied, setCopied] = useState(false);
   const [retire, setRetire] = useState(false);
+  // #183 [automapal-orcie-frontend]: every control here hides itself (Export…, Cancel, Start, Delete, Start again), so focus
+  // is moved on to what replaced it instead of falling to the page; after Start it follows the export to Download.
+  const focusAfter = useFocusAfter();
+  const watch = useRef(false);
+  const ids = useId();
   const clearPass = useCallback(() => { setPass(""); setAgain(""); }, []);
   useIdleClear(pass + again, clearPass);
   useEffect(() => clearPass, [clearPass]); // and on unmount
@@ -117,6 +123,14 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
     }, EXPORT_POLL_MS);
     return () => clearTimeout(t);
   }, [api, view, fail]);
+  // Started here and now finished: focus Download (or Start again) unless the owner has moved on from the heading.
+  useEffect(() => {
+    if (!watch.current || !view || view.state === "running") return;
+    watch.current = false;
+    const now = document.activeElement;
+    if (now && now !== document.body && (now as HTMLElement).dataset.testid !== "export-heading") return;
+    document.querySelector<HTMLElement>(`[data-testid="${view.state === "ready" ? "export-download" : "export-again"}"]`)?.focus();
+  }, [view]);
 
   const all = agents ?? [];
   const team = kind === "team" && root ? teamOf(root, all) : [];
@@ -133,12 +147,14 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
     const passphrase = pass;
     clearPass(); // out of state as soon as its request is sent
     setBusy(true); setError(undefined);
-    const ids = scope.kind === "agents" ? scope.agentIds : scope.kind === "team" ? team : all.map((a) => a.id);
+    const agentIds = scope.kind === "agents" ? scope.agentIds : scope.kind === "team" ? team : all.map((a) => a.id);
     try {
       const v = await api.startExport({ scope, ...(browser ? { browser: true } : {}), ...(vault ? { vault: true } : {}), passphrase });
-      lastExport = { id: v.id, agentIds: ids }; setSent(ids); setView(v);
+      lastExport = { id: v.id, agentIds }; setSent(agentIds); setView(v);
+      watch.current = true; focusAfter({ testid: "export-heading" });
     } catch (e) {
       if (fail(e)) return;
+      focusAfter({ testid: "export-pass" }); // the passphrase was cleared, so Start stays off: type it again
       const code = e instanceof ApiError ? e.code : undefined;
       setError(code === "include_not_supported_yet" ? EXPORT_TEXT.includeNotYet : code === "scope_not_supported_yet" ? EXPORT_TEXT.scopeNotYet
         : e instanceof ApiError && e.status === 403 ? forbiddenText(e) : EXPORT_TEXT.failure.internal);
@@ -148,20 +164,20 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
   async function remove() {
     if (!view) return;
     setBusy(true);
-    try { await api.deleteExport(view.id); lastExport = undefined; setView(undefined); setRetire(false); }
-    catch (e) { if (!fail(e)) setError(t("settings.export.deleteFailed")); }
+    try { await api.deleteExport(view.id); lastExport = undefined; setView(undefined); setRetire(false); focusAfter({ testid: "export-heading" }); }
+    catch (e) { if (!fail(e)) { setError(t("settings.export.deleteFailed")); focusAfter({ testid: "export-delete" }); } }
     finally { setBusy(false); }
   }
   async function copySha(sha: string) {
     try { await copyText(sha); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* the hash stays on screen */ }
   }
 
-  if (!open) return <div className="xi-card"><button type="button" data-testid="export-open" onClick={() => setOpen(true)}>{tr("settings.export.open")}</button></div>;
+  if (!open) return <div className="xi-card"><button type="button" data-testid="export-open" onClick={() => { setOpen(true); focusAfter({ testid: "export-heading" }); }}>{tr("settings.export.open")}</button></div>;
 
   if (view) {
     return (
       <div className="xi-card" data-testid="export-card">
-        <h3>{tr("settings.export.heading")}</h3>
+        <h3 data-testid="export-heading" tabIndex={-1}>{tr("settings.export.heading")}</h3>
         {view.state === "running" ? (
           <div data-testid="export-running" role="status">
             <p>{tr("settings.export.packing", { count: view.agents })}</p>
@@ -193,7 +209,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
         ) : (
           <div data-testid="export-failed" role="alert">
             <p className="error">{view.state === "expired" ? EXPORT_TEXT.expired : exportFailureText(view.failure)}</p>
-            <button type="button" onClick={() => { lastExport = undefined; setView(undefined); }}>{tr("settings.export.startAgain")}</button>
+            <button type="button" data-testid="export-again" onClick={() => { lastExport = undefined; setView(undefined); focusAfter({ testid: "export-heading" }); }}>{tr("settings.export.startAgain")}</button>
           </div>
         )}
         {error ? <p className="error" role="alert">{error}</p> : null}
@@ -203,7 +219,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
 
   return (
     <div className="xi-card" data-testid="export-card">
-      <h3>{tr("settings.export.heading")}</h3>
+      <h3 data-testid="export-heading" tabIndex={-1}>{tr("settings.export.heading")}</h3>
       <fieldset className="xi-scope" data-testid="export-scope">
         <legend>{tr("settings.export.what")}</legend>
         <label><input type="radio" name="xi-scope" data-testid="export-scope-agents" checked={kind === "agents"} onChange={() => setKind("agents")} /> {EXPORT_TEXT.scopeAgents}</label>
@@ -238,19 +254,24 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
         {vault ? <p className="xi-warn" data-testid="export-vault-warn">{kind === "workspace" ? EXPORT_TEXT.vaultWarnAll : EXPORT_TEXT.vaultWarn}</p> : null}
       </fieldset>
 
-      <label className="xi-field">{tr("settings.export.passphrase")}
-        <input type="password" data-testid="export-pass" autoComplete="new-password" maxLength={PASSPHRASE_MAX * 2} value={pass} onChange={(e) => setPass(e.target.value)} />
-        <span className="admin-sub">{tr("settings.export.passLength", { n: passLength(pass), min: PASSPHRASE_MIN })}</span>
-      </label>
-      <label className="xi-field">{tr("settings.export.passAgain")}
-        <input type="password" data-testid="export-pass-again" autoComplete="new-password" maxLength={PASSPHRASE_MAX * 2} value={again} onChange={(e) => setAgain(e.target.value)} />
-        {again && !match ? <span className="admin-sub" data-testid="export-pass-mismatch">{EXPORT_TEXT.mismatch}</span> : null}
-      </label>
+      {/* #183: the length and the mismatch line describe their box instead of being part of its name (inside the label they
+          were read as the field's name, and the mismatch was never tied to the box). */}
+      <div className="xi-field">
+        <label htmlFor={`${ids}p`}>{tr("settings.export.passphrase")}</label>
+        <input id={`${ids}p`} type="password" data-testid="export-pass" autoComplete="new-password" maxLength={PASSPHRASE_MAX * 2} value={pass} aria-describedby={`${ids}pn`} onChange={(e) => setPass(e.target.value)} />
+        <span className="admin-sub" id={`${ids}pn`}>{tr("settings.export.passLength", { n: passLength(pass), min: PASSPHRASE_MIN })}</span>
+      </div>
+      <div className="xi-field">
+        <label htmlFor={`${ids}a`}>{tr("settings.export.passAgain")}</label>
+        <input id={`${ids}a`} type="password" data-testid="export-pass-again" autoComplete="new-password" maxLength={PASSPHRASE_MAX * 2} value={again}
+          aria-invalid={again && !match ? true : undefined} aria-describedby={again && !match ? `${ids}am` : undefined} onChange={(e) => setAgain(e.target.value)} />
+        {again && !match ? <span className="admin-sub" id={`${ids}am`} data-testid="export-pass-mismatch">{EXPORT_TEXT.mismatch}</span> : null}
+      </div>
       <p className="admin-sub">{EXPORT_TEXT.noRecovery}</p>
       {error ? <p className="error" role="alert">{error}</p> : null}
       <div className="xi-actions">
         <button type="button" className="primary" data-testid="export-start" disabled={!ready} onClick={() => void start()}>{tr("settings.export.start")}</button>
-        <button type="button" onClick={() => { clearPass(); setOpen(false); }}>{tr("common.cancel")}</button>
+        <button type="button" onClick={() => { clearPass(); setOpen(false); focusAfter({ testid: "export-open" }); }}>{tr("common.cancel")}</button>
       </div>
     </div>
   );
@@ -267,6 +288,9 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
   const [error, setError] = useState<string | undefined>(undefined);
   const [dms, setDms] = useState<ReadonlyMap<string, string>>(new Map());
   const abort = useRef<(() => void) | undefined>(undefined);
+  // #183 [automapal-orcie-frontend]: each step replaces the last, so focus goes to the new step (the passphrase box, the
+  // preview's first line, the done line) or back to the control that opened the card.
+  const focusAfter = useFocusAfter();
   const clearPass = useCallback(() => setPass(""), []);
   useIdleClear(pass, clearPass);
   useEffect(() => () => { clearPass(); abort.current?.(); }, [clearPass]);
@@ -280,8 +304,8 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
     setStep({ at: "upload", done: 0, total: file.size });
     const up = api.uploadImport(file, (done, total) => setStep({ at: "upload", done, total }));
     abort.current = up.abort;
-    try { const { id } = await up.done; setStep({ at: "pass", id }); }
-    catch (err) { setStep({ at: "pick" }); if (!(err instanceof ApiError && err.code === "aborted")) say(err); }
+    try { const { id } = await up.done; setStep({ at: "pass", id }); focusAfter({ testid: "import-pass" }); }
+    catch (err) { setStep({ at: "pick" }); if (!(err instanceof ApiError && err.code === "aborted")) { say(err); focusAfter({ testid: "import-file" }); } }
     finally { abort.current = undefined; }
   }
   async function preview(id: string) {
@@ -289,10 +313,12 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
     const passphrase = pass;
     clearPass();
     setBusy(true); setError(undefined);
-    try { setStep({ at: "preview", id, p: await api.previewImport(id, passphrase) }); }
+    try { setStep({ at: "preview", id, p: await api.previewImport(id, passphrase) }); focusAfter({ testid: "import-preview-lead" }); }
     catch (e) {
-      if (e instanceof ApiError && (e.code === "too_many_attempts" || e.code === "expired")) setStep({ at: "pick" });
+      const restart = e instanceof ApiError && (e.code === "too_many_attempts" || e.code === "expired");
+      if (restart) setStep({ at: "pick" });
       say(e);
+      focusAfter({ testid: restart ? "import-file" : "import-pass" }); // the box was cleared: type it again
     }
     finally { setBusy(false); }
   }
@@ -301,15 +327,16 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
     try {
       const r = await api.applyImport(id);
       setStep({ at: "done", r });
+      focusAfter({ testid: "import-done-lead" });
       // The server names each DM (dmId); an older answer without it: read the agents once.
       if (r.agents.some((a) => !a.dmId)) api.agents().then((a) => setDms(new Map(a.map((x) => [x.id, x.dmId])))).catch(() => undefined);
     } catch (e) {
       // The server holds the preview's key for this session only: another session, a restart, or a changed folder is 403.
       // D136: over the home network apply is an owner-power action (lan_owner_power); keep the preview and say why.
       const lan = lanRefusalText(e);
-      if (lan) setError(lan);
-      else if (e instanceof ApiError && e.status === 403) { setStep({ at: "pass", id }); setError(IMPORT_TEXT.rerun_preview); }
-      else say(e);
+      if (lan) { setError(lan); focusAfter({ testid: "import-apply" }); }
+      else if (e instanceof ApiError && e.status === 403) { setStep({ at: "pass", id }); setError(IMPORT_TEXT.rerun_preview); focusAfter({ testid: "import-pass" }); }
+      else { say(e); focusAfter({ testid: "import-apply" }); }
     }
     finally { setBusy(false); }
   }
@@ -317,14 +344,14 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
     abort.current?.();
     clearPass(); setError(undefined);
     const id = step.at === "pass" || step.at === "preview" ? step.id : undefined;
-    setStep({ at: "pick" }); setOpen(false);
+    setStep({ at: "pick" }); setOpen(false); focusAfter({ testid: "import-open" });
     if (id) await api.cancelImport(id).catch((e) => { fail(e); });
   }
 
-  if (!open) return <div className="xi-card"><button type="button" data-testid="import-open" onClick={() => setOpen(true)}>{tr("settings.export.importOpen")}</button></div>;
+  if (!open) return <div className="xi-card"><button type="button" data-testid="import-open" onClick={() => { setOpen(true); focusAfter({ testid: "import-heading" }); }}>{tr("settings.export.importOpen")}</button></div>;
   return (
     <div className="xi-card" data-testid="import-card">
-      <h3>{tr("settings.export.import.heading")}</h3>
+      <h3 data-testid="import-heading" tabIndex={-1}>{tr("settings.export.import.heading")}</h3>
       {step.at === "pick" ? (
         <label className="xi-field">{tr("settings.export.import.file")}
           <input type="file" data-testid="import-file" onChange={(e) => void choose(e)} />
@@ -344,14 +371,14 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
         <Preview p={step.p} busy={busy} onApply={() => void apply(step.id)} />
       ) : (
         <div data-testid="import-done" role="status">
-          <p className="admin-ok">{step.r.messages ? tr("settings.export.import.doneMessages", { count: step.r.agents.length, messages: step.r.messages }) : tr("settings.export.import.done", { count: step.r.agents.length })}</p>
+          <p className="admin-ok" data-testid="import-done-lead" tabIndex={-1}>{step.r.messages ? tr("settings.export.import.doneMessages", { count: step.r.agents.length, messages: step.r.messages }) : tr("settings.export.import.done", { count: step.r.agents.length })}</p>
           <ul>{step.r.agents.map((a) => { const dm = a.dmId ?? dms.get(a.id); return <li key={a.id}>{dm ? <a href={dmHref(dm)}>{a.name}</a> : a.name}</li>; })}</ul>
           <p className="admin-sub">{step.r.schedulesPaused ? tr("settings.export.import.pausedSchedules", { count: step.r.schedulesPaused }) : tr("settings.export.import.paused")}</p>
         </div>
       )}
       {error ? <p className="error" role="alert" data-testid="import-error">{error}</p> : null}
       {step.at !== "done" ? <div className="xi-actions"><button type="button" data-testid="import-cancel" onClick={() => void cancel()}>{tr("common.cancel")}</button></div>
-        : <div className="xi-actions"><button type="button" onClick={() => { setStep({ at: "pick" }); setOpen(false); }}>{tr("settings.export.import.close")}</button></div>}
+        : <div className="xi-actions"><button type="button" onClick={() => { setStep({ at: "pick" }); setOpen(false); focusAfter({ testid: "import-open" }); }}>{tr("settings.export.import.close")}</button></div>}
     </div>
   );
 }
@@ -362,7 +389,7 @@ function Preview({ p, busy, onApply }: { p: PreviewView; busy: boolean; onApply:
   const n = p.agents.length;
   return (
     <div data-testid="import-preview">
-      <p className="admin-sub">{tr("settings.export.preview.nothing")}</p>
+      <p className="admin-sub" data-testid="import-preview-lead" tabIndex={-1}>{tr("settings.export.preview.nothing")}</p>
       <ul className="xi-list">
         {p.agents.map((a, i) => {
           const r = raisedText(a.raised);
