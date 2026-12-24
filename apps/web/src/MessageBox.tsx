@@ -47,6 +47,28 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   const [mention, setMention] = useState<MentionQuery | undefined>(undefined);
   const [pick, setPick] = useState(0);
   const box = useRef<HTMLTextAreaElement>(null);
+  // Room chat a11y [automapal-orcie-fe]: sending with the Send button disabled it (the box is empty again), so focus fell to
+  // <body> and the next message was many Tabs away. After a send, focus that fell off a control comes back to the box.
+  // The check repeats every 50 ms for up to a second (a timer, since frames can be starved in a busy page): the browser may
+  // move focus off the disabled button only at its next render, and the box may re-render in between. It stops once focus is on the box or on any other live control.
+  const refocus = useRef(false);
+  const refocusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(refocusTimer.current), []);
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    const until = Date.now() + 1000;
+    const check = () => {
+      const now = document.activeElement;
+      if (now === box.current) return;
+      const onSend = now?.getAttribute("data-testid") === `${testIdPrefix}-send`;
+      const lost = !now || now === document.body || !now.isConnected || now.matches(":disabled");
+      if (lost && box.current && !box.current.disabled) { box.current.focus(); return; }
+      if ((lost || onSend) && Date.now() < until) refocusTimer.current = setTimeout(check, 50);
+    };
+    clearTimeout(refocusTimer.current);
+    check();
+  });
   const caretTo = useRef<number | undefined>(undefined);
   const selectTo = useRef<[number, number] | undefined>(undefined);
   const keyRef = useRef(draftKey);
@@ -166,7 +188,8 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
     const names = ready.map((f) => f.name).join(", ");
     const body = text.trim() || (names.length <= 80 ? names : tr("composer.sentFiles", { count: ready.length }));
     if (ready.length > 0) onSend(body, ready.map((f) => f.id)); else onSend(body);
-    if (document.activeElement?.closest(".mbox-bar")) box.current?.focus();
+    // Focus in the bar (Send, a file chip) moves to the box now; otherwise the retry above catches focus that falls off later. One focus per send.
+    if (document.activeElement?.closest(".mbox-bar")) box.current?.focus(); else refocus.current = true;
     setFiles([]); setLeftOut(0);
     setText("");
     setMention(undefined);
