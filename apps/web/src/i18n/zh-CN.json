@@ -2254,6 +2254,8 @@
  "twofa.codes.lead": "如果手机丢失，每个恢复码可以让你登录一次。它们不会再次显示。",
  "twofa.codes.copy": "复制",
  "twofa.codes.copied": "已复制",
+ "twofa.codes.copiedStatus": "恢复码已复制。",
+ "twofa.codes.copyFailed": "无法复制。请使用“下载”，或选中这些恢复码后复制。",
  "twofa.codes.download": "下载",
  "twofa.codes.saved": "我已把这些恢复码保存在安全的地方",
  "twofa.codes.doneWhy": "保存好恢复码后勾选此框，即可继续。",

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useFocusOnOpen } from "./focusOnOpen";
+import { useFocusAfter } from "./focusAfter";
 import { copyText } from "./copyText";
 import { ApiError, cleanRecoveryCode, SignedOutError, type Api } from "./api";
 import { QrCode } from "./QrCode";
@@ -49,6 +50,7 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const tr = useT();
+  const formRef = useRef<HTMLFormElement>(null);
   const ready = useRecovery ? cleanRecoveryCode(recovery).length >= 4 : code.length === 6;
 
   async function submit(e?: FormEvent) {
@@ -63,11 +65,14 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
       if (err instanceof SignedOutError) { onSignedOut(); return; }
       setError(twoFactorErrorText(err));
       setCode("");
+      // [automapal-orcie-frontend] Continue turns disabled while busy (focus that was on it fell to the page): the code is wrong, so
+      // focus its input to type it again.
+      formRef.current?.querySelector<HTMLInputElement>("input")?.focus();
     } finally { setBusy(false); }
   }
   return (
     <main className="twofa" data-testid="twofa-verify">
-      <form onSubmit={(e) => void submit(e)} className="twofa-card">
+      <form ref={formRef} onSubmit={(e) => void submit(e)} className="twofa-card">
         <h1>{tr("twofa.verify.heading")}</h1>
         {useRecovery ? (
           <>
@@ -108,7 +113,8 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"yes" | "failed" | undefined>(undefined);
+  const focusAfter = useFocusAfter();
   const [setupCode, setSetupCode] = useState("");
   const needsSetupCode = api.publicAddress; // D85: on the public address first-time setup needs a code from the computer itself
   // QA: the recovery codes are shown once. While they are on screen and the box isn't ticked, closing or reloading the tab asks
@@ -143,6 +149,8 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
     const s = await run(() => api.twoFactorEnroll(setupCode), (err) =>
       err instanceof ApiError && err.status === 429 ? tooManySetupCodes(err.retryAfter) : twoFactorErrorText(err));
     setSetupCode("");
+    // [automapal-orcie-frontend] Start is disabled while busy (and the setup code is cleared): after an error, focus the field to fix.
+    if (!s) focusAfter({ testid: needsSetupCode ? "twofa-setup-code" : "twofa-start" });
     if (s) { setSecret({ secret: s.secret, otpauthUri: s.otpauthUri }); setStep("scan"); }
   }
   async function confirm(e?: FormEvent) {
@@ -157,11 +165,11 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
     });
     if (another) { setSecret(undefined); setStep("start"); }
     if (body) { setCodes(body.recoveryCodes.filter((c) => typeof c === "string")); setSecret(undefined); setStep("codes"); onCodes?.(); }
-    else setCode("");
+    else { setCode(""); if (!another) focusAfter({ testid: "twofa-code" }); }
   }
   const codesText = codes.join("\n");
   async function copy() {
-    try { await copyText(codesText); setCopied(true); } catch { /* clipboard may be unavailable */ }
+    try { await copyText(codesText); setCopied("yes"); } catch { setCopied("failed"); /* clipboard may be unavailable */ }
   }
   function download() {
     const url = URL.createObjectURL(new Blob([`${tr("twofa.codes.fileHeader")}\n\n${codesText}\n`], { type: "text/plain" }));
@@ -215,12 +223,14 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
             <p ref={codesRef} tabIndex={-1} data-testid="twofa-codes-lead"><strong>{tr("twofa.codes.title")}</strong> {tr("twofa.codes.lead")}</p>
             <ol className="recovery-codes" data-testid="recovery-codes">{codes.map((c, i) => <li key={i}><code>{c}</code></li>)}</ol>
             <div className="row">
-              <button type="button" data-testid="recovery-copy" onClick={() => void copy()}>{copied ? tr("twofa.codes.copied") : tr("twofa.codes.copy")}</button>
+              <button type="button" data-testid="recovery-copy" onClick={() => void copy()}>{copied === "yes" ? tr("twofa.codes.copied") : tr("twofa.codes.copy")}</button>
               <button type="button" data-testid="recovery-download" onClick={download}>{tr("twofa.codes.download")}</button>
             </div>
+            {/* [automapal-orcie-frontend] The button's new text isn't announced; a status line says whether the copy worked. */}
+            <p className="hint" role="status" data-testid="recovery-copy-status">{copied === "yes" ? tr("twofa.codes.copiedStatus") : copied === "failed" ? tr("twofa.codes.copyFailed") : ""}</p>
             <label className="check"><input type="checkbox" data-testid="recovery-saved" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> {tr("twofa.codes.saved")}</label>
-            <button type="button" data-testid="twofa-done" disabled={!saved} onClick={onDone}>{tr("twofa.continue")}</button>
-            {!saved ? <p className="hint" data-testid="twofa-done-why">{tr("twofa.codes.doneWhy")}</p> : null}
+            <button type="button" data-testid="twofa-done" disabled={!saved} onClick={onDone} aria-describedby={saved ? undefined : "twofa-done-why"}>{tr("twofa.continue")}</button>
+            {!saved ? <p className="hint" id="twofa-done-why" data-testid="twofa-done-why">{tr("twofa.codes.doneWhy")}</p> : null}
           </>
         ) : null}
       </div>

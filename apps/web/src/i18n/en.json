@@ -2295,6 +2295,8 @@
  "twofa.codes.lead": "If you lose your phone, each code lets you in once. They won't be shown again.",
  "twofa.codes.copy": "Copy",
  "twofa.codes.copied": "Copied",
+ "twofa.codes.copiedStatus": "Recovery codes copied.",
+ "twofa.codes.copyFailed": "Couldn't copy. Use Download, or select the codes and copy them.",
  "twofa.codes.download": "Download",
  "twofa.codes.saved": "I saved these codes somewhere safe",
  "twofa.codes.doneWhy": "Tick the box once the codes are saved, to continue.",
