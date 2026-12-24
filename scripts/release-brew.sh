@@ -201,12 +201,24 @@ fi
 # install.sh comes from the package (package-release.sh), stamped with this version as its mirror floor (D139(b)).
 # The cask pins the release commit as well as the tag: Homebrew refuses the download if the tag was moved since.
 rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
+# #643 step 4: the single Linux binaries (x64, arm64) and their .sha256, which install.sh prefers when the release has them
+# (tools/release-binaries.sh, from the bundled package). In their own folder: the mirror doesn't serve them yet, so publish-mirror
+# is not given them. None made (an older commit, or a failure): a note, and the release ships the tarball as before.
+# [automapal-orcie-be-4]
+bin_files=()
+if [ -x "$work/src/tools/release-binaries.sh" ]; then
+  "$work/src/tools/release-binaries.sh" "$ver" "$sha" "$work/pkg" "$work/bin" 2>&1 | shown \
+    || echo "note: no single binaries for $ver; the release has the tarball only (tools/release-binaries.sh $ver by hand, then gh release upload)."
+  for p in linux-x64 linux-arm64; do
+    if [ -f "$work/bin/orcie-$ver-$p" ] && [ -f "$work/bin/orcie-$ver-$p.sha256" ]; then bin_files+=("bin/orcie-$ver-$p" "bin/orcie-$ver-$p.sha256"); fi
+  done
+fi
 # D86: the Linux installer (install.sh) downloads a release file and its required sha256, and LATEST for the newest version.
 ( cd "$work" && mkdir -p "assets/orcie-$ver" && (cd rel && git archive HEAD) | tar -x -C "assets/orcie-$ver" \
   && COPYFILE_DISABLE=1 tar --no-xattrs -czf "assets/orcie-$ver.tar.gz" -C assets "orcie-$ver" && (cd assets && shasum -a 256 "orcie-$ver.tar.gz" > "orcie-$ver.tar.gz.sha256") \
   && echo "$ver" > assets/LATEST \
   && gh release create "v$ver" --repo "$REL_REPO" --verify-tag --latest --title "orcie $ver" --notes "Built from $SRC_REPO $short." \
-       "assets/orcie-$ver.tar.gz" "assets/orcie-$ver.tar.gz.sha256" assets/LATEST >/dev/null ) \
+       "assets/orcie-$ver.tar.gz" "assets/orcie-$ver.tar.gz.sha256" assets/LATEST ${bin_files[@]+"${bin_files[@]}"} >/dev/null ) \
   || echo "note: the GitHub release files for v$ver (Linux install) weren't made; make them by hand."
 # D139(b): the same files on the Orcie mirror, signed with the release key from this Mac's keychain (tools/publish-mirror.sh:
 # a 0600 temp file for this run only; ORCIE_MIRROR_DEST names the mirror folder). A failure never undoes the release above.
