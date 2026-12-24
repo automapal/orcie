@@ -44,6 +44,8 @@ const REDACT = new RegExp(String.raw`sk-ant-[A-Za-z0-9_-]{20,}${WRAP}`, "g");
 
 /** Output with every token-shaped string hidden, a wrapped one with all its lines, for anything that is shown or logged. */
 export const redactTokens = (text: string): string => text.replace(REDACT, "sk-ant-…(hidden)");
+/** #1019: words the sign-in tool prints on a line of their own after the token; never taken for a wrapped piece of it. */
+const CLI_WORDS = new Set(["Done", "Success"]);
 /**
  * Pulls the long-lived subscription token out of the CLI's sign-in output: styling dropped, a wrapped token joined. Only a whole
  * subscription token (the contract's check) counts; anything else is undefined, so the owner is asked to paste it instead (#191).
@@ -52,9 +54,10 @@ export const extractToken = (output: string): string | undefined => {
   const m = new RegExp(String.raw`sk-ant-[A-Za-z0-9_-]+${WRAP}`).exec(output.replace(new RegExp(ANSI, "g"), ""));
   if (!m) return undefined;
   const t = normalizeClaudeToken(m[0]);
-  // #1019 [automapal-orcie-be]: a word on the line after a whole token ("Done") is the tool talking, not the token's last piece.
+  // #1019 [automapal-orcie-be]: a word the CLI prints on the line after a whole token ("Done") is the tool talking, not the token's
+  // last piece. Only those exact words: any other short line (say "abcdef") may be a real wrapped tail and stays part of the token.
   const lines = m[0].split("\n"), last = lines[lines.length - 1]!.trim(), before = normalizeClaudeToken(lines.slice(0, -1).join(""));
-  if (lines.length > 1 && /^[A-Z]?[a-z]{2,11}$/.test(last) && isClaudeToken(before)) return before;
+  if (lines.length > 1 && CLI_WORDS.has(last) && isClaudeToken(before)) return before;
   return isClaudeToken(t) ? t : undefined;
 };
 /** True while the end of streamed output may still be (part of) a token: hold it back from the terminal until it is known. */

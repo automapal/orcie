@@ -186,6 +186,10 @@ describe("claude sign-in where the CLI is missing", () => {
   it("#1019: a word on the line after a whole token is not joined to it, and ESC ( B is no part of it", () => {
     expect(extractToken(`${WIDE}\nDone\n`)).toBe(WIDE);
     expect(extractToken(`${WIDE}\r\nSuccess`)).toBe(WIDE);
+    // A real wrapped tail of lowercase letters is kept, not taken for a word (#1044 review).
+    const head = `sk-ant-oat01-${"Ab3dE_f-9".repeat(9)}`;
+    expect(extractToken(`${head}\nabcdef\n\nStore this token`)).toBe(`${head}abcdef`);
+    expect(extractToken(`${head}\r\nDone\r\n`)).toBe(head);
     expect(extractToken(`\x1b[1m${WIDE.slice(0, 80)}\x1b(B\x1b[m\r\n${WIDE.slice(80)}\x1b(B\r\n`)).toBe(WIDE);
     expect(redactTokens(`${WIDE.slice(0, 80)}\x1b(B\r\n${WIDE.slice(80)}\r\nok.`)).toBe("sk-ant-…(hidden)\r\nok.");
   });
