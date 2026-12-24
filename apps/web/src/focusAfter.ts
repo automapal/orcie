@@ -11,15 +11,15 @@ export type FocusTo = {
   readonly rowAttr?: string | undefined;
 };
 
-/**
- * Returns `focusAfter(to)`: after the next render that shows `to` enabled, focus moves there. Focus that is still on a control
- * (the owner moved on, or the trigger stayed) is left alone; only focus that fell back to the page, or that sits on a control now disabled, is moved.
- */
 /** The `data-testid` of the control that has focus now: where to send focus back once a busy dialog enables it again. */
 export function focusedTestid(): string | undefined {
   return (document.activeElement as HTMLElement | null)?.dataset?.testid;
 }
 
+/**
+ * Returns `focusAfter(to)`: after the next render that shows `to` enabled, focus moves there. Focus that is still on a control
+ * (the owner moved on, or the trigger stayed) is left alone; only focus that fell back to the page, or that sits on a control now disabled, is moved.
+ */
 export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusTo) => void {
   const want = useRef<FocusTo | undefined>(undefined);
   // [automapal-orcie-frontend] An effect still pending from the commit before (the trigger's busy render) can run after the
