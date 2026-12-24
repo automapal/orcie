@@ -1,10 +1,10 @@
 // [automapal-orcie-be-3] D73 amendment (#1017): may a GitLab token (glpat-) go to an agent with sudo? Root in the agent's
 // container can read whatever git's credential helper is given, so only a token that reaches little is allowed: a project or
 // group access token (GitLab makes a bot user for each, a member of that one project or group only) with scopes no wider than
-// read_repository and write_repository, plus api when the owner ticks it. A personal access token reaches everything its person
+// read_repository, write_repository and read_api, plus api when the owner ticks it. A personal access token reaches everything its person
 // can, so it is never allowed. glpat- is the prefix of all three kinds; only the GitLab server can tell them apart, so the server
 // asks it: GET https://<host>/api/v4/personal_access_tokens/self (the token's own scopes, state and user id), then the user
-// (GET /api/v4/user with the token, else the public GET /api/v4/users/:id) for its bot flag and user name. Anything not clearly
+// (GET /api/v4/user with the token, else GET /api/v4/users/:id with it, else without) for its bot flag and user name. Anything not clearly
 // allowed fails closed, with a reason the owner can act on. Never logs or returns the token.
 import { createHash } from "node:crypto";
 import { GITLAB_API_SCOPE, GITLAB_SUDO_SCOPES, type GitlabSudoCheck } from "@orcie/contract";
@@ -71,7 +71,8 @@ export async function checkGitlabToken(o: { host: string; token: string; allowAp
   if (Array.isArray(s["granular_scopes"]) ? s["granular_scopes"].length > 0 : s["granular_scopes"] != null) return "scopes";
   const userId = s["user_id"];
   if (typeof userId !== "number" || !Number.isInteger(userId) || userId <= 0) return "unverified";
-  // The token's own user first (needs read_user or api, which a repository-only token lacks), then the public user page.
+  // The token's own user first, then its user page. /personal_access_tokens/self takes a token of any scope, but these two need
+  // read_api (or api): a repository-only token gets 403 and ends "unverified" unless the server shows the user page unsigned.
   const me = await getJson(o.fetch, `${base}/user`, o.token, t);
   let verdict = me !== "unreachable" && me.status === 200 ? botVerdict(rec(me.body), userId) : undefined;
   if (verdict === undefined) {

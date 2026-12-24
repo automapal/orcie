@@ -47,8 +47,11 @@ export const GITHUB_TOKEN_PATTERN = /^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/;
 export const GITHUB_FINE_GRAINED_PATTERN = /^github_pat_[A-Za-z0-9_]{20,}$/;
 /** A GitLab access token (personal, project or group: all start glpat-). Which of them it is only GitLab can say. */
 export const GITLAB_TOKEN_PATTERN = /^glpat-[A-Za-z0-9_.-]{20,}$/;
-/** D73 amendment (#1017): the scopes a GitLab token for an agent with sudo may have; `api` only when the owner ticks it. */
-export const GITLAB_SUDO_SCOPES = ["read_repository", "write_repository"] as const;
+/**
+ * D73 amendment (#1017): the scopes a GitLab token for an agent with sudo may have; `api` only when the owner ticks it.
+ * read_api (GET requests only) is what lets the server read the token's own user (/user, /users/:id) to see it is a bot.
+ */
+export const GITLAB_SUDO_SCOPES = ["read_repository", "write_repository", "read_api"] as const;
 export const GITLAB_API_SCOPE = "api";
 /**
  * The server's check of a GitLab token (#1017, the proto's VaultEntryView.sudo_check). "ok": may go to an agent with sudo.

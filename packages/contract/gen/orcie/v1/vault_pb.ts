@@ -130,7 +130,7 @@ export type VaultEntryView = Message<"orcie.v1.VaultEntryView"> & {
   /**
    * code_host with a GitLab token (glpat-) only (#1017, D73 amendment): the server's last check of it with that
    * GitLab, which decides whether an agent with sudo may be given it. "ok": a project or group token (a bot
-   * user's) with scopes no wider than read_repository and write_repository (and api when allowed). "pending":
+   * user's) with scopes no wider than read_repository, write_repository and read_api (and api when allowed). "pending":
    * not checked yet, or the check is out of date (refused until it passes). Otherwise why it is refused:
    * "personal" (a person's token, not a project or group one), "scopes" (wider scopes), "inactive" (revoked
    * or expired), "rejected" (GitLab refused the token), "unreachable" (no answer from https://<host>/api/v4),
@@ -258,7 +258,7 @@ export type VaultEntryViewJson = {
   /**
    * code_host with a GitLab token (glpat-) only (#1017, D73 amendment): the server's last check of it with that
    * GitLab, which decides whether an agent with sudo may be given it. "ok": a project or group token (a bot
-   * user's) with scopes no wider than read_repository and write_repository (and api when allowed). "pending":
+   * user's) with scopes no wider than read_repository, write_repository and read_api (and api when allowed). "pending":
    * not checked yet, or the check is out of date (refused until it passes). Otherwise why it is refused:
    * "personal" (a person's token, not a project or group one), "scopes" (wider scopes), "inactive" (revoked
    * or expired), "rejected" (GitLab refused the token), "unreachable" (no answer from https://<host>/api/v4),

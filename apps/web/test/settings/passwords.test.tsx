@@ -6,6 +6,7 @@ import { Api, ApiError, isVaultUrl, normalizeVaultEntry } from "../../src/api";
 import { PasswordsPage, sudoCheckText, suggestedSite, vaultErrorText, type VaultAgent } from "../../src/PasswordsPage";
 import { afterTwoFactor, formatLocation, parseLocation } from "../../src/routes";
 import type { VaultEntryView } from "../../src/contract";
+import zh from "../../src/i18n/zh-CN.json";
 
 const CANARY = "unitVaultCanary9";
 const AT = "2026-12-05T10:00:00.000Z";
@@ -426,6 +427,12 @@ describe("Passwords: code-host tokens (D66)", () => {
     fireEvent.click(screen.getByTestId("codehost-kind-gitlab"));
     expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("project or group access token");
     expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("oauth2");
+    // Lead #4530: Developer, not Maintainer (no CI/CD variables through the API), and read_api so Orcie can see the token's user.
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("role Developer, not Maintainer");
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("CI/CD variables");
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("write_repository and read_api");
+    expect(zh["passwords.gitlab.guide"]).toContain("不要用 Maintainer");
+    expect(zh["passwords.gitlab.guide"]).toContain("read_api");
     expect(screen.getByTestId("codehost-host-hint")).toHaveTextContent("10.0.0.5:8443");
     expect((screen.getByTestId("codehost-host") as HTMLInputElement).value).toBe("gitlab.com");
     expect(screen.getByTestId("codehost-new-account")).toHaveAttribute("placeholder", "oauth2");
@@ -454,7 +461,7 @@ describe("Passwords: code-host tokens (D66)", () => {
     const scope = (reason?: string) => vaultErrorText(new ApiError(400, "token_scope", undefined, undefined, undefined, reason ? { tokenScope: reason as never } : undefined));
     expect(scope()).toContain("Only select repositories");
     expect(scope("not_allowed")).toContain("Only select repositories");
-    expect(scope("scopes")).toBe("This GitLab token can't be given to an agent with sudo: its scopes are wider than read_repository and write_repository. Create one with only those (or allow api above).");
+    expect(scope("scopes")).toBe("This GitLab token can't be given to an agent with sudo: its scopes are wider than read_repository, write_repository and read_api. Create one with only those (or allow api above).");
     for (const [r, w] of [["ok", "passed"], ["pending", "not checked yet"], ["personal", "personal token"], ["inactive", "revoked"], ["rejected", "doesn't accept"], ["unreachable", "couldn't reach"], ["unverified", "didn't show"]])
       expect(sudoCheckText(r as never), r).toContain(w);
   });

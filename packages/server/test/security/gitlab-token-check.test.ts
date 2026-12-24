@@ -1,5 +1,5 @@
 // [automapal-orcie-be-3] #1017, D73 amendment: the server's check of a GitLab token for an agent with sudo, against a mocked
-// GitLab API. Only a project or group token (a bot user's) with read/write_repository (api only when allowed) passes; a person's
+// GitLab API. Only a project or group token (a bot user's) with read/write_repository and read_api (api only when allowed) passes; a person's
 // token, wider scopes, an expired or unknown token, an unreachable host or an answer that doesn't show enough all fail closed.
 import { describe, expect, it } from "vitest";
 import { checkGitlabToken, createGitlabChecks } from "../../src/domain/gitlab-token-check.js";
@@ -46,6 +46,17 @@ describe("checkGitlabToken (D73 amendment)", () => {
     expect(await run(g)).toBe("ok");
     expect(g.seen.at(-1)).toMatchObject({ url: "https://gitlab.example.com/api/v4/users/42", token: undefined });
   });
+  it("passes a repository token with read_api, which GitLab needs for /user and /users/:id (lead #4530), without api allowed", async () => {
+    // Like GitLab: /personal_access_tokens/self takes any scope; /user and /users/:id need read_api (or api), and this server
+    // hides user pages from a request that isn't signed in.
+    const withReadApi = (scopes: string[]) => {
+      const users = (t: string | undefined): Route => (t && scopes.includes("read_api") ? { body: bot } : { status: t ? 403 : 404 });
+      return gitlab({ "/api/v4/personal_access_tokens/self": { body: self({ scopes }) }, "/api/v4/user": users, "/api/v4/users/42": users });
+    };
+    expect(await run(withReadApi(["read_repository", "write_repository", "read_api"]))).toBe("ok");
+    expect(await run(withReadApi(["read_repository", "read_api"]))).toBe("ok");
+    expect(await run(withReadApi(["read_repository", "write_repository"]))).toBe("unverified");
+  });
   it("refuses a person's token (personal), and a bot that isn't a project or group token's (a service account)", async () => {
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/user": { body: person } }))).toBe("personal");
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/users/42": { body: person } }))).toBe("personal");
@@ -53,7 +64,8 @@ describe("checkGitlabToken (D73 amendment)", () => {
   });
   it("refuses scopes wider than the repository ones, api unless the owner allowed it, and fine-grained scopes", async () => {
     const withScopes = (scopes: string[], extra: Record<string, unknown> = {}) => gitlab({ "/api/v4/personal_access_tokens/self": { body: self({ scopes, ...extra }) }, "/api/v4/users/42": { body: bot } });
-    expect(await run(withScopes(["read_repository", "read_api"]))).toBe("scopes");
+    expect(await run(withScopes(["read_repository", "read_user"]))).toBe("scopes");
+    expect(await run(withScopes(["read_api", "read_registry"]))).toBe("scopes");
     expect(await run(withScopes(["write_repository", "sudo"]), true)).toBe("scopes");
     expect(await run(withScopes(["api", "write_repository"]))).toBe("scopes");
     expect(await run(withScopes(["api", "write_repository"]), true)).toBe("ok");

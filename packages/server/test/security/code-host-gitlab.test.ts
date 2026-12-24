@@ -19,8 +19,8 @@ const j = (r: Response) => r.json() as Promise<any>;
 function fakeGitlab() {
   const asked: string[] = [];
   const tokens: Record<string, { scopes: string[]; user: Record<string, unknown> }> = {
-    [BOT]: { scopes: ["read_repository", "write_repository"], user: { id: 42, username: "project_7_bot_a1b2c3", bot: true } },
-    [PERSON]: { scopes: ["write_repository"], user: { id: 43, username: "ada", bot: false } },
+    [BOT]: { scopes: ["read_repository", "write_repository", "read_api"], user: { id: 42, username: "project_7_bot_a1b2c3", bot: true } },
+    [PERSON]: { scopes: ["write_repository", "read_api"], user: { id: 43, username: "ada", bot: false } },
     [API]: { scopes: ["api", "write_repository"], user: { id: 44, username: "group_3_bot_d4e5f6", bot: true } },
   };
   const fetch = async (url: string, init: RequestInit): Promise<Response> => {
@@ -30,7 +30,8 @@ function fakeGitlab() {
     const t = tokens[new Headers(init.headers).get("private-token") ?? ""];
     if (!t) return new Response("{}", { status: 401 });
     if (u.pathname === "/api/v4/personal_access_tokens/self") return Response.json({ id: 1, active: true, revoked: false, scopes: t.scopes, user_id: t.user["id"], expires_at: null });
-    if (u.pathname === "/api/v4/user") return Response.json(t.user);
+    // Like GitLab: /user needs read_api or api (self takes any scope).
+    if (u.pathname === "/api/v4/user") return t.scopes.some((x) => x === "read_api" || x === "api") ? Response.json(t.user) : new Response("{}", { status: 403 });
     return new Response("{}", { status: 404 });
   };
   return { fetch, asked };

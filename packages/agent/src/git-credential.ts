@@ -24,7 +24,7 @@ const REASONS: Record<string, string> = {
   "token_scope:not_allowed": "this agent has sudo, and only a GitHub fine-grained token (github.com) or a GitLab project or group token may go to it",
   "token_scope:pending": "this agent has sudo, and the server has not checked this GitLab token yet; try again in a minute",
   "token_scope:personal": "this agent has sudo, and the GitLab token is a personal one; the owner must use a project or group access token",
-  "token_scope:scopes": "this agent has sudo, and the GitLab token's scopes are wider than read_repository/write_repository",
+  "token_scope:scopes": "this agent has sudo, and the GitLab token's scopes are wider than read_repository/write_repository/read_api",
   "token_scope:inactive": "this agent has sudo, and the GitLab token is revoked or expired",
   "token_scope:rejected": "this agent has sudo, and GitLab does not accept the token",
   "token_scope:unreachable": "this agent has sudo, and the server could not reach the GitLab API to check the token",
