@@ -2703,6 +2703,7 @@
  "access.approveAsk": "Approve…",
  "access.deny": "Deny",
  "access.denyAskButton": "Deny…",
+ "access.pickerLabel": "What {name} can use",
  "access.denyAsk": "Turn {name} down? They can't ask again for {days} days.",
  "invite.label": "Link with another Orcie",
  "invite.placeholder": "Its name, like ann",
