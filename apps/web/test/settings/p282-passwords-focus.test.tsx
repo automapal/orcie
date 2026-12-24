@@ -153,11 +153,10 @@ describe("#282 Passwords: what axe found", () => {
   it("Needs you's visible text is inside its accessible name (label-content-name-mismatch)", () => {
     render(<Sidebar selectedId={undefined} onSelect={() => undefined} onSignOut={() => undefined} conversations={[]} agents={[]} agentsLoaded onOpenNeeds={() => undefined} needsCount={1} />);
     const row = screen.getByTestId("open-needs");
-    // As axe compares them: punctuation dropped, spaces folded. Without the space the text was "Needs you1".
-    const words = (s: string) => s.replace(/[\p{P}]/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
-    const text = words(row.textContent!);
-    expect(text).toBe("needs you 1");
-    expect(words(row.getAttribute("aria-label")!)).toContain(text);
+    // #285 [automapal-orcie-fe-3]: one name, from the row's own text: the visible label is in it and the count is said once.
+    expect(row.hasAttribute("aria-label")).toBe(false);
+    expect(row).toHaveAccessibleName("Needs you, 1 waiting");
+    expect(screen.getByTestId("needs-count").getAttribute("aria-hidden")).toBe("true");
   });
   it("the base button hover can't beat a primary button's colour: (0,2,0) at most", () => {
     const css = readFileSync(join(__dirname, "../..", "src", "styles.css"), "utf8");

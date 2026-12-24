@@ -1,7 +1,7 @@
 // Needs you (web-ui-parity U6, spec 05): what agents asked the owner, with answer buttons, plus overdue promises. Adapted under
 // D38 from the earlier Orcie "Requests from agents" dialog and its request cards: plain JSX and CSS classes only. All request
 // text is the agent's, so it is shown as plain text. A tainted request is labelled, and an approval gets a warning by Approve.
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { PasswordAsk } from "./PasswordsPage";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { ApiError, SignedOutError, type Api } from "./api";
@@ -122,6 +122,18 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
     catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return undefined; } return needsErrorText(e); }
   }
 
+  const ids = useId();
+  function onTabKey(e: KeyboardEvent<HTMLDivElement>) {
+    const at = TABS.findIndex((t) => t.id === tab);
+    const to = e.key === "ArrowRight" ? (at + 1) % TABS.length : e.key === "ArrowLeft" ? (at - 1 + TABS.length) % TABS.length
+      : e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    const next = TABS[to]?.id ?? tab;
+    setTab(next);
+    document.getElementById(`${ids}-tab-${next}`)?.focus();
+  }
+
   return (
     <section className="admin needs-page" data-testid="needs-page" aria-label={tr("needs.title")}>
       <h1 className="org-title">
@@ -129,11 +141,15 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
         {tr("needs.title")}
       </h1>
       <p className="admin-sub page-lead">{tr("needs.lead")}</p>
-      <div className="audit-filters" role="tablist" aria-label={tr("needs.tabs")}>
+      {/* #285 [automapal-orcie-fe-3]: an ARIA tab list: one tab stop (the selected tab), arrows and Home/End move and select, and the
+          tab controls the panel below. No aria-pressed: it isn't allowed on a tab, and aria-selected already says which one. */}
+      <div className="audit-filters" role="tablist" aria-label={tr("needs.tabs")} onKeyDown={onTabKey}>
         {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" className="chip" data-testid="needs-tab" data-tab={t.id} aria-selected={tab === t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>{tr(t.key)}</button>
+          <button key={t.id} type="button" role="tab" className="chip" id={`${ids}-tab-${t.id}`} aria-controls={`${ids}-panel`} tabIndex={tab === t.id ? 0 : -1}
+            data-testid="needs-tab" data-tab={t.id} aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{tr(t.key)}</button>
         ))}
       </div>
+      <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-${tab}`} data-testid="needs-panel" tabIndex={0}>
       {tab === "open" && onInvitesCount ? <IncomingInvites api={api} publicAddress={api.publicAddress} changes={invitesChanges} onCount={reportInvites} onSignedOut={onSignedOut} /> : null}
       {tab === "open" && onInvitesCount ? <PendingRoomRequests api={api} changes={roomPendingChanges} onCount={setRoomReqOpen} onSignedOut={onSignedOut} /> : null}
       {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} changes={accessChanges} onCount={(n) => { setWaiting(n); onAccessCount(n); }} onSignedOut={onSignedOut} /> : null}
@@ -158,6 +174,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
           </ol>
         </>
       ) : null}
+      </div>
     </section>
   );
 }

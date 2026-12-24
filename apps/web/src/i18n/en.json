@@ -485,7 +485,7 @@
   "other": "{count} questions or approvals are waiting for you"
  },
  "side.needs.hint": "Questions and approvals from your agents land here",
- "side.needs.aria": "Needs you, {count} waiting",
+ "side.needs.waitingSr": ", {count} waiting",
  "side.reminders": "Reminders",
  "side.reminders.hint": "What agents promised to do and asked to be reminded of",
  "side.tasks": "Tasks",
