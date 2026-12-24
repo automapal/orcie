@@ -43,7 +43,8 @@ export function TailscaleSection({ api, onSignedOut }: { api: Api; onSignedOut: 
   return <section data-testid="tailscale-section" aria-labelledby="tailscale-heading">
     <h2 id="tailscale-heading">{TAILSCALE_TEXT.heading}</h2>
     {error ? <p className="error" role="alert" data-testid="tailscale-error">{error}</p>
-      : !ts ? null
+      // #308 [automapal-orcie-fe-2]: a status while GET /api/tailscale is out, so the heading never stands alone and silent.
+      : !ts ? <p className="admin-sub" role="status" data-testid="tailscale-loading">{t("common.loading")}</p>
       : !ts.on ? <p data-testid="tailscale-off">{TAILSCALE_TEXT.off}</p>
       : <div data-testid="tailscale-on">
         {ts.funnel ? <p className="error" role="alert" data-testid="tailscale-funnel">{TAILSCALE_TEXT.funnel}</p> : null}

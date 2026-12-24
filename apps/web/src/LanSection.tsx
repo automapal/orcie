@@ -70,7 +70,8 @@ export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => 
   return <section data-testid="lan-section" aria-labelledby="lan-heading">
     <h2 id="lan-heading">{LAN_TEXT.heading}</h2>
     {error ? <p className="error" role="alert" data-testid="lan-error">{error}</p>
-      : !lan ? null
+      // #308 [automapal-orcie-fe-2]: a status while GET /api/lan is out, so the heading never stands alone and silent.
+      : !lan ? <p className="admin-sub" role="status" data-testid="lan-loading">{t("common.loading")}</p>
       : <div data-testid={lan.on ? "lan-on" : "lan-off"}>
         {lan.on && lan.httpsLink ? <div data-testid="lan-https-link">
           <p>{LAN_TEXT.httpsLink}</p>

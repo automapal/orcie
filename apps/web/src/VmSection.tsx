@@ -1,7 +1,7 @@
 // D75, Settings → Docker VM: the shared VM all agents run in (Colima on a Mac). Any owner session sees the warnings and the free
 // disk, so a filling disk is never missed; the sizes, the limits and Resize need two-step sign-in (the server leaves `detail` out
 // otherwise). A resize restarts the VM, so it is confirmed first, naming everything else it stops, then followed until it ends.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { tryAgainText } from "./notEncrypted";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { VmSize, VmStatus, VmWarning } from "./contract";
@@ -62,14 +62,19 @@ function Stepper({ label, unit, value, min, cap, onChange, testId, now }: { labe
   const max = Math.max(cap, now ?? 0);
   // English says "Less memory"; other languages keep the label as it is.
   const what = getLocale() === "en" ? label.toLowerCase() : label;
+  // #308 [automapal-orcie-fe-2]: one named group per size; − and + at their limit are aria-disabled, so pressing + up to the cap
+  // keeps focus on it instead of dropping it to the page.
+  const id = useId();
+  const above = now !== undefined && now > cap;
+  const atMin = value <= min, atMax = value >= max;
   return (
-    <div className="vm-stepper" data-testid={testId}>
-      <span className="vm-stepper-label">{label}</span>
-      <button type="button" aria-label={tr("settings.vm.less", { what })} data-testid={`${testId}-less`} disabled={value <= min} onClick={() => onChange(value > cap ? cap : value - 1)}>−</button>
+    <div className="vm-stepper" data-testid={testId} role="group" aria-labelledby={`${id}-label`} aria-describedby={above ? `${id}-cap ${id}-above` : `${id}-cap`}>
+      <span className="vm-stepper-label" id={`${id}-label`}>{label}</span>
+      <button type="button" aria-label={tr("settings.vm.less", { what })} data-testid={`${testId}-less`} aria-disabled={atMin} onClick={() => { if (!atMin) onChange(value > cap ? cap : value - 1); }}>−</button>
       <output data-testid={`${testId}-value`} aria-live="polite">{value} {unit}</output>
-      <button type="button" aria-label={tr("settings.vm.more", { what })} data-testid={`${testId}-more`} disabled={value >= max} onClick={() => onChange(value >= cap && now !== undefined && now > cap ? now : value + 1)}>+</button>
-      <span className="admin-sub">{tr("settings.vm.upTo", { cap })}</span>
-      {now !== undefined && now > cap ? <span className="admin-sub" data-testid={`${testId}-above`}>{tr("settings.vm.above", { now, unit: unit ? ` ${unit}` : "", cap })}</span> : null}
+      <button type="button" aria-label={tr("settings.vm.more", { what })} data-testid={`${testId}-more`} aria-disabled={atMax} onClick={() => { if (!atMax) onChange(value >= cap && now !== undefined && now > cap ? now : value + 1); }}>+</button>
+      <span className="admin-sub" id={`${id}-cap`}>{tr("settings.vm.upTo", { cap })}</span>
+      {above ? <span className="admin-sub" id={`${id}-above`} data-testid={`${testId}-above`}>{tr("settings.vm.above", { now, unit: unit ? ` ${unit}` : "", cap })}</span> : null}
     </div>
   );
 }
@@ -86,6 +91,8 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const focusAfter = useFocusAfter();
+  const id = useId();
+  const [loaded, setLoaded] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   // Set when this page started a resize: the poll follows it until "ok" or "failed", and says so.
   const [following, setFollowing] = useState(false);
@@ -104,7 +111,7 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
     } catch (e) {
       if (e instanceof SignedOutError) onSignedOut();
       return undefined; // during a restart the server may not answer for a moment; the next poll tries again
-    }
+    } finally { setLoaded(true); }
   }, [api, onSignedOut]);
   useEffect(() => { void load(); }, [load]);
 
@@ -153,12 +160,13 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
   const ask = () => { setNote(undefined); setConfirming(true); focusAfter({ testid: "vm-resize-cancel" }); };
   const keep = () => { if (busyRef.current) return; setConfirming(false); focusAfter({ testid: "vm-resize" }); };
 
-  if (!s) return null;
+  // #308 [automapal-orcie-fe-2]: a status while the first answer is out; nothing if it never comes (as before).
+  if (!s) return loaded ? null : <p className="admin-sub" role="status" data-testid="vm-loading">{tr("common.loading")}</p>;
   const d = s.detail;
   const changed = d !== undefined && want !== undefined && !sameSize(want, startSize(d.vm));
   return (
-    <div className="pair-section" data-testid="vm-section">
-      <h2>{tr("settings.vm.heading")}</h2>
+    <section className="pair-section" data-testid="vm-section" aria-labelledby={`${id}-heading`}>
+      <h2 id={`${id}-heading`}>{tr("settings.vm.heading")}</h2>
       <p className="admin-sub">{tr("settings.vm.lead", { free: gib(s.diskFreeGiB) })}</p>
       <VmWarnings status={s} />
       {restarting ? (
@@ -183,24 +191,24 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
               <Stepper label={tr("settings.vm.disk")} unit={tr("settings.vm.unit")} value={want.diskGiB} min={Math.floor(d.vm.diskGiB)} cap={Math.floor(d.recommendedMax.diskGiB)} now={Math.floor(d.vm.diskGiB)} onChange={(diskGiB) => setWant({ ...want, diskGiB })} testId="vm-disk" />
               <p className="admin-sub">{tr("settings.vm.suggested", { cpus: d.defaults.cpus, mem: d.defaults.memGiB, disk: d.defaults.diskGiB })}</p>
               {confirming ? (
-                <div className="error" role="alertdialog" aria-label={tr("settings.vm.resize")} aria-describedby="vm-confirm-text" data-testid="vm-confirm" onKeyDown={onEscape(keep)}>
+                <div className="error" role="alertdialog" aria-label={tr("settings.vm.resize")} aria-describedby={`vm-confirm-text ${id}-stops`} data-testid="vm-confirm" onKeyDown={onEscape(keep)}>
                   <p id="vm-confirm-text">{tr("settings.vm.confirm")}</p>
                   {d.alsoStops.length > 0
-                    ? <ul data-testid="vm-also-stops">{d.alsoStops.map((x) => <li key={`${x.kind}:${x.name}`}>{alsoStopsText(x)}</li>)}</ul>
-                    : <p data-testid="vm-also-stops-none">{tr("settings.vm.nothingElse")}</p>}
+                    ? <ul id={`${id}-stops`} data-testid="vm-also-stops">{d.alsoStops.map((x) => <li key={`${x.kind}:${x.name}`}>{alsoStopsText(x)}</li>)}</ul>
+                    : <p id={`${id}-stops`} data-testid="vm-also-stops-none">{tr("settings.vm.nothingElse")}</p>}
                   <div className="row">
                     <button type="button" className="primary" data-testid="vm-resize-now" aria-disabled={busy} onClick={() => void resize()}>{tr(busy ? "settings.vm.resizing" : "settings.vm.restartResize")}</button>
                     <button type="button" data-testid="vm-resize-cancel" aria-disabled={busy} onClick={keep}>{tr("common.cancel")}</button>
                   </div>
                 </div>
               ) : (
-                <div className="row"><button type="button" data-testid="vm-resize" disabled={!changed || restarting} onClick={ask}>{tr("settings.vm.resize")}</button></div>
+                <div className="row"><button type="button" data-testid="vm-resize" aria-disabled={!changed || restarting} onClick={() => { if (changed && !restarting) ask(); }}>{tr("settings.vm.resize")}</button></div>
               )}
             </>
           ) : null}
         </>
       )}
-    </div>
+    </section>
   );
 }
 
