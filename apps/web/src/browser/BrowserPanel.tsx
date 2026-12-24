@@ -8,6 +8,7 @@ import { Icon } from "../Icons";
 import { t, useT, type TKey } from "../i18n";
 import { tryAgainText } from "../notEncrypted";
 import { DownloadsSection } from "./DownloadsSection";
+import { useFocusAfter } from "../focusAfter";
 import { startLive, defaultLiveDeps, type LiveDeps, type LiveFallback, type LiveHandle, type LiveStatus } from "./live";
 
 export interface BrowserPanelProps {
@@ -117,6 +118,10 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
   const drag = useRef<{ id: number; x: number; y: number; from: PipSpot; w?: number } | undefined>(undefined);
   const target = useRef<HTMLDivElement>(null);
   const handle = useRef<LiveHandle | undefined>(undefined);
+  // a11y pass [automapal-orcie-fe]: where focus goes after each action, never <body>. A busy control stays focusable
+  // (aria-disabled) and this ref refuses a second press while one is under way.
+  const focusAfter = useFocusAfter(box);
+  const busyNow = useRef(false);
 
   // The stream's state wins over an older fetched view (it is sent on every change).
   const state: BrowserState | undefined = streamState && view && streamState.since >= view.since ? streamState : view ?? streamState;
@@ -171,34 +176,58 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
 
   // An idle session collapses to "Browser session ended" after two quiet checks, never while the owner holds control.
   const idle = state !== undefined && !state.active && !owner && !state.helpPending;
+  // Focus inside the view when it collapses (or comes back) lands on what is shown then, not on <body>.
+  const focusInside = () => { const a = document.activeElement; return !!a && a !== document.body && !!box.current?.contains(a); };
   useEffect(() => {
     if (!idle) return;
-    const t = setTimeout(() => setEnded(true), quietMs);
+    const t = setTimeout(() => { if (focusInside()) focusAfter({ testid: "browser-show-again" }); setEnded(true); }, quietMs);
     return () => clearTimeout(t);
-  }, [idle, quietMs]);
-  useEffect(() => { if (state?.active) setEnded(false); }, [state?.active, state?.session]);
+  }, [idle, quietMs, focusAfter]);
+  const endedNow = useRef(ended); endedNow.current = ended;
+  useEffect(() => {
+    if (!state?.active) return;
+    if (endedNow.current && focusInside()) focusAfter({ testid: "browser-expand" });
+    setEnded(false);
+  }, [state?.active, state?.session]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // `marksDown`: only Take and Restart turn a refusal into the down head; a failed hand-back or typing keeps "You have control".
   const act = async (fn: () => Promise<BrowserView | void>, after?: () => void, marksDown = false) => {
-    setBusy(true); setError(undefined);
+    if (busyNow.current) return;
+    busyNow.current = true; setBusy(true); setError(undefined);
     try { const v = await fn(); if (v) setView(v); after?.(); }
     catch (e) { const d = marksDown ? downOf(e) : undefined; if (d) setDown(d); fail(e); }
-    finally { setBusy(false); }
+    finally { busyNow.current = false; setBusy(false); }
   };
-  const take = () => act(() => api.browserTake(agentId), undefined, true);
+  // Take hides itself: focus goes to the typing field it brings. Hand back brings Take back.
+  const take = () => act(() => api.browserTake(agentId), () => focusAfter({ testid: "browser-type-text" }), true);
   const release = (e?: FormEvent) => {
     e?.preventDefault();
+    if (busyNow.current) return;
     handle.current?.setHolding(false); // key-ups first, then no more input, before the hand-back reaches the server
     return act(async () => {
       try { return await api.browserRelease(agentId, note); }
       catch (err) { handle.current?.setHolding(owner); throw err; } // still holding: let input through again (QA on #64)
-    }, () => setNote(""));
+    }, () => { setNote(""); focusAfter({ testid: "browser-take" }); });
   };
-  const restart = () => act(() => api.browserRestart(agentId), () => { setConfirmRestart(false); setDown(undefined); setTimeout(() => setAttempt((n) => n + 1), 2_500); }, true);
+  const restart = () => act(() => api.browserRestart(agentId), () => {
+    setConfirmRestart(false); setDown(undefined); setTimeout(() => setAttempt((n) => n + 1), 2_500);
+    focusAfter({ testid: owner ? "browser-expand" : "browser-restart-ask" });
+  }, true);
+  // Typing empties the field (so Type turns disabled): focus stays in the field for the next words.
   const type = (e: FormEvent) => {
     e.preventDefault();
     if (!text) return;
-    return act(() => api.browserType(agentId, text, enter), () => setText(""));
+    return act(() => api.browserType(agentId, text, enter), () => { setText(""); focusAfter({ testid: "browser-type-text" }); });
+  };
+  const askRestart = () => { if (busyNow.current) return; setConfirmRestart(true); focusAfter({ testid: "browser-restart-now" }); };
+  const cancelRestart = () => { setConfirmRestart(false); focusAfter({ testid: "browser-restart-ask" }); };
+  const reconnect = () => { setAttempt((n) => n + 1); focusAfter({ testid: "browser-expand" }); };
+  // Escape closes the innermost thing: the restart question, else the expanded view. Keys meant for the page in the live view are its own.
+  const onKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Escape" || e.defaultPrevented || (e.target as HTMLElement).closest(".bp-live")) return;
+    if (confirmRestart && (e.target as HTMLElement).closest(".bp-restart-confirm")) { e.preventDefault(); e.stopPropagation(); if (!busyNow.current) cancelRestart(); return; }
+    // Expand stays in the page, so focus moves now (focusAfter would leave focus that sits on a control still shown, e.g. Clear).
+    if (expanded) { e.preventDefault(); e.stopPropagation(); setExpanded(false); box.current?.querySelector<HTMLElement>('[data-testid="browser-expand"]')?.focus(); }
   };
 
   // Picture in picture (the owner's choice): the view floats over the conversation and can be dragged by its header.
@@ -288,7 +317,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
         <p className="bp-ended" data-testid="browser-ended" onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
           {grip}
           <Icon name="browser" /> <span>{state?.host ? tr("browser.endedAt", { host: state.host }) : tr("browser.ended")}</span>
-          <button type="button" className="link" onClick={() => setEnded(false)}>{tr("browser.showAgain")}</button>
+          <button type="button" className="link" data-testid="browser-show-again" onClick={() => { setEnded(false); focusAfter({ testid: "browser-expand" }); }}>{tr("browser.showAgain")}</button>
           <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label={tr("browser.close")} title={tr("browser.closeTitle")}><Icon name="close" /></button>
         </p>
       </section>
@@ -296,7 +325,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
   }
 
   return (
-    <section ref={box} className={`browser-panel${expanded ? " max" : " pip"}${owner ? " owner" : ""}`} style={floatStyle} data-testid="browser-panel" aria-label={tr("browser.label", { name: agentName })}>
+    <section ref={box} className={`browser-panel${expanded ? " max" : " pip"}${owner ? " owner" : ""}`} style={floatStyle} data-testid="browser-panel" aria-label={tr("browser.label", { name: agentName })} onKeyDown={onKey}>
       {resizer}
       <header className="bp-head" data-testid="browser-head" onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
         {expanded ? null : grip}
@@ -308,7 +337,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
           <span className="bp-page" data-testid="browser-page" title={page}>{page || (running ? "" : tr("browser.starting"))}</span>
           <span className={`bp-mode mode-${!down ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
         </div>
-        {down === "down" ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} disabled={busy}>{tr("browser.restart")}</button> : null}
+        {down === "down" ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} aria-disabled={busy || undefined}>{tr("browser.restart")}</button> : null}
         <button type="button" className="bp-icon" data-testid="browser-expand" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={tr(expanded ? "browser.shrink" : "browser.expand")} title={tr(expanded ? "browser.shrinkTitle" : "browser.expandTitle")}>
           <Icon name={expanded ? "shrink" : "expand"} /></button>
         <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label={tr("browser.close")} title={tr("browser.closeKeeps", { name: agentName })}><Icon name="close" /></button>
@@ -332,13 +361,13 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
             {live.kind === "replaced" ? (
               <div className="bp-overlay" data-testid="browser-replaced">
                 <p>{tr("browser.replaced")}</p>
-                <button type="button" onClick={() => setAttempt((n) => n + 1)}>{tr("browser.watchHere")}</button>
+                <button type="button" data-testid="browser-watch-here" onClick={reconnect}>{tr("browser.watchHere")}</button>
               </div>
             ) : null}
           </div>
           {live.kind === "shots" && live.why ? (
             <p className="bp-note" data-testid="browser-live-off"><span>{tr("browser.liveOff", { why: whyWords(live.why), seconds: BROWSER_LIMITS.screenshotEveryMs / 1000 })}</span>
-              <button type="button" className="link" onClick={() => setAttempt((n) => n + 1)}>{tr("browser.reconnect")}</button></p>
+              <button type="button" className="link" data-testid="browser-reconnect" onClick={reconnect}>{tr("browser.reconnect")}</button></p>
           ) : null}
         </div>
         <div className="bp-side" data-testid="browser-side">
@@ -350,30 +379,30 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
                   <input type="text" data-testid="browser-type-text" value={text} onChange={(e) => setText(e.target.value)} maxLength={BROWSER_LIMITS.typeMax}
                     placeholder={tr("browser.typePh")} aria-label={tr("browser.typeLabel")} autoComplete="off" spellCheck={false} />
                   <label className="bp-check"><input type="checkbox" data-testid="browser-type-enter" checked={enter} onChange={(e) => setEnter(e.target.checked)} /> {tr("browser.pressEnter")}</label>
-                  <button type="submit" data-testid="browser-type-send" disabled={busy || !text}>{tr("browser.type")}</button>
+                  <button type="submit" data-testid="browser-type-send" disabled={!text} aria-disabled={busy || undefined}>{tr("browser.type")}</button>
                 </form>
                 <form className="bp-row" onSubmit={(e) => void release(e)}>
                   <label className="bp-field" data-testid="browser-release-note-label">
                     <span>{tr("browser.note", { name: agentName })}</span>
                     <input type="text" data-testid="browser-release-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={BROWSER_LIMITS.noteMax} />
                   </label>
-                  <button type="submit" className="primary" data-testid="browser-release" disabled={busy}>{tr("browser.handBack")}</button>
+                  <button type="submit" className="primary" data-testid="browser-release" aria-disabled={busy || undefined}>{tr("browser.handBack")}</button>
                 </form>
               </>
             ) : (
               <div className="bp-row">
-                <button type="button" className="primary" data-testid="browser-take" onClick={() => void take()} disabled={busy || !running}>{tr("browser.take")}</button>
+                <button type="button" className="primary" data-testid="browser-take" onClick={() => void take()} disabled={!running} aria-disabled={busy || undefined}>{tr("browser.take")}</button>
                 {confirmRestart ? (
-                  <span className="bp-confirm">
+                  <span className="bp-confirm bp-restart-confirm">
                     <span>{tr("browser.restartAsk")}</span>
-                    <button type="button" data-testid="browser-restart-now" onClick={() => void restart()} disabled={busy}>{tr("browser.restart")}</button>
-                    <button type="button" onClick={() => setConfirmRestart(false)}>{tr("common.cancel")}</button>
+                    <button type="button" data-testid="browser-restart-now" onClick={() => void restart()} aria-disabled={busy || undefined}>{tr("browser.restart")}</button>
+                    <button type="button" data-testid="browser-restart-cancel" onClick={() => { if (!busyNow.current) cancelRestart(); }} aria-disabled={busy || undefined}>{tr("common.cancel")}</button>
                   </span>
-                ) : <button type="button" data-testid="browser-restart-ask" onClick={() => setConfirmRestart(true)} disabled={busy}>{tr("browser.restartBrowser")}</button>}
+                ) : <button type="button" data-testid="browser-restart-ask" onClick={askRestart} aria-disabled={busy || undefined}>{tr("browser.restartBrowser")}</button>}
               </div>
             )}
           </div>
-          <DownloadsSection compact={!expanded} api={api} agentId={agentId} agentName={agentName} onSignedOut={onSignedOut} />
+          <DownloadsSection compact={!expanded} leaveTo="browser-expand" api={api} agentId={agentId} agentName={agentName} onSignedOut={onSignedOut} />
         </div>
       </div>
     </section>

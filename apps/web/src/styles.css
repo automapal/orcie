@@ -1062,7 +1062,7 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .browser-panel.pip .bp-screen { width: 100%; }
 .browser-panel.pip .bp-head, .browser-panel.pip .bp-ended { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .browser-panel.pip .bp-head:active, .browser-panel.pip .bp-ended:active { cursor: grabbing; }
-.bp-grip { width: 22px; margin-left: -6px; color: var(--muted); font-size: 16px; cursor: grab; touch-action: none; }
+.bp-grip { width: 24px; min-width: 24px; min-height: 24px; margin-left: -6px; color: var(--muted); font-size: 16px; cursor: grab; touch-action: none; }
 .browser-panel.pip .bp-row input[type=text] { flex-basis: 100%; }
 .browser-panel.pip .bp-row button { flex: 1 1 0; padding: 0 8px; }
 .browser-panel.pip .bp-head { flex-wrap: nowrap; }
@@ -1508,10 +1508,12 @@ a.vault-site { color: var(--accent); }
   .sidebar button.section-extra { opacity: 1; color: var(--side-title, inherit); font-weight: 600; min-height: 44px; padding-left: 38px; text-decoration: underline; text-underline-offset: 3px; }
 }
 /* The floating browser's resize corner (desktop): top left, since the view is anchored bottom right. */
-.bp-resize { position: absolute; top: 0; left: 0; z-index: 3; width: 18px; height: 18px; padding: 0; border: 0; background: none; cursor: nwse-resize; touch-action: none; }
+.bp-resize { position: absolute; top: 0; left: 0; z-index: 3; width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: nwse-resize; touch-action: none; }
 .bp-resize::before { content: ""; position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-top: 2px solid var(--muted); border-left: 2px solid var(--muted); border-top-left-radius: 3px; opacity: .7; }
 .bp-resize:hover::before, .bp-resize:focus-visible::before { opacity: 1; border-color: var(--accent); }
 .bp-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* a11y pass [automapal-orcie-fe]: the move grip starts where the 24px resize corner ends, so neither covers the other (WCAG 2.5.8). */
+.bp-resize + .bp-head .bp-grip { margin-left: 12px; }
 .browser-panel.pip { min-width: 300px; }
 @media (max-width: 640px) { .browser-panel.pip { min-width: 0; } }
 
@@ -2274,7 +2276,7 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 @media (max-width: 480px) { .local-card .account-actions { flex: 1 1 100%; } .local-card .account-actions button { min-height: 40px; } }
 /* #568: downloads in the browser panel */
 .bp-downloads { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); }
-.bp-downloads h3 { margin: 0; font-size: 13px; }
+.bp-downloads h2 { margin: 0; font-size: 13px; }
 .bp-downloads .bp-note, .bp-downloads .bp-msg { padding: 0; }
 .bp-downloads ul { margin: 0; padding: 0; list-style: none; font-size: 13px; max-height: 120px; overflow: auto; }
 .bp-downloads li { display: flex; flex-wrap: wrap; gap: 4px 8px; }
