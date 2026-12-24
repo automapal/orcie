@@ -75,6 +75,8 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  // #191: what became of the last language change, said politely next to the picker (saved, or kept in this browser only).
+  const [langNote, setLangNote] = useState<"saved" | "failed" | undefined>(undefined);
   const finishing = useRef(false);
 
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: errorText(e) }); }, [onSignedOut]);
@@ -139,7 +141,10 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   const sections: Readonly<Record<SettingsSection, () => ReactNode>> = {
     account: () => <>
       {/* D140: the language here is also kept as this person's setting, for their other browsers. */}
-      <p className="settings-language"><LanguagePicker testId="settings-language" onChange={(l) => { void api.saveLocale(l).catch(() => undefined); }} /></p>
+      <p className="settings-language"><LanguagePicker testId="settings-language" onChange={(l) => {
+        setLangNote(undefined);
+        void api.saveLocale(l).then(() => setLangNote("saved"), () => setLangNote("failed"));
+      }} /> <span className={`settings-language-status${langNote === "failed" ? " error" : ""}`} role="status" data-testid="settings-language-status">{langNote ? tr(`settings.language.${langNote}`) : null}</span></p>
       {account.me ? <>
         <h2>{tr("settings.account.heading")}</h2>
         <div className="account-lines" data-testid="settings-account">

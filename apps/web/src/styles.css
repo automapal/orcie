@@ -2069,6 +2069,8 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .so-top .so-brand { margin: 0; }
 .language-picker { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .language-picker select { font: inherit; padding: 2px 6px; }
+.settings-language-status { margin-left: 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.settings-language-status.error { color: var(--danger, #b42318); }
 /* #178: on the Claude card each command sits on its own line under its step, wrapping inside the card, its Copy beside it. */
 .claude-signin .so-cmd { display: flex; align-items: center; gap: 8px; margin: 4px 0; max-width: 100%; }
 .claude-signin .so-cmd code { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
