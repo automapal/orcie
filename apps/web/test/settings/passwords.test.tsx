@@ -3,9 +3,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api, ApiError, isVaultUrl, normalizeVaultEntry } from "../../src/api";
-import { PasswordsPage, suggestedSite, vaultErrorText, type VaultAgent } from "../../src/PasswordsPage";
+import { PasswordsPage, sudoCheckText, suggestedSite, vaultErrorText, type VaultAgent } from "../../src/PasswordsPage";
 import { afterTwoFactor, formatLocation, parseLocation } from "../../src/routes";
 import type { VaultEntryView } from "../../src/contract";
+import zh from "../../src/i18n/zh-CN.json";
 
 const CANARY = "unitVaultCanary9";
 const AT = "2026-12-05T10:00:00.000Z";
@@ -414,6 +415,68 @@ describe("Passwords: code-host tokens (D66)", () => {
     fireEvent.click(await screen.findByTestId("vault-open-automapal github"));
     expect(await screen.findByTestId("vault-git-hint-automapal github")).toHaveTextContent("Git can't use it");
     expect(screen.queryByTestId("vault-git-hint-mail")).toBeNull();
+  });
+  // [automapal-orcie-be-3] #1017: a GitLab token, for gitlab.com or the owner's own server (host[:port]).
+  it("#1017: adds a GitLab token for a server with a port, user name oauth2 by default, api only when ticked", async () => {
+    const GLPAT = ["glpat", "UnitCanaryGitlab0123456789"].join("-");
+    const create = vi.fn(async (v: { service: string; host: string; access: "read" | "write"; allowApi?: boolean }) => code(v.service, { host: v.host, access: v.access, account: "oauth2", allowApi: v.allowApi === true, sudoCheck: "pending" }));
+    page(fakeApi([], { vaultCreateCodeHost: create }));
+    fireEvent.click(await screen.findByTestId("vault-add-codehost"));
+    expect(screen.queryByTestId("codehost-new-allow-api")).toBeNull();
+    expect(screen.queryByTestId("codehost-host-hint")).toBeNull();
+    fireEvent.click(screen.getByTestId("codehost-kind-gitlab"));
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("project or group access token");
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("oauth2");
+    // Lead #4530: Developer, not Maintainer (no CI/CD variables through the API), and read_api so Orcie can see the token's user.
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("role Developer, not Maintainer");
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("CI/CD variables");
+    expect(screen.getByTestId("codehost-new-guide")).toHaveTextContent("write_repository and read_api");
+    expect(zh["passwords.gitlab.guide"]).toContain("不要用 Maintainer");
+    expect(zh["passwords.gitlab.guide"]).toContain("read_api");
+    expect(screen.getByTestId("codehost-host-hint")).toHaveTextContent("10.0.0.5:8443");
+    expect((screen.getByTestId("codehost-host") as HTMLInputElement).value).toBe("gitlab.com");
+    expect(screen.getByTestId("codehost-new-account")).toHaveAttribute("placeholder", "oauth2");
+    fireEvent.change(screen.getByTestId("codehost-host"), { target: { value: "git.corp.internal:8443" } });
+    fireEvent.click(screen.getByTestId("codehost-new-access-write"));
+    fireEvent.click(screen.getByTestId("codehost-new-allow-api"));
+    fireEvent.change(screen.getByTestId("codehost-new-secret"), { target: { value: GLPAT } });
+    fireEvent.click(screen.getByTestId("codehost-new-save"));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ service: "git.corp.internal-8443", host: "git.corp.internal:8443", account: "", secret: GLPAT, access: "write", allowApi: true }));
+    fireEvent.click(await screen.findByTestId("vault-open-git.corp.internal-8443"));
+    expect(screen.getByTestId("vault-allowapi-git.corp.internal-8443")).toHaveTextContent("api scope is allowed");
+    expect(screen.getByTestId("vault-sudocheck-git.corp.internal-8443")).toHaveTextContent("not checked yet");
+    expect(document.body.innerHTML).not.toContain(GLPAT);
+    // Back to GitHub: the host and the api box go back too.
+    fireEvent.click(screen.getByTestId("vault-add-codehost"));
+    fireEvent.click(screen.getByTestId("codehost-kind-gitlab"));
+    fireEvent.click(screen.getByTestId("codehost-kind-github"));
+    expect((screen.getByTestId("codehost-host") as HTMLInputElement).value).toBe("github.com");
+    expect(screen.queryByTestId("codehost-new-allow-api")).toBeNull();
+  });
+  it("#1017: an entry's GitLab check and the grant's refusal say why, for each outcome", async () => {
+    page(fakeApi([code("gl", { host: "gitlab.com", account: "oauth2", sudoCheck: "personal" })]));
+    fireEvent.click(await screen.findByTestId("vault-open-gl"));
+    expect(screen.getByTestId("vault-sudocheck-gl")).toHaveTextContent("Check with GitLab for agents with sudo: it's a personal token.");
+    expect(screen.queryByTestId("vault-allowapi-gl")).toBeNull();
+    const scope = (reason?: string) => vaultErrorText(new ApiError(400, "token_scope", undefined, undefined, undefined, reason ? { tokenScope: reason as never } : undefined));
+    expect(scope()).toContain("Only select repositories");
+    expect(scope("not_allowed")).toContain("Only select repositories");
+    expect(scope("scopes")).toBe("This GitLab token can't be given to an agent with sudo: its scopes are wider than read_repository, write_repository and read_api. Create one with only those (or allow api above).");
+    for (const [r, w] of [["ok", "passed"], ["pending", "not checked yet"], ["personal", "personal token"], ["inactive", "revoked"], ["rejected", "doesn't accept"], ["unreachable", "couldn't reach"], ["unverified", "didn't show"]])
+      expect(sudoCheckText(r as never), r).toContain(w);
+  });
+  it("#1017: reads the api choice and the check from the server, and edits the api choice alone", async () => {
+    expect(normalizeVaultEntry({ ...code("gl", { host: "10.0.0.5:8443" }), allowApi: true, sudoCheck: "ok" })).toMatchObject({ host: "10.0.0.5:8443", allowApi: true, sudoCheck: "ok" });
+    expect(normalizeVaultEntry({ ...code("gl"), allowApi: "yes", sudoCheck: "great" })).not.toHaveProperty("sudoCheck");
+    const e = code("gl", { host: "gitlab.com", account: "oauth2" });
+    const update = vi.fn(async (_id: string, c: { allowApi?: boolean }) => ({ ...e, ...c }));
+    page(fakeApi([e], { vaultUpdate: update }));
+    fireEvent.click(await screen.findByTestId("vault-open-gl"));
+    fireEvent.click(screen.getByTestId("vault-edit-gl"));
+    expect(screen.queryByTestId("codehost-kind-gitlab")).toBeNull();
+    fireEvent.click(screen.getByTestId("codehost-gl-allow-api"));
+    fireEvent.click(screen.getByTestId("codehost-gl-save"));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(e.id, { allowApi: true }));
   });
   it("reads a code-host entry from the server, and drops a site or prefixes on a login entry", () => {
     expect(normalizeVaultEntry({ ...code("gh"), url: "https://github.com/login", grantPrefixes: ["dev", 3], excludePrefixes: ["x"] }))

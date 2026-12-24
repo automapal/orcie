@@ -456,8 +456,8 @@ export interface AiProvider {
     skills?: readonly string[];
     /** #642 slice 2: the owner's connector tools ticked for this agent, run by the server (`onToolCall`). Never on a restricted turn. */
     connectorTools?: ConnectorTools;
-    /** D66: git's credential helper in the agent's container asks for a code-host credential for this https host; undefined refuses. Never a tool, never in the turn's text. */
-    codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }): AsyncIterable<TurnEvent> & {
+    /** D66: git's credential helper in the agent's container asks for a code-host credential for this https host; a refusal (with its code, #1017) or undefined refuses. Never a tool, never in the turn's text. */
+    codeHost?: (host: string) => CodeHostAnswer }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
     readonly session: Promise<SessionRef>;
   };
@@ -503,6 +503,12 @@ export interface SessionStore {
 
 /** "agent" holds each agent's own platform token (spec 02.5); it is not a provider token and never leaves its own container. */
 export type CredentialKind = "provider" | "connector" | "agent" | "signin";
+
+/**
+ * #1017: the answer to git's credential helper: the credential, or a refusal with its code ("not_granted", "token_scope:personal";
+ * never a secret or the agent's text), which the helper shows git so the agent's turn can say why. undefined: refused, no reason.
+ */
+export type CodeHostAnswer = { readonly username: string; readonly password: string } | { readonly refused: string } | undefined;
 
 /** Platform credentials (provider tokens, connector credentials); not the owner's vault (D25). */
 export interface CredentialStore {

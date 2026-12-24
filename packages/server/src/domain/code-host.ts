@@ -7,9 +7,9 @@
 //     for one host at the same level is ambiguous and refused (fail closed), never picked from.
 // The token goes only to git's credential helper in that agent's own container, over the running turn's stream; never into a
 // tool result, the turn's text or a file. Every ask is audited codehost.use with the entry id and host, never the token.
-import { codeHostSudoScopeOk, isCodeHost, type VaultEntryView } from "@orcie/contract";
+import { codeHostSudoTokenKind, isCodeHost, type GitlabSudoCheck, type VaultEntryView } from "@orcie/contract";
 import { guarded } from "./taint-guard.js";
-import type { AgentRow, AuditLog, Clock, ToolContext } from "../ports.js";
+import type { AgentRow, AuditLog, Clock, CodeHostAnswer, ToolContext } from "../ports.js";
 import type { VaultStore } from "../adapters/sqlite-vault.js";
 
 export type CodeHostRefusal = "hr" | "not_container";
@@ -18,8 +18,10 @@ export type CodeHostRefusal = "hr" | "not_container";
  * Whether this agent may ever be given a code-host credential; the reason when not. Sudo is not a refusal (owner, request #59):
  * an agent with sudo gets both, as legacy Orcie agents do. The owner accepted that root in the container can read the token
  * from the helper, so the Passwords page asks for a token limited to the repositories wanted, and each use is audited "(sudo)".
- * Passwords (vault_get) are also available to an agent with sudo (D152, audited "(sudo)"). D73: an agent with sudo gets only a GitHub
- * fine-grained token (github_pat_); a classic or OAuth token, or any other host's, is refused `token_scope` at every use.
+ * Passwords (vault_get) are also available to an agent with sudo (D152, audited "(sudo)"). D73 as amended (#1017): an agent with sudo
+ * gets only a GitHub fine-grained token (github_pat_) for github.com, or a GitLab project or group token (glpat-) whose last check
+ * with that GitLab passed (see gitlab-token-check.ts); anything else is refused `token_scope` at every use, with the reason
+ * (`token_scope:personal`, `token_scope:pending`, ...; `token_scope:not_allowed` for any other token).
  */
 export function codeHostEligibility(agent: AgentRow, o: { containerProviders: ReadonlySet<string> }): { ok: true } | { ok: false; reason: CodeHostRefusal } {
   if (agent.role === "hr") return { ok: false, reason: "hr" };
@@ -53,8 +55,8 @@ export function pickCodeHostEntry(entries: readonly VaultEntryView[], agent: Pic
 export interface CodeHostCredential { readonly username: string; readonly password: string }
 
 export interface CodeHost {
-  /** The credential for git in this turn's container, or undefined (git's authentication then fails). Audited either way. */
-  credential(ctx: ToolContext, host: unknown): CodeHostCredential | undefined;
+  /** The credential for git in this turn's container, or a refusal with its code for git's helper to show (#1017). Audited either way. */
+  credential(ctx: ToolContext, host: unknown): CodeHostCredential | Extract<CodeHostAnswer, { refused: string }>;
   /** For the grant route: whether an agent may be named in a code-host grant. */
   eligible(agent: AgentRow): { ok: true } | { ok: false; reason: CodeHostRefusal };
 }
@@ -68,6 +70,8 @@ export function createCodeHost(o: {
   containerProviders: ReadonlySet<string>;
   /** Agents with sudo in their container: given the credential (owner, #59), and the use is audited with "(sudo)". */
   sudo?: (agent: AgentRow) => boolean;
+  /** #1017: the last check of a GitLab entry's token (gitlab-token-check.ts), for an agent with sudo; it may start a new one. */
+  gitlabCheck?: (entry: VaultEntryView, secret: string) => GitlabSudoCheck;
   audit: AuditLog; clock: Clock;
 }): CodeHost {
   const eligible = (a: AgentRow) => codeHostEligibility(a, { containerProviders: o.containerProviders });
@@ -77,8 +81,8 @@ export function createCodeHost(o: {
       const host = typeof rawHost === "string" ? rawHost.toLowerCase() : "";
       const record = (detail: string) => o.audit.record({ kind: "codehost.use", agentId: ctx.agentId, conversationId: ctx.conversationId, detail }, o.clock.now());
       // The asked host is the agent's text: logged only once it is a plain host name.
-      if (!isCodeHost(host)) { record("refused bad_host"); return undefined; }
-      const refuse = (why: string) => { record(`${host} refused ${why}`); return undefined; };
+      if (!isCodeHost(host)) { record("refused bad_host"); return { refused: "bad_host" }; }
+      const refuse = (why: string) => { record(`${host} refused ${why}`); return { refused: why }; };
       if (!o.enabled) return refuse("vault_off");
       if (guarded(ctx)) return refuse("tainted"); // D102: not in relaxed mode (already audited as codehost.use refused)
       const agent = o.agent(ctx.agentId);
@@ -94,7 +98,14 @@ export function createCodeHost(o: {
       try { password = v.secretFor(e.id); } catch { return refuse("unreadable"); }
       const sudo = o.sudo?.(agent) === true;
       // D73: root in the container can read the token, so an agent with sudo gets only one limited to chosen repositories.
-      if (sudo && !codeHostSudoScopeOk(host, password)) return refuse("token_scope");
+      if (sudo) {
+        const kind = codeHostSudoTokenKind(host, password);
+        if (kind === undefined) return refuse("token_scope:not_allowed");
+        if (kind === "gitlab") {
+          const check = o.gitlabCheck?.(e, password) ?? "pending";
+          if (check !== "ok") return refuse(`token_scope:${check}`);
+        }
+      }
       record(`${e.id} ${host} given ${e.access ?? "read"}${sudo ? " (sudo)" : ""}`); // never the token
       return { username: e.account, password };
     },

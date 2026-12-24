@@ -28,32 +28,35 @@ const accessOk = (v: unknown): v is "read" | "write" => v === "read" || v === "w
  * POST /api/vault: {service, account, secret, url} for a login. D69: the url (the sign-in site) is required: after a vault_get the
  * agent may reach only that host, so an entry without one could never be used. Missing or "": site_required; not an https URL:
  * bad_request. {kind: "code_host", service, host, secret, account?, access?} for a code-host token (D66): no url, the account
- * may be left out.
+ * may be left out, and allowApi (#1017, a boolean) is for code-host entries only.
  */
 export function parseVaultCreate(raw: unknown): Parsed<VaultEntryInput> {
-  const b = closed(raw, ["service", "account", "secret", "url", "kind", "host", "access"]);
+  const b = closed(raw, ["service", "account", "secret", "url", "kind", "host", "access", "allowApi"]);
   if (!b || typeof b["service"] !== "string" || typeof b["secret"] !== "string") return { ok: false };
   if (b["kind"] === "code_host") {
-    if (!isCodeHost(b["host"]) || b["url"] !== undefined || (b["access"] !== undefined && !accessOk(b["access"])) || (b["account"] !== undefined && typeof b["account"] !== "string")) return { ok: false };
+    if (!isCodeHost(b["host"]) || b["url"] !== undefined || (b["access"] !== undefined && !accessOk(b["access"])) || (b["account"] !== undefined && typeof b["account"] !== "string")
+      || (b["allowApi"] !== undefined && typeof b["allowApi"] !== "boolean")) return { ok: false };
     return { ok: true, value: { kind: "code_host", service: b["service"], secret: b["secret"], host: b["host"], account: (b["account"] as string | undefined) ?? "",
-      ...(b["access"] !== undefined ? { access: b["access"] as "read" | "write" } : {}) } };
+      ...(b["access"] !== undefined ? { access: b["access"] as "read" | "write" } : {}), ...(b["allowApi"] !== undefined ? { allowApi: b["allowApi"] as boolean } : {}) } };
   }
-  if ((b["kind"] !== undefined && b["kind"] !== "login") || b["host"] !== undefined || b["access"] !== undefined) return { ok: false };
+  if ((b["kind"] !== undefined && b["kind"] !== "login") || b["host"] !== undefined || b["access"] !== undefined || b["allowApi"] !== undefined) return { ok: false };
   if (typeof b["account"] !== "string") return { ok: false };
   if (b["url"] === undefined || b["url"] === "") return { ok: false, code: "site_required" };
   if (!vaultUrlOk(b["url"])) return { ok: false };
   return { ok: true, value: { service: b["service"], account: b["account"], secret: b["secret"], url: b["url"] } };
 }
 
-/** PATCH /api/vault/:id: any of {account, secret, url, access}; access is for code-host entries. At least one field. D69: url "" (clearing the site) is site_required. */
+/** PATCH /api/vault/:id: any of {account, secret, url, access, allowApi}; access and allowApi (#1017) are for code-host entries. At least one field. D69: url "" (clearing the site) is site_required. */
 export function parseVaultUpdate(raw: unknown): Parsed<VaultEntryPatch> {
-  const b = closed(raw, ["account", "secret", "url", "access"]);
+  const b = closed(raw, ["account", "secret", "url", "access", "allowApi"]);
   if (!b || Object.keys(b).length === 0) return { ok: false };
   for (const k of ["account", "secret", "url"] as const) if (b[k] !== undefined && typeof b[k] !== "string") return { ok: false };
   if (b["url"] === "") return { ok: false, code: "site_required" };
   if (typeof b["url"] === "string" && !vaultUrlOk(b["url"])) return { ok: false };
   if (b["access"] !== undefined && !accessOk(b["access"])) return { ok: false };
+  if (b["allowApi"] !== undefined && typeof b["allowApi"] !== "boolean") return { ok: false };
   const value: VaultEntryPatch = {};
+  if (b["allowApi"] !== undefined) value.allowApi = b["allowApi"] as boolean;
   if (b["access"] !== undefined) value.access = b["access"] as "read" | "write";
   if (b["account"] !== undefined) value.account = b["account"] as string;
   if (b["secret"] !== undefined) value.secret = b["secret"] as string;

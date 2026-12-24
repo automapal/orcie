@@ -8,7 +8,7 @@ import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
-import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
+import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
@@ -297,7 +297,9 @@ export class ApiError extends Error {
       /** #642 slice 3: with 409 `env_unmapped`, the env names of a local connector still without a vault entry. */
       readonly env?: readonly string[];
       /** #150: why, as a contract code (the server's `reason`; anything else is dropped): with 409 `connector_refused`, and with 502 `connector_failed`. */
-      readonly refusedReason?: McpServerRefusedCode; readonly failedReason?: ConnectorFailedCode }) { super(`request failed (${status})`); }
+      readonly refusedReason?: McpServerRefusedCode; readonly failedReason?: ConnectorFailedCode;
+      /** #1017: with 400 `token_scope`, why the token can't go to an agent with sudo: the entry's GitLab check, or "not_allowed". */
+      readonly tokenScope?: TokenScopeReason }) { super(`request failed (${status})`); }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -468,7 +470,11 @@ function peerBudgetOf(v: unknown): PeerBudgetView | undefined {
   return pctOk(n, SHARED_AGENT_LIMITS.peerBudgetTotalPctMax) ? { totalPct: n } : undefined;
 }
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode } }> {
+/** #1017: the reasons a code-host grant to an agent with sudo is refused (proto vault.proto, token_scope). */
+export const TOKEN_SCOPE_REASONS = [...GITLAB_SUDO_CHECKS.filter((c) => c !== "ok"), "not_allowed"] as const;
+export type TokenScopeReason = Exclude<GitlabSudoCheck, "ok"> | "not_allowed";
+
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; tokenScope?: TokenScopeReason } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -489,6 +495,7 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
       : code === "env_unmapped" ? { env: wordsOf((body as { env?: unknown }).env) }
       : code === "connector_refused" ? reasonOf("refusedReason", MCP_SERVER_REFUSED_CODES, (body as { reason?: unknown }).reason)
       : code === "connector_failed" ? reasonOf("failedReason", CONNECTOR_FAILED_CODES, (body as { reason?: unknown }).reason)
+      : code === "token_scope" ? reasonOf("tokenScope", TOKEN_SCOPE_REASONS, (body as { reason?: unknown }).reason)
       : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
@@ -1090,7 +1097,7 @@ export function isVaultUrl(s: string): boolean { return s.length <= 2048 && VAUL
 /** A vault entry from the server, or undefined if it isn't one. Anything extra (never a secret, but still) is dropped. */
 export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
   const e = raw as { id?: unknown; service?: unknown; account?: unknown; url?: unknown; grantedTo?: unknown; short?: unknown; createdAt?: unknown; updatedAt?: unknown;
-    kind?: unknown; host?: unknown; access?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown; lastUsedAt?: unknown; lastUsedBy?: unknown } | null;
+    kind?: unknown; host?: unknown; access?: unknown; allowApi?: unknown; sudoCheck?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown; lastUsedAt?: unknown; lastUsedBy?: unknown } | null;
   if (!e || typeof e !== "object") return undefined;
   if (typeof e.id !== "string" || !VAULT_ID.test(e.id) || typeof e.service !== "string" || !VAULT_SERVICE.test(e.service)) return undefined;
   if (typeof e.account !== "string") return undefined;
@@ -1102,6 +1109,9 @@ export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
   return { id: e.id, service: e.service, account: e.account, ...(url && !code ? { url } : {}), grantedTo, short: e.short === true,
     createdAt: typeof e.createdAt === "string" ? e.createdAt : "", updatedAt: typeof e.updatedAt === "string" ? e.updatedAt : "",
     kind: code ? "code_host" : "login", ...(code ? { host: e.host as string, access: e.access === "write" ? "write" : "read" } : {}),
+    // #1017: the api choice and the server's last check of a GitLab token, when it is one the contract lists.
+    ...(code && e.allowApi === true ? { allowApi: true } : {}),
+    ...(code && (GITLAB_SUDO_CHECKS as readonly unknown[]).includes(e.sudoCheck) ? { sudoCheck: e.sudoCheck as GitlabSudoCheck } : {}),
     grantPrefixes: prefixes(e.grantPrefixes), excludePrefixes: prefixes(e.excludePrefixes),
     // D122: last used, both or neither: a time the page can read and an agent id.
     ...(typeof e.lastUsedAt === "string" && !Number.isNaN(Date.parse(e.lastUsedAt)) && typeof e.lastUsedBy === "string" && isValidId(e.lastUsedBy) ? { lastUsedAt: e.lastUsedAt, lastUsedBy: e.lastUsedBy } : {}) } as VaultEntryView;
@@ -1629,14 +1639,14 @@ export class Api {
     return this.vaultEntry(await this.call("POST", "/api/vault", { service: entry.service, account: entry.account, secret: entry.secret, ...(entry.url ? { url: entry.url } : {}) }));
   }
   /** D66: a code-host token for git; the account may be empty (the server then uses its default). */
-  async vaultCreateCodeHost(entry: { service: string; host: string; account: string; secret: string; access: CodeHostAccess }): Promise<VaultEntryView> {
+  async vaultCreateCodeHost(entry: { service: string; host: string; account: string; secret: string; access: CodeHostAccess; allowApi?: boolean }): Promise<VaultEntryView> {
     if (!isVaultService(entry.service) || !isCodeHost(entry.host)) throw new ApiError(400, "bad_request");
     if (entry.secret.length < 1 || entry.secret.length > VAULT_SECRET_MAX) throw new ApiError(400, "bad_request");
     return this.vaultEntry(await this.call("POST", "/api/vault", { kind: "code_host", service: entry.service, host: entry.host, secret: entry.secret, access: entry.access,
-      ...(entry.account !== "" ? { account: entry.account } : {}) }));
+      ...(entry.account !== "" ? { account: entry.account } : {}), ...(entry.allowApi ? { allowApi: true } : {}) }));
   }
-  /** Changes only the fields given; an empty `url` clears it; `access` is for code-host entries. */
-  async vaultUpdate(id: string, change: { account?: string; secret?: string; url?: string; access?: CodeHostAccess }): Promise<VaultEntryView> {
+  /** Changes only the fields given; an empty `url` clears it; `access` and `allowApi` (#1017) are for code-host entries. */
+  async vaultUpdate(id: string, change: { account?: string; secret?: string; url?: string; access?: CodeHostAccess; allowApi?: boolean }): Promise<VaultEntryView> {
     if (change.secret !== undefined && (change.secret.length < 1 || change.secret.length > VAULT_SECRET_MAX)) throw new ApiError(400, "bad_request");
     if (change.url !== undefined && change.url !== "" && !isVaultUrl(change.url)) throw new ApiError(400, "bad_request");
     return this.vaultEntry(await this.call("PATCH", `/api/vault/${Api.vaultId(id)}`, change));

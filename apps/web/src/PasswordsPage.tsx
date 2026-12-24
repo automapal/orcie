@@ -5,7 +5,8 @@
 import { OrgTreeList, withPeople } from "./OrgTreeList";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, SignedOutError, isVaultService, isVaultUrl, originOf, type Api } from "./api";
-import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView } from "./contract";
+import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, CODE_HOST_GITLAB_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView } from "./contract";
+import type { TokenScopeReason } from "./api";
 import { Icon } from "./Icons";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { ago } from "./relativeTime";
@@ -19,7 +20,7 @@ export interface VaultAgent { readonly id: string; readonly name: string; readon
 
 const ACCOUNT_MAX = 512;
 /** Examples typed into empty fields: the same in every language (D140 keeps them out of the catalogs). */
-const EXAMPLE = { service: "github", account: "you@example.com", url: "https://github.com/login", host: "github.com", grantPrefixes: "dev-, build-", excludePrefixes: "intern-" } as const;
+const EXAMPLE = { service: "github", account: "you@example.com", url: "https://github.com/login", host: "github.com", gitlabHost: "gitlab.com", gitlabServer: "gitlab.example.com:8443", grantPrefixes: "dev-, build-", excludePrefixes: "intern-" } as const;
 
 export function vaultErrorText(e: unknown, service?: string): string {
   if (e instanceof ApiError) {
@@ -29,13 +30,30 @@ export function vaultErrorText(e: unknown, service?: string): string {
     if (e.code === "vault_unavailable") return t("passwords.err.unavailable");
     if (e.code === "grant_not_container") return t("passwords.external");
     if (e.code === "not_a_token") return githubNeedsToken();
-    if (e.code === "token_scope") return t("passwords.err.tokenScope");
+    if (e.code === "token_scope") {
+      const why = e.extra?.tokenScope;
+      return why === undefined || why === "not_allowed" ? t("passwords.err.tokenScope") : `${t("passwords.err.tokenScopeGitlab")} ${sudoCheckText(why)}`;
+    }
     if (e.code === "grant_not_eligible") return t("passwords.err.notEligible");
     if (e.code === "site_required") return t("passwords.err.siteRequired");
     if (e.code === "bad_request") return t("passwords.err.badRequest");
     if (e.status === 403) return forbiddenText(e);
   }
   return tryAgainText(e);
+}
+
+/** #1017, D73 amendment: what the server's last check of a GitLab token with its GitLab server found, for an agent with sudo. */
+export function sudoCheckText(c: GitlabSudoCheck | Exclude<TokenScopeReason, "not_allowed">): string {
+  switch (c) {
+    case "ok": return t("passwords.sudoCheck.ok");
+    case "pending": return t("passwords.sudoCheck.pending");
+    case "personal": return t("passwords.sudoCheck.personal");
+    case "scopes": return t("passwords.sudoCheck.scopes");
+    case "inactive": return t("passwords.sudoCheck.inactive");
+    case "rejected": return t("passwords.sudoCheck.rejected");
+    case "unreachable": return t("passwords.sudoCheck.unreachable");
+    case "unverified": return t("passwords.sudoCheck.unverified");
+  }
 }
 
 /** D66: GitHub refuses the account password for git over https. */
@@ -253,6 +271,8 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                 {isOpen ? (
                   <div className="vault-panel" id={panelId} data-testid={`vault-panel-${e.service}`}>
                     {code ? <p className="admin-sub vault-site" data-testid={`vault-codehost-${e.service}`}>{tr("passwords.codehost.line", { host: e.host ?? "", access: tr(e.access === "write" ? "passwords.access.write" : "passwords.access.read") })}</p> : null}
+                    {code && e.allowApi ? <p className="admin-sub" data-testid={`vault-allowapi-${e.service}`}>{tr("passwords.gitlab.apiAllowed")}</p> : null}
+                    {code && e.sudoCheck ? <p className="admin-sub" data-testid={`vault-sudocheck-${e.service}`}>{tr("passwords.sudoCheck.label")} {sudoCheckText(e.sudoCheck)}</p> : null}
                     {!code && e.url && hostOf(e.url).toLowerCase() === "github.com" ? (
                       <p className="admin-sub" data-testid={`vault-git-hint-${e.service}`}>{tr("passwords.gitHint")}</p>
                     ) : null}
@@ -287,8 +307,9 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                     {mode.view === "edit" && code ? (
                       <CodeHostForm key={`edit-${e.id}`} entry={e} busy={busy} onCancel={() => back(e.id, `vault-edit-${e.service}`)}
                         onSave={(v) => write(async () => {
-                          const change: { account?: string; secret?: string; access?: CodeHostAccess } = {};
+                          const change: { account?: string; secret?: string; access?: CodeHostAccess; allowApi?: boolean } = {};
                           if (v.account !== "" && v.account !== e.account) change.account = v.account;
+                          if (v.allowApi !== undefined && v.allowApi !== (e.allowApi === true)) change.allowApi = v.allowApi;
                           if (v.access !== e.access) change.access = v.access;
                           if (v.secret !== "") change.secret = v.secret;
                           if (Object.keys(change).length === 0) return t("passwords.nothing");
@@ -492,11 +513,16 @@ export function parsePrefixes(text: string): string[] | undefined {
 /** Add (no `entry`) or change a code-host token (D66). On change, an empty token field keeps the saved token. */
 function CodeHostForm({ entry, busy, onSave, onCancel }: {
   entry?: VaultEntryView; busy: boolean;
-  onSave: (v: { service: string; host: string; account: string; secret: string; access: CodeHostAccess }) => Promise<boolean>; onCancel: () => void;
+  onSave: (v: { service: string; host: string; account: string; secret: string; access: CodeHostAccess; allowApi?: boolean }) => Promise<boolean>; onCancel: () => void;
 }) {
   const tr = useT();
   const adding = entry === undefined;
-  const [host, setHost] = useState(entry?.host ?? "github.com");
+  // #1017: GitHub, or a GitLab server (gitlab.com or the owner's own, host[:port]); a saved entry keeps its host.
+  const [kind, setKind] = useState<"github" | "gitlab">(entry === undefined || entry.host === EXAMPLE.host ? "github" : "gitlab");
+  const gitlab = kind === "gitlab";
+  const [host, setHost] = useState(entry?.host ?? EXAMPLE.host);
+  const [allowApi, setAllowApi] = useState(entry?.allowApi === true);
+  const pickKind = (k: "github" | "gitlab") => { setKind(k); setHost(k === "gitlab" ? EXAMPLE.gitlabHost : EXAMPLE.host); if (k === "github") setAllowApi(false); };
   const [service, setService] = useState("");
   const [account, setAccount] = useState(entry?.account ?? "");
   const [access, setAccess] = useState<CodeHostAccess>(entry?.access ?? "read");
@@ -512,7 +538,7 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
     wipe();
     setProblem(undefined);
     const h = host.trim().toLowerCase(), a = account.trim();
-    const s = adding ? (service.trim() || h) : entry.service;
+    const s = adding ? (service.trim() || h.replace(":", "-")) : entry.service; // #1017: a name has no ":", so host:port names it host-port
     if (adding && !isCodeHost(h)) { setProblem(t("passwords.err.host")); return; }
     if (adding && !isVaultService(s)) { setProblem(t("passwords.err.name")); return; }
     if (a.length > ACCOUNT_MAX || /[\r\n\0]/.test(a)) { setProblem(t("passwords.err.lineBreaks")); return; }
@@ -520,26 +546,34 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
     if (typed.length > VAULT_SECRET_MAX) { setProblem(t("passwords.err.tokenLong", { max: VAULT_SECRET_MAX })); return; }
     if (typed !== "" && typed.length < VAULT_MIN_GRANTABLE) { setProblem(t("passwords.err.tokenShort", { min: VAULT_MIN_GRANTABLE })); return; }
     if (typed !== "" && !codeHostSecretOk(adding ? h : entry.host ?? h, typed)) { setProblem(githubNeedsToken()); return; }
-    await onSave({ service: s, host: adding ? h : entry.host ?? h, account: a, secret: typed, access });
+    await onSave({ service: s, host: adding ? h : entry.host ?? h, account: a, secret: typed, access, ...(gitlab ? { allowApi } : {}) });
   }
 
   return (
     <div className={adding ? "provider-signin vault-form vault-new" : "provider-signin vault-form"} data-testid={adding ? "codehost-form-new" : `codehost-form-${entry.service}`}>
-      <p className="admin-sub codehost-guide" data-testid={`${id}-guide`}>{tr("passwords.codehost.guide")}</p>
+      {adding ? (
+        <fieldset className="vault-field codehost-kind" disabled={busy}>
+          <legend>{tr("passwords.codehost.kind")}</legend>
+          <label className="vault-agent"><input type="radio" name="codehost-kind" data-testid="codehost-kind-github" checked={!gitlab} onChange={() => pickKind("github")} /> {tr("passwords.codehost.github")}</label>
+          <label className="vault-agent"><input type="radio" name="codehost-kind" data-testid="codehost-kind-gitlab" checked={gitlab} onChange={() => pickKind("gitlab")} /> {tr("passwords.codehost.gitlab")}</label>
+        </fieldset>
+      ) : null}
+      <p className="admin-sub codehost-guide" data-testid={`${id}-guide`}>{tr(gitlab ? "passwords.gitlab.guide" : "passwords.codehost.guide")}</p>
       {adding ? (
         <>
-          <label className="vault-field">{tr("passwords.field.host")}
-            <input data-testid="codehost-host" value={host} maxLength={253} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={EXAMPLE.host}
+          <label className="vault-field">{tr(gitlab ? "passwords.gitlab.server" : "passwords.field.host")}
+            <input data-testid="codehost-host" value={host} maxLength={253} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={gitlab ? EXAMPLE.gitlabServer : EXAMPLE.host}
               disabled={busy} onChange={(e) => setHost(e.target.value)} />
           </label>
           <label className="vault-field"><span>{tr("passwords.field.name")} <span className="req">{tr("passwords.optional")}</span></span>
-            <input data-testid="codehost-service" value={service} maxLength={64} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={host.trim() || EXAMPLE.host}
+            <input data-testid="codehost-service" value={service} maxLength={64} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={host.trim().replace(":", "-") || EXAMPLE.host}
               disabled={busy} onChange={(e) => setService(e.target.value)} />
           </label>
+          {gitlab ? <p className="admin-sub" data-testid="codehost-host-hint">{tr("passwords.gitlab.serverHint")}</p> : null}
         </>
       ) : null}
       <label className="vault-field"><span>{tr("passwords.field.userName")} <span className="req">{tr("passwords.optional")}</span></span>
-        <input data-testid={`${id}-account`} value={account} maxLength={ACCOUNT_MAX} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={CODE_HOST_DEFAULT_ACCOUNT}
+        <input data-testid={`${id}-account`} value={account} maxLength={ACCOUNT_MAX} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={gitlab ? CODE_HOST_GITLAB_ACCOUNT : CODE_HOST_DEFAULT_ACCOUNT}
           data-1p-ignore="true" data-lpignore="true" data-form-type="other" disabled={busy} onChange={(e) => setAccount(e.target.value)} />
       </label>
       <fieldset className="vault-field codehost-access" disabled={busy}>
@@ -547,6 +581,11 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
         <label className="vault-agent"><input type="radio" name={`${id}-access`} data-testid={`${id}-access-read`} checked={access === "read"} onChange={() => setAccess("read")} /> {tr("passwords.radio.read")}</label>
         <label className="vault-agent"><input type="radio" name={`${id}-access`} data-testid={`${id}-access-write`} checked={access === "write"} onChange={() => setAccess("write")} /> {tr("passwords.radio.write")}</label>
       </fieldset>
+      {gitlab ? (
+        <label className="vault-agent">
+          <input type="checkbox" data-testid={`${id}-allow-api`} checked={allowApi} disabled={busy} onChange={(e) => setAllowApi(e.target.checked)} /> {tr("passwords.gitlab.allowApi")}
+        </label>
+      ) : null}
       <p className="admin-sub">{tr("passwords.labelHint")}</p>
       <div className="vault-field">{tr(adding ? "passwords.token" : "passwords.newToken")}
         <SecretInput testId={`${id}-secret`} label={tr(adding ? "passwords.token" : "passwords.newToken")} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} />

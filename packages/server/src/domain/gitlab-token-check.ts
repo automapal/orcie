@@ -1,0 +1,136 @@
+// [automapal-orcie-be-3] D73 amendment (#1017): may a GitLab token (glpat-) go to an agent with sudo? Root in the agent's
+// container can read whatever git's credential helper is given, so only a token that reaches little is allowed: a project or
+// group access token (GitLab makes a bot user for each, a member of that one project or group only) with scopes no wider than
+// read_repository, write_repository and read_api, plus api when the owner ticks it. A personal access token reaches everything its person
+// can, so it is never allowed. glpat- is the prefix of all three kinds; only the GitLab server can tell them apart, so the server
+// asks it: GET https://<host>/api/v4/personal_access_tokens/self (the token's own scopes, state and user id), then the user
+// (GET /api/v4/user with the token, else GET /api/v4/users/:id with it, else without) for its bot flag and user name. Anything not clearly
+// allowed fails closed, with a reason the owner can act on. Never logs or returns the token.
+import { createHash } from "node:crypto";
+import { GITLAB_API_SCOPE, GITLAB_SUDO_SCOPES, type GitlabSudoCheck } from "@orcie/contract";
+
+export type GitlabCheckOutcome = Exclude<GitlabSudoCheck, "pending">;
+
+type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+const MAX_BODY = 64 * 1024;
+/** The user names GitLab gives a project or group token's bot user: project_<id>_bot, or since 16.x with a random suffix. */
+const BOT_USERNAME = /^(project|group)_\d+_bot(_[0-9a-z]+)?\d*$/;
+
+async function getJson(f: Fetch, url: string, token: string | undefined, timeoutMs: number): Promise<{ status: number; body?: unknown } | "unreachable"> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    // redirect "manual": a redirect never takes the token anywhere else.
+    const r = await f(url, { method: "GET", redirect: "manual", signal: ac.signal, headers: { accept: "application/json", ...(token ? { "private-token": token } : {}) } });
+    if (r.status !== 200) return { status: r.status };
+    const text = await r.text();
+    if (text.length > MAX_BODY) return { status: r.status };
+    try { return { status: 200, body: JSON.parse(text) as unknown }; } catch { return { status: 200 }; }
+  } catch { return "unreachable"; } finally { clearTimeout(timer); }
+}
+
+const rec = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined);
+
+/** Whether this user is a project or group token's bot: GitLab says bot, and the user name is GitLab's for such a bot. */
+function botVerdict(user: Record<string, unknown> | undefined, userId: number): "bot" | "person" | undefined {
+  if (!user || user["id"] !== userId) return undefined;
+  const name = typeof user["username"] === "string" ? user["username"] : "";
+  if (user["bot"] === false) return "person";
+  if (user["bot"] === true) return BOT_USERNAME.test(name) ? "bot" : "person"; // another kind of bot (a service account) reaches more
+  return undefined;
+}
+
+/**
+ * One check of a GitLab token against https://<host>/api/v4. "ok", or why not: "personal" (not a project or group token),
+ * "scopes" (wider than allowed, or fine-grained ones we can't judge), "inactive" (revoked, or expired), "rejected" (GitLab
+ * answered 401: the token is unknown or revoked), "unreachable" (no answer, a timeout, a redirect, a server error), "unverified"
+ * (an answer that doesn't show what we need, or a token not allowed to ask about itself).
+ */
+export async function checkGitlabToken(o: { host: string; token: string; allowApi: boolean; fetch: Fetch; now: () => number; timeoutMs?: number }): Promise<GitlabCheckOutcome> {
+  const base = `https://${o.host}/api/v4`;
+  const t = o.timeoutMs ?? 10_000;
+  const self = await getJson(o.fetch, `${base}/personal_access_tokens/self`, o.token, t);
+  if (self === "unreachable") return "unreachable";
+  if (self.status === 401) return "rejected";
+  if (self.status === 403 || self.status === 404) return "unverified";
+  if (self.status !== 200) return "unreachable";
+  const s = rec(self.body);
+  if (!s) return "unverified";
+  if (s["revoked"] === true || s["active"] === false) return "inactive";
+  if (typeof s["expires_at"] === "string" && s["expires_at"] !== "") {
+    const exp = Date.parse(s["expires_at"].length === 10 ? `${s["expires_at"]}T23:59:59Z` : s["expires_at"]);
+    if (!Number.isFinite(exp)) return "unverified";
+    if (exp < o.now()) return "inactive";
+  }
+  if (s["active"] !== true) return "unverified";
+  const scopes = s["scopes"];
+  if (!Array.isArray(scopes) || scopes.length === 0 || !scopes.every((x) => typeof x === "string")) return "unverified";
+  const allowed = new Set<string>([...GITLAB_SUDO_SCOPES, ...(o.allowApi ? [GITLAB_API_SCOPE] : [])]);
+  if (!(scopes as string[]).every((x) => allowed.has(x))) return "scopes";
+  if (Array.isArray(s["granular_scopes"]) ? s["granular_scopes"].length > 0 : s["granular_scopes"] != null) return "scopes";
+  const userId = s["user_id"];
+  if (typeof userId !== "number" || !Number.isInteger(userId) || userId <= 0) return "unverified";
+  // The token's own user first, then its user page. /personal_access_tokens/self takes a token of any scope, but these two need
+  // read_api (or api): a repository-only token gets 403 and ends "unverified" unless the server shows the user page unsigned.
+  const me = await getJson(o.fetch, `${base}/user`, o.token, t);
+  let verdict = me !== "unreachable" && me.status === 200 ? botVerdict(rec(me.body), userId) : undefined;
+  if (verdict === undefined) {
+    for (const token of [o.token, undefined]) {
+      const u = await getJson(o.fetch, `${base}/users/${userId}`, token, t);
+      verdict = u !== "unreachable" && u.status === 200 ? botVerdict(rec(u.body), userId) : undefined;
+      if (verdict !== undefined) break;
+    }
+  }
+  if (verdict === "person") return "personal";
+  return verdict === "bot" ? "ok" : "unverified";
+}
+
+/** How long a check holds; past that the token is refused ("pending") until a new check passes. */
+export const GITLAB_CHECK_TTL_MS = 60 * 60_000;
+
+export interface GitlabChecks {
+  /** The last check of this entry, if it is for this token, host and api choice and still fresh; else "pending". Synchronous: git's helper can't wait. */
+  status(entryId: string, host: string, secret: string, allowApi: boolean): GitlabSudoCheck;
+  /** Checks now (one check per entry at a time) and keeps the result. */
+  check(entryId: string, host: string, secret: string, allowApi: boolean): Promise<GitlabCheckOutcome>;
+  /** status, and starts a new check when it is "pending" (none yet, or out of date). */
+  ensure(entryId: string, host: string, secret: string, allowApi: boolean): GitlabSudoCheck;
+  forget(entryId: string): void;
+}
+
+export function createGitlabChecks(o: { fetch: Fetch; now: () => number; ttlMs?: number; timeoutMs?: number; onResult?: (entryId: string, host: string, outcome: GitlabCheckOutcome) => void }): GitlabChecks {
+  const ttl = o.ttlMs ?? GITLAB_CHECK_TTL_MS;
+  // By entry id: a hash of what was checked (never the token itself), the outcome and when.
+  const done = new Map<string, { key: string; outcome: GitlabCheckOutcome; at: number }>();
+  const running = new Map<string, { key: string; p: Promise<GitlabCheckOutcome> }>();
+  const keyOf = (host: string, secret: string, allowApi: boolean) => createHash("sha256").update(`${host}\0${allowApi ? 1 : 0}\0${secret}`).digest("hex");
+  const status = (id: string, host: string, secret: string, allowApi: boolean): GitlabSudoCheck => {
+    const d = done.get(id);
+    return d && d.key === keyOf(host, secret, allowApi) && o.now() - d.at < ttl ? d.outcome : "pending";
+  };
+  const check = (id: string, host: string, secret: string, allowApi: boolean): Promise<GitlabCheckOutcome> => {
+    const key = keyOf(host, secret, allowApi);
+    const r = running.get(id);
+    if (r && r.key === key) return r.p;
+    const p = checkGitlabToken({ host, token: secret, allowApi, fetch: o.fetch, now: o.now, ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}) })
+      .catch((): GitlabCheckOutcome => "unverified")
+      .then((outcome) => {
+        if (running.get(id)?.p === p) running.delete(id);
+        done.set(id, { key, outcome, at: o.now() });
+        o.onResult?.(id, host, outcome);
+        return outcome;
+      });
+    running.set(id, { key, p });
+    return p;
+  };
+  return {
+    status, check,
+    ensure(id, host, secret, allowApi) {
+      const s = status(id, host, secret, allowApi);
+      if (s === "pending") void check(id, host, secret, allowApi);
+      return s;
+    },
+    forget(id) { done.delete(id); running.delete(id); },
+  };
+}
