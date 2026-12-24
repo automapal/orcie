@@ -15,7 +15,7 @@ const SHA = "a".repeat(64);
 /** site/index.html as tools/site-downloads.mjs writes it for release `v`. */
 function pageFor(v: string): string {
   const url = (n: string) => `https://github.com/automapal/orcie-releases/releases/download/v${v}/${n}`;
-  const names = [`orcie-${v}.tar.gz`, `orcie-${v}-darwin-arm64`];
+  const names = [`orcie-${v}.tar.gz`, `orcie-${v}-linux-x64`];
   const files = filesOf({ tag_name: `v${v}`, assets: names.map((name) => ({ name, browser_download_url: url(name) })) }, Object.fromEntries(names.map((n) => [n, SHA])));
   return splice(readFileSync(join(repo, "site/index.html"), "utf8"), render(files)) as string;
 }
@@ -94,7 +94,7 @@ describe("the cloud after a release (#845)", () => {
       now += 5000;
       const html = await home();
       expect(html).toContain("<h3 id=\"downloads\">Or download Orcie 0.1.242</h3>");
-      expect(html).toContain("/download/v0.1.242/orcie-0.1.242-darwin-arm64");
+      expect(html).toContain("/download/v0.1.242/orcie-0.1.242-linux-x64");
       expect(html).not.toContain("0.1.241");
     } finally { server.close(); c.store.close(); rmSync(dir, { recursive: true, force: true }); }
   });

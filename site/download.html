@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<!-- #643 part 2: the download page. Static: the site's CSP allows no scripts. Author: automapal-orcie-fe-3. -->
+<!-- #643 part 2: the download page. Static: the site's CSP allows no scripts. Author: automapal-orcie-fe-3. Server-only (owner #1172): [automapal-orcie-frontend] -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Download Orcie</title>
-<meta name="description" content="Install Orcie on macOS or Linux with one command, or with npm or Homebrew. Every download is checked against its sha256.">
+<meta name="description" content="Install Orcie on a Linux server with two commands. Every download is checked against its sha256.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f5bd3'/><circle cx='16' cy='16' r='6' fill='white'/></svg>">
 <style>
@@ -63,47 +63,28 @@
 
   <main id="main">
     <h1>Download Orcie</h1>
-    <p class="lead">Orcie runs on your own Mac or Linux machine. One command installs it, and checks the download against its sha256 before anything is written.</p>
+    <p class="lead">Orcie runs on a Linux server as a system service. Two commands install it and set it up, and the installer checks the download against its sha256 before anything is written.</p>
 
     <section aria-labelledby="install">
-      <h2 id="install">Install with one command</h2>
-      <p>On macOS or Linux, in a terminal:</p>
-      <pre tabindex="0" aria-label="Install command"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sh</code></pre>
-      <p>Then start it the first time:</p>
-      <pre tabindex="0" aria-label="First run"><code>orcie setup</code></pre>
-      <p class="muted">The installer picks the single binary for your machine when the release has one (it needs no Node.js), and otherwise the package, with Node.js 22.13 or newer kept in Orcie's own folder. It installs into your home folder and never changes the system.</p>
-
-      <h3>On a Linux server</h3>
-      <p>Run as root, it installs system-wide (<code>/opt/orcie</code>, with the command in <code>/usr/local/bin</code>):</p>
-      <pre tabindex="0" aria-label="Server install command"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh
-sudo orcie setup --name=&lt;name&gt; --port=&lt;port&gt;</code></pre>
+      <h2 id="install">Install on a Linux server</h2>
+      <p>Over SSH, on Ubuntu 22.04 or 24.04 or Debian 12 (x86_64 or arm64):</p>
+      <pre tabindex="0" aria-label="Server install commands"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh
+sudo orcie setup</code></pre>
+      <p class="muted">The installer puts Orcie in <code>/opt/orcie</code> and the command in <code>/usr/local/bin</code>. <code>sudo orcie setup</code> sets it up as a headless system service. Real agents need Docker running, and a Claude, ChatGPT or Gemini account, or an OpenRouter key.</p>
 
       <h3>Where GitHub can't be reached</h3>
       <p>The installer falls back to the Orcie mirror by itself. To use the mirror from the start:</p>
-      <pre tabindex="0" aria-label="Mirror install command"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | ORCIE_MIRROR=automapal sh</code></pre>
+      <pre tabindex="0" aria-label="Mirror install command"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | ORCIE_MIRROR=automapal sudo sh</code></pre>
       <p class="muted">From the mirror it installs only what the release's checksum list names, and only if that list is signed by the Orcie release key (below).</p>
-    </section>
-
-    <section aria-labelledby="other">
-      <h2 id="other">Other ways to install</h2>
-      <h3>npm (macOS, Linux, Windows)</h3>
-      <pre tabindex="0" aria-label="npm install command"><code>npm install -g @automapal/orcie
-orcie setup</code></pre>
-      <h3>Homebrew (macOS)</h3>
-      <pre tabindex="0" aria-label="Homebrew install command"><code>brew install --cask automapal/tap/orcie
-orcie setup</code></pre>
-      <p class="muted">You need a container engine running for real agents (Docker Desktop, Docker Engine, Colima or OrbStack), and a Claude, ChatGPT or Gemini account, or an OpenRouter key.</p>
     </section>
 
     <section aria-labelledby="files">
       <h2 id="files">Release files</h2>
       <p>Every release is on <a href="https://github.com/automapal/orcie-releases/releases">GitHub (orcie-releases)</a>. Each file has a <code>.sha256</code> beside it.</p>
       <table>
-        <caption class="muted" style="text-align:left;padding-bottom:6px;">Files in release X.Y.Z. A release may not have a single binary for every machine yet; the installer then uses the package.</caption>
+        <caption class="muted" style="text-align:left;padding-bottom:6px;">Files in release X.Y.Z. A release may not have a single binary for every server yet; the installer then uses the package.</caption>
         <thead><tr><th scope="col">Machine</th><th scope="col">File</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Mac, Apple silicon</th><td><code>orcie-X.Y.Z-darwin-arm64</code></td></tr>
-          <tr><th scope="row">Mac, Intel</th><td><code>orcie-X.Y.Z-darwin-x64</code></td></tr>
           <tr><th scope="row">Linux, x86_64</th><td><code>orcie-X.Y.Z-linux-x64</code></td></tr>
           <tr><th scope="row">Linux, arm64</th><td><code>orcie-X.Y.Z-linux-arm64</code></td></tr>
           <tr><th scope="row">Any (needs Node.js 22.13+)</th><td><code>orcie-X.Y.Z.tar.gz</code></td></tr>
@@ -121,8 +102,8 @@ curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz
 curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz.sha256
 sha256sum -c orcie-$v.tar.gz.sha256        # must say: OK
 tar -xzf orcie-$v.tar.gz
-sh orcie-$v/install.sh --version $v</code></pre>
-      <p class="muted">On a Mac, use <code>shasum -a 256 -c</code> in place of <code>sha256sum -c</code>.</p>
+sudo sh orcie-$v/install.sh --version $v</code></pre>
+      <p class="muted">Then run <code>sudo orcie setup</code>, as above.</p>
       <div class="card">
         <h3 style="margin-top:0">The Orcie release key</h3>
         <p>The installer's first line names the key it pins. It must be this one:</p>

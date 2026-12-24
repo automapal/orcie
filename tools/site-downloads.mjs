@@ -11,12 +11,14 @@
 //
 // Asset names follow scripts/install.sh (#643 part 2): orcie-<version>-<darwin|linux>-<arm64|x64> for the single binaries,
 // orcie-<version>.tar.gz for the package, each with a .sha256 beside it. A machine whose binary isn't in the release yet gets
-// no button, and the section says the installer uses the package there.
+// no button, and the section says the installer uses the package there. Owner #1172: the page shows only the Linux server
+// install, so only the linux-* rows are drawn; MACHINES stays install.sh's full set. [automapal-orcie-frontend]
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export const REPO = "automapal/orcie-releases";
-export const INSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sh";
+// owner #1172: the site shows only the server install (D147: `sudo orcie setup` on Linux is the server setup).
+export const INSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup";
 export const START = "<!-- downloads:start (written by tools/site-downloads.mjs; edit that, not this) -->";
 export const END = "<!-- downloads:end -->";
 /** The machines, in the order the page shows them, with install.sh's platform-arch names. */
@@ -63,15 +65,15 @@ export function render(files) {
     `  <div class="wrap">`,
     `    <div class="install">`,
     `      <h2>Install</h2>`,
-    `      <p class="lead" style="margin: 0 auto 18px;">On macOS or Linux, one command installs Orcie and checks the download against its sha256 first:</p>`,
-    `      <pre tabindex="0" aria-label="Install command"><code>${esc(INSTALL)}</code></pre>`,
+    `      <p class="lead" style="margin: 0 auto 18px;">On a Linux server, two commands install Orcie as a system service. The installer checks the download against its sha256 first:</p>`,
+    `      <pre tabindex="0" aria-label="Server install commands"><code>${esc(INSTALL)}</code></pre>`,
     `      <h3 id="downloads">Or download Orcie ${esc(version)}</h3>`,
     `      <ul class="downloads" aria-labelledby="downloads">`,
-    ...files.binaries.map((b) => row(b.label, b.file, `No single binary in ${version} yet: the installer uses the package.`)),
+    ...files.binaries.filter((b) => b.id.startsWith("linux-")).map((b) => row(b.label, b.file, `No single binary in ${version} yet: the installer uses the package.`)),
     row("Package, needs Node.js", files.package, `No package in ${version}.`),
     `      </ul>`,
-    `      <p class="soon">Check a file with <code>shasum -a 256 &lt;file&gt;</code> (macOS) or <code>sha256sum &lt;file&gt;</code> (Linux). ` +
-      `<a href="https://github.com/${REPO}/releases/tag/v${esc(version)}">All files in ${esc(version)}</a> · <a href="/download">More ways to install</a></p>`,
+    `      <p class="soon">Check a file with <code>sha256sum &lt;file&gt;</code>. ` +
+      `<a href="https://github.com/${REPO}/releases/tag/v${esc(version)}">All files in ${esc(version)}</a> · <a href="/download">Install details</a></p>`,
     `    </div>`,
     `  </div>`,
     `</section>`,

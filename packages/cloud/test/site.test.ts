@@ -36,13 +36,17 @@ describe("site/download.html", () => {
   });
   it("names the installer's own address and the key fingerprint install.sh pins", () => {
     const html = page(), sh = readFileSync(join(repo, "scripts/install.sh"), "utf8");
-    expect(html).toContain("curl -fsSL https://orcie.automapal.com/releases/install.sh | sh");
-    expect(html).toContain("| ORCIE_MIRROR=automapal sh");
+    // owner #1172: only the server install, as two lines, and no desktop, npm or Homebrew way. [automapal-orcie-frontend]
+    expect(html).toContain("<code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup</code>");
+    expect(html.match(/install\.sh \| sudo sh\nsudo orcie setup/g)).toHaveLength(1);
+    expect(html).toContain("| ORCIE_MIRROR=automapal sudo sh</code>");
+    expect(html).toContain("sudo sh orcie-$v/install.sh --version $v</code>");
+    expect(html).not.toMatch(/\| sh\b|npm install|brew install|--name=|--port=|Mac\b|macOS|Windows|darwin/);
     const fp = /^RELEASE_KEY_FP="([^"]+)"/m.exec(sh)?.[1];
     expect(fp).toBeTruthy();
     expect(html).toContain(`<code>${fp}</code>`);
     expect(sh).toContain('bname="orcie-$VERSION-$plat-$narch"'); // the binary names in the page's table
-    for (const p of ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"]) expect(html).toContain(`orcie-X.Y.Z-${p}`);
+    for (const p of ["linux-x64", "linux-arm64"]) expect(html).toContain(`orcie-X.Y.Z-${p}`);
   });
 });
 
@@ -53,19 +57,20 @@ describe("site/index.html downloads", () => {
   it("has the one-liner, the four machines and a sha256 for each file it offers, with no script", () => {
     const html = page();
     const s = html.slice(html.indexOf("<!-- downloads:start"), html.indexOf("<!-- downloads:end -->"));
-    expect(s).toContain("curl -fsSL https://orcie.automapal.com/releases/install.sh | sh");
-    for (const l of ["macOS, Apple silicon", "macOS, Intel", "Linux, x86_64", "Linux, arm64"]) expect(s).toContain(l);
+    expect(s).toContain("<code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup</code>");
+    for (const l of ["Linux, x86_64", "Linux, arm64"]) expect(s).toContain(l);
+    expect(s).not.toMatch(/\| sh\b|macOS|darwin/);
     const links = [...s.matchAll(/<a class="btn dl-btn" href="([^"]+)"[^>]*>.*?<\/a><span class="dl-sum">.*?<code>([0-9a-f]{64})<\/code>/g)];
     expect(links.length).toBeGreaterThan(0);
-    for (const [, href] of links) expect(href).toMatch(/^https:\/\/github\.com\/automapal\/orcie-releases\/releases\/download\/v\d+\.\d+\.\d+\/orcie-\d+\.\d+\.\d+(\.tar\.gz|-(darwin|linux)-(arm64|x64))$/);
+    for (const [, href] of links) expect(href).toMatch(/^https:\/\/github\.com\/automapal\/orcie-releases\/releases\/download\/v\d+\.\d+\.\d+\/orcie-\d+\.\d+\.\d+(\.tar\.gz|-linux-(arm64|x64))$/);
     expect(links.length).toBe((s.match(/class="btn dl-btn"/g) ?? []).length); // every button has its sha256
     expect(html).not.toMatch(/<script|\son[a-z]+=|javascript:/i);
     expect(html).not.toContain("Coming soon");
   });
-  it("says it runs on your own computer, macOS or Linux, not only a Mac", () => {
+  it("says it runs on your own Linux server, with no Mac or Windows wording (owner #1172)", () => {
     const html = page();
-    expect(html).toContain("<h1>A team of AI agents, running on your own computer.</h1>");
-    expect(html).toContain("Early access · macOS and Linux");
-    expect(html).not.toMatch(/<title>[^<]*Mac<\/title>|<h1>[^<]*Mac[^<]*<\/h1>/);
+    expect(html).toContain("<h1>A team of AI agents, running on your own server.</h1>");
+    expect(html).toContain("Early access · Linux server");
+    expect(html.replace(/BlinkMacSystemFont/g, "")).not.toMatch(/\bMac\b|macOS|Windows/);
   });
 });

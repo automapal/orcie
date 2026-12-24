@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Orcie: a team of AI agents on your own computer</title>
-<meta name="description" content="Orcie runs a team of AI agents on your own computer, on macOS or Linux. Chat with them in rooms, give each one its own browser, and keep your passwords yours.">
+<title>Orcie: a team of AI agents on your own server</title>
+<meta name="description" content="Orcie runs a team of AI agents on your own Linux server. Chat with them in rooms, give each one its own browser, and keep your passwords yours.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f5bd3'/><circle cx='16' cy='16' r='6' fill='white'/></svg>">
 <style>
@@ -84,9 +84,9 @@
   </header>
 
   <div class="hero">
-    <span class="pill">Early access · macOS and Linux</span>
-    <h1>A team of AI agents, running on your own computer.</h1>
-    <p>Hire agents, chat with them in rooms, and let them work in their own browsers. Your agents and your data stay on your computer, and your passwords stay yours.</p>
+    <span class="pill">Early access · Linux server</span>
+    <h1>A team of AI agents, running on your own server.</h1>
+    <p>Hire agents, chat with them in rooms, and let them work in their own browsers. Your agents and your data stay on your server, and your passwords stay yours.</p>
     <div class="cta">
       <a class="btn primary" href="#install">Download</a>
       <a class="btn" href="#features">See what it does</a>
@@ -103,7 +103,7 @@
       <div class="card"><span class="icon">🧑&#x200D;💼</span><h3>Hire agents with a role</h3><p>Give each agent a profile, skills and a starting memory. They remember what matters and pick up where they left off.</p></div>
       <div class="card"><span class="icon">🌐</span><h3>Their own browser</h3><p>Each agent gets its own browser. Watch it live, take control when it needs a hand, then hand it back.</p></div>
       <div class="card"><span class="icon">🧠</span><h3>Claude or ChatGPT</h3><p>Sign in with the Claude or ChatGPT account you already have, and choose a model per agent.</p></div>
-      <div class="card"><span class="icon">📦</span><h3>Isolated by design</h3><p>Every agent runs in its own container on your Mac, with only the folders and sites you allow.</p></div>
+      <div class="card"><span class="icon">📦</span><h3>Isolated by design</h3><p>Every agent runs in its own container on your server, with only the folders and sites you allow.</p></div>
       <div class="card"><span class="icon">🔐</span><h3>Two-step sign-in</h3><p>Orcie itself is protected with two-step sign-in, and every sensitive action is written to an audit log.</p></div>
     </div>
   </div>
@@ -115,7 +115,7 @@
       <h2>Your passwords stay yours</h2>
       <p class="lead">Grant an agent a password for one site. It can sign in there, and nothing else.</p>
       <ul class="checks">
-        <li>Passwords are encrypted on your Mac and never shown in chat.</li>
+        <li>Passwords are encrypted on your server and never shown in chat.</li>
         <li>Each password works only on its own sign-in site.</li>
         <li>While a password is in use, the agent can't run commands, save files or reach other sites.</li>
         <li>You decide which agent gets which password, and can take it back any time.</li>
@@ -134,17 +134,16 @@
   <div class="wrap">
     <div class="install">
       <h2>Install</h2>
-      <p class="lead" style="margin: 0 auto 18px;">On macOS or Linux, one command installs Orcie and checks the download against its sha256 first:</p>
-      <pre tabindex="0" aria-label="Install command"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sh</code></pre>
+      <p class="lead" style="margin: 0 auto 18px;">On a Linux server, two commands install Orcie as a system service. The installer checks the download against its sha256 first:</p>
+      <pre tabindex="0" aria-label="Server install commands"><code>curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh
+sudo orcie setup</code></pre>
       <h3 id="downloads">Or download Orcie 0.1.248</h3>
       <ul class="downloads" aria-labelledby="downloads">
-        <li class="dl dl-none"><span class="dl-label">macOS, Apple silicon</span><span class="dl-sum muted">No single binary in 0.1.248 yet: the installer uses the package.</span></li>
-        <li class="dl dl-none"><span class="dl-label">macOS, Intel</span><span class="dl-sum muted">No single binary in 0.1.248 yet: the installer uses the package.</span></li>
         <li class="dl dl-none"><span class="dl-label">Linux, x86_64</span><span class="dl-sum muted">No single binary in 0.1.248 yet: the installer uses the package.</span></li>
         <li class="dl dl-none"><span class="dl-label">Linux, arm64</span><span class="dl-sum muted">No single binary in 0.1.248 yet: the installer uses the package.</span></li>
         <li class="dl"><a class="btn dl-btn" href="https://github.com/automapal/orcie-releases/releases/download/v0.1.248/orcie-0.1.248.tar.gz" download>Package, needs Node.js<span class="dl-name">orcie-0.1.248.tar.gz</span></a><span class="dl-sum"><span class="muted">sha256</span> <code>9b20d88737f1f25b77189265bbeacce5875265daee852bf3cbfa02c470ce8da3</code></span></li>
       </ul>
-      <p class="soon">Check a file with <code>shasum -a 256 &lt;file&gt;</code> (macOS) or <code>sha256sum &lt;file&gt;</code> (Linux). <a href="https://github.com/automapal/orcie-releases/releases/tag/v0.1.248">All files in 0.1.248</a> · <a href="/download">More ways to install</a></p>
+      <p class="soon">Check a file with <code>sha256sum &lt;file&gt;</code>. <a href="https://github.com/automapal/orcie-releases/releases/tag/v0.1.248">All files in 0.1.248</a> · <a href="/download">Install details</a></p>
     </div>
   </div>
 </section>
