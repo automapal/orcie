@@ -114,6 +114,10 @@ test("#635: a sign-in survives the idle sweep and a fresh Chromium on the same p
   // Two cold starts of full Chromium: a startup cost, not a speed claim. Under CI load (load average ~36-49) one start took
   // longer than Playwright's 30 s launch default, so the lease failed; each launch gets 120 s, the cookie commit up to 90 s, and the test 420 s.
   test.setTimeout(420_000);
+  // The sidecar's Chromium only runs in the Linux container (packages/browser/Dockerfile), so this restart is tested on Linux.
+  // On macOS the fresh Chromium did not send the cookie although it was on disk (3 of 3 runs, 12-24): Mac Chromium keeps its
+  // cookies under the Keychain, a different store from the container's, so a Mac run says nothing about the container.
+  test.skip(process.platform !== "linux", "the browser sidecar's Chromium runs only in the Linux container");
   const profile = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "p635-restart-"));
   let now = Date.parse("2026-12-24T10:00:00Z");
   let ctx: BrowserContext | undefined;
