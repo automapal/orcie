@@ -38,11 +38,13 @@ function useDoctor(api: DoctorApi, onSignedOut: () => void) {
   const busyRef = useRef(false);
   const [error, setError] = useState(false);
   // #304 [automapal-orcie-fe-2]: Run again stays focusable while it runs (aria-disabled); a second press does nothing.
-  const run = useCallback(async () => {
-    if (busyRef.current) return;
+  // Board #232 [automapal-orcie-fe-4]: it resolves with what this run found (null: it didn't run or failed), so a run the
+  // owner asked for can say how it went.
+  const run = useCallback(async (): Promise<DoctorCheck[] | null> => {
+    if (busyRef.current) return null;
     busyRef.current = true; setBusy(true); setError(false);
-    try { setChecks(typeof api.doctor === "function" ? await api.doctor() : undefined); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(true); setChecks((c) => c ?? []); } }
+    try { const got = typeof api.doctor === "function" ? await api.doctor() : undefined; setChecks(got); return got ?? null; }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(true); setChecks((c) => c ?? []); } return null; }
     finally { busyRef.current = false; setBusy(false); }
   }, [api, onSignedOut]);
   useEffect(() => { void run(); }, [run]);
@@ -66,7 +68,7 @@ function CheckRow({ c, onAction, busy }: { c: DoctorCheck; onAction: (c: DoctorC
   );
 }
 
-function useActions(api: DoctorApi, run: () => Promise<void>, onOpenProviders: (() => void) | undefined, onSignedOut: () => void) {
+function useActions(api: DoctorApi, run: () => Promise<unknown>, onOpenProviders: (() => void) | undefined, onSignedOut: () => void) {
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [acting, setActing] = useState(false);
   const actingRef = useRef(false);
@@ -92,13 +94,26 @@ function useActions(api: DoctorApi, run: () => Promise<void>, onOpenProviders: (
   return { note, acting, act };
 }
 
+const problemsOf = (checks: readonly DoctorCheck[]) => checks.filter((c) => c.level !== "ok").sort((a, b) => (a.level === b.level ? 0 : a.level === "fail" ? -1 : 1));
+
+/** Board #232 [automapal-orcie-fe-4]: what a run the owner asked for found, for a screen reader (the list changes in place,
+ * and a failed run already says so in its alert). */
+function resultWords(checks: readonly DoctorCheck[]): string[] {
+  const problems = problemsOf(checks);
+  const ok = checks.length - problems.length;
+  if (problems.length === 0) return [DOCTOR_TEXT.allOk(ok)];
+  return [problems.some((c) => c.level === "fail") ? DOCTOR_TEXT.homeTitle : DOCTOR_TEXT.homeWarn, ...(ok > 0 ? [DOCTOR_TEXT.okCount(ok)] : [])];
+}
+
 /** Settings: every check, problems first, with Run again. Hidden while the server doesn't serve /api/doctor. */
 export function DoctorSection({ api, onSignedOut, onOpenProviders }: { api: DoctorApi; onSignedOut: () => void; onOpenProviders?: (() => void) | undefined }) {
   const tr = useT();
   const { checks, busy, error, run } = useDoctor(api, onSignedOut);
   const { note, acting, act } = useActions(api, run, onOpenProviders, onSignedOut);
+  const [said, setSaid] = useState<string[]>([]);
+  const again = () => { if (acting || busy) return; setSaid([]); void run().then((got) => { if (got) setSaid(resultWords(got)); }); };
   if (checks === undefined) return null;
-  const problems = (checks ?? []).filter((c) => c.level !== "ok").sort((a, b) => (a.level === b.level ? 0 : a.level === "fail" ? -1 : 1));
+  const problems = problemsOf(checks ?? []);
   const ok = (checks ?? []).filter((c) => c.level === "ok");
   return (
     <div className="doctor" data-testid="doctor-section" id="doctor-section">
@@ -112,7 +127,8 @@ export function DoctorSection({ api, onSignedOut, onOpenProviders }: { api: Doct
           <ul className="doctor-list" data-testid="doctor-passed">{ok.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul></details> : null}
       </>}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="doctor-note">{withCode(note.text)}</p> : null}
-      <div className="row"><button type="button" data-testid="doctor-run" aria-disabled={busy || acting} onClick={() => { if (!acting) void run(); }}>{busy ? tr("doctor.checking") : tr("doctor.runAgain")}</button></div>
+      <p className="sr-only" role="status" data-testid="doctor-announce">{said.map((w, i) => <span key={i}>{w} </span>)}</p>
+      <div className="row"><button type="button" data-testid="doctor-run" aria-disabled={busy || acting} onClick={again}>{busy ? tr("doctor.checking") : tr("doctor.runAgain")}</button></div>
     </div>
   );
 }
@@ -122,17 +138,33 @@ export function DoctorHomeBanner({ api, onSignedOut, onOpenProviders }: { api: D
   const tr = useT();
   const { checks, busy, run } = useDoctor(api, onSignedOut);
   const { note, acting, act } = useActions(api, run, onOpenProviders, onSignedOut);
-  const problems = (checks ?? []).filter((c) => c.level !== "ok").sort((a, b) => (a.level === b.level ? 0 : a.level === "fail" ? -1 : 1));
-  if (problems.length === 0 && !note) return null;
+  // Board #232 [automapal-orcie-fe-4]: Check again that finds nothing wrong takes the banner, and the focused button, away.
+  // Focus goes to the page's title (the banner sits in Get started, under it) and a status that stays says all passed.
+  const box = useRef<HTMLDivElement>(null);
+  const [cleared, setCleared] = useState("");
+  const again = () => {
+    if (acting || busy) return;
+    const host = box.current?.parentElement;
+    setCleared("");
+    void run().then((got) => {
+      if (!got || problemsOf(got).length > 0) return;
+      setCleared(DOCTOR_TEXT.allOk(got.length));
+      if (host?.contains(document.activeElement) || document.activeElement === document.body) host?.querySelector<HTMLElement>("h1[tabindex]")?.focus();
+    });
+  };
+  const problems = problemsOf(checks ?? []);
   const failing = problems.some((c) => c.level === "fail");
-  return (
-    <div className={`notice doctor-home${failing ? " fail" : ""}`} data-testid="doctor-home" role="region" aria-label={tr("doctor.title")}>
+  const status = <p className="sr-only" role="status" data-testid="doctor-home-cleared">{cleared}</p>;
+  const shown = problems.length > 0 || !!note;
+  return (<>
+    {status}
+    {shown ? <div className={`notice doctor-home${failing ? " fail" : ""}`} data-testid="doctor-home" role="region" aria-label={tr("doctor.title")} ref={box}>
       {problems.length > 0 ? <>
         <b data-testid="doctor-home-title">{failing ? DOCTOR_TEXT.homeTitle : DOCTOR_TEXT.homeWarn}</b>
         <ul className="doctor-list">{problems.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul>
       </> : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="doctor-note">{withCode(note.text)}</p> : null}
-      <div className="row"><button type="button" data-testid="doctor-home-run" aria-disabled={busy || acting} onClick={() => { if (!acting) void run(); }}>{busy ? tr("doctor.checking") : tr("doctor.checkAgain")}</button></div>
-    </div>
-  );
+      <div className="row"><button type="button" data-testid="doctor-home-run" aria-disabled={busy || acting} onClick={again}>{busy ? tr("doctor.checking") : tr("doctor.checkAgain")}</button></div>
+    </div> : null}
+  </>);
 }

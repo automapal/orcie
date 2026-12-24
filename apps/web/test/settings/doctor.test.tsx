@@ -103,3 +103,60 @@ describe("Doctor on Home (item 4)", () => {
     await waitFor(() => expect(container.querySelector("[data-testid=doctor-home]")).toBeNull());
   });
 });
+
+// Board #232 [automapal-orcie-fe-4]: the result of a run the owner asked for is said, and Check again that clears the Home banner
+// leaves focus on the page's title, not <body>.
+describe("Doctor a11y (board #232)", () => {
+  it("Settings: Run again says what it found in a status that was there before", async () => {
+    const doctor = vi.fn().mockResolvedValueOnce([OK]).mockResolvedValueOnce([OK, WARN]).mockResolvedValueOnce([FAIL]).mockResolvedValueOnce([OK, OK]);
+    render(<DoctorSection api={fake([], { doctor } as Partial<Api>)} onSignedOut={vi.fn()} />);
+    await screen.findByTestId("doctor-summary");
+    const say = screen.getByTestId("doctor-announce");
+    expect(say).toHaveAttribute("role", "status");
+    expect(say.textContent).toBe(""); // the first load says nothing
+    fireEvent.click(screen.getByTestId("doctor-run"));
+    await waitFor(() => expect(say.textContent).toBe(`${DOCTOR_TEXT.homeWarn} ${DOCTOR_TEXT.okCount(1)} `));
+    fireEvent.click(screen.getByTestId("doctor-run"));
+    await waitFor(() => expect(say.textContent).toBe(`${DOCTOR_TEXT.homeTitle} `));
+    fireEvent.click(screen.getByTestId("doctor-run"));
+    await waitFor(() => expect(say.textContent).toBe(`${DOCTOR_TEXT.allOk(2)} `));
+    expect(screen.getByTestId("doctor-announce")).toBe(say);
+  });
+  it("Settings: a busy Run again does nothing and stays a focusable button", async () => {
+    let done: (v: DoctorCheck[]) => void = () => {};
+    const doctor = vi.fn().mockResolvedValueOnce([OK]).mockImplementationOnce(() => new Promise((r) => { done = r; }));
+    render(<DoctorSection api={fake([], { doctor } as Partial<Api>)} onSignedOut={vi.fn()} />);
+    const b = await screen.findByTestId("doctor-run");
+    await waitFor(() => expect(b).toHaveAttribute("aria-disabled", "false"));
+    fireEvent.click(b);
+    await waitFor(() => expect(b).toHaveAttribute("aria-disabled", "true"));
+    expect(b).not.toBeDisabled();
+    fireEvent.click(b);
+    expect(doctor).toHaveBeenCalledTimes(2);
+    done([OK]);
+    await waitFor(() => expect(screen.getByTestId("doctor-announce").textContent).toBe(`${DOCTOR_TEXT.allOk(1)} `));
+  });
+  it("Home: Check again that clears the banner puts focus on the title and says all passed", async () => {
+    const doctor = vi.fn().mockResolvedValueOnce([FAIL]).mockResolvedValueOnce([{ ...FAIL, level: "ok" }, OK]);
+    render(<section><h1 tabIndex={-1} data-testid="title">Home</h1><DoctorHomeBanner api={fake([], { doctor } as Partial<Api>)} onSignedOut={vi.fn()} /></section>);
+    const status = screen.getByTestId("doctor-home-cleared");
+    expect(status).toHaveAttribute("role", "status");
+    const b = await screen.findByTestId("doctor-home-run");
+    b.focus();
+    fireEvent.click(b);
+    await waitFor(() => expect(screen.queryByTestId("doctor-home")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("title")));
+    expect(screen.getByTestId("doctor-home-cleared")).toBe(status);
+    expect(status.textContent).toBe(DOCTOR_TEXT.allOk(2));
+  });
+  it("Home: Check again that still finds problems keeps focus on the button", async () => {
+    const doctor = vi.fn().mockResolvedValueOnce([FAIL]).mockResolvedValueOnce([FAIL, WARN]);
+    render(<section><h1 tabIndex={-1}>Home</h1><DoctorHomeBanner api={fake([], { doctor } as Partial<Api>)} onSignedOut={vi.fn()} /></section>);
+    const b = await screen.findByTestId("doctor-home-run");
+    b.focus();
+    fireEvent.click(b);
+    await waitFor(() => expect(screen.getAllByTestId("doctor-check")).toHaveLength(2));
+    expect(document.activeElement).toBe(screen.getByTestId("doctor-home-run"));
+    expect(screen.getByTestId("doctor-home-cleared").textContent).toBe("");
+  });
+});
