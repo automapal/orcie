@@ -594,6 +594,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .audit-what small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
 .audit-agent { color: var(--muted); }
 .audit-more { margin: 12px 0; font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.audit-more[aria-disabled="true"] { cursor: progress; }
 @media (max-width: 600px) { .audit-row { grid-template-columns: 1fr; gap: 2px; } }
 
 /* Reminders and promises (U7) */

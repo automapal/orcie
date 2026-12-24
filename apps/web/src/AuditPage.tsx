@@ -1,6 +1,6 @@
 // The owner's audit log (web-ui-parity U11), from GET /api/audit: newest first, a filter by area, and Load older.
 // Adapted under D38 from the earlier Orcie audit view: plain JSX and CSS classes only. `detail` is shown as text, never markup.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useFocusOnOpen } from "./focusOnOpen";
 import { SignedOutError, type Api } from "./api";
 import type { AuditEntry } from "./contract";
@@ -12,6 +12,7 @@ import { t, useT, type TKey } from "./i18n";
 import { formatDate, FULL } from "./i18n/dates";
 
 const PAGE = 100;
+const TABS = ["changes", "calls"] as const;
 
 /** Areas the owner can filter by; each is a kind prefix the server matches. */
 export const AUDIT_AREAS: readonly { id: string; label: TKey }[] = [
@@ -151,19 +152,48 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
     request: (id) => extra.requests.get(id),
   };
 
-  const load = useCallback(async (kind: string, before: number | undefined) => {
+  const load = useCallback(async (kind: string, before: number | undefined): Promise<readonly AuditEntry[] | undefined> => {
     setLoading(true); setError(undefined);
     try {
       const page = await api.audit({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(kind ? { kind } : {}) });
       setEntries((old) => (before === undefined ? page : [...old, ...page.filter((e) => !old.some((o) => o.id === e.id))]));
       setMore(page.length === PAGE);
+      return page;
     } catch (e) {
-      if (e instanceof SignedOutError) { onSignedOut(); return; }
+      if (e instanceof SignedOutError) { onSignedOut(); return undefined; }
       setError(t("audit.loadError"));
+      return undefined;
     } finally { setLoading(false); }
   }, [api, onSignedOut]);
 
   useEffect(() => { void load(area, undefined); }, [area, load]);
+
+  // Tabs follow the ARIA tabs pattern: one tab in the Tab order, arrows / Home / End move between them and select.
+  const ids = useId();
+  const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const at = TABS.indexOf(tab);
+    const next = e.key === "ArrowRight" ? TABS[(at + 1) % TABS.length] : e.key === "ArrowLeft" ? TABS[(at + TABS.length - 1) % TABS.length]
+      : e.key === "Home" ? TABS[0] : e.key === "End" ? TABS[TABS.length - 1] : undefined;
+    if (!next) return;
+    e.preventDefault();
+    setTab(next);
+    document.getElementById(`${ids}-tab-${next}`)?.focus();
+  };
+
+  // Load older keeps focus: the button stays focusable while it loads (aria-disabled, not disabled, which drops focus to
+  // the page), and when the last page has come in and the button goes away, focus moves to the first row that arrived.
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const firstNewRef = useRef<HTMLLIElement>(null);
+  const [firstNew, setFirstNew] = useState<number | undefined>(undefined);
+  const loadOlder = () => {
+    if (loading) return;
+    const seen = new Set(entries.map((e) => e.id));
+    setFirstNew(undefined);
+    void load(area, entries[entries.length - 1]?.id).then((page) => setFirstNew(page?.find((e) => !seen.has(e.id))?.id));
+  };
+  useEffect(() => {
+    if (firstNew !== undefined && !moreRef.current) firstNewRef.current?.focus();
+  }, [firstNew, more]);
 
   return (
     <section className="admin audit-page" data-testid="audit-page" aria-label={tr("audit.title")}>
@@ -172,16 +202,18 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
         {tr("audit.title")}
       </h1>
       {toolCalls ? (
-        <div className="audit-tabs" role="tablist" aria-label={tr("audit.views")}>
-          <button type="button" role="tab" className="chip" data-testid="audit-tab-changes" aria-selected={tab === "changes"} onClick={() => setTab("changes")}>{tr("audit.tab.changes")}</button>
-          <button type="button" role="tab" className="chip" data-testid="audit-tab-calls" aria-selected={tab === "calls"} onClick={() => setTab("calls")}>{tr("audit.tab.calls")}</button>
+        <div className="audit-tabs" role="tablist" aria-label={tr("audit.views")} onKeyDown={onTabKey}>
+          {TABS.map((id) => (
+            <button key={id} type="button" role="tab" className="chip" id={`${ids}-tab-${id}`} data-testid={`audit-tab-${id}`} aria-selected={tab === id} aria-controls={`${ids}-panel`} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>{tr(id === "changes" ? "audit.tab.changes" : "audit.tab.calls")}</button>
+          ))}
         </div>
       ) : null}
+      <div {...(toolCalls ? { role: "tabpanel", id: `${ids}-panel`, "aria-labelledby": `${ids}-tab-${tab}` } : {})} className="audit-panel" data-testid="audit-panel">
       {tab === "calls" && toolCalls ? toolCalls : <>
       <p className="admin-sub page-lead">{tr("audit.lead")}</p>
       <div className="audit-filters" role="group" aria-label={tr("audit.show")}>
         {AUDIT_AREAS.map((a) => (
-          <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => setArea(a.id)}>{tr(a.label)}</button>
+          <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => { setFirstNew(undefined); setArea(a.id); }}>{tr(a.label)}</button>
         ))}
       </div>
       {error ? <p className="error" role="alert" data-testid="audit-error">{error}</p> : null}
@@ -191,7 +223,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
           const agent = e.agentId ? names.agent(e.agentId) ?? tr("audit.deleted") : undefined;
           const conv = e.conversationId ? names.room(e.conversationId) : undefined;
           return (
-            <li key={e.id} className={isWarning(e.kind) ? "audit-row warn" : "audit-row"} data-testid="audit-row" data-kind={e.kind}>
+            <li key={e.id} ref={e.id === firstNew ? firstNewRef : undefined} tabIndex={e.id === firstNew ? -1 : undefined} className={isWarning(e.kind) ? "audit-row warn" : "audit-row"} data-testid="audit-row" data-kind={e.kind}>
               <time dateTime={e.at} title={formatDate(e.at, FULL)}>{ago(e.at)}</time>
               <span className="audit-what">
                 <b>{auditWords(e.kind)}</b>
@@ -205,12 +237,13 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
         })}
       </ol>
       {more ? (
-        <button type="button" className="audit-more" data-testid="audit-more" disabled={loading} onClick={() => void load(area, entries[entries.length - 1]?.id)}>
+        <button type="button" className="audit-more" data-testid="audit-more" ref={moreRef} aria-disabled={loading || undefined} onClick={loadOlder}>
           {loading ? tr("common.loading") : tr("audit.loadOlder")}
         </button>
       ) : null}
       {loading && entries.length === 0 ? <p className="admin-note">{tr("common.loading")}</p> : null}
       </>}
+      </div>
     </section>
   );
 }
