@@ -114,6 +114,8 @@ tools/test-check-case-collisions.sh || fail "the case-collision check's own test
 tools/check-case-collisions.sh || fail "two tracked files collide on a case-insensitive disk (a Mac); rename one"
 tools/test-check-test-imports.sh || fail "the test-import check's own tests failed"
 tools/check-test-imports.sh || fail "a server test imports from outside its folder (#680); see the lines above"
+tools/test-check-test-resolve.sh || fail "the test-resolve check's own tests failed"
+node tools/check-test-resolve.mjs || fail "a test import does not resolve to one tracked file (QA-1 #916); see the lines above"
 [ ! -e tools/test-check-vm-units.sh ] || tools/test-check-vm-units.sh || fail "the VM unit check or its tests failed"
 tools/test-check-links.sh || fail "the link check's own tests failed"
 tools/test-check-notice-refs.sh || fail "the NOTICE reference check's own tests failed"
