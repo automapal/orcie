@@ -50,6 +50,21 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   const caretTo = useRef<number | undefined>(undefined);
   const selectTo = useRef<[number, number] | undefined>(undefined);
   const keyRef = useRef(draftKey);
+  // Board #232 [automapal-orcie-fe-4]: removing a chip takes its button away, and the Attach button disables itself once the
+  // message is full, so focus would fall to the page. A removed chip hands focus to the next chip's Remove (else the one
+  // before, else the text box); a full Attach and a sent message hand it to the text box.
+  const chips = useRef<HTMLUListElement>(null);
+  const attach = useRef<HTMLButtonElement>(null);
+  const refocusChip = useRef<number | undefined>(undefined);
+  // The chip's own text changes from "Uploading…" to its size or error, which a screen reader doesn't hear; this says it.
+  const [heard, setHeard] = useState("");
+  useEffect(() => {
+    const i = refocusChip.current;
+    if (i === undefined) return;
+    refocusChip.current = undefined;
+    const rest = chips.current?.querySelectorAll<HTMLButtonElement>('[data-testid="file-chip-remove"]') ?? [];
+    (rest[Math.min(i, rest.length - 1)] ?? box.current)?.focus();
+  }, [files]);
 
   // Switching conversations: park this draft, bring back the other one.
   useEffect(() => {
@@ -85,7 +100,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   const canSend = !disabled && !uploading && (text.trim().length > 0 || ready.length > 0) && left >= 0;
 
   // A different conversation starts with no files on the way.
-  useEffect(() => { setFiles([]); setLeftOut(0); }, [draftKey]);
+  useEffect(() => { setFiles([]); setLeftOut(0); setHeard(""); }, [draftKey]);
 
   async function addFiles(list: FileList | readonly File[] | null) {
     if (!list || !onUpload || disabled) return;
@@ -93,15 +108,23 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
     const all = Array.from(list);
     const picked = all.slice(0, Math.max(0, room));
     setLeftOut(all.length - picked.length);
+    if (picked.length >= room && document.activeElement === attach.current) box.current?.focus();
     for (const file of picked) {
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      if (file.size > FILE_LIMITS.maxBytes) { setFiles((f) => [...f, { key, name: file.name, size: file.size, state: "failed", error: t("upload.tooLarge") }]); continue; }
+      if (file.size > FILE_LIMITS.maxBytes) {
+        setFiles((f) => [...f, { key, name: file.name, size: file.size, state: "failed", error: t("upload.tooLarge") }]);
+        setHeard(t("composer.attachFailed", { name: displayFileName(file.name), error: t("upload.tooLarge") }));
+        continue;
+      }
       setFiles((f) => [...f, { key, name: file.name, size: file.size, state: "uploading" }]);
       try {
         const stored = await onUpload(file);
         setFiles((f) => f.map((c) => (c.key === key ? { ...c, state: "done", stored } : c)));
+        setHeard(t("composer.attached", { name: displayFileName(file.name) }));
       } catch (e) {
-        setFiles((f) => f.map((c) => (c.key === key ? { ...c, state: "failed", error: uploadErrorText(e) } : c)));
+        const error = uploadErrorText(e);
+        setFiles((f) => f.map((c) => (c.key === key ? { ...c, state: "failed", error } : c)));
+        setHeard(t("composer.attachFailed", { name: displayFileName(file.name), error }));
       }
     }
     if (picker.current) picker.current.value = "";
@@ -143,6 +166,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
     const names = ready.map((f) => f.name).join(", ");
     const body = text.trim() || (names.length <= 80 ? names : tr("composer.sentFiles", { count: ready.length }));
     if (ready.length > 0) onSend(body, ready.map((f) => f.id)); else onSend(body);
+    if (document.activeElement?.closest(".mbox-bar")) box.current?.focus();
     setFiles([]); setLeftOut(0);
     setText("");
     setMention(undefined);
@@ -185,16 +209,18 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
         onKeyDown={onKey}
         onPaste={(e) => { if (onUpload && e.clipboardData.files.length > 0) { e.preventDefault(); void addFiles(e.clipboardData.files); } }} />
       {files.length > 0 ? (
-        <ul className="mbox-files" data-testid={`${testIdPrefix}-files`}>
-          {files.map((f) => (
+        <ul ref={chips} className="mbox-files" data-testid={`${testIdPrefix}-files`} aria-label={tr("composer.files")}>
+          {files.map((f, i) => (
             <li key={f.key} className={`mbox-chip ${f.state}`} data-testid="file-chip" data-state={f.state}>
               <span className="mbox-chip-name">{displayFileName(f.name)}</span>
               <span className="mbox-chip-meta">{f.state === "uploading" ? tr("composer.uploading") : f.state === "failed" ? f.error : sizeText(f.size)}</span>
-              <button type="button" aria-label={tr("composer.remove", { name: displayFileName(f.name) })} data-testid="file-chip-remove" onClick={() => setFiles((all) => all.filter((x) => x.key !== f.key))}>×</button>
+              <button type="button" aria-label={tr("composer.remove", { name: displayFileName(f.name) })} data-testid="file-chip-remove"
+                onClick={() => { refocusChip.current = i; setFiles((all) => all.filter((x) => x.key !== f.key)); }}>×</button>
             </li>
           ))}
         </ul>
       ) : null}
+      <span className="sr-only" role="status" data-testid={`${testIdPrefix}-file-status`}>{heard}</span>
       {leftOut > 0 ? <p className="mbox-note" role="status" data-testid={`${testIdPrefix}-left-out`}>{tr("composer.leftOut", { count: leftOut, max: FILE_LIMITS.attachmentsPerMessage })}</p> : null}
       <div className="mbox-bar">
         <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-bold`} title={tr("composer.bold")} aria-label={tr("composer.bold")} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("**")}>
@@ -205,7 +231,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
         </button>
         {onUpload ? (
           <>
-            <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-attach`} title={tr("composer.attach.title")} aria-label={tr("composer.attach")} disabled={disabled || files.length >= FILE_LIMITS.attachmentsPerMessage} onClick={() => picker.current?.click()}>
+            <button ref={attach} type="button" className="mbox-tool" data-testid={`${testIdPrefix}-attach`} title={tr("composer.attach.title")} aria-label={tr("composer.attach")} disabled={disabled || files.length >= FILE_LIMITS.attachmentsPerMessage} onClick={() => picker.current?.click()}>
               <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.3-8.3" /></svg>
             </button>
             <input ref={picker} type="file" multiple hidden data-testid={`${testIdPrefix}-file`} onChange={(e) => void addFiles(e.target.files)} />

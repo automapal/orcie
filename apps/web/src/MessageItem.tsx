@@ -143,7 +143,9 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               const size = typeof a.size === "number" ? sizeText(a.size) : undefined;
               if (inline) return (
                 <li key={i} className="post-file-image" data-testid="attachment">
-                  <a href={href} target="_blank" rel="noopener noreferrer" title={tr("msg.openFull", { name })}><img src={href} alt={name} loading="lazy" /></a>
+                  {/* Board #232 [automapal-orcie-fe-4]: the picture and its caption are the same link, so a keyboard or screen
+                      reader meets it once, on the caption; the picture stays a click target. */}
+                  <a href={href} target="_blank" rel="noopener noreferrer" title={tr("msg.openFull", { name })} tabIndex={-1} aria-hidden="true" data-testid="attachment-image"><img src={href} alt={name} loading="lazy" /></a>
                   <span className="file-cap"><a href={href} target="_blank" rel="noopener noreferrer" className="file-name">{name}</a>{size ? <span className="post-file-size">{size}</span> : null}</span>
                 </li>
               );
