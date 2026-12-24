@@ -2846,6 +2846,8 @@
  },
  "msgText.copyCode": "Copy code",
  "msgText.copyFailed": "Copy failed",
+ "msgText.codeScrolls": "Code, scrolls sideways",
+ "msgText.tableScrolls": "Table, scrolls sideways",
  "qs.key.enter": "Enter",
  "qs.key.esc": "Esc",
  "toolCalls.count": {

@@ -1,5 +1,5 @@
 import { reloadInto } from "./sessions";
-import { Component, lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { AppProps } from "./App";
 import type { MemberSessionState, MemberStatus, SessionBody } from "./contract";
@@ -14,6 +14,23 @@ const App = lazy(() => import("./App").then((m) => ({ default: m.App })));
 function Loading() { const tr = useT(); return <main className="loading"><p>{tr("common.loading")}</p></main>; }
 const loading = <Loading />;
 
+/** A whole-page notice. The page keeps its <main> landmark; only the words are the alert (Reload sits outside it), and the
+ * heading takes focus, since the notice replaces whatever had focus (board #232) [automapal-orcie-fe-4]. */
+function PageNotice({ testId, title, children }: { testId: string; title: string; children: ReactNode }) {
+  const tr = useT();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, []);
+  return (
+    <main className="signed-out" data-testid={testId}>
+      <div role="alert">
+        <h1 ref={heading} tabIndex={-1}>{title}</h1>
+        {children}
+      </div>
+      <p><button type="button" className="so-reload" data-testid="reload-page" onClick={() => window.location.reload()}>{tr("signin.busy.reload")}</button></p>
+    </main>
+  );
+}
+
 /** The public address allows a limited number of requests a minute; past it everything answers 429 for the rest of the minute.
  * Said plainly, with a reload, instead of a blank page (PM's find on alpha.user…). */
 export function TooBusy({ kind, retryMs = 60_000, onRetry }: { kind: "limit" | "load"; retryMs?: number; onRetry?: () => void }) {
@@ -24,11 +41,9 @@ export function TooBusy({ kind, retryMs = 60_000, onRetry }: { kind: "limit" | "
   }, [onRetry, retryMs]);
   const tr = useT();
   return (
-    <main className="signed-out" data-testid={kind === "limit" ? "too-many-requests" : "load-failed"} role="alert">
-      <h1>{tr(kind === "limit" ? "signin.busy.limit.title" : "signin.busy.load.title")}</h1>
+    <PageNotice testId={kind === "limit" ? "too-many-requests" : "load-failed"} title={tr(kind === "limit" ? "signin.busy.limit.title" : "signin.busy.load.title")}>
       <p>{tr(kind === "limit" ? "signin.busy.limit.lead" : "signin.busy.load.lead")}</p>
-      <p><button type="button" className="so-reload" data-testid="reload-page" onClick={() => window.location.reload()}>{tr("signin.busy.reload")}</button></p>
-    </main>
+    </PageNotice>
   );
 }
 
@@ -44,11 +59,9 @@ export function Broke({ error }: { error: unknown }) {
   const tr = useT();
   const message = error instanceof Error ? error.message : String(error);
   return (
-    <main className="signed-out" data-testid="page-broke" role="alert">
-      <h1>{tr("signin.broke.title")}</h1>
+    <PageNotice testId="page-broke" title={tr("signin.broke.title")}>
       <p data-testid="page-broke-message">{message}</p>
-      <p><button type="button" className="so-reload" data-testid="reload-page" onClick={() => window.location.reload()}>{tr("signin.busy.reload")}</button></p>
-    </main>
+    </PageNotice>
   );
 }
 
