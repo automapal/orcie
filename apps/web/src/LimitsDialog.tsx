@@ -8,7 +8,6 @@ import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { formatDate } from "./i18n/dates";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
-import { focusedTestid, useFocusAfter } from "./focusAfter";
 
 export function limitsErrorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -47,8 +46,6 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
   const [error, setError] = useState<string | undefined>(undefined);
   const [saved, setSaved] = useState<string | undefined>(undefined);
   const first = useRef<HTMLButtonElement>(null);
-  // #295 [automapal-orcie-fe-3]: every control is disabled while Pause or Save runs, so focus goes back to the one used.
-  const focusAfter = useFocusAfter();
   const show = (x: AgentLimitsView) => { setV(x); setTokens(x.dailyTokens === null ? "" : String(x.dailyTokens)); setActions(x.dailyActions === null ? "" : String(x.dailyActions)); };
   useEffect(() => {
     let live = true;
@@ -75,12 +72,8 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
   const changed = Object.keys(change).length > 0;
 
   async function run(f: () => Promise<AgentLimitsView>, done: string) {
-    const from = focusedTestid();
-    let ok = false;
     setBusy(true); setError(undefined); setSaved(undefined);
-    try { show(await f()); setSaved(done); ok = true; } catch (e) { setError(limitsErrorText(e)); } finally { setBusy(false); }
-    // A saved change leaves Save disabled (nothing new to save): focus goes to the first limit instead.
-    focusAfter({ testid: ok && from === "limits-save" ? "limits-tokens" : from ?? "limits-close" });
+    try { show(await f()); setSaved(done); } catch (e) { setError(limitsErrorText(e)); } finally { setBusy(false); }
   }
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -91,9 +84,7 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
 
   return (
     <div className="modal-backdrop" data-testid="limits-dialog">
-      {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
-      <div className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="lim-title">
-      <form className="modal-form" onSubmit={submit}>
+      <form className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="lim-title" onSubmit={submit}>
         <h2 id="lim-title">{tr("limits.title", { name })}</h2>
         {loadError ? <p className="error" role="alert" data-testid="limits-load-error">{tr("limits.loadError")}</p> : null}
         {!v && !loadError ? <p className="admin-note">{tr("limits.reading")}</p> : null}
@@ -141,7 +132,6 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
           {v?.limitsOff ? null : <button type="submit" className="primary" data-testid="limits-save" disabled={!v || !tOk || !aOk || !changed || busy}>{tr(busy ? "limits.saving" : "limits.save")}</button>}
         </div>
       </form>
-      </div>
     </div>
   );
 }

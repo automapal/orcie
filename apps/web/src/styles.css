@@ -918,12 +918,6 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .ext-deny li .check { display: flex; align-items: center; gap: 6px; }
 .ext-deny { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
 .ext-deny-list li .check { display: flex; align-items: center; gap: 6px; }
-/* #295 [automapal-orcie-fe-3]: at desktop width the 13px boxes sat 22px apart, under the 24px target size (axe target-size). */
-/* The phone rule (label.check, 44px rows and 20px boxes) is left as it is. */
-@media (min-width: 641px) {
-  .ext-deny li .check, .ext-deny-list li .check { min-height: 28px; }
-  .ext-deny li .check input[type="checkbox"], .ext-deny-list li .check input[type="checkbox"] { width: 18px; height: 18px; flex: none; margin: 0; }
-}
 /* X review: primary actions in dialogs are blue like the other dialogs; the header name shrinks before its tags. */
 .modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .chat-header .chat-title { display: flex; align-items: center; min-width: 0; }

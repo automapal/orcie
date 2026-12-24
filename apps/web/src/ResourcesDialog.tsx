@@ -11,7 +11,6 @@ import { rich } from "./i18n/rich";
 import { signedInFirst } from "./providerOrder";
 import { t, useT, type TKey } from "./i18n";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
-import { focusedTestid, useFocusAfter } from "./focusAfter";
 
 const PRESET_NAMES = new Set(["Small", "Medium", "Large"]);
 
@@ -96,8 +95,6 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   const [diskBusy, setDiskBusy] = useState(false);
   const [diskError, setDiskError] = useState<string | undefined>(undefined);
   const anyBusy = busy || diskBusy;
-  // #295 [automapal-orcie-fe-3]: the fields are disabled while a change is saved, so after a refusal focus goes back to the one used.
-  const focusAfter = useFocusAfter();
   useEffect(() => {
     let live = true;
     load().then((r) => {
@@ -163,10 +160,9 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   const tooSmall = (gb: number) => current.diskUsedGb !== undefined && current.diskUsedGb + DISK_HEADROOM_GB > gb;
   async function saveDisk() {
     if (disk === undefined || disk === current.diskGb || anyBusy) return;
-    const from = focusedTestid() ?? "resources-disk-save";
     setDiskBusy(true); setDiskError(undefined);
     try { await onSave({ diskGb: disk }); onClose(); }
-    catch (err) { setDiskError(resourcesErrorText(err)); setDiskBusy(false); focusAfter({ testid: from }); }
+    catch (err) { setDiskError(resourcesErrorText(err)); setDiskBusy(false); }
   }
   const shownUnsupported: readonly string[] = moving ? (target?.unsupported ?? []) : ownUnsupported;
   const modelChoices: readonly string[] = moving || shownModels.includes(current.model) ? shownModels : [current.model, ...shownModels];
@@ -174,17 +170,14 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!valid || !changed || anyBusy) return;
-    const from = focusedTestid() ?? "resources-save";
     setBusy(true); setError(undefined);
     try { await onSave(change); onClose(); }
-    catch (err) { setError(resourcesErrorText(err)); setBusy(false); focusAfter({ testid: from }); }
+    catch (err) { setError(resourcesErrorText(err)); setBusy(false); }
   }
 
   return (
     <div className="modal-backdrop" data-testid="resources-dialog">
-      {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
-      <div className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="res-title">
-      <form className="modal-form" onSubmit={(e) => void submit(e)}>
+      <form className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="res-title" onSubmit={(e) => void submit(e)}>
         <h2 id="res-title">{tr("res.title", { name })}</h2>
         <p>{tr("res.intro", { name })}</p>
         {switching ? <p className="res-note" data-testid="resources-provider-switching">{tr("res.switching", { name, to: providers.find((p) => p.id === switching.providerId)?.name ?? switching.providerId, stage: tr(switching.stage === "waiting" ? "res.stage.waiting" : "res.stage.restarting") })}</p> : null}
@@ -289,7 +282,6 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
           <button type="submit" className="primary" data-testid="resources-save" disabled={!valid || !changed || anyBusy}>{busy ? tr("res.saving") : tr("res.save")}</button>
         </div>
       </form>
-      </div>
     </div>
   );
 }

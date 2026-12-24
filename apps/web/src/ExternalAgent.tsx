@@ -10,7 +10,6 @@ import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { FULL, formatDate } from "./i18n/dates";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
-import { focusedTestid, useFocusAfter } from "./focusAfter";
 
 export interface DenyChoice { readonly id: string; readonly name: string }
 
@@ -82,8 +81,6 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [made, setMade] = useState<{ token: string; endpoint: string | null; agentName: string; dmId?: string } | undefined>(undefined);
-  // #295 [automapal-orcie-fe-3]: Add is disabled while it runs, so after a refusal focus goes back to it.
-  const focusAfter = useFocusAfter();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { input.current?.focus(); }, []);
   useEffect(() => {
@@ -96,19 +93,16 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!ok || busy) return;
-    const from = focusedTestid() ?? "external-submit";
     setBusy(true); setError(undefined);
     try { setMade(await onCreate(name.trim(), [...deny])); }
-    catch (err) { setError(externalErrorText(err)); focusAfter({ testid: from }); }
+    catch (err) { setError(externalErrorText(err)); }
     finally { setBusy(false); }
   }
   if (made) return <TokenPanel name={made.agentName} token={made.token} endpoint={made.endpoint} onClose={() => { const d = made.dmId; setMade(undefined); onClose(); onCreated?.(d); }} />;
   const toggle = (id: string) => setDeny((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <div className="modal-backdrop" data-testid="external-dialog">
-      {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
-      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="ext-title">
-      <form className="modal-form" onSubmit={(e) => void submit(e)}>
+      <form className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="ext-title" onSubmit={(e) => void submit(e)}>
         <h2 id="ext-title">{tr("ext.add.title")}</h2>
         <p>{tr("ext.add.lead")}</p>
         <label>{tr("ext.add.name")}
@@ -136,7 +130,6 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
           <button type="submit" className="primary" data-testid="external-submit" disabled={!ok || busy}>{tr(busy ? "ext.add.adding" : "ext.add.submit")}</button>
         </div>
       </form>
-      </div>
     </div>
   );
 }
@@ -253,8 +246,6 @@ export function DenyDialog({ name, agents, load, save, onClose, returnFocusTo }:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [saved, setSaved] = useState(false);
-  // #295 [automapal-orcie-fe-3]: Save is disabled while it runs, so focus goes back to it after.
-  const focusAfter = useFocusAfter();
   useEffect(() => {
     let live = true;
     load().then((ids) => { if (live) setDeny(new Set(ids)); }, (e) => { if (live) setError(externalErrorText(e)); });
@@ -268,18 +259,15 @@ export function DenyDialog({ name, agents, load, save, onClose, returnFocusTo }:
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!deny || busy) return;
-    const from = focusedTestid() ?? "deny-save";
     setBusy(true); setError(undefined); setSaved(false);
     try { setDeny(new Set(await save([...deny]))); setSaved(true); }
     catch (err) { setError(externalErrorText(err)); }
-    finally { setBusy(false); focusAfter({ testid: from }); }
+    finally { setBusy(false); }
   }
   const toggle = (id: string) => { setSaved(false); setDeny((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
   return (
     <div className="modal-backdrop" data-testid="deny-dialog">
-      {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
-      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="deny-title">
-      <form className="modal-form" onSubmit={(e) => void submit(e)}>
+      <form className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="deny-title" onSubmit={(e) => void submit(e)}>
         <h2 id="deny-title">{tr("ext.deny.title", { name })}</h2>
         <p className="muted">{tr("ext.deny.hint", { name })}</p>
         {deny === undefined && !error ? <p className="muted">{tr("common.loading")}</p> : null}
@@ -304,7 +292,6 @@ export function DenyDialog({ name, agents, load, save, onClose, returnFocusTo }:
           <button type="submit" className="primary" data-testid="deny-save" disabled={deny === undefined || busy}>{tr(busy ? "ext.deny.saving" : "ext.deny.save")}</button>
         </div>
       </form>
-      </div>
     </div>
   );
 }

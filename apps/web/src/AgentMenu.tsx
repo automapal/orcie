@@ -15,7 +15,6 @@ import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
 import { Icon } from "./Icons";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
-import { focusedTestid, useFocusAfter } from "./focusAfter";
 
 export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: AutonomyLevel | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | "connected" | undefined; readonly providerId?: string | undefined; readonly providerAccountId?: string | undefined;
   /** D100: set while a move to another provider runs. */
@@ -90,8 +89,6 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone, returnFocusTo }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const input = useRef<HTMLInputElement>(null);
-  // #295 [automapal-orcie-fe-3]: Lay off is disabled while it runs, so after a refusal focus goes back to it.
-  const focusAfter = useFocusAfter();
   useEffect(() => { input.current?.focus(); }, []);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
@@ -102,16 +99,13 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone, returnFocusTo }
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!matches || busy) return;
-    const from = focusedTestid() ?? "layoff-submit";
     setBusy(true); setError(undefined);
     try { const r = await onLayoff(agent.id, typed, archive); onDone(r.archive); }
-    catch (err) { setError(agentActionErrorText(err, "layoff")); setBusy(false); focusAfter({ testid: from }); }
+    catch (err) { setError(agentActionErrorText(err, "layoff")); setBusy(false); }
   }
   return (
     <div className="modal-backdrop" data-testid="layoff-dialog">
-      {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
-      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="layoff-title">
-      <form className="modal-form" onSubmit={(e) => void submit(e)}>
+      <form className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="layoff-title" onSubmit={(e) => void submit(e)}>
         <h2 id="layoff-title">{tr("agent.layoff.title", { name: agent.name })}</h2>
         {external ? (
           <p>{tr("agent.layoff.external", { name: agent.name })}</p>
@@ -135,7 +129,6 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone, returnFocusTo }
           <button type="submit" className="danger" data-testid="layoff-submit" disabled={!matches || busy}>{busy ? tr("agent.layoff.busy") : tr("agent.layoff")}</button>
         </div>
       </form>
-      </div>
     </div>
   );
 }
