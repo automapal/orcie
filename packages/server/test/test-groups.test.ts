@@ -102,9 +102,9 @@ describe("server test groups", () => {
     expect(groups.router).toHaveLength(12);
     expect(groups.router).toEqual(expect.arrayContaining(["test/router/routing.test.ts", "test/router/wake-cap.test.ts", "test/router/d87-claim.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d140-locale|d140d-language|d87-claim|d87-history|fake-echo-no-mention|notice-codes|notice-gate|notice-reasons|recall-full-history|reply-last-block|routing|wake-cap)\.test\.ts$/.test(f))).toBe(false);
-    // Slice 20 [automapal-orcie-be-4]: the 17 install files (install.sh, launcher, server install, update) are in test/install/.
-    expect(groups.install).toHaveLength(17);
-    expect(groups.install).toEqual(expect.arrayContaining(["test/install/d187-install.test.ts", "test/install/orcie-wrapper.test.ts", "test/install/d121-update.test.ts"]));
+    // Slice 20 [automapal-orcie-be-4]: the 18 install files (install.sh, launcher, server install, update, #643's release binaries) are in test/install/.
+    expect(groups.install).toHaveLength(18);
+    expect(groups.install).toEqual(expect.arrayContaining(["test/install/d187-install.test.ts", "test/install/orcie-wrapper.test.ts", "test/install/d121-update.test.ts", "test/install/p643-release-binaries.test.ts"]));
     expect(groups.units.some((f) => /^test\/(autostart|d117-|d121-|d139-|d142-|d187-|d203-scenario30|d231-|launcher-commands|orcie-wrapper|p643-|safe-cwd|server-env-passthrough)/.test(f))).toBe(false);
     // Slice 21 [automapal-orcie-be-4]: the 11 ops files (fleet, doctor, drain, data dir, second stack, export/import) are in test/ops/.
     expect(groups.ops).toHaveLength(11);
