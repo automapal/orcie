@@ -26,6 +26,7 @@ import { COLIMA_PROFILE, findCommand } from "./engine.js";
 import { defaultKeyPath } from "../adapters/server-key.js";
 import { vaultLeaks } from "./vault-leaks.js";
 import { disconnect, doctor, logs, recreate, restart } from "./fleet.js";
+import { doctorReport } from "./doctor-report.js";
 import { leaveStartFolder } from "./safe-cwd.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
 import { rootMeansServer, serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
@@ -323,7 +324,7 @@ const run = async (): Promise<number> => {
       if (n !== undefined && !(Number.isInteger(n) && n > 0)) { console.error("-n needs a number of lines"); return 1; }
       return logs(deps, { ...(n !== undefined ? { lines: n } : {}), follow: flag("-f") || flag("--follow") });
     }
-    case "doctor": return flag("--vault-leaks") ? vaultLeaks(deps) : doctor(deps);
+    case "doctor": return flag("--vault-leaks") ? vaultLeaks(deps) : flag("--report") ? doctorReport(deps) : doctor(deps);
     case "watch": {
       { const no = serverStartRefusal(process.env); if (no !== undefined) { console.log(no); return 1; } }
       let stop = false;
@@ -387,7 +388,7 @@ const run = async (): Promise<number> => {
     }
     case "uninstall": if (flag("--server")) return serverUninstall(serverIo(), serverFlags()); return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | lan on [--port=N] [--wait]|off|status|link | owner-password reset | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|signin deepseek|remove claude|openai|openrouter|deepseek | images [list|prune] | uninstall | reset [--offline]");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor [--report] | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | lan on [--port=N] [--wait]|off|status|link | owner-password reset | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|signin deepseek|remove claude|openai|openrouter|deepseek | images [list|prune] | uninstall | reset [--offline]");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };

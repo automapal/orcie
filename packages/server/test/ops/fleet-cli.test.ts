@@ -7,6 +7,7 @@ import type { Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { lanHttpsCheck, vmCheck } from "../../src/domain/doctor.js";
+import { doctorReport, JOURNAL_LINES, journalTail, knownSecrets, lastTurnError, redactReport, REPORT_END, REPORT_HIDDEN, REPORT_START } from "../../src/cli/doctor-report.js";
 
 let root: string; let dataDir: string;
 beforeEach(() => {
@@ -433,5 +434,64 @@ describe("orcie doctor", () => {
     const t = w.out.join("\n");
     expect(t).toContain("sudo apparmor_parser -r /etc/apparmor.d/orcie-browser");
     expect(t).not.toMatch(/Colima; Docker Desktop and OrbStack/);
+  });
+});
+
+describe("#176 orcie doctor --report", () => {
+  const journal = (o: { code?: number; stdout?: string; stderr?: string; seen?: string[] } = {}): Deps["run"] => async (cmd, args) => {
+    if (cmd === "journalctl") { o.seen?.push([cmd, ...args].join(" ")); return { code: o.code ?? 0, stdout: o.stdout ?? "", stderr: o.stderr ?? "" }; }
+    return { code: 0, stdout: cmd === "df" ? "Filesystem 1024-blocks Used Available\n/dev/x 1 1 52428800\n" : "1.0\n", stderr: "" };
+  };
+  it("prints one block: header, doctor rows, the last failed turn and the journal, with doctor's exit code", async () => {
+    settings();
+    const seen: string[] = [];
+    const w = world({ statuses: [["idle"]], buildId: "b123", run: journal({ stdout: "2026-12-24T10:00:00+0000 host orcie[1]: started\n2026-12-24T10:00:01+0000 host orcie[1]: listening\n", seen }) });
+    writeFileSync(join(dataDir, "server.log"), "agent turn failed: first\nok\nagent turn failed: Agent0 rate limited\nlater line\n");
+    const deps: Deps = { ...w.deps, os: "linux", serverMode: true };
+    const plain = world({ statuses: [["idle"]] });
+    const rc = await doctor({ ...plain.deps, os: "linux", serverMode: true, run: journal() });
+    expect(await doctorReport(deps)).toBe(rc);
+    expect(w.out[0]).toBe(REPORT_START);
+    expect(w.out.at(-1)).toBe(REPORT_END);
+    expect(w.out[1]).toBe("Orcie b123 on linux (system service), Node v22.1.0");
+    const text = w.out.join("\n");
+    expect(text).toContain("== orcie doctor ==");
+    for (const row of plain.out) expect(w.out).toContain(row);
+    expect(text).toMatch(/== Last failed agent turn ==\nagent turn failed: Agent0 rate limited\n/);
+    expect(text).toContain(`== orcie.service journal (last ${JOURNAL_LINES} lines) ==\n2026-12-24T10:00:00+0000 host orcie[1]: started\n2026-12-24T10:00:01+0000 host orcie[1]: listening\n${REPORT_END}`);
+    expect(seen).toEqual([`journalctl -u orcie.service -n ${JOURNAL_LINES} --no-pager -o short-iso`]);
+  });
+  it("hides stored credentials, the service token and token shapes everywhere in the block, and keeps plain numbers", async () => {
+    settings();
+    const leak = "agent turn failed: sent Bearer abcdefgh12345678 key sk-ant-api03-SECRETSECRETSECRET sk-proj-ABCDEFGHIJKLMNOPQRSTUV ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 password=hunter2hunter2 my-provider-key-123456 retry_token_count=123456";
+    const w = world({ statuses: [["idle"]], run: journal({ stdout: "j: token=abcdef123456 x\nj: Authorization: Basic qwertyuiop123\nj: Cookie: session=zzzzzzzz\nj: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlc2lnbmF0dXJl\n" }) });
+    w.deps.credentials.put("provider", "anthropic", "my-provider-key-123456");
+    writeFileSync(join(dataDir, "server.log"), leak + "\n");
+    await doctorReport({ ...w.deps, os: "linux", serverMode: true });
+    const text = w.out.join("\n");
+    for (const secret of ["abcdefgh12345678", "SECRETSECRETSECRET", "sk-proj-ABCDEFGHIJKLMNOPQRSTUV", "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123", "hunter2hunter2", "my-provider-key-123456", "abcdef123456", "qwertyuiop123", "session=zzzzzzzz", "eyJhbGciOiJIUzI1NiJ9"]) expect(text).not.toContain(secret);
+    expect(text).toContain("retry_token_count=123456");
+    expect(text).toContain(REPORT_HIDDEN);
+    writeFileSync(join(dataDir, "service-token"), "service-token-value-0001\n");
+    expect(knownSecrets(w.deps)).toEqual(expect.arrayContaining(["service-token-value-0001\n", "my-provider-key-123456"]));
+    expect(redactReport("t service-token-value-0001 x", knownSecrets(w.deps))).toBe(`t ${REPORT_HIDDEN} x`);
+    expect(redactReport("short abc12 kept", ["abc12"])).toBe("short abc12 kept"); // under the 8-character floor
+  });
+  it("says why there is no failed turn: no log, or no failure in it", () => {
+    const w = world({ running: false });
+    expect(lastTurnError(w.deps)).toBe(`none (no server log in ${dataDir})`);
+    writeFileSync(join(dataDir, "server.log"), "listening on 8090\n");
+    expect(lastTurnError(w.deps)).toBe("none in the server log");
+  });
+  it("reads the journal only for the Linux system service, and points to sudo when it can't", async () => {
+    const seen: string[] = [];
+    const w = world({ running: false, run: journal({ seen }) });
+    expect(await journalTail({ ...w.deps, os: "darwin", serverMode: true })).toEqual(["none (orcie.service runs only on a Linux server install)"]);
+    expect(await journalTail({ ...w.deps, os: "linux" })).toEqual(["none (this Orcie isn't the system service; see `orcie logs`)"]);
+    expect(seen).toEqual([]);
+    const denied = await journalTail({ ...w.deps, os: "linux", serverMode: true, run: journal({ code: 1, stderr: "Hint: You are currently not seeing messages from other users and the system.\nmore" }) });
+    expect(denied).toEqual([`unavailable (Hint: You are currently not seeing messages from other users and the system.). Run \`sudo orcie doctor --report\`, or \`sudo journalctl -u orcie.service -n ${JOURNAL_LINES} --no-pager\`.`]);
+    expect((await journalTail({ ...w.deps, os: "linux", serverMode: true, run: journal() }))[0]).toMatch(/^unavailable \(no entries\)/);
+    expect((await journalTail({ ...w.deps, os: "linux", serverMode: true, run: async () => { throw new Error("ENOENT"); } }))[0]).toMatch(/^unavailable \(journalctl not found\)/);
   });
 });

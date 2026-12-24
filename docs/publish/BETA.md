@@ -61,7 +61,7 @@ Open the link in the browser on the computer you're using; the tunnel carries it
 | "<agent> could not answer: its container isn't running. Restart it, …" | Press **Restart <agent>** under the message (or Restart at the top of the agent's DM), then send the message again. |
 | "Claude isn't signed in" | Settings → AI providers → Sign in. |
 | "<agent> can't use its tools in another Orcie's shared room" | Agents don't use their tools in another Orcie's shared room. Ask it in its DM on its own Orcie. |
-| Anything else | On that machine, run `orcie doctor` and `orcie logs -n 60`, and send both to the Orcie team. |
+| Anything else | On that machine, run `orcie doctor --report` (`sudo orcie doctor --report` on a server install) and send the whole block to the Orcie team. It holds the checks, the last failed agent turn and the service log, with tokens and passwords hidden. If asked, send `orcie logs -n 60` too. |
 
 ## Useful commands
 
@@ -70,6 +70,7 @@ orcie status       # what is running
 orcie up | down    # start or stop
 orcie signin       # a fresh one-time sign-in link
 orcie doctor       # check the install
+orcie doctor --report # the same, plus the last error, as one block to send us
 orcie update       # update an npm or Homebrew install (orcie update --check only looks)
 orcie autostart on # start Orcie at login (off and status too)
 ```
