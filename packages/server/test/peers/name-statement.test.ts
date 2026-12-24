@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
-import { createTestCloud } from "../../src/adapters/test-cloud.js";
+import { createInProcessCloud, createTestCloud, newInProcessCloudKeep } from "../../src/adapters/test-cloud.js";
 import { createNameStatement, nameHeldBy } from "../../src/adapters/name-statement.js";
 
 const T = 1_800_000_000;
@@ -92,5 +92,58 @@ describe("D98 name statement check", () => {
     const tc = createTestCloud(() => T);
     const get = createNameStatement({ base: "http://x", fetch: (async () => { throw new Error("down"); }) as unknown as typeof fetch, root: tc.rootPublic, keyList: () => ({ token: tc.keyList({ version: 1 }).token }), refreshKeys: async () => {}, nowS: () => T });
     await expect(get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
+  });
+});
+
+// [automapal-orcie-be-2] C4 §9 test 2: every refusal the spec lists, through the real fetch-and-check path. Each returns undefined
+// (the statement is not accepted) after the one key-list refresh; none throws as if the cloud were down.
+describe("C4 test 2 name statement refusals", () => {
+  const pk = () => randomBytes(32).toString("base64url");
+  const mk = (tc: ReturnType<typeof createTestCloud>, body: string, list: { token: string }, now = T) => {
+    let refreshed = 0;
+    const get = createNameStatement({ base: "http://x", fetch: (async () => new Response(body, { status: 200 })) as unknown as typeof fetch, root: tc.rootPublic,
+      keyList: () => list, refreshKeys: async () => { refreshed++; }, nowS: () => now });
+    return { get, refreshed: () => refreshed };
+  };
+  it("an expired statement is refused", async () => {
+    const tc = createTestCloud(() => T);
+    const s = mk(tc, tc.statement({ name: "beta", instanceId: "inst-b", publicKey: pk(), over: { iat: T - 7200, exp: T - 3600 } }), tc.keyList({ version: 1 }));
+    expect(await s.get("beta")).toBeUndefined(); expect(s.refreshed()).toBe(1);
+  });
+  it("the same statement read after it expired is refused, though it was accepted while live", async () => {
+    const tc = createTestCloud(() => T);
+    const tok = tc.statement({ name: "beta", instanceId: "inst-b", publicKey: pk() }), list = tc.keyList({ version: 1 });
+    expect((await mk(tc, tok, list, T + 60).get("beta"))?.name).toBe("beta");
+    expect(await mk(tc, tok, list, T + 3600 + 3600).get("beta")).toBeUndefined();
+  });
+  it("a statement living longer than 1 hour, or past its signing key, is refused", async () => {
+    const tc = createTestCloud(() => T);
+    expect(await mk(tc, tc.statement({ name: "beta", instanceId: "inst-b", publicKey: pk(), over: { exp: T + 3601 } }), tc.keyList({ version: 1 })).get("beta")).toBeUndefined();
+    // the signing key is listed for 10 minutes; a 1-hour statement outlives it
+    expect(await mk(tc, tc.statement({ name: "beta", instanceId: "inst-b", publicKey: pk() }), tc.keyList({ version: 1, lifeS: 600 })).get("beta")).toBeUndefined();
+  });
+  it("a statement signed by a key in no current list is refused, even after a refresh", async () => {
+    const tc = createTestCloud(() => T);
+    const list = tc.keyList({ version: 1 }); // listed before the second key existed
+    const kid = tc.addKey();
+    const s = mk(tc, tc.statement({ name: "beta", instanceId: "inst-b", publicKey: pk(), kid }), list);
+    expect(await s.get("beta")).toBeUndefined(); expect(s.refreshed()).toBe(1);
+  });
+  it("a statement of another type, or a bare key with no statement, is refused", async () => {
+    const tc = createTestCloud(() => T);
+    const list = tc.keyList({ version: 1 }), key = pk();
+    expect(await mk(tc, tc.statement({ name: "beta", instanceId: "inst-b", publicKey: key, typ: "orcie-signin+jwt" }), list).get("beta")).toBeUndefined();
+    expect(await mk(tc, key, list).get("beta")).toBeUndefined();
+    expect(await mk(tc, JSON.stringify({ name: "beta", instance_id: "inst-b", public_key: key, revoked: false }), list).get("beta")).toBeUndefined();
+  });
+  it("a revoked instance's name has no statement: the cloud answers 404 and the name is unknown", async () => {
+    const keep = newInProcessCloudKeep(), key = pk();
+    keep.instances.set("inst_b", key); keep.names.set("inst_b", { name: "beta", revoked: false });
+    const c = createInProcessCloud(() => T, keep);
+    const list = c.cloud.keyList({ version: 1 });
+    const get = createNameStatement({ base: c.base, fetch: c.fetch, root: c.cloud.rootPublic, keyList: () => list, refreshKeys: async () => {}, nowS: () => T });
+    expect((await get("beta"))?.instanceId).toBe("inst_b"); // live and active: accepted
+    c.names.revoke("beta");
+    expect(await get("beta")).toBeUndefined();
   });
 });
