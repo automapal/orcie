@@ -35,15 +35,19 @@ export function redactReport(text: string, secrets: readonly string[]): string {
 }
 
 /** Every secret this data folder holds for Orcie itself: the service token and each stored credential (not the vault, which
- *  stays encrypted and never reaches the server log). */
+ *  stays encrypted and never reaches the server log). The report is redacted line by line, so a multi-line credential (JSON,
+ *  PEM) is also listed one line at a time. */
 export function knownSecrets(d: Deps): string[] {
   const out: string[] = [];
   try { out.push(readFileSync(join(d.dataDir, "service-token"), "utf8")); } catch { /* not started yet */ }
   for (const kind of ["provider", "connector", "agent", "signin"] as const) {
     try { for (const name of d.credentials.list(kind)) { const v = d.credentials.get(kind, name); if (v) out.push(v); } } catch { /* unreadable: the shapes still apply */ }
   }
-  return out;
+  return out.flatMap((v) => v.includes("\n") ? [v, ...v.split(/\r?\n/)] : [v]);
 }
+
+/** journalctl's own marker lines ("-- No entries --", "-- Boot 1a2b… --"), not log lines. */
+const JOURNAL_MARKER = /^-- .* --$/;
 
 /** The last "agent turn failed:" line in the end of the server log, or why there is none. */
 export function lastTurnError(d: Deps): string {
@@ -67,7 +71,8 @@ export async function journalTail(d: Deps): Promise<string[]> {
   const r = await d.run("journalctl", ["-u", "orcie.service", "-n", String(JOURNAL_LINES), "--no-pager", "-o", "short-iso"], { timeoutMs: 15_000 })
     .catch(() => ({ code: 127, stdout: "", stderr: "journalctl not found" }));
   const lines = r.stdout.split("\n").filter((l) => l.trim() !== "");
-  if (r.code !== 0 || lines.length === 0) {
+  // Without adm/systemd-journal, journalctl exits 0 with only "-- No entries --" on stdout and the Hint on stderr: unavailable.
+  if (r.code !== 0 || !lines.some((l) => !JOURNAL_MARKER.test(l.trim()))) {
     const why = r.stderr.trim().split("\n")[0] || (r.code === 0 ? "no entries" : `journalctl exited ${r.code}`);
     return [`unavailable (${why}). Run \`sudo orcie doctor --report\`, or \`sudo journalctl -u orcie.service -n ${JOURNAL_LINES} --no-pager\`.`];
   }

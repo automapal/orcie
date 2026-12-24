@@ -476,6 +476,15 @@ describe("#176 orcie doctor --report", () => {
     expect(knownSecrets(w.deps)).toEqual(expect.arrayContaining(["service-token-value-0001\n", "my-provider-key-123456"]));
     expect(redactReport("t service-token-value-0001 x", knownSecrets(w.deps))).toBe(`t ${REPORT_HIDDEN} x`);
     expect(redactReport("short abc12 kept", ["abc12"])).toBe("short abc12 kept"); // under the 8-character floor
+    // A multi-line credential (service-account JSON, PEM) is hidden line by line too, as the report is redacted per line. [automapal-orcie-be-3]
+    w.deps.credentials.put("connector", "gcp", '{\n  "private_key_id": "pkid0123456789abcdef",\n  "client_email": "bot@proj.iam.gserviceaccount.com"\n}');
+    const pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nBKcwggSjAgEAAoIBAQC7\n-----END PRIVATE KEY-----";
+    w.deps.credentials.put("signin", "ssh", pem);
+    const multi = knownSecrets(w.deps);
+    expect(redactReport('err: "private_key_id": "pkid0123456789abcdef",', multi)).not.toContain("pkid0123456789abcdef");
+    expect(redactReport('  "client_email": "bot@proj.iam.gserviceaccount.com"', multi)).not.toContain("bot@proj.iam");
+    expect(redactReport("j: MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", multi)).toBe(`j: ${REPORT_HIDDEN}`);
+    expect(redactReport("j: BKcwggSjAgEAAoIBAQC7 x", multi)).toBe(`j: ${REPORT_HIDDEN} x`);
   });
   it("says why there is no failed turn: no log, or no failure in it", () => {
     const w = world({ running: false });
@@ -492,6 +501,13 @@ describe("#176 orcie doctor --report", () => {
     const denied = await journalTail({ ...w.deps, os: "linux", serverMode: true, run: journal({ code: 1, stderr: "Hint: You are currently not seeing messages from other users and the system.\nmore" }) });
     expect(denied).toEqual([`unavailable (Hint: You are currently not seeing messages from other users and the system.). Run \`sudo orcie doctor --report\`, or \`sudo journalctl -u orcie.service -n ${JOURNAL_LINES} --no-pager\`.`]);
     expect((await journalTail({ ...w.deps, os: "linux", serverMode: true, run: journal() }))[0]).toMatch(/^unavailable \(no entries\)/);
+    // Outside adm/systemd-journal: exit 0, only the marker on stdout, the Hint on stderr. Still points to sudo. [automapal-orcie-be-3]
+    const hint = "Hint: You are currently not seeing messages from other users and the system.";
+    const noGroup = await journalTail({ ...w.deps, os: "linux", serverMode: true, run: journal({ stdout: "-- No entries --\n", stderr: `${hint}\n      Users in groups 'adm', 'systemd-journal' can see all messages.` }) });
+    expect(noGroup).toEqual([`unavailable (${hint}). Run \`sudo orcie doctor --report\`, or \`sudo journalctl -u orcie.service -n ${JOURNAL_LINES} --no-pager\`.`]);
+    expect((await journalTail({ ...w.deps, os: "linux", serverMode: true, run: journal({ stdout: "-- No entries --\n" }) }))[0]).toMatch(/^unavailable \(no entries\)\. Run `sudo orcie doctor --report`/);
+    // Real lines next to a marker are the journal.
+    expect(await journalTail({ ...w.deps, os: "linux", serverMode: true, run: journal({ stdout: "-- Boot 1a2b3c --\nj: started\n" }) })).toEqual(["-- Boot 1a2b3c --", "j: started"]);
     expect((await journalTail({ ...w.deps, os: "linux", serverMode: true, run: async () => { throw new Error("ENOENT"); } }))[0]).toMatch(/^unavailable \(journalctl not found\)/);
   });
 });
