@@ -1740,6 +1740,7 @@
  "orgtree.show": {
   "other": "显示 {name} 下的 {count} 个智能体"
  },
+ "orgtree.unreadHidden": "，下面有 {count} 条未读",
  "orgtree.hideTitle": "隐藏下属",
  "orgtree.showTitle": {
   "other": "显示 {count} 个下属"
