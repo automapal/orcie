@@ -528,6 +528,7 @@
  "side.noMatches": "No matches",
  "side.addExternal": "+ Add an external agent",
  "side.unread": " unread",
+ "side.unreadSr": ", {count} unread",
  "side.update.title": "Orcie was updated: reload this page to use the new version",
  "side.update": "Update ready: reload",
  "side.tools": "Workspace tools",

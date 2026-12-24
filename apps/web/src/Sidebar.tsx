@@ -98,7 +98,8 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree
         {agent?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title={tr("side.external.title")}>{tr("header.tag.external")}</span> : null}
         {help ? <span className="tag help-tag" data-testid="help-tag" title={tr("side.help.title")}>{tr("gs.tip.needs.name")}</span> : null}
         {busy ? <span className="busy" data-testid="row-busy" role="img" aria-label={busyWord} title={c.kind === "room" ? tr("side.roomBusy") : tr("side.isBusy", { name: agent?.name ?? c.title, what: busyWord })}><i /><i /><i /></span> : null}
-        {c.unread > 0 ? <span className="badge">{c.unread}</span> : null}
+        {/* Rooms a11y [automapal-orcie-fe-3]: the count alone read as "launch 3"; the number stays visible, a screen reader hears "launch, 3 unread". */}
+        {c.unread > 0 ? <><span className="badge" aria-hidden="true">{c.unread}</span><span className="sr-only" data-testid="row-unread-sr">{tr("side.unreadSr", { count: c.unread })}</span></> : null}
       </button>
     </li>
   );

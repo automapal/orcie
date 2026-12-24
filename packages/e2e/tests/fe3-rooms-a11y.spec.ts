@@ -88,3 +88,56 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) for (const loc
     await expect.poll(() => focused(page)).toBe("member-stack");
   });
 }
+
+// Rooms list + Create room [automapal-orcie-fe-3]: the list and the form pass axe and do not scroll sideways; the name is
+// described by its hint and marked invalid while too long; a failed Create says why (described on the name) and keeps focus
+// on Create; Cancel gives focus back to "+"; an unread badge is hidden from screen readers and said with its word instead.
+const UNREAD = { en: /^, \d+ unread$/, "zh-CN": /^，\d+ 条未读$/ } as const;
+for (const [width, height] of [[1280, 800], [390, 844]] as const) for (const locale of ["en", "zh-CN"] as const) {
+  test(`rooms list and create room (${width}, ${locale})`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await signInAsOwner(page.request);
+    await page.addInitScript((l) => localStorage.setItem("orcie.locale", l), locale);
+    await page.goto("/");
+    const plus = page.getByTestId("new-room");
+    await expect(plus).toBeVisible();
+    await axeClean(page, "rooms list");
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    for (const row of await page.locator('[data-testid="conversation-item"][data-unread="true"]').all()) {
+      await expect(row.locator(".badge")).toHaveAttribute("aria-hidden", "true");
+      await expect(row.getByTestId("row-unread-sr")).toHaveText(UNREAD[locale]);
+    }
+
+    await plus.focus();
+    await page.keyboard.press("Enter");
+    const name = page.getByTestId("room-title");
+    await expect(name).toBeFocused();
+    await axeClean(page, "create room");
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    const why = page.getByTestId("room-create-why");
+    await expect(name).toHaveAttribute("aria-describedby", (await why.getAttribute("id"))!);
+    await expect(name).not.toHaveAttribute("aria-invalid");
+    await name.fill("x".repeat(200));
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    await axeClean(page, "name too long");
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+
+    await name.fill(`a11y room ${tag}`);
+    await expect(name).not.toHaveAttribute("aria-describedby");
+    await page.route("**/api/rooms", (r) => r.request().method() === "POST" ? r.fulfill({ status: 500, json: { error: "boom" } }) : r.fallback());
+    await page.getByTestId("room-create").focus();
+    await page.keyboard.press("Enter");
+    const error = page.getByTestId("form-error");
+    await expect(error).toBeVisible();
+    await expect(name).toHaveAttribute("aria-describedby", (await error.getAttribute("id"))!);
+    await expect.poll(() => focused(page)).toBe("room-create");
+    await axeClean(page, "create failed");
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+
+    await page.keyboard.press("Tab");
+    expect(await focused(page)).toBe("form-cancel");
+    await page.keyboard.press("Enter");
+    await expect(name).toBeHidden();
+    await expect.poll(() => focused(page)).toBe("new-room");
+  });
+}
