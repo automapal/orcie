@@ -12,6 +12,7 @@
     "./egress": "./src/egress.mjs",
     "./fill": "./src/fill.mjs",
     "./fillguard": "./src/fillguard.mjs",
-    "./hold": "./src/hold.mjs"
+    "./hold": "./src/hold.mjs",
+    "./profile": "./src/profile.mjs"
   }
 }
