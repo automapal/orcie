@@ -18,7 +18,7 @@ import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { bothNodes } from "./commands";
 import { formatDate } from "./i18n/dates";
-import { useFocusAfter } from "./focusAfter";
+import { useFocusAfter, type FocusTo } from "./focusAfter";
 
 // D97 (b), lead-approved wording, the same in Settings, `orcie connect` and the docs: until TLS passthrough lands, say plainly the cloud could read or change traffic to the public address. Removed with (a).
 // D99 (lead, e9c0f4bf): step 1 links this Orcie to a Google account; the name comes after, from the linked Orcie.
@@ -205,6 +205,13 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   const HEADING = { testid: "cloud-heading" };
   const confirmText = useId();
   // [automapal-orcie-fe-2] Cancel and Escape on the disconnect confirm both go back to the button that opened it.
+  // [automapal-orcie-fe-2] A busy button is only aria-disabled now, so it keeps focus, and focusAfter leaves focus that is still on a
+  // control alone. Where a refusal sends focus to another control (the name field, the code field), let go of the pressed one first.
+  const focusFrom = (trigger: string, to: FocusTo) => {
+    const now = document.activeElement;
+    if (now instanceof HTMLElement && now.dataset["testid"] === trigger) now.blur();
+    focusAfter(to);
+  };
   const cancelConfirm = () => { if (busy) return; setConfirming(false); focusAfter({ testid: "cloud-disconnect" }); };
   const fail = useCallback((e: unknown, forName = false) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
@@ -297,11 +304,11 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
       const code = e instanceof ApiError ? e.code : undefined;
-      if (code === "needs_two_step") { setNeedsTwoStep(true); focusAfter({ testid: "cloud-lan-cancel" }); }
+      if (code === "needs_two_step") { setNeedsTwoStep(true); focusFrom("cloud-lan-confirm-yes", { testid: "cloud-lan-cancel" }); }
       else if (code === "request_expired" || code === "not_ready") { setLink(undefined); setStarted(true); focusAfter({ testid: "cloud-connect" }); }
       else if (code === "code_required") setError({ text: t("twofa.code.lead") });
       // A wrong code leaves the approval waiting: the owner types it again.
-      else if (e instanceof ApiError && (e.status === 400 || e.status === 429 || code === "bad_code" || code === "too_many_attempts")) { setTwoStepCode(""); setError({ text: twoFactorErrorText(e) }); focusAfter({ testid: "cloud-lan-code" }); }
+      else if (e instanceof ApiError && (e.status === 400 || e.status === 429 || code === "bad_code" || code === "too_many_attempts")) { setTwoStepCode(""); setError({ text: twoFactorErrorText(e) }); focusFrom("cloud-lan-confirm-yes", { testid: "cloud-lan-code" }); }
       else { fail(e); focusAfter({ testid: "cloud-lan-confirm-yes" }); }
     }
     finally { setBusy(false); }
@@ -320,7 +327,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
       const r = await api.cloudClaimName(name);
       // D99: the address shows only once GET /api/cloud says active, so an active answer reloads rather than trusting this reply.
       if (r.state === "active") { setName(""); await load(); focusAfter(HEADING); }
-      else if (r.state === "refused") { setError({ text: nameRefusal(r.code) }); focusAfter({ testid: "cloud-name" }); }
+      else if (r.state === "refused") { setError({ text: nameRefusal(r.code) }); focusFrom("cloud-name-claim", { testid: "cloud-name" }); }
       else { setS((o) => (o ? { ...o, nameState: "pending", pendingName: name, ...(r.approveUrl ? { nameApproveUrl: r.approveUrl } : {}) } : o)); focusAfter(r.approveUrl ? { testid: "cloud-name-approve" } : HEADING); }
     }
     catch (e) {
@@ -328,7 +335,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
       // stays typed, so no refusal line is left on screen after the owner verifies.
       if (e instanceof ApiError && e.code === "2fa_required") return;
       fail(e, true);
-      focusAfter({ testid: "cloud-name" });
+      focusFrom("cloud-name-claim", { testid: "cloud-name" });
     }
     finally { setBusy(false); }
   }
