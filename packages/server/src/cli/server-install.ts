@@ -57,10 +57,16 @@ export const HARDENING = ["NoNewPrivileges=yes", "ProtectSystem=strict", `ReadWr
 /** A value systemd would read differently than written (quotes, escapes, specifiers, variables, white space, line breaks). */
 const unsafeForUnit = (v: string) => /["\\$%`\s]/.test(v);
 
-/** #213 [automapal-orcie-be-2]: the unit's PATH (and setup's own lookups): the system folders, /snap/bin (Docker installed as
- *  a snap on Ubuntu lives only there, and a bare root PATH or systemd's default lacks it), then Orcie's own Node. */
+/** #213 [automapal-orcie-be-2]: the unit's PATH (and setup's own lookups): the system folders, then Orcie's own Node. No
+ *  /snap/bin: a snap program starts through the setuid snap-confine, which the unit's NoNewPrivileges blocks (see snapDocker). */
 export function unitPath(nodeDir: string): string {
-  return [...new Set(["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin", "/snap/bin", nodeDir])].join(":");
+  return [...new Set(["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin", nodeDir])].join(":");
+}
+
+/** #213 [automapal-orcie-be-2]: the only Docker here is the snap (/snap/bin/docker; none on the unit's PATH). sudo's PATH has
+ *  /snap/bin, so setup itself could run it, but under the unit's NoNewPrivileges every server Docker call would fail. */
+export function snapDocker(io: Pick<ServerIo, "exists" | "path">): boolean {
+  return io.exists("/snap/bin/docker") && !io.path.split(":").some((d) => d !== "" && io.exists(`${d}/docker`));
 }
 
 /** The env file: only where the data is, which workspace and the port. Never a secret (the token and keys stay in the data folder). */
@@ -140,6 +146,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   const bad = [io.launcher, io.path].find(unsafeForUnit);
   if (bad !== undefined) { say(`A path has a character a systemd unit can't hold safely (${JSON.stringify(bad)}). Nothing changed.`); return 1; }
   if (flags.port !== undefined && !(Number.isInteger(flags.port) && flags.port >= 1024 && flags.port <= 65535)) { say("--port must be 1024 to 65535. Nothing changed."); return 1; }
+  if (snapDocker(io)) { say("Docker here is the snap (/snap/bin/docker). The service runs with NoNewPrivileges, which stops snap programs from starting, so Orcie could not use it. Remove it (snap remove docker), install Docker from the distro's packages (apt install docker.io) or Docker's own (docker-ce), and run setup again. Nothing changed."); return 1; }
   if ((await io.run("docker", ["--version"])).code !== 0) { say("Docker is not installed. Install it from the distro's packages (apt install docker.io) and run setup again. Nothing changed."); return 1; }
 
   const step = async (label: string, work: () => Promise<boolean | string>): Promise<boolean> => {

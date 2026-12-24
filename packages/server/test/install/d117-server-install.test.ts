@@ -11,7 +11,7 @@ import { up, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { serverStartRefusal } from "../../src/cli/server-install.js";
-import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, unitPath, type ServerIo } from "../../src/cli/server-install.js";
+import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, unitPath, snapDocker, type ServerIo } from "../../src/cli/server-install.js";
 import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
@@ -69,18 +69,31 @@ describe("D117 the unit and env file", () => {
   });
 });
 
-// #213 gap 2 [automapal-orcie-be-2]: Docker installed as a snap (Ubuntu) lives only in /snap/bin, which a bare root PATH and
-// the unit's PATH lacked, so setup said "Docker is not installed" and the server could not start agents.
-describe("#213 the unit's PATH has /snap/bin", () => {
-  it("unitPath lists the system folders, then /snap/bin, then Orcie's Node, once each", () => {
-    expect(unitPath("/opt/orcie/node/bin")).toBe("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin:/opt/orcie/node/bin");
-    expect(unitPath("/usr/bin")).toBe("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin");
+// #213 gap 2 [automapal-orcie-be-2]: Docker installed as a snap (Ubuntu) starts through the setuid snap-confine, which the unit's
+// NoNewPrivileges blocks. sudo's PATH has /snap/bin, so setup went ahead and the server's own Docker calls then failed.
+describe("#213 snap Docker is refused, and the unit's PATH has no /snap/bin", () => {
+  it("unitPath lists the system folders, then Orcie's Node, once each, and no /snap/bin", () => {
+    expect(unitPath("/opt/orcie/node/bin")).toBe("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/orcie/node/bin");
+    expect(unitPath("/usr/bin")).toBe("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
   });
-  it("setup with a snap-only docker: the unit's PATH carries /snap/bin to the server and to the first-run steps as orcie", async () => {
-    const w = world({ path: unitPath("/opt/orcie/node/bin") });
+  it("setup with only the snap's docker: refuses with the packages to install, and changes nothing", async () => {
+    const w = world({ path: unitPath("/opt/orcie/node/bin"), files: { "/snap/bin/docker": "" } });
+    expect(await serverSetup(w.io, { yes: true })).toBe(1);
+    const said = w.out.join("\n");
+    expect(said).toMatch(/Docker here is the snap \(\/snap\/bin\/docker\)/);
+    expect(said).toMatch(/NoNewPrivileges/);
+    expect(said).toMatch(/apt install docker\.io/);
+    expect(said).toMatch(/docker-ce/);
+    expect(said).toMatch(/Nothing changed\./);
+    expect(w.ran).toEqual([]);
+    expect(w.files.has(SERVER_UNIT_FILE)).toBe(false);
+  });
+  it("setup with the distro's docker on the unit's PATH goes ahead, even if the snap is there too", async () => {
+    const w = world({ path: unitPath("/opt/orcie/node/bin"), files: { "/snap/bin/docker": "", "/usr/bin/docker": "" } });
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
-    expect(w.files.get(SERVER_UNIT_FILE)).toContain('Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin:/opt/orcie/node/bin"');
-    expect(w.ran.some((c) => c.startsWith("runuser -u orcie -- env ") && c.includes("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin:"))).toBe(true);
+    expect(w.files.get(SERVER_UNIT_FILE)).toContain('Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/orcie/node/bin"');
+    expect(snapDocker({ path: "/usr/bin:/bin", exists: (p) => p === "/snap/bin/docker" })).toBe(true);
+    expect(snapDocker({ path: "/usr/bin:/bin", exists: () => false })).toBe(false);
   });
   it("orcie.ts gives setup and uninstall --server unitPath, not a list of its own", () => {
     const src = readFileSync(new URL("../../src/cli/orcie.ts", import.meta.url), "utf8");
