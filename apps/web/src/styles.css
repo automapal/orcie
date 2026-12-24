@@ -2087,7 +2087,7 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .ov-row { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.8fr) minmax(0, 1.1fr); gap: 8px 16px; background: var(--bg); }
 .ov-row.retired { opacity: 1; border-style: dashed; }
 .ov-who { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ov-name { overflow-wrap: anywhere; }
+.ov-row .ov-name { margin: 0; font-size: inherit; font-weight: 700; line-height: inherit; overflow-wrap: anywhere; }
 .ov-model { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ov-model select { width: 100%; max-width: 100%; min-width: 0; }
 .ov-confirm { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
@@ -2103,7 +2103,7 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .spark { display: block; margin-top: 4px; max-width: 100%; fill: var(--accent); }
 @media (max-width: 720px) { .ov-row { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 400px) { .ov-usage { grid-template-columns: minmax(0, 1fr); } }
-.ov-spark { grid-column: 1 / -1; }
+.ov-use { min-width: 0; }
 
 /* #385: provider image build progress (Settings → AI providers). Clear steps, current step and percent, wraps at 390px. */
 .provider-setup { display: grid; gap: 8px; max-width: 520px; margin-top: 8px; }
