@@ -12,6 +12,7 @@ import { QrCode } from "./QrCode";
 import { PeerSharesPanel } from "./PeerShares";
 import { PeerAgentsPanel } from "./RemoteAgents";
 import { useFocusAfter } from "./focusAfter";
+import { onEscape, useBusy } from "./busy";
 import { ago } from "./relativeTime";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { t, useT } from "./i18n";
@@ -95,8 +96,12 @@ export function CodePanel({ api, made, onAccepted, onClose, onFail, pollMs = 200
   }, [api, made.id, state, pollMs, onAccepted, onClose, onFail]);
   const timedOut = state === "waiting" && Date.parse(made.expiresAt) <= now;
   const shown: CodeStateView["state"] = timedOut ? "expired" : state;
+  // #305 [automapal-orcie-fe-2]: Cancel keeps focus while the call is out and sends once.
+  const cancelling = useBusy();
   async function cancel() {
-    try { await api.cancelPairingCode(made.id); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) { onFail(e); return; } }
+    if (!cancelling.start()) return;
+    try { await api.cancelPairingCode(made.id); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) { cancelling.end(); onFail(e); return; } }
+    cancelling.end();
     onClose();
   }
   async function copy() {
@@ -112,9 +117,9 @@ export function CodePanel({ api, made, onAccepted, onClose, onFail, pollMs = 200
             <code className="pair-code" data-testid="pair-code">{made.code}</code>
             <button type="button" data-testid="pair-code-copy" onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
           </div>
-          {copied === "no" ? <p className="error" role="alert">{tr("settings.pairing.code.copyFailed")}</p> : null}
+          {copied === "no" ? <p className="error" role="alert" data-testid="pair-copy-failed">{tr("settings.pairing.code.copyFailed")}</p> : null}
           <p className="muted" data-testid="pair-countdown" aria-live="off">{tr("settings.pairing.code.countdown", { time: countdown(made.expiresAt, now) })}</p>
-          <div className="modal-actions"><button type="button" data-testid="pair-code-cancel" onClick={() => void cancel()}>{tr("settings.pairing.code.cancel")}</button></div>
+          <div className="modal-actions"><button type="button" data-testid="pair-code-cancel" aria-disabled={cancelling.busy} onClick={() => void cancel()}>{tr("settings.pairing.code.cancel")}</button></div>
         </>
       ) : (
         <>
@@ -136,8 +141,10 @@ export function PastePanel({ api, onAccepted, onClose, onFail }: { api: Api; onA
   const tr = useT();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
+  const { busy, start, end, isBusy } = useBusy();
   const [scanning, setScanning] = useState(false);
+  // #305 [automapal-orcie-fe-2]: a refused code puts focus back in the box next to the error.
+  const field = useRef<HTMLTextAreaElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const Ctor = (globalThis as { BarcodeDetector?: DetectorCtor }).BarcodeDetector;
@@ -167,27 +174,28 @@ export function PastePanel({ api, onAccepted, onClose, onFail }: { api: Api; onA
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (isBusy()) return;
     const problem = pasteProblem(code);
-    if (problem) { setError(problem); return; }
-    setBusy(true); setError(undefined);
-    try { const p = await api.acceptPairingCode(code); setCode(""); onAccepted(p); }
-    catch (err) { if (err instanceof SignedOutError) onFail(err); else setError(pairingErrorText(err)); }
-    finally { setBusy(false); }
+    if (problem) { setError(problem); field.current?.focus(); return; }
+    start(); setError(undefined);
+    try { const p = await api.acceptPairingCode(code); end(); setCode(""); onAccepted(p); }
+    catch (err) { end(); if (err instanceof SignedOutError) onFail(err); else { setError(pairingErrorText(err)); field.current?.focus(); } }
   }
+  const cancel = () => { if (isBusy()) return; stop(); onClose(); };
   return (
-    <form className="pair-panel" data-testid="pair-paste-panel" onSubmit={(e) => void submit(e)}>
+    <form className="pair-panel" data-testid="pair-paste-panel" onSubmit={(e) => void submit(e)} onKeyDown={onEscape(cancel)}>
       <label>{tr("settings.pairing.paste.label")}
-        <textarea data-testid="pair-paste" value={code} rows={3} maxLength={2000} spellCheck={false} autoComplete="off" onChange={(e) => { setCode(e.target.value); setError(undefined); }} />
+        <textarea ref={field} data-testid="pair-paste" aria-invalid={error !== undefined} aria-describedby={error ? "pair-paste-error" : undefined} value={code} rows={3} maxLength={2000} spellCheck={false} autoComplete="off" onChange={(e) => { setCode(e.target.value); setError(undefined); }} />
       </label>
       {canScan ? (
         scanning
-          ? <div className="pair-scan"><video ref={video} className="pair-video" muted playsInline /><button type="button" onClick={stop}>{tr("settings.pairing.scan.stop")}</button></div>
+          ? <div className="pair-scan"><video ref={video} className="pair-video" muted playsInline /><button type="button" data-testid="pair-scan-stop" onClick={stop}>{tr("settings.pairing.scan.stop")}</button></div>
           : <button type="button" className="link" data-testid="pair-scan" onClick={() => void scan()}>{tr("settings.pairing.scan")}</button>
       ) : null}
-      {error ? <p className="error" role="alert" data-testid="pair-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id="pair-paste-error" data-testid="pair-error">{error}</p> : null}
       <div className="modal-actions">
-        <button type="button" onClick={() => { stop(); onClose(); }} disabled={busy}>{tr("common.cancel")}</button>
-        <button type="submit" className="primary" data-testid="pair-accept" disabled={busy}>{tr(busy ? "settings.pairing.connecting" : "settings.pairing.connect")}</button>
+        <button type="button" data-testid="pair-paste-cancel" aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
+        <button type="submit" className="primary" data-testid="pair-accept" aria-disabled={busy}>{tr(busy ? "settings.pairing.connecting" : "settings.pairing.connect")}</button>
       </div>
     </form>
   );
@@ -196,13 +204,13 @@ export function PastePanel({ api, onAccepted, onClose, onFail }: { api: Api; onA
 /** Both owners read the same fingerprint aloud or side by side; it must match before the pairing becomes active. */
 export function FingerprintPanel({ api, peer, onDone, onFail }: { api: Api; peer: PeerView; onDone: (p: PeerView | undefined) => void; onFail: (e: unknown) => void }) {
   const tr = useT();
-  const [busy, setBusy] = useState(false);
+  const { busy, start, end } = useBusy();
   const [error, setError] = useState<string | undefined>(undefined);
   async function act(match: boolean) {
-    setBusy(true); setError(undefined);
-    try { onDone(match ? await api.confirmPeer(peer.id, peer.fingerprint) : await api.rejectPeer(peer.id)); }
-    catch (e) { if (e instanceof SignedOutError) onFail(e); else setError(pairingErrorText(e)); }
-    finally { setBusy(false); }
+    if (!start()) return;
+    setError(undefined);
+    try { const p = match ? await api.confirmPeer(peer.id, peer.fingerprint) : await api.rejectPeer(peer.id); end(); onDone(p); }
+    catch (e) { end(); if (e instanceof SignedOutError) onFail(e); else setError(pairingErrorText(e)); }
   }
   return (
     <div className="pair-panel" data-testid="pair-fingerprint-panel">
@@ -212,8 +220,8 @@ export function FingerprintPanel({ api, peer, onDone, onFail }: { api: Api; peer
         ? <p className="muted" data-testid="pair-waiting">{tr("settings.pairing.fp.waiting")}</p>
         : (
           <div className="modal-actions">
-            <button type="button" data-testid="pair-mismatch" disabled={busy} onClick={() => void act(false)}>{tr("settings.pairing.fp.mismatch")}</button>
-            <button type="button" className="primary" data-testid="pair-match" disabled={busy} onClick={() => void act(true)}>{tr("settings.pairing.fp.match")}</button>
+            <button type="button" data-testid="pair-mismatch" aria-disabled={busy} onClick={() => void act(false)}>{tr("settings.pairing.fp.mismatch")}</button>
+            <button type="button" className="primary" data-testid="pair-match" aria-disabled={busy} onClick={() => void act(true)}>{tr("settings.pairing.fp.match")}</button>
           </div>
         )}
       {error ? <p className="error" role="alert" data-testid="pair-error">{error}</p> : null}
@@ -238,14 +246,17 @@ export function routeLine(p: PeerView, domain: string = NAME_DOMAIN): string {
 function PeerRow({ p, now, domain, onCheck, onCut, onShare, onTheirs, children }: { domain: string; p: PeerView; now: number; onCheck: () => void; /** Resolves true once the row is gone. */ onCut: () => Promise<boolean>; /** C3: only with features.sharedAgents and an active pairing. */ onShare?: (() => void) | undefined; onTheirs?: (() => void) | undefined; children?: ReactNode }) {
   const tr = useT();
   const [sure, setSure] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, start, end, isBusy } = useBusy();
   // #287 [automapal-orcie-fe-3]: Cut and Keep each remove the button pressed; focus moves to the one that takes its place.
   const focusAfter = useFocusAfter();
   const inRow = (testid: string) => focusAfter({ testid, row: p.id, rowTestid: "pair-row", rowAttr: "id" });
+  // #305 [automapal-orcie-fe-2]: the ask is an alertdialog that reads its question; Escape is Keep; a busy Cut keeps focus and cuts once.
+  const keep = () => { if (isBusy()) return; inRow("pair-cut"); setSure(false); };
+  const confirm = () => { if (!start()) return; void onCut().then((gone) => { if (!gone) inRow("pair-cut"); }).finally(() => { end(); setSure(false); }); };
   return (
     <li className="pair-row" data-testid="pair-row" data-id={p.id}>
       <div className="pair-row-main">
-        <b className="pair-name" data-testid="pair-row-name">{p.name}</b>
+        <b className="pair-name" id={`pair-name-${p.id}`} data-testid="pair-row-name">{p.name}</b>
         <span className={`pair-status${p.state === "pending_confirm" ? " todo" : p.connected ? " on" : ""}`} data-testid="pair-row-status">{statusLine(p, now)}</span>
         <span className="muted pair-meta"><span data-testid="pair-row-route">{routeLine(p, domain)}</span> · <span className="pair-fp-small">{p.fingerprint}</span></span>
       </div>
@@ -254,10 +265,11 @@ function PeerRow({ p, now, domain, onCheck, onCut, onShare, onTheirs, children }
         {onShare ? <button type="button" data-testid="pair-row-share" onClick={onShare}>{tr("settings.pairing.row.share")}</button> : null}
         {onTheirs ? <button type="button" data-testid="pair-row-theirs" onClick={onTheirs}>{tr("settings.pairing.row.theirs")}</button> : null}
         {sure
-          ? <>
-              <button type="button" className="danger" data-testid="pair-cut-confirm" disabled={busy} onClick={() => { setBusy(true); void onCut().then((gone) => { if (!gone) inRow("pair-cut"); }).finally(() => { setBusy(false); setSure(false); }); }}>{tr("settings.pairing.row.cutConfirm")}</button>
-              <button type="button" data-testid="pair-cut-keep" onClick={() => { inRow("pair-cut"); setSure(false); }} disabled={busy}>{tr("settings.pairing.row.keep")}</button>
-            </>
+          ? <span className="pair-cut-ask" role="alertdialog" aria-labelledby={`pair-name-${p.id}`} aria-describedby={`pair-cut-text-${p.id}`} data-testid="pair-cut-ask" onKeyDown={onEscape(keep)}>
+              <span id={`pair-cut-text-${p.id}`} data-testid="pair-cut-text">{tr("settings.pairing.row.cutAsk", { name: p.name })}</span>
+              <button type="button" className="danger" data-testid="pair-cut-confirm" aria-disabled={busy} onClick={confirm}>{tr("settings.pairing.row.cutConfirm")}</button>
+              <button type="button" data-testid="pair-cut-keep" aria-disabled={busy} onClick={keep}>{tr("settings.pairing.row.keep")}</button>
+            </span>
           : <button type="button" data-testid="pair-cut" onClick={() => { inRow("pair-cut-confirm"); setSure(true); }}>{tr("settings.pairing.row.cut")}</button>}
       </div>
       {children}
@@ -278,7 +290,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
   const [label, setLabel] = useState("");
   const [error, setError] = useState<string | undefined>(undefined);
   const [note, setNote] = useState<string | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
+  const { busy, start, end } = useBusy();
   const [sharing, setSharing] = useState<{ peerId: string; kind: "mine" | "theirs" } | undefined>(undefined); // C3: the peer panel open
   const now = useNow(30_000, peers.length > 0);
   const waiting = useRef<ReadonlySet<string>>(new Set());
@@ -325,10 +337,10 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
   const accepted = useCallback((peerId: string) => { void load().then(() => check(peerId)); }, [load, check]);
 
   async function makeCode() {
-    setBusy(true); setError(undefined); setNote(undefined);
-    try { const made = await api.createPairingCode(label); setLabel(""); focusAfter({ testid: "pair-code-copy" }); setPanel({ kind: "code", made }); }
-    catch (e) { fail(e); }
-    finally { setBusy(false); }
+    if (!start()) return;
+    setError(undefined); setNote(undefined);
+    try { const made = await api.createPairingCode(label); end(); setLabel(""); focusAfter({ testid: "pair-code-copy" }); setPanel({ kind: "code", made }); }
+    catch (e) { end(); fail(e); }
   }
   async function cut(id: string): Promise<boolean> {
     setError(undefined);
@@ -370,7 +382,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
             <input data-testid="pair-label" value={label} maxLength={PEER_LIMITS.labelMax} onChange={(e) => setLabel(e.target.value)} autoComplete="off" />
           </label>
           <div className="pair-buttons">
-            <button type="button" className="primary" data-testid="pair-create" disabled={busy} onClick={() => void makeCode()}>{tr(busy ? "settings.pairing.making" : "settings.pairing.make")}</button>
+            <button type="button" className="primary" data-testid="pair-create" aria-disabled={busy} onClick={() => void makeCode()}>{tr(busy ? "settings.pairing.making" : "settings.pairing.make")}</button>
             <button type="button" data-testid="pair-enter" onClick={() => { setError(undefined); setNote(undefined); focusAfter({ testid: "pair-paste" }); setPanel({ kind: "paste" }); }}>{tr("settings.pairing.enter")}</button>
           </div>
         </div>

@@ -1449,6 +1449,7 @@
  "settings.pairing.row.cutConfirm": "解除配对",
  "settings.pairing.row.keep": "保留",
  "settings.pairing.row.cut": "解除",
+ "settings.pairing.row.cutAsk": "要解除与 {name} 的配对吗？",
  "settings.pairing.row.theirs": "对方的智能体…",
  "peerAgents.aria": "{peer} 与你共享的智能体",
  "peerAgents.title": "{peer} 与你共享的智能体",

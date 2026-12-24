@@ -966,6 +966,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .pair-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eaeef2; }
 .pair-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 240px; }
 .pair-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.pair-cut-ask { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; } /* #305 [automapal-orcie-fe-2] */
 .pair-status { font-size: 13px; }
 .pair-status.on { color: #1a7f37; }
 .pair-status.todo { color: var(--warn-text); } /* #287 [automapal-orcie-fe-3]: the warn mix read 3.96:1 on white */

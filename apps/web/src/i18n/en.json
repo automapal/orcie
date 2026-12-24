@@ -1472,6 +1472,7 @@
  "settings.pairing.row.cutConfirm": "Cut the pairing",
  "settings.pairing.row.keep": "Keep",
  "settings.pairing.row.cut": "Cut",
+ "settings.pairing.row.cutAsk": "Cut the pairing with {name}?",
  "settings.pairing.row.theirs": "Their agents…",
  "peerAgents.aria": "Agents {peer} shared with you",
  "peerAgents.title": "Agents {peer} shared with you",
