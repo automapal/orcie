@@ -153,6 +153,47 @@ describe("claude sign-in where the CLI is missing", () => {
     expect(credentials.get("provider", "claude")).toBe(WIDE);
   });
 
+  // #1019 [automapal-orcie-be]: the held tail is carried across chunks until a line rules a token out, whatever the chunk sizes.
+  const streamed = async (chunks: string[]) => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-csi-"));
+    chunks.forEach((c, i) => writeFileSync(join(dir, `c${i}`), c));
+    const stub = join(dir, "docker");
+    writeFileSync(stub, `#!/bin/sh\n${chunks.map((_, i) => `cat "${join(dir, `c${i}`)}"`).join("\nsleep 0.2\n")}\n`);
+    chmodSync(stub, 0o755);
+    const credentials = openFileCredentials(dir, "default");
+    const shown: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation(((c: unknown) => { shown.push(String(c)); return true; }) as never);
+    await createClaudeProvider({ runtime: {} as never, credentials, agentToken: () => undefined, signInCmd: { cmd: stub, args: [] } }).signIn();
+    return { stored: credentials.get("provider", "claude"), all: shown.join("") };
+  };
+
+  it("#1019: a wrapped token styled with ESC ( B, cut inside that escape, shows no piece of it", async () => {
+    const { stored, all } = await streamed([`Your OAuth token:\r\n\x1b[1m${WIDE.slice(0, 80)}\x1b(`, `B\x1b[m\r\n\x1b[1m${WIDE.slice(80)}\x1b(B\x1b[m\r\n\r\nStore this token securely.\r\n`]);
+    expect(stored).toBe(WIDE);
+    expect(all).not.toContain(WIDE.slice(13, 33));
+    expect(all).not.toContain(WIDE.slice(80, 100));
+    expect(all).toContain("Store this token securely.");
+  });
+
+  it("#1019: a token held over three chunks, cut inside its last line, shows no piece of it", async () => {
+    const { stored, all } = await streamed([`${WIDE.slice(0, 80)}\r\n${WIDE.slice(80, 90)}`, `${WIDE.slice(90)}\r\n`, `\r\nDone.\r\n`]);
+    expect(stored).toBe(WIDE);
+    expect(all).not.toContain(WIDE.slice(80, 90));
+    expect(all).not.toContain(WIDE.slice(90));
+    expect(all).toContain("Done.");
+  });
+
+  it("#1019: a word on the line after a whole token is not joined to it, and ESC ( B is no part of it", () => {
+    expect(extractToken(`${WIDE}\nDone\n`)).toBe(WIDE);
+    expect(extractToken(`${WIDE}\r\nSuccess`)).toBe(WIDE);
+    // A real wrapped tail of lowercase letters is kept, not taken for a word (#1044 review).
+    const head = `sk-ant-oat01-${"Ab3dE_f-9".repeat(9)}`;
+    expect(extractToken(`${head}\nabcdef\n\nStore this token`)).toBe(`${head}abcdef`);
+    expect(extractToken(`${head}\r\nDone\r\n`)).toBe(head);
+    expect(extractToken(`\x1b[1m${WIDE.slice(0, 80)}\x1b(B\x1b[m\r\n${WIDE.slice(80)}\x1b(B\r\n`)).toBe(WIDE);
+    expect(redactTokens(`${WIDE.slice(0, 80)}\x1b(B\r\n${WIDE.slice(80)}\r\nok.`)).toBe("sk-ant-…(hidden)\r\nok.");
+  });
+
   it("QA-1: the image run sends nothing to Docker's log driver, which would keep the printed token after --rm (#191)", () => {
     expect(signInCommand({ dockerBin: "docker", image: "orcie-agent:x" })!.args).toContain("--log-driver=none");
   });
