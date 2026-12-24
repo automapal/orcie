@@ -166,3 +166,65 @@ describe("#282 Passwords: what axe found", () => {
     expect(css).toContain(':where(button):hover:not(:disabled):not(:where([aria-disabled="true"])) {');
   });
 });
+
+// #283 [automapal-orcie-fe-2]: async lines are live regions, every control has a name, and Tab follows the order on screen.
+describe("#283 Passwords: live lines, labels, keyboard order", () => {
+  const FOCUSABLE = "input:not([disabled]), button:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]";
+  const tabOrder = (root: Element) => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.tabIndex >= 0).map((el) => el.dataset.testid ?? el.getAttribute("aria-label") ?? el.textContent);
+  const named = (el: HTMLElement) => (el instanceof HTMLInputElement && el.labels && [...el.labels].some((l) => l.textContent!.trim() !== "")) || (el.getAttribute("aria-label") ?? "").trim() !== "" || (el.textContent ?? "").trim() !== "";
+
+  it("the loading line is role=status", async () => {
+    const d = deferred<VaultRow[]>();
+    page(api([], { vaultList: vi.fn(() => d.p) }));
+    expect(screen.getByTestId("vault-loading")).toHaveAttribute("role", "status");
+    await act(async () => { d.resolve([entry("portal")]); await d.p; });
+    expect(screen.queryByTestId("vault-loading")).toBeNull();
+  });
+  it("Saving… is said in a status region that is there before the save starts", async () => {
+    const d = deferred<VaultRow>();
+    const e = entry("portal");
+    page(api([e], { vaultUpdate: vi.fn(() => d.p) }));
+    fireEvent.click(await screen.findByTestId("vault-open-portal"));
+    press("vault-edit-portal");
+    const live = screen.getByTestId("vault-portal-saving");
+    expect(live).toHaveAttribute("role", "status");
+    expect(live).toHaveTextContent(/^$/);
+    press("vault-portal-save");
+    await waitFor(() => expect(live).toHaveTextContent("Saving…"));
+    await act(async () => { d.resolve(e); await d.p; });
+    await waitFor(() => expect(screen.getByTestId("vault-note")).toHaveAttribute("role", "status"));
+  });
+  it("the code-host share form has its own saving status", async () => {
+    page(api([code("github.com")]));
+    fireEvent.click(await screen.findByTestId("vault-open-github.com"));
+    press("vault-share-github.com");
+    expect(screen.getByTestId("vault-share-saving-github.com")).toHaveAttribute("role", "status");
+  });
+  it("the add forms: every control is named, no tabindex jumps, Tab goes top to bottom", async () => {
+    page(api([entry("portal")]));
+    press((await screen.findByTestId("vault-add")).dataset.testid!);
+    const form = screen.getByTestId("vault-form-new");
+    form.querySelectorAll<HTMLElement>("input, button").forEach((el) => expect(named(el), el.outerHTML).toBe(true));
+    expect(form.querySelector("[tabindex]:not([tabindex='-1']):not([tabindex='0'])")).toBeNull();
+    const order = tabOrder(form);
+    expect(order.indexOf("vault-service")).toBeLessThan(order.indexOf("vault-new-account"));
+    expect(order.indexOf("vault-new-account")).toBeLessThan(order.indexOf("vault-new-url"));
+    expect(order.indexOf("vault-new-url")).toBeLessThan(order.indexOf("vault-new-secret"));
+    expect(order.indexOf("vault-new-secret")).toBeLessThan(order.indexOf("vault-new-cancel"));
+    press("vault-new-cancel");
+    press("vault-add-codehost");
+    const ch = screen.getByTestId("codehost-form-new");
+    ch.querySelectorAll<HTMLElement>("input, button").forEach((el) => expect(named(el), el.outerHTML).toBe(true));
+    const want = ["codehost-host", "codehost-service", "codehost-new-account", "codehost-new-access-read", "codehost-new-access-write", "codehost-new-secret", "codehost-new-cancel"];
+    expect(tabOrder(ch).filter((x) => want.includes(x!))).toEqual(want);
+  });
+  it("the list: search, the add buttons and each row are named; nothing on the page has a positive tabindex", async () => {
+    page(api([entry("portal"), code("github.com")]));
+    await screen.findByTestId("vault-open-portal");
+    const p = screen.getByTestId("passwords-page");
+    p.querySelectorAll<HTMLElement>("input, button").forEach((el) => expect(named(el), el.outerHTML).toBe(true));
+    expect([...p.querySelectorAll<HTMLElement>("[tabindex]")].filter((el) => el.tabIndex > 0)).toEqual([]);
+    const order = tabOrder(p);
+    expect(order.slice(0, 3)).toEqual(["vault-search", "vault-add", "vault-add-codehost"]);
+  });
+});

@@ -207,7 +207,8 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
         </div>
       ) : null}
 
-      {entries === undefined && !loadError ? <p>{tr("common.loading")}</p> : null}
+      {/* #283 [automapal-orcie-fe-2]: role=status so a screen reader hears the list is loading. */}
+      {entries === undefined && !loadError ? <p role="status" data-testid="vault-loading">{tr("common.loading")}</p> : null}
       {entries !== undefined && list.length === 0 && !adding ? (
         <div className="admin-note vault-empty" data-testid="vault-empty">
           <h2>{tr("passwords.empty.title")}</h2>
@@ -408,10 +409,20 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
       {problem ? <p className="error" role="alert" data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
         <button type="button" className="primary" data-testid={`${id}-save`} disabled={adding && !filled} aria-disabled={busy} onClick={() => { if (!busy) void save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <SavingStatus busy={busy} testId={`${id}-saving`} />
         <button type="button" data-testid={`${id}-cancel`} disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
       </div>
     </div>
   );
+}
+
+/**
+ * #283 [automapal-orcie-fe-2]: a live region that is always mounted, so "Saving…" is announced when a save starts (a role=status
+ * added together with its text is often missed). The Save button's own text changes too, but a button's name isn't announced.
+ */
+function SavingStatus({ busy, testId }: { busy: boolean; testId: string }) {
+  const tr = useT();
+  return <span className="sr-only" role="status" data-testid={testId}>{busy ? tr("passwords.saving") : ""}</span>;
 }
 
 /**
@@ -544,6 +555,7 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
       {problem ? <p className="error" role="alert" data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
         <button type="button" className="primary" data-testid={`${id}-save`} disabled={adding && !filled} aria-disabled={busy} onClick={() => { if (!busy) void save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <SavingStatus busy={busy} testId={`${id}-saving`} />
         <button type="button" data-testid={`${id}-cancel`} disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
       </div>
     </div>
@@ -598,6 +610,7 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
       {problem ? <p className="error" role="alert" data-testid={`codehost-share-problem-${entry.service}`}>{problem}</p> : null}
       <div className="row">
         <button type="button" className="primary" data-testid={`vault-share-save-${entry.service}`} aria-disabled={busy} onClick={() => { if (!busy) save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <SavingStatus busy={busy} testId={`vault-share-saving-${entry.service}`} />
         <button type="button" data-testid={`vault-share-cancel-${entry.service}`} disabled={busy} onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
     </div>
