@@ -11,8 +11,9 @@ import { up, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { serverStartRefusal, systemBin } from "../../src/cli/server-install.js";
-import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, unitPath, unitDocker, type ServerIo } from "../../src/cli/server-install.js";
+import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../../src/cli/server-install.js";
 import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
+import { unitDocker, unitPath } from "../../src/cli/server-install.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
 function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string; lanLink?: string; lanLinkRun?: { code: number; stdout: string } } = {}) {
