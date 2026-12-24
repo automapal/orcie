@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ROOM_LIMITS } from "@orcie/contract";
 import { openSqliteMirrors, type MirrorStore } from "../../src/adapters/sqlite-mirrors.js";
 import { openSqliteNetRooms, type NetRoomStore } from "../../src/adapters/sqlite-netrooms.js";
 import { createRoomGuest } from "../../src/domain/room-guest.js";
@@ -317,6 +318,18 @@ describe("C4 host: share and remove", () => {
     expect(sent.map((x) => `${x.peerId}:${x.type}`)).toEqual(["pH:room.invite", "pX:room.invite", "pH:room.orgs"]);
     expect(sent[2]!.body).toEqual({ roomId: "r1", orgs: ["Other Org"] });
     expect(sent[1]!.body["orgs"]).toEqual(["Host Org"]);
+  });
+
+  it("C4 test 12: a room is shared with at most orgsMax Orcies; the next share is refused, sends nothing and records nothing [automapal-orcie-be-3]", () => {
+    const h = host();
+    const ids = Array.from({ length: ROOM_LIMITS.orgsMax + 1 }, (_, i) => `p${i}`);
+    for (const id of ids) peers[id] = { state: "active", name: `Org ${id}` };
+    for (const id of ids.slice(0, -1)) expect(h.share("r1", id)).toEqual({ ok: true });
+    const before = sent.length;
+    expect(h.share("r1", ids.at(-1)!)).toEqual({ ok: false, status: 409, code: "limit" });
+    expect(sent.length).toBe(before);
+    expect(h.view("r1").sharedWith).toHaveLength(ROOM_LIMITS.orgsMax);
+    expect(h.view("r1").sharedWith.map((x) => x.peerId)).not.toContain(ids.at(-1));
   });
 
   it("an unknown room, a pairing that isn't active and an archived room are refused; an unreachable peer records nothing", () => {

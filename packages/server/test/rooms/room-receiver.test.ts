@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ROOM_LIMITS } from "@orcie/contract";
 import { openSqliteNetRooms, ORG_REF, type NetRoomStore } from "../../src/adapters/sqlite-netrooms.js";
 import { createRoomReceiver, type RoomReceiverDeps } from "../../src/domain/room-receiver.js";
 
@@ -76,6 +77,23 @@ describe("C4 receiver: who may send what", () => {
     expect(refusals().every((d) => d.endsWith("bad_frame"))).toBe(true);
     expect(store!.roomsOfPeer("pA")).toBe(0); expect(store!.members("r1")).toEqual([]);
     expect(store!.hasLeft("r1", "pA", "ag1")).toBe(false);
+  });
+
+  it("C4 test 12: a frame over 32 KiB is refused and audited, even when every field is in its own limit [automapal-orcie-be-3]", async () => {
+    // A lone surrogate is one character of text but six bytes once serialized ("\ud800"), so a text well inside textMax
+    // can make a frame larger than frameMaxBytes: only the size check tells these two replies apart.
+    const r = boot(); join_("r1", "pA", "ag1");
+    const size = (text: string) => new TextEncoder().encode(JSON.stringify(reply("pA", "r1", "ag1", text).frame)).length;
+    const under = "\ud800".repeat(5400), over = "\ud800".repeat(5500);
+    expect(over.length).toBeLessThan(ROOM_LIMITS.textMax);
+    expect(size(under)).toBeLessThanOrEqual(ROOM_LIMITS.frameMaxBytes);
+    expect(size(over)).toBeGreaterThan(ROOM_LIMITS.frameMaxBytes);
+    await r.handlers["room.reply"](reply("pA", "r1", "ag1", over));
+    expect(replies).toEqual([]);
+    expect(refusals()).toEqual(["pairing pA: room.reply refused: bad_frame"]);
+    await r.handlers["room.reply"](reply("pA", "r1", "ag1", under));
+    expect(replies).toHaveLength(1);
+    expect(refusals()).toHaveLength(1);
   });
 
   it("the audit rows name the frame type and the reason only, never the frame's text or ids", async () => {
