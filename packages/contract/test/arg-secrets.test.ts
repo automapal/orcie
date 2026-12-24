@@ -137,3 +137,23 @@ describe("QA-1 on #191: hideArgSecrets after #912", () => {
     expect(hideArgSecrets(hideArgSecrets(args))).toEqual(hideArgSecrets(args));
   });
 });
+
+// #191: a number or true/false under a secret JSON key, the gap #947 left. Author: [automapal-orcie-be]
+describe("#191 hideArgSecrets: bare JSON values under a secret key", () => {
+  it("hides numbers and true/false, keeps null and plain keys", () => {
+    expect(hideArgSecrets([`{"token": 1234, "port": 5432}`, `{"api_key":-9.5e3}`, `{"password":true,"debug":false}`, `{"secret": null}`, `[{"pin_token":0}]`]))
+      .toEqual([`{"token": "${H}", "port": 5432}`, `{"api_key":"${H}"}`, `{"password":"${H}","debug":false}`, `{"secret": null}`, `[{"pin_token":"${H}"}]`]);
+  });
+  it("keeps numbers under plain keys, and a secret key followed by something that is not a number", () => {
+    const kept = [`{"port": 1234}`, `{"token": 12ab}`, `{"retries": 3}`];
+    expect(hideArgSecrets(kept)).toEqual(kept);
+  });
+  it("gives the cleaner numbers of 4+ characters, and hiding twice gives the same result", () => {
+    const args = [`{"token": 987654, "password": 7, "secret": true}`];
+    const v = argSecretValues(args);
+    expect(v).toContain("987654");
+    for (const x of ["7", "true"]) expect(v).not.toContain(x);
+    expect(argSecretValues(hideArgSecrets(args))).toEqual([]);
+    expect(hideArgSecrets(hideArgSecrets(args))).toEqual(hideArgSecrets(args));
+  });
+});

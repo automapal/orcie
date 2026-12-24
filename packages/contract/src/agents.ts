@@ -555,6 +555,9 @@ const hideUrls = (a: string) => a.replace(URL_IN_ARG, (_m, scheme: string, user:
 // QA-1 on #191: the password runs to the last "@" (`u:p@ss@host` hides `u:p@ss`), as a URL's login does.
 const SCHEMELESS_LOGIN = /(^|=)[^\s:/@=]+:[^\s/]+@(?=[A-Za-z0-9[])/;
 const JSON_SECRET = new RegExp(`("[^"]*(?:${SECRET_WORD}|cookie)[^"]*"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"`, "gi");
+// #191 [automapal-orcie-be]: a number or true/false under such a key (`{"token": 1234}`) is hidden too, as the string `"‹hidden›"`,
+// which JSON_SECRET then keeps as it is, so hiding twice changes nothing. `null` carries nothing and stays.
+const JSON_SECRET_BARE = new RegExp(`("[^"]*(?:${SECRET_WORD}|cookie)[^"]*"\\s*:\\s*)(-?\\d[\\d.eE+-]*|true|false)(?![\\w.+-])`, "gi");
 const KNOWN_TOKEN = /^(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abposr]-[\w-]{10,}|sk-[\w-]{16,}|[sr]k_(?:live|test)_\w{10,}|glpat-[\w-]{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|eyJ[\w-]+\.[\w-]+\.[\w-]+)$/;
 // QA-1 on #191: the same tokens inside an arg (`X-Custom: ghp_…`, `--x=Bearer sk-…`, a JSON value under any key), as a whole
 // word: not after a letter, digit, "_", "-", "." or "/", so a path or name that merely contains "sk-" stays.
@@ -575,7 +578,7 @@ export function hideArgSecrets(args: readonly string[], opts: HideArgSecretsOpti
     if (kv && KNOWN_TOKEN.test(kv[2]!)) return `${kv[1]}${ARG_HIDDEN}`;
     const inner = kv && kv[1]!.startsWith("-") ? SECRET_ASSIGN.exec(kv[2]!) : null; // QA-1 on #191: `--env=PASSWORD=x`
     if (inner) return `${kv![1]}${inner[1]}${ARG_HIDDEN}`;
-    return hideUrls(a).replace(SCHEMELESS_LOGIN, `$1${ARG_HIDDEN}@`).replace(JSON_SECRET, `$1"${ARG_HIDDEN}"`).replace(KNOWN_TOKEN_IN, ARG_HIDDEN);
+    return hideUrls(a).replace(SCHEMELESS_LOGIN, `$1${ARG_HIDDEN}@`).replace(JSON_SECRET, `$1"${ARG_HIDDEN}"`).replace(JSON_SECRET_BARE, `$1"${ARG_HIDDEN}"`).replace(KNOWN_TOKEN_IN, ARG_HIDDEN);
   });
 }
 /**
@@ -615,6 +618,9 @@ export function argSecretValues(args: readonly string[], opts: HideArgSecretsOpt
     const sl = SCHEMELESS_LOGIN.exec(a);
     if (sl) login(sl[0].slice(sl[1]!.length, -1));
     for (const m of a.matchAll(JSON_SECRET)) out.push(m[0].slice(m[1]!.length + 1, -1));
+    // A bare number is masked in echoed text only from 4 characters on, so a short one (`"key_id": 2`) does not blank every "2" in the text;
+    // true/false say nothing worth masking there.
+    for (const m of a.matchAll(JSON_SECRET_BARE)) if (m[2]!.length >= 4 && !/^(?:true|false)$/i.test(m[2]!)) out.push(m[2]!);
     for (const m of a.matchAll(KNOWN_TOKEN_IN)) out.push(m[0]);
   });
   return [...new Set(out.filter((v) => v && v !== ARG_HIDDEN))].sort((x, y) => y.length - x.length);
