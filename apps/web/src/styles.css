@@ -300,11 +300,13 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .activity { margin: 10px 16px 10px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); color: var(--fg); font-size: 13px; display: flex; flex-direction: column; max-height: 50vh; overflow-y: auto; overscroll-behavior: contain; }
 .activity-agent { padding: 6px 0; }
 .activity-agent + .activity-agent { border-top: 1px solid var(--line); }
-.activity-agent summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; min-width: 0; }
-.activity-agent summary::-webkit-details-marker { display: none; }
+/* [automapal-orcie-fe-4] #232: the line (a disclosure button once there are calls) and its Stop side by side, not nested. */
+.activity-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.activity-toggle { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
+button.activity-toggle { cursor: pointer; }
 /* The focus ring stays inside the bar (an outline on the row ran over its border) and shows for the keyboard only. */
-.activity-agent summary:focus { outline: none; }
-.activity-agent summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.activity-toggle:focus { outline: none; }
+.activity-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
 .activity .who { font-weight: 700; }
 .activity .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .activity .count { font-size: 12px; color: var(--muted); }
@@ -1668,9 +1670,12 @@ select:disabled { opacity: .55; cursor: default; }
 /* Tool-call timers: the running call's elapsed time and the turn total, readable on a phone. */
 .activity .elapsed { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .activity .count { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.shimmer { animation: pulse 1.6s ease-in-out infinite; }
+/* [automapal-orcie-fe-4] #232: a fade to 35% took "Thinking…" below 4.5:1 half the time; the colour now moves between the
+   muted and the body text, both readable on the bar. Reduce motion leaves it still, muted. */
+.shimmer { animation: shimmer 1.6s ease-in-out infinite; }
+@keyframes shimmer { 0%, 100% { color: var(--muted); } 50% { color: var(--fg); } }
 @media (max-width: 700px) {
-  .activity-agent summary { flex-wrap: wrap; row-gap: 2px; }
+  .activity-toggle { flex-wrap: wrap; row-gap: 2px; }
   .activity .what { flex-basis: calc(100% - 120px); }
   .activity .elapsed, .activity .count { margin-left: 18px; }
   .activity .elapsed + .count { margin-left: 0; }
@@ -2197,12 +2202,12 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
   .activity { margin: 4px 8px 8px; padding: 2px 8px; font-size: 12.5px; }
   .activity-agent { padding: 3px 0; }
   /* Two lines at most on a phone: the name, what it is doing and Stop on the first, the turn's count under them. */
-  .activity-agent summary { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "dot who what stop" "count count count count"; align-items: center; column-gap: 6px; row-gap: 0; }
-  .activity-agent summary > .dot { grid-area: dot; }
+  .activity-head { align-items: start; column-gap: 6px; }
+  .activity-toggle { display: grid; grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: "dot who what" "count count count"; align-items: center; column-gap: 6px; row-gap: 0; }
+  .activity-toggle > .dot { grid-area: dot; }
   .activity .who { grid-area: who; }
   .activity .what { grid-area: what; flex: none; min-width: 0; }
   .activity .count { grid-area: count; justify-self: start; margin-left: 0; padding-left: 14px; font-size: 11.5px; }
-  .activity-stop { grid-area: stop; }
   .activity-calls { margin: 2px 0 0; padding: 0; font-size: 12px; max-height: min(30vh, 220px); }
   /* The running call's own row already shows its clock while the call list is open: the foot only repeats it. */
   .activity-agent:has(.activity-calls) .activity-foot { display: none; }
