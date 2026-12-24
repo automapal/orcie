@@ -8,14 +8,15 @@ import { useT } from "./i18n";
 import type { OrgAgent } from "./orgTree";
 import { sidebarTree } from "./sidebarTree";
 
-/** The fold button on a manager's row: the arrow, and the whole left edge (indent included) as its hit area. */
+/** The fold button on a manager's row: the arrow, and the whole left edge (indent included) as its hit area. Folded, its name
+ * also says how many unread messages the fold hides: the dot alone told only sighted owners (a11y pass #232). */
 export function OrgToggle({ open, under, name, unreadUnder = 0, agentId, onToggle }: {
   open: boolean; under: number; name: string; unreadUnder?: number; agentId?: string | undefined; onToggle: () => void;
 }) {
   const tr = useT();
   return (
     <button type="button" className="tree-toggle" data-testid="org-toggle" data-agent={agentId} aria-expanded={open}
-      aria-label={tr(open ? "orgtree.hide" : "orgtree.show", { count: under, name })}
+      aria-label={tr(open ? "orgtree.hide" : "orgtree.show", { count: under, name }) + (!open && unreadUnder > 0 ? tr("orgtree.unreadHidden", { count: unreadUnder }) : "")}
       title={open ? tr("orgtree.hideTitle") : tr("orgtree.showTitle", { count: under })} onClick={onToggle}>
       <Icon name="caret" />
       {!open && unreadUnder > 0 ? <span className="tree-unread" data-testid="org-hidden-unread" aria-hidden="true" /> : null}

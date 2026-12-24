@@ -1755,6 +1755,7 @@
   "one": "Show the {count} agent under {name}",
   "other": "Show the {count} agents under {name}"
  },
+ "orgtree.unreadHidden": ", {count} unread under it",
  "orgtree.hideTitle": "Hide its reports",
  "orgtree.showTitle": {
   "one": "Show its {count} report",
