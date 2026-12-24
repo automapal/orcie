@@ -73,8 +73,9 @@ for (const locale of ["en", "zh-CN"] as const) for (const width of [390, 1280] a
     await expect(file).toHaveCount(1);
     await expect(file.getByTestId("attachment-image")).toHaveAttribute("tabindex", "-1");
     await expect(file.getByRole("link")).toHaveCount(1);
-    // Echo's live "thinking" row is outside this pass (reported apart); check the settled page.
-    await expect(page.getByTestId("activity-row")).toHaveCount(0, { timeout: 30_000 });
+    // Check right away, with Echo's live row if it is still up (#1022 made it pass axe), then once the reply settles.
     await check(page, "sent");
+    await expect(page.getByTestId("activity-row")).toHaveCount(0, { timeout: 30_000 });
+    await check(page, "sent, settled");
   });
 }
