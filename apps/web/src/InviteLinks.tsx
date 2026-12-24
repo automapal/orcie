@@ -9,6 +9,8 @@ import { copyText } from "./copyText";
 import { ApiError, SignedOutError, type Api, type InviteLinkCreated, type InviteLinkRow, type InviteLinkState } from "./api";
 import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { until } from "./relativeTime";
+import { useFocusAfter, type FocusTo } from "./focusAfter";
+import { InlineConfirm } from "./InlineConfirm";
 import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
 
@@ -71,6 +73,9 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
   // D115: an owner link is single-use only (the server refuses more).
   const multi = several && grants.state.choice !== "owner";
   const linkField = useRef<HTMLInputElement>(null);
+  // Board #232 [automapal-orcie-fe-4]: buttons that hide themselves hand focus on instead of dropping it on the page.
+  const focusAfter = useFocusAfter();
+  const inRow = (id: string, testid: string): FocusTo => ({ testid, row: id, rowTestid: "link-row", rowAttr: "id" });
 
   const load = useCallback(async () => {
     try { setLinks(await api.inviteLinks()); }
@@ -87,14 +92,15 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
     try {
       const r = await api.createInviteLink({ uses: n, days, ...(n > 1 && auto ? { letInWithoutAsking: true } : {}), ...grants.body() });
       setMade(r); setCopy(""); setCreating(false); setSeveral(false); setAuto(false); setDays(7);
+      focusAfter({ testid: "link-url" });
       await load();
-    } catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setError(linkErrorText(e)); }
+    } catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(linkErrorText(e)); focusAfter({ testid: "link-create" }); } }
     finally { setBusy(false); }
   }
   async function revoke(id: string) {
     setBusy(true); setError(undefined); setConfirming(undefined);
-    try { await api.revokeInviteLink(id); await load(); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(linkErrorText(e)); await load(); } }
+    try { await api.revokeInviteLink(id); await load(); focusAfter({ testid: "link-new" }); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(linkErrorText(e)); await load(); focusAfter(inRow(id, "link-revoke")); } }
     finally { setBusy(false); }
   }
   function copyLink() {
@@ -117,8 +123,9 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
           </div>
           <p className="admin-sub" data-testid="link-once">{LINK_TEXT.once}</p>
           <p className="admin-sub" data-testid="link-made-meta">{usesLine(made)} · {tr("people.expires", { when: until(made.expiresAt) })}{made.uses > 1 ? ` · ${made.letInWithoutAsking ? LINK_TEXT.autoNote : LINK_TEXT.queueNote}` : ""}</p>
-          {copy ? <p className={copy === "ok" ? "admin-ok" : "error"} role="status" data-testid="link-copied">{copy === "ok" ? LINK_TEXT.copied : LINK_TEXT.copyFailed}</p> : null}
-          <div className="req-options"><button type="button" data-testid="link-done" onClick={() => { setMade(undefined); setCopy(""); }}>{tr("people.done")}</button></div>
+          {/* Mounted before its text, so "Copied" is read out. */}
+          <p className={copy === "ok" ? "admin-ok" : copy ? "error" : undefined} role="status" data-testid="link-copied">{copy === "ok" ? LINK_TEXT.copied : copy ? LINK_TEXT.copyFailed : ""}</p>
+          <div className="req-options"><button type="button" data-testid="link-done" onClick={() => { setMade(undefined); setCopy(""); focusAfter({ testid: "link-new" }); }}>{tr("people.done")}</button></div>
         </div>
       ) : creating ? (
         <form className="access-picker" data-testid="link-form" onSubmit={(e) => void create(e)}>
@@ -139,16 +146,16 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
           <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} />
           <div className="req-options">
             <button type="submit" className="primary" data-testid="link-create" disabled={busy || (multi && !(uses >= 2 && uses <= LINK_MAX_USES))}>{tr("people.links.create")}</button>
-            <button type="button" data-testid="link-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); }}>{tr("common.cancel")}</button>
+            <button type="button" data-testid="link-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); focusAfter({ testid: "link-new" }); }}>{tr("common.cancel")}</button>
           </div>
         </form>
-      ) : <button type="button" className="primary" data-testid="link-new" onClick={() => setCreating(true)}>{tr("people.links.new")}</button>}
+      ) : <button type="button" className="primary" data-testid="link-new" onClick={() => { setCreating(true); focusAfter({ testid: "link-single" }); }}>{tr("people.links.new")}</button>}
       {links === null ? null : links.length === 0 ? <p className="admin-note" data-testid="link-empty">{tr("people.links.empty")}</p> : (
         <ul className="admin-list">
           {links.map((l) => {
             const st = linkState(l);
             return (
-              <li key={l.id} className="admin-row" data-testid="link-row" data-state={st}>
+              <li key={l.id} className="admin-row" data-testid="link-row" data-id={l.id} data-state={st}>
                 <div className="admin-main">
                   <span className="admin-name" data-testid="link-uses-text">{usesLine(l)}</span>
                   <span className="admin-sub"><span data-testid="link-state">{tr(STATE_KEY[st])}</span>{st === "active" ? ` · ${tr("people.expires", { when: until(l.expiresAt) })}` : ""}
@@ -158,10 +165,9 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
                 {st === "active" ? (
                   <div className="admin-actions">
                     {confirming === l.id
-                      ? <span className="admin-confirm"><span>{tr("people.links.revokeAsk")}</span>
-                          <button type="button" className="danger" data-testid="link-revoke-confirm" disabled={busy} onClick={() => void revoke(l.id)}>{tr("people.revoke")}</button>
-                          <button type="button" onClick={() => setConfirming(undefined)}>{tr("common.cancel")}</button></span>
-                      : <button type="button" data-testid="link-revoke" disabled={busy} onClick={() => setConfirming(l.id)}>{tr("people.revokeDots")}</button>}
+                      ? <InlineConfirm ask={tr("people.links.revokeAsk")} cancelTestid="link-revoke-cancel" onCancel={() => { setConfirming(undefined); focusAfter(inRow(l.id, "link-revoke")); }}>
+                          <button type="button" className="danger" data-testid="link-revoke-confirm" disabled={busy} onClick={() => void revoke(l.id)}>{tr("people.revoke")}</button></InlineConfirm>
+                      : <button type="button" data-testid="link-revoke" disabled={busy} onClick={() => { setConfirming(l.id); focusAfter(inRow(l.id, "link-revoke-cancel")); }}>{tr("people.revokeDots")}</button>}
                   </div>
                 ) : null}
               </li>
