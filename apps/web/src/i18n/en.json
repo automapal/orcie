@@ -1168,6 +1168,10 @@
  "passwords.empty.p1": "You choose which agents can use each one. Others never see it.",
  "passwords.empty.p2": "An agent uses it only on the site you saved with it.",
  "passwords.empty.p3": "Nobody can read a password back once it's saved, not even you. You can replace it.",
+ "passwords.search.count": {
+  "one": "{count} password shown.",
+  "other": "{count} passwords shown."
+ },
  "passwords.noMatch": "No password matches “{q}”.",
  "passwords.shortRow": "Shorter than {min} characters, so no agent can be given it.",
  "passwords.noAgent": "No agent can use it.",
