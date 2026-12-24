@@ -173,3 +173,44 @@ describe("#191 hideArgSecrets: bare JSON values under a secret key", () => {
     expect(hideArgSecrets(hideArgSecrets(args))).toEqual(hideArgSecrets(args));
   });
 });
+
+describe("QA-2 on #191 [automapal-orcie-be]: the gaps a second walk found", () => {
+  const echoClean = (args: string[]) => argSecretValues(args).filter((x) => x.length >= 4)
+    .reduce((t, x) => t.split(x).join("[hidden]"), `failed: ${args.join(" ")}`);
+  const both = (args: string[], view: string[], gone: string[]) => {
+    expect(hideArgSecrets(args)).toEqual(view);
+    expect(hideArgSecrets(view)).toEqual(view); // hiding twice changes nothing
+    for (const s of gone) expect(echoClean(args)).not.toContain(s);
+  };
+  it("dotted and dashed names (helm --set, git -c)", () => {
+    both(["--set", "api.key=s3cretD"], ["--set", `api.key=${H}`], ["s3cretD"]);
+    both(["--set=api.key=s3cretE"], [`--set=api.key=${H}`], ["s3cretE"]);
+    both(["-c", "github.token=s3cretI"], ["-c", `github.token=${H}`], ["s3cretI"]);
+    both(["my-api-key=s3cretK"], [`my-api-key=${H}`], ["s3cretK"]);
+    expect(hideArgSecrets(["--set", "image.tag=1.2", "AUTHOR=ann"])).toEqual(["--set", "image.tag=1.2", "AUTHOR=ann"]);
+  });
+  it("a flag or NAME= inside a command line or script in one arg", () => {
+    both(["sh", "-c", "cmd --token s3cretInline --verbose"], ["sh", "-c", `cmd --token ${H} --verbose`], ["s3cretInline"]);
+    both(["sh", "-c", "run --api-key='a b s3c'; echo ok"], ["sh", "-c", `run --api-key=${H}; echo ok`], ["a b s3c"]);
+    both(["X=1\nAPI_KEY=s3cretZ\nY=2"], [`X=1\nAPI_KEY=${H}\nY=2`], ["s3cretZ"]);
+    both(["bash", "-c", "export DB_PASSWORD=\"s3 cr\" && go"], ["bash", "-c", `export DB_PASSWORD=${H} && go`], ["s3 cr"]);
+    expect(hideArgSecrets(["sh", "-c", "cmd --token --verbose && make build"])).toEqual(["sh", "-c", "cmd --token --verbose && make build"]);
+    expect(hideArgSecrets(["TOKEN = shown"])).toEqual(["TOKEN = shown"]); // spaces around "=": prose as often as a setting
+  });
+  it("JSON arrays under a secret key, and single-quoted dicts", () => {
+    both(['{"tokens":["s3cretM", "s3cretN"],"n":["ok"]}'], [`{"tokens":["${H}", "${H}"],"n":["ok"]}`], ["s3cretM", "s3cretN"]);
+    both(["{'token': 's3cretR', 'name': 'ok'}"], [`{'token': '${H}', 'name': 'ok'}`], ["s3cretR"]);
+  });
+  it("a PEM private key's body, BEGIN and END kept", () => {
+    const body = `MIIEv${"Q".repeat(40)}\n${"R".repeat(30)}`;
+    const pem = `-----BEGIN RSA PRIVATE KEY-----\n${body}\n-----END RSA PRIVATE KEY-----`;
+    both([pem], [`-----BEGIN RSA PRIVATE KEY-----\n${H}\n-----END RSA PRIVATE KEY-----`], [body, "R".repeat(30)]);
+    expect(hideArgSecrets(["-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"])).toEqual(["-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"]);
+  });
+  it("npm_, hf_, ASIA and xapp- tokens", () => {
+    for (const t of ["npm_" + "d1".repeat(18), "hf_" + "e1".repeat(17), "ASIA" + "F".repeat(16), "xapp-1-A" + "1".repeat(20)]) {
+      both([t], [H], [t]);
+      both(["--x=Bearer " + t], [`--x=Bearer ${H}`], [t]);
+    }
+  });
+});
