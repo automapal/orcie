@@ -3,13 +3,14 @@
 import { createServer as createHttp } from "node:http";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const TOOL = resolve(__dirname, "../../../../tools/orcie-external.mjs");
+const TOOL = createRequire(import.meta.url).resolve("@orcie/tools/orcie-external"); // the runner users copy stays at tools/orcie-external.mjs
 let dir: string; let srv: RunningServer;
 const j = (r: Response) => r.json() as Promise<any>;
 beforeEach(async () => {
