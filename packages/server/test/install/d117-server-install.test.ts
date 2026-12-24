@@ -11,12 +11,12 @@ import { up, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { serverStartRefusal, systemBin } from "../../src/cli/server-install.js";
-import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, unitPath, snapDocker, type ServerIo } from "../../src/cli/server-install.js";
+import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, unitPath, unitDocker, type ServerIo } from "../../src/cli/server-install.js";
 import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
 function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string; lanLink?: string; lanLinkRun?: { code: number; stdout: string } } = {}) {
-  const files = new Map(Object.entries({ "/etc/os-release": UBUNTU, "/run/systemd/system": "", "/dev/loop-control": "", ...(o.files ?? {}) }));
+  const files = new Map(Object.entries({ "/etc/os-release": UBUNTU, "/run/systemd/system": "", "/dev/loop-control": "", "/usr/bin/docker": "", ...(o.files ?? {}) }));
   const out: string[] = []; const ran: string[] = []; const modes = new Map<string, number>(); const groups = new Set<string>(); const users = o.users ?? new Set<string>();
   const io: ServerIo = {
     platform: "linux", arch: "x64", uid: 0, interactive: true, launcher: "/opt/orcie/orcie", root: "/opt/orcie", path: "/usr/local/bin:/usr/bin:/bin",
@@ -78,6 +78,7 @@ describe("#213 snap Docker is refused, and the unit's PATH has no /snap/bin", ()
   });
   it("setup with only the snap's docker: refuses with the packages to install, and changes nothing", async () => {
     const w = world({ path: unitPath("/opt/orcie/node/bin"), files: { "/snap/bin/docker": "" } });
+    w.files.delete("/usr/bin/docker");
     expect(await serverSetup(w.io, { yes: true })).toBe(1);
     const said = w.out.join("\n");
     expect(said).toMatch(/Docker here is the snap \(\/snap\/bin\/docker\)/);
@@ -92,8 +93,32 @@ describe("#213 snap Docker is refused, and the unit's PATH has no /snap/bin", ()
     const w = world({ path: unitPath("/opt/orcie/node/bin"), files: { "/snap/bin/docker": "", "/usr/bin/docker": "" } });
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
     expect(w.files.get(SERVER_UNIT_FILE)).toContain('Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/orcie/node/bin"');
-    expect(snapDocker({ path: "/usr/bin:/bin", exists: (p) => p === "/snap/bin/docker" })).toBe(true);
-    expect(snapDocker({ path: "/usr/bin:/bin", exists: () => false })).toBe(false);
+    expect(w.ran).toContain("/usr/bin/docker --version");
+  });
+  // QA-1 on #1066 (#4683): a docker only on sudo's PATH (here /opt/bin, no snap) passed `docker --version`, and the service then
+  // couldn't find it. Setup now needs one in the unit's folders and checks that exact binary.
+  it("setup with docker only outside the unit's PATH (no snap): refuses, names the folders, and changes nothing", async () => {
+    const w = world({ path: unitPath("/opt/orcie/node/bin"), files: { "/opt/bin/docker": "" } });
+    w.files.delete("/usr/bin/docker");
+    expect(await serverSetup(w.io, { yes: true })).toBe(1);
+    const said = w.out.join("\n");
+    expect(said).toMatch(/Docker is not installed where the service looks \(\/usr\/local\/sbin:.*\/opt\/orcie\/node\/bin\)/);
+    expect(said).toMatch(/Nothing changed\./);
+    expect(w.ran).toEqual([]);
+    expect(w.files.has(SERVER_UNIT_FILE)).toBe(false);
+  });
+  it("unitDocker: the first docker in an absolute folder of the PATH, never a relative one", () => {
+    const has = (...ps: string[]) => (p: string) => ps.includes(p);
+    expect(unitDocker({ path: "/usr/local/bin:/usr/bin", exists: has("/usr/bin/docker", "/usr/local/bin/docker") })).toBe("/usr/local/bin/docker");
+    expect(unitDocker({ path: "/usr/local/bin:/usr/bin", exists: has("/usr/bin/docker") })).toBe("/usr/bin/docker");
+    expect(unitDocker({ path: "bin::/usr/bin", exists: has("bin/docker", "/docker") })).toBeUndefined();
+    expect(unitDocker({ path: "/usr/bin:/bin", exists: has("/snap/bin/docker") })).toBeUndefined();
+  });
+  it("a docker on the unit's PATH that fails --version is refused as not installed", async () => {
+    const w = world({ fail: (c, a) => c === "/usr/bin/docker" && a[0] === "--version" });
+    expect(await serverSetup(w.io, { yes: true })).toBe(1);
+    expect(w.out.join("\n")).toMatch(/Docker is not installed/);
+    expect(w.files.has(SERVER_UNIT_FILE)).toBe(false);
   });
   it("orcie.ts gives setup and uninstall --server unitPath, not a list of its own", () => {
     const src = readFileSync(new URL("../../src/cli/orcie.ts", import.meta.url), "utf8");
@@ -129,7 +154,7 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(bare.out.join("\n")).toMatch(/per-agent disk limits are off: this kernel has no loop device/);
     const rootless = world();
     const run = rootless.io.run;
-    (rootless.io as { run: ServerIo["run"] }).run = async (c, a) => c === "docker" && a[0] === "info" ? { code: 0, stdout: '["name=seccomp","name=rootless"]', stderr: "" } : run(c, a);
+    (rootless.io as { run: ServerIo["run"] }).run = async (c, a) => c.endsWith("docker") && a[0] === "info" ? { code: 0, stdout: '["name=seccomp","name=rootless"]', stderr: "" } : run(c, a);
     await serverSetup(rootless.io, { yes: true });
     expect(rootless.files.get(SERVER_ENV_FILE)).toContain("ORCIE_DISK_LIMIT=0");
     expect(rootless.out.join("\n")).toMatch(/rootless/);
@@ -179,7 +204,7 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(w.ran.filter((c) => !c.startsWith("runuser")).at(-1)).toBe("systemctl enable --now orcie.service"); // then wait and signin as orcie (#187)
   });
   it("a Docker or setup failure stops before the service is started", async () => {
-    const noDocker = world({ fail: (c) => c === "docker" });
+    const noDocker = world({ fail: (c) => c.endsWith("docker") });
     expect(await serverSetup(noDocker.io, { yes: true })).toBe(1);
     expect(noDocker.out.join("\n")).toMatch(/Docker is not installed/);
     const failed = world({ fail: (c, a) => c === "runuser" && a.includes("setup") });
