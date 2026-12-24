@@ -629,6 +629,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     setThreadAfterOpen(undefined);
     void openThread(threadAfterOpen.seq);
   }, [threadAfterOpen, selectedId, openThread]);
+  // A search hit outside a thread: focus goes to its message once it is shown (the count makes a second hit count again).
+  const [hitFocus, setHitFocus] = useState<{ id: string; n: number } | undefined>(undefined);
   // U9: message search through the quick switcher; a hit opens at its message (and its thread for a reply).
   const [searchOk, setSearchOk] = useState(true);
   const searchMessages = useCallback(async (q: string): Promise<readonly SwitchItem[]> => {
@@ -646,6 +648,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             setPanel("none");
             setLocation({ kind: "conversation", id: h.conversationId, seq: at });
             if (h.parentSeq !== undefined) setThreadAfterOpen({ id: h.conversationId, seq: h.parentSeq });
+            else setHitFocus((f) => ({ id: h.conversationId, n: (f?.n ?? 0) + 1 }));
           },
         };
       });
@@ -1625,7 +1628,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               : memberDmOwnersLine((selected as { owners?: unknown }).owners, (selected as { coOwners?: unknown }).coOwners)}</p> : null}
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} historyLoaded={state.messages[selected.id] !== undefined} isOwner={isOwner}
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
-              highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
+              highlightSeq={location.kind === "conversation" ? location.seq : undefined} focusRequest={hitFocus?.id === selected.id ? hitFocus.n : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending} composerTestId={selected.mirror ? "mirror-composer-input" : "composer-input"}
               onDeliveryRetry={isOwner ? retryDelivery : undefined} onDeliveryDelete={isOwner ? deleteDelivery : undefined}
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg} hostOrg={selected.mirror?.hostOrg}

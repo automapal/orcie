@@ -180,6 +180,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
    whatever lands under the finger (the first message after opening a room), so there they open on a long-press only. */
 @media (hover: hover) { .post:hover, .post:focus-within { background: color-mix(in srgb, var(--fg) 4%, transparent); } }
 .post-focused { background: color-mix(in srgb, #f2c744 22%, transparent); }
+li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; } /* [automapal-orcie-fe] a search hit's message, focused on landing */
 .post-gutter { display: flex; justify-content: center; }
 .post-hover-time { visibility: hidden; font-size: 11px; color: var(--muted); line-height: 22px; }
 .post:hover .post-hover-time, .post:focus-within .post-hover-time { visibility: visible; }
