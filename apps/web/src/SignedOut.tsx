@@ -121,10 +121,15 @@ export function WaitingScreen({ onSignOut, onRecheck, recheckMs = 15_000, state,
   const tr = useT();
   return (
     <main className="signed-out" data-testid="waiting-approval" data-status={denied ? "denied" : "pending"}>
+      {/* #186 [automapal-orcie-frontend]: the same top as the sign-in page, so a member can pick their language while they wait. */}
+      <div className="so-top"><p className="so-brand"><Logo />Orcie</p><LanguagePicker /></div>
       <h1>{tr(denied ? "signin.waiting.title.denied" : "signin.waiting.title.pending")}</h1>
-      {denied
-        ? <p data-testid="waiting-denied">{deniedText(host, state?.retryAfter)}</p>
-        : <p data-testid="waiting-lead">{tr("signin.waiting.lead", { host })}</p>}
+      {/* A polite status region: the recheck turning pending into denied is read out without moving focus. */}
+      <div role="status" data-testid="waiting-status">
+        {denied
+          ? <p data-testid="waiting-denied">{deniedText(host, state?.retryAfter)}</p>
+          : <p data-testid="waiting-lead">{tr("signin.waiting.lead", { host })}</p>}
+      </div>
       <button type="button" className="link" data-testid="waiting-signout" onClick={onSignOut}>{tr("signin.signOut")}</button>
     </main>
   );
