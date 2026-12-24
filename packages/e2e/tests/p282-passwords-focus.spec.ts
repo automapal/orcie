@@ -109,7 +109,11 @@ test.describe("#282 Passwords focus", () => {
       await expect(page.getByTestId("vault-ask-grant"), "the request line is gone").toHaveCount(0);
       await expect(sw, "the agent's switch is on").toBeChecked();
       await expect(sw, "the switch is enabled again").toHaveAttribute("aria-disabled", "false");
-      await expect(sw, "focus moved to the agent's switch").toBeFocused({ timeout: 10_000 });
+      // [automapal-orcie-fe-2] Polls the focused element's testid, so a failure names where focus is (r3/r4 failed only in the
+      // full e2e run, with no page snapshot).
+      await expect.poll(() => page.evaluate(() => { const e = document.activeElement; return e?.getAttribute("data-testid") ?? e?.tagName ?? "none"; }),
+        { message: "focus moved to the agent's switch", timeout: 10_000 }).toBe(`vault-grant-${service}-${name}`);
+      await expect(sw).toBeFocused();
       expect(await onBody(page)).toBe(false);
     });
 
