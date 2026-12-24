@@ -139,7 +139,7 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
   const titleId = `org-title-${agent.id}`;
   return (
     <div className="modal-backdrop" data-testid="org-dialog" onMouseDown={(e) => { if (e.target === e.currentTarget && !saving) onDone(); }}>
-      {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
+      {/* A form may not take role="dialog": the dialog is the box, and the form inside it is a column like the box (.modal-form). */}
       <div ref={box} className="modal org-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={titleId}>
       <form className="modal-form" data-testid="org-form" onSubmit={(e) => void submit(e)}>
         <div className="org-modal-head">
