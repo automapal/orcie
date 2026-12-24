@@ -429,7 +429,7 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
     await d.fetch(`${d.base}/modelresponse/${l.id}`, { method: "POST", headers: { ...auth, "x-orcie-status": String(status), "x-orcie-content-type": type }, body, signal, ...(body && typeof body !== "string" ? { duplex: "half" } : {}) } as RequestInit).then((r) => r.body?.cancel(), () => undefined);
   };
   const refuse = async (status: number, message: string) => {
-    d.audit?.(d.agentId, `refused ${status} ${l.method} ${l.path.slice(0, 120)}: ${message}`);
+    d.audit?.(d.agentId, `refused ${status} ${l.method} ${l.path.split("?")[0]?.slice(0, 120)}: ${message}`); // never the query string
     await reply(status, "application/json", JSON.stringify({ type: "error", error: { type: status === 429 ? "rate_limit_error" : "permission_error", message } }));
   };
   // Not an id our agent service makes: there is no call to answer (its /modelresponse route would not match); audit it.

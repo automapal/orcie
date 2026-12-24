@@ -71,7 +71,7 @@ export async function hostModelCall(d: HostTunnelDeps, c: HostModelCall, signal:
   const headers = flat(c.headers);
   const agentId = d.keys.who(headers["x-api-key"]);
   if (!agentId) return error(401, "not a key of a running host agent");
-  const refuse = (status: number, message: string) => { d.audit(agentId, `refused ${status} ${c.method} ${c.path.slice(0, 120)}: ${message}`); return error(status, message); };
+  const refuse = (status: number, message: string) => { d.audit(agentId, `refused ${status} ${c.method} ${c.path.split("?")[0]?.slice(0, 120)}: ${message}`); /* never the query string */ return error(status, message); };
   if (!d.enabled()) return refuse(403, "host agents are turned off in Settings");
   const a = d.agent(agentId);
   if (!a) return refuse(403, "this agent is not a host agent");
