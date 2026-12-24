@@ -958,6 +958,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     focusAfter({ testid: "gs-phone" }); // #167: Back on the phone checklist returns focus to its sidebar row
   };
   useEffect(() => { if (location.kind !== "home") setHomeOnPhone(false); }, [location.kind]);
+  // Audit log Back (a phone only): the page goes away, so focus returns to the sidebar row that opened it, not the page body.
+  const focusAfterBack = useFocusAfter();
   function goHome() {
     setHomeOnPhone(false);
     window.history.pushState({}, "", "/");
@@ -1510,7 +1512,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label={tr("needs.title")}>
           <h1 className="org-title"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label={tr("gs.back")}>‹</button>{tr("needs.title")}</h1>
           <p className="admin-sub" data-testid="needs-off">{tr("app.needsOff")}</p></section> : null}
-        {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={goHome}
+        {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={() => { goHome(); focusAfterBack({ testid: "open-audit" }); }}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
