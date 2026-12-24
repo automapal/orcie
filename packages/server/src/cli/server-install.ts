@@ -119,7 +119,18 @@ export async function diskLimitUnsupported(io: ServerIo): Promise<string | undef
   return undefined;
 }
 
-export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promise<number> {
+/** #213: run as root with a bare PATH (`env -i PATH=/usr/bin:/bin`), useradd, usermod, runuser, modprobe, apparmor_parser and
+ *  userdel (all in /usr/sbin or /sbin) are not found by name. So each system command runs by its absolute path in `path`, the
+ *  unit's full list; a name found in none of its folders is left as it is (the PATH lookup then reports it missing). */
+export function systemBin(cmd: string, path: string, exists: (p: string) => boolean): string {
+  if (cmd.includes("/")) return cmd;
+  for (const d of path.split(":")) if (d.startsWith("/") && exists(`${d}/${cmd}`)) return `${d}/${cmd}`;
+  return cmd;
+}
+const onSystemPath = (io: ServerIo): ServerIo => ({ ...io, run: (cmd, args, opts) => io.run(systemBin(cmd, io.path, io.exists), args, opts) });
+
+export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Promise<number> {
+  const io = onSystemPath(given);
   const say = io.log;
   if (io.platform === "darwin") { say("--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed."); return 1; }
   if (io.platform === "win32") { say("--server is for a Linux box (Ubuntu, Debian). On Windows, run `orcie setup`. Nothing changed."); return 1; }
@@ -252,7 +263,8 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   return 0;
 }
 
-export async function serverUninstall(io: ServerIo, flags: ServerFlags = {}): Promise<number> {
+export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}): Promise<number> {
+  const io = onSystemPath(given);
   const say = io.log;
   if (io.platform !== "linux") { say(io.platform === "win32" ? "--server is for a Linux box; there is no server install on Windows. Nothing changed." : "--server is for a Linux box. Nothing changed."); return 1; }
   if (io.uid !== 0) { say("Run `sudo orcie uninstall --server`. Nothing changed."); return 1; }

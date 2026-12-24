@@ -10,7 +10,7 @@ import { openServerKey, defaultKeyPath } from "../../src/adapters/server-key.js"
 import { up, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
-import { serverStartRefusal } from "../../src/cli/server-install.js";
+import { serverStartRefusal, systemBin } from "../../src/cli/server-install.js";
 import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../../src/cli/server-install.js";
 import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
 
@@ -218,6 +218,33 @@ describe("D117 sudo orcie uninstall --server", () => {
   it("is refused without root and where nothing is installed", async () => {
     expect(await serverUninstall(world({ uid: 1000 }).io)).toBe(1);
     expect(await serverUninstall(world().io)).toBe(1);
+  });
+});
+
+// #213 [automapal-orcie-be-2]: as root with a bare PATH (env -i PATH=/usr/bin:/bin) the sbin commands are run by absolute path.
+describe("#213 setup and uninstall --server run system commands by their path in the unit's PATH", () => {
+  const SBIN = ["useradd", "usermod", "runuser", "userdel", "modprobe"].map((c) => `/usr/sbin/${c}`);
+  const path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+  it("systemBin takes the first folder that has it, keeps a path as given and a name found nowhere", () => {
+    const has = new Set(["/usr/sbin/useradd", "/usr/bin/systemctl", "/bin/systemctl"]);
+    expect(systemBin("useradd", path, (p) => has.has(p))).toBe("/usr/sbin/useradd");
+    expect(systemBin("systemctl", path, (p) => has.has(p))).toBe("/usr/bin/systemctl");
+    expect(systemBin("/opt/x/useradd", path, () => true)).toBe("/opt/x/useradd");
+    expect(systemBin("tailscale", path, (p) => has.has(p))).toBe("tailscale");
+    expect(systemBin("useradd", "relative/sbin:/usr/sbin", (p) => p === "relative/sbin/useradd" || p === "/usr/sbin/useradd")).toBe("/usr/sbin/useradd");
+  });
+  it("setup creates the user, adds it to docker and re-runs as orcie through /usr/sbin, though the shell's PATH has no sbin", async () => {
+    const w = world({ path, files: Object.fromEntries(SBIN.map((f) => [f, ""])) });
+    await serverSetup(w.io, { yes: true });
+    expect(w.ran).toContain("/usr/sbin/useradd --system --user-group --home-dir /var/lib/orcie --no-create-home --shell /usr/sbin/nologin orcie");
+    expect(w.ran).toContain("/usr/sbin/usermod -aG docker orcie");
+    expect(w.ran.some((l) => l.startsWith("/usr/sbin/runuser -u orcie -- env "))).toBe(true);
+    expect(w.ran.some((l) => /^(useradd|usermod|runuser) /.test(l))).toBe(false);
+  });
+  it("uninstall --purge removes the user through /usr/sbin/userdel", async () => {
+    const w = world({ path, ask: async () => "orcie", files: { [SERVER_ENV_FILE]: serverEnvFile(8088), [SERVER_UNIT_FILE]: "u", ...Object.fromEntries(SBIN.map((f) => [f, ""])) } });
+    expect(await serverUninstall(w.io, { purge: true })).toBe(0);
+    expect(w.ran).toContain("/usr/sbin/userdel orcie");
   });
 });
 
