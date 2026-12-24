@@ -11,7 +11,7 @@ import { up, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { serverStartRefusal } from "../../src/cli/server-install.js";
-import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../../src/cli/server-install.js";
+import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, unitPath, type ServerIo } from "../../src/cli/server-install.js";
 import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
@@ -66,6 +66,26 @@ describe("D117 the unit and env file", () => {
     expect(supportedOs("ID=debian\nVERSION_ID=\"12\"")).toBe(true);
     expect(supportedOs('ID=debian\nVERSION_ID="11"')).toBe(false);
     expect(supportedOs('ID=fedora\nVERSION_ID="40"')).toBe(false);
+  });
+});
+
+// #213 gap 2 [automapal-orcie-be-2]: Docker installed as a snap (Ubuntu) lives only in /snap/bin, which a bare root PATH and
+// the unit's PATH lacked, so setup said "Docker is not installed" and the server could not start agents.
+describe("#213 the unit's PATH has /snap/bin", () => {
+  it("unitPath lists the system folders, then /snap/bin, then Orcie's Node, once each", () => {
+    expect(unitPath("/opt/orcie/node/bin")).toBe("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin:/opt/orcie/node/bin");
+    expect(unitPath("/usr/bin")).toBe("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin");
+  });
+  it("setup with a snap-only docker: the unit's PATH carries /snap/bin to the server and to the first-run steps as orcie", async () => {
+    const w = world({ path: unitPath("/opt/orcie/node/bin") });
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(w.files.get(SERVER_UNIT_FILE)).toContain('Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin:/opt/orcie/node/bin"');
+    expect(w.ran.some((c) => c.startsWith("runuser -u orcie -- env ") && c.includes("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin:"))).toBe(true);
+  });
+  it("orcie.ts gives setup and uninstall --server unitPath, not a list of its own", () => {
+    const src = readFileSync(new URL("../../src/cli/orcie.ts", import.meta.url), "utf8");
+    expect(src).toMatch(/path: unitPath\(dirname\(process\.execPath\)\),/);
+    expect(src).not.toContain('"/usr/local/sbin"');
   });
 });
 

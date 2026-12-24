@@ -57,6 +57,12 @@ export const HARDENING = ["NoNewPrivileges=yes", "ProtectSystem=strict", `ReadWr
 /** A value systemd would read differently than written (quotes, escapes, specifiers, variables, white space, line breaks). */
 const unsafeForUnit = (v: string) => /["\\$%`\s]/.test(v);
 
+/** #213 [automapal-orcie-be-2]: the unit's PATH (and setup's own lookups): the system folders, /snap/bin (Docker installed as
+ *  a snap on Ubuntu lives only there, and a bare root PATH or systemd's default lacks it), then Orcie's own Node. */
+export function unitPath(nodeDir: string): string {
+  return [...new Set(["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin", "/snap/bin", nodeDir])].join(":");
+}
+
 /** The env file: only where the data is, which workspace and the port. Never a secret (the token and keys stay in the data folder). */
 export function serverEnvFile(port: number, workspace = "default", diskLimit = true): string {
   return `ORCIE_DATA_DIR=${SERVER_DATA}\nORCIE_WORKSPACE=${workspace}\nORCIE_PORT=${port}\nORCIE_SERVER_MODE=1\n${diskLimit ? "" : "ORCIE_DISK_LIMIT=0\n"}`;
