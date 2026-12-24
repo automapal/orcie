@@ -334,9 +334,10 @@ function NavRow({ icon, label, testId, current, onClick, hint, ariaLabel, badge,
     <li className={className}>
       <button type="button" className={`row nav-row${alert ? " alert" : ""}${attention ? " attention" : ""}`} data-testid={testId} title={hint} aria-label={ariaLabel}
         aria-current={current ? "page" : undefined} onClick={onClick}>
-        {/* #282 [automapal-orcie-fe-2]: a space before the badge, so the text reads "Needs you 1", which the aria-label
-          "Needs you, 1 waiting" contains (axe label-content-name-mismatch). In the flex row it takes no room. */}
-        <Icon name={icon} /><span className="title">{label}</span>{badge ? " " : null}{badge ?? null}
+        {/* #282 [automapal-orcie-fe-2], #285 [automapal-orcie-fe-3]: the only badge (Needs you) has no aria-label: the row is
+          named by its own text, the badge is aria-hidden and sr-only text says the count once ("Needs you, 1 waiting"), so the
+          visible words are in the name (axe label-content-name-mismatch) without a separating space doubling the count. */}
+        <Icon name={icon} /><span className="title">{label}</span>{badge ?? null}
       </button>
     </li>
   );
