@@ -42,16 +42,17 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
   useEffect(() => {
     if (attempt()) return;
     // #282 [automapal-orcie-fe-2]: the target can come in with a render of a child only (this effect doesn't run then), so
-    // keep looking each frame too (release 24976e8: focus stayed off the switch after an ask-grant). A time budget, not a
-    // frame count: on a loaded machine the switch can stay busy for longer than a few dozen frames.
-    const until = performance.now() + RETRY_MS;
-    let id = 0;
-    const next = () => { if (!attempt() && performance.now() < until) id = requestAnimationFrame(next); };
-    id = requestAnimationFrame(next);
-    return () => cancelAnimationFrame(id);
+    // keep looking for a while too (release 24976e8: focus stayed off the switch after an ask-grant). A time budget on timers,
+    // not animation frames: a loaded run can keep the switch busy past a few dozen frames, and frames can be starved there.
+    const until = Date.now() + RETRY_MS;
+    let id: ReturnType<typeof setTimeout> | undefined;
+    const next = () => { if (!attempt() && Date.now() < until) id = setTimeout(next, RETRY_EVERY_MS); };
+    id = setTimeout(next, RETRY_EVERY_MS);
+    return () => clearTimeout(id);
   });
   // #287 [automapal-orcie-fe-3]: the same function every render, so callbacks built on it can sit in effect deps.
   return useCallback((to: FocusTo) => { want.current = to; }, []);
 }
 
 const RETRY_MS = 5_000;
+const RETRY_EVERY_MS = 50;

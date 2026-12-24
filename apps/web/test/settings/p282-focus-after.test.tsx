@@ -20,7 +20,7 @@ function Owner({ children }: { children?: React.ReactNode }) {
   return <div><button type="button" data-testid="other">o</button><button type="button" data-testid="busy" aria-disabled="true">b</button>
     <button type="button" data-testid="rerender" onClick={() => bump((n) => n + 1)}>r</button>{children}</div>;
 }
-const frames = (n: number) => act(async () => { for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r)); });
+const frames = (n: number) => act(async () => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 16)); });
 
 describe("#282 useFocusAfter", () => {
   it("a target drawn by a child's own render, after the owner's last render, gets focus", async () => {
@@ -29,7 +29,7 @@ describe("#282 useFocusAfter", () => {
     act(() => showChild(true));
     await waitFor(() => expect(screen.getByTestId("target")).toHaveFocus());
   });
-  it("a child-drawn target that comes in late (a loaded machine, more than a few dozen frames) still gets focus", async () => {
+  it("a child-drawn target that comes in late (a loaded machine, past 30 frames) still gets focus", async () => {
     render(<Owner><Child /></Owner>);
     act(() => { ask(TO); screen.getByTestId("rerender").click(); (document.activeElement as HTMLElement).blur(); });
     await frames(45);
