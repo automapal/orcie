@@ -1,0 +1,17 @@
+{
+  "name": "@orcie/browser",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "author": "Automapal Inc.",
+  "type": "module",
+  "exports": {
+    "./main": "./src/main.mjs",
+    "./ctl": "./src/ctl.mjs",
+    "./downloads": "./src/downloads.mjs",
+    "./egress": "./src/egress.mjs",
+    "./fill": "./src/fill.mjs",
+    "./fillguard": "./src/fillguard.mjs",
+    "./hold": "./src/hold.mjs"
+  }
+}

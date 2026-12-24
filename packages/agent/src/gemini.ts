@@ -6,9 +6,10 @@
 import { spawn } from "node:child_process";
 import { lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, isBrowserTool, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { agentPath, installEnv, validSkills, NODE_BIN, ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, isBrowserTool, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 import { type ConnectorTools, connectorsNote, validConnectorTools } from "./connectors.js";
 import { CODEX_EXEC_TOOL } from "./codex.js";
+import { copyTurnSkills, removeTree } from "./skills-copy.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -22,11 +23,25 @@ export const GEMINI_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter(
  * D102 relaxed mode, as for Codex (row D103: "D102 applies as it does to Codex"): the vault tools, and with web and browser on the
  * browser tools (the same named list as Claude's, never a prefix) and request_browser_help. The server still decides every call.
  */
-export const geminiToolAllowed = (tool: string, web = false, browser = false, relaxed = false, _limited = false, _skills = false, connectors: ReadonlySet<string> = NO_CONNECTORS) => GEMINI_ALLOWED_TOOLS.includes(tool)
+export const geminiToolAllowed = (tool: string, web = false, browser = false, relaxed = false, _limited = false, skills = false, connectors: ReadonlySet<string> = NO_CONNECTORS) => GEMINI_ALLOWED_TOOLS.includes(tool)
+  // #855: the CLI's skill loader, only on a turn with skills; the service then allows it only for one of the turn's own names.
+  || (skills && tool === GEMINI_SKILL_TOOL)
   || (relaxed && (VAULT_TOOL_NAMES.includes(tool) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL))))
   // #642 slice 4: the turn's ticked connector tools; the hook reports them as `mcp__<server>__<tool>` (from mcp_context).
   || connectors.has(tool);
 const NO_CONNECTORS: ReadonlySet<string> = new Set();
+/**
+ * #855: the owner's skills, as a Gemini extension in the agent's own Gemini home (`.gemini/extensions/orcie-skills`, copied
+ * fresh from the read-only snapshot before every start). The CLI lists them to the model and loads one with `activate_skill`
+ * ({name}); it also has bundled skills, so the service allows the call only for a name in the turn's list.
+ */
+export const GEMINI_SKILL_TOOL = "activate_skill";
+export const GEMINI_SKILLS_EXTENSION = "orcie-skills";
+/** Whether an activate_skill call's input names one of the turn's own skills. */
+export function geminiSkillCallAllowed(input: unknown, skills: readonly string[]): boolean {
+  const n = typeof input === "object" && input !== null ? (input as Record<string, unknown>)["name"] : undefined;
+  return typeof n === "string" && skills.includes(n);
+}
 /**
  * #642 slice 4: the turn's connectors, as claudeArgs: none without tools. Throws on a malformed list. Each gets a bridge
  * (mcp.ts in connector mode, the ticked tools only), its CLI names in tools.core and its own --allowed-mcp-server-names.
@@ -69,7 +84,7 @@ export const GEMINI_HOOK_COMMAND = "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u
 export const geminiHooks = (command = GEMINI_HOOK_COMMAND) => ({ BeforeTool: [{ matcher: ".*", hooks: [{ type: "command", command, timeout: 30_000 }] }] });
 export const GEMINI_HOOKS = geminiHooks();
 
-export interface GeminiOpts { /** Tests only (the checkout has no /app): the hook command. */ hookCommand?: string | undefined; /** Tests only: the browser pipe command's arguments. */ browserPipeArgs?: readonly string[] | undefined; reaper?: string | undefined; execCwd?: string | undefined; mcpPath?: string | undefined }
+export interface GeminiOpts { /** Tests only (the checkout has no /app): the hook command. */ hookCommand?: string | undefined; /** Tests only: the browser pipe command's arguments. */ browserPipeArgs?: readonly string[] | undefined; reaper?: string | undefined; execCwd?: string | undefined; mcpPath?: string | undefined; /** Tests only: the skills snapshot (the image mounts it at SKILLS_DIR). */ skillsDir?: string | undefined }
 
 /** The settings file for one turn. Throws on anything malformed, and without the model tunnel (no credential ever enters the container). */
 export function geminiSettings(input: RunInput, opts: GeminiOpts = {}): Record<string, unknown> {
@@ -83,10 +98,16 @@ export function geminiSettings(input: RunInput, opts: GeminiOpts = {}): Record<s
     // exec asks /decide itself before it runs (fails closed without these).
     ...(input.hook ? { AGENT_PORT: String(input.hook.port), ORCIE_HOOK_TOKEN: input.hook.token } : {}) };
   const connectors = geminiConnectors(input);
+  if (input.skills !== undefined && !validSkills(input.skills)) throw new Error("invalid skills");
+  const skills = input.skills ?? [];
   return {
     // An allowlist: only our MCP tools (the platform's, and exec), so no shell, no file tools, no web, no memory, no sub-agents,
     // and the model is not even told about the vault or the browser (measured: with core set, the model is offered exactly these).
-    tools: { core: [...geminiCoreTools(input), ...connectors.flatMap((k) => k.tools.map((t) => connectorCliName(k.server, t.name)))] },
+    // #855: with skills, activate_skill too, in `allowed` as well: the CLI's headless policy otherwise denies it before any hook
+    // runs (policies/write.toml, interactive=false). `allowed` only skips the CLI's own confirmation; the BeforeTool hook still
+    // decides the call (measured on 0.73 with the real CLI, gemini.test.ts).
+    tools: { core: [...geminiCoreTools(input), ...connectors.flatMap((k) => k.tools.map((t) => connectorCliName(k.server, t.name))), ...(skills.length ? [GEMINI_SKILL_TOOL] : [])],
+      ...(skills.length ? { allowed: [GEMINI_SKILL_TOOL] } : {}) },
     hooks: opts.hookCommand ? geminiHooks(opts.hookCommand) : GEMINI_HOOKS, hooksConfig: { enabled: true }, security: { auth: { selectedType: GEMINI_AUTH_TYPE }, folderTrust: { enabled: false } },
     mcpServers: { orcie: { command: NODE_BIN, args: [opts.mcpPath ?? MCP_SERVER_PATH], env, trust: true },
       // D102 (c), as for Codex: the browser through the pipe to the sidecar's socket, only in relaxed mode with web and browser on.
@@ -169,6 +190,28 @@ export function writeGeminiHome(geminiHome: string, input: RunInput, opts: Gemin
   const connectors = geminiConnectors(input);
   writeFileSync(join(dir, "GEMINI.md"), [input.system, connectors.length > 0 ? connectorsNote(connectors) : undefined].filter((x) => x !== undefined).join("\n\n"), { mode: 0o600 });
   for (const f of ["oauth_creds.json", "google_accounts.json", "gemini-credentials.json"]) rmSync(join(dir, f), { force: true });
+  writeGeminiSkills(geminiHome, input, opts.skillsDir);
+}
+
+/**
+ * #855: the turn's skills as the one extension in Gemini's home. Every extension and every user skill folder the CLI reads
+ * (`.gemini/extensions`, `.gemini/skills`, `.agents/skills`) is removed first, so nothing the agent left there loads (an
+ * extension could bring its own MCP servers, hooks or context). With no skills there is no extension. The copy takes no hooks
+ * and no .mcp.json, and the manifest is ours, so the extension brings skills only. Throws if a folder can't be removed.
+ */
+export function writeGeminiSkills(geminiHome: string, input: RunInput, src?: string): void {
+  if ((input as { restricted?: boolean }).restricted === true) throw new Error("restricted turns are not supported by this runner");
+  if (input.skills !== undefined && !validSkills(input.skills)) throw new Error("invalid skills");
+  const exts = join(geminiHome, ".gemini", "extensions");
+  for (const p of [exts, join(geminiHome, ".gemini", "skills"), join(geminiHome, ".agents", "skills")]) {
+    removeTree(p);
+    try { lstatSync(p); throw new Error("refused: an old Gemini extension or skill could not be removed"); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  }
+  if (!input.skills?.length) return;
+  const ext = join(exts, GEMINI_SKILLS_EXTENSION);
+  mkdirSync(ext, { recursive: true, mode: 0o700 });
+  writeFileSync(join(ext, "gemini-extension.json"), JSON.stringify({ name: GEMINI_SKILLS_EXTENSION, version: "1.0.0" }), { mode: 0o400 });
+  copyTurnSkills(join(ext, "skills"), input.skills, src);
 }
 
 /** `geminiHome` is Gemini's state directory (sessions and the files written before each turn). */

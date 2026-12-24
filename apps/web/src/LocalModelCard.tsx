@@ -1,11 +1,12 @@
 // #558 slice 2: the Local model card on Settings → AI providers. It lists the owner's model-server endpoints (vLLM, Ollama...), each with
-// its models and a "tools OK / no tool calls" chip from the server's probe, and has Add, Check again and Remove. The address and the
+// its models and a "tools OK / no tool calls" chip from the server's probe, and has Add, Check again, Edit (label and key) and Remove. The address and the
 // key are typed here once and never shown back as a secret: the key is write-only. [automapal-orcie-fe-2]
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api, type LocalEndpoint } from "./api";
 import { PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel } from "./contract";
 import { useT } from "./i18n";
 import { formatDate } from "./i18n/dates";
+import { useFocusAfter } from "./focusAfter";
 
 type Note = (n: { ok: boolean; text: string } | undefined) => void;
 /** A refusal as shown: its words, and whether it is the OpenAI-only one that gets the bridge guide link (#562). */
@@ -46,7 +47,17 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
   const [url, setUrl] = useState("");
   const [key, setKey] = useState("");
   const [addError, setAddError] = useState<LocalErr | undefined>(undefined);
+  // #558: the endpoint being edited. An empty new key keeps the stored one; `dropKey` removes it. [automapal-orcie-fe]
+  const [editing, setEditing] = useState<string | undefined>(undefined);
+  const [editLabel, setEditLabel] = useState("");
+  const [editKey, setEditKey] = useState("");
+  const [dropKey, setDropKey] = useState(false);
+  const [editError, setEditError] = useState<LocalErr | undefined>(undefined);
   const seq = useRef(0);
+  // #558 a11y [automapal-orcie-fe]: Edit, Cancel, Save and Remove hide the control that had focus; send focus to the row's matching button
+  // (or to Add once the row is gone) instead of letting it fall to the page.
+  const focusAfter = useFocusAfter();
+  const back = (testid: string) => focusAfter({ testid });
   const plain = (text: string): LocalErr => ({ text, bridge: false });
   const refusal = (e: unknown): LocalErr => { const k = localErrorKey(e); return { text: tr(k), bridge: k === "local.err.openaiOnly" }; };
 
@@ -78,8 +89,28 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
   }
   async function remove(e: LocalEndpoint) {
     setConfirming(undefined); setBusy(e.id); note(undefined);
-    try { await api.signOutProviderAccount("local", e.id); note({ ok: true, text: tr("local.noteRemoved", { label: e.label }) }); await load(); onChanged(); }
-    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else setRowError({ id: e.id, err: plain(tr("settings.providers.accounts.failed")) }); }
+    try { await api.signOutProviderAccount("local", e.id); note({ ok: true, text: tr("local.noteRemoved", { label: e.label }) }); back("local-add"); await load(); onChanged(); }
+    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else { setRowError({ id: e.id, err: plain(tr("settings.providers.accounts.failed")) }); back(`local-remove-${e.id}`); } }
+    finally { setBusy(undefined); }
+  }
+  function startEdit(e: LocalEndpoint) {
+    note(undefined); setConfirming(undefined); setRowError(undefined); setEditError(undefined);
+    setEditing(e.id); setEditLabel(e.label); setEditKey(""); setDropKey(false);
+  }
+  const stopEdit = (id: string) => { back(`local-edit-${id}`); setEditing(undefined); setEditError(undefined); setEditKey(""); setDropKey(false); };
+  async function saveEdit(e: LocalEndpoint) {
+    const name = normalizeAccountLabel(editLabel);
+    if (name === undefined) { setEditError(plain(tr("settings.providers.accounts.badLabel", { max: PROVIDER_ACCOUNT_LABEL_MAX }))); return; }
+    if (list?.some((x) => x.id !== e.id && x.label.toLowerCase() === name.toLowerCase())) { setEditError(plain(tr("settings.providers.accounts.labelTaken"))); return; }
+    const body: { label?: string; key?: string } = {};
+    if (name !== e.label) body.label = name;
+    if (editKey !== "") body.key = editKey; else if (dropKey) body.key = "";
+    if (body.label === undefined && body.key === undefined) { stopEdit(e.id); return; }
+    setBusy(e.id); setEditError(undefined); note(undefined);
+    try {
+      await api.editLocalEndpoint(e.id, body);
+      stopEdit(e.id); note({ ok: true, text: tr("local.noteEdited", { label: name }) }); await load(); onChanged();
+    } catch (err) { if (err instanceof SignedOutError) onSignedOut(); else { setEditError(refusal(err)); back(`local-edit-save-${e.id}`); } }
     finally { setBusy(undefined); }
   }
   const stop = () => { setAdding(false); setAddError(undefined); setLabel(""); setUrl(""); setKey(""); };
@@ -103,17 +134,43 @@ export function LocalModelCard({ api, rev, onSignedOut, onChanged, note }: { api
                   <span className="account-meta">{checked(e)} · {tr("local.modelCount", { n: e.models.length })}</span>
                 </div>
                 <div className="account-actions">
-                  <button type="button" disabled={busy !== undefined} data-testid={`local-check-${e.id}`} aria-label={tr("local.checkAria", { label: e.label })} onClick={() => void check(e)}>
+                  {/* #858: aria-disabled, not disabled, on the button being checked, so keyboard focus stays on it while the server probes. */}
+                  <button type="button" disabled={busy !== undefined && busy !== e.id} aria-disabled={busy === e.id || undefined} data-testid={`local-check-${e.id}`} aria-label={tr("local.checkAria", { label: e.label })}
+                    onClick={() => { if (busy === undefined) void check(e); }}>
                     {busy === e.id ? tr("local.checking") : tr("local.check")}</button>
+                  {editing !== e.id ? <button type="button" disabled={busy !== undefined} data-testid={`local-edit-${e.id}`} aria-label={tr("local.editAria", { label: e.label })} onClick={() => startEdit(e)}>{tr("local.edit")}</button> : null}
                   {confirming !== e.id ? <button type="button" disabled={busy !== undefined} data-testid={`local-remove-${e.id}`} aria-label={tr("local.removeAria", { label: e.label })} onClick={() => { note(undefined); setConfirming(e.id); }}>{tr("local.remove")}</button> : null}
                 </div>
                 {rowError?.id === e.id ? <LocalErrorText err={rowError.err} testId={`local-error-${e.id}`} /> : null}
+                {editing === e.id ? (
+                  <form className="account-add local-edit-form" aria-label={tr("local.editAria", { label: e.label })} aria-describedby={`local-edit-fixed-${e.id}`} data-testid={`local-edit-form-${e.id}`}
+                    onSubmit={(ev) => { ev.preventDefault(); void saveEdit(e); }} onKeyDown={(ev) => { if (ev.key === "Escape" && busy !== e.id) { ev.preventDefault(); stopEdit(e.id); } }}>
+                    <label>{tr("settings.providers.accounts.nameLabel")}
+                      <input value={editLabel} autoFocus maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} data-testid={`local-edit-label-${e.id}`}
+                        onChange={(ev) => { setEditLabel(ev.target.value); setEditError(undefined); }} /></label>
+                    <label>{tr(e.hasKey ? "local.editKeyLabel" : "local.keyLabel")}
+                      <input value={editKey} type="password" autoComplete="off" disabled={dropKey} data-testid={`local-edit-key-${e.id}`}
+                        onChange={(ev) => { setEditKey(ev.target.value); setEditError(undefined); }} /></label>
+                    {e.hasKey ? (
+                      <label className="check-row"><input type="checkbox" checked={dropKey} data-testid={`local-edit-dropkey-${e.id}`}
+                        onChange={(ev) => { setDropKey(ev.target.checked); if (ev.target.checked) setEditKey(""); setEditError(undefined); }} /> {tr("local.editDropKey")}</label>
+                    ) : null}
+                    <p className="admin-sub" id={`local-edit-fixed-${e.id}`}>{tr("local.editUrlFixed")}</p>
+                    {editError ? <LocalErrorText err={editError} testId={`local-edit-error-${e.id}`} /> : null}
+                    {busy === e.id ? <p className="admin-sub" role="status" data-testid={`local-edit-probing-${e.id}`}>{tr(editKey !== "" || dropKey ? "local.probing" : "local.saving")}</p> : null}
+                    <div className="row">
+                      <button type="submit" className="primary" disabled={busy !== undefined} data-testid={`local-edit-save-${e.id}`}>{tr("local.editSave")}</button>
+                      <button type="button" disabled={busy === e.id} onClick={() => stopEdit(e.id)}>{tr("settings.providers.cancel")}</button>
+                    </div>
+                  </form>
+                ) : null}
                 {confirming === e.id ? (
-                  <div className="provider-confirm" role="alertdialog" aria-label={tr("local.removeAsk", { label: e.label })} data-testid={`local-remove-ask-${e.id}`}>
+                  <div className="provider-confirm" role="alertdialog" aria-label={tr("local.removeAsk", { label: e.label })} data-testid={`local-remove-ask-${e.id}`}
+                    onKeyDown={(ev) => { if (ev.key === "Escape") { ev.preventDefault(); back(`local-remove-${e.id}`); setConfirming(undefined); } }}>
                     <p><strong>{tr("local.removeAsk", { label: e.label })}</strong> {tr("local.removeWarn")}</p>
                     <div className="row">
                       <button type="button" className="danger" autoFocus disabled={busy !== undefined} data-testid={`local-remove-confirm-${e.id}`} onClick={() => void remove(e)}>{tr("local.remove")}</button>
-                      <button type="button" onClick={() => setConfirming(undefined)}>{tr("settings.providers.cancel")}</button>
+                      <button type="button" onClick={() => { back(`local-remove-${e.id}`); setConfirming(undefined); }}>{tr("settings.providers.cancel")}</button>
                     </div>
                   </div>
                 ) : null}

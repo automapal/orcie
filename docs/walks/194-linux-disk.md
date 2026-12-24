@@ -8,7 +8,7 @@ paste tokens.
 ## 0. The automatic part (one command, skips itself where loop mounts can't work)
 ```
 cd <repo> && ORCIE_DISK_DOCKER=1 ORCIE_DISK_IMAGE=<a local agent image, e.g. the one `docker images` shows for orcie-agent> \
-  npx vitest run packages/server/test/agent-disks-linux.docker.test.ts packages/server/test/agent-disks.docker.test.ts
+  npx vitest run packages/server/test/agent/agent-disks-linux.docker.test.ts packages/server/test/agent/agent-disks.docker.test.ts
 ```
 Pass: 3 + 6 tests pass. Where loop mounts can't work (no `/dev/loop-control`, rootless Docker, or `docker info` failing) both
 files report skipped, not failed, and print `agent-disks-linux: skipped: <reason>` and `agent-disks: skipped: <reason>` on

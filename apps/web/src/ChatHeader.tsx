@@ -1,11 +1,11 @@
 import { ApiError } from "./api";
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
-import { useState, type ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { HeaderNoteContext, type HeaderNote } from "./headerNote";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
-import { externalPresence, remoteActivityText, uiStatus } from "./status";
+import { externalPresence, isBusy, remoteActivityText, uiStatus } from "./status";
 import { ago } from "./relativeTime";
 import { TRUST_TEXT } from "./RoomControls";
 import { roomPurpose } from "./roomPurpose";
@@ -128,7 +128,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title={tr("header.tag.paused.title")}>{tr("header.paused")}</span> : null}
           {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title={tr("header.tag.limit.title")}>{tr("header.tag.limit")}</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
-          {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
+          {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} decorative /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
           {signedOut && onOpenSettings ? <> <button type="button" className="link" data-testid="provider-signed-out-settings" onClick={onOpenSettings}>{providerOff ? tr("header.signInTo", { name: providerOff }) : tr("notice.action.settings")}</button></> : null}
         </p>
         {/* The owner's report: the status gets its own line, in full; role, model and size go on the line under it. */}
@@ -139,10 +139,10 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         {!isRoom && browserNote ? <p className="chat-status browser-note" data-testid="browser-status-note">{browserNote}</p> : null}
       </div>
       {isRoom && roster && rosterCount > 0 ? (
-        <details className="members" data-testid="member-menu">
-          <summary className="member-stack roster-btn" data-testid="member-stack" aria-label={tr("header.inRoom.aria", { count: rosterCount })}>
+        <details className="members" data-testid="member-menu" onKeyDown={closeOnEscape}>
+          <summary className="member-stack roster-btn" data-testid="member-stack">
             <svg className="roster-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="9" cy="8" r="3.2" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" /><circle cx="17" cy="9" r="2.4" /><path d="M17 14.2c2.4 0 4 1.8 4 4.3" /></svg>
-            <span className="roster-n">{rosterCount}</span>
+            <span className="roster-n">{rosterCount}</span>{" "}
             <span className="member-count">{tr("header.inRoom")}</span>
           </summary>
           <ul className="member-list" data-testid="roster">
@@ -164,8 +164,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           </ul>
         </details>
       ) : isRoom && !roster && members && members.length > 0 ? (
-        <details className="members" data-testid="member-menu">
-          <summary className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")} aria-label={tr("header.members", { count: members.length })}>
+        <details className="members" data-testid="member-menu" onKeyDown={closeOnEscape}>
+          <summary className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")}>
             {members.slice(0, 4).map((m, i) => <Avatar key={i} name={m.name} size="sm" status={uiStatus(m.status)} />)}
             <span className="member-count">{tr("header.members", { count: members.length })}</span>
           </summary>
@@ -174,10 +174,11 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
               <li key={m.id ?? i} data-testid="member-row">
                 <Avatar name={m.name} size="sm" status={uiStatus(m.status)} />
                 <span className="member-name">{m.name}</span>
+                {!m.remote && isBusy(uiStatus(m.status)) ? <span className="sr-only" data-testid="member-status">{tr(uiStatus(m.status) === "browsing" ? "header.browsing" : "header.working")}</span> : null}
                 {m.remote && remoteActivityText(m.status, m.tool) ? <span className="member-tool" data-testid="member-tool">{remoteActivityText(m.status, m.tool)}</span> : null}
                 {m.role ? <span className="member-role">{m.role}</span> : null}
                 {onEditMemberProfile && m.id ? (
-                  <button type="button" data-testid="member-profile" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); onEditMemberProfile(m.id!); }}>{tr("header.profile")}</button>
+                  <button type="button" data-testid="member-profile" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); onEditMemberProfile(m.id!); }} aria-label={`${tr("header.profile")} ${m.name}`}>{tr("header.profile")}</button>
                 ) : null}
               </li>
             ))}
@@ -206,6 +207,17 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
     ) : null}
     </>
   );
+}
+
+/**
+ * Rooms a11y [automapal-orcie-fe-3]: Escape closes an open member list and leaves focus on its summary, as for the room's
+ * other menus. A native <details> ignores Escape, so the list stayed open over the chat with focus inside it.
+ */
+function closeOnEscape(e: KeyboardEvent<HTMLDetailsElement>): void {
+  if (e.key !== "Escape" || e.defaultPrevented || !e.currentTarget.open) return;
+  e.preventDefault(); e.stopPropagation();
+  e.currentTarget.open = false;
+  e.currentTarget.querySelector<HTMLElement>("summary")?.focus();
 }
 
 function isRoomKind(c: ConversationView): boolean { return c.kind === "room"; }

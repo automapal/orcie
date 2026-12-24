@@ -337,7 +337,8 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       if (!byId) return NOT_FOUND;
       if (byId.state !== "active") return refusal("mirror_ended");
       const agent = d.ownAgent(agentId);
-      if (!agent) return NOT_FOUND;
+      // C4 test 3: an add naming an agent that is not this Orcie's own is refused and audited (the reason only, never the id asked for).
+      if (!agent) { d.audit("room.agent_add_refused", `mirror ${conversationId}: agent add refused: not_own_agent`); return NOT_FOUND; }
       if (d.store.hasAgent(conversationId, agentId)) return refusal("already_added");
       if (d.store.hostRemoved(conversationId, agentId)) return refusal("agent_removed");
       if (d.store.agents(conversationId).length >= ROOM_LIMITS.remoteAgentsPerRoom) return refusal("limit");

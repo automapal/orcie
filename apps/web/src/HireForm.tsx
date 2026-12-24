@@ -203,8 +203,11 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
   const [session, setSession] = useState("");
   const [sessionsTry, setSessionsTry] = useState(0);
   const loadTmuxSessionsRef = useRef(loadTmuxSessions); loadTmuxSessionsRef.current = loadTmuxSessions;
+  // Retry was pressed: once that load settles, focus goes to what shows in its place (see focusNext below).
+  const retried = useRef(false);
+  const focusNext = useRef<"error" | "sessions" | undefined>(undefined);
   useEffect(() => {
-    if (!link) return;
+    if (!link) { retried.current = false; return; }
     const load = loadTmuxSessionsRef.current;
     if (!load) { setSessions([]); setSessionsLoading(false); setSessionsFail("generic"); return; }
     let live = true;
@@ -212,10 +215,12 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
     Promise.resolve().then(() => load()).then((list) => {
       if (!live) return;
       setSessions(list); setSessionsLoading(false);
+      if (retried.current) { retried.current = false; focusNext.current = "sessions"; }
       setSession((cur) => cur !== "" && list.some((s) => s.name === cur && s.linkedTo === undefined) ? cur : (list.find((s) => s.linkedTo === undefined)?.name ?? ""));
     }, (err) => {
       if (!live) return;
       setSessions(undefined); setSessionsLoading(false);
+      if (retried.current) { retried.current = false; focusNext.current = "sessions"; }
       if (err instanceof SignedOutError) { onSignedOutRef.current?.(); return; }
       setSessionsFail(err instanceof ApiError && err.code === "host_agents_off" ? "host_agents_off" : "generic");
     });
@@ -235,6 +240,14 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
   const [hostModel, setHostModel] = useState<string | undefined>(undefined);
   const [hiring, setHiring] = useState(false);
   const [hostError, setHostError] = useState<string | undefined>(undefined);
+  // Focus after a refused hire (the error) and after Retry (the session list, or what shows instead); both left it on the
+  // page body, since the button pressed was disabled or removed. [automapal-orcie-fe]
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const sessionsSpot = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (focusNext.current === "error" && errorRef.current) { focusNext.current = undefined; errorRef.current.focus(); }
+    else if (focusNext.current === "sessions" && sessionsSpot.current?.isConnected) { focusNext.current = undefined; sessionsSpot.current?.focus(); }
+  });
   const claude = known.find((p) => p.id === "claude" && p.models.length > 0);
   const chosen = providers?.find((p) => p.id === d.provider?.id);
   const localId = chosen?.id === "local" ? pickEndpoint(chosen.byAccount, d.providerAccount?.id) : undefined;
@@ -264,7 +277,7 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
       else await onHireHost!({ ...common, folder: folder.trim(), ...(d.providerAccount ? { providerAccountId: d.providerAccount.id } : {}) });
     } catch (err) {
       if (err instanceof SignedOutError) { onSignedOut?.(); return; }
-      setHostError(hostHireErrorText(err));
+      setHostError(hostHireErrorText(err)); focusNext.current = "error";
       if (link && err instanceof ApiError && (err.code === "tmux_session_gone" || err.code === "tmux_session_linked")) setSessionsTry((n) => n + 1);
     } finally { setHiring(false); }
   }
@@ -321,14 +334,14 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
             {link ? (
               sessionsLoading ? <p className="hint" data-testid="hire-host-sessions-loading">{tr("hire.sessionsLoading")}</p>
               : sessionsFail ? (
-                <div role="alert" data-testid="hire-host-sessions-error">
+                <div role="alert" data-testid="hire-host-sessions-error" tabIndex={-1} ref={(el) => { if (el) sessionsSpot.current = el; }}>
                   <p className="error">{sessionsFail === "host_agents_off" ? hostHireErrorText(new ApiError(409, "host_agents_off")) : tr("hire.sessionsLoadError")}</p>
-                  <button type="button" className="link" data-testid="hire-host-sessions-retry" onClick={() => setSessionsTry((n) => n + 1)}>{tr("hire.sessionsRetry")}</button>
+                  <button type="button" className="link" data-testid="hire-host-sessions-retry" onClick={() => { retried.current = true; setSessionsTry((n) => n + 1); }}>{tr("hire.sessionsRetry")}</button>
                 </div>
-              ) : sessions && sessions.length === 0 ? <p className="hint" data-testid="hire-host-sessions-empty">{tr("hire.sessionsEmpty")}</p>
+              ) : sessions && sessions.length === 0 ? <p className="hint" data-testid="hire-host-sessions-empty" tabIndex={-1} ref={(el) => { if (el) sessionsSpot.current = el; }}>{tr("hire.sessionsEmpty")}</p>
               : sessions ? <>
                 <label><span className="label-text">{tr("hire.session")} <span className="req">{tr("hire.required")}</span></span>
-                  <select data-testid="hire-host-session" value={session} onChange={(e) => { setSession(e.target.value); setHostError(undefined); }}>
+                  <select data-testid="hire-host-session" ref={(el) => { if (el) sessionsSpot.current = el; }} value={session} onChange={(e) => { setSession(e.target.value); setHostError(undefined); }}>
                     <option value="">{tr("hire.sessionPick")}</option>
                     {sessions.map((x) => {
                       const agent = x.linkedTo !== undefined ? agents.find((a) => a.id === x.linkedTo)?.name ?? x.linkedTo : undefined;
@@ -413,7 +426,7 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
       {host ? null : <label>{tr("hire.notes")}
         <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes} placeholder={tr("hire.notesPh")} onChange={(e) => set("notes", e.target.value)} />
       </label>}
-      {hostError ? <p className="error" role="alert" data-testid="hire-host-error">{hostError}</p> : null}
+      {hostError ? <p className="error" role="alert" data-testid="hire-host-error" tabIndex={-1} ref={errorRef}>{hostError}</p> : null}
       <div className="form-actions">
         <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid || hiring}>{host ? (hiring ? tr("hire.submitHiring") : link ? tr("hire.submitLink") : tr("hire.submitHost")) : side ? tr("hire.submitSide") : tr("hire.submit")}</button>
         {side || host ? null : <button type="button" data-testid="hire-skip" onClick={onSkip}>{tr("hire.skip")}</button>}

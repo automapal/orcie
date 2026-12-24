@@ -17,5 +17,13 @@
     "@orcie/relay": "*",
     "qrcode-generator": "2.0.4"
   },
-  "main": "dist/main.js"
+  "main": "dist/main.js",
+  "devDependencies": {
+    "@orcie/agent": "*",
+    "@orcie/browser": "*",
+    "@orcie/cloud": "*",
+    "@orcie/connectors": "*",
+    "@orcie/scripts": "*",
+    "@orcie/tools": "*"
+  }
 }

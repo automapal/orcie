@@ -214,6 +214,16 @@ if [ -x "$work/src/tools/publish-mirror.sh" ] && [ -f "$work/assets/orcie-$ver.t
   "$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh" 2>&1 | shown \
     || echo "note: orcie $ver is not on the mirror; run tools/publish-mirror.sh $ver by hand."
 else echo "note: no mirror upload for $ver (no tools/publish-mirror.sh at $short, or no release tarball)."; fi
+# #845 (was #643's check): the home page's download section is written from this release (tools/release-site.sh), checked,
+# deployed to the cloud (ORCIE_SITE_DEST, served with no restart; unset, a note) and opened as a pull request to main. A failure never
+# undoes the release: the tap and the tag still follow, and the run exits 1 at the end. [automapal-orcie-be-2]
+site_failed=0
+if [ -x "$work/src/tools/release-site.sh" ]; then
+  "$work/src/tools/release-site.sh" "$ver" "$work/src" 2>&1 | shown || site_failed=1
+elif [ -f "$work/src/tools/site-downloads.mjs" ]; then
+  node "$work/src/tools/site-downloads.mjs" --check 2>&1 | shown \
+    || echo "note: site/index.html doesn't show orcie $ver yet; run node tools/site-downloads.mjs in $SRC_REPO, then commit site/index.html."
+fi
 git worktree remove --force "$work/src"
 
 gh repo clone "$TAP_REPO" "$work/tap" -- -q
@@ -243,3 +253,5 @@ if [ -x tools/publish-images.sh ]; then
   tools/publish-images.sh "$ver" "$work/pkg" "$sha" 2>&1 | shown \
     || echo "note: not every prebuilt image of $ver was published; setup builds the missing ones. Run tools/publish-images.sh by hand."
 fi
+# #845: the site step's failure, last, so everything above still ran.
+if [ "$site_failed" = 1 ]; then echo "The site step failed (see the site: lines above): the home page may not show orcie $ver. Run tools/release-site.sh $ver <checkout> by hand."; exit 1; fi

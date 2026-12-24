@@ -21,6 +21,8 @@ export interface ConversationView {
   readonly lastPreview: string;
   /** D106, rooms only: the owner's one-line purpose for the room. Absent when none is set. */
   readonly purpose?: string;
+  /** D91 point 4, the owner's view of a room only: the room note (UpdateRoomBody.note). Absent when there is none. Never in a member's view. */
+  readonly note?: string;
   /** Rooms only: how agents answer (absent for DMs and agent chats). */
   readonly replyMode?: "parallel" | "sequential";
   /** The owner's view of a room only (request #87): the owner trusts this room, so its members' lines don't limit agents elsewhere. Absent means not trusted. */

@@ -2,7 +2,7 @@
 // today, 7 days or 30 days (UTC days). Each row opens the other split (a person's agents, an agent's people).
 // #375: both token totals are shown (Legacy-style and Priced) and each open detail row shows the four buckets (uncached input,
 // cache write, cache read, output). Counts only: the server keeps no text for this. Phones show the tables as cards.
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { modelLabel } from "./ResourcesDialog";
 import { SignedOutError, type Api, type UsageLine, type UsageModel, type UsagePair, type UsageReport } from "./api";
 import { USAGE_RANGES, type ProviderAccount, type UsageRange } from "./contract";
@@ -88,13 +88,20 @@ export function costText(l: { costUsd?: number | null; included?: boolean; estTu
 export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSignedOut: () => void; /** #454: each agent's set model by id, to flag a turn that ran on another. */ setModels?: ReadonlyMap<string, string> | undefined }) {
   const tr = useT();
   const [range, setRange] = useState<UsageRange>("today");
-  const [report, setReport] = useState<UsageReport | undefined | null>(null); // null: loading; undefined: failed
+  const [report, setReport] = useState<UsageReport | undefined | null>(null); // null: not answered yet; undefined: failed
+  // #911: a reload keeps the last answer shown (marked busy) under the loading line, so the rows are not taken away and a
+  // focused name button keeps its focus instead of dropping it to the page. [automapal-orcie-fe]
+  const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState<string | undefined>(undefined);
   const [accountLabels, setAccountLabels] = useState<Readonly<Record<string, string>>>({});
   const load = useCallback((r: UsageRange) => {
     let live = true;
-    setReport(null);
-    Promise.resolve().then(() => api.usage(r)).then((v) => { if (live) setReport(v); }, (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setReport(undefined); });
+    setLoading(true);
+    Promise.resolve().then(() => api.usage(r)).then((v) => { if (live) { setReport(v); setLoading(false); } }, (e) => {
+      if (!live) return;
+      setLoading(false);
+      if (e instanceof SignedOutError) onSignedOut(); else setReport(undefined);
+    });
     return () => { live = false; };
   }, [api, onSignedOut]);
   useEffect(() => load(range), [load, range]);
@@ -125,19 +132,34 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
     return label ?? (r.providerAccountId === "default" ? tr("settings.usage.defaultAccount") : r.providerAccountId);
   };
   const names = (rows: readonly UsageLine[]) => new Map(rows.map((r) => [r.key, r.name]));
+  // Next 2 (a11y): the range is one radio group, so it is one tab stop (the chosen range) and the arrow keys, Home and End move
+  // the choice and the focus along it, as a radio group does. [automapal-orcie-fe]
+  const radios = useRef<Partial<Record<UsageRange, HTMLButtonElement | null>>>({});
+  const pick = (r: UsageRange) => { setOpen(undefined); setRange(r); };
+  const onRangeKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    const i = USAGE_RANGES.indexOf(range), n = USAGE_RANGES.length;
+    const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const next = USAGE_RANGES[(to + n) % n]!;
+    if (next !== range) pick(next);
+    radios.current[next]?.focus();
+  };
   return (
     <section className="usage-section" data-testid="usage-section" aria-labelledby="usage-title">
       <h2 id="usage-title">{USAGE_TEXT.title}</h2>
       <p className="admin-sub">{USAGE_TEXT.intro}</p>
       <div className="seg usage-range" role="radiogroup" aria-label={tr("settings.usage.rangeLabel")}>
         {USAGE_RANGES.map((r) => (
-          <button key={r} type="button" role="radio" aria-checked={range === r} data-testid={`usage-range-${r}`} onClick={() => { setOpen(undefined); setRange(r); }}>{USAGE_TEXT.ranges[r]}</button>
+          <button key={r} ref={(el) => { radios.current[r] = el; }} type="button" role="radio" aria-checked={range === r} tabIndex={range === r ? 0 : -1}
+            data-testid={`usage-range-${r}`} onClick={() => pick(r)} onKeyDown={onRangeKey}>{USAGE_TEXT.ranges[r]}</button>
         ))}
       </div>
-      {report === null ? <p className="admin-sub" data-testid="usage-loading">{tr("settings.usage.loading")}</p>
-        : report === undefined ? <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed}</p>
+      {loading ? <p className="admin-sub" role="status" data-testid="usage-loading">{tr("settings.usage.loading")}</p> : null}
+      {report === null ? null
+        : report === undefined ? (loading ? null : <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed}</p>)
         : (
-          <>
+          <div className="usage-report" aria-busy={loading}>
             {report.since ? <p className="admin-sub" data-testid="usage-since">{USAGE_TEXT.since(report.since)}</p> : null}
             {report.people.length === 0 && report.agents.length === 0 ? <p className="admin-sub" data-testid="usage-empty">{USAGE_TEXT.empty}</p> : (
               <>
@@ -149,7 +171,7 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
               </>
             )}
             <p className="admin-sub" data-testid="usage-note">{USAGE_TEXT.note(report.pricesDate)}</p>
-          </>
+          </div>
         )}
     </section>
   );
@@ -162,8 +184,8 @@ function UsageTable({ title, testId, first, rows, open, prefix, setOpen, detail,
 }) {
   return (
     <div className="usage-block">
-      <h3>{title}</h3>
-      <table className="usage-table" data-testid={testId}>
+      <h3 id={`${testId}-title`}>{title}</h3>
+      <table className="usage-table" data-testid={testId} aria-labelledby={`${testId}-title`}>
         <thead><tr>
           <th scope="col">{first}</th><th scope="col">{USAGE_TEXT.turns}</th>
           <th scope="col" title={USAGE_TEXT.legacyHint} aria-describedby="usage-formulas">{USAGE_TEXT.legacy}</th>

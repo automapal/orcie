@@ -5,9 +5,10 @@ export type { AgentActivityRow, AgentActivityView } from "@orcie/contract";
 export type { MessageView, StreamEvent, AgentStatus, NoticeCode, ConversationView, ThreadSummary } from "@orcie/contract";
 export { connectErrorText, CONNECT_ERROR_CODES } from "@orcie/contract";
 export { retriable } from "@orcie/contract"; // D128
+export { hideArgSecrets, ARG_HIDDEN } from "@orcie/contract"; // #191
 export { ID_PATTERN, isValidId, isValidSeq, assertNever, noticeVisibleToMembers, countsTowardOwnerUnread, CSRF_HEADER } from "@orcie/contract";
 export type { SessionBody, PostMessageBody, MessagesQuery, AgentView, CreateAgentBody, CreateRoomBody } from "@orcie/contract";
-export { AGENT_NAME_PATTERN, ROOM_TITLE_MAX } from "@orcie/contract";
+export { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, ROOM_NOTE_MAX } from "@orcie/contract";
 export type { AgentRole, AgentResources } from "@orcie/contract";
 export type { AgentCreateRefusal, AgentProfile, ProfileRefusal, UpdateAgentBody } from "@orcie/contract";
 export { PROFILE_LIMITS, ORG_LIMITS } from "@orcie/contract";
@@ -41,7 +42,7 @@ export { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS } from "@orcie/contrac
 export { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
 export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, CODE_HOST_DEFAULT_ACCOUNT, codeHostSecretOk, isAgentPrefix, isCodeHost } from "@orcie/contract";
 export type { CodeHostAccess, VaultEntryView, VaultRefusal } from "@orcie/contract";
-export { DISK_SIZES_GB, DISK_HEADROOM_GB } from "@orcie/contract";
+export { DISK_SIZES_GB, DISK_HEADROOM_GB, DISK_ALMOST_FULL, diskAlmostFull } from "@orcie/contract";
 export type { TaskView, TaskState, TaskSource } from "@orcie/contract";
 export { TASK_LIMITS } from "@orcie/contract";
 export type { HirePlan, HirePlanView } from "@orcie/contract";

@@ -362,3 +362,79 @@ describe("D131 with the real routes' additions", () => {
     expect(api.agents).toHaveBeenCalledTimes(1);
   });
 });
+
+// #183 [automapal-orcie-frontend]: every control on these cards hides itself, so each step says where focus goes next
+// (it used to fall to the page). Also: the warnings' colour reads 4.5:1, and the mismatch line describes its box.
+describe("#183 Export and import keep keyboard focus", () => {
+  const focused = () => (document.activeElement as HTMLElement | null)?.dataset.testid;
+  // fireEvent does not move focus; a keyboard user's focus is on the control they used, as here.
+  const hit = (el: HTMLElement) => { el.focus(); fireEvent.click(el); };
+  const upload = async (api: Api) => {
+    show(api);
+    hit(screen.getByTestId("import-open"));
+    await waitFor(() => expect(focused()).toBe("import-heading"));
+    screen.getByTestId("import-file").focus();
+    fireEvent.change(screen.getByTestId("import-file"), { target: { files: [new File(["x"], "agents.orcie")] } });
+    await waitFor(() => expect(focused()).toBe("import-pass"));
+  };
+  it("export: open → heading, Cancel → Export…, Start → Download when ready, Delete → heading", async () => {
+    show(mockApi());
+    hit(screen.getByTestId("export-open"));
+    await waitFor(() => expect(focused()).toBe("export-heading"));
+    hit(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(focused()).toBe("export-open"));
+    hit(screen.getByTestId("export-open"));
+    await screen.findAllByTestId("export-agent");
+    fireEvent.click(screen.getByTestId("export-scope-workspace"));
+    type("export-pass", PASS); type("export-pass-again", PASS);
+    hit(screen.getByTestId("export-start"));
+    await waitFor(() => expect(focused()).toBe("export-download"));
+    hit(screen.getByTestId("export-delete"));
+    await waitFor(() => expect(focused()).toBe("export-heading"));
+  });
+  it("export: a refused start puts focus back in the cleared passphrase box", async () => {
+    show(mockApi({ startExport: vi.fn(async () => { throw new ApiError(409, "busy"); }) }));
+    hit(screen.getByTestId("export-open"));
+    await screen.findAllByTestId("export-agent");
+    fireEvent.click(screen.getByTestId("export-scope-workspace"));
+    type("export-pass", PASS); type("export-pass-again", PASS);
+    hit(screen.getByTestId("export-start"));
+    await waitFor(() => expect(focused()).toBe("export-pass"));
+  });
+  it("export: the mismatch line describes the second box and marks it invalid; the length line describes the first", async () => {
+    show(mockApi());
+    hit(screen.getByTestId("export-open"));
+    type("export-pass", PASS); type("export-pass-again", PASS + "!");
+    const again = screen.getByTestId("export-pass-again");
+    expect(again).toHaveAttribute("aria-invalid", "true");
+    expect(again).toHaveAccessibleDescription(EXPORT_TEXT.mismatch);
+    expect(screen.getByTestId("export-pass")).toHaveAccessibleName("Passphrase");
+    expect(screen.getByTestId("export-pass").getAttribute("aria-describedby")).toBeTruthy();
+  });
+  it("import: upload → passphrase, wrong passphrase → passphrase, preview → its first line, apply → done, Close → Import…", async () => {
+    let n = 0;
+    const api = mockApi({ previewImport: vi.fn(async () => { if (n++ === 0) throw new ApiError(400, "wrong_passphrase_or_damaged"); return preview; }) });
+    await upload(api);
+    type("import-pass", PASS);
+    hit(screen.getByTestId("import-open-preview"));
+    await screen.findByTestId("import-error");
+    await waitFor(() => expect(focused()).toBe("import-pass"));
+    type("import-pass", PASS);
+    hit(screen.getByTestId("import-open-preview"));
+    await waitFor(() => expect(focused()).toBe("import-preview-lead"));
+    hit(screen.getByTestId("import-apply"));
+    await waitFor(() => expect(focused()).toBe("import-done-lead"));
+    hit(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(focused()).toBe("import-open"));
+  });
+  it("import: a 403 on apply goes back to the passphrase box; Cancel goes back to Import…", async () => {
+    const api = mockApi({ applyImport: vi.fn(async () => { throw new ApiError(403); }) });
+    await upload(api);
+    type("import-pass", PASS);
+    hit(screen.getByTestId("import-open-preview"));
+    hit(await screen.findByTestId("import-apply"));
+    await waitFor(() => expect(focused()).toBe("import-pass"));
+    hit(screen.getByTestId("import-cancel"));
+    await waitFor(() => expect(focused()).toBe("import-open"));
+  });
+});

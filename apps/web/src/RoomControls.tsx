@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useFocusAfter } from "./focusAfter";
 import { notShareableText } from "./NoSharedRooms";
 import { AgentPicker } from "./AgentPicker";
 import { ApiError } from "./api";
 import { purposeLength, purposeProblem, ROOM_PURPOSE_MAX } from "./roomPurpose";
 export { roomPurpose } from "./roomPurpose";
+import { cleanNote, noteLength, noteProblem, ROOM_NOTE_MAX } from "./roomNote";
+export { roomNote } from "./roomNote";
 import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
@@ -56,16 +59,18 @@ export function usePopover() {
  * Owner controls in a room header (U2), adapted under D38 from the earlier Orcie room header: "Agents (N)" opens a checklist
  * of all agents (tick adds, untick removes, at once), and the room menu renames, sets how replies work, and archives.
  */
-export function RoomControls({ title, purpose, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote, connectorService }: {
+export function RoomControls({ title, purpose, note, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote, connectorService }: {
   /** D119: why some agents aren't listed (set to "Don't add to shared rooms" while the room is shared). */
   hiddenNote?: string | undefined;
   /** C4: the Share control, shown next to Add (owner only). */
   sharing?: ReactNode;
+  /** D91 point 4, the owner's view only: the room's note (standing instructions the agents here follow). */
+  note?: string | undefined;
   title: string; purpose?: string | undefined; memberIds: readonly string[]; agents: readonly RoomAgent[]; replyMode?: ReplyMode; archived?: boolean;
   /** #229 slice 2: the service a connected agent sends to; adding one asks first, and `consent` says the owner allowed it. */
   connectorService?: ((agentId: string) => string | undefined) | undefined;
   onAdd: (agentId: string, opts?: { consent?: true }) => Promise<void>; onRemove: (agentId: string) => Promise<void>;
-  onUpdate: (change: { title?: string; purpose?: string; replyMode?: ReplyMode; archived?: boolean }) => Promise<void>;
+  onUpdate: (change: { title?: string; purpose?: string; note?: string; replyMode?: ReplyMode; archived?: boolean }) => Promise<void>;
   /** D93 Trust (#87, owner only): whether this room is trusted, and turning it on or off. */
   trusted?: boolean;
   onTrust?: ((on: boolean) => Promise<void>) | undefined;
@@ -89,6 +94,14 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
   useEffect(() => setAim(purpose ?? ""), [purpose]);
   const aimProblem = purposeProblem(aim);
   const aimChanged = aim.trim() !== (purpose ?? "");
+  const [memo, setMemo] = useState(note ?? "");
+  const focusAfter = useFocusAfter();
+  useEffect(() => setMemo(note ?? ""), [note]);
+  const memoProblem = noteProblem(memo);
+  const memoChanged = cleanNote(memo) !== (note ?? "");
+  // #276 [automapal-orcie-fe-3]: what a screen reader hears about the note without leaving the box: a problem as it
+  // appears while typing, and that a save went through (the hint's running count is left out, so it isn't read per key).
+  const [noteSaved, setNoteSaved] = useState<"saved" | "cleared" | undefined>(undefined);
 
   async function run(key: string, f: () => Promise<void>) {
     setBusy(key); setError(undefined);
@@ -105,6 +118,14 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
     e.preventDefault();
     if (aimProblem || !aimChanged) return;
     void run("purpose", () => onUpdate({ purpose: aim.trim() }));
+  }
+  function saveNote(e: FormEvent) {
+    e.preventDefault();
+    if (memoProblem || !memoChanged) return;
+    // Save disables itself while busy and after it, so once the save settles focus goes back to the box.
+    const next = cleanNote(memo);
+    setNoteSaved(undefined);
+    void run("note", async () => { await onUpdate({ note: next }); setNoteSaved(next === "" ? "cleared" : "saved"); }).finally(() => focusAfter({ testid: "room-note" }));
   }
 
   return (
@@ -162,12 +183,31 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
                   <span className="pop-inline">
                     <input data-testid="room-purpose" value={aim} maxLength={ROOM_PURPOSE_MAX * 2 + 20} placeholder={tr("room.menu.purposePlaceholder")} autoComplete="off"
                       aria-invalid={aimProblem ? true : undefined} aria-describedby="room-purpose-hint" onChange={(e) => setAim(e.target.value)} />
-                    <button type="submit" data-testid="room-purpose-save" disabled={busy !== undefined || !!aimProblem || !aimChanged}>{tr(aim.trim() === "" && purpose ? "room.menu.clear" : "room.menu.save")}</button>
+                    <button type="submit" data-testid="room-purpose-save" disabled={busy !== undefined || !!aimProblem || !aimChanged}
+                      aria-label={tr(aim.trim() === "" && purpose ? "room.menu.clearPurpose" : "room.menu.savePurpose")}>{tr(aim.trim() === "" && purpose ? "room.menu.clear" : "room.menu.save")}</button>
                   </span>
                 </label>
                 <p className="pop-hint" id="room-purpose-hint" data-testid="room-purpose-hint">{aimProblem
                   ? <span className="error">{aimProblem}</span>
                   : tr("room.menu.purposeHint", { count: purposeLength(aim), max: ROOM_PURPOSE_MAX })}</p>
+              </form>
+            ) : null}
+            {!archived ? (
+              <form className="pop-form" onSubmit={saveNote} data-testid="room-note-form">
+                <label className="pop-label">{tr("room.menu.note")}
+                  <textarea className="pop-note" data-testid="room-note" value={memo} rows={4} maxLength={ROOM_NOTE_MAX * 2 + 20}
+                    placeholder={tr("room.menu.notePlaceholder")} aria-invalid={memoProblem ? true : undefined} aria-describedby="room-note-hint"
+                    onChange={(e) => { setMemo(e.target.value); setNoteSaved(undefined); }} />
+                </label>
+                <span className="pop-inline pop-note-actions">
+                  <button type="submit" data-testid="room-note-save" disabled={busy !== undefined || !!memoProblem || !memoChanged}
+                    aria-label={tr(cleanNote(memo) === "" && note ? "room.menu.clearNote" : "room.menu.saveNote")}>{tr(cleanNote(memo) === "" && note ? "room.menu.clear" : "room.menu.save")}</button>
+                </span>
+                <p className="pop-hint" id="room-note-hint" data-testid="room-note-hint">{memoProblem
+                  ? <span className="error">{memoProblem}</span>
+                  : tr("room.menu.noteHint", { count: noteLength(memo), max: ROOM_NOTE_MAX })}</p>
+                <p className="sr-only" role="status" data-testid="room-note-status">{memoProblem
+                  ?? (noteSaved ? tr(noteSaved === "cleared" ? "room.menu.noteCleared" : "room.menu.noteSaved") : "")}</p>
               </form>
             ) : null}
             {SEQUENTIAL_ROOMS || replyMode === "sequential" ? <fieldset className="pop-label">

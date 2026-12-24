@@ -3,13 +3,15 @@
 /* Base controls (owner: "buttons like this", "the dropdown select is not modern"). :where() has zero specificity, so
    every styled button or select keeps its own look; only ones without any style stop falling back to the browser's. */
 :where(button) { font: inherit; font-size: 14px; line-height: 1.3; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; transition: background-color .12s, border-color .12s; }
-:where(button):hover:not(:disabled) { background-color: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
-:where(button):disabled { opacity: .5; cursor: default; }
+/* #282 [automapal-orcie-fe-2]: [aria-disabled] sits in :where() so the rule stays at (0,2,0), as before #858. At (0,3,0) it
+   beat every primary button's own colour on hover: white text on #f1f1f1 (1.12:1, axe color-contrast). */
+:where(button):hover:not(:disabled):not(:where([aria-disabled="true"])) { background-color: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
+:where(button):disabled, :where(button)[aria-disabled="true"] { opacity: .5; cursor: default; }
 /* #463 a11y: a focus ring must read at 3:1 or more against what it sits on (WCAG 1.4.11/2.4.11). The accent is checked at
    4.5:1 or more as text, so the solid accent does; a 55% fade of it did not (2.5:1 on white, 2.9:1 on the dark background). */
 :where(button):focus-visible, :where(select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :where(button.primary) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-:where(button.primary):hover:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 88%, #000); }
+:where(button.primary):hover:not(:disabled):not(:where([aria-disabled="true"])) { background-color: color-mix(in srgb, var(--accent) 88%, #000); }
 :where(button.danger) { border-color: var(--bad); color: var(--bad); }
 :where(select) { font: inherit; font-size: 14px; line-height: 1.3; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background-color: var(--bg); color: var(--fg); cursor: pointer; }
 * { box-sizing: border-box; }
@@ -250,6 +252,8 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .post-delivery.post-unsent .pending-reason { color: var(--bad); flex: 1 1 12em; min-width: 0; }
 .post-delivery button { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
 .post-delivery .error { flex-basis: 100%; }
+/* A neighbour's hover toolbar (.post-tools, 44px, above its own post) must not cover Retry/Delete of an unsent post; z-index 1 stays under the fixed thread panel (z-index 2). */
+.post-delivery button { position: relative; z-index: 1; }
 @media (max-width: 640px) { .post-delivery button { min-height: 44px; padding: 0 14px; } }
 .read-only-note { margin: 0; padding: 12px 16px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--muted) 10%, var(--bg)); color: var(--muted); font-size: 14px; }
 .read-only-note .link { margin-left: 8px; }
@@ -515,6 +519,8 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .pop-inline input { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; font-size: 14px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .pop-inline button, .pop-action { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
 .pop-action { width: calc(100% - 12px); margin: 4px 6px; text-align: left; }
+.pop-note { width: 100%; box-sizing: border-box; min-height: 88px; max-height: 40vh; resize: vertical; padding: 6px 8px; font: inherit; font-size: 14px; line-height: 1.4; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
+.pop-note-actions { justify-content: flex-end; padding: 0 6px; margin-top: -4px; }
 .pop-action.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
 .pop .error { margin: 6px; font-size: 13px; }
 .archived-tag { margin-left: 8px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--muted); vertical-align: middle; }
@@ -555,6 +561,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .modal { width: min(460px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 20px; border-radius: 12px; background: var(--bg); color: var(--fg); box-shadow: 0 12px 40px rgb(0 0 0 / 25%);
   /* A tall dialog scrolls inside the screen, so its title and its buttons can always be reached (commander's 390 check on dbcb1412). */
   max-height: calc(100dvh - 32px); overflow-y: auto; box-sizing: border-box; }
+.modal-form { display: contents; } /* a form inside a role=dialog box: its fields are the box's flex items */
 .modal h2 { margin: 0; font-size: 17px; }
 .modal p { margin: 0; color: var(--muted); font-size: 14px; }
 .modal label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
@@ -574,7 +581,9 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .audit-page { max-width: 860px; }
 .audit-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 14px; }
 .chip { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
-.chip[aria-pressed="true"], .chip[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chip[aria-pressed="true"], .chip[aria-checked="true"], .chip[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* #285 [automapal-orcie-fe-3]: the generic button hover (0,3,0) outranked the selected chip and left its text at 1.1:1; keep the accent. */
+.chip[aria-pressed="true"]:hover:not(:disabled), .chip[aria-checked="true"]:hover:not(:disabled), .chip[aria-selected="true"]:hover:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 88%, #000); }
 .audit-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
 /* Desktop sweep: with no entries the list is empty; without this its border showed as a thin empty strip under "Nothing recorded". */
 .audit-list:empty { display: none; }
@@ -585,6 +594,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .audit-what small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
 .audit-agent { color: var(--muted); }
 .audit-more { margin: 12px 0; font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.audit-more[aria-disabled="true"] { cursor: progress; }
 @media (max-width: 600px) { .audit-row { grid-template-columns: 1fr; gap: 2px; } }
 
 /* Reminders and promises (U7) */
@@ -597,7 +607,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .plans-list:empty { display: none; }
 .plans-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; font-size: 14px; }
 .plans-row + .plans-row { border-top: 1px solid var(--line); }
-.plans-row.ended { opacity: .6; }
+/* An ended row reads quieter by its title colour, not by fading the whole row: opacity .6 put its small lines at 2.5:1. */
+.plans-row.ended .plans-text b { color: var(--muted); }
 .plans-row.overdue { background: color-mix(in srgb, var(--bad) 6%, transparent); }
 .plans-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .plans-text b { font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -606,7 +617,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .plans-row button.danger { border-color: var(--bad); color: var(--bad); }
 .plans-actions { display: inline-flex; gap: 6px; }
 /* Reminders: "Overdue" is a small pill like the app's other tags (Archived, Web, Paused), not bare red text. */
-.overdue-tag { display: inline-block; flex: none; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); line-height: 1.4; white-space: nowrap; }
+.overdue-tag { display: inline-block; flex: none; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--bad); color: color-mix(in srgb, var(--bad) 70%, var(--fg)); background: color-mix(in srgb, var(--bad) 8%, transparent); line-height: 1.4; white-space: nowrap; }
+/* Tasks a11y [automapal-orcie-fe-3]: the tag's 11 px red on the overdue row's red tint was under 4.5:1; mixing in the text colour keeps it red and readable in light and dark. */
 .plans-page h2 .overdue-tag { margin-left: 8px; vertical-align: middle; }
 
 /* Pause all (U8) */
@@ -819,15 +831,15 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .req-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .req-head .gs-link { margin-left: auto; }
 .req-meta { color: var(--muted); font-size: 12px; }
-.req-urgent { color: #e01e5a; font-weight: 600; }
+.req-urgent { color: var(--bad); font-weight: 600; } /* #285: #e01e5a fell under 4.5:1 on the dark card. [automapal-orcie-fe-3] */
 .req-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 /* D94 notices: one card gap between lines, no paragraph margins (they would add a band on the this-device card). */
 .notice-card .req-meta { margin: 0; }
 .req-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
 .req-action { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .req-action code { display: block; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); white-space: pre-wrap; overflow-wrap: anywhere; }
-.req-taint { margin: 0; font-size: 12px; color: #a77d00; }
-.req-warn { font-size: 12px; color: #a77d00; }
+.req-taint { margin: 0; font-size: 12px; color: var(--warn-text); }
+.req-warn { font-size: 12px; color: var(--warn-text); }
 .req-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .req-options button, .req-text button { height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 .req-options button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
@@ -894,7 +906,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .lim-spacer { flex: 1; }
 .chat-title .paused-agent-tag { margin-left: 8px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, #e0a800 22%, var(--bg)); color: inherit; vertical-align: middle; }
 /* X: external agents (add link, token panel, tag). */
-.sidebar button.section-extra { display: block; width: 100%; box-sizing: border-box; margin: 2px 0 6px; padding: 2px 10px 2px 38px; border: 0; background: none; color: var(--side-muted); font-size: 13px; cursor: pointer; text-align: left; } /* #463: muted by colour, not 70% opacity (4.0:1 on Graphite) */
+.sidebar button.section-extra { display: block; width: 100%; box-sizing: border-box; min-height: 24px; margin: 2px 0 6px; padding: 2px 10px 2px 38px; border: 0; background: none; color: var(--side-muted); font-size: 13px; cursor: pointer; text-align: left; } /* #463: muted by colour, not 70% opacity (4.0:1 on Graphite) */
 .section-extra:hover, .section-extra:focus-visible { color: var(--side-fg); text-decoration: underline; }
 .sidebar .row .tag.external-tag { background: #5b4a9e; color: #fff; text-transform: uppercase; letter-spacing: .03em; }
 .chat-title .external-tag { margin-left: 8px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid #5b4a9e; color: #5b4a9e; text-transform: uppercase; letter-spacing: .03em; vertical-align: middle; }
@@ -906,6 +918,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .ext-deny li .check { display: flex; align-items: center; gap: 6px; }
 .ext-deny { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
 .ext-deny-list li .check { display: flex; align-items: center; gap: 6px; }
+/* #295 [automapal-orcie-fe-3]: at desktop width the 13px boxes sat 22px apart, under the 24px target size (axe target-size). */
+/* The phone rule (label.check, 44px rows and 20px boxes) is left as it is. */
+@media (min-width: 641px) {
+  .ext-deny li .check, .ext-deny-list li .check { min-height: 28px; }
+  .ext-deny li .check input[type="checkbox"], .ext-deny-list li .check input[type="checkbox"] { width: 18px; height: 18px; flex: none; margin: 0; }
+}
 /* X review: primary actions in dialogs are blue like the other dialogs; the header name shrinks before its tags. */
 .modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .chat-header .chat-title { display: flex; align-items: center; min-width: 0; }
@@ -943,7 +961,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .pair-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .pair-status { font-size: 13px; }
 .pair-status.on { color: #1a7f37; }
-.pair-status.todo { color: color-mix(in srgb, var(--warn) 70%, var(--fg)); }
+.pair-status.todo { color: var(--warn-text); } /* #287 [automapal-orcie-fe-3]: the warn mix read 3.96:1 on white */
 .pair-section button:not(.link), .pair-panel button:not(.link) { font: inherit; min-height: 36px; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .pair-section button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .pair-section button:disabled { opacity: .5; cursor: default; }
@@ -1011,7 +1029,7 @@ input.switch::before { content: ""; position: absolute; top: 3px; left: 3px; wid
 input.switch:checked { background: var(--accent); }
 input.switch:checked::before { transform: translateX(18px); }
 input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-input.switch:disabled { opacity: .55; cursor: default; }
+input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor: default; }
 
 /* Phones: every control is at least 44×44 px (QA screen check, rule "tap"). Sizes grow with min-*, so text and icons stay put
    and only the hit area and spacing change. Inline text buttons (.link) keep their line and get a taller hit area instead. */
@@ -1207,7 +1225,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .so-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; line-height: 1.45; }
 .so-cmd { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; vertical-align: middle; }
 .so-cmd code { padding: 3px 8px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 7%, transparent); }
-.so-copy { padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.so-copy { min-height: 24px; min-width: 24px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .admin .page-lead { margin: -4px 0 14px; max-width: 640px; line-height: 1.45; }
 .req { font-weight: 400; font-size: 12px; color: var(--muted); }
 
@@ -1902,7 +1920,7 @@ select:disabled { opacity: .55; cursor: default; }
 .settings-nav-item[aria-current="page"] { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-weight: 600; }
 .settings-nav-hint { display: none; }
 .settings-title-section { display: none; }
-h1[tabindex="-1"]:focus { outline: none; } /* #463: a page title focused by script on open, not a control; no ring */
+h1[tabindex="-1"]:focus, p[tabindex="-1"]:focus { outline: none; } /* #463: a page title (#174: or a step's lead) focused by script, not a control; no ring */
 .settings-content { min-width: 0; max-width: 720px; }
 .settings-content > :first-child, .settings-content > :first-child > h2:first-child, .settings-content > :first-child > :first-child > h2:first-child { margin-top: 0; }
 @media (max-width: 640px) {
@@ -2001,7 +2019,9 @@ h1[tabindex="-1"]:focus { outline: none; } /* #463: a page title focused by scri
 .xi-card legend { font-weight: 600; margin-bottom: 4px; }
 .xi-field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; }
 .xi-field input, .xi-field select { max-width: 420px; }
-.xi-warn { margin: 0 0 6px 24px; color: var(--warn, #9a5b00); font-size: 13px; }
+/* #183 [automapal-orcie-frontend]: --warn is the dot's amber (2.3:1 on white); --warn-text reads 4.5:1 in both schemes. */
+.xi-warn { margin: 0 0 6px 24px; color: var(--warn-text); font-size: 13px; }
+.xi-card [tabindex="-1"]:focus { outline: none; } /* #183: a heading or line focused by script after a step, not a control */
 .xi-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .xi-warn-flat { margin-left: 0; }
 .xi-download { display: inline-flex; align-items: center; min-height: 36px; padding: 0 16px; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
@@ -2083,7 +2103,7 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .ov-row { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.8fr) minmax(0, 1.1fr); gap: 8px 16px; background: var(--bg); }
 .ov-row.retired { opacity: 1; border-style: dashed; }
 .ov-who { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ov-name { overflow-wrap: anywhere; }
+.ov-row .ov-name { margin: 0; font-size: inherit; font-weight: 700; line-height: inherit; overflow-wrap: anywhere; }
 .ov-model { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ov-model select { width: 100%; max-width: 100%; min-width: 0; }
 .ov-confirm { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
@@ -2099,7 +2119,7 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .spark { display: block; margin-top: 4px; max-width: 100%; fill: var(--accent); }
 @media (max-width: 720px) { .ov-row { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 400px) { .ov-usage { grid-template-columns: minmax(0, 1fr); } }
-.ov-spark { grid-column: 1 / -1; }
+.ov-use { min-width: 0; }
 
 /* #385: provider image build progress (Settings → AI providers). Clear steps, current step and percent, wraps at 390px. */
 .provider-setup { display: grid; gap: 8px; max-width: 520px; margin-top: 8px; }

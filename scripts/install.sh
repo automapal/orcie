@@ -250,6 +250,8 @@ say ""
 say "Orcie $VERSION is installed: $BIN/orcie"
 case ":$PATH:" in *":$BIN:"*) ;; *) say "Add it to your PATH:  export PATH=\"$BIN:\$PATH\"   (and put that line in ~/.profile)" ;; esac
 if [ -n "$ROOT" ] && [ "$plat" = linux ]; then say "Next:  sudo orcie setup"; else say "Next:  orcie setup"; fi
+# Lead #201: this install is in the user's own ~/.local/bin, which sudo's PATH lacks (`sudo orcie setup`: command not found).
+if [ -z "$ROOT" ] && [ "$plat" = linux ]; then say "For a server on your network (https, cloud link): curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh, then sudo orcie setup."; fi
 }
 
 main "$@"

@@ -1,1 +1,1 @@
-{ "extends": "../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "rootDir": "." }, "include": ["src", "gen", "rules", "test"] }
+{ "extends": "../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "rootDir": "." }, "include": ["src", "gen", "rules", "test", "conformance"] }

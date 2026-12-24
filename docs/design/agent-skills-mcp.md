@@ -183,7 +183,7 @@ Some rules that follow from this:
 4. **Host agents and other runtimes.**
    - Host agents: the same snapshot through `--plugin-dir`, and the bridge entries in their `mcp.json`.
    - Codex and Gemini: bridge entries in `mcp_servers` and `mcpServers` (the bridge is ours, so the gate is the same). Skills
-     for them are open question 4.
+     for them: open question 4 (#855).
 
 Each slice is on the hook list (`packages/agent`, vault code), so the lead does the Mac hook run for each one.
 
@@ -210,6 +210,8 @@ Each slice is on the hook list (`packages/agent`, vault code), so the lead does 
 1. **claude.ai connectors.** Should we offer them at all? We can only add one as a plain remote connector if it has a public MCP
    URL and a token the owner pastes into the vault. OAuth connectors need an Orcie OAuth client per provider, and that is out
    of scope here.
+   **Answered (#642 close-out):** no separate claude.ai offer. A connector with a public MCP URL and a token is added as a plain
+   remote connector (slice 2), with the token mapped from the vault. OAuth-only connectors are not built (§9).
 2. **Do skill outputs ever taint?** This design says skills don't, because they are the owner's files, while connector results
    always do. Should the owner be able to mark one connector "trusted output", for example their own internal docs server?
    I propose no in slice 2, and revisit after use.
@@ -218,6 +220,26 @@ Each slice is on the hook list (`packages/agent`, vault code), so the lead does 
    workspace.
 4. **Skills for Codex and Gemini.** Codex reads `~/.codex/skills` in recent versions and Gemini has extensions. Should we copy
    the same snapshot into their layout, or keep skills Claude-only for now?
+   **Decided (#855, lead #297): the same snapshot, in each CLI's own layout,** under the same rules as Claude: the copy drops
+   `hooks/`, `hooks.json` and `.mcp.json` and skips links, it is read-only (files 0400, folders 0500), and a restricted turn
+   loads nothing (both runners refuse it before anything is copied). The server mounts the snapshot read-only at
+   `/opt/orcie-skills` for every image.
+   - **Codex** (0.174): the turn's skills are copied to `$CODEX_HOME/skills/<name>/` before every start, after the old folder
+     is removed (whatever the agent put there). Codex lists them to the model and the model reads one through `exec`, so no
+     new tool is gated. With no skills there is no folder. 0.174 also loads `$HOME/.agents/skills` and
+     `<cwd>/.agents/skills` (measured; not the parent's, not `$HOME/.codex/skills`): both are removed before every start, and
+     the turn is refused if either is still there (`codex.test.ts`, stand-in and real CLI).
+   - **Gemini** (0.73): the turn's skills are the one extension `.gemini/extensions/orcie-skills` in the agent's Gemini home,
+     with our own manifest (name and version only: no MCP servers, hooks or context). Before every start
+     `.gemini/extensions`, `.gemini/skills` and `.agents/skills` are removed. The model loads a skill with the CLI's
+     `activate_skill` tool. That tool is in `tools.core` and `tools.allowed` only on a turn with skills (the headless policy
+     denies it otherwise); the BeforeTool hook still asks the service, which allows it only for a name in the turn's list
+     (the CLI also has bundled skills). Measured with the real CLI against a mock API (`gemini.test.ts`).
+   - **Gaps:** (a) Gemini skills in the agent's workspace (`<cwd>/.gemini/skills`, `<cwd>/.agents/skills`) are not
+     removed (Codex's are). The agent can only write its own text there, and `activate_skill` is still allowed only for
+     the owner's names. (b) The agent could plant `.gemini/policies` in its home; the hook still decides every call. (c) After
+     a `vault_get` the server refuses `activate_skill` (it is not on the D37 safe list): a Gemini agent can't load a skill for
+     the rest of that turn. This fails closed, and Gemini has no `vault_get` outside relaxed mode anyway.
 5. **Is `--plugin-dir` honoured with `--setting-sources ""` on 2.1.335?** The help text says it loads a plugin for the session
    with no install. A one-line check in the image settles it before slice 1. If it isn't honoured, the fallback is
    `--setting-sources` unchanged plus `--add-dir /opt/orcie-skills` with a `.claude/skills` layout, which must be checked to
@@ -235,3 +257,13 @@ Each slice is on the hook list (`packages/agent`, vault code), so the lead does 
 - The agent's own `/data/.claude` is never a source, and the agent gets no tool to add skills or connectors to itself.
 - No new outbound path from the agent's container. Every connector call goes through the server.
 - Profile "skills" text stays as it is.
+
+## 9. Not built (by decision, #642 close-out)
+
+- **HR doesn't pick real skill folders.** `hire_agent` keeps the profile "skills" text (§8); only the owner picks skill folders,
+  in Settings → Skills or the agent form.
+- **No team-level connectors.** Connectors are ticked per agent. Team-level ones come only if the owner asks.
+- **No claude.ai OAuth connectors** (open question 1). A connector with a public URL and a pasted token works as a remote
+  connector.
+- **Gemini skills: workspace skill folders are not cleared** (Codex's are) (open question 4, gaps (a) to (c)). They hold only
+  text the agent wrote itself, and every tool call still goes through the gate.

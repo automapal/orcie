@@ -218,11 +218,11 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   }
   // The cloud link (https on the home network, and the account) is optional and needs a person's typed answer: never under --yes or
   // without a terminal. A failed or skipped link never stops setup: the link below is then plain http.
-  let linked = false, saidConnect = false;
+  let linked = false;
   if (flags.yes !== true && io.interactive) {
     say("\nOptional: link this server to your Automapal account (Google or email) for an encrypted https address on your home network.");
-    linked = (await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code === 0;
-    if (!linked) { say("Not linked: the link below is plain http. `sudo orcie connect` adds https later."); saidConnect = true; }
+    linked = (await asUser(["connect", "--from-setup", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code === 0;
+    if (!linked) say("Not linked to the cloud; setup goes on with a plain-http link.");
   }
   // The home network is on after setup (owner, #187): that link is how Orcie is opened on a box with no screen.
   const on = (await asUser(["lan", "on", "--wait"])).code === 0;
@@ -240,12 +240,14 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
     await asUser(["signin"]);
   } else if (link) {
     say(`\nOpen this on any device on your network: ${link}`);
-    say("It works once, within 10 minutes. `sudo orcie lan link` gives a new one." + (linked || saidConnect || link.startsWith("https://") ? "" : " Optional later: `sudo orcie connect` for an https address."));
+    say("It works once, within 10 minutes. `sudo orcie lan link` gives a new one.");
   } else {
     // No home-network link (no private address, or `lan on` failed): the one link left is this machine's own.
     say(`\nHome network access is not on (see above). Orcie runs on http://127.0.0.1:${port}; from another computer use an SSH tunnel (\`ssh -L ${port}:127.0.0.1:${port} <this box>\`), then open this link there:`);
     await asUser(["signin"]);
   }
+  // #180: a failed, skipped or --yes cloud link says it once, here at the end (a cloud VM's cloud address means it is linked).
+  if (!linked && !link?.startsWith("https://") && !(noLan && got?.code === 2 && urls.length)) say("Not linked to the cloud, so the link is plain http: run `sudo orcie connect` to get the https link.");
   say("Next: sign in to an AI provider on the page (Settings → AI providers). `sudo orcie status` shows the service; run later commands with `sudo orcie <command>`.");
   return 0;
 }

@@ -18,6 +18,7 @@ import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { bothNodes } from "./commands";
 import { formatDate } from "./i18n/dates";
+import { useFocusAfter } from "./focusAfter";
 
 // D97 (b), lead-approved wording, the same in Settings, `orcie connect` and the docs: until TLS passthrough lands, say plainly the cloud could read or change traffic to the public address. Removed with (a).
 // D99 (lead, e9c0f4bf): step 1 links this Orcie to a Google account; the name comes after, from the linked Orcie.
@@ -188,12 +189,18 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   const [name, setName] = useState(() => suggestCloudName());
   const [suggested, setSuggested] = useState(true);
   const suggestTries = useRef(0);
+  const accessBusy = useRef(false); // #858: a second press on cloud-access while it saves is ignored
   const newSuggestion = useCallback(() => { setName(suggestCloudName()); setSuggested(true); }, []);
   // Bound once, so the debounced check isn't restarted on every render.
   const nameCheck = useCallback((n: string) => (api.nameAvailability ? api.nameAvailability(n) : Promise.resolve(undefined)), [api]);
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [left, setLeft] = useState<"deleted" | "pending" | undefined>(undefined);
+  // #269 [automapal-orcie-fe-3]: Connect, Disconnect, Cancel, Confirm and Claim each swap the view they sit in, and a button is
+  // disabled while it works, so focus fell to the page. Each now says where focus goes next: the new view's first control, the
+  // heading when the view is replaced by plain text, or the pressed button again after a refusal.
+  const focusAfter = useFocusAfter();
+  const HEADING = { testid: "cloud-heading" };
   const fail = useCallback((e: unknown, forName = false) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     const code = e instanceof ApiError ? e.code : undefined;
@@ -262,37 +269,40 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
         setStarted(false); setTwoStepCode("");
         setLinkMinutes(Math.max(1, Math.round(r.expiresIn / 60)));
         setLink({ state: "waiting", userCode: r.userCode, linkUrl: r.linkUrl });
+        focusAfter({ testid: "cloud-lan-open" });
       } else {
         // D99: link first. The name is claimed afterwards, from the linked Orcie, with no Google step.
         const approveUrl = await api.cloudRegister(); setStarted(true); setS((o) => ({ ...(o ?? { offered: true, registered: false, signInReady: false }), approveUrl }));
+        focusAfter({ testid: "cloud-approve" });
       }
     }
     catch (e) {
       // An older server has no LAN link: its home-network listener answers lan_owner_power, and refusal() shows those words.
       fail(e, lanFlow !== undefined && e instanceof ApiError && (e.code ?? "").startsWith("name_"));
+      focusAfter({ testid: "cloud-connect" });
     }
     finally { setBusy(false); }
   }
   async function confirmLink() {
     if (!lanFlow?.lanLinkConfirm || link?.state !== "confirm") return;
     setBusy(true); setError(undefined);
-    try { await lanFlow.lanLinkConfirm(link.codeNeeded ? twoStepCode : undefined); setTwoStepCode(""); setLink(undefined); await load(); }
+    try { await lanFlow.lanLinkConfirm(link.codeNeeded ? twoStepCode : undefined); setTwoStepCode(""); setLink(undefined); await load(); focusAfter(HEADING); }
     catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
       const code = e instanceof ApiError ? e.code : undefined;
-      if (code === "needs_two_step") setNeedsTwoStep(true);
-      else if (code === "request_expired" || code === "not_ready") { setLink(undefined); setStarted(true); }
+      if (code === "needs_two_step") { setNeedsTwoStep(true); focusAfter({ testid: "cloud-lan-cancel" }); }
+      else if (code === "request_expired" || code === "not_ready") { setLink(undefined); setStarted(true); focusAfter({ testid: "cloud-connect" }); }
       else if (code === "code_required") setError({ text: t("twofa.code.lead") });
       // A wrong code leaves the approval waiting: the owner types it again.
-      else if (e instanceof ApiError && (e.status === 400 || e.status === 429 || code === "bad_code" || code === "too_many_attempts")) { setTwoStepCode(""); setError({ text: twoFactorErrorText(e) }); }
-      else fail(e);
+      else if (e instanceof ApiError && (e.status === 400 || e.status === 429 || code === "bad_code" || code === "too_many_attempts")) { setTwoStepCode(""); setError({ text: twoFactorErrorText(e) }); focusAfter({ testid: "cloud-lan-code" }); }
+      else { fail(e); focusAfter({ testid: "cloud-lan-confirm-yes" }); }
     }
     finally { setBusy(false); }
   }
   async function cancelLink() {
     setBusy(true); setError(undefined); setNeedsTwoStep(false);
-    try { await lanFlow?.lanLinkCancel?.(); setLink(undefined); setTwoStepCode(""); }
-    catch (e) { fail(e); }
+    try { await lanFlow?.lanLinkCancel?.(); setLink(undefined); setTwoStepCode(""); focusAfter({ testid: "cloud-connect" }); }
+    catch (e) { fail(e); focusAfter({ testid: "cloud-lan-cancel" }); }
     finally { setBusy(false); }
   }
   async function claim() {
@@ -300,30 +310,32 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     try {
       const r = await api.cloudClaimName(name);
       // D99: the address shows only once GET /api/cloud says active, so an active answer reloads rather than trusting this reply.
-      if (r.state === "active") { setName(""); await load(); }
-      else if (r.state === "refused") setError({ text: nameRefusal(r.code) });
-      else setS((o) => (o ? { ...o, nameState: "pending", pendingName: name, ...(r.approveUrl ? { nameApproveUrl: r.approveUrl } : {}) } : o));
+      if (r.state === "active") { setName(""); await load(); focusAfter(HEADING); }
+      else if (r.state === "refused") { setError({ text: nameRefusal(r.code) }); focusAfter({ testid: "cloud-name" }); }
+      else { setS((o) => (o ? { ...o, nameState: "pending", pendingName: name, ...(r.approveUrl ? { nameApproveUrl: r.approveUrl } : {}) } : o)); focusAfter(r.approveUrl ? { testid: "cloud-name-approve" } : HEADING); }
     }
     catch (e) {
       // D99 (QA on 6e9f7bb2): 2fa_required means "verify your two-step code"; the app's two-step screen takes over and the name
       // stays typed, so no refusal line is left on screen after the owner verifies.
       if (e instanceof ApiError && e.code === "2fa_required") return;
       fail(e, true);
+      focusAfter({ testid: "cloud-name" });
     }
     finally { setBusy(false); }
   }
   async function setAccess(on: boolean) {
-    if (!api.cloudSetAccess) return;
-    setBusy(true); setError(undefined);
+    // #858: `busy` is shared with connect, claim and disconnect; the button is only aria-disabled, so check it here too.
+    if (!api.cloudSetAccess || busy || accessBusy.current) return;
+    accessBusy.current = true; setBusy(true); setError(undefined);
     try { await api.cloudSetAccess(on); await load(); }
     catch (e) { fail(e); }
-    finally { setBusy(false); }
+    finally { accessBusy.current = false; focusAfter({ testid: "cloud-access" }); setBusy(false); }
   }
   async function disconnect() {
     if (!api.cloudDisconnect) return;
     setBusy(true); setError(undefined);
-    try { const r = await api.cloudDisconnect(); setConfirming(false); setStarted(false); setLeft(r.cloud); await load(); }
-    catch (e) { setConfirming(false); fail(e); }
+    try { const r = await api.cloudDisconnect(); setConfirming(false); setStarted(false); setLeft(r.cloud); await load(); focusAfter(HEADING); }
+    catch (e) { setConfirming(false); fail(e); focusAfter({ testid: "cloud-disconnect" }); }
     finally { setBusy(false); }
   }
   async function copy(text: string) {
@@ -344,7 +356,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   const exposed = s.cloudAccess !== false;
   return (
     <div className="pair-section" id="cloud-section" data-testid="cloud-section">
-      <h2>{tr("settings.cloud.heading")}</h2>
+      <h2 tabIndex={-1} data-testid="cloud-heading">{tr("settings.cloud.heading")}</h2>
       {s.registered ? (
         <>
           {account ? <p data-testid="cloud-linked">{tr("settings.cloud.linked", { account: maskAccount(account) })}</p> : null}
@@ -363,7 +375,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
                 <div data-testid="cloud-access-row" data-state={exposed ? "exposed" : "hidden"}>
                   {/* #670: one button, not a checkbox; the line under it says what visitors get, from the server's own switch. */}
                   <p className="admin-sub" role="status" data-testid="cloud-access-hint">{accessText(s, tr)}</p>
-                  <div className="row"><button type="button" className={exposed ? undefined : "primary"} data-testid="cloud-access" disabled={busy} onClick={() => void setAccess(!exposed)}>{tr(exposed ? "settings.cloud.access.hide" : "settings.cloud.access.expose")}</button></div>
+                  <div className="row"><button type="button" className={exposed ? undefined : "primary"} data-testid="cloud-access" aria-disabled={busy} onClick={() => void setAccess(!exposed)}>{tr(exposed ? "settings.cloud.access.hide" : "settings.cloud.access.expose")}</button></div>
                 </div>
               ) : null}
               {/* D97(a) slice 3: one line for this Orcie's own certificate; none without one or without an active name. */}
@@ -406,11 +418,11 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
               <p className="admin-sub">{tr("settings.cloud.disconnect.signedOut")}</p>
               <div className="row">
                 <button type="button" className="danger" data-testid="cloud-disconnect-yes" disabled={busy} onClick={() => void disconnect()}>{tr(busy ? "settings.cloud.disconnecting" : "settings.cloud.disconnect")}</button>
-                <button type="button" data-testid="cloud-disconnect-cancel" disabled={busy} onClick={() => setConfirming(false)}>{tr("common.cancel")}</button>
+                <button type="button" data-testid="cloud-disconnect-cancel" disabled={busy} onClick={() => { setConfirming(false); focusAfter({ testid: "cloud-disconnect" }); }}>{tr("common.cancel")}</button>
               </div>
             </div>
           ) : (
-            <div className="row cloud-disconnect-row"><button type="button" className="cloud-disconnect" data-testid="cloud-disconnect" disabled={busy} onClick={() => { setError(undefined); setConfirming(true); }}>{tr("settings.cloud.disconnect.open")}</button></div>
+            <div className="row cloud-disconnect-row"><button type="button" className="cloud-disconnect" data-testid="cloud-disconnect" disabled={busy} onClick={() => { setError(undefined); setConfirming(true); focusAfter({ testid: "cloud-disconnect-cancel" }); }}>{tr("settings.cloud.disconnect.open")}</button></div>
           )) : null}
         </>
       ) : link?.state === "waiting" ? (

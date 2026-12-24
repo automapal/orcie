@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useFocusOnOpen } from "./focusOnOpen";
 import { copyText } from "./copyText";
 import { ApiError, cleanRecoveryCode, SignedOutError, type Api } from "./api";
 import { QrCode } from "./QrCode";
@@ -112,6 +113,16 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   const needsSetupCode = api.publicAddress; // D85: on the public address first-time setup needs a code from the computer itself
   // QA: the recovery codes are shown once. While they are on screen and the box isn't ticked, closing or reloading the tab asks
   // first (the browser's own prompt; its text can't be set).
+  // #174 [automapal-orcie-frontend]: the title takes focus when the page opens, and each step's lead takes it when Start or
+  // Turn on removes the button pressed (focus fell to <body>; on the codes step it was outside the dialog that covers the window).
+  const titleRef = useFocusOnOpen();
+  const scanRef = useRef<HTMLParagraphElement>(null);
+  const codesRef = useRef<HTMLParagraphElement>(null);
+  const firstStep = useRef(true);
+  useEffect(() => {
+    if (firstStep.current) { firstStep.current = false; return; }
+    (step === "scan" ? scanRef : step === "codes" ? codesRef : titleRef).current?.focus();
+  }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
   const unsaved = step === "codes" && !saved;
   useEffect(() => {
     if (!unsaved) return;
@@ -163,7 +174,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   return (
     <Frame embedded={embedded} cover={embedded && step === "codes"}>
       <div className="twofa-card">
-        <h1>{embedded && onCancel && step !== "codes" ? <button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("twofa.enroll.back")}>‹</button> : null}{tr("twofa.enroll.heading")}</h1>
+        <h1 ref={titleRef} tabIndex={-1} data-testid="twofa-title">{embedded && onCancel && step !== "codes" ? <button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("twofa.enroll.back")}>‹</button> : null}{tr("twofa.enroll.heading")}</h1>
         <ol className="twofa-steps" aria-label={tr("twofa.enroll.steps")} data-testid="twofa-steps">
           {([tr("twofa.enroll.step.app"), tr("twofa.enroll.step.scan"), tr("twofa.enroll.step.save")] as const).map((label, i) => {
             const at = step === "start" ? 0 : step === "scan" ? 1 : 2;
@@ -187,7 +198,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
         ) : null}
         {step === "scan" && secret ? (
           <form onSubmit={(e) => void confirm(e)}>
-            <p>{tr("twofa.enroll.scanLead")}</p>
+            <p ref={scanRef} tabIndex={-1} data-testid="twofa-scan-lead">{tr("twofa.enroll.scanLead")}</p>
             <QrCode text={secret.otpauthUri} label={tr("twofa.enroll.qrLabel")} />
             <details className="secret">
               <summary>{tr("twofa.enroll.cantScan")}</summary>
@@ -201,7 +212,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
         ) : null}
         {step === "codes" ? (
           <>
-            <p><strong>{tr("twofa.codes.title")}</strong> {tr("twofa.codes.lead")}</p>
+            <p ref={codesRef} tabIndex={-1} data-testid="twofa-codes-lead"><strong>{tr("twofa.codes.title")}</strong> {tr("twofa.codes.lead")}</p>
             <ol className="recovery-codes" data-testid="recovery-codes">{codes.map((c, i) => <li key={i}><code>{c}</code></li>)}</ol>
             <div className="row">
               <button type="button" data-testid="recovery-copy" onClick={() => void copy()}>{copied ? tr("twofa.codes.copied") : tr("twofa.codes.copy")}</button>

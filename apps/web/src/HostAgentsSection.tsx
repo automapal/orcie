@@ -1,7 +1,7 @@
 // D114: host agents. Claude Code in a tmux session on the owner's own Mac, in a folder the owner picks, with no container: it
 // runs as the owner. One switch per install, off by default, any owner (D115); turning it on needs two-step and asks once
 // with the warning; turning it off ends every host session.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { t, useT } from "./i18n";
 import { tryAgainText } from "./notEncrypted";
@@ -29,6 +29,16 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   const [onWin, setOnWin] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  // #858: busy in a ref too, so a second press before the re-render is ignored; the switch, to give focus back after the confirm.
+  const busyRef = useRef(false);
+  const switchRef = useRef<HTMLInputElement>(null);
+  const closeConfirm = () => { setConfirming(false); switchRef.current?.focus(); };
+  // [automapal-orcie-fe-2] #297: the confirm takes focus on its Cancel (the safe choice), names its risk line on both buttons,
+  // and Escape closes it, giving focus back to the switch as Cancel does.
+  const noRef = useRef<HTMLButtonElement>(null);
+  const riskId = useId();
+  useEffect(() => { if (confirming) noRef.current?.focus(); }, [confirming]);
+  const cancel = () => { if (!busyRef.current) closeConfirm(); };
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const fail = useCallback((e: unknown) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
@@ -45,10 +55,11 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
     return () => { live = false; };
   }, [api, onSignedOut]);
   async function set(next: boolean) {
-    setBusy(true); setNote(undefined);
-    try { const v = await api.setHostAgents(next); setOn(v.on); setSince(v.since); setConfirming(false); setNote({ ok: true, text: v.on ? HOST_TEXT.on : HOST_TEXT.off }); }
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true); setNote(undefined);
+    try { const v = await api.setHostAgents(next); setOn(v.on); setSince(v.since); if (confirming) closeConfirm(); setNote({ ok: true, text: v.on ? HOST_TEXT.on : HOST_TEXT.off }); }
     catch (e) { fail(e); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   }
   // Not served (an older server, or D114 not built in): nothing to show, as before.
   if (on === undefined) return null;
@@ -62,23 +73,25 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   );
   return (
     <div data-testid="host-agents-section">
-      {on === null ? <p>{tr("common.loading")}</p> : <>
+      {on === null ? <p role="status">{tr("common.loading")}</p> : <>
         <label className="sudo-label">
           <span className="sudo-text">
             <strong>{HOST_TEXT.label}</strong>
             <span className={on ? "provider-state warn" : "provider-state todo"} data-testid="host-agents-state">{on ? (since ? tr("settings.safety.state.since", { date: formatDate(since, { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
           </span>
-          <input type="checkbox" role="switch" className="switch" data-testid="host-agents-switch" checked={on} disabled={busy || readOnly}
-            onChange={(e) => { setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
+          <input type="checkbox" role="switch" className="switch" data-testid="host-agents-switch" ref={switchRef} checked={on}
+            // #858: aria-disabled while saving, so the switch keeps keyboard focus; disabled only for an owner who can't change it.
+            disabled={readOnly} aria-disabled={busy}
+            onChange={(e) => { if (busyRef.current) return; setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
         </label>
         {readOnly ? <p className="admin-sub" data-testid="host-agents-first-owner">{HOST_TEXT.firstOwner}</p> : null}
         <p className="admin-sub">{tr("settings.host.sub")}</p>
         {confirming ? (
-          <div className="confirm-card" role="alert" data-testid="host-agents-confirm">
-            <p>{HOST_TEXT.risk}</p>
+          <div className="confirm-card" role="alert" data-testid="host-agents-confirm" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } }}>
+            <p id={riskId}>{HOST_TEXT.risk}</p>
             <div className="row">
-              <button type="button" className="danger" data-testid="host-agents-confirm-yes" disabled={busy} onClick={() => void set(true)}>{tr("settings.host.confirm")}</button>
-              <button type="button" data-testid="host-agents-confirm-no" disabled={busy} onClick={() => setConfirming(false)}>{tr("common.cancel")}</button>
+              <button type="button" className="danger" data-testid="host-agents-confirm-yes" aria-describedby={riskId} aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.host.confirm")}</button>
+              <button type="button" data-testid="host-agents-confirm-no" ref={noRef} aria-describedby={riskId} aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
             </div>
           </div>
         ) : null}

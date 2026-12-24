@@ -51,7 +51,14 @@ are built and tested locally.
 - **relay.env:** `ORCIE_RELAY_API_HOST=orcie.automapal.com` and `ORCIE_RELAY_CLOUD=http://127.0.0.1:<the cloud's port>`
   (the relay's signed lookups use it too, never the public name).
 - **cloud.env:** `ORCIE_CLOUD_SITE_DIR=/opt/orcie/cloud/site`. Deploy `site/` from main there, read-only to the service,
-  next to the code. The cloud reads it once at start: restart it after a site deploy.
+  next to the code. The cloud reads the folder again within 5 seconds of a change (#845), so a site deploy needs no
+  restart; copy files in by rename (rsync does), and a broken read keeps the last good site.
+- **Release Mac:** set `ORCIE_SITE_DEST=<vm>:/opt/orcie/cloud/site` (rsync over ssh). `scripts/release-brew.sh` then writes
+  the download section for the new version, deploys `site/` there and opens a pull request with the page
+  (`tools/release-site.sh`); it exits 1 at the end if any of that failed. Until the folder is set up, leave it unset: the
+  release then prints a note, skips the deploy and still opens the pull request. The folder must end in `/site`: the
+  deploy (`rsync -rtp --delete`) removes anything else in it, and never copies a symlink; the cloud never serves one
+  either. A failed deploy prints only rsync's exit code, so run it by hand to see why. [automapal-orcie-be-2]
 - **Fallback:** the Pages project stays deployed. If the VM is down, pointing the record back at Pages restores the website,
   but sign-in stays down until the VM is back.
 - **Order:** QA's on-VM checks pass before either record points at the VM.

@@ -80,6 +80,16 @@ describe("#642 Settings → Skills", () => {
     expect(within(files).getByTestId("skills-settings-mcp-meta").querySelector("code")!.textContent).toBe('node server.js --root "My Files" ""');
   });
 
+  it("hides a URL's login and query and a token flag's value in a stdio server's command line", async () => {
+    // #191 [automapal-orcie-be-3]: the server hides them too; commandLine() hides them again so the screen never shows one.
+    const { api } = fakeApi((u) => u === "/api/local/mcp" ? json({ servers: [server("db", { transport: "stdio", host: undefined, command: "npx", args: ["db-mcp", "postgresql://app:hunter2@db.example/app?sslmode=require", "--api-key=BSAsecret123", "--token", "tok-9"] })], connectors: [] }) : happy(u));
+    await mount(api);
+    const db = await rowOf("skills-settings-mcp-row", "db");
+    const shown = within(db).getByTestId("skills-settings-mcp-meta").querySelector("code")!.textContent;
+    expect(shown).toBe("npx db-mcp postgresql://***@db.example/app?*** --api-key=*** --token ***");
+    for (const l of ["hunter2", "sslmode", "BSAsecret123", "tok-9"]) expect(document.body.textContent).not.toContain(l);
+  });
+
   it("says so when no agent can load skills, and doesn't ask the server for them", async () => {
     const { api, urls } = fakeApi((u) => {
       if (u === "/api/agents") return json({ agents: [{ id: "h1", name: "Hal", kind: "container", providerId: "openai", dmId: "dm-h1", profile: {}, org: {} }] });
@@ -137,6 +147,34 @@ describe("#642 Settings → Skills", () => {
     fail = false;
     fireEvent.click(screen.getByTestId("skills-settings-retry"));
     expect(await rowOf("skills-settings-row", "review")).toBeTruthy();
+  });
+
+  // [automapal-orcie-fe-3] #822: Try again goes away while the page loads; focus lands on what shows next, never the page.
+  it("after Try again, focus goes to the heading once the list is back, or back to Try again when it fails again", async () => {
+    let fail = 2;
+    const { api } = fakeApi((u) => fail > 0 && u === "/api/agents" ? json({ error: "boom" }, 500) : happy(u));
+    await mount(api);
+    const retry = await screen.findByTestId("skills-settings-retry");
+    retry.focus();
+    fail = 1; // fails once more
+    fireEvent.click(retry);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("skills-settings-retry")));
+    fail = 0;
+    fireEvent.click(screen.getByTestId("skills-settings-retry"));
+    await rowOf("skills-settings-row", "review");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("skills-settings-heading")));
+  });
+
+  it("says what failed and Try again once, in English and zh-CN (no space before 重试)", async () => {
+    const fails = (u: string) => u === "/api/agents" ? json({ error: "boom" }, 500) : happy(u);
+    const en = await mount(fakeApi(fails).api);
+    const enText = (await screen.findByTestId("skills-settings-error")).textContent!;
+    expect(enText).toBe("Couldn't read your skills and MCP servers. Try again");
+    expect(enText.match(/try again/gi)).toHaveLength(1);
+    en.unmount();
+    act(() => setLocale("zh-CN"));
+    await mount(fakeApi(fails).api);
+    expect((await screen.findByTestId("skills-settings-error")).textContent).toBe("没能读取你的技能和 MCP 服务器。重试");
   });
 
   it("speaks zh-CN", async () => {

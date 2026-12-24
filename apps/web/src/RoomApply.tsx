@@ -89,7 +89,9 @@ export function PendingRoomRequests({ api, changes = 0, pollMs = 0, onCount, onS
     // button pressed.
     const i = rows.findIndex((x) => x.id === r.id);
     const near = rows[i + 1] ?? rows[i - 1];
-    const gone = () => { if (near) focusAfter({ testid: "room-pending-accept", row: String(near.id), rowTestid: "room-pending-row", rowAttr: "id" }); };
+    // #190 [automapal-orcie-frontend]: the last row's answer removes the whole section; focus goes to the selected Needs tab (its Open tab).
+    const gone = () => focusAfter(near ? { testid: "room-pending-accept", row: String(near.id), rowTestid: "room-pending-row", rowAttr: "id" }
+      : { testid: "needs-tab", row: "open", rowTestid: "needs-tab", rowAttr: "tab" });
     setBusy({ id: r.id, accept }); setError(undefined);
     try { await api.answerRoomRequest(r.id, accept); gone(); await load(); }
     catch (e) {

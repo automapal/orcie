@@ -84,6 +84,8 @@ export interface Deps {
   /** D142: a server install (ORCIE_SERVER_MODE=1): the system unit starts the server, a moment after `systemctl restart` returns. */
   readonly serverMode?: boolean;
   readonly nodeVersion: string;
+  /** Lead #200: the single binary (#643) carries its own Node.js, so setup and doctor don't check its version. */
+  readonly ownNode?: boolean;
   /** The npm next to Node.js, when known. Used by doctor for bundled Linux releases. */
   readonly npmBin?: string;
   readonly credentials: CredentialStore;
@@ -255,7 +257,7 @@ async function addMissingImages(d: Deps, s0: Settings): Promise<{ s: Settings; a
       d.log(`${x.name} agents are now available.`);
     } else {
       s = { ...s, triedImages: { ...(s.triedImages ?? {}), [x.key]: d.buildId } };
-      d.log(`Building the ${x.name} agent image failed (see above). Other agents work; run \`${orcieCmd(d, "setup", "./orcie")}\` to try again.`);
+      d.log(`Building the ${x.name} agent image failed (see above). Other agents work; run \`${localCmd(d, "setup")}\` to try again.`);
     }
     writeSettings(d, s);
   }
@@ -270,6 +272,8 @@ const lockHolder = (d: Deps): number | undefined => {
 export const logFile = (d: Deps) => join(d.dataDir, "server.log");
 /** #192: an orcie command as a hint prints it: on a named stack it carries --stack=<name>, or following it would act on the main Orcie. */
 export const orcieCmd = (d: { stack?: { name: string } }, args: string, bin = "orcie"): string => `${bin} ${args}${d.stack ? ` --stack=${d.stack.name}` : ""}`;
+/** Lead #200: a hint for this Orcie: plain `orcie` for an installed release (RELEASE), `./orcie` only in a repo checkout. */
+export const localCmd = (d: { stack?: { name: string }; prebuilt?: boolean }, args: string): string => orcieCmd(d, args, d.prebuilt ? "orcie" : "./orcie");
 
 /** Written by `down`, removed by `up`: the watchdog (`orcie watch`) does not start a server the owner stopped. */
 export const stoppedMark = (d: Deps) => join(d.dataDir, "stopped");
@@ -317,7 +321,7 @@ export async function checkPrerequisites(d: Deps, mode: "docker" | "fake"): Prom
   const nodeFix = d.prebuilt && d.os === "linux"
     ? "Orcie's bundled Node.js is too old. Reinstall Orcie with its installer to restore the supported version."
     : "Install Node.js 22 or newer from nodejs.org (or your version manager) and open a new terminal.";
-  const out: Check[] = [{ name: "Node.js 22 or newer", ok: major >= 22, detail: d.nodeVersion, fix: nodeFix, required: true }];
+  const out: Check[] = d.ownNode ? [] : [{ name: "Node.js 22 or newer", ok: major >= 22, detail: d.nodeVersion, fix: nodeFix, required: true }];
   const probe = async (name: string, cmd: string, args: string[], fix: string, required: boolean) => {
     const r = await d.run(cmd, args).catch(() => ({ code: 127, stdout: "", stderr: "" }));
     out.push({ name, ok: r.code === 0, detail: r.code === 0 ? r.stdout.trim().split("\n")[0] ?? "" : "not found or not running", fix, required });
@@ -386,7 +390,7 @@ export const RELAY_TRUST_LINE = "Your public address goes through the Automapal 
 
 export async function printStatus(d: Deps): Promise<number> {
   const st = await status(d);
-  if (!st.setUp) { d.log(`Not set up yet in ${d.dataDir}. Run \`${orcieCmd(d, "setup", "./orcie")}\`.`); return 1; }
+  if (!st.setUp) { d.log(`Not set up yet in ${d.dataDir}. Run \`${localCmd(d, "setup")}\`.`); return 1; }
   d.log(`Data:      ${d.dataDir}`);
   d.log(`Stack:     ${st.running ? "running" : imagesBuilding(d) ? "starting: building the agent images (a new version; several minutes)" : "stopped"}${st.pid ? ` (pid ${st.pid})` : ""}`);
   d.log(`Address:   ${st.url ?? `http://127.0.0.1:${st.port} (not running)`}`);
@@ -425,7 +429,7 @@ export const passthroughEnv = (env: Readonly<Record<string, string | undefined>>
 /** Starts the server in the background from this checkout and waits until it answers. Idempotent. */
 export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: number } = {}): Promise<number> {
   const s0 = readSettings(d);
-  if (!s0) { d.log(`Not set up yet. Run \`${orcieCmd(d, "setup", "./orcie")}\` first.`); return 1; }
+  if (!s0) { d.log(`Not set up yet. Run \`${localCmd(d, "setup")}\` first.`); return 1; }
   // Without a build id the image checks can't run (QA on 6c26b10): a release then refuses to start; a clone only warns.
   if (s0.mode === "docker" && !d.buildId) {
     if (d.prebuilt) { d.log("This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit, so the agent images can't be checked. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie)."); return 1; }
@@ -455,7 +459,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
   }
   // D59: Orcie starts without Claude; agents on it show "not signed in" and the owner's page asks for the sign-in.
   // #234: setup ends with its own line about providers instead.
-  if (s0.mode === "docker" && !o.fromSetup && (await d.credentials.get("provider", "claude")) === undefined) d.log(`Claude is not signed in: agents on Claude wait until you sign in (on the page under Settings → AI providers, or \`${orcieCmd(d, "provider signin claude", "./orcie")}\`).`);
+  if (s0.mode === "docker" && !o.fromSetup && (await d.credentials.get("provider", "claude")) === undefined) d.log(`Claude is not signed in: agents on Claude wait until you sign in (on the page under Settings → AI providers, or \`${localCmd(d, "provider signin claude")}\`).`);
   // D79: after a restart or a login (the watchdog runs this), Orcie's engine is started too. Never installs, never asks.
   if (s0.mode === "docker") {
     const e = await ensureEngine(engineIo(d, false), "up");
@@ -463,8 +467,8 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
     // docs/design/vm-hardening.md: in Orcie's own VM only, before any agent or sidecar starts. Warns, never stops `up`.
     await hardenVm(engineIo(d, false), d.root, d.dataDir, { ask: true });
   }
-  if (!(await d.portFree(s0.port))) { d.log(`Port ${s0.port} is in use by something else. Run \`${orcieCmd(d, "setup", "./orcie")}\` to choose another port.`); return 1; }
-  if (!existsSync(join(d.root, "packages/server/dist/main.js"))) { d.log(`The server is not built. Run \`${orcieCmd(d, "setup", "./orcie")}\`.`); return 1; }
+  if (!(await d.portFree(s0.port))) { d.log(`Port ${s0.port} is in use by something else. Run \`${localCmd(d, "setup")}\` to choose another port.`); return 1; }
+  if (!existsSync(join(d.root, "packages/server/dist/main.js"))) { d.log(`The server is not built. Run \`${localCmd(d, "setup")}\`.`); return 1; }
   let s = s0;
   // D48: an install from before keeps its settings and gets its namespace now (its old containers are moved by the server).
   if (s.mode === "docker" && !s.dockerNamespace) { s = { ...s, dockerNamespace: namespaceFor(d.dataDir) }; writeSettings(d, s); }
@@ -483,7 +487,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
     if (old.length) {
       d.log(`The agent images are not from this Orcie (${d.buildId}): ${old.join(", ")}. Rebuilding them (this can take a few minutes)...`);
       const built = await buildImages(d, s.codexImage !== undefined, s.geminiImage !== undefined);
-      if (!built.agent) { d.log(`Agents can't start on an image from another build. Run \`${orcieCmd(d, "setup", "./orcie")}\`.`); return 1; }
+      if (!built.agent) { d.log(`Agents can't start on an image from another build. Run \`${localCmd(d, "setup")}\`.`); return 1; }
       if (s.codexImage && !built.codex) { const { codexImage: _dropped, ...rest } = s; s = rest; writeSettings(d, s); }
       if (s.geminiImage && !built.gemini) { const { geminiImage: _dropped, ...rest } = s; s = rest; writeSettings(d, s); }
       // What failed here was tried for this build: addMissingImages below does not build it a second time.
@@ -710,7 +714,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   if (vmSize) d.log(`Docker VM: ${vmSize.cpus} CPUs, ${vmSize.memGiB} GB memory, ${vmSize.diskGiB} GB disk (change it in Settings → Docker VM).`);
   if (link) d.log(`Sign in with this one-time link (works once, within 10 minutes, on this machine only):\n${link}`);
   // #192: on a named stack every hint carries --stack=<name>, or following it would act on the main Orcie.
-  d.log(`Later: ${["status", "down", "up", "signin"].map((c) => `\`${orcieCmd(d, c, "./orcie")}\``).join(", ")}.`);
+  d.log(`Later: ${["status", "down", "up", "signin"].map((c) => `\`${localCmd(d, c)}\``).join(", ")}.`);
   // #234 (owner 2026-12-18): setup never signs in to an AI provider; the page does (or `orcie provider signin <name>`).
   if (mode === "docker") d.log(SETUP_PROVIDER_NEXT);
   return 0;
@@ -1259,7 +1263,7 @@ async function lanTlsState(d: Deps, s: { port: number }): Promise<{ on: boolean;
  * certificate and installs it by itself; this only watches. Returns true when HTTPS is serving. Never fails setup: when it isn't ready the
  * plain-http link keeps working and the order goes on in the background.
  */
-export async function ensureLanTls(d: Deps, o: { timeoutS?: number } = {}): Promise<boolean> {
+export async function ensureLanTls(d: Deps, o: { timeoutS?: number; quietUnlinked?: boolean } = {}): Promise<boolean> {
   const s = readSettings(d);
   if (!s?.lanPort) return false;
   for (let waited = 0; ; waited += 3) {
@@ -1275,7 +1279,8 @@ export async function ensureLanTls(d: Deps, o: { timeoutS?: number } = {}): Prom
     if (st?.tls.state === "error" || st?.tls.state === "waiting") { d.log(`HTTPS for the home network isn't ready (${st.tls.error ?? st.tls.state}); the http link works meanwhile, and it retries by itself. \`orcie lan status\` shows when it is.`); return false; }
     // Right after a link the name is still being claimed ("none" for a few seconds): keep looking for the wait, then say what is missing.
     // A box that is not linked at all says so at once (older servers send no `linked`: they get the wait).
-    if (st?.tls.state === "none" && (st.linked === false || waited >= (o.timeoutS ?? 90))) { d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
+    // #180: setup (`--wait`) says it once itself, after the link.
+    if (st?.tls.state === "none" && (st.linked === false || waited >= (o.timeoutS ?? 90))) { if (!o.quietUnlinked) d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
     if (waited >= (o.timeoutS ?? 90)) { d.log("HTTPS for the home network isn't ready yet; the http link works meanwhile, and it goes on in the background. `orcie lan status` shows when it is."); return false; }
     await d.sleep(3000);
   }
@@ -1310,7 +1315,7 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       const enrolled = st?.status === 200 ? (st.body as { enrolled?: boolean }).enrolled : undefined;
       d.log("It is plain http: anyone on your network can read what you see and type there, so passwords, tokens and owner-power actions are refused over it. Owners only.");
       // D144: `--wait` (setup uses it) then waits up to 90 s for the HTTPS name; the link it leads to needs no two-step. Never fails: without HTTPS the lines below stand.
-      if (args.includes("--wait") && await ensureLanTls(d)) { d.log("Next, `orcie lan link` for an encrypted sign-in link."); return 0; }
+      if (args.includes("--wait") && await ensureLanTls(d, { quietUnlinked: true })) { d.log("Next, `orcie lan link` for an encrypted sign-in link."); return 0; }
       // #180: setup (the only `--wait` caller) prints the link itself next.
       if (args.includes("--wait")) return 0;
       void enrolled; // #187 walk: two-step isn't forced on the home network (D144), so the link is the next step either way

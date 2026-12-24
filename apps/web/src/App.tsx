@@ -1,4 +1,6 @@
 import { useRoomRequestCount } from "./RoomApply";
+import { useFocusAfter } from "./focusAfter";
+import { focusLost } from "./focusOnOpen";
 import { reloadInto, type SwitcherProps } from "./sessions";
 import { unarchived } from "./archived";
 import { parseAccount, type AccountView } from "./account";
@@ -54,7 +56,7 @@ import { EnrollScreen } from "./TwoFactor";
 import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode, SetupTwoStepFirstScreen } from "./SignedOut";
 import { RoomSharing, sharingOf, withRemoteActivity, type PendingInvite, type RemoteMember, type SharedOrg } from "./RoomSharing";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
-import { RoomControls, roomPurpose } from "./RoomControls";
+import { RoomControls, roomNote, roomPurpose } from "./RoomControls";
 import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
@@ -185,6 +187,9 @@ export function mirrorRosterEntries(mirror: object): readonly RoomRosterEntry[] 
     && typeof (e as RoomRosterEntry).name === "string" && typeof (e as RoomRosterEntry).org === "string"
     && ((e as RoomRosterEntry).kind === "person" || (e as RoomRosterEntry).kind === "agent"));
 }
+
+/** #174: set by Continue after two-factor set-up, read once by the App that Root mounts next (see the effect in App). */
+let focusHomeAfterTwoFactor = false;
 
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
   const tr = useT();
@@ -933,7 +938,28 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   useEffect(() => { document.title = pageTitle(unreadTotal, selected); }, [unreadTotal, selected?.id, selected?.title, selected?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
   // Phone only: Home is the sidebar, so the checklist opens over it from the "Get started" row, and Back closes it.
   const [homeOnPhone, setHomeOnPhone] = useState(false);
+  // #167: Back from the phone's checklist puts focus on the "Get started" row that opened it, not on <body>.
+  const focusAfter = useFocusAfter();
+  // #174 [automapal-orcie-frontend]: Get started's chat steps open a DM and the step's button goes away; focus goes to the composer.
+  const openFromGs = (run: () => void) => () => { focusAfter({ testid: "composer-input" }); run(); };
+  // #174: Continue after the recovery codes restarts the app (Root's restart), so focus fell to <body> on Home; once Home shows,
+  // it goes to the phone's "Get started" row or the checklist title (Settings, when `then` leads there, focuses its own title).
+  useEffect(() => {
+    if (!focusHomeAfterTwoFactor) return;
+    if (location.kind !== "home") { focusHomeAfterTwoFactor = false; return; }
+    const shown = (id: string) => { const e = document.querySelector<HTMLElement & { checkVisibility?: () => boolean }>(`[data-testid="${id}"]`); return e && (typeof e.checkVisibility !== "function" || e.checkVisibility()) ? e : undefined; };
+    const el = shown("gs-phone") ?? shown("gs-title");
+    if (!el) return; // not loaded yet: the next render tries again
+    focusHomeAfterTwoFactor = false;
+    if (focusLost()) el.focus();
+  });
+  const closeGsPhone = () => {
+    setHomeOnPhone(false);
+    focusAfter({ testid: "gs-phone" }); // #167: Back on the phone checklist returns focus to its sidebar row
+  };
   useEffect(() => { if (location.kind !== "home") setHomeOnPhone(false); }, [location.kind]);
+  // Audit log Back (a phone only): the page goes away, so focus returns to the sidebar row that opened it, not the page body.
+  const focusAfterBack = useFocusAfter();
   function goHome() {
     setHomeOnPhone(false);
     window.history.pushState({}, "", "/");
@@ -958,6 +984,20 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [hireFocus, setHireFocus] = useState(0);
   // Closed, it forgets the press: a plan from HR that opens it later mounts it with 0 and leaves focus alone.
   useEffect(() => { if (panel !== "hire") { setPlanHidden(false); setHireFocus(0); } }, [panel]);
+  // Focus after the Hire window closes, hides or shows again (it dropped to the page body): the chat's message box, or the
+  // form's name field. The target can mount a render or two later (a new DM loads first), so it is tried after each render
+  // for a few seconds, then forgotten. [automapal-orcie-fe]
+  const hireFocusNext = useRef<{ sel: string; until: number } | undefined>(undefined);
+  const focusAfterHire = (sel: string) => { hireFocusNext.current = { sel, until: Date.now() + 3000 }; bump((n) => n + 1); };
+  useEffect(() => {
+    const next = hireFocusNext.current;
+    if (!next) return;
+    if (Date.now() > next.until) { hireFocusNext.current = undefined; return; }
+    const el = document.querySelector<HTMLElement>(next.sel);
+    if (!el || el.closest("[hidden]")) return;
+    hireFocusNext.current = undefined;
+    el.focus();
+  });
   function hire() {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
     if (!hr) return;
@@ -1018,6 +1058,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     await Promise.all([loadAgentsRef.current(), refreshConversations()]);
     setPanel("none");
     openById(made.dmId);
+    focusAfterHire("#message-box");
   }
   // #195: link a new host agent to a tmux session already running on the Mac. The session is untouched (Orcie never
   // starts, restarts or stops it); optional profile/org fields are applied after the link, then its DM opens. [automapal-orcie-fe-4]
@@ -1034,6 +1075,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     await Promise.all([loadAgentsRef.current(), refreshConversations()]);
     setPanel("none");
     openById(made.dmId);
+    focusAfterHire("#message-box");
   }
   async function sendPlan(text: string) {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
@@ -1043,6 +1085,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     bump((n) => n + 1);
     if (outbox.current.isFrozen()) goSignedOut();
     setPanel("none");
+    focusAfterHire("#message-box");
   }
   function toHr(text: string) {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
@@ -1423,7 +1466,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           twoFactor?.enrolled && !codesUp
             ? <p className="notice">{tr("app.twofaOn")}</p>
             : onTwoFactorDone
-              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", afterTwoFactor(new URLSearchParams(window.location.search).get("then"))); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
+              ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", afterTwoFactor(new URLSearchParams(window.location.search).get("then"))); focusHomeAfterTwoFactor = true; onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
               : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} team={profileAgent.org?.team ?? ""} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external"} hostAgent={profileAgent.kind === "host"}
@@ -1459,7 +1502,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <h1>{tr(conversations.length > 0 ? "app.member.pick" : "app.member.none")}</h1>
           </section>
         ) : null}
-        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? () => openDm(firstChat.dm!.id) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? closeGsPhone : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? openFromGs(() => openDm(firstChat.dm!.id)) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFromGs(openFirstRoom), onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && agentsOpen && isOwner ? <AgentsOverview api={api} agents={allAgents} onSet={setResources} onSignedOut={goSignedOut} onBack={goHome} /> : null}
@@ -1469,7 +1512,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label={tr("needs.title")}>
           <h1 className="org-title"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label={tr("gs.back")}>‹</button>{tr("needs.title")}</h1>
           <p className="admin-sub" data-testid="needs-off">{tr("app.needsOff")}</p></section> : null}
-        {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={goHome}
+        {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={() => { goHome(); focusAfterBack({ testid: "open-audit" }); }}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
@@ -1522,7 +1565,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                     archived={(selected as { archived?: boolean }).archived === true}
                     onArchive={async (archived) => { await api.updateRoom(selected.id, { archived }); await refreshConversations(); }} />
                 ) : (
-                <RoomControls title={selected.title} purpose={roomPurpose(selected)} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
+                <RoomControls title={selected.title} purpose={roomPurpose(selected)} note={roomNote(selected)} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
                   agents={sharedPick(selected).agents}
                   hiddenNote={sharedPick(selected).hiddenNote}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
@@ -1555,7 +1598,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} historyLoaded={state.messages[selected.id] !== undefined} isOwner={isOwner}
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
-              newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
+              newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending} composerTestId={selected.mirror ? "mirror-composer-input" : "composer-input"}
               onDeliveryRetry={isOwner ? retryDelivery : undefined} onDeliveryDelete={isOwner ? deleteDelivery : undefined}
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg} hostOrg={selected.mirror?.hostOrg}
               onNoticeAction={isOwner ? (a) => {
@@ -1571,7 +1614,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 : tr("app.empty.room", { title: selected.title })) : tr("app.empty.dm", { name: openAgent?.name ?? selected.title })} />
             {panel === "hire" && planHidden && selected.id === hrDmId ? (
               <div className="plan-bar" data-testid="plan-bar"><span>{tr(hirePlan ? "app.plan.ready" : "app.plan.open")}</span>
-                <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>{tr("app.plan.show")}</button></div>
+                <button type="button" className="primary" data-testid="plan-open" onClick={() => { setPlanHidden(false); focusAfterHire("[data-testid=hire-plan] [data-testid=hire-name]"); }}>{tr("app.plan.show")}</button></div>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView}
@@ -1586,9 +1629,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       </main>
       </RelaxedHere.Provider>
       {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label={t("hire.titleSide")} hidden={planHidden}>
-        <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ {t("hire.backToChat")}</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
+        <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => { setPlanHidden(true); focusAfterHire("#message-box"); }}>‹ {t("hire.backToChat")}</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
           loadProviders={() => api.modelsByProvider()} loadAccounts={listAccounts} loadTmuxSessions={hostOn ? loadTmuxSessions : undefined} onOpenSettings={openProviders}
-          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onLinkHost={hostOn ? linkHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} focusKey={hireFocus} /></aside> : null}
+          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onLinkHost={hostOn ? linkHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => { setPanel("none"); focusAfterHire("#message-box"); }} focusKey={hireFocus} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
         <RelaxedHere.Provider value={relaxedHere}><ThreadPanel
           parent={messages.find((x) => x.seq === thread.seq)!}

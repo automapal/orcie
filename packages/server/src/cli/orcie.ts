@@ -7,6 +7,7 @@ import { cleanOpenRouterKey } from "../adapters/openrouter-provider.js";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -165,6 +166,8 @@ const deps: Deps = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   serverMode: process.env["ORCIE_SERVER_MODE"] === "1",
   nodeVersion: process.version,
+  // Lead #200: the single binary (#643, Node's single executable application, or Bun) checks no Node.js version: it carries its own.
+  ownNode: typeof process.versions["bun"] === "string" || (() => { try { return (createRequire(import.meta.url)("node:sea") as { isSea(): boolean }).isSea(); } catch { return false; } })(),
   npmBin: join(dirname(process.execPath), "npm"),
   now: () => Date.now(),
   engineEnv: {

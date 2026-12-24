@@ -12,6 +12,7 @@ export const LAN_SECRET: ReadonlySet<string> = new Set([
   "POST /api/exports",
   "GET /api/exports/:id/file",
   "POST /api/providers/local/accounts", // carries the endpoint's key
+  "PATCH /api/providers/local/accounts/:accountId", // can carry a new key
   "POST /api/imports",
   "POST /api/imports/:id/preview",
   "GET /api/reset/:token",

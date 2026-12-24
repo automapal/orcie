@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api, type ProviderInfo, type ProviderSetupState, type ProviderSetupStatus } from "./api";
 import { PROVIDER_SETUP_STEPS } from "./contract";
 import { useT, type TKey } from "./i18n";
+import { useFocusAfter } from "./focusAfter";
 
 const POLL_MS = 2000; // #385: the stream event updates at once; polling is the fallback.
 
@@ -53,7 +54,8 @@ const initialProgress = (setup: ProviderInfo["setup"]): ProviderSetupStatus | un
  * GET /api/providers/:id/setup while building, and refreshes the provider list when it is ready.
  */
 export function ProviderSetup({ api, provider, name: displayName, live, onDone, onSignedOut, onState }: {
-  api: Api; provider: ProviderInfo; name?: string; live?: ProviderSetupStatus | undefined; onDone: () => void; onSignedOut: () => void;
+  api: Api; provider: ProviderInfo; name?: string; live?: ProviderSetupStatus | undefined; /** `pressed`: the owner pressed Add or Retry here (not a build found already done on arrival). */
+  onDone: (pressed: boolean) => void; onSignedOut: () => void;
   /** Reports the setup state so the provider's row label ("Setting up…" / "Setup failed") stays in step with the block. */
   onState?: ((providerId: string, state: ProviderSetupState) => void) | undefined;
 }) {
@@ -63,6 +65,8 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   const [starting, setStarting] = useState(false);
   const [requestError, setRequestError] = useState<string | undefined>(undefined);
   const done = useRef(onDone); done.current = onDone;
+  /** #269: whether the owner pressed Add or Retry here; only then does focus follow the block (and the list once it is ready). */
+  const pressed = useRef(false);
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
   const uiState: ProviderSetupState = progress?.state ?? (requestError !== undefined ? "failed" : "idle");
 
@@ -73,7 +77,7 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   useEffect(() => {
     if (!live || live.state === "idle") return;
     setProgress(live);
-    if (live.state === "ready") done.current();
+    if (live.state === "ready") done.current(pressed.current);
   }, [live]);
 
   // On arriving again (e.g. a reload during a build) show the server's status, or the last failure.
@@ -85,7 +89,7 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
         if (stop) return;
         if (p.state !== "idle") {
           setProgress(p);
-          if (p.state === "ready") done.current();
+          if (p.state === "ready") done.current(pressed.current);
         }
       } catch (e) {
         if (e instanceof SignedOutError) { signedOut.current(); return; }
@@ -107,7 +111,7 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
         if (stop) return;
         setRequestError(undefined);
         setProgress(next);
-        if (next.state === "ready") { done.current(); return; }
+        if (next.state === "ready") { done.current(pressed.current); return; }
         if (next.state !== "building") return;
       } catch (e) {
         if (stop) return;
@@ -125,12 +129,33 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
     return () => { stop = true; if (timer) clearTimeout(timer); };
   }, [api, provider.id, progress?.state, name, tr]);
 
+  // #269 [automapal-orcie-fe-3]: Add and Retry give way to the progress view (no control in it), the ready line, or a new
+  // Retry, so focus fell to the page. Once the owner has pressed one, focus follows the block: the heading while it builds,
+  // the ready line, or Retry. Arriving on the page never moves focus. This effect is declared before useFocusAfter so its
+  // request is acted on in the same commit.
+  const failedNow = progress?.state === "failed" || requestError !== undefined;
+  useEffect(() => {
+    if (!pressed.current || starting) return;
+    const id = provider.id;
+    if (progress?.state === "ready") focusAfter({ testid: `provider-setup-done-${id}` });
+    else if (failedNow) {
+      // #190 QA-2 [automapal-orcie-fe]: a build that fails after Add or Retry left focus on the heading put there while it
+      // built, and focusAfter leaves focus that is still on an element alone, so Retry never got it. Let go of our heading.
+      const head = document.querySelector<HTMLElement>(`[data-testid="provider-setup-head-${id}"]`);
+      if (head && document.activeElement === head) head.blur();
+      focusAfter({ testid: `provider-setup-retry-${id}` });
+    }
+    else if (progress?.state === "building") focusAfter({ testid: `provider-setup-head-${id}` });
+  }, [progress?.state, failedNow, starting, provider.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const focusAfter = useFocusAfter();
+
   const start = useCallback(async () => {
+    pressed.current = true;
     setStarting(true); setRequestError(undefined);
     try {
       const p = await api.startProviderSetup(provider.id);
       setProgress(p.state === "idle" ? { ...p, state: "building" } : p);
-      if (p.state === "ready") done.current();
+      if (p.state === "ready") done.current(pressed.current);
     } catch (e) {
       if (e instanceof SignedOutError) { signedOut.current(); return; }
       if (e instanceof ApiError && e.code === "provider_unknown") setRequestError(tr("settings.providers.setup.failed", { name }));
@@ -164,7 +189,7 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   if (progress.state === "ready") {
     return (
       <div className="provider-setup" data-testid={`provider-setup-${provider.id}`}>
-        <p className="admin-ok" role="status" data-testid={`provider-setup-done-${provider.id}`}>{tr("settings.providers.setup.ready", { name })}</p>
+        <p className="admin-ok" role="status" tabIndex={-1} data-testid={`provider-setup-done-${provider.id}`}>{tr("settings.providers.setup.ready", { name })}</p>
         <progress data-testid={`provider-setup-bar-${provider.id}`} max={100} value={100} aria-label={tr("settings.providers.setup.progress", { name })} />
       </div>
     );
@@ -183,7 +208,7 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
 
   return (
     <div className="provider-setup" data-testid={`provider-setup-${provider.id}`} aria-busy={progress.state === "building"}>
-      <p className="provider-setup-head"><strong>{tr("settings.providers.setup.heading", { name })}</strong></p>
+      <p className="provider-setup-head" tabIndex={-1} data-testid={`provider-setup-head-${provider.id}`}><strong>{tr("settings.providers.setup.heading", { name })}</strong></p>
       <progress data-testid={`provider-setup-bar-${provider.id}`} max={100} value={pct} aria-label={tr("settings.providers.setup.progress", { name })} />
       <p className="provider-setup-current" data-testid={`provider-setup-current-${provider.id}`} role={progress.state === "building" ? "status" : undefined}>
         {tr("settings.providers.setup.current", { n: currentIndex + 1, total: steps.length, step: stepWords(steps[currentIndex] ?? "", name, tr), pct })}

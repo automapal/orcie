@@ -135,7 +135,9 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
   const titleId = `org-title-${agent.id}`;
   return (
     <div className="modal-backdrop" data-testid="org-dialog" onMouseDown={(e) => { if (e.target === e.currentTarget && !saving) onDone(); }}>
-      <form className="modal org-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={titleId} data-testid="org-form" onSubmit={(e) => void submit(e)}>
+      {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
+      <div className="modal org-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={titleId}>
+      <form className="modal-form" data-testid="org-form" onSubmit={(e) => void submit(e)}>
         <div className="org-modal-head">
           <Avatar name={agent.name} />
           <div>
@@ -170,6 +172,7 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
           <button type="submit" className="primary" data-testid="org-save" disabled={tooLong || saving || !changed} title={!changed ? tr("org.form.unchanged") : undefined}>{saving ? tr("org.saving") : tr("org.save")}</button>
         </div>}
       </form>
+      </div>
     </div>
   );
 }

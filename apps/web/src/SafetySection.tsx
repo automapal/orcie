@@ -1,7 +1,7 @@
 // D102 (ARCHITECTURE row, owner: "lets be useful before being safe"): relaxed mode, one switch per install, off by default. With it on, the
 // guards on memory, reminders, passwords, file sharing and approvals stay off in turns that read outside content, the
 // lock-down after a password is fetched is off, and OpenAI agents get a browser. Turning it on asks once, with the risk in one line.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { HostAgentsSection } from "./HostAgentsSection";
 import { ConnectedAgentsSection } from "./ConnectedAgents";
@@ -26,6 +26,16 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
   const [since, setSince] = useState<string | undefined>(undefined);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  // #858: busy in a ref too, so a second press before the re-render is ignored; the switch, to give focus back after the confirm.
+  const busyRef = useRef(false);
+  const switchRef = useRef<HTMLInputElement>(null);
+  const closeConfirm = () => { setConfirming(false); switchRef.current?.focus(); };
+  // [automapal-orcie-fe-2] #297: the confirm takes focus on its Cancel (the safe choice), names its risk line on both buttons,
+  // and Escape closes it, giving focus back to the switch as Cancel does.
+  const noRef = useRef<HTMLButtonElement>(null);
+  const riskId = useId();
+  useEffect(() => { if (confirming) noRef.current?.focus(); }, [confirming]);
+  const cancel = () => { if (!busyRef.current) closeConfirm(); };
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const fail = useCallback((e: unknown) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
@@ -42,38 +52,41 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
   }, [api, onSignedOut]);
 
   async function set(on: boolean) {
-    setBusy(true); setNote(undefined);
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true); setNote(undefined);
     try {
       const v = await api.setSafety(on);
-      setRelaxed(v.relaxed); setSince(v.since); setConfirming(false);
+      setRelaxed(v.relaxed); setSince(v.since); if (confirming) closeConfirm();
       setNote({ ok: true, text: v.relaxed ? SAFETY_TEXT.on : SAFETY_TEXT.off });
     } catch (e) { fail(e); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   }
 
   return (
     <>
-      {relaxed === null ? <p>{tr("common.loading")}</p> : relaxed === undefined ? <p className="admin-sub" data-testid="safety-unavailable">{SAFETY_TEXT.unavailable}</p> : (
+      {relaxed === null ? <p role="status">{tr("common.loading")}</p> : relaxed === undefined ? <p className="admin-sub" data-testid="safety-unavailable">{SAFETY_TEXT.unavailable}</p> : (
         <div data-testid="safety-section">
           <label className="sudo-label">
             <span className="sudo-text">
               <strong>{SAFETY_TEXT.label}</strong>
               <span className={relaxed ? "provider-state warn" : "provider-state todo"} data-testid="safety-state">{relaxed ? (since ? tr("settings.safety.state.since", { date: formatDate(since, { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
             </span>
-            <input type="checkbox" role="switch" className="switch" data-testid="safety-relaxed" checked={relaxed} disabled={busy || readOnly}
-              onChange={(e) => { setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
+            <input type="checkbox" role="switch" className="switch" data-testid="safety-relaxed" ref={switchRef} checked={relaxed}
+              // #858: aria-disabled while saving, so the switch keeps keyboard focus; disabled only for an owner who can't change it.
+              disabled={readOnly} aria-disabled={busy}
+              onChange={(e) => { if (busyRef.current) return; setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
           </label>
           {readOnly ? <p className="admin-sub" data-testid="safety-first-owner">{tr("settings.safety.firstOwner")}</p> : null}
           <p className="admin-sub">{tr("settings.safety.default")}</p>
           {/* D104 (owner): a guest agent's turns in a shared room follow its own Orcie's relaxed mode. */}
           <p className="admin-sub" data-testid="safety-shared">{SAFETY_TEXT.shared}</p>
           {confirming ? (
-            <div className="confirm-card" role="alert" data-testid="safety-confirm">
-              <p>{SAFETY_TEXT.risk}</p>
+            <div className="confirm-card" role="alert" data-testid="safety-confirm" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } }}>
+              <p id={riskId}>{SAFETY_TEXT.risk}</p>
               <p data-testid="safety-confirm-shared">{SAFETY_TEXT.shared}</p>
               <div className="row">
-                <button type="button" className="danger" data-testid="safety-confirm-yes" disabled={busy} onClick={() => void set(true)}>{tr("settings.safety.turnOn")}</button>
-                <button type="button" data-testid="safety-confirm-no" disabled={busy} onClick={() => setConfirming(false)}>{tr("common.cancel")}</button>
+                <button type="button" className="danger" data-testid="safety-confirm-yes" aria-describedby={riskId} aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.safety.turnOn")}</button>
+                <button type="button" data-testid="safety-confirm-no" ref={noRef} aria-describedby={riskId} aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
               </div>
             </div>
           ) : null}

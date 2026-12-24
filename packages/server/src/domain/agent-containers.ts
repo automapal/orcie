@@ -300,7 +300,7 @@ export function createAgentContainers(opts: {
           browser = undefined;
         }
       }
-      const skills = image === opts.image ? skillsFor(agentId) : undefined;
+      const skills = skillsFor(agentId);
       const info = await opts.runtime.ensure({
         ...(browser ? { browser } : {}),
         agentId, image, storageDir, env: { AGENT_TOKEN: t, AGENT_PORT: "7000" },
@@ -308,7 +308,8 @@ export function createAgentContainers(opts: {
         ...(opts.user ? { user: opts.user } : {}),
         ...diskOf(dataGbOf(agentId)),
         ...(sudoFor(agentId) ? { sudo: true } : {}),
-        // #642 slice 1: skills load through Claude Code's --plugin-dir, so only agents on the Claude Code image get the snapshot.
+        // #642 slice 1: Claude Code loads the snapshot with --plugin-dir; #855: the Codex and Gemini runners copy it into their own
+        // home before every turn (agent/src/skills-copy.ts), so every image gets it.
         ...(skills ? { skills } : {}),
       });
       // D152: root can write /etc/ld.so.preload (not an Orcie file, so not read-only); cleared at the start, checked at every start.

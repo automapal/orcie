@@ -2,6 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import { purposeProblem } from "./roomPurpose";
+import { cleanNote, noteProblem } from "./roomNote";
 import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
@@ -1699,6 +1700,13 @@ export class Api {
     if (!e) throw new Error("unexpected endpoint answer");
     return e;
   }
+  /** #558: edit an endpoint's label and/or key (key "" removes it). A key change is probed first; same refusals as adding. The address is fixed. */
+  async editLocalEndpoint(accountId: string, body: { label?: string; key?: string }): Promise<LocalEndpoint> {
+    const r = await this.call<{ account?: unknown }>("PATCH", `/api/providers/local/accounts/${Api.id(accountId)}`, body);
+    const e = normalizeLocalEndpoint(r?.account);
+    if (!e) throw new Error("unexpected endpoint answer");
+    return e;
+  }
   /** #474: rename one account. 409 label_taken, 400 bad_label, 404 account_unknown. */
   async renameProviderAccount(providerId: string, accountId: string, label: string): Promise<void> {
     await this.call("PATCH", `/api/providers/${Api.id(providerId)}/accounts/${Api.id(accountId)}`, { label });
@@ -1826,10 +1834,12 @@ export class Api {
   async clearAgentReport(agentId: string): Promise<void> {
     await this.call<unknown>("DELETE", `/api/agents/${Api.id(agentId)}/report`);
   }
-  async updateRoom(roomId: string, change: { title?: string; purpose?: string; replyMode?: "parallel" | "sequential"; archived?: boolean }): Promise<ConversationView> {
+  async updateRoom(roomId: string, change: { title?: string; purpose?: string; note?: string; replyMode?: "parallel" | "sequential"; archived?: boolean }): Promise<ConversationView> {
     const body: Record<string, unknown> = {};
     if (change.title !== undefined) { const t = change.title.trim(); if (t.length < 1 || t.length > ROOM_TITLE_MAX) throw new Error("invalid room title"); body["title"] = t; }
     if (change.purpose !== undefined) { const p = change.purpose.trim(); if (purposeProblem(p) !== undefined) throw new Error("invalid room purpose"); body["purpose"] = p; }
+    // D91 point 4: the owner's note for the room; "" clears it.
+    if (change.note !== undefined) { const n = cleanNote(change.note); if (noteProblem(n) !== undefined) throw new Error("invalid room note"); body["note"] = n; }
     if (change.replyMode !== undefined) { if (change.replyMode !== "parallel" && change.replyMode !== "sequential") throw new Error("invalid reply mode"); body["replyMode"] = change.replyMode; }
     if (change.archived !== undefined) body["archived"] = change.archived === true;
     if (Object.keys(body).length === 0) throw new Error("nothing to change");

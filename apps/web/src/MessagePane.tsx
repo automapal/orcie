@@ -8,6 +8,7 @@ import { buildTimeline } from "./timeline";
 import type { MessageView } from "./contract";
 import type { Pending } from "./outbox";
 import type { ActivityEntry } from "./contract";
+import { useFocusAfter, type FocusTo } from "./focusAfter";
 
 /** How close to the end (px) still counts as "at the newest message". */
 const NEAR_END_PX = 48;
@@ -48,6 +49,32 @@ export interface MessagePaneProps {
   /** #463: whether this conversation's history has been read yet. New replies are announced only after it has, so the
    *  history itself is never read out. */
   historyLoaded?: boolean | undefined;
+  /** #269: the composer's input (its data-testid), where focus goes once a pending post is sent or deleted. */
+  composerTestId?: string | undefined;
+}
+
+/**
+ * #269 [automapal-orcie-fe-3]: Retry and Delete on an unsent post hide themselves (the post shows "Sending…", then goes), so
+ * focus fell to the page. After Retry focus waits for the outcome: the composer once the post is sent, Retry again if it
+ * failed again; after Delete, the composer. Used by the pane and the thread panel, which stay mounted while the post goes.
+ */
+export function usePendingFocus(pending: readonly Pending[], composerTestId: string | undefined, onRetry?: ((id: string) => void) | undefined, onDiscard?: ((id: string) => void) | undefined) {
+  const waiting = useRef<string | undefined>(undefined);
+  // Declared before useFocusAfter, so its request is acted on in the same commit.
+  useEffect(() => {
+    const id = waiting.current;
+    if (id === undefined) return;
+    const p = pending.find((x) => x.clientId === id);
+    if (p && p.state !== "failed") return; // still sending
+    waiting.current = undefined;
+    if (p) focusAfter({ testid: "pending-retry", row: id, rowTestid: "pending-message", rowAttr: "clientId" });
+    else if (composerTestId) focusAfter({ testid: composerTestId });
+  }, [pending]); // eslint-disable-line react-hooks/exhaustive-deps
+  const focusAfter = useFocusAfter();
+  return {
+    onRetry: onRetry && ((id: string) => { waiting.current = id; onRetry(id); }),
+    onDiscard: onDiscard && ((id: string) => { waiting.current = id; onDiscard(id); }),
+  };
 }
 
 /** #463: a reply as a screen reader hears it: markdown marks dropped, links as their words, capped in length. */
@@ -58,7 +85,7 @@ export function spokenText(md: string): string {
 
 /** The conversation's message list (spec 08 section 1.1): runs, day headings, the New line, and scroll behaviour. */
 export function MessagePane(props: MessagePaneProps) {
-  const { conversationId, messages, isOwner, pending = [], highlightSeq, newFromSeq, emptyText, onOpenThread, onLoadOlder, onRetry, onDiscard, historyLoaded = true } = props;
+  const { conversationId, messages, isOwner, pending = [], highlightSeq, newFromSeq, emptyText, onOpenThread, onLoadOlder, historyLoaded = true, composerTestId } = props;
   const tr = useT();
   const scroller = useRef<HTMLDivElement>(null);
   const posts = useMemo(() => messages.filter((m) => m.parentSeq === undefined), [messages]);
@@ -68,6 +95,21 @@ export function MessagePane(props: MessagePaneProps) {
   const settled = useRef<string | undefined>(undefined); // the conversation whose opening scroll has been done
   const lastSeen = useRef<{ id: string; newest: number; count: number; pending: number }>({ id: "", newest: 0, count: 0, pending: 0 });
   const older = useRef<{ busy: boolean; done: boolean; anchor?: { height: number; top: number } }>({ busy: false, done: false });
+  const { onRetry, onDiscard } = usePendingFocus(pending, composerTestId, props.onRetry, props.onDiscard);
+  // #269 [automapal-orcie-fe-3]: a shared-room post's Retry and Delete go with the "Not sent" line. Once one has worked,
+  // focus goes to the post (Retry) or the composer (Delete); a refusal keeps focus on the button (see DeliveryState). The
+  // pane re-renders by itself afterwards, since the App's update may already have been drawn by then.
+  const deliveryFocus = useFocusAfter();
+  const [, redraw] = useState(0);
+  const afterDelivery = (to: FocusTo | undefined) => { if (to) deliveryFocus(to); redraw((n) => n + 1); };
+  const deliveryRetry = props.onDeliveryRetry && (async (m: MessageView) => {
+    await props.onDeliveryRetry!(m);
+    afterDelivery({ testid: "message", row: String(m.seq), rowTestid: "message", rowAttr: "seq" });
+  });
+  const deliveryDelete = props.onDeliveryDelete && (async (m: MessageView) => {
+    await props.onDeliveryDelete!(m);
+    afterDelivery(composerTestId ? { testid: composerTestId } : undefined);
+  });
 
   const newest = posts.length > 0 ? posts[posts.length - 1]!.seq : 0;
   const oldest = posts.length > 0 ? posts[0]!.seq : 0;
@@ -154,7 +196,7 @@ export function MessagePane(props: MessagePaneProps) {
           {entries.map((e) => {
             if (e.kind === "day") return <li key={e.key} className="pane-day" role="separator" aria-label={e.label}><span>{e.label}</span></li>;
             if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider" role="separator" aria-label={tr("pane.newAria")}><span>{tr("pane.new")}</span></li>;
-            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onDeliveryRetry={props.onDeliveryRetry} onDeliveryDelete={props.onDeliveryDelete} onNoticeAction={props.onNoticeAction} agentName={props.agentName} agentAccount={props.agentAccount} connectedSender={props.connectedSender} ownOrg={props.ownOrg?.(e.message)} hostOrg={props.hostOrg} />;
+            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onDeliveryRetry={deliveryRetry} onDeliveryDelete={deliveryDelete} onNoticeAction={props.onNoticeAction} agentName={props.agentName} agentAccount={props.agentAccount} connectedSender={props.connectedSender} ownOrg={props.ownOrg?.(e.message)} hostOrg={props.hostOrg} />;
           })}
           {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
         </ol>
@@ -173,7 +215,7 @@ export function PendingItem({ p, onRetry, onDiscard }: { p: Pending; onRetry?: (
   const tr = useT();
   const failed = p.state === "failed";
   return (
-    <li className={`post post-lead post-outgoing${failed ? " post-unsent" : ""}`} data-testid="pending-message" data-state={p.state}>
+    <li className={`post post-lead post-outgoing${failed ? " post-unsent" : ""}`} data-testid="pending-message" data-client-id={p.clientId} data-state={p.state}>
       <div className="post-gutter" />
       <div className="post-main">
         <div className="post-body post-plain">{p.text}</div>

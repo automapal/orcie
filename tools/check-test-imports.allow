@@ -1,28 +1,4 @@
 # [automapal-orcie-fe-2] #680 step 3: server tests that import from outside packages/server today. <test file> <import as written>  # why
 # Remove an entry when its test moves the shared part to test-support or imports the package by name; the check fails on a stale entry.
-packages/server/test/642-connectors-e2e.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/642-connectors-e2e.test.ts ../../agent/src/service.js  # the agent package's source, run inside a server test
-packages/server/test/642-stdio.test.ts ../../connectors/src/ctl.mjs  # the connectors package's source, run inside a server test
-packages/server/test/browser-downloads-e2e.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/browser-downloads-e2e.test.ts ../../agent/src/service.js  # the agent package's source, run inside a server test
-packages/server/test/browser-downloads.test.ts ../../browser/src/downloads.mjs  # the browser package's source, run inside a server test
-packages/server/test/browser-sidecar.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/browser-sidecar.test.ts ../../browser/src/egress.mjs  # the browser package's source, run inside a server test
-packages/server/test/browser-sidecar.test.ts ../../browser/src/hold.mjs  # the browser package's source, run inside a server test
-packages/server/test/browser-sidecar.test.ts ../../browser/src/main.mjs  # the browser package's source, run inside a server test
-packages/server/test/cloud-conformance.test.ts ../../contract/test/cloud-conformance.js  # the shared cloud conformance suite in packages/contract/test
-packages/server/test/cross-turn-token.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/cross-turn-token.test.ts ../../agent/src/service.js  # the agent package's source, run inside a server test
-packages/server/test/d114-host-mcp.test.ts ../../agent/src/tools.js  # the agent package's source, run inside a server test
-packages/server/test/d122-vault-request.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/d122-vault-request.test.ts ../../agent/src/tools.js  # the agent package's source, run inside a server test
-packages/server/test/d67-fill-guard.test.ts ../../browser/src/fillguard.mjs  # the browser package's source, run inside a server test
-packages/server/test/egress-recheck.test.ts ../../browser/src/egress.mjs  # the browser package's source, run inside a server test
-packages/server/test/external/external-adapter.test.ts ../../../../tools/orcie-external.mjs  # a repo script, tested from the server suite
-packages/server/test/external/external-client.test.ts ../../../../tools/orcie-external.mjs  # a repo script, tested from the server suite
-packages/server/test/idp-checker-fixtures.test.ts ../../cloud/src/idp.js  # the cloud package's source, run inside a server test
-packages/server/test/model-proxy.test.ts ../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/model-proxy.test.ts ../../agent/src/service.js  # the agent package's source, run inside a server test
-packages/server/test/notice-gate.test.ts ../../../scripts/notice-gate.mjs  # a repo script, tested from the server suite
-packages/server/test/vault-fill.test.ts ../../browser/src/fill.mjs  # the browser package's source, run inside a server test
-packages/server/test/win-host-block.test.ts ../../agent/src/host-block.js  # the agent package's source, run inside a server test
+# A package's source by name: add the file to its package.json "exports" (@orcie/agent/claude, @orcie/browser/egress) and the
+# package to packages/server devDependencies, as test/browser does [automapal-orcie-be].

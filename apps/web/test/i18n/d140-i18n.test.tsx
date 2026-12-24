@@ -210,7 +210,7 @@ describe("D140 chat header in Chinese", () => {
     const room = { id: "r", kind: "room", title: "general" } as unknown as ConversationView;
     render(<ChatHeader conversation={room} working={false} isOwner roster={{ people: [{ name: "Lin", you: true }], agents: [{ name: "Ada", answersYou: true }, { name: "Bo", answersYou: false }] }} />);
     expect(screen.getByTestId("conversation-status")).toHaveTextContent("Ada 会回复你");
-    expect(screen.getByTestId("member-stack").getAttribute("aria-label")).toBe("这个房间里有 3 位");
+    expect(screen.getByTestId("member-stack")).toHaveAccessibleName("3 位在此房间");
     expect(screen.getAllByTestId("roster-agent")[1]).toHaveTextContent("智能体，不回复你");
   });
 });
@@ -239,7 +239,7 @@ describe("D140 sidebar in Chinese", () => {
       onOpenNeeds={() => undefined} needsCount={2} agents={[{ id: "a", name: "Ada", status: "working", dmId: "d", model: "m", role: "worker" }, { id: "b", name: "Bo", status: "idle", dmId: "e", model: "m", role: "worker" }]}
       agentsLoaded onSignOut={() => undefined} />);
     expect(screen.getByTestId("open-home").textContent).toBe("首页");
-    expect(screen.getByTestId("open-needs").getAttribute("aria-label")).toBe("待你处理，2 项在等");
+    expect(screen.getByTestId("open-needs")).toHaveAccessibleName("待你处理，2 项在等");
     expect(screen.getByTestId("toggle-section-rooms").textContent).toContain("房间");
     expect(screen.getByTestId("section-rooms-empty").textContent).toBe("还没有房间。房间是和多个智能体的群聊。");
     expect(screen.getByTestId("hire-top").textContent).toBe("招聘");

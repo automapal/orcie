@@ -26,8 +26,8 @@ import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type Doc
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, suggestedVmMemGiB, type VmAlsoStops, type VmOther, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { BUNDLE_MAX_BYTES, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
-import { pairingFingerprint } from "@orcie/contract";
+import { argSecretValues, BUNDLE_MAX_BYTES, hideArgSecrets, USAGE_RANGES, PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type UsageRange } from "@orcie/contract";
+import { pairingFingerprint, ROOM_NOTE_MAX } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
@@ -372,6 +372,9 @@ export interface ServerOptions {
   readonly peerTimers?: boolean;
   /** Tests: how often kept applications and invites are retried for an active pairing (default 30 s). */
   readonly pendingSweepMs?: number;
+  /** Tests only: the scrypt cost (log2 N, 12..20) for new password hashes; the default is SCRYPT.logN. A test that is not about
+   * hashing cost sets it low, so it does not wait on 128 MiB scrypt runs competing for libuv's threads. [automapal-orcie-be-2] */
+  readonly passwordLogN?: number;
   /** How long an add-account sign-in may stay pending before its account is dropped (default 20 minutes; tests shorten it). */
   readonly accountFlowTtlMs?: number;
   /** External agents' listener (spec 07.5): loopback or a private-network address only; absent means none runs. */
@@ -827,7 +830,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       session = await openStdioMcp({ write: (d) => pipe.write(Buffer.from(d)), onData: (fn) => pipe.onData(fn), onEnd: (fn) => pipe.onEnd(fn), close: () => pipe.close() }, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS));
       return await fn(session);
     } catch (err) {
-      throw new McpError(hideSecrets(err instanceof McpError ? err.message : "the connector did not answer", e.secrets), err instanceof McpError ? err.code : "no_answer");
+      // #191 [automapal-orcie-be-3]: a server that echoes its argv must not show a secret arg in the error either, not only env values.
+      throw new McpError(hideSecrets(err instanceof McpError ? err.message : "the connector did not answer", [...e.secrets, ...argSecretValues(def.args)]), err instanceof McpError ? err.code : "no_answer");
     } finally { session?.close(); }
   };
   /** A stdio row is used only while its pin still matches what it holds and it would still pass the refusal rules. */
@@ -847,7 +851,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => ({
     name: r.name, host: r.stdio ? "" : new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
-    ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: r.stdio.args, env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
+    ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: hideArgSecrets(r.stdio.args), env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
     tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}) })),
   });
   opts.containers?.useSkills?.((id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; });
@@ -1203,6 +1207,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: { name: p ? memberLabel(p) : "Member" } }; } // D116: the owners see whose chat it is
     if (c.kind === "room" || c.kind === "owner-dm" || c.kind === "agent-pair") c = { ...c, relaxed: { mode: store.relaxedMode(c.id) ?? "default", effective: relaxedFor(c.id), ...(store.relaxedMode(c.id) === "on" && control.relaxedSince() === undefined ? { inactive: true as const } : {}) } };
     if (c.kind !== "room") return c;
+    const note = store.roomNote?.(c.id) ?? ""; // D91 point 4 [automapal-orcie-be-3]: the owners' view only; local to this Orcie
+    if (note !== "") c = { ...c, note };
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror, ...selfOrgView() };
     const h = roomHost.view(c.id);
@@ -2055,7 +2061,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       control.setReport(ctx.agentId, { text, at: now.toISOString() });
       publishAgent(ctx.agentId);
       return "saved";
-    }, audit, selfEdit);
+    }, audit, selfEdit, (agentId, roomId, line) => {
+      // D91 point 4 [automapal-orcie-be-3]: an agent's room_note line; the owner's view refreshes, the audit keeps the length only.
+      const r = store.appendRoomNote?.(roomId, line, ROOM_NOTE_MAX);
+      if (r === "ok") { audit.record({ kind: "room.note_added", agentId, conversationId: roomId, detail: `${roomId}: ${[...line].length} characters` }, clock.now()); roomChanged(roomId); }
+      return r;
+    });
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
@@ -2289,7 +2300,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
   });
-  const router = createRouter({ usage, review, restricted: restrictedFor, noneSignedIn: async () => !(await anySignedIn()), ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined || store.conversation(c)?.kind === "peerdm", selfOrgs: () => selfOrgs(),
+  const router = createRouter({ usage, review, restricted: restrictedFor,
+    // #194: the disk size and the last background reading (diskUsedNow), so a turn never waits on docker exec.
+    diskSpace: (id) => { const a = store.agent(id); const disk = a && !noBox(a) ? opts.containers?.diskInfo?.(id) : undefined; return disk ? { diskGb: disk.diskGb, diskUsedGb: diskUsedNow(id) } : undefined; }, noneSignedIn: async () => !(await anySignedIn()), ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined || store.conversation(c)?.kind === "peerdm", selfOrgs: () => selfOrgs(),
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
@@ -3507,7 +3520,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (why) return send(res, 400, { error: why, code: why });
           const lower = email.toLowerCase();
           if (people.byEmail(lower) || (opts.ownerEmail?.trim().toLowerCase() === lower)) return send(res, 409, { error: "email_taken", code: "email_taken" });
-          const hashed = await hashPassword(b["password"]);
+          const hashed = await hashPassword(b["password"], opts.passwordLogN);
           if (people.byEmail(lower)) return send(res, 409, { error: "email_taken", code: "email_taken" }); // another sign-up won the name while this one hashed
           let grants: InviteGrants | undefined; let linkUse: ReturnType<typeof inviteLinks.take>; let admitted = true;
           if (kind === "link") {
@@ -3556,7 +3569,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const person = passwords.ownerLogin() === email ? people.get(OWNER_ID) : people.byEmail(email);
           const stored = person && (person.id !== OWNER_ID || passwords.ownerLogin() === email) ? passwords.hashOf(person.id) : undefined;
           // An unknown email, a member without a password and a wrong password all do the same work and give the same answer.
-          const matches = await verifyPassword(b["password"], stored ?? await dummyHash());
+          const matches = await verifyPassword(b["password"], stored ?? await dummyHash(opts.passwordLogN));
           if (!person || !stored || !matches) {
             passwords.fail(email, addr, clock.now());
             if (passwords.escalate(email, clock.now()) !== undefined) audit.record({ kind: "password.locked", detail: "" }, clock.now());
@@ -3610,7 +3623,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (taken && taken.id !== OWNER_ID) return send(res, 409, { error: "email_taken", code: "email_taken" });
           const refusal = passwordRefusal(b["password"]);
           if (refusal) return send(res, 400, { error: refusal, code: refusal });
-          passwords.set(OWNER_ID, await hashPassword(b["password"]), clock.now());
+          passwords.set(OWNER_ID, await hashPassword(b["password"], opts.passwordLogN), clock.now());
           passwords.setOwnerLogin(email);
           audit.record({ kind: "owner.password_set", detail: "" }, clock.now());
           return send(res, 204);
@@ -3648,7 +3661,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!(await verifyPassword(b["current"], passwords.hashOf(me.id)!))) { passwords.fail(key, addr, clock.now()); passwords.escalate(key, clock.now()); return send(res, 401, { error: "bad_credentials", code: "bad_credentials" }); }
           const refusal = passwordRefusal(b["next"]);
           if (refusal) return send(res, 400, { error: refusal, code: refusal });
-          passwords.set(me.id, await hashPassword(b["next"]), clock.now());
+          passwords.set(me.id, await hashPassword(b["next"], opts.passwordLogN), clock.now());
           passwords.clearFailures(key);
           cutStreams(sessions.deletePersonExcept(me.id, session!.key));
           audit.record({ kind: "password.changed", detail: me.id }, clock.now());
@@ -3679,7 +3692,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!RESET_TOKEN_SHAPE.test(t) || !passwords.resetUsable(t, clock.now())) return send(res, 404, { error: "link_unknown", code: "link_unknown" });
           const why = passwordRefusal(b["password"]);
           if (why) return send(res, 400, { error: why, code: why });
-          const hashed = await hashPassword(b["password"]);
+          const hashed = await hashPassword(b["password"], opts.passwordLogN);
           const who = passwords.useReset(t, clock.now());
           if (!who) return send(res, 404, { error: "link_unknown", code: "link_unknown" });
           passwords.set(who, hashed, clock.now());
@@ -5159,6 +5172,43 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           store.setLocalEndpoint(aid, { ...e, models: probe.models, toolsOk: probe.toolsOk, lastCheck: clock.now().toISOString() });
           audit.record({ kind: "provider.local_checked", detail: `local ${aid} ${acct.label}` }, clock.now());
           return send(res, 200, { account: localView(acct) });
+        }
+        // #558: edit an endpoint's label and/or key; the address stays fixed. A new key (or "" to drop it) is probed before anything is stored.
+        case "PATCH /api/providers/local/accounts/:accountId": {
+          const aid = hit.params["accountId"] ?? "";
+          const body = await readJson(req);
+          const v = body.ok ? body.value as Record<string, unknown> | null : null;
+          const ks = v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).sort().join() : "";
+          if (!body.ok || !v || !["label", "key", "key,label"].includes(ks) || (v["label"] !== undefined && typeof v["label"] !== "string") || (v["key"] !== undefined && (typeof v["key"] !== "string" || v["key"].length > 500)))
+            return send(res, 400, { error: "send {\"label\"?, \"key\"?} (key \"\" removes it)", code: "bad_request" });
+          const acct = store.providerAccount("local", aid), e = acct ? store.localEndpoint(aid) : undefined;
+          if (!acct || !e) return send(res, 404, { error: "account_unknown", code: "account_unknown" });
+          let label: string | undefined;
+          if (typeof v["label"] === "string") {
+            label = normalizeAccountLabel(v["label"]);
+            if (!label) return send(res, 400, { error: `the label is 1 to ${PROVIDER_ACCOUNT_LABEL_MAX} characters`, code: "bad_label" });
+            if (store.providerAccounts("local").some((x) => x.id !== aid && x.label.toLowerCase() === label!.toLowerCase())) return send(res, 409, { error: "you already have an account with that label", code: "label_taken" });
+          }
+          let next = e;
+          const keyChange = typeof v["key"] === "string";
+          const key = keyChange && v["key"] !== "" ? v["key"] as string : undefined;
+          if (keyChange) {
+            const probe = await probeLocal(localFetch, e.baseUrl, key);
+            if (!probe.ok) { const r = localRefusal(probe.code); return send(res, r.status, r.body); }
+            next = { ...e, hasKey: key !== undefined, models: probe.models, toolsOk: probe.toolsOk, lastCheck: clock.now().toISOString() };
+          }
+          let out = acct;
+          if (label !== undefined && label !== acct.label) {
+            const r = store.renameProviderAccount("local", aid, label);
+            if (!r.ok) return r.code === "account_unknown" ? send(res, 404, { error: "account_unknown", code: "account_unknown" }) : send(res, 409, { error: "you already have an account with that label", code: "label_taken" });
+            out = r.account;
+          }
+          if (keyChange) {
+            credentials.put("provider", accountCredentialName("local", aid), key ?? NO_LOCAL_KEY);
+            store.setLocalEndpoint(aid, next);
+          }
+          audit.record({ kind: "provider.local_edited", detail: `local ${aid} ${out.label}${keyChange ? " key" : ""}` }, clock.now());
+          return send(res, 200, { account: localView(out) });
         }
         // #474: a provider's accounts. Add is the sign-in or key flow with {label} (it never replaces one); rename and sign out are here.
         case "GET /api/providers/:id/accounts": {
@@ -6818,6 +6868,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (parsed.value.archived === true && roomIsShared(id!)) roomHost.endRoom(id!);
           if (parsed.value.archived !== undefined) store.publishEvent({ type: "resync" }); // members' clients refetch: the room leaves their list, or comes back
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
+          if (parsed.value.note !== undefined) audit.record({ kind: "room.note_set", detail: `${id}: ${[...parsed.value.note].length} characters` }, clock.now()); // D91 point 4: the length, never the text
           if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());
           return send(res, 200, withC4(room));
         }
@@ -7320,7 +7371,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       keepAlive,
     });
     await m.start();
-    lanManager = m; lanPort = port;
+    lanManager = m; lanPort = m.status().port; // port 0 (tests): the one the system picked
     if (tlsCfg) { lanTlsTimer = setInterval(() => { void m.reloadTls(); }, tlsCfg!.reloadMs ?? 60_000); lanTlsTimer.unref(); }
     audit.record({ kind: "lan.on", detail: `port ${port}, ${m.status().addresses.length} address(es)` }, clock.now());
   };
@@ -7684,6 +7735,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     files: roomFiles,
     host: { joined: (j) => {
       audit.record({ kind: "room.agent_joined", detail: `pairing ${j.peerId}: an agent joined a shared room` }, clock.now());
+      // The guest's first add is its acceptance too (an Orcie that sends no room.answer): the share no longer lapses with the invite's 7 days.
+      orgJoined(j.peerId, j.org, j.roomId);
       // A system line on the host (labels are already cleaned by the strict parse); it is a system message, so it is never forwarded back.
       roomLine(j.roomId, `${j.name} (${j.org}) joined the room.`, ["room.guest_joined", { name: j.name, org: j.org }], true); // the name is the guest's own text: stored tainted
       // D111: a same-named agent already here (ours, or another Orcie's) gets the one-line hint; nobody is renamed.
@@ -7691,8 +7744,6 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const clash = localAgentsOf(j.roomId).some((x) => nameKey(x.name) === k)
         || netRooms.members(j.roomId).some((x) => !(x.peerId === j.peerId && x.agentRef === j.agentRef) && nameKey(x.name) === k);
       if (clash) roomLine(j.roomId, clashNotice(cleanPeerName(j.name).slice(0, 60), cleanPeerName(j.org).slice(0, 60)), ["room.name_clash", { name: cleanPeerName(j.name).slice(0, 60), org: cleanPeerName(j.org).slice(0, 60) }], true);
-      // The guest's first add is its acceptance: the share no longer lapses with the invite's 7 days, so later adds are not refused.
-      netRooms.addInvite({ roomId: j.roomId, peerId: j.peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + 365 * 86_400_000).toISOString() });
       roomLink!.sendRoster(j.peerId, { roomId: j.roomId, roster: roomRosterOf(j.roomId) }); // #357: on join/accept
     }, acked: (a) => roomOutbox?.acked(a), slow: (s) => {
       audit.record({ kind: "room.slow", detail: `pairing ${s.peerId}: asked the host to slow down` }, clock.now());
@@ -7744,8 +7795,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       router.onMessage(r.roomId, { senderId: "remote", senderRole: "member", text: r.text, ...(res.thread ? { parentSeq: res.thread.parentSeq } : {}), addressable: c ? [...c.memberIds] : [], ...(qualifiedOnly.size > 0 ? { qualifiedOnly } : {}) });
       return true;
     } },
+    accepted: (a) => { if (orgJoined(a.peerId, a.org, a.roomId)) { roomChanged(a.roomId); roomLink!.sendRoster(a.peerId, { roomId: a.roomId, roster: roomRosterOf(a.roomId) }); } },
     guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r), roster: (r) => guestTap.roster(r), postResult: (r) => guestTap.postResult(r), activity: (r) => guestTap.activity(r) },
   });
+  // Design §3 step 4: the guest accepted a share (its room.answer, or its first agent): the share stops lapsing and the host room gets
+  // "<org> joined" once, a system line stored tainted (never forwarded). True when this was the first acceptance [automapal-orcie-be-2].
+  function orgJoined(peerId: string, org: string, roomId: string): boolean {
+    if (!roomHost.accepted(roomId, peerId)) return false;
+    const label = cleanPeerName(org).slice(0, 60);
+    audit.record({ kind: "room.org_joined", detail: `pairing ${peerId}: accepted shared room ${roomId}` }, clock.now());
+    roomLine(roomId, `${label} joined the room.`, ["room.org_joined", { org: label }], true);
+    return true;
+  }
   let appendingFromPeer: string | undefined; // C4: set only while the host's reply hook stores a pairing's room.reply
   // C3 #359: this Orcie's own agents' live state in every shared room (as host) and mirror (as guest), from the same events the
   // owner's live activity row uses: turn start/end, tool-call start/end and whether the call is a web or browser tool.
@@ -7809,7 +7870,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     adoptBlock: (peerId, roomId) => roomGuest.blocked(peerId, roomId),
     adopt: (peerId, inv) => {
       const { roster, ...rest } = inv;
-      void Promise.resolve(guestTap.invited({ peerId, ...rest })).then(() => roster ? guestTap.roster({ peerId, org: inv.org, roomId: inv.roomId, roster: roster as any }) : undefined)
+      // §3 step 4: once the copy exists the host is told it was accepted, so it posts "<org> joined" [automapal-orcie-be-2].
+      void Promise.resolve(guestTap.invited({ peerId, ...rest })).then(() => { if (guestTap.isMirror(inv.roomId, peerId)) roomLink!.sendAnswer(peerId, inv.roomId, true); }).then(() => roster ? guestTap.roster({ peerId, org: inv.org, roomId: inv.roomId, roster: roster as any }) : undefined)
         .catch(() => audit.record({ kind: "room.refused", detail: `pairing ${peerId}: adopting invite ${inv.roomId} failed` }, clock.now()));
     },
     share: (roomId, peerId) => { const r = roomHost.share(roomId, peerId); if (r.ok) pushRoster(roomId); return r.ok; },
