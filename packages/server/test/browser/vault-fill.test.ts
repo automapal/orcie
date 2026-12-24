@@ -3,9 +3,9 @@
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 // The very function the sidecar runs in the page's isolated world.
-import { FILL_FN } from "../../../browser/src/fill.mjs";
+import { FILL_FN } from "@orcie/browser/fill";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { createRequire } from "node:module";
 import { createVaultTools } from "../../src/domain/vault-tools.js";
 import { BROWSER_NOTE, VAULT_SIGNIN_LINES } from "../../src/domain/profile.js";
 import { VAULT_FILL_ENABLED } from "../../src/vault-flag.js";
@@ -62,7 +62,7 @@ describe("the fill script in the page", () => {
 describe("D67 switch (VAULT_FILL_ENABLED)", () => {
   it("is off for 0.0.78; the agent package's copy matches; the browser note sends agents to vault_get before browsing", () => {
     expect(VAULT_FILL_ENABLED).toBe(false);
-    const agentLine = readFileSync(join(__dirname, "../../../agent/src/tools.ts"), "utf8").match(/export const VAULT_FILL_ENABLED = (true|false);/);
+    const agentLine = readFileSync(createRequire(import.meta.url).resolve("@orcie/agent/tools"), "utf8").match(/export const VAULT_FILL_ENABLED = (true|false);/);
     expect(agentLine?.[1]).toBe(String(VAULT_FILL_ENABLED));
     expect(BROWSER_NOTE).not.toContain("vault_fill");
     expect(BROWSER_NOTE).toContain("call vault_get first, before any browser step in that turn");

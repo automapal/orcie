@@ -1,16 +1,19 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+// The sidecar's scripts by package name, like its imports below (#680 step 3) [automapal-orcie-be].
+const sidecar = (file: "main" | "ctl"): string => createRequire(import.meta.url).resolve(`@orcie/browser/${file}`);
 // The sidecar's pure rules (packages/browser/src/main.mjs, agent-browser B2): what the browser may connect to, and what the
 // agent may still do while the owner holds control. main() does not run on import.
 // @ts-expect-error plain JS module without types
-import { BROWSER_TOOLS, blocked, bridgeLine, clientVerdict, profileOk, publicAddress, REQUIRED_PROFILE, statusOk, browserCalls, countCall, startMcpBridge, startControl } from "../../../browser/src/main.mjs";
+import { BROWSER_TOOLS, blocked, bridgeLine, clientVerdict, profileOk, publicAddress, REQUIRED_PROFILE, statusOk, browserCalls, countCall, startMcpBridge, startControl } from "@orcie/browser/main";
 // @ts-expect-error plain JS module without types
-import { portAllowed } from "../../../browser/src/egress.mjs";
-import { BROWSER_DENIED, BROWSER_TOOLS as AGENT_BROWSER_TOOLS } from "../../../agent/src/claude.js";
-import { SAFE_AFTER_GET } from "../../../browser/src/hold.mjs";
+import { portAllowed } from "@orcie/browser/egress";
+import { BROWSER_DENIED, BROWSER_TOOLS as AGENT_BROWSER_TOOLS } from "@orcie/agent/claude";
+import { SAFE_AFTER_GET } from "@orcie/browser/hold";
 import { BROWSER_SAFE_AFTER_GET } from "../../src/domain/vault-egress.js";
 
 describe("browser sidecar rules", () => {
@@ -62,7 +65,7 @@ describe("the sidecar's own profile check before anything starts (D58(d), QA on 
       expect(profileOk(bad as never), JSON.stringify(bad)).toBe(false);
   });
   it("main.mjs run outside the profile exits 78 at once, before Xvfb, x11vnc or Chromium start", () => {
-    const r = spawnSync(process.execPath, [join(import.meta.dirname, "../../../browser/src/main.mjs")], { encoding: "utf8", timeout: 10_000, env: { PATH: process.env["PATH"] ?? "" } });
+    const r = spawnSync(process.execPath, [sidecar("main")], { encoding: "utf8", timeout: 10_000, env: { PATH: process.env["PATH"] ?? "" } });
     expect(r.status).toBe(78);
     expect(r.stderr).toContain("wrong_profile");
   });
@@ -76,7 +79,7 @@ describe("ctl.mjs hands over the whole answer (step-2 run on 54fc8d3: screenshot
     const srv = createServer((c) => { c.once("data", (d) => { got = d.toString(); c.end(big); }); });
     await new Promise<void>((ok) => srv.listen(SOCK, ok));
     try {
-      const child = spawn(process.execPath, [join(import.meta.dirname, "../../../browser/src/ctl.mjs")], { stdio: ["pipe", "pipe", "inherit"] });
+      const child = spawn(process.execPath, [sidecar("ctl")], { stdio: ["pipe", "pipe", "inherit"] });
       let out = "";
       child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
       child.stdin.end(`${JSON.stringify({ cmd: "screenshot" })}\n`);
@@ -92,7 +95,7 @@ describe("ctl.mjs hands over the whole answer (step-2 run on 54fc8d3: screenshot
   });
 
   it.skipIf(process.platform === "win32" || existsSync(SOCK))("no browser socket: the fixed error line and exit code 1", () => {
-    const r = spawnSync(process.execPath, [join(import.meta.dirname, "../../../browser/src/ctl.mjs")], { input: '{"cmd":"state"}\n', encoding: "utf8", timeout: 10_000 });
+    const r = spawnSync(process.execPath, [sidecar("ctl")], { input: '{"cmd":"state"}\n', encoding: "utf8", timeout: 10_000 });
     expect(r.status).toBe(1);
     expect(r.stdout).toBe(`${JSON.stringify({ error: "the browser is not running" })}\n`);
   });
@@ -187,7 +190,7 @@ describe("D129 the bridge's browser call counter", () => {
 
 // D69: the egress proxy's hold, QA's five rules (packages/browser/src/egress.mjs).
 // @ts-expect-error plain JS module without types
-import { egressCommand, holdLine, holdVerdict, holds, logLine, told, track } from "../../../browser/src/egress.mjs";
+import { egressCommand, holdLine, holdVerdict, holds, logLine, told, track } from "@orcie/browser/egress";
 import { EventEmitter } from "node:events";
 
 describe("D69 the egress proxy's hold", () => {
