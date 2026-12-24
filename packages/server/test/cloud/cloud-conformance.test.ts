@@ -1,7 +1,7 @@
 // D92: the public fake cloud against the shared conformance checks (the real cloud runs the same ones in orcie-cloud's CI).
 import { createPrivateKey, generateKeyPairSync, type KeyObject } from "node:crypto";
 import { afterAll, beforeAll, describe, it } from "vitest";
-import { cloudConformance, cloudCertFlows, cloudSignedFlows, cloudInviteFlows, cloudRelayFlows, type CloudUnderTest } from "../../../contract/test/cloud-conformance.js";
+import { cloudConformance, cloudCertFlows, cloudSignedFlows, cloudInviteFlows, cloudRelayFlows, type CloudUnderTest } from "@orcie/contract/cloud-conformance";
 import { buildCsr } from "../../src/adapters/instance-tls-csr.js";
 import { startHttpTestCloud, type HttpTestCloud } from "../../src/adapters/test-cloud-http.js";
 

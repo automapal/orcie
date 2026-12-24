@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { callToolOn, discoverMcp, listToolsOn, MCP_LIMITS, openStdioMcp, STDIO_REFUSED, stdioPin, stdioRefusal, stdioRefusedCode, type McpPipe } from "../../src/domain/mcp-connectors.js";
 import { openSqliteMcpConnectors } from "../../src/adapters/sqlite-mcp-connectors.js";
 import { CONNECTORS_FAILED_NOTE, createConnectorSidecars, type ConnectorSidecarPort } from "../../src/domain/connector-sidecars.js";
-import { BASE_ENV, check } from "../../../connectors/src/ctl.mjs";
+import { BASE_ENV, check } from "@orcie/connectors/ctl";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES } from "@orcie/contract";
 
 const dirs: string[] = [];

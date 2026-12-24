@@ -17,6 +17,7 @@
     ".": "./dist/main.js",
     "./claude": "./src/claude.ts",
     "./service": "./src/service.ts",
-    "./tools": "./src/tools.ts"
+    "./tools": "./src/tools.ts",
+    "./host-block": "./src/host-block.ts"
   }
 }

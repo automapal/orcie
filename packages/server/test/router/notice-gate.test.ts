@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs build script
-import { unlistedPackages } from "../../../../scripts/notice-gate.mjs";
+import { unlistedPackages } from "@orcie/scripts/notice-gate";
 
 const notices = "## qrcode-generator 2.0.4\n\nLicence: MIT.\n\n## @scope/pkg 1.0.0\n";
 const inputs = ["packages/server/src/main.ts", "node_modules/qrcode-generator/dist/qrcode.mjs", "node_modules/@scope/pkg/index.js"];

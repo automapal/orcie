@@ -2,18 +2,3 @@
 # Remove an entry when its test moves the shared part to test-support or imports the package by name; the check fails on a stale entry.
 # A package's source by name: add the file to its package.json "exports" (@orcie/agent/claude, @orcie/browser/egress) and the
 # package to packages/server devDependencies, as test/browser does [automapal-orcie-be].
-packages/server/test/skills/642-connectors-e2e.test.ts ../../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/skills/642-connectors-e2e.test.ts ../../../agent/src/service.js  # the agent package's source, run inside a server test
-packages/server/test/skills/642-stdio.test.ts ../../../connectors/src/ctl.mjs  # the connectors package's source, run inside a server test
-packages/server/test/cloud/cloud-conformance.test.ts ../../../contract/test/cloud-conformance.js  # the shared cloud conformance suite in packages/contract/test
-packages/server/test/security/cross-turn-token.test.ts ../../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/security/cross-turn-token.test.ts ../../../agent/src/service.js  # the agent package's source, run inside a server test
-packages/server/test/host/d114-host-mcp.test.ts ../../../agent/src/tools.js  # the agent package's source, run inside a server test
-packages/server/test/security/egress-recheck.test.ts ../../../browser/src/egress.mjs  # the browser package's source, run inside a server test
-packages/server/test/external/external-adapter.test.ts ../../../../tools/orcie-external.mjs  # a repo script, tested from the server suite
-packages/server/test/external/external-client.test.ts ../../../../tools/orcie-external.mjs  # a repo script, tested from the server suite
-packages/server/test/signin/idp-checker-fixtures.test.ts ../../../cloud/src/idp.js  # the cloud package's source, run inside a server test
-packages/server/test/providers/model-proxy.test.ts ../../../agent/src/claude.js  # the agent package's source, run inside a server test
-packages/server/test/providers/model-proxy.test.ts ../../../agent/src/service.js  # the agent package's source, run inside a server test
-packages/server/test/router/notice-gate.test.ts ../../../../scripts/notice-gate.mjs  # a repo script, tested from the server suite
-packages/server/test/win/win-host-block.test.ts ../../../agent/src/host-block.js  # the agent package's source, run inside a server test
