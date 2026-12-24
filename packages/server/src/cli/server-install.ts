@@ -65,15 +65,15 @@ export function unitPath(nodeDir: string): string {
   return [...new Set(["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin", nodeDir])].join(":");
 }
 
-/** #213 [automapal-orcie-be-2]: the docker the service will run: the first one in a folder of the unit's PATH (io.path), or
- *  undefined. Setup checks this exact binary, not whatever sudo's PATH finds (the snap's /snap/bin, /opt/bin, ...), which
- *  the service could not find or, for the snap, not start under NoNewPrivileges. */
 /** #213 [automapal-orcie-be-2]: a resolved path that is a snap program: snapd's launcher (/snap/bin/* links to /usr/bin/snap) or
  *  a file inside a mounted snap. */
 export function isSnap(real: string | undefined): boolean {
   return real !== undefined && (real.startsWith("/snap/") || /(^|\/)snap$/.test(real));
 }
 
+/** #213 [automapal-orcie-be-2]: the docker the service will run: the first one in a folder of the unit's PATH (io.path), or
+ *  undefined. Setup checks this exact binary, not whatever sudo's PATH finds (the snap's /snap/bin, /opt/bin, ...), which
+ *  the service could not find or, for the snap, not start under NoNewPrivileges. */
 export function unitDocker(io: Pick<ServerIo, "exists" | "path">): string | undefined {
   const docker = systemBin("docker", io.path, io.exists);
   return docker.startsWith("/") ? docker : undefined;
