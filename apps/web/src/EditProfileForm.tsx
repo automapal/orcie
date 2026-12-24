@@ -10,6 +10,7 @@ import { ProfileHistory } from "./ProfileHistory";
 import { RunbooksPanel } from "./RunbooksPanel";
 import { useFocusOnOpen } from "./focusOnOpen";
 import { useReturnFocus } from "./modalFocus";
+import { useFocusAfter } from "./focusAfter";
 
 export interface AgentChange { profile?: Partial<AgentProfile>; org?: { team: string }; web?: boolean; browser?: boolean }
 
@@ -57,6 +58,11 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   // chat, so the room's member list or the agent's Profile button, which come back with the chat, take it.
   const title = useFocusOnOpen();
   useReturnFocus({ fallback: () => document.querySelector<HTMLElement>('[data-testid="member-stack"], [data-testid="edit-profile"]') });
+  // Board #232 [automapal-orcie-fe-4]: Save, Keep as mine and Clear disable themselves while they work, and a cleared report
+  // takes its section away, so focus would fall to the page. A failed save goes to the field the server named (else back to the
+  // button); a cleared report goes to the "Its job" heading, a failed clear back to Clear.
+  const focusAfter = useFocusAfter();
+  const fieldTestid = (f: keyof AgentProfile) => (f === "startingMemory" ? "profile-memory" : `profile-${f}`);
   const showTabs = !!(api && agentId);
   const [tab, setTab] = useState<"profile" | "runbooks" | "history">("profile");
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -108,7 +114,8 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
     try { await onSave(change); }
     catch (err) {
       if (err instanceof ApiError && err.code === "browser_unavailable") setBrowserOn(web && browser);
-      setError({ text: profileErrorText(err), ...(err instanceof ApiError && err.field ? { field: err.field } : {}) }); }
+      setError({ text: profileErrorText(err), ...(err instanceof ApiError && err.field ? { field: err.field } : {}) });
+      focusAfter({ testid: err instanceof ApiError && err.field ? fieldTestid(err.field) : "profile-save" }); }
     finally { setBusy(false); }
   }
   // D125: the manager-written fields, and "Keep as mine", which saves them unchanged (with any edits) so they become the owner's.
@@ -124,7 +131,10 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
       ...(webChanged ? { web: webOn } : {}),
       ...(browserChanged ? { browser: browserOn } : {}),
     };
-    try { await onSave(change); } catch (err) { setError({ text: profileErrorText(err), ...(err instanceof ApiError && err.field ? { field: err.field } : {}) }); }
+    try { await onSave(change); } catch (err) {
+      setError({ text: profileErrorText(err), ...(err instanceof ApiError && err.field ? { field: err.field } : {}) });
+      focusAfter({ testid: err instanceof ApiError && err.field ? fieldTestid(err.field) : "profile-keep-mine" });
+    }
     finally { setBusy(false); }
   }
   function applied(version: ProfileVersion) {
@@ -174,11 +184,11 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
           <p className="profile-report-text" data-testid="profile-report-text">{report.text}</p>
           <p className="hint" data-testid="profile-report-when">{tr("profile.report.when", { when: reportedWhen(report), name })}</p>
           {onClearReport ? <button type="button" className="link" data-testid="profile-report-clear" disabled={clearing}
-            onClick={() => { setClearing(true); setClearError(undefined); onClearReport().catch((e: unknown) => setClearError(tryAgainText(e))).finally(() => setClearing(false)); }}>{clearing ? tr("profile.report.clearing") : tr("profile.report.clear")}</button> : null}
+            onClick={() => { setClearing(true); setClearError(undefined); onClearReport().then(() => focusAfter({ testid: "profile-job" }), (e: unknown) => { setClearError(tryAgainText(e)); focusAfter({ testid: "profile-report-clear" }); }).finally(() => setClearing(false)); }}>{clearing ? tr("profile.report.clearing") : tr("profile.report.clear")}</button> : null}
           {clearError ? <p className="error" role="alert" data-testid="profile-report-clear-error">{clearError}</p> : null}
         </section>
       ) : null}
-      <h2 className="form-section">{tr("profile.job")}</h2>
+      <h2 className="form-section" data-testid="profile-job" tabIndex={-1}>{tr("profile.job")}</h2>
       <ProfileFields value={draft} onChange={setDraft} errorField={error?.field} collapseInstructions />
       <label className="profile-field">
         <span className="label-row">{tr("profile.team")}</span>
