@@ -53,8 +53,11 @@ export const codexToolAllowed = (tool: string, web = false, browser = false, rel
   || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL))
   || (relaxed && VAULT_TOOL_NAMES.includes(tool))
   || CODEX_VAULT_TOOLS.includes(tool);
-/** The models a ChatGPT login offers (measured on the owner's account). Both are code-mode only; reviewed in D65 (openai-rules.ts). */
-export const CODEX_MODELS: readonly string[] = ["gpt-6-luna", "gpt-5.6-luna"];
+/**
+ * The models a ChatGPT login offers (gpt-6-luna and gpt-5.6-luna measured on the owner's account; gpt-6.3-astra from the 0.180.0
+ * catalog, which needs Codex 0.177.0 or later). All are code-mode only; reviewed in D65 (openai-rules.ts).
+ */
+export const CODEX_MODELS: readonly string[] = ["gpt-6-luna", "gpt-5.6-luna", "gpt-6.3-astra"];
 
 /**
  * A TOML basic string. JSON's escapes are TOML's, except that TOML also refuses a raw DEL and has no lone surrogates: DEL

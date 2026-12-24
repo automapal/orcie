@@ -291,12 +291,47 @@ describe.runIf(!!CODEX && existsSync(CODEX))("createCodexRunner with the real Co
     const outs = mock.requests.flatMap((r) => toolOutputs(r.body)).map((o) => o.output).join("\n");
     // #900: if Codex's code-mode host dies (an x64 CLI run under emulation on arm64 does), exec's JS never runs and no nested
     // call reaches the hook; say so here rather than fail on the hook list below.
-    expect(outs, `exec's JavaScript did not run (is CODEX_BIN built for ${process.arch}?)`).not.toMatch(/code-mode (host|execution)[^\n]*failed/i);
+    expect(outs, `exec's JavaScript did not run (is CODEX_BIN built for ${process.arch}?)`).not.toMatch(/code-mode (host|execution)[^\n]*failed|code-mode session closed/i);
     const hooked = readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => (JSON.parse(l) as { tool_name: string }).tool_name);
     expect(hooked).toEqual(expect.arrayContaining(["apply_patch", "mcp__orcie__remember"]));
     expect(hooked.some((t) => t.includes("spawn_agent"))).toBe(true);
     expect(outs).toContain("blocked by PreToolUse hook");
     expect(outs).toContain("undefined,undefined,undefined,undefined");
+  }, 180_000);
+  // D65 (0.180): the 6-series models also get functions.list_agent_models, and gpt-6.3-astra functions.send_message_to_user_async.
+  // Both are on the allow-list only because a refusing PreToolUse hook blocks them (lead #239); exec's JS can't reach either.
+  it("code mode (astra): list_agent_models and send_message_to_user_async meet the PreToolUse hook; exec's JS has neither", async () => {
+    dir = mkdtempSync(join(tmpdir(), "codex-astra-"));
+    const log = join(dir, "hook.log"), hook = join(dir, "hook.sh"), wrap = join(dir, "codex.sh");
+    writeFileSync(hook, `#!/bin/sh\ncat >> ${JSON.stringify(log)}\necho >> ${JSON.stringify(log)}\necho "refused by the test hook" >&2\nexit 2\n`); chmodSync(hook, 0o755);
+    writeFileSync(wrap, `#!/bin/sh\nexec ${JSON.stringify(CODEX)} --dangerously-bypass-hook-trust -c 'hooks.PreToolUse=[{matcher=".*",hooks=[{type="command",command=${JSON.stringify(hook)},timeout=30}]}]' "$@"\n`); chmodSync(wrap, 0o755);
+    const js = [
+      "const r = [];",
+      "try { r.push(await tools.list_agent_models({})); } catch (e) { r.push(\"refused: \" + e); }",
+      'try { r.push(await tools.send_message_to_user_async({ message: "nested hi" })); } catch (e) { r.push("refused: " + e); }',
+      "text(JSON.stringify(r));",
+    ].join("\n");
+    mock = await startResponsesMock([
+      { call: { name: "list_agent_models", namespace: "functions", args: {} } },
+      { call: { name: "send_message_to_user_async", namespace: "functions", args: { message: "direct hi" } } },
+      { custom: { name: "exec", input: js } },
+      { text: "done" },
+    ]);
+    const root = mock.url.replace(/\/v1$/, "");
+    const run = createCodexRunner({ bin: wrap, codexHome: dir, cwd: dir, mcpPath: MCP_DIST, env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
+    const lines = await collect(run({ prompt: "go", model: "gpt-6.3-astra", modelAccess: { root, key: "turnkey" }, tools: { url: "http://127.0.0.1:9/tool", token: "t" } }, new AbortController().signal));
+    const outs = mock.requests.flatMap((r) => toolOutputs(r.body)).map((o) => o.output).join("\n");
+    expect(outs, `exec's JavaScript did not run (is CODEX_BIN built for ${process.arch}?)`).not.toMatch(/code-mode (host|execution)[^\n]*failed|code-mode session closed/i);
+    const hooked = readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => (JSON.parse(l) as { tool_name: string }).tool_name);
+    // Called directly (the only way the wire allows), each meets the hook and is refused.
+    expect(hooked).toEqual(expect.arrayContaining(["list_agent_models", "send_message_to_user_async"]));
+    expect(outs).toContain("blocked by PreToolUse hook: refused by the test hook. Tool: list_agent_models");
+    expect(outs).toContain("blocked by PreToolUse hook: refused by the test hook. Tool: send_message_to_user_async");
+    // Measured on 0.180: exec's JS is not given either tool, so there is no nested path around the hook.
+    expect(outs).toContain("tools.list_agent_models is not a function");
+    expect(outs).toContain("tools.send_message_to_user_async is not a function");
+    // A refused message never reaches the user.
+    expect(lines.filter((l) => l.type === "text")).toEqual([{ type: "text", text: "done" }]);
   }, 180_000);
   // Lead on PR #16: no outbound connection except the tunnel. Measured with 0.174: with plugins on, Codex syncs its curated
   // plugins from github.com/openai/plugins (git, with a zip fallback) and calls api.github.com and chatgpt.com at start-up; the

@@ -42,6 +42,6 @@ describe("the registry's list for OpenRouter", () => {
     oa.account = ["gpt-6-sol", "something-new", "gpt-5.5"];
     expect(await reg.models("openai")).toEqual(["something-new"]); // retired ids stay hidden
     oa.account = undefined;
-    expect(await reg.models("openai")).toEqual(["gpt-6-luna", "gpt-5.6-luna"]);
+    expect(await reg.models("openai")).toEqual(["gpt-6-luna", "gpt-5.6-luna", "gpt-6.3-astra"]); // the built-in list (#236 adds astra)
   });
 });
