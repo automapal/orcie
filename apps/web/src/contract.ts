@@ -42,7 +42,7 @@ export { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS } from "@orcie/contrac
 export { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
 export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, CODE_HOST_DEFAULT_ACCOUNT, codeHostSecretOk, isAgentPrefix, isCodeHost } from "@orcie/contract";
 export type { CodeHostAccess, VaultEntryView, VaultRefusal } from "@orcie/contract";
-export { DISK_SIZES_GB, DISK_HEADROOM_GB } from "@orcie/contract";
+export { DISK_SIZES_GB, DISK_HEADROOM_GB, DISK_ALMOST_FULL, diskAlmostFull } from "@orcie/contract";
 export type { TaskView, TaskState, TaskSource } from "@orcie/contract";
 export { TASK_LIMITS } from "@orcie/contract";
 export type { HirePlan, HirePlanView } from "@orcie/contract";

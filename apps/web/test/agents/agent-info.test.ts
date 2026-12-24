@@ -22,4 +22,9 @@ describe("agent info (typed role and resources, values still checked)", () => {
     expect(formatResources({ cpus: 0.5, memoryMb: 512 })).toBe("0.5 CPUs, 512 MB memory");
     expect(formatResources({ cpus: 1, memoryMb: 1536 })).toBe("1 CPU, 1.5 GB memory");
   });
+  it("#194 [automapal-orcie-be]: the header says when /data is almost full (90% or more), and not below", () => {
+    expect(formatResources({ cpus: 1, memoryMb: 2048, diskGb: 20, diskUsedGb: 19.04 })).toBe("1 CPU, 2 GB memory, 19 of 20 GB disk used, almost full");
+    expect(formatResources({ cpus: 1, memoryMb: 2048, diskGb: 20, diskUsedGb: 17.5 })).not.toContain("almost full");
+    expect(formatResources({ cpus: 1, memoryMb: 2048, diskGb: 20 })).not.toContain("almost full");
+  });
 });

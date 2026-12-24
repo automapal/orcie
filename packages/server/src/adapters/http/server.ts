@@ -2300,7 +2300,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
   });
-  const router = createRouter({ usage, review, restricted: restrictedFor, noneSignedIn: async () => !(await anySignedIn()), ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined || store.conversation(c)?.kind === "peerdm", selfOrgs: () => selfOrgs(),
+  const router = createRouter({ usage, review, restricted: restrictedFor,
+    // #194: the disk size and the last background reading (diskUsedNow), so a turn never waits on docker exec.
+    diskSpace: (id) => { const a = store.agent(id); const disk = a && !noBox(a) ? opts.containers?.diskInfo?.(id) : undefined; return disk ? { diskGb: disk.diskGb, diskUsedGb: diskUsedNow(id) } : undefined; }, noneSignedIn: async () => !(await anySignedIn()), ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined || store.conversation(c)?.kind === "peerdm", selfOrgs: () => selfOrgs(),
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
