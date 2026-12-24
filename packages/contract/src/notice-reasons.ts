@@ -6,12 +6,12 @@
  * Params are plain words and numbers, never markup: `agent` (an agent's name), `model`, `provider` (a provider id), `service` (a
  * vault entry's name, owner DM only), `from` (the model or provider before), `count`, `limit`, `day` (YYYY-MM-DD, UTC), `kind`
  * ("tokens" | "actions"), `id` (a request or task id), `title` (quoted, agent-written), `room`, `org`, `host` (an org label),
- * `status` (an HTTP status), `name` (a person's or guest's name), `names` (a comma-separated list, with `more` for the rest).
+ * `status` (an HTTP status), `at` (a time, "14:05 UTC"), `name` (a person's or guest's name), `names` (a comma-separated list, with `more` for the rest).
  */
 export const NOTICE_REASONS = [
   // Turns that could not run or failed
   "turn.provider_unavailable", "turn.provider_signed_out", "turn.no_provider_signed_in", "turn.model_not_supported", "turn.codex_model_not_supported",
-  "turn.container_down", "turn.provider_limit", "turn.local_unreachable", "turn.host_folder_shared", "turn.host_not_claude", "turn.images_building", "turn.failed", "turn.no_answer",
+  "turn.container_down", "turn.provider_limit", "turn.provider_limit_until", "turn.local_unreachable", "turn.host_folder_shared", "turn.host_not_claude", "turn.images_building", "turn.failed", "turn.no_answer",
   "turn.stopped_vault", "turn.restart_gave_up", "turn.model_reset",
   "turn.connector_rate_limited", "turn.connector_login_expired", "turn.connector_bad_reply", "turn.connector_timeout", "turn.connector_egress_refused",
   "turn.connector_unreachable", "turn.connector_service_error", "turn.connector_service_error_status", "turn.connector_redirect",

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { findOnPath } from "./adapters/platform.js";
+import { collapsingAudit } from "./adapters/audit-repeat.js";
 import { openSqliteAudit } from "./adapters/sqlite-audit.js";
 import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -147,7 +148,9 @@ if (image) {
   const providers = createProviderRegistry();
   // D46: model calls go through the server, which audits each one (its own handle on the audit log; WAL, so it can share).
   const modelAudit = openSqliteAudit(dataDir, workspaceId);
-  const audited = (agentId: string, detail: string) => modelAudit.record({ kind: "model.call", agentId, detail }, new Date());
+  // #1007: a provider's 429s during one cooldown are one row with a count.
+  const modelRows = collapsingAudit(modelAudit);
+  const audited = (agentId: string, detail: string, repeatKey?: string) => modelRows({ kind: "model.call", agentId, detail }, repeatKey);
   diskAudit = (e) => modelAudit.record({ kind: e.kind, agentId: e.agentId, detail: "" }, new Date());
   providers.register(createClaudeProvider({ runtime, credentials, accountOf: (id) => containers.accountOf?.(id), agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
   // D59: the page's pasted-token sign-in for Claude (owner, CSRF and two-step gated in the server).

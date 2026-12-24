@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import { findOnPath } from "./platform.js";
 import { CONNECTOR_PROVIDERS, safeHost } from "../domain/activity.js";
-import { anthropicRules, createModelLimiter, proxyModelCall, type ModelLimiter, type ModelRules } from "./model-proxy.js";
+import { anthropicRules, createModelLimiter, createProviderCooldown, proxyModelCall, type ModelLimiter, type ModelRules, type ProviderCooldown } from "./model-proxy.js";
 import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
 import { accountCredentials, type AccountOf } from "../domain/provider-accounts.js";
 import { ProviderTurnError, type AiProvider, type ContainerRuntime, type CredentialStore, type FileIO, type LoginState, type SessionRef, type TurnEvent } from "../ports.js";
@@ -57,7 +57,7 @@ export interface ClaudeProviderOptions {
   /** Fallback when the sign-in tool's output holds no recognisable token (or the tool is missing): asks the owner to paste it. */
   askToken?(): Promise<string | undefined>;
   /** D46: every model call an agent makes through the server, and every refusal (no headers, ever). */
-  modelAudit?(agentId: string, detail: string): void;
+  modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
   /** One structured line per upstream model call, for the server log. */
   modelLog?(line: string): void;
   /** D46: the provider's API host; a test points it at a fake. */
@@ -122,7 +122,7 @@ const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args
 
 export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
   const doFetch = opts.fetch ?? fetch;
-  const limiter = createModelLimiter(); // per agent, across all its turns
+  const limiter = createModelLimiter(), cooldown = createProviderCooldown(); // #1007: one cooldown per account after a 429
   return {
     id: CLAUDE_PROVIDER_ID,
     async signIn() {
@@ -142,7 +142,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
     async checkLogin(): Promise<LoginState> {
       return opts.credentials.get("provider", CLAUDE_PROVIDER_ID) ? "ok" : "missing";
     },
-    runTurn: (input) => runContainerTurn({ providerId: CLAUDE_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
+    runTurn: (input) => runContainerTurn({ providerId: CLAUDE_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter, cooldown, cooldownKey: opts.accountOf?.(input.agentId) ?? "",
       credential: () => accountCredentials(opts.credentials, opts.accountOf?.(input.agentId)).get("provider", CLAUDE_PROVIDER_ID), rules: anthropicRules(opts.modelUpstream), ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }
@@ -158,6 +158,8 @@ export interface ContainerTurnDeps {
   fetch: typeof fetch;
   /** Per agent, across all its turns. */
   limiter: ModelLimiter;
+  /** #1007: the provider's cooldown after a 429 (shared by its agents) and this agent's key in it (its account). */
+  cooldown?: ProviderCooldown; cooldownKey?: string;
   /** The stored credential, per model call; may refresh it first (ChatGPT sign-in). */
   credential(): string | undefined | Promise<string | undefined>;
   rules: ModelRules;
@@ -165,7 +167,7 @@ export interface ContainerTurnDeps {
   upstreamFetch?: typeof fetch;
   /** #558: set for a local agent: when its endpoint cannot be reached the turn fails with this label, and nothing else is tried. */
   localLabel?: string;
-  modelAudit?(agentId: string, detail: string): void;
+  modelAudit?(agentId: string, detail: string, repeatKey?: string): void;
   modelLog?(line: string): void;
   /** D61: how long the /turn stream may go without a byte (tests shorten it). */
   idleMs?: number;
@@ -233,6 +235,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
       // D46: a model call runs beside the stream too; it is cut when its CLI gives up or the turn ends.
       const modelCalls = new Map<string, AbortController>();
       let lastUpstream = 0; // the provider's last answer in this turn: a 429 before the turn fails makes it a usage limit
+      let resumeAt: number | undefined; // #1007: when that limit resets, if the provider or the cooldown said
       const runModel = (l: Line) => {
         const id = String(l["id"]);
         if (modelCalls.has(id)) return;
@@ -247,7 +250,8 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           ...(t.modelAudit ? { audit: t.modelAudit } : {}),
           ...(t.modelLog ? { log: t.modelLog } : {}),
           ...(input.restricted === true ? { maxTokens: RESTRICTED_MAX_TOKENS } : {}),
-          onUpstreamStatus: (status) => { lastUpstream = status; },
+          onUpstreamStatus: (status, at) => { lastUpstream = status; resumeAt = status === 429 ? at : undefined; },
+          ...(t.cooldown ? { cooldown: t.cooldown, cooldownKey: t.cooldownKey ?? "" } : {}),
           ...(t.upstreamFetch ? { upstreamFetch: t.upstreamFetch } : {}),
           onUnreachable: () => { unreachable = true; },
         }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
@@ -342,7 +346,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         else if (l.type === "error") {
           const msg = typeof l["message"] === "string" ? l["message"] : "turn failed";
           throw l["code"] === "model_not_found" || l["code"] === "stopped_vault" ? new ProviderTurnError(msg, l["code"])
-            : lastUpstream === 429 ? new ProviderTurnError(msg, "provider_limit") : new Error(msg);
+            : lastUpstream === 429 ? new ProviderTurnError(msg, "provider_limit", undefined, resumeAt) : new Error(msg);
         }
       };
       // D61: each read races the idle limit; a stream with nothing for idleMs is cancelled here (not left to the fetch's abort).

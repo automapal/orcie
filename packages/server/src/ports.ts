@@ -357,9 +357,16 @@ export class ConnectorError extends Error {
  *  conversations. A turn over the rate sends nothing and fails as `rate_limited`; one call in flight per conversation is the router's. */
 export const CONNECTOR_RATE = { calls: 20, perMs: 60_000 } as const;
 
+/** #1007: when a provider's usage limit resets, for people: "14:05 UTC", or with the date when it is 20 hours or more away. */
+export function resumeLabel(ms: number, now: number = Date.now()): string {
+  const iso = new Date(ms).toISOString();
+  return ms - now < 20 * 3600_000 ? `${iso.slice(11, 16)} UTC` : `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+}
+
 /** A turn the provider ended with its own structured error code (P0b); any other failure is a plain Error. */
 export class ProviderTurnError extends Error {
-  constructor(message: string, readonly code: "model_not_found" | "stopped_vault" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude" | "local_unreachable", /** For container_down: why the server couldn't reach the container (the doctor row's causes), as a code with its numbers. */ readonly reason?: ContainerDownReason) { super(message); }
+  constructor(message: string, readonly code: "model_not_found" | "stopped_vault" | "container_down" | "provider_limit" | "host_folder_shared" | "host_not_claude" | "local_unreachable", /** For container_down: why the server couldn't reach the container (the doctor row's causes), as a code with its numbers. */ readonly reason?: ContainerDownReason,
+    /** #1007: for provider_limit, when the provider's limit resets (ms since epoch), if it said. */ readonly resumeAt?: number) { super(message); }
 }
 
 export type TurnEvent =
@@ -881,10 +888,14 @@ export interface TurnLog {
 }
 
 export interface AuditLog {
-  record(e: AuditEvent, at: Date): void;
+  /** Returns the new entry's id where the store has one (#1007: so a repeat can be folded into it). */
+  record(e: AuditEvent, at: Date): void | number;
+  /** #1007: rewrites an entry's detail (a repeated event's count); stores without ids omit it. */
+  bump?(id: number, detail: string): void;
   recent(limit: number): Array<AuditEvent & { at: string }>;
-  /** GET /api/audit (U11): newest first; `before` is an entry id; `kind` is an exact kind or a prefix ending in ".". */
-  page(q: { limit: number; before?: number; kind?: string }): AuditEntry[];
+  /** GET /api/audit (U11): newest first; `before` is an entry id; `kind` is an exact kind or a prefix ending in "."; `exclude`
+   *  (#1007) leaves out a kind or prefix the same way (the Changes list without model calls). */
+  page(q: { limit: number; before?: number; kind?: string; exclude?: string }): AuditEntry[];
 }
 
 /** D91: what the clear rule reads from the messages table. "Local owner" is senderRole owner with no senderOrg. */

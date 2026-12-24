@@ -22,18 +22,24 @@ export function openSqliteAudit(dataDir: string, workspaceId: string): AuditLog 
   setupDone();
   return {
     record(e, at) {
-      db.prepare("INSERT INTO audit (workspace_id, at, kind, agent_id, conversation_id, detail) VALUES (?,?,?,?,?,?)")
-        .run(workspaceId, at.toISOString(), e.kind.slice(0, 80), e.agentId ?? null, e.conversationId ?? null, (auditActor.getStore() ? `${e.detail.slice(0, 260)} (by ${auditActor.getStore()!.id})` : e.detail).slice(0, 300));
+      return Number(db.prepare("INSERT INTO audit (workspace_id, at, kind, agent_id, conversation_id, detail) VALUES (?,?,?,?,?,?)")
+        .run(workspaceId, at.toISOString(), e.kind.slice(0, 80), e.agentId ?? null, e.conversationId ?? null, (auditActor.getStore() ? `${e.detail.slice(0, 260)} (by ${auditActor.getStore()!.id})` : e.detail).slice(0, 300)).lastInsertRowid);
+    },
+    bump(id, detail) {
+      db.prepare("UPDATE audit SET detail=? WHERE id=? AND workspace_id=?").run(detail.slice(0, 300), id, workspaceId);
     },
     recent(limit) {
       return (db.prepare("SELECT at, kind, agent_id, conversation_id, detail FROM audit WHERE workspace_id=? ORDER BY id DESC LIMIT ?").all(workspaceId, Math.max(1, limit)) as Array<{ at: string; kind: string; agent_id: string | null; conversation_id: string | null; detail: string }>)
         .map((r) => ({ at: r.at, kind: r.kind, detail: r.detail, ...(r.agent_id ? { agentId: r.agent_id } : {}), ...(r.conversation_id ? { conversationId: r.conversation_id } : {}) }));
     },
-    page({ limit, before, kind }) {
+    page({ limit, before, kind, exclude }) {
       const where = ["workspace_id=?"]; const args: Array<string | number> = [workspaceId];
       if (before !== undefined) { where.push("id<?"); args.push(before); }
       if (kind !== undefined) {
         if (kind.endsWith(".")) { where.push("substr(kind, 1, ?)=?"); args.push(kind.length, kind); } else { where.push("kind=?"); args.push(kind); }
+      }
+      if (exclude !== undefined) {
+        if (exclude.endsWith(".")) { where.push("substr(kind, 1, ?)!=?"); args.push(exclude.length, exclude); } else { where.push("kind!=?"); args.push(exclude); }
       }
       args.push(Math.min(Math.max(1, limit), 500));
       return (db.prepare(`SELECT id, at, kind, agent_id, conversation_id, detail FROM audit WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...args) as Array<{ id: number; at: string; kind: string; agent_id: string | null; conversation_id: string | null; detail: string }>)

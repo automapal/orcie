@@ -47,12 +47,22 @@ describe("audit page", () => {
 
     fireEvent.click(screen.getByTestId("audit-more"));
     await waitFor(() => expect(screen.getAllByTestId("audit-row")).toHaveLength(101));
-    expect(audit).toHaveBeenLastCalledWith({ limit: 100, before: 101 });
+    expect(audit).toHaveBeenLastCalledWith({ limit: 100, before: 101, exclude: "model." });
 
     fireEvent.click(screen.getAllByTestId("audit-filter").find((b) => b.dataset.area === "room.")!);
     await waitFor(() => expect(screen.getAllByTestId("audit-row")).toHaveLength(1));
     expect(audit).toHaveBeenLastCalledWith({ limit: 100, kind: "room." });
     expect(screen.queryByTestId("audit-more")).toBeNull();
+  });
+  it("#1007 [automapal-orcie-be-2]: All leaves out model calls; they have their own area", async () => {
+    const audit = vi.fn(async (_q: { kind?: string; exclude?: string }) => [entry(9, "model.call", { detail: "POST /v1/messages 429 10ms (+4 more)" })]);
+    render(<AuditPage api={{ audit } as unknown as Api} onSignedOut={() => undefined} onOpenConversation={() => undefined} agentName={() => undefined} conversationTitle={() => undefined} />);
+    await waitFor(() => expect(audit).toHaveBeenCalledWith({ limit: 100, exclude: "model." }));
+    const model = screen.getAllByTestId("audit-filter").find((b) => b.dataset.area === "model.")!;
+    expect(model).toHaveTextContent("Model calls");
+    fireEvent.click(model);
+    await waitFor(() => expect(audit).toHaveBeenLastCalledWith({ limit: 100, kind: "model." }));
+    expect(await screen.findByText(/\(\+4 more\)/)).toBeInTheDocument();
   });
   it("says so when empty or when loading fails", async () => {
     const audit = vi.fn(async () => { throw new Error("x"); });

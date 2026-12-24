@@ -1850,12 +1850,13 @@ export class Api {
   async addRoomMember(roomId: string, agentId: string, opts: { readonly consent?: true } = {}): Promise<void> {
     return this.call("POST", `/api/rooms/${Api.id(roomId)}/members`, { agentId: Api.id(agentId), ...(opts.consent ? { consent: true } : {}) });
   }
-  /** Owner only (U11): the audit log, newest first. `before` pages back; `kind` is an exact kind or a prefix ending in ".". */
-  async audit(q: { limit?: number; before?: number; kind?: string } = {}): Promise<AuditEntry[]> {
+  /** Owner only (U11): the audit log, newest first. `before` pages back; `kind` is an exact kind or a prefix ending in "."; `exclude` leaves one out (#1007). */
+  async audit(q: { limit?: number; before?: number; kind?: string; exclude?: string } = {}): Promise<AuditEntry[]> {
     const p = new URLSearchParams();
     if (q.limit !== undefined) { if (!Number.isInteger(q.limit) || q.limit < 1 || q.limit > 500) throw new Error("invalid limit"); p.set("limit", String(q.limit)); }
     if (q.before !== undefined) { if (!Number.isSafeInteger(q.before) || q.before < 1) throw new Error("invalid before"); p.set("before", String(q.before)); }
     if (q.kind !== undefined && q.kind !== "") { if (!/^[a-z0-9_]+(\.[a-z0-9_]+)*\.?$/.test(q.kind)) throw new Error("invalid kind"); p.set("kind", q.kind); }
+    if (q.exclude !== undefined && q.exclude !== "") { if (!/^[a-z0-9_]+(\.[a-z0-9_]+)*\.?$/.test(q.exclude)) throw new Error("invalid exclude"); p.set("exclude", q.exclude); }
     const qs = p.toString();
     const r = await this.call<{ entries?: unknown }>("GET", `/api/audit${qs ? `?${qs}` : ""}`);
     return normalizeAudit(r?.entries);
