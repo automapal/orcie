@@ -181,7 +181,8 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
             return (
               <li key={r.key} className={`ov-row${a ? "" : " retired"}`} data-testid={`overview-row-${r.key}`}>
                 <div className="ov-who">
-                  <strong className="ov-name">{r.name}</strong>
+                  {/* Next 2 a11y [automapal-orcie-fe]: each agent is a heading under the page's h1, so a screen reader can jump row to row. */}
+                  <h2 className="ov-name">{r.name}</h2>
                   {a ? <span className={`tag${a.paused ? " paused-agent-tag" : ""}`} data-testid={`overview-state-${r.key}`}>{a.paused ? tr("header.paused") : tr("tasks.state.running")}</span>
                     : <span className="tag" data-testid={`overview-state-${r.key}`}>{tr("overview.retired")}</span>}
                   {/* #229: a connected agent whose service sign-in lapsed says so on its card (Sign in again is in Settings → Safety). */}
@@ -199,6 +200,8 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
                   const ranDiffers = hasFlag ? mismatch : r.lines.today?.ranDiffers === true;
                   return <div className="ov-ran"><RanModel line={{ ranModel: shown.ranModel, ranDiffers }} set={a?.model} testId={`overview-ran-${r.key}`} /></div>;
                 })()}
+                {/* Next 2 a11y: the sparkline sits beside the <dl>, not in it (a <dl> holds only dt/dd groups; axe definition-list). */}
+                <div className="ov-use">
                 <dl className="ov-usage" data-testid={`overview-usage-${r.key}`}>
                   {USAGE_RANGES.map((x) => {
                     const l = r.lines[x];
@@ -209,8 +212,9 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
                       </div>
                     );
                   })}
-                  {week?.daily?.length ? <div className="ov-spark"><Sparkline days={week.daily} label={tr("overview.sparkLabel", { name: r.name })} /></div> : null}
                 </dl>
+                {week?.daily?.length ? <div className="ov-spark"><Sparkline days={week.daily} label={tr("overview.sparkLabel", { name: r.name })} /></div> : null}
+                </div>
                 <div className="ov-work" data-testid={`overview-work-${r.key}`}><span className="ov-work-h">{tr("overview.work")}</span> {workText(work, r.key, tr)}</div>
                 {senseText(work, r.key, tr)}
               </li>
