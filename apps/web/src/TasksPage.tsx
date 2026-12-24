@@ -10,6 +10,7 @@ import { t, useT, type TKey } from "./i18n";
 import { formatDate } from "./i18n/dates";
 import { useReturnFocus } from "./modalFocus";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
+import { useFocusOnOpen } from "./focusOnOpen";
 
 const at = (iso: string) => formatDate(iso, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -44,6 +45,8 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   api: Api; agents: readonly PlanAgent[]; onSignedOut: () => void; onBack?: (() => void) | undefined;
 }) {
   const tr = useT();
+  // Tasks a11y [automapal-orcie-fe-3]: the title takes focus when the page opens (#463), as on Reminders.
+  const titleRef = useFocusOnOpen();
   const [agentId, setAgentId] = useState<string | undefined>(undefined);
   const [state, setState] = useState<TaskState | "">("");
   const [tasks, setTasks] = useState<TaskView[]>([]);
@@ -100,7 +103,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
 
   return (
     <section className="admin plans-page tasks-page" data-testid="tasks-page" aria-label={tr("side.tasks")}>
-      <h1 className="org-title" data-testid="tasks-heading" tabIndex={-1}>
+      <h1 className="org-title" ref={titleRef} data-testid="tasks-heading" tabIndex={-1}>
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
         {tr("side.tasks")}
       </h1>
