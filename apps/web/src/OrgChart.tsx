@@ -67,11 +67,14 @@ function ConfirmManagers({ confirm, people, busy, onConfirm, onCancel }: {
   const count = confirm.agents.length;
   const who = confirm.gains.length > 0 ? confirm.gains.map((g) => nameOf(g.personId)) : [];
   return (
-    <div className="confirm-card" role="alert" data-testid="org-confirm">
-      <p>{who.length > 0 ? tr(count === 1 ? "org.confirm.namedOne" : "org.confirm.namedMany", { count, names: who.join(tr("org.listSep")) })
-        : tr(count === 1 ? "org.confirm.anyoneOne" : "org.confirm.anyoneMany", { count })} {tr("org.confirm.why")}</p>
-      <ul className="org-confirm-list" data-testid="org-confirm-agents">{confirm.agents.map((a) => <li key={a.id}>{a.name}</li>)}</ul>
-      {confirm.moves.length > 0 ? <p data-testid="org-confirm-moves">{tr("org.confirm.moves", { list: confirm.moves.map((m) => tr("org.confirm.move", { agent: agentName(m.id), person: nameOf(m.from) })).join(tr("org.moveSep")) })}</p> : null}
+    <div className="confirm-card" data-testid="org-confirm">
+      {/* #298 [automapal-orcie-fe-3]: the alert is the words only; a live region around the buttons reads them out too. */}
+      <div className="confirm-text" role="alert" data-testid="org-confirm-text">
+        <p>{who.length > 0 ? tr(count === 1 ? "org.confirm.namedOne" : "org.confirm.namedMany", { count, names: who.join(tr("org.listSep")) })
+          : tr(count === 1 ? "org.confirm.anyoneOne" : "org.confirm.anyoneMany", { count })} {tr("org.confirm.why")}</p>
+        <ul className="org-confirm-list" data-testid="org-confirm-agents">{confirm.agents.map((a) => <li key={a.id}>{a.name}</li>)}</ul>
+        {confirm.moves.length > 0 ? <p data-testid="org-confirm-moves">{tr("org.confirm.moves", { list: confirm.moves.map((m) => tr("org.confirm.move", { agent: agentName(m.id), person: nameOf(m.from) })).join(tr("org.moveSep")) })}</p> : null}
+      </div>
       <div className="modal-actions">
         <button type="button" data-testid="org-confirm-no" onClick={onCancel} disabled={busy}>{tr("common.cancel")}</button>
         <button type="button" className="primary" data-testid="org-confirm-yes" onClick={onConfirm} disabled={busy}>{busy ? tr("org.saving") : tr("org.confirm.yes")}</button>

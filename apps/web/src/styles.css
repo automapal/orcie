@@ -1009,7 +1009,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .provider-state { font-size: 13px; }
 .provider-state.on { color: #1a7f37; }
 /* D102: relaxed mode on is a warning, not a good state (commander's nit on 1f86a8a2). */
-.provider-state.warn { color: color-mix(in srgb, var(--warn) 75%, var(--fg)); font-weight: 600; }
+.provider-state.warn { color: var(--warn-text); font-weight: 600; } /* #298 [automapal-orcie-fe-3]: the warn mix failed axe contrast (Safety: "On since …") */
 .provider-state.todo { color: var(--muted); }
 .provider-row .admin-sub code { white-space: nowrap; }
 @media (prefers-color-scheme: dark) { .provider-state.on { color: #4ac26b; } }
@@ -1612,6 +1612,7 @@ select:disabled { opacity: .55; cursor: default; }
 /* A confirm card (Settings -> Agents, sudo): the warning and its two buttons, not bare red text and a link. */
 .confirm-card { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--bad) 5%, var(--bg)); display: grid; gap: 10px; max-width: 760px; }
 .confirm-card p { margin: 0; font-size: 14px; line-height: 1.45; }
+.confirm-text { display: grid; gap: 10px; } /* #298 [automapal-orcie-fe-3]: the confirm's words, its live region */
 .confirm-card .row { display: flex; flex-wrap: wrap; gap: 8px; }
 /* #642: the agent's Claude Code skills picker (SkillsSection). [automapal-orcie-fe-4] */
 .profile-skills { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 760px; }

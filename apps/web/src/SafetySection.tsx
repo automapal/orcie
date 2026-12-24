@@ -81,9 +81,12 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
           {/* D104 (owner): a guest agent's turns in a shared room follow its own Orcie's relaxed mode. */}
           <p className="admin-sub" data-testid="safety-shared">{SAFETY_TEXT.shared}</p>
           {confirming ? (
-            <div className="confirm-card" role="alert" data-testid="safety-confirm" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } }}>
-              <p id={riskId}>{SAFETY_TEXT.risk}</p>
-              <p data-testid="safety-confirm-shared">{SAFETY_TEXT.shared}</p>
+            <div className="confirm-card" data-testid="safety-confirm" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } }}>
+              {/* #298 [automapal-orcie-fe-3]: the alert is the words only; a live region around the buttons reads them out too. */}
+              <div className="confirm-text" role="alert" data-testid="safety-confirm-text">
+                <p id={riskId}>{SAFETY_TEXT.risk}</p>
+                <p data-testid="safety-confirm-shared">{SAFETY_TEXT.shared}</p>
+              </div>
               <div className="row">
                 <button type="button" className="danger" data-testid="safety-confirm-yes" aria-describedby={riskId} aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.safety.turnOn")}</button>
                 <button type="button" data-testid="safety-confirm-no" ref={noRef} aria-describedby={riskId} aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
