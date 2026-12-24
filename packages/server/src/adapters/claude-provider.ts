@@ -33,12 +33,28 @@ export function claudeProviderKeys(credentials: CredentialStore) {
     kind: () => undefined,
   };
 }
-const TOKEN_PATTERN = /sk-ant-[A-Za-z0-9_-]{20,}/;
+/** Terminal escape sequences (CSI, OSC, other two-byte ESC) a TTY program such as the Claude CLI may put in its output. */
+const ANSI = String.raw`(?:\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_])`;
+/**
+ * #191: a token the terminal wrapped (a line break, maybe styling, then the rest of it on a line of its own). A continuation is a
+ * whole line of token characters only, so prose on the next line ("Store this token…") is never taken for part of the token.
+ */
+const WRAP = String.raw`(?:${ANSI}*[ \t]*\r*\n[ \t]*${ANSI}*[A-Za-z0-9_-]+(?=${ANSI}*[ \t]*(?:\r|\n|$)))*`;
+const REDACT = new RegExp(String.raw`sk-ant-[A-Za-z0-9_-]{20,}${WRAP}`, "g");
 
-/** Output with every token-shaped string hidden, for anything that is shown or logged. */
-export const redactTokens = (text: string): string => text.replace(new RegExp(TOKEN_PATTERN.source, "g"), "sk-ant-…(hidden)");
-/** Pulls the long-lived subscription token out of the CLI's sign-in output. */
-export const extractToken = (output: string): string | undefined => TOKEN_PATTERN.exec(output)?.[0];
+/** Output with every token-shaped string hidden, a wrapped one with all its lines, for anything that is shown or logged. */
+export const redactTokens = (text: string): string => text.replace(REDACT, "sk-ant-…(hidden)");
+/**
+ * Pulls the long-lived subscription token out of the CLI's sign-in output: styling dropped, a wrapped token joined. Only a whole
+ * subscription token (the contract's check) counts; anything else is undefined, so the owner is asked to paste it instead (#191).
+ */
+export const extractToken = (output: string): string | undefined => {
+  const m = new RegExp(String.raw`sk-ant-[A-Za-z0-9_-]+${WRAP}`).exec(output.replace(new RegExp(ANSI, "g"), ""));
+  const t = m && normalizeClaudeToken(m[0]);
+  return t && isClaudeToken(t) ? t : undefined;
+};
+/** True while the end of streamed output may still be (part of) a token: hold it back from the terminal until it is known. */
+const mayContinueToken = (tail: string): boolean => /^sk-ant[A-Za-z0-9_-]*[\sA-Za-z0-9_\-\x1b\[\];?]*$/.test(tail);
 
 type Line = { type: string; [k: string]: unknown };
 
@@ -67,13 +83,14 @@ export interface ClaudeProviderOptions {
 /**
  * Where `claude setup-token` runs: the host's `claude` when there is one, else (a server install has no npm and no Claude Code on
  * its PATH) the agent image, which has it: `docker run --rm -it --entrypoint claude <image> setup-token`. Nothing is mounted and no
- * credential is passed in. Undefined: neither, so the owner is asked to paste a token.
+ * credential is passed in. `--log-driver=none`: the printed token must not reach the daemon's log driver (journald, syslog…), which
+ * keeps it after --rm (#191). Undefined: neither, so the owner is asked to paste a token.
  * Both programs are given as absolute paths (`claudeBin`, `dockerBin`): under `sudo` the PATH is root's secure_path, which has
  * neither Orcie's private Node nor the user's ~/.local/bin (#213). Without one, the bare name is used.
  */
 export function signInCommand(o: { claudeBin?: string; dockerBin?: string; image?: string }): { cmd: string; args: string[] } | undefined {
   if (o.claudeBin) return { cmd: o.claudeBin, args: ["setup-token"] };
-  if (o.image) return { cmd: o.dockerBin ?? "docker", args: ["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint", "claude", o.image, "setup-token"] };
+  if (o.image) return { cmd: o.dockerBin ?? "docker", args: ["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none", "--entrypoint", "claude", o.image, "setup-token"] };
   return undefined;
 }
 
@@ -111,7 +128,7 @@ const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args
     // Show text at once (a prompt has no newline), but hold back anything that may be, or become, a token.
     const at = pending.lastIndexOf("sk-ant");
     let keep = "";
-    if (at >= 0) { const run = /^sk-ant[A-Za-z0-9_-]*/.exec(pending.slice(at))![0]; if (at + run.length === pending.length) { keep = pending.slice(at); pending = pending.slice(0, at); } }
+    if (at >= 0) { if (mayContinueToken(pending.slice(at))) { keep = pending.slice(at); pending = pending.slice(0, at); } }
     else for (let k = 5; k >= 1; k--) if (pending.endsWith("sk-ant".slice(0, k))) { keep = pending.slice(-k); pending = pending.slice(0, -k); break; }
     if (pending) echo(pending);
     pending = keep;

@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { claudeSignInPlan, signInImage, createClaudeProvider, locateBin, redactTokens, signInCommand } from "../../src/adapters/claude-provider.js";
+import { claudeSignInPlan, signInImage, createClaudeProvider, extractToken, locateBin, redactTokens, signInCommand } from "../../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 
 let dir = "";
@@ -14,7 +14,7 @@ const TOKEN = `sk-ant-oat01-${"Zq9".repeat(20)}`;
 describe("claude sign-in where the CLI is missing", () => {
   it("uses the host CLI when there is one, the agent image when not, nothing when neither", () => {
     expect(signInCommand({ claudeBin: "/home/u/.local/bin/claude", image: "orcie-agent:1" })).toEqual({ cmd: "/home/u/.local/bin/claude", args: ["setup-token"] });
-    expect(signInCommand({ dockerBin: "/usr/bin/docker", image: "orcie-agent:0.1.123" })).toEqual({ cmd: "/usr/bin/docker", args: ["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint", "claude", "orcie-agent:0.1.123", "setup-token"] });
+    expect(signInCommand({ dockerBin: "/usr/bin/docker", image: "orcie-agent:0.1.123" })).toEqual({ cmd: "/usr/bin/docker", args: ["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none", "--entrypoint", "claude", "orcie-agent:0.1.123", "setup-token"] });
     expect(signInCommand({})).toBeUndefined();
   });
 
@@ -40,7 +40,7 @@ describe("claude sign-in where the CLI is missing", () => {
     // The stub stands in for the docker binary: same arguments, found by path.
     await createClaudeProvider({ runtime: {} as never, credentials, agentToken: () => undefined, signInCmd: { cmd: stub, args: plan.args } }).signIn();
     expect(credentials.get("provider", "claude")).toBe(TOKEN);
-    expect(readFileSync(argsFile, "utf8").trim().split("\n")).toEqual(["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint", "claude", "orcie-agent:test", "setup-token"]);
+    expect(readFileSync(argsFile, "utf8").trim().split("\n")).toEqual(["run", "--rm", "-it", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none", "--entrypoint", "claude", "orcie-agent:test", "setup-token"]);
     expect(logged.join("\n")).not.toContain(TOKEN);
   });
 
@@ -117,5 +117,43 @@ describe("claude sign-in where the CLI is missing", () => {
     expect(signInImage({ mode: "docker", image: "my/agent:1" }, "orcie-agent:0.1.9")).toBe("my/agent:1");
     expect(signInImage({ mode: "fake", image: "orcie-agent:1" }, "orcie-agent:0.1.9")).toBeUndefined();
     expect(signInImage(undefined, "orcie-agent:0.1.9")).toBeUndefined();
+  });
+  // QA-1 [automapal-orcie-be]: a TTY wraps the 108-character token at the terminal's width; Ink may style it.
+  const WIDE = `sk-ant-oat01-${"Ab3dE_f-9".repeat(11)}`;
+  const wrapped = (t: string, at: number, br: string) => `\x1b[1m${t.slice(0, at)}\x1b[22m${br}\x1b[1m${t.slice(at)}\x1b[22m`;
+
+  it("QA-1: a token wrapped across lines, with styling, is stored whole and no line of it is shown (#191)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-csi-"));
+    const stub = join(dir, "docker");
+    const out = `Your OAuth token (valid for 1 year):\r\n\r\n${wrapped(WIDE, 80, "\r\n")}\r\n\r\nStore this token securely.\r\n`;
+    writeFileSync(join(dir, "out"), out);
+    writeFileSync(stub, `#!/bin/sh\nhead -c 60 "${join(dir, "out")}"\nsleep 0.2\ntail -c +61 "${join(dir, "out")}"\n`);
+    chmodSync(stub, 0o755);
+    const credentials = openFileCredentials(dir, "default");
+    const shown: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation(((c: unknown) => { shown.push(String(c)); return true; }) as never);
+    await createClaudeProvider({ runtime: {} as never, credentials, agentToken: () => undefined, signInCmd: { cmd: stub, args: [] } }).signIn();
+    expect(credentials.get("provider", "claude")).toBe(WIDE);
+    const all = shown.join("");
+    expect(all).not.toContain(WIDE.slice(80, 100));
+    expect(all).not.toContain(WIDE.slice(13, 33));
+    expect(all).toContain("Store this token securely.");
+  });
+
+  it("QA-1: extraction joins only whole token lines, and a fragment that is no subscription token falls back to the paste prompt", async () => {
+    expect(extractToken(wrapped(WIDE, 40, "\n  "))).toBe(WIDE);
+    expect(extractToken(`${WIDE}\nStore this token securely.`)).toBe(WIDE);
+    expect(extractToken(`${WIDE}\n\nDone\n`)).toBe(WIDE);
+    expect(extractToken("sk-ant-api03-abcdefghijklmnopqrstuvwxyz")).toBeUndefined();
+    expect(redactTokens(`x ${wrapped(WIDE, 80, "\r\n")}\r\nnext line`)).toBe("x \x1b[1msk-ant-…(hidden)\x1b[22m\r\nnext line");
+    const credentials = openFileCredentials((dir = mkdtempSync(join(tmpdir(), "orcie-csi-"))), "default");
+    const askToken = vi.fn(async () => WIDE);
+    await createClaudeProvider({ runtime: {} as never, credentials, agentToken: () => undefined, runSignIn: async () => `key: sk-ant-api03-${"x".repeat(30)}\n`, askToken }).signIn();
+    expect(askToken).toHaveBeenCalled();
+    expect(credentials.get("provider", "claude")).toBe(WIDE);
+  });
+
+  it("QA-1: the image run sends nothing to Docker's log driver, which would keep the printed token after --rm (#191)", () => {
+    expect(signInCommand({ dockerBin: "docker", image: "orcie-agent:x" })!.args).toContain("--log-driver=none");
   });
 });
