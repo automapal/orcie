@@ -33,8 +33,8 @@ export function claudeProviderKeys(credentials: CredentialStore) {
     kind: () => undefined,
   };
 }
-/** Terminal escape sequences (CSI, OSC, other two-byte ESC) a TTY program such as the Claude CLI may put in its output. */
-const ANSI = String.raw`(?:\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_])`;
+/** Terminal escape sequences (CSI, OSC, charset selection such as ESC ( B, other two-byte ESC) a TTY program such as the Claude CLI may put in its output. */
+const ANSI = String.raw`(?:\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[(-+][ -~]|\x1b[@-Z\\-_])`;
 /**
  * #191: a token the terminal wrapped (a line break, maybe styling, then the rest of it on a line of its own). A continuation is a
  * whole line of token characters only, so prose on the next line ("Store this token…") is never taken for part of the token.
@@ -50,11 +50,27 @@ export const redactTokens = (text: string): string => text.replace(REDACT, "sk-a
  */
 export const extractToken = (output: string): string | undefined => {
   const m = new RegExp(String.raw`sk-ant-[A-Za-z0-9_-]+${WRAP}`).exec(output.replace(new RegExp(ANSI, "g"), ""));
-  const t = m && normalizeClaudeToken(m[0]);
-  return t && isClaudeToken(t) ? t : undefined;
+  if (!m) return undefined;
+  const t = normalizeClaudeToken(m[0]);
+  // #1019 [automapal-orcie-be]: a word on the line after a whole token ("Done") is the tool talking, not the token's last piece.
+  const lines = m[0].split("\n"), last = lines[lines.length - 1]!.trim(), before = normalizeClaudeToken(lines.slice(0, -1).join(""));
+  if (lines.length > 1 && /^[A-Z]?[a-z]{2,11}$/.test(last) && isClaudeToken(before)) return before;
+  return isClaudeToken(t) ? t : undefined;
 };
 /** True while the end of streamed output may still be (part of) a token: hold it back from the terminal until it is known. */
-const mayContinueToken = (tail: string): boolean => /^sk-ant[A-Za-z0-9_-]*[\sA-Za-z0-9_\-\x1b\[\];?]*$/.test(tail);
+const ANSI_ALL = new RegExp(ANSI, "g");
+/** An escape sequence cut off at the end of a chunk; the rest of it comes in the next one. */
+const ANSI_CUT = /\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?|[(-+])?$/;
+/**
+ * #1019 [automapal-orcie-be]: the tail from "sk-ant" is held, across as many chunks as it takes, while it may still be or grow a
+ * token: the token's own line, then only whole lines of token characters (a wrapped token), then a line not yet ended. It is let
+ * go once a line rules that out (prose, a blank line), so redacting it then hides the same text as redacting the whole output.
+ */
+const mayContinueToken = (tail: string): boolean => {
+  const lines = tail.replace(ANSI_ALL, "").replace(ANSI_CUT, "").replace(/\r/g, "").split("\n").map((l) => l.replace(/^[ \t]+|[ \t]+$/g, ""));
+  if (!/^sk-ant[A-Za-z0-9_-]*$/.test(lines[0]!)) return false;
+  return lines.every((l, i) => i === 0 || (i === lines.length - 1 ? /^[A-Za-z0-9_-]*$/ : /^[A-Za-z0-9_-]+$/).test(l));
+};
 
 type Line = { type: string; [k: string]: unknown };
 
