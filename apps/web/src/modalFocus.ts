@@ -31,7 +31,8 @@ export function trapTab(e: KeyboardEvent<HTMLElement>): void {
 export type ReturnFocusTo = RefObject<HTMLElement | null>;
 
 /** A control a keyboard or screen-reader user can be put back on: still in the page, shown, enabled, not inside a dialog. */
-function canFocus(el: HTMLElement | null | undefined): el is HTMLElement {
+/** Connected, enabled, shown and not behind an open modal: somewhere focus can go back to. */
+export function canFocus(el: HTMLElement | null | undefined): el is HTMLElement {
   return !!el && el.isConnected && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0 && !el.closest("[aria-modal=true]");
 }
 

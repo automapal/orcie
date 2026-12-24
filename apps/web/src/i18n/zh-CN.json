@@ -519,6 +519,7 @@
  "side.noMatches": "没有匹配项",
  "side.addExternal": "+ 添加外部智能体",
  "side.unread": " 条未读",
+ "side.unreadSr": "，{count} 条未读",
  "side.update.title": "Orcie 已更新：重新加载此页面即可使用新版本",
  "side.update": "有更新：重新加载",
  "side.tools": "工作区工具",
