@@ -26,6 +26,8 @@ export interface MessagePaneProps {
   hostOrg?: string | undefined;
   /** A message number from the address: scrolled to and marked on open. */
   highlightSeq?: number | undefined;
+  /** Changes each time a search hit asks for the addressed message to be shown and focused, also in the open conversation. */
+  focusRequest?: number | undefined;
   /** Seq of the first unread message when the conversation was opened; the "New" line goes before it. */
   newFromSeq?: number | undefined;
   emptyText?: string | undefined;
@@ -148,6 +150,20 @@ export function MessagePane(props: MessagePaneProps) {
     if (newFromSeq !== undefined && reveal(`[data-testid="new-divider"]`, "start")) return;
     toEnd();
   }, [conversationId, posts.length, highlightSeq, newFromSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // [automapal-orcie-fe] A search hit: show its message and put focus on it, once per request and once the message is in.
+  // Focus had fallen to the page (or gone back to the field that opened the switcher), and a hit in the conversation
+  // already open was not scrolled to at all (WCAG 2.4.3).
+  const focusDone = useRef<number | undefined>(undefined);
+  const { focusRequest } = props;
+  useLayoutEffect(() => {
+    if (focusRequest === undefined || focusDone.current === focusRequest || highlightSeq === undefined) return;
+    const row = scroller.current?.querySelector<HTMLElement>(`[data-testid="message"][data-seq="${highlightSeq}"]`);
+    if (!row) return;
+    focusDone.current = focusRequest;
+    row.scrollIntoView?.({ block: "center" });
+    row.focus({ preventScroll: true });
+  }, [focusRequest, highlightSeq, posts.length]);
 
   // New messages at the end: follow when at the end, otherwise count them and leave the view alone. The viewer's own
   // sends always bring the view to the end.
