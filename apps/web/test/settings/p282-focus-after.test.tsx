@@ -29,6 +29,13 @@ describe("#282 useFocusAfter", () => {
     act(() => showChild(true));
     await waitFor(() => expect(screen.getByTestId("target")).toHaveFocus());
   });
+  it("a child-drawn target that comes in late (a loaded machine, more than a few dozen frames) still gets focus", async () => {
+    render(<Owner><Child /></Owner>);
+    act(() => { ask(TO); screen.getByTestId("rerender").click(); (document.activeElement as HTMLElement).blur(); });
+    await frames(45);
+    act(() => showChild(true));
+    await waitFor(() => expect(screen.getByTestId("target")).toHaveFocus());
+  });
   it("focus on an aria-disabled control (the pressed button) stays", async () => {
     render(<Owner><Child /></Owner>);
     act(() => showChild(true));

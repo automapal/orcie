@@ -42,10 +42,11 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
   useEffect(() => {
     if (attempt()) return;
     // #282 [automapal-orcie-fe-2]: the target can come in with a render of a child only (this effect doesn't run then), so
-    // keep looking for a few frames too (release 24976e8: focus stayed off the switch after an ask-grant).
-    let n = 0;
+    // keep looking each frame too (release 24976e8: focus stayed off the switch after an ask-grant). A time budget, not a
+    // frame count: on a loaded machine the switch can stay busy for longer than a few dozen frames.
+    const until = performance.now() + RETRY_MS;
     let id = 0;
-    const next = () => { if (!attempt() && ++n < RETRY_FRAMES) id = requestAnimationFrame(next); };
+    const next = () => { if (!attempt() && performance.now() < until) id = requestAnimationFrame(next); };
     id = requestAnimationFrame(next);
     return () => cancelAnimationFrame(id);
   });
@@ -53,4 +54,4 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
   return useCallback((to: FocusTo) => { want.current = to; }, []);
 }
 
-const RETRY_FRAMES = 30;
+const RETRY_MS = 5_000;
