@@ -188,10 +188,11 @@ export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, 
         {linked.length > 0 ? <ul className="invite-list">{linked.map((n) => <li key={n} className="admin-ok" data-testid="invite-linked"><b>{n}</b>: {INVITE_TEXT.linked}</li>)}</ul> : null}
         <div className="row">
           <input id="invite-name" data-testid="invite-name" value={name} maxLength={NAME_MAX} placeholder={INVITE_TEXT.placeholder} autoComplete="off" autoCapitalize="none" spellCheck={false}
+            aria-invalid={error !== undefined} aria-describedby={error ? "invite-form-error" : undefined}
             onChange={(e) => { setName(e.target.value.toLowerCase()); setError(undefined); }} />
           <button type="submit" className="primary" data-testid="invite-send" disabled={busy || name.trim() === ""}>{busy ? tr("invite.inviting") : INVITE_TEXT.button}</button>
         </div>
-        {error ? <p className="error" role="alert" data-testid="invite-form-error">{error}</p> : null}
+        {error ? <p className="error" role="alert" id="invite-form-error" data-testid="invite-form-error">{error}</p> : null}
       </form>
       {incoming.length > 0 ? <ul className="invite-list">{incoming.map((i) => <IncomingInvite key={i.id} invite={i} api={api} publicAddress={publicAddress} onDone={() => void load()} onSignedOut={onSignedOut} />)}</ul> : null}
       {out.length > 0 ? <ul className="invite-list">{out.map((i) => <OutgoingInvite key={i.id} invite={i} api={api} publicAddress={publicAddress} onDone={() => void load()} onSignedOut={onSignedOut} />)}</ul> : null}

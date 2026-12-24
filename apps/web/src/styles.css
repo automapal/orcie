@@ -951,7 +951,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .pair-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .pair-status { font-size: 13px; }
 .pair-status.on { color: #1a7f37; }
-.pair-status.todo { color: color-mix(in srgb, var(--warn) 70%, var(--fg)); }
+.pair-status.todo { color: var(--warn-text); } /* #287 [automapal-orcie-fe-3]: the warn mix read 3.96:1 on white */
 .pair-section button:not(.link), .pair-panel button:not(.link) { font: inherit; min-height: 36px; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .pair-section button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .pair-section button:disabled { opacity: .5; cursor: default; }

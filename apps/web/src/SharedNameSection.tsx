@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { t, useT } from "./i18n";
+import { useFocusAfter } from "./focusAfter";
 
 export const SHARED_NAME_MAX = 60;
 // D140: read in the current language each time (getters); the English is the same as before.
@@ -23,6 +24,7 @@ export function SharedNameSection({ api, onSignedOut }: { api: Api; onSignedOut:
   const [stored, setStored] = useState<string | undefined | null>(null); // null: loading; undefined: not served
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const focusAfter = useFocusAfter();
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const fail = useCallback((e: unknown) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
@@ -53,11 +55,11 @@ export function SharedNameSection({ api, onSignedOut }: { api: Api; onSignedOut:
         <p className="admin-sub" id="shared-name-help">{SHARED_NAME_TEXT.help}</p>
         <div className="row">
           <input id="shared-name-input" data-testid="shared-name-input" type="text" autoComplete="off" spellCheck={false} placeholder={tr("settings.sharedName.placeholder")}
-            aria-describedby="shared-name-help" aria-invalid={tooLong} value={draft} disabled={busy} onChange={(e) => { setDraft(e.target.value); setNote(undefined); }} />
+            aria-describedby={tooLong ? "shared-name-help shared-name-long" : "shared-name-help"} aria-invalid={tooLong} value={draft} disabled={busy} onChange={(e) => { setDraft(e.target.value); setNote(undefined); }} />
           <button type="submit" className="primary" data-testid="shared-name-save" disabled={busy || tooLong || next === stored}>{tr("settings.sharedName.save")}</button>
-          {stored ? <button type="button" data-testid="shared-name-clear" disabled={busy} onClick={() => void save("")}>{tr("settings.sharedName.clear")}</button> : null}
+          {stored ? <button type="button" data-testid="shared-name-clear" disabled={busy} onClick={() => { focusAfter({ testid: "shared-name-input" }); void save(""); }}>{tr("settings.sharedName.clear")}</button> : null}
         </div>
-        {tooLong ? <p className="error" role="alert" data-testid="shared-name-long">{SHARED_NAME_TEXT.tooLong}</p> : null}
+        {tooLong ? <p className="error" role="alert" id="shared-name-long" data-testid="shared-name-long">{SHARED_NAME_TEXT.tooLong}</p> : null}
       </form>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="shared-name-note">{note.text}</p> : null}
     </>

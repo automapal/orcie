@@ -55,11 +55,11 @@ function ShareRow({ a, peerName, busy, onShare, onUnshare, onBudget }: {
       </label>
       <label className="share-budget">{tr("peerShare.budget")}
         <input type="text" inputMode="numeric" data-testid="share-budget" value={draft} maxLength={3} size={4} disabled={busy}
-          aria-invalid={pct === undefined} onChange={(e) => setDraft(e.target.value)} />
+          aria-invalid={pct === undefined} aria-describedby={pct === undefined ? `share-budget-bad-${a.agentId}` : undefined} onChange={(e) => setDraft(e.target.value)} />
         %
       </label>
       {a.shared && changed ? <button type="button" data-testid="share-budget-save" disabled={busy} onClick={() => onBudget(pct)}>{tr("peerShare.save")}</button> : null}
-      {pct === undefined ? <span className="error" data-testid="share-budget-bad">{tr("peerShare.err.pct", { max: "100" })}</span> : null}
+      {pct === undefined ? <span className="error" id={`share-budget-bad-${a.agentId}`} data-testid="share-budget-bad">{tr("peerShare.err.pct", { max: "100" })}</span> : null}
     </li>
   );
 }
@@ -148,13 +148,13 @@ export function PeerBudgetField({ api, agentId, onSignedOut }: { api: Api; agent
       <label htmlFor={`peer-budget-${agentId}`}>{tr("peerBudget.label")}</label>
       <div className="peer-budget-row">
         <input id={`peer-budget-${agentId}`} type="text" inputMode="numeric" data-testid="peer-budget-input" value={draft} maxLength={2} size={3} disabled={busy || saved === undefined}
-          aria-invalid={pct === undefined} onChange={(e) => { setDraft(e.target.value); setNote(false); }}
+          aria-invalid={pct === undefined} aria-describedby={pct === undefined && saved !== undefined ? `peer-budget-bad-${agentId}` : undefined} onChange={(e) => { setDraft(e.target.value); setNote(false); }}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void save(); } }} />
         <span aria-hidden="true">%</span>
         <button type="button" data-testid="peer-budget-save" onClick={() => void save()} disabled={busy || pct === undefined || pct === saved}>{tr("peerShare.save")}</button>
       </div>
       <p className="hint">{tr("peerBudget.hint")}</p>
-      {pct === undefined && saved !== undefined ? <p className="error" data-testid="peer-budget-bad">{tr("peerShare.err.pct", { max: String(max) })}</p> : null}
+      {pct === undefined && saved !== undefined ? <p className="error" id={`peer-budget-bad-${agentId}`} data-testid="peer-budget-bad">{tr("peerShare.err.pct", { max: String(max) })}</p> : null}
       {note ? <p className="admin-ok" role="status" data-testid="peer-budget-saved">{tr("peerBudget.saved")}</p> : null}
       {error ? <p className="error" role="alert" data-testid="peer-budget-error">{error}</p> : null}
     </div>
