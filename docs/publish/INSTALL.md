@@ -98,6 +98,14 @@ curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh
 sudo orcie setup
 ```
 
+Where GitHub can't be reached, the installer falls back to the Orcie mirror by itself. To use the mirror from the start
+(what it checks, and the key to compare, are under [Mainland China](#mainland-china-where-github-cant-be-reached)):
+
+```sh
+curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo ORCIE_MIRROR=automapal sh
+sudo orcie setup
+```
+
 Run as root, the installer puts Orcie in `/opt/orcie` and the command in `/usr/local/bin`, and says so. Plain
 `sudo orcie setup` on Linux is the server setup (D147), always headless; `--server` is the same, and `--name=<name>`
 and `--port=<port>` (default 8088) are optional. To check the release yourself
