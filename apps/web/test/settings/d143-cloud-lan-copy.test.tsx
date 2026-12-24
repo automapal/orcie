@@ -70,6 +70,9 @@ describe("copy on plain http", () => {
   });
   it("#167: gives focus back to the Copy button after the textarea fallback, also when it fails", async () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+    // jsdom's select() leaves focus where it was, while browsers move it to the textarea; make select() focus like a browser
+    // does, or this test would pass without the fix (the e2e a11y-home-signin-focus.spec.ts checks it in Chromium too).
+    const sel = vi.spyOn(HTMLTextAreaElement.prototype, "select").mockImplementation(function (this: HTMLTextAreaElement) { this.focus(); });
     const btn = document.createElement("button"); document.body.appendChild(btn); btn.focus();
     Object.defineProperty(document, "execCommand", { value: () => true, configurable: true });
     await copyText("orcie signin");
@@ -77,7 +80,8 @@ describe("copy on plain http", () => {
     Object.defineProperty(document, "execCommand", { value: () => false, configurable: true });
     await expect(copyText("x")).rejects.toThrow();
     expect(document.activeElement).toBe(btn);
-    btn.remove();
+    expect(sel).toHaveBeenCalledTimes(2);
+    sel.mockRestore(); btn.remove();
   });
   it("rejects when neither way works, so the caller shows its own fallback", async () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });

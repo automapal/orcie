@@ -69,8 +69,8 @@ test.describe("#167 Home + sign-in keyboard focus", () => {
     await page.context().addCookies((await srv.owner()).cookies);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${srv.base()}/`);
-    await expect(page.getByTestId("get-started")).toBeVisible();
-    await page.waitForTimeout(300);
-    expect(await focusedId(page)).toBe("body");
+    await expect(page.getByTestId("gs-step").first()).toBeVisible(); // the checklist has rendered its steps
+    await expect.poll(() => focusedId(page)).toBe("body");
+    await expect(page.getByTestId("gs-title")).not.toBeFocused();
   });
 });

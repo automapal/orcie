@@ -1,4 +1,5 @@
 import { useRoomRequestCount } from "./RoomApply";
+import { useFocusAfter } from "./focusAfter";
 import { reloadInto, type SwitcherProps } from "./sessions";
 import { unarchived } from "./archived";
 import { parseAccount, type AccountView } from "./account";
@@ -934,9 +935,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // Phone only: Home is the sidebar, so the checklist opens over it from the "Get started" row, and Back closes it.
   const [homeOnPhone, setHomeOnPhone] = useState(false);
   // #167: Back from the phone's checklist puts focus on the "Get started" row that opened it, not on <body>.
+  const focusAfter = useFocusAfter();
   const closeGsPhone = () => {
     setHomeOnPhone(false);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-testid=gs-phone]")?.focus());
+    focusAfter({ testid: "gs-phone" }); // #167: Back on the phone checklist returns focus to its sidebar row
   };
   useEffect(() => { if (location.kind !== "home") setHomeOnPhone(false); }, [location.kind]);
   function goHome() {
