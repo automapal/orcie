@@ -273,7 +273,6 @@ describe("ToolSearch and how stream calls end (owner's HR report, 0.0.52)", () =
 describe("agent service: turn pings (D61)", () => {
   let server: ReturnType<typeof createAgentService> | undefined;
   afterEach(() => { server?.close(); server = undefined; });
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   async function start(runner: TurnFn, more: { maxTurns?: number } = {}) {
     server = createAgentService({ token: TOKEN, runner: withDecide(runner, toolAllowed), pingMs: 40, ...more }); server.listen(0, "127.0.0.1"); await once(server, "listening");
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -281,8 +280,18 @@ describe("agent service: turn pings (D61)", () => {
   const post = (url: string, signal?: AbortSignal) => fetch(`${url}/turn`, { method: "POST", ...(signal ? { signal } : {}), headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ prompt: "x", model: "m" }) });
 
   it("sends pings through a quiet stretch, between the turn's own lines, and stops when the turn ends", async () => {
-    const url = await start(async function* () { yield { type: "session", id: "s-1" }; await sleep(220); yield { type: "text", text: "done" }; });
-    const lines = (await (await post(url)).text()).trim().split("\n").map((l) => JSON.parse(l) as { type: string });
+    // The turn stays quiet until the test has read 3 pings off the stream (an awaited signal, not a sleep), so a slow
+    // host can delay the pings but can't make the turn end before they are sent.
+    let quietOver!: () => void; const quiet = new Promise<void>((r) => (quietOver = r));
+    const url = await start(async function* () { yield { type: "session", id: "s-1" }; await quiet; yield { type: "text", text: "done" }; });
+    const reader = (await post(url)).body!.getReader(), dec = new TextDecoder();
+    let text = "";
+    for (;;) {
+      const r = await reader.read(); if (r.done) break;
+      text += dec.decode(r.value, { stream: true });
+      if (text.split("\n").filter((l) => l === '{"type":"ping"}').length >= 3) quietOver();
+    }
+    const lines = text.trim().split("\n").map((l) => JSON.parse(l) as { type: string });
     const real = lines.filter((l) => l.type !== "ping");
     expect(real).toEqual([{ type: "session", id: "s-1" }, { type: "text", text: "done" }]);
     expect(lines.filter((l) => l.type === "ping").length).toBeGreaterThanOrEqual(3);
@@ -292,9 +301,10 @@ describe("agent service: turn pings (D61)", () => {
 
   it("a turn waiting for a slot gets its answer started at once, and pings while it waits", async () => {
     let free!: () => void; const gate = new Promise<void>((r) => (free = r));
-    const url = await start(async function* (i) { yield { type: "session", id: "s" }; if (i.prompt === "x") await gate; yield { type: "text", text: "ok" }; }, { maxTurns: 1 });
+    let inTurn!: () => void; const firstHasSlot = new Promise<void>((r) => (inTurn = r));
+    const url = await start(async function* (i) { inTurn(); yield { type: "session", id: "s" }; if (i.prompt === "x") await gate; yield { type: "text", text: "ok" }; }, { maxTurns: 1 });
     const first = post(url);
-    await sleep(30);
+    await firstHasSlot; // the first turn holds the only slot (awaited, not a sleep: a slow host could let the second in first)
     const second = await post(url); // the slot is taken: before D61 its headers waited for the slot
     expect(second.status).toBe(200);
     const reader = second.body!.getReader();
