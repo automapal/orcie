@@ -75,6 +75,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   testCloudKeep: "tests only: the in-process cloud's state across a restart; production has no in-process cloud",
   cloudSignIn: "test injection; production builds the real client with the pinned root (cloudWiring)",
   fakeScript: "test injection; works only with test login",
+  gitlabFetch: "test injection (#1017, [automapal-orcie-be-3]): a fake GitLab for the D73 token check; production uses the global fetch",
   restricted: "C3/C4: set by the peer DM store once C3 lands; tests set it to exercise the router's restricted turn",
   peerTimers: "default on",
   pendingSweepMs: "test-only: retry sweep period (default 30 s)",
