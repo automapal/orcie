@@ -189,14 +189,17 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
 
   // The agent's browser runs only under the orcie-browser AppArmor profile (D58). On a Linux host with AppArmor, load it now (root, the
   // file checked against the shipped hash first); the unit reloads it at every start. No AppArmor: nothing to do, doctor says so.
-  if (io.exists("/sys/kernel/security/apparmor") && !(await step(`browser AppArmor profile ${APPARMOR_FILE}`, async () => {
+  // QA-2 [automapal-orcie-be]: every outcome is a line of its own, so the closing note goes by whether it loaded (step() is true for all).
+  let loaded = false;
+  if (io.exists("/sys/kernel/security/apparmor") && (await step(`browser AppArmor profile ${APPARMOR_FILE}`, async () => {
     const src = `${io.root}/${BROWSER_PROFILE_FILE}`;
     const bytes = io.read(src);
     if (bytes === undefined) return "missing  (the browser stays off; reinstall Orcie)";
     if (createHash("sha256").update(bytes).digest("hex") !== BROWSER_PROFILE_SHA256) return "refused  (differs from the shipped profile; reinstall Orcie)";
     if (io.read(APPARMOR_FILE) !== bytes) io.write(APPARMOR_FILE, bytes, 0o644);
-    return (await sh("apparmor_parser", ["-r", APPARMOR_FILE])) ? "loaded  " : "failed  (the browser stays off; run `sudo apparmor_parser -r " + APPARMOR_FILE + "`)";
-  }))) say("The browser profile was not loaded; agents answer with their browser off.");
+    loaded = await sh("apparmor_parser", ["-r", APPARMOR_FILE]);
+    return loaded ? "loaded  " : "failed  (the browser stays off; run `sudo apparmor_parser -r " + APPARMOR_FILE + "`)";
+  })) && !loaded) say("The browser profile was not loaded; agents answer with their browser off.");
 
   // (5) the D86 headless steps, as the service user: AI sign-in, the build check, and the name when given
   const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, ...args], { inherit: true });

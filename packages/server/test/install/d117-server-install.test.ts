@@ -402,6 +402,7 @@ describe("the browser's AppArmor profile on a Linux server", () => {
     expect(w.files.get(APPARMOR_FILE)).toBe(real);
     const load = w.ran.indexOf(`apparmor_parser -r ${APPARMOR_FILE}`);
     expect(load).toBeGreaterThan(-1); expect(load).toBeLessThan(w.ran.indexOf("systemctl enable --now orcie.service"));
+    expect(w.out.join("\n")).not.toContain("The browser profile was not loaded");
   });
   it("a profile that differs from the shipped hash is never written or loaded", async () => {
     const w = world({ files: { "/sys/kernel/security/apparmor": "", [src]: real + "\n# extra" } });
@@ -409,6 +410,7 @@ describe("the browser's AppArmor profile on a Linux server", () => {
     expect(w.files.has(APPARMOR_FILE)).toBe(false);
     expect(w.ran.some((c) => c.startsWith("apparmor_parser"))).toBe(false);
     expect(w.out.join("\n")).toMatch(/refused.*differs from the shipped profile/);
+    expect(w.out.join("\n")).toContain("The browser profile was not loaded"); // QA-2 [automapal-orcie-be]: the closing note was never said
   });
   it("no AppArmor on the host: nothing is written or run", async () => {
     const w = world({ files: { [src]: real } });
