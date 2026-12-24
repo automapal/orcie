@@ -35,7 +35,7 @@ ARG TARGETARCH
 COPY tools/fetch-codex.sh tools/versions.env /tools/
 # Code mode (D65; the luna models are code-mode only) runs its JavaScript in this companion binary, which Codex looks for next
 # to its own executable. Without it every exec call fails with "codex-code-mode-host not found".
-RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in amd64) a=x64 ;; arm64) a=arm64 ;; *) echo "unsupported architecture" >&2; exit 1 ;; esac \
+RUN sh /tmp/docker-mirrors.sh && case "${TARGETARCH:-$(dpkg --print-architecture)}" in amd64) a=x64 ;; arm64) a=arm64 ;; *) echo "unsupported architecture" >&2; exit 1 ;; esac \
  && bin="$(/tools/fetch-codex.sh "$a" /fetch)" && install -m 0755 "$bin" /codex \
  && install -m 0755 "$(dirname "$bin")/codex-code-mode-host" /codex-code-mode-host
 
