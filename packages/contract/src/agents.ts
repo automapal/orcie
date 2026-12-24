@@ -536,6 +536,14 @@ export interface McpConnectorView {
  *   `AIza…`, a JWT). Other bare strings stay: there is no telling a random-looking token from a random-looking name.
  * QA-1 on #191 [automapal-orcie-be]: a well-known token is hidden anywhere in an arg too, `NAME=` may start with the secret word
  * (`PASSWORD=x`) or follow a flag (`--env=PASSWORD=x`), and a scheme-less login's password may contain "@".
+ * QA-2 on #191 [automapal-orcie-be]: also hidden are
+ * - a dotted or dashed name (`--set api.key=x`, `--set=github.token=x`, `api-key=x`);
+ * - a flag or `NAME=` inside an arg that holds a command line or script (`sh -c "cmd --token x"`, `X=1\nAPI_KEY=x`), after a
+ *   space, newline, `;`, `&`, `|` or `(`; a quoted value goes whole, a value that starts with "-" stays (it may be the next flag);
+ * - each string in a JSON array under a secret key (`{"tokens":["a","b"]}`), and a single-quoted dict value (`{'token':'x'}`);
+ * - the body of a PEM private key (`-----BEGIN … PRIVATE KEY-----`), the BEGIN and END lines kept;
+ * - `npm_…`, `hf_…`, `ASIA…` (AWS temporary keys) and `xapp-…` (Slack app tokens).
+ * `NAME = value` with spaces around "=" stays: it reads as prose as often as a setting.
  */
 export const ARG_HIDDEN = "***";
 export interface HideArgSecretsOptions {
@@ -549,7 +557,16 @@ const SECRET_FLAG_EQ = new RegExp(`^(-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0
 // QA-1 on #191 [automapal-orcie-be]: the name may start with the secret word (`PASSWORD=x`, `TOKEN=x`), not only contain it.
 // #191 [automapal-orcie-be]: a name that starts with the word needs a boundary after it (`PASSWORD=`, `TOKEN_2=`, `KEY_ID=`), so
 // `AUTHOR=`, `KEYBOARD=` and `TOKENIZER=` stay shown, as on main.
-const SECRET_ASSIGN = new RegExp(`^((?:[A-Za-z_][A-Za-z0-9_]*${SECRET_WORD}[A-Za-z0-9_]*|${SECRET_WORD}(?:[_0-9][A-Za-z0-9_]*)?)=)[\\s\\S]+$`, "i");
+// QA-2 on #191: the name may hold "." and "-" (`api.key=`, `github.token=`, `api-key=`), as helm's `--set` and git's `-c` take.
+const SECRET_NAME = `(?:[A-Za-z_][A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0-9_.-]*|${SECRET_WORD}(?:[_.0-9-][A-Za-z0-9_.-]*)?)`;
+const SECRET_ASSIGN = new RegExp(`^(${SECRET_NAME}=)[\\s\\S]+$`, "i");
+// QA-2 on #191: a flag or `NAME=` inside a command line or script held in one arg. The value: quoted whole, or up to a space or
+// `; & | )`; one that starts with "-" stays.
+const INLINE_START = "(^|[\\s;&|(])";
+const INLINE_VALUE = "(?!-)('[^']*'|\"[^\"]*\"|[^\\s;&|)'\"]+)";
+const INLINE_FLAG = new RegExp(`${INLINE_START}(-{1,2}[A-Za-z0-9_.-]*${SECRET_WORD}[A-Za-z0-9_.-]*(?:=|[ \\t]+))${INLINE_VALUE}`, "gi");
+const INLINE_ASSIGN = new RegExp(`${INLINE_START}(${SECRET_NAME}=)${INLINE_VALUE}`, "gi");
+const unquote = (v: string) => (/^(['"])[\s\S]*\1$/.test(v) ? v.slice(1, -1) : v);
 // `Name: value` (an optional `--flag=` before it), the name with a secret word or "cookie"; `:` then `//` is a URL's, not a header's.
 const SECRET_HEADER = new RegExp(`^((?:-{1,2}[A-Za-z0-9_.-]+=)?[A-Za-z0-9_-]*(?:${SECRET_WORD}|cookie)[A-Za-z0-9_-]*\\s*:(?!//)\\s*)\\S[\\s\\S]*$`, "i");
 // #885: what reads as the next flag rather than a value that starts with "-".
@@ -563,10 +580,16 @@ const hideUrls = (a: string) => a.replace(URL_IN_ARG, (_m, scheme: string, user:
 // QA-1 on #191: the password runs to the last "@" (`u:p@ss@host` hides `u:p@ss`), as a URL's login does.
 const SCHEMELESS_LOGIN = /(^|=)[^\s:/@=]+:[^\s/]+@(?=[A-Za-z0-9[])/;
 const JSON_SECRET = new RegExp(`("[^"]*(?:${SECRET_WORD}|cookie)[^"]*"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"`, "gi");
+// QA-2 on #191: a single-quoted dict (`{'token':'x'}`, Python's repr) and each string of an array under such a key.
+const JSON_SECRET_SQ = new RegExp(`('[^']*(?:${SECRET_WORD}|cookie)[^']*'\\s*:\\s*)'(?:[^'\\\\]|\\\\.)*'`, "gi");
+const JSON_SECRET_ARRAY = new RegExp(`("[^"]*(?:${SECRET_WORD}|cookie)[^"]*"\\s*:\\s*\\[)([^\\]]*)\\]`, "gi");
+const JSON_STRING = /"((?:[^"\\]|\\.)*)"/g;
+// QA-2 on #191: a PEM private key's body; the BEGIN and END lines stay, so the view still says what was there.
+const PEM_KEY = /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)([\s\S]*?)(-----END [A-Z0-9 ]*PRIVATE KEY-----)/g;
 // #191 [automapal-orcie-be]: a number or true/false under such a key (`{"token": 1234}`) is hidden too, as the string `"‹hidden›"`,
 // which JSON_SECRET then keeps as it is, so hiding twice changes nothing. `null` carries nothing and stays.
 const JSON_SECRET_BARE = new RegExp(`("[^"]*(?:${SECRET_WORD}|cookie)[^"]*"\\s*:\\s*)(-?\\d[\\d.eE+-]*|true|false)(?![\\w.+-])`, "gi");
-const KNOWN_TOKEN = /^(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abposr]-[\w-]{10,}|sk-[\w-]{16,}|[sr]k_(?:live|test)_\w{10,}|glpat-[\w-]{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|eyJ[\w-]+\.[\w-]+\.[\w-]+)$/;
+const KNOWN_TOKEN = /^(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abposr]-[\w-]{10,}|xapp-[\w-]{10,}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|sk-[\w-]{16,}|[sr]k_(?:live|test)_\w{10,}|glpat-[\w-]{20,}|A[KS]IA[0-9A-Z]{16}|AIza[\w-]{35}|eyJ[\w-]+\.[\w-]+\.[\w-]+)$/;
 // QA-1 on #191: the same tokens inside an arg (`X-Custom: ghp_…`, `--x=Bearer sk-…`, a JSON value under any key), as a whole
 // word: not after a letter, digit, "_", "-", "." or "/", so a path or name that merely contains "sk-" stays.
 const KNOWN_TOKEN_IN = new RegExp(`(?<![\\w./-])${KNOWN_TOKEN.source.slice(1, -1)}(?![\\w-])`, "g");
@@ -587,7 +610,10 @@ export function hideArgSecrets(args: readonly string[], opts: HideArgSecretsOpti
     if (kv && KNOWN_TOKEN.test(kv[2]!)) return `${kv[1]}${ARG_HIDDEN}`;
     const inner = kv && kv[1]!.startsWith("-") ? SECRET_ASSIGN.exec(kv[2]!) : null; // QA-1 on #191: `--env=PASSWORD=x`
     if (inner) return `${kv![1]}${inner[1]}${ARG_HIDDEN}`;
-    return hideUrls(a).replace(SCHEMELESS_LOGIN, `$1${ARG_HIDDEN}@`).replace(JSON_SECRET, `$1"${ARG_HIDDEN}"`).replace(JSON_SECRET_BARE, `$1"${ARG_HIDDEN}"`).replace(KNOWN_TOKEN_IN, ARG_HIDDEN);
+    return hideUrls(a.replace(PEM_KEY, `$1\n${ARG_HIDDEN}\n$3`)).replace(SCHEMELESS_LOGIN, `$1${ARG_HIDDEN}@`)
+      .replace(JSON_SECRET, `$1"${ARG_HIDDEN}"`).replace(JSON_SECRET_BARE, `$1"${ARG_HIDDEN}"`).replace(JSON_SECRET_SQ, `$1'${ARG_HIDDEN}'`)
+      .replace(JSON_SECRET_ARRAY, (_m, head: string, items: string) => `${head}${items.replace(JSON_STRING, `"${ARG_HIDDEN}"`)}]`)
+      .replace(INLINE_FLAG, `$1$2${ARG_HIDDEN}`).replace(INLINE_ASSIGN, `$1$2${ARG_HIDDEN}`).replace(KNOWN_TOKEN_IN, ARG_HIDDEN);
   });
 }
 /**
@@ -630,6 +656,10 @@ export function argSecretValues(args: readonly string[], opts: HideArgSecretsOpt
     // A bare number is masked in echoed text only from 4 characters on, so a short one (`"key_id": 2`) does not blank every "2" in the text;
     // true/false say nothing worth masking there.
     for (const m of a.matchAll(JSON_SECRET_BARE)) if (m[2]!.length >= 4 && !/^(?:true|false)$/i.test(m[2]!)) out.push(m[2]!);
+    for (const m of a.matchAll(JSON_SECRET_SQ)) out.push(m[0].slice(m[1]!.length + 1, -1));
+    for (const m of a.matchAll(JSON_SECRET_ARRAY)) for (const s of m[2]!.matchAll(JSON_STRING)) out.push(s[1]!);
+    for (const m of a.matchAll(PEM_KEY)) { out.push(m[2]!.trim()); for (const l of m[2]!.split(/\r?\n|\\n/)) out.push(l.trim()); }
+    for (const re of [INLINE_FLAG, INLINE_ASSIGN]) for (const m of a.matchAll(re)) out.push(m[3]!, unquote(m[3]!));
     for (const m of a.matchAll(KNOWN_TOKEN_IN)) out.push(m[0]);
   });
   return [...new Set(out.filter((v) => v && v !== ARG_HIDDEN))].sort((x, y) => y.length - x.length);
