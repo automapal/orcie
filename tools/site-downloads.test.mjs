@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { END, INSTALL, MACHINES, START, filesOf, latest, render, splice } from "./site-downloads.mjs";
+import { END, INSTALL, MACHINES, MIRROR, START, filesOf, latest, render, splice } from "./site-downloads.mjs";
 
 const REL = "https://github.com/automapal/orcie-releases/releases/download/v1.2.3/";
 const sum = (c) => c.repeat(64);
@@ -30,6 +30,8 @@ test("a full release: a button and a sha256 for each Linux server and the packag
   assert.doesNotMatch(html, /darwin|macOS|Mac\b|Windows/);
   assert.ok(html.includes(`<code>${INSTALL}</code>`));
   assert.equal(INSTALL, "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh\nsudo orcie setup");
+  assert.ok(html.includes(`<code>${MIRROR}</code>`)); // #186: the sudo mirror line, as on /download
+  assert.equal(MIRROR, "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo ORCIE_MIRROR=automapal sh");
   assert.ok(html.startsWith(START) && html.endsWith(END));
   assert.doesNotMatch(html, /<script|\son[a-z]+=|javascript:/i);
   assert.doesNotMatch(html, /No single binary/);
