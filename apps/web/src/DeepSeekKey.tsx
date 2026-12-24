@@ -7,7 +7,7 @@ import { useCallback, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { useT } from "./i18n";
 import { SecretInput, clearSecret } from "./SecretInput";
-import { useBusy } from "./Providers";
+import { onEscape, useBusy } from "./Providers";
 import { useFocusAfter } from "./focusAfter";
 
 export function DeepSeekKey({ api, onSignedIn, onSignedOut, label, startOpen = false }: { api: Api; onSignedIn: () => void; onSignedOut: () => void; /** #474: makes a new account with this label; the form opens at once. */ label?: string; startOpen?: boolean }) {
@@ -50,7 +50,7 @@ export function DeepSeekKey({ api, onSignedIn, onSignedOut, label, startOpen = f
     );
   }
   return (
-    <div className="provider-signin deepseek-signin" data-testid="deepseek-key-card">
+    <div className="provider-signin deepseek-signin" data-testid="deepseek-key-card" onKeyDown={onEscape(close)}>
       <p className="admin-sub">{tr("settings.providers.deepseek.steps")}</p>
       <SecretInput testId="deepseek-key" label={tr("settings.providers.deepseek.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} autoFocus />
       <div className="row">
