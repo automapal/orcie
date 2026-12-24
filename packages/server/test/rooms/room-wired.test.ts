@@ -22,7 +22,10 @@ async function instance(name: string) {
   const audit = async (kind: string) => ((await get(`/api/audit?kind=${kind}`)).entries as any[]).map((e) => e.detail as string);
   const upload = async (conversationId: string, bytes: Buffer, name: string) => j(await fetch(`${srv.url}/api/files?conversationId=${conversationId}`, { method: "POST", headers: { cookie, "x-csrf-token": csrf, "x-orcie-file-name": name, "content-type": "application/octet-stream" }, body: new Uint8Array(bytes) }));
   const raw = (path: string) => fetch(`${srv.url}${path}`, { headers: { cookie } });
-  return { srv, call, get, audit, upload, raw };
+  const service = { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` };
+  const ctl = (path: string) => fetch(`${srv.url}${path}`, { method: "POST", headers: service, body: "{}" });
+  const turns = async () => (await j(await fetch(`${srv.url}/api/test/turns`, { headers: service }))).turns as any[];
+  return { srv, call, get, audit, upload, raw, ctl, turns };
 }
 type I = Awaited<ReturnType<typeof instance>>;
 beforeEach(() => { dirs = []; servers = []; });
@@ -154,7 +157,7 @@ describe("C4 rooms over a real link", () => {
     await until(() => a.srv.roomsForTest!.tainting(shared, agent.id).tainted === false);
   });
 
-  it("C4 test 7 [automapal-orcie-be-3]: a room.reply that names our agent is posted with the org label, tainted, and still wakes nobody", async () => {
+  it("C4 test 7 [automapal-orcie-be-3]: a room.reply that names our agent is posted with the org label, tainted, and wakes no agent, even one it names", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const { aToB, bToA } = await pair(a, b);
     const shared = await room(a);
@@ -177,6 +180,38 @@ describe("C4 rooms over a real link", () => {
     // Control: the same @mention from the owner does wake it (this host's agents answer here at all).
     await post(a, `/api/conversations/${shared}/messages`, { text: `@${agent.name} go on`, clientMessageId: "o7" });
     await until(async () => (await msgs()).some((m) => m.senderRole === "agent" && m.senderName !== "Scout"));
+  });
+
+  it("C4 test 7 [automapal-orcie-be-2]: a room.reply still counts toward the #407 agent run, and naming our agent mid-turn queues no turn", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const shared = await room(a);
+    const agent = a.srv.store.agents()[0]!;
+    a.srv.roomsForTest!.share(shared, aToB);
+    b.srv.roomsForTest!.guest.isMirror = (roomId, peerId) => peerId === bToA && roomId === shared;
+    b.srv.roomsForTest!.guest.msg = () => undefined;
+    const link = b.srv.roomsForTest!.link();
+    link.sendAgents(bToA, shared, { add: [{ agentId: "scout", displayName: "Scout" }] });
+    await until(async () => (await a.audit("room.agent_joined")).length === 1);
+    const msgs = async () => ((await a.get(`/api/conversations/${shared}/messages`)).messages ?? []) as any[];
+    const ours = async () => (await msgs()).filter((m) => m.senderRole === "agent" && m.senderName !== "Scout");
+    const runs = async () => ((await a.get("/api/agents/activity?range=today")).agents as any[]).find((r) => r.agentId === agent.id)?.agentOnlyRuns ?? 0;
+    // The owner asks; our agent's turn is held open while three Scout replies that name it arrive.
+    expect((await a.ctl("/api/test/block")).status).toBeLessThan(300);
+    await post(a, `/api/conversations/${shared}/messages`, { text: `@${agent.name} go on`, clientMessageId: "r7" });
+    await until(async () => (await a.turns()).length === 1);
+    const texts = [`@${agent.name} one`, `${agent.name}: two`, "@here three"];
+    texts.forEach((text, i) => link.sendReply(bToA, { roomId: shared, agentId: "scout", text, inReplyTo: 1 + i }));
+    await until(async () => { const got = await msgs(); return texts.every((t) => got.some((m) => m.text === t)); });
+    expect(await runs()).toBe(0);
+    await a.ctl("/api/test/release");
+    await until(async () => (await ours()).length === 1);
+    // Our reply ends a run of 4 agent-only lines (3 remote + ours) since the owner spoke: AGENT_RUN_SENSE, so it is counted.
+    // Without the remote lines the run would be 1 and count nothing.
+    await until(async () => (await runs()) === 1);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(await a.turns()).toHaveLength(1); // the mentions mid-turn queued no second turn
+    expect(await ours()).toHaveLength(1);
   });
 
   it("the guest's first add is its acceptance: the share, made for 7 days, no longer lapses", async () => {
