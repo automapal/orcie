@@ -616,6 +616,9 @@ export function hideArgSecrets(args: readonly string[], opts: HideArgSecretsOpti
       .replace(INLINE_FLAG, `$1$2${ARG_HIDDEN}`).replace(INLINE_ASSIGN, `$1$2${ARG_HIDDEN}`).replace(KNOWN_TOKEN_IN, ARG_HIDDEN);
   });
 }
+// Follow-up to #962 [automapal-orcie-be]: a value shorter than this is only hidden in the view, not masked in echoed text, so a
+// short one (`--keyboard-layout us`, `"key_id": 2`, a URL's `#f`) does not blank every "us", "2" or "f" in a connector's error.
+const ARG_VALUE_MIN = 4;
 /**
  * #191 [automapal-orcie-be-3]: the values hideArgSecrets hides, so text a server sends back (an error that echoes its argv) can
  * be cleaned of them too: each whole value, a header value's part after its scheme (`Bearer x` → `x`), and a URL's user part,
@@ -653,16 +656,15 @@ export function argSecretValues(args: readonly string[], opts: HideArgSecretsOpt
     const sl = SCHEMELESS_LOGIN.exec(a);
     if (sl) login(sl[0].slice(sl[1]!.length, -1));
     for (const m of a.matchAll(JSON_SECRET)) out.push(m[0].slice(m[1]!.length + 1, -1));
-    // A bare number is masked in echoed text only from 4 characters on, so a short one (`"key_id": 2`) does not blank every "2" in the text;
-    // true/false say nothing worth masking there.
-    for (const m of a.matchAll(JSON_SECRET_BARE)) if (m[2]!.length >= 4 && !/^(?:true|false)$/i.test(m[2]!)) out.push(m[2]!);
+    // true/false say nothing worth masking in echoed text; a short number goes by ARG_VALUE_MIN below.
+    for (const m of a.matchAll(JSON_SECRET_BARE)) if (!/^(?:true|false)$/i.test(m[2]!)) out.push(m[2]!);
     for (const m of a.matchAll(JSON_SECRET_SQ)) out.push(m[0].slice(m[1]!.length + 1, -1));
     for (const m of a.matchAll(JSON_SECRET_ARRAY)) for (const s of m[2]!.matchAll(JSON_STRING)) out.push(s[1]!);
     for (const m of a.matchAll(PEM_KEY)) { out.push(m[2]!.trim()); for (const l of m[2]!.split(/\r?\n|\\n/)) out.push(l.trim()); }
     for (const re of [INLINE_FLAG, INLINE_ASSIGN]) for (const m of a.matchAll(re)) out.push(m[3]!, unquote(m[3]!));
     for (const m of a.matchAll(KNOWN_TOKEN_IN)) out.push(m[0]);
   });
-  return [...new Set(out.filter((v) => v && v !== ARG_HIDDEN))].sort((x, y) => y.length - x.length);
+  return [...new Set(out.filter((v) => v.length >= ARG_VALUE_MIN && v !== ARG_HIDDEN))].sort((x, y) => y.length - x.length);
 }
 /** One server and the tools ticked on it for an agent. */
 export interface AgentMcpPick { readonly server: string; readonly tools: readonly string[] }
