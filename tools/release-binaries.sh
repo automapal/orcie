@@ -1,7 +1,8 @@
 #!/bin/sh
 # #643 step 4 [automapal-orcie-be-4]: the single binaries a release attaches, orcie-<version>-linux-x64 and orcie-<version>-linux-arm64,
-# each with its .sha256 ("<hash>  <name>", as the tarball's), for scripts/install.sh to prefer over the package. Called by
-# scripts/release-brew.sh from the release commit's checkout; a failure there never stops the release (the tarball still ships).
+# and on a Mac also orcie-<version>-darwin-x64 and orcie-<version>-darwin-arm64 (step 2), each with its .sha256 ("<hash>  <name>",
+# as the tarball's), for scripts/install.sh to prefer over the package. Called by scripts/release-brew.sh from the release commit's
+# checkout; a failure there never stops the release (the tarball still ships).
 #
 #   tools/release-binaries.sh <version> <commit> <package folder> <out folder>
 #
@@ -11,9 +12,12 @@
 #   says so and exits 0. A step-1 build-sea.sh makes a server-only binary, which install.sh must never be offered.
 # - Node is the NODE_VERSION install.sh pins: this host's tarball makes the executables, each target's is copied into one. All
 #   come from nodejs.org (ORCIE_NODE_DIST), each checked against its SHASUMS256.txt.
-# - Both binaries or neither: one that fails leaves the out folder as it was, and the run exits 1. The binary for this host is
+# - The darwin binaries only on a Mac: build-sea.sh ad-hoc signs them there (codesign --sign -), and macOS won't run an arm64
+#   binary with no signature, so elsewhere they are left out, with a note. Each one's signature is checked (codesign --verify).
+#   They are not notarised; that is the owner's call (#643). install.sh downloads with curl, which sets no quarantine flag.
+# - All the binaries or none: one that fails leaves the out folder as it was, and the run exits 1. The binary for this host is
 #   also run: its --version must print "orcie <version>" (a binary that can't start, as the 0.9.4 test build did, is never
-#   attached). On a host that is neither target (a Mac) that check can't run, and it says so.
+#   attached). On a host that is no target that check can't run, and it says so.
 # The binaries go to their own folder, not the tarball's: tools/publish-mirror.sh stages every binary in the folder it is given,
 # and the mirror doesn't serve them yet, so a mirror install would be offered a binary it then can't download.
 set -eu
@@ -22,7 +26,6 @@ ver="$1"; commit="$2"; pkg="$3"; out="$4"
 here="$(cd "$(dirname "$0")/.." && pwd)"
 case "$ver" in *[!0-9.]*|"") echo "not a version: $ver" >&2; exit 2 ;; esac
 case "$commit" in *[!0-9a-f]*|"") echo "not a commit: $commit" >&2; exit 2 ;; esac
-TARGETS="linux-x64 linux-arm64"
 
 if ! grep -q ORCIE_SEA_TARGET_NODE "$here/tools/build-sea.sh" 2>/dev/null; then
   echo "note: no single binaries for $ver (this commit's tools/build-sea.sh can't make another platform's binary yet, #643)."
@@ -35,6 +38,9 @@ node_version="$(sed -n 's/^NODE_VERSION="\${ORCIE_NODE_VERSION:-\([0-9.]*\)}".*/
 host_os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 case "$(uname -m)" in x86_64) host_arch=x64 ;; aarch64|arm64) host_arch=arm64 ;; *) echo "no Node for $(uname -m)" >&2; exit 1 ;; esac
 host="$host_os-$host_arch"
+TARGETS="linux-x64 linux-arm64"
+if [ "$host_os" = darwin ]; then TARGETS="$TARGETS darwin-x64 darwin-arm64"
+else echo "note: no darwin binaries for $ver: they are made and ad-hoc signed on a Mac only (#643)."; fi
 
 # build-sea.sh reads the version from the checkout's RELEASE, as the package's: "<version>\n<commit>". The checkout is the
 # release's own worktree; a RELEASE already there is put back on exit.
@@ -69,13 +75,16 @@ for t in $TARGETS; do
   b="orcie-$ver-$t"
   [ -s "$work/sea/orcie-server-$t" ] || { echo "build-sea.sh made no orcie-server-$t" >&2; exit 1; }
   mv "$work/sea/orcie-server-$t" "$built/$b"; chmod 755 "$built/$b"
+  case "$t" in darwin-*)
+    v="$(codesign --verify --strict "$built/$b" 2>&1)" || { echo "the $t binary's signature doesn't hold: ${v:-codesign --verify failed}" >&2; exit 1; } ;;
+  esac
   if [ "$t" = "$host" ]; then
     got="$(HOME="$work/home" "$built/$b" --version 2>&1)" || { echo "the $t binary doesn't start: ${got:-no output}" >&2; exit 1; }
     case "$got" in "orcie $ver"|"orcie $ver "*) ;; *) echo "the $t binary's --version said '$got', not orcie $ver" >&2; exit 1 ;; esac
   fi
   (cd "$built" && printf '%s  %s\n' "$(sha "$b")" "$b" > "$b.sha256")
 done
-case " $TARGETS " in *" $host "*) ;; *) echo "note: $host is not a target, so neither binary was run here." ;; esac
+case " $TARGETS " in *" $host "*) ;; *) echo "note: $host is not a target, so no binary was run here." ;; esac
 restore
 mkdir -p "$out"
 for t in $TARGETS; do b="orcie-$ver-$t"; mv "$built/$b" "$built/$b.sha256" "$out/"; echo "$out/$b $(cut -d' ' -f1 < "$out/$b.sha256")"; done

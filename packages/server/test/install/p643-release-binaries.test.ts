@@ -35,7 +35,7 @@ v="$(head -1 RELEASE)"
 `;
 const STEP1 = "#!/bin/sh\n# step 1: the host's server only\nmkdir -p \"$1\"; echo server > \"$1/orcie-server-linux-x64\"\n";
 
-function setup(buildSea = STUB) {
+function setup(buildSea = STUB, host = HOST) {
   const d = tmp("orcie-relbin-");
   const src = join(d, "src"), pkg = join(d, "pkg"), nd = join(d, "node", `v${NODE_VERSION}`);
   for (const p of [join(src, "tools"), join(src, "scripts"), join(pkg, "packages/server/dist"), join(pkg, "apps/web/dist"), nd]) mkdirSync(p, { recursive: true });
@@ -43,23 +43,33 @@ function setup(buildSea = STUB) {
   copyFileSync(join(repo, "scripts/install.sh"), join(src, "scripts/install.sh"));
   writeFileSync(join(src, "tools/build-sea.sh"), buildSea); chmodSync(join(src, "tools/build-sea.sh"), 0o755);
   const sums: string[] = [];
-  for (const p of new Set([HOST, "linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"])) {
+  for (const p of new Set([HOST, host, "linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"])) {
     const name = `node-v${NODE_VERSION}-${p}`, b = join(d, "t", name, "bin");
     mkdirSync(b, { recursive: true });
-    writeFileSync(join(b, "node"), p === HOST ? `#!/bin/sh\necho v${NODE_VERSION}\n` : `node for ${p}`, { mode: 0o755 });
+    writeFileSync(join(b, "node"), p === host ? `#!/bin/sh\necho v${NODE_VERSION}\n` : `node for ${p}`, { mode: 0o755 });
     const r = run("tar", ["-czf", join(nd, `${name}.tar.gz`), "-C", join(d, "t"), name]);
     expect(r.status, r.stderr).toBe(0);
     sums.push(`${sha(join(nd, `${name}.tar.gz`))}  ${name}.tar.gz`);
   }
   writeFileSync(join(nd, "SHASUMS256.txt"), sums.join("\n") + "\n");
+  // #643 step 2 [automapal-orcie-be-4]: another host than this one is a uname that says so, and a codesign that logs its
+  // arguments (and fails for the binary named in CODESIGN_FAILS), first on PATH.
+  let path = process.env.PATH ?? "";
+  if (host !== HOST) {
+    const fb = join(d, "fakebin"), [os, arch] = host.split("-");
+    mkdirSync(fb);
+    writeFileSync(join(fb, "uname"), `#!/bin/sh\ncase "$1" in -s) echo ${os === "darwin" ? "Darwin" : "Linux"} ;; -m) echo ${arch === "arm64" ? "arm64" : "x86_64"} ;; esac\n`, { mode: 0o755 });
+    writeFileSync(join(fb, "codesign"), `#!/bin/sh\necho "$*" >> "${join(d, "codesign.log")}"\ncase "$*" in *"\${CODESIGN_FAILS:-^}") echo "code object is not signed at all" >&2; exit 1 ;; esac\n`, { mode: 0o755 });
+    path = `${fb}:${path}`;
+  }
   const go = (env: Record<string, string> = {}) => run("sh", [join(src, "tools/release-binaries.sh"), V, COMMIT, pkg, join(d, "bin")],
-    { env: { ...process.env, ORCIE_NODE_DIST: `file://${join(d, "node")}`, ...env } });
-  return { d, src, pkg, nd, out: join(d, "bin"), go };
+    { env: { ...process.env, PATH: path, ORCIE_NODE_DIST: `file://${join(d, "node")}`, ...env } });
+  return { d, src, pkg, nd, out: join(d, "bin"), go, codesignLog: join(d, "codesign.log") };
 }
 
 describe("#643 step 4: tools/release-binaries.sh", () => {
   it("makes orcie-<version>-linux-x64 and -linux-arm64, each with a .sha256 as install.sh reads it, from the package with the pinned Node", () => {
-    const s = setup();
+    const s = setup(STUB, "linux-x64");
     writeFileSync(join(s.src, "RELEASE"), "kept\n");
     const r = s.go();
     expect(r.status, r.stderr + r.stdout).toBe(0);
@@ -70,7 +80,7 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
       const got = readFileSync(b, "utf8");
       expect(got).toContain(`target=${t}\n`);
       expect(got).toContain(`sea-node=v${NODE_VERSION}\n`);
-      expect(got).toContain(t === HOST ? `target-node=#!/bin/sh` : `target-node=node for ${t}\n`);
+      expect(got).toContain(t === "linux-x64" ? `target-node=#!/bin/sh` : `target-node=node for ${t}\n`);
       expect(got).toContain(`dist=${join(s.pkg, "packages/server/dist")}\n`);
       expect(got).toContain(`web=${join(s.pkg, "apps/web/dist")}\n`);
       expect(got).toContain(`release=${V} ${COMMIT} \n`);
@@ -142,10 +152,52 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(call).toBeLessThan(gh);
     expect(rb.slice(gh, rb.indexOf("\n", rb.indexOf("assets/LATEST", gh)))).toContain('${bin_files[@]+"${bin_files[@]}"}');
     expect(rb).toContain('bin_files+=("bin/orcie-$ver-$p" "bin/orcie-$ver-$p.sha256")');
+    expect(rb).toContain("for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do"); // step 2: the Mac's darwin ones too
     // A failure is a note, never the end of the release.
     expect(rb.slice(call, gh)).toMatch(/\| shown \\\n\s+\|\| echo "note: no single binaries/);
     // publish-mirror is given the tarball's folder only.
     expect(rb).toContain('"$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh"');
     expect(rb).not.toMatch(/publish-mirror\.sh[^\n]*work\/bin/);
+  });
+});
+
+describe("#643 step 2 [automapal-orcie-be-4]: the darwin binaries, made on a Mac only", () => {
+  const ALL = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"];
+  it("on a Mac: all four, the darwin ones checked with codesign --verify, and the Mac's own binary run", () => {
+    const s = setup(STUB, "darwin-arm64");
+    const r = s.go();
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    expect(readdirSync(s.out).sort()).toEqual(ALL.flatMap((t) => [`orcie-${V}-${t}`, `orcie-${V}-${t}.sha256`]).sort());
+    for (const t of ALL) {
+      const b = join(s.out, `orcie-${V}-${t}`);
+      expect(readFileSync(`${b}.sha256`, "utf8")).toBe(`${sha(b)}  orcie-${V}-${t}\n`);
+      expect(readFileSync(b, "utf8")).toContain(t === "darwin-arm64" ? "target-node=#!/bin/sh" : `target-node=node for ${t}\n`);
+    }
+    const log = readFileSync(s.codesignLog, "utf8").trim().split("\n");
+    expect(log).toHaveLength(2);
+    for (const t of ["darwin-x64", "darwin-arm64"]) expect(log.some((l) => l.startsWith("--verify --strict ") && l.endsWith(`/orcie-${V}-${t}`))).toBe(true);
+    expect(r.stdout).not.toContain("no darwin binaries");
+    expect(r.stdout).not.toContain("is not a target");
+  });
+
+  it("on a Mac, a darwin binary whose signature doesn't verify: none of the four, exit 1", () => {
+    for (const t of ["darwin-x64", "darwin-arm64"]) {
+      const s = setup(STUB, "darwin-x64");
+      const r = s.go({ CODESIGN_FAILS: `orcie-${V}-${t}` });
+      expect(r.status, t).toBe(1);
+      expect(r.stderr).toContain(`the ${t} binary's signature doesn't hold: code object is not signed at all`);
+      expect(existsSync(s.out), t).toBe(false);
+      expect(existsSync(join(s.src, "RELEASE")), t).toBe(false);
+    }
+  });
+
+  it("on Linux: the two Linux binaries only, codesign never called, and a note that darwin is made on a Mac", () => {
+    const s = setup(STUB, "linux-arm64");
+    const r = s.go();
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    expect(readdirSync(s.out).filter((f) => f.includes("darwin"))).toEqual([]);
+    expect(readdirSync(s.out)).toHaveLength(4);
+    expect(r.stdout).toContain(`note: no darwin binaries for ${V}: they are made and ad-hoc signed on a Mac only (#643).`);
+    expect(existsSync(s.codesignLog)).toBe(false);
   });
 });
