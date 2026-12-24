@@ -80,7 +80,7 @@ const openaiIssuer = testOpenAIIssuer(env);
 const issuerOpt = openaiIssuer ? { issuer: openaiIssuer } : {};
 /** A disk size in whole GB from the environment (1 to 2000); anything else keeps the default. */
 const diskGb = (v: string | undefined, dflt: number) => (v !== undefined && /^[0-9]{1,4}$/.test(v) && Number(v) >= 1 && Number(v) <= 2000 ? Number(v) : dflt);
-let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder; localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]>; claudeCooldown: ProviderCooldown; modelAudit: (agentId: string, detail: string, repeatKey?: string) => void } | undefined;
+let real: { providers: ReturnType<typeof createProviderRegistry>; containers: ReturnType<typeof createAgentContainers>; providerKeys: Record<string, ProviderKeys>; notSetUp?: string[]; buildProviderImage?: ProviderImageBuilder; localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]>; hostCooldown: ProviderCooldown; hostModelAudit: (agentId: string, detail: string, repeatKey?: string) => void } | undefined;
 if (image) {
   const credentials = openFileCredentials(dataDir, workspaceId);
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -185,7 +185,7 @@ if (image) {
   });
   // #558: the local provider needs the store (accounts and endpoints), so the server builds it once that is open.
   const localProvider: NonNullable<Parameters<typeof startServer>[0]["localProvider"]> = (d) => createLocalProvider({ runtime, credentials, accountOf: d.accountOf, endpointOf: d.endpointOf, resolve: d.resolve, allModels: d.allModels, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) });
-  real = { providers, containers, providerKeys, localProvider, claudeCooldown, modelAudit: audited, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
+  real = { providers, containers, providerKeys, localProvider, hostCooldown: claudeCooldown, hostModelAudit: audited, ...(notSetUp.length ? { notSetUp, buildProviderImage } : {}) };
 }
 // Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
 // end to end. Its turns never run there (no containers); only sign-in, refresh and sign-out are exercised.
@@ -272,7 +272,6 @@ const server = await startServer({
   ...(hostBlockOn && image ? { hostBlock: true } : {}),
   updateInfo: () => updateInfo(updateKind, updateCurrent, parseCache(readCacheText(dataDir)), updateOff),
   ...(hostAgents ? { hostAgents } : {}),
-  ...(hostAgents && real ? { hostCooldown: real.claudeCooldown, hostModelAudit: real.modelAudit } : {}),
   ...(env["ORCIE_SERVER_MODE"] === "1" ? { serverMode: true } : {}),
   ...(browserIdleMin !== undefined ? { browserIdleMs: browserIdleMin * 60_000 } : {}),
   ...(browserMax !== undefined ? { browserMax } : {}),
