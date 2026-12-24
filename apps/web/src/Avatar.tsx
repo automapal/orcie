@@ -1,3 +1,4 @@
+import { useT } from "./i18n";
 import type { UiStatus } from "./status";
 
 const HUES = 12;
@@ -32,8 +33,15 @@ export function initialsOf(name: string): string {
   return first + (digit ?? "");
 }
 
-export function StatusDot({ status }: { status: UiStatus }) {
-  return <span className={`dot dot-${status}`} data-testid="status-dot" data-status={status} aria-label={status} />;
+/**
+ * The dot is an image named by its status, in the page's language (a plain span may not carry aria-label). `decorative`
+ * hides it from screen readers where the text beside it already says the status.
+ */
+export function StatusDot({ status, decorative = false }: { status: UiStatus; decorative?: boolean }) {
+  const tr = useT();
+  return decorative
+    ? <span className={`dot dot-${status}`} data-testid="status-dot" data-status={status} aria-hidden="true" />
+    : <span className={`dot dot-${status}`} data-testid="status-dot" data-status={status} role="img" aria-label={tr(`dot.${status}`)} />;
 }
 
 export function Avatar({ name, status, size = "md" }: { name: string; status?: UiStatus | undefined; size?: "sm" | "md" }) {
