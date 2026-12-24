@@ -215,7 +215,7 @@ if [ -x "$work/src/tools/publish-mirror.sh" ] && [ -f "$work/assets/orcie-$ver.t
     || echo "note: orcie $ver is not on the mirror; run tools/publish-mirror.sh $ver by hand."
 else echo "note: no mirror upload for $ver (no tools/publish-mirror.sh at $short, or no release tarball)."; fi
 # #845 (was #643's check): the home page's download section is written from this release (tools/release-site.sh), checked,
-# deployed to the cloud (ORCIE_SITE_DEST, served with no restart; unset, a note) and opened as a pull request to main. A failure never
+# deployed to the cloud (ORCIE_SITE_DEST, served with no restart; unset, a note); no pull request (commander lands site/ with the release, #271). A failure never
 # undoes the release: the tap and the tag still follow, and the run exits 1 at the end. [automapal-orcie-be-2]
 site_failed=0
 if [ -x "$work/src/tools/release-site.sh" ]; then
