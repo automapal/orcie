@@ -3,13 +3,15 @@
 /* Base controls (owner: "buttons like this", "the dropdown select is not modern"). :where() has zero specificity, so
    every styled button or select keeps its own look; only ones without any style stop falling back to the browser's. */
 :where(button) { font: inherit; font-size: 14px; line-height: 1.3; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; transition: background-color .12s, border-color .12s; }
-:where(button):hover:not(:disabled):not([aria-disabled="true"]) { background-color: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
+/* #282 [automapal-orcie-fe-2]: [aria-disabled] sits in :where() so the rule stays at (0,2,0), as before #858. At (0,3,0) it
+   beat every primary button's own colour on hover: white text on #f1f1f1 (1.12:1, axe color-contrast). */
+:where(button):hover:not(:disabled):not(:where([aria-disabled="true"])) { background-color: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
 :where(button):disabled, :where(button)[aria-disabled="true"] { opacity: .5; cursor: default; }
 /* #463 a11y: a focus ring must read at 3:1 or more against what it sits on (WCAG 1.4.11/2.4.11). The accent is checked at
    4.5:1 or more as text, so the solid accent does; a 55% fade of it did not (2.5:1 on white, 2.9:1 on the dark background). */
 :where(button):focus-visible, :where(select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :where(button.primary) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-:where(button.primary):hover:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 88%, #000); }
+:where(button.primary):hover:not(:disabled):not(:where([aria-disabled="true"])) { background-color: color-mix(in srgb, var(--accent) 88%, #000); }
 :where(button.danger) { border-color: var(--bad); color: var(--bad); }
 :where(select) { font: inherit; font-size: 14px; line-height: 1.3; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background-color: var(--bg); color: var(--fg); cursor: pointer; }
 * { box-sizing: border-box; }

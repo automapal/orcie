@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ApiError, SignedOutError, isVaultService, isVaultUrl, originOf, type Api } from "./api";
 import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView } from "./contract";
 import { Icon } from "./Icons";
+import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { ago } from "./relativeTime";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
@@ -102,7 +103,11 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
   const [mode, setMode] = useState<Mode>({ kind: "list" });
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  // #282 [automapal-orcie-fe-2]: a second press while a write runs does nothing (buttons say aria-disabled, so they keep focus).
+  const busyNow = useRef(false);
   const [query, setQuery] = useState("");
+  const page = useRef<HTMLElement>(null);
+  const focusAfter = useFocusAfter(page);
 
   const load = useCallback(async () => {
     try { setEntries(await api.vaultList()); setLoadError(undefined); }
@@ -136,17 +141,26 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
     return [...(list ?? []).filter((x) => x.id !== e.id), kept].sort((a, b) => a.service.toLowerCase().localeCompare(b.service.toLowerCase()));
   });
 
-  /** Runs one write; returns true when it went through. Refusals land in the page note, where the owner is looking. */
-  async function write(run: () => Promise<string>, service?: string, after: Mode = { kind: "list" }): Promise<boolean> {
+  /**
+   * Runs one write; returns true when it went through. Refusals land in the page note, where the owner is looking.
+   * #282 [automapal-orcie-fe-2]: focus then moves to `done` (or `failed`) when the control that had it went away or turned
+   * disabled, so it never falls back to the page.
+   */
+  async function write(run: () => Promise<string>, service?: string, after: Mode = { kind: "list" }, done?: FocusTo, failed?: FocusTo): Promise<boolean> {
+    if (busyNow.current) return false;
+    busyNow.current = true;
     setBusy(true); setNote(undefined);
-    try { const ok = await run(); setNote({ ok: true, text: ok }); setMode(after); return true; }
+    try { const ok = await run(); setNote({ ok: true, text: ok }); setMode(after); if (done) focusAfter(done); return true; }
     catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return false; }
       setNote({ ok: false, text: vaultErrorText(e, service) });
-      if (e instanceof ApiError && e.code === "not_found") { setMode({ kind: "list" }); void load(); }
+      if (e instanceof ApiError && e.code === "not_found") { setMode({ kind: "list" }); focusAfter({ testid: "vault-add" }); void load(); }
+      else if (failed) focusAfter(failed);
       return false;
-    } finally { setBusy(false); }
+    } finally { busyNow.current = false; setBusy(false); }
   }
+  /** Leaves an entry's form or step for its details, and puts focus on the control that opened it. */
+  const back = (id: string, testid: string) => { open({ kind: "open", id, view: "details" }); focusAfter({ testid }); };
 
   const nameOf = (id: string) => agents.find((a) => a.id === id)?.name;
   const open = (m: Mode) => { setNote(undefined); setMode(m); };
@@ -157,7 +171,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
   const adding = mode.kind === "add" || mode.kind === "addCode";
 
   return (
-    <section className="admin passwords-page" data-testid="passwords-page" aria-label={tr("side.passwords")}>
+    <section ref={page} className="admin passwords-page" data-testid="passwords-page" aria-label={tr("side.passwords")}>
       <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("passwords.back")}>‹</button> : null}{tr("side.passwords")}</h1>
       <p className="admin-sub page-lead">{tr("passwords.lead")}</p>
       {!agentsUse ? <p className="admin-note vault-off" role="status" data-testid="vault-off">{tr("passwords.off")}</p> : null}
@@ -165,7 +179,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
       {loadError ? <p className="error" role="alert" data-testid="vault-load-error">{loadError} <button type="button" className="link" onClick={() => void load()}>{tr("passwords.tryAgain")}</button></p> : null}
 
       {mode.kind === "add" ? (
-        <VaultForm key={ask && !askMatch ? `add-ask-${ask.requestId}` : "add"} busy={busy} onCancel={() => { if (ask && !askMatch) onAskDone?.(); open({ kind: "list" }); }}
+        <VaultForm key={ask && !askMatch ? `add-ask-${ask.requestId}` : "add"} busy={busy} onCancel={() => { if (ask && !askMatch) onAskDone?.(); open({ kind: "list" }); focusAfter({ testid: "vault-add" }); }}
           prefill={ask && !askMatch ? { service: new URL(ask.site).hostname, url: ask.site } : undefined}
           askLine={ask && !askMatch ? askLine : undefined}
           askGrant={ask && !askMatch && grantable(askAgent) ? { name: askName } : undefined}
@@ -180,10 +194,10 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
             replace(e);
             if (ask) onAskDone?.();
             return t("passwords.saved.choose", { service: e.service });
-          }, v.service)} />
+          }, v.service, { kind: "list" }, { testid: `vault-open-${v.service}` }, { testid: "vault-new-secret" })} />
       ) : mode.kind === "addCode" ? (
-        <CodeHostForm key="add-code" busy={busy} onCancel={() => open({ kind: "list" })}
-          onSave={(v) => write(async () => { const e = await api.vaultCreateCodeHost(v); replace(e); return t("passwords.saved.code", { service: e.service }); }, v.service)} />
+        <CodeHostForm key="add-code" busy={busy} onCancel={() => { open({ kind: "list" }); focusAfter({ testid: "vault-add-codehost" }); }}
+          onSave={(v) => write(async () => { const e = await api.vaultCreateCodeHost(v); replace(e); return t("passwords.saved.code", { service: e.service }); }, v.service, { kind: "list" }, { testid: `vault-open-${v.service}` }, { testid: "codehost-new-secret" })} />
       ) : entries !== undefined && list.length > 0 ? (
         <div className="vault-toolbar">
           <input className="vault-search" type="search" data-testid="vault-search" aria-label={tr("passwords.search.aria")} placeholder={tr("passwords.search.ph")} value={query}
@@ -250,9 +264,10 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                         {askLine}
                         {grantable(askAgent) && !e.grantedTo.includes(ask.agentId) && !e.short ? (
                           <div className="row">
-                            <button type="button" className="primary" data-testid="vault-ask-grant" disabled={busy}
-                              onClick={() => void write(async () => { replace(await api.vaultSetGrants(e.id, [...e.grantedTo, ask.agentId])); onAskDone?.(); return t("passwords.ask.granted", { name: askName, service: e.service }); }, e.service, { kind: "open", id: e.id, view: "details" })}>{tr("passwords.ask.grant", { name: askName })}</button>
-                            <button type="button" data-testid="vault-ask-dismiss" disabled={busy} onClick={() => onAskDone?.()}>{tr("passwords.ask.notNow")}</button>
+                            {/* #282: the panel goes once the grant is in (or put off): focus moves to the agent's switch, now on, or to the row. */}
+                            <button type="button" className="primary" data-testid="vault-ask-grant" aria-disabled={busy}
+                              onClick={() => void write(async () => { replace(await api.vaultSetGrants(e.id, [...e.grantedTo, ask.agentId])); onAskDone?.(); return t("passwords.ask.granted", { name: askName, service: e.service }); }, e.service, { kind: "open", id: e.id, view: "details" }, { testid: `vault-grant-${e.service}-${askName}` })}>{tr("passwords.ask.grant", { name: askName })}</button>
+                            <button type="button" data-testid="vault-ask-dismiss" aria-disabled={busy} onClick={() => { if (busyNow.current) return; onAskDone?.(); focusAfter({ testid: `vault-open-${e.service}` }); }}>{tr("passwords.ask.notNow")}</button>
                           </div>
                         ) : e.grantedTo.includes(ask.agentId) ? <p className="admin-sub" data-testid="vault-ask-already">{tr("passwords.ask.already", { name: askName })}</p> : null}
                       </div>
@@ -269,7 +284,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                       </div>
                     ) : null}
                     {mode.view === "edit" && code ? (
-                      <CodeHostForm key={`edit-${e.id}`} entry={e} busy={busy} onCancel={() => open({ kind: "open", id: e.id, view: "details" })}
+                      <CodeHostForm key={`edit-${e.id}`} entry={e} busy={busy} onCancel={() => back(e.id, `vault-edit-${e.service}`)}
                         onSave={(v) => write(async () => {
                           const change: { account?: string; secret?: string; access?: CodeHostAccess } = {};
                           if (v.account !== "" && v.account !== e.account) change.account = v.account;
@@ -278,10 +293,10 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                           if (Object.keys(change).length === 0) return t("passwords.nothing");
                           replace(await api.vaultUpdate(e.id, change));
                           return t("passwords.savedChanges", { service: e.service });
-                        }, e.service, { kind: "open", id: e.id, view: "details" })} />
+                        }, e.service, { kind: "open", id: e.id, view: "details" }, { testid: `vault-edit-${e.service}` })} />
                     ) : null}
                     {mode.view === "edit" && !code ? (
-                      <VaultForm key={`edit-${e.id}`} entry={e} busy={busy} focusSite={mode.site === true} onCancel={() => open({ kind: "open", id: e.id, view: "details" })}
+                      <VaultForm key={`edit-${e.id}`} entry={e} busy={busy} focusSite={mode.site === true} onCancel={() => back(e.id, `vault-edit-${e.service}`)}
                         onSave={(v) => write(async () => {
                           const change: { account?: string; secret?: string; url?: string } = {};
                           if (v.account !== e.account) change.account = v.account;
@@ -290,19 +305,19 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                           if (Object.keys(change).length === 0) return t("passwords.nothing");
                           replace(await api.vaultUpdate(e.id, change));
                           return t("passwords.savedChanges", { service: e.service });
-                        }, e.service, { kind: "open", id: e.id, view: "details" })} />
+                        }, e.service, { kind: "open", id: e.id, view: "details" }, { testid: `vault-edit-${e.service}` })} />
                     ) : null}
                     {mode.view === "share" && code ? (
-                      <CodeHostShareForm entry={e} agents={agents} busy={busy} onCancel={() => open({ kind: "open", id: e.id, view: "details" })}
-                        onSave={(ids, prefixes) => write(async () => { const n = await api.vaultSetGrants(e.id, ids, prefixes); replace(n); return t("passwords.share.saved", { service: e.service }); }, e.service, { kind: "open", id: e.id, view: "details" })} />
+                      <CodeHostShareForm entry={e} agents={agents} busy={busy} onCancel={() => back(e.id, `vault-share-${e.service}`)}
+                        onSave={(ids, prefixes) => write(async () => { const n = await api.vaultSetGrants(e.id, ids, prefixes); replace(n); return t("passwords.share.saved", { service: e.service }); }, e.service, { kind: "open", id: e.id, view: "details" }, { testid: `vault-share-${e.service}` })} />
                     ) : null}
                     {mode.view === "remove" ? (
                       <div className="provider-confirm" role="alertdialog" aria-label={tr("passwords.remove.aria", { service: e.service })} data-testid={`vault-remove-ask-${e.service}`}>
                         <p>{tr(e.grantedTo.length > 0 ? "passwords.remove.askGranted" : "passwords.remove.ask", { service: e.service })}</p>
                         <div className="row">
-                          <button type="button" className="danger" data-testid={`vault-remove-confirm-${e.service}`} disabled={busy} autoFocus
-                            onClick={() => void write(async () => { await api.vaultRemove(e.id); setEntries((l) => (l ?? []).filter((x) => x.id !== e.id)); return t("passwords.deleted", { service: e.service }); }, e.service)}>{tr("common.delete")}</button>
-                          <button type="button" data-testid={`vault-remove-cancel-${e.service}`} disabled={busy} onClick={() => open({ kind: "open", id: e.id, view: "details" })}>{tr("common.cancel")}</button>
+                          <button type="button" className="danger" data-testid={`vault-remove-confirm-${e.service}`} aria-disabled={busy} autoFocus
+                            onClick={() => void write(async () => { await api.vaultRemove(e.id); setEntries((l) => (l ?? []).filter((x) => x.id !== e.id)); return t("passwords.deleted", { service: e.service }); }, e.service, { kind: "list" }, { testid: "vault-add" })}>{tr("common.delete")}</button>
+                          <button type="button" data-testid={`vault-remove-cancel-${e.service}`} aria-disabled={busy} onClick={() => { if (!busyNow.current) back(e.id, `vault-remove-${e.service}`); }}>{tr("common.cancel")}</button>
                         </div>
                       </div>
                     ) : null}
@@ -392,7 +407,7 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
       ) : null}
       {problem ? <p className="error" role="alert" data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
-        <button type="button" className="primary" data-testid={`${id}-save`} disabled={busy || (adding && !filled)} onClick={() => void save()}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <button type="button" className="primary" data-testid={`${id}-save`} disabled={adding && !filled} aria-disabled={busy} onClick={() => { if (!busy) void save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
         <button type="button" data-testid={`${id}-cancel`} disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
       </div>
     </div>
@@ -414,16 +429,20 @@ function GrantToggles({ entry, agents, busy, onSet }: {
   const [pending, setPending] = useState<readonly string[] | undefined>(undefined);
   const current = pending ?? saved;
   const flip = (id: string) => {
+    if (busy) return;
     const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
     setPending(next);
     void onSet(next).finally(() => setPending(undefined));
   };
   return (
     <div className="vault-share" data-testid={`vault-grants-${entry.service}`}>
-      <h3 className="vault-grants-title">{tr("passwords.grants.title")}</h3>
+      {/* #282 [automapal-orcie-fe-2]: h2, the next level under the page's h1 (an h3 here skipped one: axe heading-order). */}
+      <h2 className="vault-grants-title">{tr("passwords.grants.title")}</h2>
       {entry.short ? <p className="admin-sub" data-testid={`vault-share-short-${entry.service}`}>{tr("passwords.shortShare", { min: VAULT_MIN_GRANTABLE })}</p> : null}
       {offered.length === 0 ? <p className="admin-sub">{tr("passwords.noAgents")}</p> : (
-        <fieldset className="vault-agents" disabled={busy || entry.short}>
+        // #282 [automapal-orcie-fe-2]: disabled only for a short password; while a change saves the switches are aria-disabled,
+        // so the one just flipped keeps keyboard focus (a disabled fieldset dropped it to the page).
+        <fieldset className="vault-agents" disabled={entry.short}>
           <legend className="sr-only">{tr("passwords.grants.legend", { service: entry.service })}</legend>
           {/* Owner request: the org chart's order, reports indented under their manager, a fold per manager; a granted agent always shows. */}
           <OrgTreeList items={withPeople(offered)} scope={`vault:${entry.service}`} keepOpen={new Set(current)} renderItem={(it) => {
@@ -432,7 +451,7 @@ function GrantToggles({ entry, agents, busy, onSet }: {
             const on = current.includes(a.id);
             return (
               <label className="vault-agent">
-                <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} onChange={() => flip(a.id)} /> <FitName name={a.name} />{a.sudo ? <span className="admin-sub" data-testid={`vault-sudo-${entry.service}-${a.name}`}> {tr("passwords.sudoTag")}</span> : null}
+                <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} aria-disabled={busy} onChange={() => flip(a.id)} /> <FitName name={a.name} />{a.sudo ? <span className="admin-sub" data-testid={`vault-sudo-${entry.service}-${a.name}`}> {tr("passwords.sudoTag")}</span> : null}
               </label>
             );
           }} />
@@ -524,7 +543,7 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
       {adding ? null : <p className="admin-sub">{tr("passwords.keepToken")}</p>}
       {problem ? <p className="error" role="alert" data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
-        <button type="button" className="primary" data-testid={`${id}-save`} disabled={busy || (adding && !filled)} onClick={() => void save()}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <button type="button" className="primary" data-testid={`${id}-save`} disabled={adding && !filled} aria-disabled={busy} onClick={() => { if (!busy) void save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
         <button type="button" data-testid={`${id}-cancel`} disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
       </div>
     </div>
@@ -578,7 +597,7 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
       <p className="admin-sub">{tr("passwords.share.hint")}</p>
       {problem ? <p className="error" role="alert" data-testid={`codehost-share-problem-${entry.service}`}>{problem}</p> : null}
       <div className="row">
-        <button type="button" className="primary" data-testid={`vault-share-save-${entry.service}`} disabled={busy} onClick={save}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <button type="button" className="primary" data-testid={`vault-share-save-${entry.service}`} aria-disabled={busy} onClick={() => { if (!busy) save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
         <button type="button" data-testid={`vault-share-cancel-${entry.service}`} disabled={busy} onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
     </div>
