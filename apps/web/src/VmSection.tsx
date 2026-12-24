@@ -7,6 +7,8 @@ import { ApiError, SignedOutError, type Api } from "./api";
 import type { VmSize, VmStatus, VmWarning } from "./contract";
 import { alsoStopsText } from "./vm";
 import { getLocale, t, useT } from "./i18n";
+import { useFocusAfter } from "./focusAfter";
+import { onEscape } from "./Providers";
 
 export const VM_POLL_MS = 5_000;
 export const VM_SLOW_MS = 5 * 60_000;
@@ -82,6 +84,8 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
   const [picked, setPicked] = useState<{ from: string; size: VmSize } | undefined>(undefined);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const focusAfter = useFocusAfter();
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   // Set when this page started a resize: the poll follows it until "ok" or "failed", and says so.
   const [following, setFollowing] = useState(false);
@@ -129,22 +133,25 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
   }, [restarting, following, pollMs, slowMs, load]);
 
   async function resize() {
-    if (!want) return;
-    setBusy(true); setNote(undefined);
+    if (!want || busyRef.current) return;
+    busyRef.current = true; setBusy(true); setNote(undefined);
     try {
       sawRestart.current = false; sent.current = want;
       await api.vmResize(want);
-      setConfirming(false); setFollowing(true); setSlow(false); startedAt.current = Date.now();
+      // #304 [automapal-orcie-fe-2]: the card goes away; focus goes to the "restarting" line (Resize is off until it ends).
+      setConfirming(false); setFollowing(true); setSlow(false); startedAt.current = Date.now(); focusAfter({ testid: "vm-restarting" });
       setS((o) => (o ? { ...o, state: "restarting" } : o));
     } catch (e) {
       if (e instanceof SignedOutError) onSignedOut();
       else {
         setNote({ ok: false, text: refusal(e) });
         // The size changed under the owner: show what it is now.
-        if (e instanceof ApiError && e.code === "no_change") { setConfirming(false); void load(); }
+        if (e instanceof ApiError && e.code === "no_change") { setConfirming(false); focusAfter({ testid: "vm-note" }); void load(); }
       }
-    } finally { setBusy(false); }
+    } finally { busyRef.current = false; setBusy(false); }
   }
+  const ask = () => { setNote(undefined); setConfirming(true); focusAfter({ testid: "vm-resize-cancel" }); };
+  const keep = () => { if (busyRef.current) return; setConfirming(false); focusAfter({ testid: "vm-resize" }); };
 
   if (!s) return null;
   const d = s.detail;
@@ -155,11 +162,11 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
       <p className="admin-sub">{tr("settings.vm.lead", { free: gib(s.diskFreeGiB) })}</p>
       <VmWarnings status={s} />
       {restarting ? (
-        <p className="admin-ok" role="status" data-testid="vm-restarting">{slow
+        <p className="admin-ok" role="status" tabIndex={-1} data-testid="vm-restarting">{slow
           ? <>{tr("settings.vm.stillRestarting")} <button type="button" className="link" data-testid="vm-retry" onClick={() => { startedAt.current = Date.now(); setSlow(false); void load(); }}>{tr("settings.vm.checkAgain")}</button></>
           : tr("settings.vm.restarting")}</p>
       ) : s.state === "failed" && !note ? <p className="error" role="alert" data-testid="vm-failed">{s.reason ? tr("settings.vm.lastFailedReason", { reason: s.reason }) : tr("settings.vm.lastFailed")}</p> : null}
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="vm-note">{note.text}</p> : null}
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="vm-note">{note.text}</p> : null}
       {!d ? null : (
         <>
           <dl className="vm-facts" data-testid="vm-facts">
@@ -176,18 +183,18 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
               <Stepper label={tr("settings.vm.disk")} unit={tr("settings.vm.unit")} value={want.diskGiB} min={Math.floor(d.vm.diskGiB)} cap={Math.floor(d.recommendedMax.diskGiB)} now={Math.floor(d.vm.diskGiB)} onChange={(diskGiB) => setWant({ ...want, diskGiB })} testId="vm-disk" />
               <p className="admin-sub">{tr("settings.vm.suggested", { cpus: d.defaults.cpus, mem: d.defaults.memGiB, disk: d.defaults.diskGiB })}</p>
               {confirming ? (
-                <div className="error" role="alert" data-testid="vm-confirm">
-                  <p>{tr("settings.vm.confirm")}</p>
+                <div className="error" role="alertdialog" aria-label={tr("settings.vm.resize")} aria-describedby="vm-confirm-text" data-testid="vm-confirm" onKeyDown={onEscape(keep)}>
+                  <p id="vm-confirm-text">{tr("settings.vm.confirm")}</p>
                   {d.alsoStops.length > 0
                     ? <ul data-testid="vm-also-stops">{d.alsoStops.map((x) => <li key={`${x.kind}:${x.name}`}>{alsoStopsText(x)}</li>)}</ul>
                     : <p data-testid="vm-also-stops-none">{tr("settings.vm.nothingElse")}</p>}
                   <div className="row">
-                    <button type="button" className="primary" data-testid="vm-resize-now" disabled={busy} onClick={() => void resize()}>{tr(busy ? "settings.vm.resizing" : "settings.vm.restartResize")}</button>
-                    <button type="button" data-testid="vm-resize-cancel" onClick={() => setConfirming(false)}>{tr("common.cancel")}</button>
+                    <button type="button" className="primary" data-testid="vm-resize-now" aria-disabled={busy} onClick={() => void resize()}>{tr(busy ? "settings.vm.resizing" : "settings.vm.restartResize")}</button>
+                    <button type="button" data-testid="vm-resize-cancel" aria-disabled={busy} onClick={keep}>{tr("common.cancel")}</button>
                   </div>
                 </div>
               ) : (
-                <div className="row"><button type="button" data-testid="vm-resize" disabled={!changed || restarting} onClick={() => { setNote(undefined); setConfirming(true); }}>{tr("settings.vm.resize")}</button></div>
+                <div className="row"><button type="button" data-testid="vm-resize" disabled={!changed || restarting} onClick={ask}>{tr("settings.vm.resize")}</button></div>
               )}
             </>
           ) : null}

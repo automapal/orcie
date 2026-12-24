@@ -5,7 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api, type ProviderInfo } from "./api";
 import { PROVIDER_ACCOUNT_LABEL_MAX, normalizeAccountLabel, type ProviderAccount } from "./contract";
 import { t, useT } from "./i18n";
-import { ChatGPTSignIn, ClaudeTokenSignIn, GeminiSignIn } from "./Providers";
+import { ChatGPTSignIn, ClaudeTokenSignIn, GeminiSignIn, onEscape, useBusy } from "./Providers";
+import { useFocusAfter } from "./focusAfter";
 import { DeepSeekKey } from "./DeepSeekKey";
 
 type Note = (n: { ok: boolean; text: string } | undefined) => void;
@@ -21,7 +22,8 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
   const id = provider.id;
   const [accounts, setAccounts] = useState<readonly ProviderAccount[] | undefined>(undefined);
   const [failed, setFailed] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, start: startBusy, end: endBusy, isBusy } = useBusy();
+  const focusAfter = useFocusAfter();
   const [renaming, setRenaming] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [rowError, setRowError] = useState<string | undefined>(undefined);
@@ -38,29 +40,42 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
   }, [api, id, onSignedOut]);
   useEffect(() => { void load(); }, [load, rev]);
 
+  const renameField = useRef<HTMLInputElement>(null);
   async function rename(a: ProviderAccount) {
     const label = normalizeAccountLabel(draft);
-    if (label === undefined) { setRowError(tr("settings.providers.accounts.badLabel", { max: PROVIDER_ACCOUNT_LABEL_MAX })); return; }
-    if (label === a.label) { setRenaming(undefined); return; }
-    setBusy(true); setRowError(undefined);
-    try { await api.renameProviderAccount(id, a.id, label); setRenaming(undefined); note({ ok: true, text: tr("settings.providers.accounts.noteRenamed", { label }) }); await load(); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setRowError(labelError(e) ?? tr("settings.providers.accounts.failed")); }
-    finally { setBusy(false); }
+    // #304 [automapal-orcie-fe-2]: a refused name puts focus back in the field next to the error (Save stays shown, so
+    // focusAfter would leave focus on it).
+    if (label === undefined) { setRowError(tr("settings.providers.accounts.badLabel", { max: PROVIDER_ACCOUNT_LABEL_MAX })); renameField.current?.focus(); return; }
+    if (label === a.label) { endRename(a); return; }
+    if (!startBusy()) return;
+    setRowError(undefined);
+    try { await api.renameProviderAccount(id, a.id, label); setRenaming(undefined); focusAfter({ testid: `account-rename-${a.id}` }); note({ ok: true, text: tr("settings.providers.accounts.noteRenamed", { label }) }); await load(); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setRowError(labelError(e) ?? tr("settings.providers.accounts.failed")); renameField.current?.focus(); } }
+    finally { endBusy(); }
   }
+  // #304 [automapal-orcie-fe-2]: every card that closes gives focus back to the button that opened it; Sign out keeps its
+  // card open (buttons off) until the answer, then focus goes to the section's note.
+  const endRename = (a: ProviderAccount) => { if (isBusy()) return; setRenaming(undefined); setRowError(undefined); focusAfter({ testid: `account-rename-${a.id}` }); };
+  const askSignOut = (a: ProviderAccount) => { if (isBusy()) return; note(undefined); setConfirming(a.id); focusAfter({ testid: `account-signout-cancel-${a.id}` }); };
+  const keepSignedIn = (a: ProviderAccount) => { if (isBusy()) return; setConfirming(undefined); focusAfter({ testid: `account-signout-${a.id}` }); };
   async function signOut(a: ProviderAccount) {
-    setConfirming(undefined); setBusy(true); note(undefined);
+    if (!startBusy()) return;
+    note(undefined);
     try { await api.signOutProviderAccount(id, a.id); note({ ok: true, text: tr("settings.providers.accounts.noteSignedOut", { label: a.label, name }) }); await load(); onChanged(); }
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); else note({ ok: false, text: tr("settings.providers.accounts.failed") }); }
-    finally { setBusy(false); }
+    finally { endBusy(); setConfirming(undefined); focusAfter({ testid: "providers-note" }); }
   }
   function next() {
     const label = normalizeAccountLabel(newLabel);
     if (label === undefined) { setAddError(tr("settings.providers.accounts.badLabel", { max: PROVIDER_ACCOUNT_LABEL_MAX })); return; }
     if (accounts?.some((a) => a.label === label)) { setAddError(tr("settings.providers.accounts.labelTaken")); return; }
     setNewLabel(label); setAddError(undefined); setAdding("flow");
+    // Claude and DeepSeek open their field (autoFocus); the other two start at their first button.
+    if (id === "gemini") focusAfter({ testid: "gemini-signin-start" });
+    else if (id === "openai") focusAfter({ testid: `provider-signin-${id}` });
   }
-  const added = () => { const label = newLabel; setAdding(undefined); setNewLabel(""); note({ ok: true, text: tr("settings.providers.accounts.noteAdded", { label, name }) }); void load(); onChanged(); };
-  const stop = () => { setAdding(undefined); setNewLabel(""); setAddError(undefined); };
+  const added = () => { const label = newLabel; setAdding(undefined); setNewLabel(""); focusAfter({ testid: "providers-note" }); note({ ok: true, text: tr("settings.providers.accounts.noteAdded", { label, name }) }); void load(); onChanged(); };
+  const stop = () => { setAdding(undefined); setNewLabel(""); setAddError(undefined); focusAfter({ testid: `account-add-${id}` }); };
 
   return (
     <section className="provider-accounts" aria-label={tr("settings.providers.accounts.title", { name })} data-testid={`provider-accounts-${id}`}>
@@ -73,10 +88,10 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
               {renaming === a.id ? (
                 <form className="account-rename" onSubmit={(ev) => { ev.preventDefault(); void rename(a); }}>
                   <label>{tr("settings.providers.accounts.nameLabel")}
-                    <input value={draft} maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} autoFocus aria-invalid={rowError !== undefined} data-testid={`account-rename-input-${a.id}`}
-                      onChange={(ev) => setDraft(ev.target.value)} onKeyDown={(ev) => { if (ev.key === "Escape") { setRenaming(undefined); setRowError(undefined); } }} /></label>
-                  <button type="submit" className="primary" disabled={busy} data-testid={`account-rename-save-${a.id}`}>{tr("settings.providers.accounts.save")}</button>
-                  <button type="button" disabled={busy} onClick={() => { setRenaming(undefined); setRowError(undefined); }}>{tr("settings.providers.cancel")}</button>
+                    <input ref={renameField} value={draft} maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} autoFocus aria-invalid={rowError !== undefined} data-testid={`account-rename-input-${a.id}`}
+                      onChange={(ev) => setDraft(ev.target.value)} onKeyDown={onEscape(() => endRename(a))} /></label>
+                  <button type="submit" className="primary" aria-disabled={busy} data-testid={`account-rename-save-${a.id}`}>{tr("settings.providers.accounts.save")}</button>
+                  <button type="button" aria-disabled={busy} data-testid={`account-rename-cancel-${a.id}`} onClick={() => endRename(a)}>{tr("settings.providers.cancel")}</button>
                   {rowError ? <p className="error" role="alert" data-testid={`account-rename-error-${a.id}`}>{rowError}</p> : null}
                 </form>
               ) : (
@@ -86,16 +101,16 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
                     <span className="account-meta">{tr(a.kind === "key" ? "settings.providers.accounts.kindKey" : "settings.providers.accounts.kindOauth")} · <span className={a.signedIn ? "provider-state on" : "provider-state todo"}>{tr(a.signedIn ? "settings.providers.state.signedIn" : "settings.providers.state.notSignedIn")}</span></span>
                   </div>
                   <div className="account-actions">
-                    <button type="button" disabled={busy} data-testid={`account-rename-${a.id}`} aria-label={tr("settings.providers.accounts.renameAria", { label: a.label })}
-                      onClick={() => { setRenaming(a.id); setDraft(a.label); setRowError(undefined); setConfirming(undefined); }}>{tr("settings.providers.accounts.rename")}</button>
-                    {a.signedIn && confirming !== a.id ? <button type="button" disabled={busy} data-testid={`account-signout-${a.id}`} aria-label={tr("settings.providers.accounts.signOutAria", { label: a.label })} onClick={() => { note(undefined); setConfirming(a.id); }}>{tr("settings.providers.signOut")}</button> : null}
+                    <button type="button" aria-disabled={busy} data-testid={`account-rename-${a.id}`} aria-label={tr("settings.providers.accounts.renameAria", { label: a.label })}
+                      onClick={() => { if (isBusy()) return; setRenaming(a.id); setDraft(a.label); setRowError(undefined); setConfirming(undefined); }}>{tr("settings.providers.accounts.rename")}</button>
+                    {a.signedIn && confirming !== a.id ? <button type="button" aria-disabled={busy} data-testid={`account-signout-${a.id}`} aria-label={tr("settings.providers.accounts.signOutAria", { label: a.label })} onClick={() => askSignOut(a)}>{tr("settings.providers.signOut")}</button> : null}
                   </div>
                   {confirming === a.id ? (
-                    <div className="provider-confirm" role="alertdialog" aria-label={tr("settings.providers.accounts.signOutAsk", { label: a.label })} data-testid={`account-signout-ask-${a.id}`}>
-                      <p><strong>{tr("settings.providers.accounts.signOutAsk", { label: a.label })}</strong> {tr("settings.providers.accounts.signOutWarn")}</p>
+                    <div className="provider-confirm" role="alertdialog" aria-label={tr("settings.providers.accounts.signOutAsk", { label: a.label })} aria-describedby={`account-signout-text-${a.id}`} data-testid={`account-signout-ask-${a.id}`} onKeyDown={onEscape(() => keepSignedIn(a))}>
+                      <p id={`account-signout-text-${a.id}`}><strong>{tr("settings.providers.accounts.signOutAsk", { label: a.label })}</strong> {tr("settings.providers.accounts.signOutWarn")}</p>
                       <div className="row">
-                        <button type="button" className="danger" autoFocus disabled={busy} data-testid={`account-signout-confirm-${a.id}`} onClick={() => void signOut(a)}>{tr("settings.providers.signOut")}</button>
-                        <button type="button" disabled={busy} onClick={() => setConfirming(undefined)}>{tr("settings.providers.cancel")}</button>
+                        <button type="button" className="danger" aria-disabled={busy} data-testid={`account-signout-confirm-${a.id}`} onClick={() => void signOut(a)}>{tr("settings.providers.signOut")}</button>
+                        <button type="button" aria-disabled={busy} data-testid={`account-signout-cancel-${a.id}`} onClick={() => keepSignedIn(a)}>{tr("settings.providers.cancel")}</button>
                       </div>
                     </div>
                   ) : null}
