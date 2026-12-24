@@ -122,6 +122,7 @@ tools/test-fetch-whisper-src.sh || fail "the whisper.cpp source fetch script's o
 tools/test-workflows.sh || fail "the workflows must stay workflow_dispatch only, pinned, and the templates must point to SECURITY.md"
 tools/test-ci-pass-line.sh || fail "the pass-line builder's own tests failed"
 tools/test-walk-226.sh || fail "the #226 walk script's own tests failed"
+tools/test-build-sea.sh || fail "the server's single executable (tools/build-sea.sh, #643) did not build, print its version or start"
 node --test tools/release-status.test.mjs > /dev/null || fail "the release-status tool's own tests failed"
 node --test tools/site-downloads.test.mjs > /dev/null || fail "the site-downloads tool's own tests failed (#643)"
 tools/test-release-site.sh || fail "the release site step's own tests failed (#845)"
