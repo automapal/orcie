@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useFocusAfter } from "./focusAfter";
 import { AgentPicker, type PickableAgent } from "./AgentPicker";
 import { StatusDot } from "./Avatar";
 import type { MirrorEnd, MirrorInfo } from "./contract";
@@ -67,6 +68,10 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
+  const wrap = useRef<HTMLDivElement>(null);
+  const focusAfter = useFocusAfter(wrap);
+  const hostTitleId = useId();
+  const pickerId = useId();
   const ended = mirror.state === "ended";
   const added = new Set((mirror.agents).map((a) => a.agentId));
   useEffect(() => {
@@ -74,24 +79,34 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
   }, [pop.open]);
   useEffect(() => { if (pop.open && view === "agents") addRef.current?.focus(); }, [pop.open, view]);
   if (ended && !onArchive) return null;
-  const run = async (f: () => Promise<void>, fail: string, agentId?: string, after?: () => void) => {
+  // [automapal-orcie-frontend] #216: `focus` is where keyboard focus goes once the action worked and its control is gone
+  // (a removed agent's Remove, the closed picker, the menu after Leave) or was disabled while busy. A failure keeps it on
+  // the control, which is enabled again next to the error.
+  const run = async (f: () => Promise<void>, fail: string, agentId?: string, after?: () => void, focus = "mirror-add") => {
     setBusy(true); setErr(undefined);
-    try { await f(); setOpen(false); after?.(); }
+    try { await f(); setOpen(false); after?.(); focusAfter({ testid: focus }); }
     catch (e) { setErr(e instanceof ApiError && e.status === 409 && e.code === "agent_removed" ? tr("mirror.removedLine") : notShareableText(e, myAgents.find((a) => a.id === agentId)?.name) ?? fail); }
     finally { setBusy(false); }
   };
+  // #216: Escape first closes the picker (focus back on Add my agent); with no picker open it closes the menu as before,
+  // and the popover hands focus back to the ⋯ button.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !open) return;
+    e.preventDefault(); e.stopPropagation();
+    setOpen(false); addRef.current?.focus();
+  };
   // Owner #617: an ended mirror has no ⋯ menu (nothing to add, remove or leave); one header button archives or unarchives it.
   if (ended && onArchive) return (
-    <div className="room-controls mirror-room-controls">
+    <div className="room-controls mirror-room-controls" ref={wrap}>
       <button type="button" className="hdr-btn" data-testid="room-archive" disabled={busy} title={archived ? undefined : tr("room.menu.archiveHint")}
-        onClick={() => void run(() => onArchive(!archived), tr("mirror.err.archive"))}>
+        onClick={() => void run(() => onArchive(!archived), tr("mirror.err.archive"), undefined, undefined, "room-archive")}>
         {tr(archived ? "room.menu.unarchive" : "room.menu.archive")}
       </button>
       {err ? <p className="error" role="alert" data-testid="mirror-error">{err}</p> : null}
     </div>
   );
   return (
-    <div className="room-controls mirror-room-controls">
+    <div className="room-controls mirror-room-controls" ref={wrap}>
       <div className="hdr-pop" ref={pop.box}>
         <button type="button" className="hdr-btn" data-testid="mirror-menu" aria-label={tr("mirror.controls")} title={tr("mirror.controls")}
           aria-expanded={pop.open} onClick={() => {
@@ -100,7 +115,7 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
             pop.setOpen((v) => !v);
           }}><Icon name="more" /></button>
         {pop.open ? (
-          <div className="pop mirror-pop" role="dialog" aria-label={view === "agents" ? tr("room.agents.dialog") : tr("mirror.controls")} data-testid="mirror-menu-panel">
+          <div className="pop mirror-pop" role="dialog" aria-label={view === "agents" ? tr("room.agents.dialog") : tr("mirror.controls")} data-testid="mirror-menu-panel" onKeyDown={onKey}>
             {view === "menu" ? (
               <button type="button" className="pop-action" data-testid="mirror-menu-agents" onClick={() => { setErr(undefined); setView("agents"); }}>{tr("mirror.menu.agents")}</button>
             ) : (
@@ -108,8 +123,8 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
                 <p className="pop-hint mirror-controls-title" data-testid="mirror-controls-title">{tr("room.agents.dialog")}</p>
                 {hostAgents && hostAgents.length > 0 ? (
                   <div className="mirror-host-group">
-                    <p className="mirror-host-title" id="mirror-host-title" data-testid="mirror-host-title">{tr("mirror.hostAgentsLabel", { org: mirror.hostOrg })}</p>
-                    <ul className="mirror-host" data-testid="mirror-host-activity" aria-labelledby="mirror-host-title">
+                    <p className="mirror-host-title" id={hostTitleId} data-testid="mirror-host-title">{tr("mirror.hostAgentsLabel", { org: mirror.hostOrg })}</p>
+                    <ul className="mirror-host" data-testid="mirror-host-activity" aria-labelledby={hostTitleId}>
                       {hostAgents.map((h) => {
                         const text = remoteActivityText(h.activity.state, h.activity.tool);
                         return (
@@ -132,12 +147,12 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
                   </ul>
                 ) : null}
                 <div className="mirror-actions">
-                  <button ref={addRef} type="button" className="primary" data-testid="mirror-add" aria-expanded={open} disabled={busy} onClick={() => setOpen((v) => !v)}>{tr("mirror.add")}</button>
+                  <button ref={addRef} type="button" className="primary" data-testid="mirror-add" aria-expanded={open} aria-controls={open ? pickerId : undefined} disabled={busy} onClick={() => setOpen((v) => !v)}>{tr("mirror.add")}</button>
                   <button type="button" data-testid="mirror-less" onClick={() => { setOpen(false); setView("menu"); pop.setOpen(false); }}>{tr("mirror.done")}</button>
-                  <button type="button" data-testid="mirror-leave" disabled={busy} onClick={() => void run(onLeave, tr("mirror.err.leave"), undefined, () => pop.setOpen(false))}>{tr("mirror.leave")}</button>
+                  <button type="button" data-testid="mirror-leave" disabled={busy} onClick={() => void run(onLeave, tr("mirror.err.leave"), undefined, () => pop.setOpen(false), onArchive ? "room-archive" : "mirror-menu")}>{tr("mirror.leave")}</button>
                 </div>
                 {open ? (
-                  <div className="mirror-picker" data-testid="mirror-picker">
+                  <div className="mirror-picker" id={pickerId} data-testid="mirror-picker">
                     {myAgents.filter((a) => !added.has(a.id)).length === 0 ? (hiddenNote ? null : <p className="pop-hint">{tr("mirror.allHere")}</p>)
                       : <AgentPicker agents={myAgents.filter((a) => !added.has(a.id))} checked={() => false} testId="mirror-pick" idPrefix="mirror-pick" disabled={busy}
                           onToggle={(id) => void run(() => onAdd(id), tr("mirror.err.add"), id)} />}

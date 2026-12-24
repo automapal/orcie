@@ -2474,6 +2474,7 @@
  "activity.agent": "智能体",
  "activity.allAgents": "所有智能体",
  "activity.empty": "还没有工具调用记录。",
+ "activity.listLabel": "工具调用",
  "ext.err.nameTaken": "已有同名的智能体。",
  "ext.err.badName": "请使用 1 到 40 个字母、数字、空格、_ 或 -。有些名称（例如 HR）是保留的。",
  "ext.err.notFound": "找不到这个智能体。它可能已被解雇。",
