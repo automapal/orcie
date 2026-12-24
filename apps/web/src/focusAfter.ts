@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type RefObject } from "react";
 
 /**
  * #748 [automapal-orcie-fe-3]: where keyboard focus goes after a control that hides itself (Change secrets, Cancel, Save,
@@ -32,5 +32,6 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
     if (now && now !== document.body && now !== el && !now.matches(":disabled")) return;
     el.focus();
   });
-  return (to) => { want.current = to; };
+  // #287 [automapal-orcie-fe-3]: the same function every render, so callbacks built on it can sit in effect deps.
+  return useCallback((to: FocusTo) => { want.current = to; }, []);
 }
