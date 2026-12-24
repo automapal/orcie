@@ -62,7 +62,7 @@ export function withPeople<A extends OrgAgent>(agents: readonly A[], people: rea
  * browser. While `filtering` (a search has text), or for an item in `keepOpen`, a fold hides nothing: a fold never hides
  * what the owner is looking for. `renderItem` draws the row's own content (a checkbox, a button), as plain text only.
  */
-export function OrgTreeList<A extends OrgAgent>({ items, scope, renderItem, filtering = false, keepOpen, className, testId }: {
+export function OrgTreeList<A extends OrgAgent>({ items, scope, renderItem, filtering = false, keepOpen, className, testId, labelledBy }: {
   items: readonly OrgItem<A>[];
   scope: string;
   renderItem: (item: OrgItem<A>) => ReactNode;
@@ -70,6 +70,8 @@ export function OrgTreeList<A extends OrgAgent>({ items, scope, renderItem, filt
   keepOpen?: ReadonlySet<string> | undefined;
   className?: string | undefined;
   testId?: string | undefined;
+  /** The id of the heading that names the list, for screen readers. */
+  labelledBy?: string | undefined;
 }) {
   const [folds, setFolds] = useState<Record<string, boolean>>(readFolds);
   const key = (id: string) => `${scope}:${id}`;
@@ -80,7 +82,7 @@ export function OrgTreeList<A extends OrgAgent>({ items, scope, renderItem, filt
   const shown = rows.filter((r) => filtering || open.has(r.agent.id) || !r.above.some((id) => folds[key(id)]));
   const flip = (id: string) => setFolds(() => { const next = { ...readFolds(), [key(id)]: !folds[key(id)] }; writeFolds(next); return next; });
   return (
-    <ul className={`org-tree-list${className ? ` ${className}` : ""}`} data-testid={testId}>
+    <ul className={`org-tree-list${className ? ` ${className}` : ""}`} data-testid={testId} aria-labelledby={labelledBy}>
       {shown.map((r) => (
         <li key={r.agent.id} className="tree-li" data-depth={r.depth} data-kind={r.agent.kind} style={treeIndent(r.depth)}>
           {r.under > 0 && !filtering

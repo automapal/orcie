@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { tryAgainText } from "./notEncrypted";
 import { OrgTreeList, withPeople } from "./OrgTreeList";
 import type { AgentView } from "@orcie/contract";
@@ -31,9 +31,19 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
   // #858: a ref too, so a second press before the re-render is ignored as well.
   const busyRef = useRef(false);
   const [entries, setEntries] = useState<readonly VaultEntryView[]>([]);
+  // A failed first load: the error says so, and "Loading…" goes away rather than staying forever.
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Stale-read guard: a switch saved while the list is still loading wins over that older list.
+  const seq = useRef(0);
+  const uid = useId();
+  const headingId = `${uid}-h`;
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: tryAgainText(e) }); }, [onSignedOut]);
   const load = useCallback(async () => {
-    try { setAgents((await api.agents()).filter((a) => a.kind === "container")); } catch (e) { fail(e); }
+    const mine = ++seq.current;
+    try {
+      const list = (await api.agents()).filter((a) => a.kind === "container");
+      if (mine === seq.current) setAgents(list);
+    } catch (e) { if (mine === seq.current) { setLoadFailed(true); fail(e); } }
     // The tokens beside each card; without the vault (or if it can't be read) the cards simply show none.
     if (vault) { try { setEntries(await api.vaultList()); } catch (e) { if (e instanceof SignedOutError) onSignedOut(); } }
   }, [api, fail, vault, onSignedOut]);
@@ -41,7 +51,7 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
 
   async function set(a: AgentView, on: boolean) {
     if (busyRef.current) return;
-    busyRef.current = true; setBusy(true); setNote(undefined);
+    busyRef.current = true; setBusy(true); setNote(undefined); seq.current++;
     try {
       const v = await api.setAgentSudo(a.id, on);
       setAgents((list) => list?.map((x) => (x.id === v.id ? v : x)));
@@ -51,17 +61,18 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
 
   return (
     <>
-      <h2>{tr("settings.agents.heading")}</h2>
+      <h2 id={headingId}>{tr("settings.agents.heading")}</h2>
       <p className="admin-sub">{tr("settings.agents.lead")}</p>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="sudo-note">{note.text}</p> : null}
-      {agents === undefined ? <p>{tr("common.loading")}</p> : agents.length === 0 ? <p className="admin-sub">{tr("settings.agents.none")}</p> : (
+      {agents === undefined ? (loadFailed ? null : <p role="status" data-testid="sudo-loading">{tr("common.loading")}</p>) : agents.length === 0 ? <p className="admin-sub">{tr("settings.agents.none")}</p> : (
         // Owner request (2026-12-16): the org chart's order, reports indented under their manager, a fold per manager; an agent
         // with sudo on always shows (QA), as a granted agent does in Passwords.
-        <OrgTreeList items={withPeople(agents)} scope="sudo" className="provider-list" testId="sudo-agents" keepOpen={new Set(agents.filter((a) => a.sudo === true).map((a) => a.id))} renderItem={(it) => {
+        <OrgTreeList items={withPeople(agents)} scope="sudo" className="provider-list" testId="sudo-agents" labelledBy={headingId} keepOpen={new Set(agents.filter((a) => a.sudo === true).map((a) => a.id))} renderItem={(it) => {
             if (it.kind !== "agent") return <span>{it.name}</span>;
             const a = it.agent;
             const on = a.sudo === true;
             const tokens = codeHostTokensFor(a, entries);
+            const tokenId = `${uid}-tok-${a.id}`;
             return (
               <div className="provider-row sudo-row">
                 <label className="sudo-label">
@@ -71,10 +82,10 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
                   </span>
                   <input type="checkbox" role="switch" className="switch" data-testid={`sudo-${a.name}`} checked={on}
                     // #858: aria-disabled, not disabled, while the change is saved: a disabled switch drops keyboard focus to the page.
-                    aria-disabled={busy} aria-label={tr("settings.agents.switch", { name: a.name })} onChange={(ev) => void set(a, ev.currentTarget.checked)} />
+                    aria-disabled={busy} aria-describedby={tokens.length > 0 ? tokenId : undefined} aria-label={tr("settings.agents.switch", { name: a.name })} onChange={(ev) => void set(a, ev.currentTarget.checked)} />
                 </label>
                 {tokens.length > 0 ? (
-                  <p className="admin-sub sudo-token" data-testid={`sudo-token-${a.name}`}>
+                  <p className="admin-sub sudo-token" id={tokenId} data-testid={`sudo-token-${a.name}`}>
                     {tokens.map((x) => tr("settings.agents.token", { service: x.service, host: String(x.host), access: tr(x.access === "write" ? "settings.agents.token.write" : "settings.agents.token.read") })).join("; ")}
                     {on ? ` · ${tr("settings.agents.token.warn")}` : ""}
                   </p>
