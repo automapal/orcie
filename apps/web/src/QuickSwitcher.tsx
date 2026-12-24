@@ -54,7 +54,9 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
   searchMessages?: ((q: string) => Promise<readonly SwitchItem[]>) | undefined;
 }) {
   const tr = useT();
-  useReturnFocus();
+  // A11y pass: on a phone the opener is in the sidebar, which hides once a result opens; focus then goes to the opened chat's
+  // message box (the skip link's target) or the page's title, not lost to the page.
+  useReturnFocus({ fallback: () => document.querySelector<HTMLElement>("main .mbox-input:not(:disabled)") ?? document.querySelector<HTMLElement>("main h1[tabindex], main h2[tabindex]") });
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<readonly SwitchItem[]>([]);
   const [searching, setSearching] = useState(false);
@@ -85,11 +87,15 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
     else if (e.key === "Escape") { e.preventDefault(); onClose(); }
   }
   const listId = "quick-switch-list";
+  const helpId = "quick-switch-help";
   return (
     <div className="qs-backdrop" data-testid="quick-switch" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="qs" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-label={tr("qs.label")}>
+        {/* A11y pass: the field has its own name (a placeholder is not one), says it opens a list, and is open only when
+            the list has something in it. The key help is its description, so a screen reader hears it on small screens too. */}
         <input ref={input} className="qs-input" data-testid="quick-switch-input" type="search" placeholder={tr("qs.placeholder")}
-          role="combobox" aria-expanded="true" aria-controls={listId} aria-activedescendant={shown[active] ? `qs-${shown[active].key}` : undefined}
+          aria-label={tr("qs.placeholder")} aria-describedby={helpId} aria-autocomplete="list"
+          role="combobox" aria-expanded={shown.length > 0} aria-controls={listId} aria-activedescendant={shown[active] ? `qs-${shown[active].key}` : undefined}
           value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKey} autoComplete="off" spellCheck={false} />
         <ul className="qs-list" id={listId} role="listbox" ref={list}>
           {shown.map((i, n) => (
@@ -103,10 +109,14 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
               <span className="qs-kind">{tr(KIND_WORD[i.kind])}</span>
             </li>
           ))}
-          {searching ? <li className="qs-empty" data-testid="quick-switch-searching">{tr("qs.searching")}</li> : null}
-          {shown.length === 0 && !searching ? <li className="qs-empty">{tr("qs.none", { query: query.trim() })}</li> : null}
         </ul>
-        <p className="qs-help"><kbd>↑</kbd><kbd>↓</kbd> {tr("qs.help.move")} · <kbd>{tr("qs.key.enter")}</kbd> {tr("qs.help.open")} · <kbd>{tr("qs.key.esc")}</kbd> {tr("qs.help.close")}</p>
+        {/* A listbox holds options only; "searching" and "nothing matches" are spoken from a polite status line beside it. */}
+        <div role="status" aria-live="polite" data-testid="quick-switch-status">
+          {searching ? <p className="qs-empty" data-testid="quick-switch-searching">{tr("qs.searching")}</p> : null}
+          {shown.length === 0 && !searching ? <p className="qs-empty">{tr("qs.none", { query: query.trim() })}</p> : null}
+          {shown.length > 0 && !searching && query.trim() ? <span className="sr-only">{tr("qs.count", { count: shown.length })}</span> : null}
+        </div>
+        <p className="qs-help" id={helpId}><kbd>↑</kbd><kbd>↓</kbd> {tr("qs.help.move")} · <kbd>{tr("qs.key.enter")}</kbd> {tr("qs.help.open")} · <kbd>{tr("qs.key.esc")}</kbd> {tr("qs.help.close")}</p>
       </div>
     </div>
   );

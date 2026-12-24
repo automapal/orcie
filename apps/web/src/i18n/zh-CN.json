@@ -2725,6 +2725,9 @@
  "qs.where": "在 {where}",
  "qs.searching": "正在搜索消息…",
  "qs.none": "没有与“{query}”匹配的结果。",
+ "qs.count": {
+  "other": "{count} 个结果"
+ },
  "qs.help.move": "移动",
  "qs.help.open": "打开",
  "qs.help.close": "关闭",
