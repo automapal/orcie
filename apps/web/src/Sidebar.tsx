@@ -283,8 +283,9 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
           {onOpenNeeds ? (
             <NavRow icon="bell" label={tr("gs.tip.needs.name")} testId="open-needs" current={!!needsOpen} onClick={onOpenNeeds} alert={needsCount > 0}
               hint={needsCount > 0 ? tr("side.needs.waiting", { count: needsCount }) : tr("side.needs.hint")}
-              ariaLabel={needsCount > 0 ? tr("side.needs.aria", { count: needsCount }) : tr("gs.tip.needs.name")}
-              badge={needsCount > 0 ? <span className="badge alert" data-testid="needs-count">{needsCount > 99 ? "99+" : needsCount}</span> : undefined} />
+              // #285 [automapal-orcie-fe-3]: named by its own text, so the visible "Needs you" is in the name (voice control): the
+              // badge is hidden from screen readers and the full count is said by hidden text instead ("Needs you, 3 waiting").
+              badge={needsCount > 0 ? <><span className="badge alert" data-testid="needs-count" aria-hidden="true">{needsCount > 99 ? "99+" : needsCount}</span><span className="sr-only">{tr("side.needs.waitingSr", { count: needsCount })}</span></> : undefined} />
           ) : null}
           {onOpenReminders ? <NavRow icon="clock" label={tr("side.reminders")} testId="open-reminders" current={!!remindersOpen} onClick={onOpenReminders} ariaLabel={tr("agent.menu.reminders")} hint={tr("side.reminders.hint")} /> : null}
           {onOpenAgents ? <NavRow icon="people" label={tr("side.agents")} testId="open-agents" current={!!agentsOpen} onClick={onOpenAgents} hint={tr("side.agents.hint")} /> : null}

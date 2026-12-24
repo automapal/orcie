@@ -580,7 +580,9 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .audit-page { max-width: 860px; }
 .audit-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 14px; }
 .chip { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
-.chip[aria-pressed="true"], .chip[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chip[aria-pressed="true"], .chip[aria-checked="true"], .chip[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* #285 [automapal-orcie-fe-3]: the generic button hover (0,3,0) outranked the selected chip and left its text at 1.1:1; keep the accent. */
+.chip[aria-pressed="true"]:hover:not(:disabled), .chip[aria-checked="true"]:hover:not(:disabled), .chip[aria-selected="true"]:hover:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 88%, #000); }
 .audit-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
 /* Desktop sweep: with no entries the list is empty; without this its border showed as a thin empty strip under "Nothing recorded". */
 .audit-list:empty { display: none; }
@@ -825,15 +827,15 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .req-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .req-head .gs-link { margin-left: auto; }
 .req-meta { color: var(--muted); font-size: 12px; }
-.req-urgent { color: #e01e5a; font-weight: 600; }
+.req-urgent { color: var(--bad); font-weight: 600; } /* #285: #e01e5a fell under 4.5:1 on the dark card. [automapal-orcie-fe-3] */
 .req-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 /* D94 notices: one card gap between lines, no paragraph margins (they would add a band on the this-device card). */
 .notice-card .req-meta { margin: 0; }
 .req-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
 .req-action { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .req-action code { display: block; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); white-space: pre-wrap; overflow-wrap: anywhere; }
-.req-taint { margin: 0; font-size: 12px; color: #a77d00; }
-.req-warn { font-size: 12px; color: #a77d00; }
+.req-taint { margin: 0; font-size: 12px; color: var(--warn-text); }
+.req-warn { font-size: 12px; color: var(--warn-text); }
 .req-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .req-options button, .req-text button { height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 .req-options button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
