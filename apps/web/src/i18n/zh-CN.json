@@ -630,6 +630,8 @@
  "settings.google.linked": "你的 Google 账户已链接。现在可以用它登录了。",
  "settings.google.unlinked": "你的 Google 账户已取消链接。",
  "settings.account.heading": "账户",
+ "settings.language.saved": "语言已保存，你的其他浏览器也会使用它。",
+ "settings.language.failed": "仅在此浏览器中切换了语言：未能保存到你的其他浏览器。",
  "settings.account.owner": "所有者：{email}",
  "settings.google.heading": "你的 Google 账户",
  "common.loading": "正在加载…",

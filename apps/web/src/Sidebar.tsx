@@ -5,7 +5,7 @@ import { hostTag } from "./HostAgent";
 import { orgCollapseKey, sidebarTree } from "./sidebarTree";
 import type { HostAgentView } from "./contract";
 import { signedInLine, type AccountView } from "./account";
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { OrgToggle, treeIndent } from "./OrgTreeList";
 import { ChangePassword } from "./Password";
 import { versionText, type AppVersion } from "./api";
@@ -372,6 +372,7 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
   // Only the owner adds a second (member) account; the member slot is the only one Google can add to.
   const canAdd = switcher && held !== undefined && me?.role === "owner" && !held.some((h) => h.slot === "member");
   const [current, setCurrent] = useState<ThemeId>(savedTheme);
+  const themeHeading = useId();
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -394,8 +395,8 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
           ))}
           {canAdd ? <a className="more-link" data-testid="more-add-account" href={addAccountUrl("member", switcher.returnPath())}><Icon name="person" />{tr("side.addAccount")}</a> : null}
           {switchNote ? <p className="more-note error" role="alert" data-testid="more-switch-note">{switchNote}</p> : null}
-          <div className="more-heading" id="theme-heading">{tr("side.colours")}</div>
-          <div className="themes-grid" role="group" aria-labelledby="theme-heading" data-testid="more-theme">
+          <div className="more-heading" id={themeHeading}>{tr("side.colours")}</div>
+          <div className="themes-grid" role="group" aria-labelledby={themeHeading} data-testid="more-theme">
             {THEMES.map((t) => (
               <button key={t.id} type="button" className={`sw sw-${t.id}${t.id === current ? " on" : ""}`} title={tr(`side.theme.${t.id}`)} aria-label={tr(`side.theme.${t.id}`)}
                 aria-pressed={t.id === current} data-testid="more-theme-option" onClick={() => { applyTheme(t.id, true); setCurrent(t.id); }} />

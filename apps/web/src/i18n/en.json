@@ -643,6 +643,8 @@
  "settings.google.linked": "Your Google account is linked. You can now sign in with it.",
  "settings.google.unlinked": "Your Google account is no longer linked.",
  "settings.account.heading": "Account",
+ "settings.language.saved": "Language saved. Your other browsers use it too.",
+ "settings.language.failed": "Language changed in this browser only: it couldn't be saved for your other browsers.",
  "settings.account.owner": "Owner: {email}",
  "settings.google.heading": "Your Google account",
  "common.loading": "Loading…",

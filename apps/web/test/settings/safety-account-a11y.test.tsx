@@ -93,6 +93,7 @@ describe("Settings → Account: Google unlink (#297)", () => {
   it("the Google loading line is a status", async () => {
     const api = { authMethods: vi.fn(() => new Promise(() => undefined)), people: vi.fn(() => new Promise(() => undefined)) } as unknown as Api;
     render(<SettingsPage api={api} onSignedOut={() => undefined} linkPending={false} />);
-    expect(await screen.findByRole("status")).toHaveTextContent("Loading");
+    // #191: the language picker's status is beside it (empty until a change), so pick the loading one by its text.
+    expect((await screen.findAllByRole("status")).filter((s) => /Loading/.test(s.textContent ?? ""))).toHaveLength(1);
   });
 });
