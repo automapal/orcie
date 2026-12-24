@@ -22,6 +22,10 @@ export function focusedTestid(): string | undefined {
 
 export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusTo) => void {
   const want = useRef<FocusTo | undefined>(undefined);
+  // [automapal-orcie-frontend] An effect still pending from the commit before (the trigger's busy render) can run after the
+  // answer set `want`, on the old page with focus still on the trigger. Leaving focus alone there once keeps `want` for the next
+  // commit (Delete on Passwords left focus on the page about one time in four).
+  const spared = useRef(false);
   useEffect(() => {
     const to = want.current;
     if (!to) return;
@@ -31,13 +35,17 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
     const sel = `[data-testid="${to.testid}"]`;
     const el = scope instanceof HTMLElement && scope.matches(sel) ? scope : scope?.querySelector<HTMLElement>(sel);
     if (!el || el.matches(":disabled")) return; // not shown yet (still busy): try again after the next render
-    want.current = undefined;
     // A control that turned disabled, or that sits in a part of the page just hidden, has lost focus even where the browser still
     // reports it (focus fixup runs after this effect; not every engine). #293: a button can hide the panel it is in.
+    // [automapal-orcie-frontend] So has one just taken out of the page (Chrome can still report it here: Delete on Passwords).
     const now = document.activeElement;
-    if (now && now !== document.body && now !== el && !now.matches(":disabled") && !now.closest("[hidden]")) return;
+    if (now && now !== document.body && now !== el && now.isConnected && !now.matches(":disabled") && !now.closest("[hidden]")) {
+      if (spared.current) { want.current = undefined; spared.current = false; } else spared.current = true;
+      return;
+    }
+    want.current = undefined; spared.current = false;
     el.focus();
   });
   // #287 [automapal-orcie-fe-3]: the same function every render, so callbacks built on it can sit in effect deps.
-  return useCallback((to: FocusTo) => { want.current = to; }, []);
+  return useCallback((to: FocusTo) => { want.current = to; spared.current = false; }, []);
 }

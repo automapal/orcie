@@ -1150,6 +1150,9 @@
  "passwords.empty.p1": "每一条都由你选择哪些智能体可以使用，其他智能体永远看不到。",
  "passwords.empty.p2": "智能体只会在你一同保存的网站上使用它。",
  "passwords.empty.p3": "密码一旦保存，任何人都无法读回，包括你自己。你可以替换它。",
+ "passwords.search.count": {
+  "other": "显示 {count} 个密码。"
+ },
  "passwords.noMatch": "没有与“{q}”匹配的密码。",
  "passwords.shortRow": "短于 {min} 个字符，因此不能交给任何智能体。",
  "passwords.noAgent": "没有智能体可以使用。",
