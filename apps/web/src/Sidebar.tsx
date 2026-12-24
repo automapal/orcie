@@ -259,7 +259,8 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
     ["section-rooms", tr("side.rooms"), shown.filter((c) => c.kind === "room" && !isArchivedRoom(c)), onNewRoom ? { label: tr("gs.room.action"), testId: "new-room", onClick: onNewRoom } : undefined],
     // A member's DMs are their own section ("Agents", below); the owner's empty one would be a second "Agents" heading.
     ...(memberView && shown.some((c) => c.kind === "member-dm") ? [] : [["section-direct", tr("side.agents"), directShown, onNewAgent ? { label: tr("side.hireAgent"), testId: "new-agent", onClick: onNewAgent } : undefined] as [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined]]),
-    ["section-agent-chats", tr("side.agentChats"), shown.filter((c) => c.kind === "agent-pair" && !isFormer(c)), undefined],
+    // #194 [automapal-orcie-frontend]: a member has no empty "Agent chats" (a heading and toggle over an empty list, with nothing to say).
+    ...(memberView && !shown.some((c) => c.kind === "agent-pair" && !isFormer(c)) ? [] : [["section-agent-chats", tr("side.agentChats"), shown.filter((c) => c.kind === "agent-pair" && !isFormer(c)), undefined] as [string, string, readonly ConversationView[], undefined]]),
     // D116: a member's own DMs with the agents they were let message; the owners see every member's, apart from their own DMs.
     ...(shown.some((c) => c.kind === "member-dm") ? [[memberView ? "section-member-direct" : "section-member-chats", memberView ? tr("side.agents") : tr("side.memberChats"), shown.filter((c) => c.kind === "member-dm"), undefined] as [string, string, readonly ConversationView[], undefined]] : []),
     ...(former.length > 0 ? [["section-former", tr("side.former"), former, undefined] as [string, string, readonly ConversationView[], undefined]] : []),
@@ -275,6 +276,8 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
         {phoneNotice ? <div className="phone-notice">{phoneNotice}</div> : null}
         <input ref={search} className="search" data-testid="sidebar-search" type="search" placeholder={searchHint()} aria-label={tr("side.search.aria")} value={query} onChange={(e) => setQuery(e.target.value)}
           onFocus={(e) => { if (onQuickSwitch && touchFirst()) { e.currentTarget.blur(); onQuickSwitch(); } }} />
+        {/* #194 [automapal-orcie-frontend]: a search that finds nothing is said, not only shown under each heading. */}
+        <p className="sr-only" role="status" data-testid="sidebar-search-status">{q && sections.every(([, , items]) => items.length === 0) ? tr("side.noMatches") : ""}</p>
       </div>
       <div className="sidebar-sections">
         <ul className="side-nav" aria-label={tr("side.pages")}>
@@ -412,19 +415,19 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
   );
 }
 
-/** What an empty section says, so a new owner knows what will appear there. */
 /** A member's footer line: how many agents they can message (their own DMs), or that the page is reconnecting. */
 export function memberFooter(dms: number, live: boolean): string {
   if (!live) return t("side.reconnecting");
   return dms === 0 ? t("side.member.none") : t("side.member.shared", { count: dms });
 }
 
+/** What an empty section says, so a new owner knows what will appear there. */
 const EMPTY_KEY: Readonly<Record<string, TKey>> = { "section-rooms": "side.empty.rooms", "section-direct": "side.empty.agents", "section-agent-chats": "side.empty.agentChats" };
 const emptyText = (id: string): string | undefined => (EMPTY_KEY[id] ? t(EMPTY_KEY[id]!) : undefined);
 
 /** The same for a member: nothing to hire or create, only what the owner has shared. */
 const MEMBER_EMPTY_KEY: Readonly<Record<string, TKey>> = { "section-rooms": "side.memberEmpty.rooms", "section-direct": "side.memberEmpty.agents" };
-const memberEmpty = (id: string): string | undefined => (MEMBER_EMPTY_KEY[id] ? t(MEMBER_EMPTY_KEY[id]!) : id === "section-agent-chats" ? "" : undefined);
+const memberEmpty = (id: string): string | undefined => (MEMBER_EMPTY_KEY[id] ? t(MEMBER_EMPTY_KEY[id]!) : undefined);
 
 /** On a phone there is no Ctrl+K, so tapping the search box opens the quick switcher (U9). */
 function touchFirst(): boolean {
