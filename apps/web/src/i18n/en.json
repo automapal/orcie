@@ -428,6 +428,7 @@
  "agent.layoff.archive": "Keep a copy of its files (an archive in Orcie's data folder)",
  "agent.layoff.confirm": "Type {name} to confirm",
  "common.cancel": "Cancel",
+ "common.confirm.busy": "Working on it…",
  "agent.layoff.busy": "Laying off…",
  "agent.layoff": "Lay off",
  "agent.autonomy.offNote": "{name} acts only when asked.",

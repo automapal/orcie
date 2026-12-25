@@ -419,6 +419,7 @@
  "agent.layoff.archive": "保留它的文件副本（存档在 Orcie 的数据文件夹中）",
  "agent.layoff.confirm": "输入 {name} 以确认",
  "common.cancel": "取消",
+ "common.confirm.busy": "正在处理…",
  "agent.layoff.busy": "正在解雇…",
  "agent.layoff": "解雇",
  "agent.autonomy.offNote": "{name} 只在被要求时行动。",
