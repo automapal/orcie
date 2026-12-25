@@ -8,7 +8,7 @@ import { uptime } from "node:os";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, isAbsolute, resolve } from "node:path";
-import type { ContainerRuntime, CredentialStore } from "../ports.js";
+import { ContainersLeftRunning, type ContainerRuntime, type CredentialStore } from "../ports.js";
 import { ensureEngine, findCommand, offer, type EngineEnv, type EngineIo } from "./engine.js";
 import { consentQuestion, currentVm, hardenVm, readConsent, readVmHardening, unloadShared, writeConsent } from "./vm-harden.js";
 import { findTailscale } from "../adapters/tailscale-cli.js";
@@ -696,8 +696,14 @@ export async function down(d: Deps, graceMs = 15_000): Promise<number> {
   }
   rmSync(pidFile(d), { force: true });
   if (s) { try { writeFileSync(stoppedMark(d), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch { /* no data folder: nothing to keep down */ } }
-  let stopped = 0;
-  if (s?.mode === "docker") stopped = await d.runtime.stopAll().catch(() => 0);
+  // #351 QA [automapal-orcie-be-4]: containers left running are said, never reported as a clean stop.
+  const r = s?.mode === "docker" ? await d.runtime.stopAll().catch((e: unknown) => (e instanceof ContainersLeftRunning ? e : new ContainersLeftRunning(0, undefined))) : 0;
+  const left = r instanceof ContainersLeftRunning ? r : undefined;
+  const stopped = left ? left.stopped : (r as number);
+  if (left) {
+    d.log(`Stopped (${where}) only in part: ${left.message}.${stopped ? ` ${stopped} agent container${stopped === 1 ? "" : "s"} stopped.` : ""} Check that Docker is running, then run \`orcie down\` again.`);
+    return 1;
+  }
   if (!serverRan && stopped === 0) { d.log(`Nothing was running for ${where}.`); return 1; }
   d.log(`Stopped (${where}).${stopped ? ` ${stopped} agent container${stopped === 1 ? "" : "s"} stopped; their storage is kept.` : ""}`);
   return 0;

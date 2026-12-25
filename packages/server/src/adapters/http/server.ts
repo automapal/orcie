@@ -178,7 +178,7 @@ import { createReview } from "../../domain/review.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { VmEngine, VmReading } from "../colima-vm.js";
-import { reasonFields, type AgentRow, type AiProvider, type Clock, type CredentialStore, type NoticeReasonOf, type PairingStore, type ProviderRegistry, type Store } from "../../ports.js";
+import { ContainersLeftRunning, reasonFields, type AgentRow, type AiProvider, type Clock, type CredentialStore, type NoticeReasonOf, type PairingStore, type ProviderRegistry, type Store } from "../../ports.js";
 import { createRoomPending } from "../../domain/room-pending.js";
 import { inviteRefusal, invitesWaiting, ownerInviteView } from "../../domain/invite-routes.js";
 import { openSqliteMirrors } from "../sqlite-mirrors.js";
@@ -8279,9 +8279,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // none runs on without it; an `unless-stopped` one stopped here stays stopped across a Docker restart. Storage is kept.
         // #351 [automapal-orcie-be-2]: after the stores close, so a SIGKILL while containers stop loses nothing, and under one
         // deadline: a container that outlasts it is left to `orcie down` (which stops them again) or Docker.
+        // #351 QA [automapal-orcie-be-4]: containers left running (a failed Docker call, or the deadline) are logged, never silent.
         let late: NodeJS.Timeout | undefined;
-        await Promise.race([opts.containers?.stopAll?.().catch(() => 0), new Promise<void>((ok) => { late = setTimeout(ok, opts.containerStopDeadlineMs ?? CONTAINER_STOP_DEADLINE_MS); })]);
+        const deadline = opts.containerStopDeadlineMs ?? CONTAINER_STOP_DEADLINE_MS;
+        const stopping = opts.containers?.stopAll?.().then(() => undefined, (e: unknown) =>
+          console.error(`shutdown: ${e instanceof ContainersLeftRunning ? e.message : "stopping the agents' containers failed"}; stop them with \`orcie down\``));
+        const timedOut = stopping && await Promise.race([stopping.then(() => false), new Promise<boolean>((ok) => { late = setTimeout(() => ok(true), deadline); })]);
         clearTimeout(late);
+        if (timedOut) console.error(`shutdown: the agents' containers didn't stop within ${deadline / 1000} s and may still be running; stop them with \`orcie down\``);
       }
     },
   };
