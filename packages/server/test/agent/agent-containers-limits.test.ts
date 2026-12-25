@@ -63,7 +63,7 @@ describe("D152: the per-start ld.so.preload check and idle-only sudo recreation"
     const rt = { ensure, remove, exec } as unknown as ContainerRuntime;
     const credsOk = { get: () => "tok", put: () => undefined, remove: () => undefined } as unknown as CredentialStore;
     const c = createAgentContainers({ runtime: rt, credentials: credsOk, image: "x", dataDir: mkdtempSync(join(tmpdir(), "d152-")) });
-    c.useSudo?.(() => sudo);
+    c.useSudo?.(() => sudo); c.useProvider(() => "claude"); // an unset provider is refused (no default to Claude)
     return { c, ensure, remove };
   };
   it("clean preload: not tampered; non-empty or unreadable: tampered, until the next clean start", async () => {
