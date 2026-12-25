@@ -71,6 +71,15 @@ test("every package's vitest config calls assertNoStrayJs", () => {
   }
 });
 
+// Root and tools/test-target.sh runs go through vitest.config.mts: each package's project must extend that package's
+// config, or its guard never fires there (lead #297: contract ran as `pkg("packages/contract", false)`).
+test("the root vitest.config.mts runs every package on its own vitest.config.ts", () => {
+  const rootCfg = readFileSync(join(root, "vitest.config.mts"), "utf8");
+  for (const p of PACKAGES) {
+    assert.match(rootCfg, new RegExp(`pkg\\("packages/${p}", "vitest\\.config\\.ts"`), `vitest.config.mts project for ${p}`);
+  }
+});
+
 test("the non-build tsconfig.json of agent, cloud, relay and server can't emit", () => {
   for (const p of PACKAGES.filter((x) => x !== "contract")) {
     const cfg = JSON.parse(readFileSync(join(root, "packages", p, "tsconfig.json"), "utf8"));
