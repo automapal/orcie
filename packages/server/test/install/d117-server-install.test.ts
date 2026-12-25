@@ -13,6 +13,10 @@ import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { REINSTALL, serverStartRefusal, systemBin, unsafeParent } from "../../src/cli/server-install.js";
 import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../../src/cli/server-install.js";
 import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
+import { startServer } from "../../src/adapters/http/server.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { createAgentContainers } from "../../src/domain/agent-containers.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 import { isSnap, unitDocker, unitPath } from "../../src/cli/server-install.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
@@ -349,15 +353,16 @@ describe("D117 sudo orcie uninstall --server", () => {
     };
     return w;
   };
-  it("#190 removes this install's agent containers, networks and volumes, with and without --purge", async () => {
+  it("#190 removes this install's agent containers and networks; their volumes only with --purge", async () => {
     for (const purge of [false, true]) {
       const w = withAgents(); (w.io as { ask: ServerIo["ask"] }).ask = async () => "orcie";
       expect(await serverUninstall(w.io, { purge })).toBe(0);
       const at = (l: string) => w.ran.findIndex((c) => c.endsWith(l));
+      expect(at("systemctl disable --now orcie.service")).toBeGreaterThan(-1);
       expect(at("docker rm --force c0ffee")).toBeGreaterThan(at("systemctl disable --now orcie.service"));
-      expect(at("docker network rm n0ffee")).toBeGreaterThan(-1);
-      expect(at("docker volume rm orcie-abc123-v")).toBeGreaterThan(-1);
-      expect(w.out.join("\n")).toMatch(/removed 1 agent container\(s\), 1 network\(s\), 1 volume\(s\)/);
+      expect(at("docker network rm n0ffee")).toBeGreaterThan(at("docker rm --force c0ffee"));
+      expect(at("docker volume rm orcie-abc123-v") > -1).toBe(purge);
+      expect(w.out.join("\n")).toMatch(purge ? /removed 1 agent container\(s\), 1 network\(s\), 1 volume\(s\)/ : /removed 1 agent container\(s\), 1 network\(s\); their volumes are kept/);
     }
   });
   it("#190 touches no Docker object where the install never recorded a namespace", async () => {
@@ -597,5 +602,27 @@ describe("the browser's AppArmor profile on a Linux server", () => {
   });
   it("the unit reloads it at every start, with full privileges and without failing the start", () => {
     expect(serverUnit("/opt/orcie/orcie", "/usr/bin:/bin").split("\n")).toContain(`ExecStartPre=-+/usr/sbin/apparmor_parser -r ${APPARMOR_FILE}`);
+  });
+});
+
+// #190 [automapal-orcie-be-4]: the agents' containers stop with the server (`systemctl stop orcie`, uninstall --server), so
+// none runs on without it, and their storage stays.
+
+describe("#190 server stop stops the agents' containers", () => {
+  it("calls the runtime's stopAll once as it stops, and removes nothing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-190-"));
+    try {
+      const providers = createProviderRegistry(); providers.register(new FakeProvider("claude"));
+      const runtime = new FakeRuntime();
+      const calls: string[] = [];
+      const stopAll = runtime.stopAll.bind(runtime); runtime.stopAll = async () => { calls.push("stopAll"); return stopAll(); };
+      const remove = runtime.remove.bind(runtime); runtime.remove = async (id) => { calls.push(`remove ${id}`); return remove(id); };
+      const credentials = openFileCredentials(dir, "default");
+      const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", dataDir: dir });
+      const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, hrProviderId: "claude" });
+      expect(calls).toEqual([]);
+      await srv.stop();
+      expect(calls).toEqual(["stopAll"]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
