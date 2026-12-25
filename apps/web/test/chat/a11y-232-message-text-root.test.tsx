@@ -84,6 +84,20 @@ describe("sideways-scrolling code and tables", () => {
     expect(screen.getByTestId("post-table")).toHaveAccessibleName("表格，可横向滚动");
     expect(screen.getByTestId("code-block").querySelector("pre")).toHaveAccessibleName("代码，可横向滚动");
   });
+  it("text growing in place without the box resizing makes it a region, and shrinking back removes it", () => {
+    wide(false);
+    const { rerender } = render(<MessageText text={TEXT} />);
+    expect(screen.queryAllByRole("region")).toHaveLength(0);
+    vi.restoreAllMocks();
+    wide(true);
+    rerender(<MessageText text={"```\nx a long line that streamed in\n```\n\n| a | b |\n|---|---|\n| 1 | 2 a long cell |"} />);
+    expect(screen.getByTestId("code-block").querySelector("pre")).toHaveAttribute("role", "region");
+    expect(screen.getByTestId("post-table")).toHaveAttribute("role", "region");
+    vi.restoreAllMocks();
+    wide(false);
+    rerender(<MessageText text={TEXT} />);
+    expect(screen.queryAllByRole("region")).toHaveLength(0);
+  });
 });
 
 describe("whole-page notices keep <main>", () => {
