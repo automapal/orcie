@@ -1,7 +1,7 @@
 # D153: scoped owners (design)
 
-Author: [automapal-orcie-be]. Status: proposed (owner requests #1704 and #1707, relayed by the lead as #427 and #428, 2026-12-25). No code until
-the lead approves. Extends D115 (co-owners) and reuses D125's derived-set pattern.
+Author: [automapal-orcie-be]. Status: proposed, with the open points decided by the lead (owner requests #1704 and #1707, relayed by the lead as #427 and #428, 2026-12-25). Code follows in
+separate PRs. Extends D115 (co-owners) and reuses D125's derived-set pattern.
 
 ## What the owner asked
 
@@ -51,7 +51,7 @@ refused.
   agent stays in scope only if it is still covered. Moving the agent out of the group is refused 403 `out_of_scope`, so a
   scoped owner never shrinks their own reach by accident or grows it at all. Hiring into the scope is allowed only under a group: the
   new agent's `manager` must be in an `orgNodes` subtree, so the hire is in scope by derivation. A person whose scope is
-  only explicit `agents` can't hire. See open point 2.
+  only explicit `agents` can't hire (decision 2).
 
 ## The report-to person: what a member can do today vs. what they need (owner #1707, lead #428)
 
@@ -70,28 +70,21 @@ routes.
 | Change its settings | Profile text only (`role`, `description`, `skills`, `startingMemory`, `instructions`, `team`), stored as tainted member text. | All agent settings: profile (owner text), provider and model, resources, web and browser, pause, restart and lay-off, and moves within the scope. |
 | Sudo | No. | Yes, through the D152 switch. |
 | Passwords and vault grants | No. | Only the listed entries (`ownerScope.vault`), granted to in-scope agents. |
-| Hire | Into their own chain, at most 5, with web, sudo and grants off. | Into their group, as an owner hire. See open point 2. |
+| Hire | Into their own chain, at most 5, with web, sudo and grants off. | Into their group, as an owner hire (decision 2). |
 | Add agents to rooms | Only a managed agent, only to a granted room with `canSend`. Removal stays owner-only. | Add and remove in-scope agents in rooms whose agents are all in scope. Adding people stays with full owners. |
 
 **Proposal:** a scoped owner gets everything in the right-hand column for in-scope agents, as set out in the next section.
 D125's manager role stays as it is, as the lighter option for a member the owner trusts less: a tainted member turn, with
 no approvals and no settings.
 
-**Question for the lead (open point 5):** should being an agent's report-to person grant this scope automatically? I see
-two options:
-- **(a) Automatic.** Setting `managerPerson = P` on an agent makes P a scoped owner of that subtree. `orgNodes` would then be
-  derived from the chart, with no separate scope to keep in line. The owner's "reports to" action would confer owner
-  rights, owner-written text and untainted turns, so the D125 409 confirm must say that plainly, and P must enrol 2FA
-  first.
-- **(b) Separate.** The two stay apart. People edit offers "make them owner of the agents they manage", which copies the
-  `managerPerson` subtrees into `orgNodes` once, through `scope_confirm`.
-
-I lean to (b). Under D125, manager text is tainted on purpose. Under (a), one chart edit would silently turn a member into
-an owner of the agents' full D93 context.
+**Decided (lead, #431–#433, decision 5): being an agent's report-to person never grants scope on its own.** D125's
+`managerPerson` and `ownerScope` stay separate. In People edit, the scope picker pre-ticks the agents that report to the
+person (their `managerPerson` subtrees), and the owner still saves through `scope_confirm`. That copies the subtrees into
+`orgNodes` once. Later chart changes then follow the scope's own `orgNodes`, not `managerPerson`.
 
 ## What stays full-owner only
 
-- People, invites and invite links, member grants, and D125's `managerPerson`.
+- People, invites and invite links, member grants, D125's `managerPerson`, and setting any `ownerScope` (first owner only).
 - Server settings: Settings → general, providers sign-in and sign-out, relaxed mode (D102/D108), cloud, LAN, Tailscale,
   drain, updates and self-update, exports, listeners and fleet.
 - Vault create, edit, delete and read, and granting any entry not listed in `ownerScope.vault`.
@@ -123,21 +116,16 @@ an owner of the agents' full D93 context.
 - **Audit.** Every change in a scoped owner's derived set is audited as `grant.scope_derived` with
   `+[gained] -[lost]`, from the same before/after diff `reconcileManagers` does.
 
-## Open points for the lead
+## Decisions (lead review of PR 1261, #431–#433)
 
-1. **Vault meaning.** I read "vault entries already granted to them" as a per-person list the full owner hands the scoped
-   owner (`ownerScope.vault`). The alternative is "any entry already granted to at least one in-scope agent", which needs no
-   new field but lets a scoped owner spread an entry across their agents without asking.
-2. **Hires and moves.** May a scoped owner hire at all (proposed: yes, into their group only)? And is a move out of scope
-   refused (proposed) rather than allowed with a confirm?
-3. **2FA.** Scoped owners enrol an authenticator as D115 requires (proposed: yes, the same rule).
-4. **Who sets scopes.** First owner only (proposed, matching D115's making of owners), or full co-owners too?
-5. **Does report-to grant the scope automatically?** (owner #1707) Option (a) is automatic and option (b) is a separate,
-   confirmed step. See the report-to section above. I lean to (b).
+1. **Vault.** A scoped owner grants only the entries the owner lists for them (`ownerScope.vault`), and only to in-scope
+   agents.
+2. **Hires and moves.** A scoped owner hires only into their own group. Moving an agent out of the scope is refused, 403
+   `out_of_scope`.
+3. **2FA.** Scoped owners must enrol an authenticator before any owner route answers, as D115 requires.
+4. **Who sets scopes.** Only the first owner sets, widens, narrows or removes a scope, in invites, invite links and People
+   edit.
+5. **Report-to.** Being the report-to person never grants scope automatically. People edit pre-ticks those agents, and
+   the owner confirms (see the report-to section).
 
-## Slices after approval
-
-1. Data and enforcement: the column and migration, `InviteGrants.ownerScope`, the derived set, the gate, list filters and
-   the route sweep test.
-2. Confirm and audit (`scope_confirm`, `grant.scope_derived`).
-3. Web: the scope picker in Invites, invite links and People edit (frontend agents, contract first).
+Next: slice 1 (data and enforcement) in a separate code PR.
