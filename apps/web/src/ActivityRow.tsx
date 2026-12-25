@@ -57,14 +57,20 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
     setStopping(keep);
     setClosed(keep);
   }, [ids]);
-  if (working.length === 0) return null;
+  // #399 [automapal-orcie-fe-4]: a live region that mounts already holding its text is often not read (the region has to be in
+  // the page before what it announces). The region stays mounted and empty while no agent works (App keeps this component
+  // in the page), and the row goes in only after the first commit, so even a first turn is a change inside it.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
+  if (working.length === 0 || !ready) return <div className="activity-live" data-testid="activity-live" aria-live="polite" />;
   function stop(agentId: string) {
     if (!onStop || stopping.has(agentId)) return;
     setStopping((old) => new Set(old).add(agentId));
     onStop(agentId).catch(() => setStopping((old) => { const next = new Set(old); next.delete(agentId); return next; }));
   }
   return (
-    <div className="activity" data-testid="activity-row" aria-live="polite">
+    <div className="activity-live" data-testid="activity-live" aria-live="polite">
+    <div className="activity" data-testid="activity-row">
       {working.map((w, i) => {
         const running = [...w.calls].reverse().find((c) => !c.done);
         const n = w.calls.length;
@@ -135,6 +141,7 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
           </div>
         );
       })}
+    </div>
     </div>
   );
 }
