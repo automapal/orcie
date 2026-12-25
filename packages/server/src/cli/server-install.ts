@@ -33,6 +33,8 @@ export interface ServerIo {
   readonly exists: (p: string) => boolean;
   /** Owner id and permission bits of a path (the program folder must be root's and not writable by others). */
   readonly stat: (p: string) => { uid: number; mode: number } | undefined;
+  /** The path with every symlink resolved, or undefined (no such file). Optional: without it a link is not followed. */
+  readonly realpath?: (p: string) => string | undefined;
   readonly read: (p: string) => string | undefined;
   readonly write: (p: string, content: string, mode: number) => void;
   readonly mkdir: (p: string, mode: number) => void;
@@ -56,6 +58,26 @@ export const HARDENING = ["NoNewPrivileges=yes", "ProtectSystem=strict", `ReadWr
 
 /** A value systemd would read differently than written (quotes, escapes, specifiers, variables, white space, line breaks). */
 const unsafeForUnit = (v: string) => /["\\$%`\s]/.test(v);
+
+/** #213 [automapal-orcie-be-2]: the unit's PATH (and setup's own lookups): the system folders, then Orcie's own Node. No
+ *  /snap/bin: a snap program starts through the setuid snap-confine, which the unit's NoNewPrivileges blocks (see unitDocker). */
+export function unitPath(nodeDir: string): string {
+  return [...new Set(["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin", nodeDir])].join(":");
+}
+
+/** #213 [automapal-orcie-be-2]: a resolved path that is a snap program: snapd's launcher (/snap/bin/* links to /usr/bin/snap) or
+ *  a file inside a mounted snap. */
+export function isSnap(real: string | undefined): boolean {
+  return real !== undefined && (real.startsWith("/snap/") || /(^|\/)snap$/.test(real));
+}
+
+/** #213 [automapal-orcie-be-2]: the docker the service will run: the first one in a folder of the unit's PATH (io.path), or
+ *  undefined. Setup checks this exact binary, not whatever sudo's PATH finds (the snap's /snap/bin, /opt/bin, ...), which
+ *  the service could not find or, for the snap, not start under NoNewPrivileges. */
+export function unitDocker(io: Pick<ServerIo, "exists" | "path">): string | undefined {
+  const docker = systemBin("docker", io.path, io.exists);
+  return docker.startsWith("/") ? docker : undefined;
+}
 
 /** The env file: only where the data is, which workspace and the port. Never a secret (the token and keys stay in the data folder). */
 export function serverEnvFile(port: number, workspace = "default", diskLimit = true): string {
@@ -148,7 +170,12 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
   const bad = [io.launcher, io.path].find(unsafeForUnit);
   if (bad !== undefined) { say(`A path has a character a systemd unit can't hold safely (${JSON.stringify(bad)}). Nothing changed.`); return 1; }
   if (flags.port !== undefined && !(Number.isInteger(flags.port) && flags.port >= 1024 && flags.port <= 65535)) { say("--port must be 1024 to 65535. Nothing changed."); return 1; }
-  if ((await io.run("docker", ["--version"])).code !== 0) { say("Docker is not installed. Install it from the distro's packages (apt install docker.io) and run setup again. Nothing changed."); return 1; }
+  const docker = unitDocker(io);
+  // QA nit on #1080 (be #4727, be-3 #4744): a link on the unit's PATH to the snap (/usr/local/bin/docker -> /snap/bin/docker) passed.
+  const real = docker === undefined ? undefined : io.realpath?.(docker);
+  if (docker !== undefined && real !== docker && isSnap(real)) { say(`Docker here is the snap (${docker} is a link to ${real}). The service runs with NoNewPrivileges, which stops snap programs from starting, so Orcie could not use it. Remove the link and the snap (snap remove docker), install Docker from the distro's packages (apt install docker.io) or Docker's own (docker-ce), and run setup again. Nothing changed.`); return 1; }
+  if (docker === undefined && io.exists("/snap/bin/docker")) { say("Docker here is the snap (/snap/bin/docker). The service runs with NoNewPrivileges, which stops snap programs from starting, so Orcie could not use it. Remove it (snap remove docker), install Docker from the distro's packages (apt install docker.io) or Docker's own (docker-ce), and run setup again. Nothing changed."); return 1; }
+  if (docker === undefined || (await io.run(docker, ["--version"])).code !== 0) { say(`Docker is not installed where the service looks (${io.path}). Install it from the distro's packages (apt install docker.io) and run setup again. Nothing changed.`); return 1; }
 
   const step = async (label: string, work: () => Promise<boolean | string>): Promise<boolean> => {
     const r = await work();
