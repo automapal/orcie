@@ -6,7 +6,7 @@
 // It runs in tools/local-ci.sh and at the top of every package's vitest config, so a stale file fails loudly instead of winning.
 //   node tools/stray-js.mjs          list them and exit 1 if there are any
 //   node tools/stray-js.mjs --fix    delete them (only compiled output whose .ts/.tsx source sits beside it)
-import { readdirSync, existsSync, rmSync } from "node:fs";
+import { readdirSync, existsSync, rmSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -54,7 +54,7 @@ export function assertNoStrayJs(configUrl) {
   if (files.length) throw new Error(message(files, resolve(pkgDir, "../..")));
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
   const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
   const files = findStray(root);
   if (process.argv.includes("--fix")) {
