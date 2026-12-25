@@ -956,6 +956,7 @@
  "settings.providers.setup.longStep": "拉取并构建镜像可能需要几分钟。",
  "settings.providers.setup.retry": "重试",
  "settings.providers.setup.retrying": "正在重试…",
+ "settings.providers.setup.retryAria": "重试设置 {name}",
  "settings.providers.setup.failed": "设置 {name} 失败。",
  "settings.providers.setup.unfinished": "设置未完成。",
  "settings.providers.setup.err.build": "无法构建 {name} 镜像。请检查 Docker 是否在运行。",
