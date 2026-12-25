@@ -288,7 +288,9 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
   // Needs a11y [automapal-orcie-frontend]: every card has the same Open conversation, Dismiss, Snooze (and Approve, Deny) buttons,
   // so each is described by who asked and what; a tainted Approve also by its warning.
   const cid = useId();
-  const about = `${cid}-who ${cid}-title`;
+  // #252 [automapal-orcie-frontend]: after a refusal, focus is back on the pressed button; the refusal describes it (and the
+  // card's other buttons) too, so moving back to one later still says why.
+  const about = error ? `${cid}-who ${cid}-title ${cid}-error` : `${cid}-who ${cid}-title`;
   const textLabel = r.kind === "decision" ? tr("needs.text.own") : tr("needs.text.yours");
   return (
     <li className={`req-card urg-${r.urgency}${r.tainted ? " tainted" : ""}`} data-testid="request-card" data-id={r.id} data-kind={r.kind} data-state={r.state} onKeyDown={onCardKey}>
@@ -346,7 +348,7 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
             snooze ? (
               <span className="req-snooze" role="group" aria-label={tr("needs.snoozeFor")}>
                 {SNOOZES.map((s) => <button key={s.minutes} type="button" className="gs-link" data-testid="request-snooze-for" aria-describedby={about} aria-disabled={busy} onClick={() => answer(() => api.snoozeRequest(r.id, s.minutes), here("request-snooze-for"), tr("needs.done.snoozed", { id: r.id }))}>{tr(s.key)}</button>)}
-                <button type="button" className="gs-link" data-testid="request-snooze-cancel" aria-disabled={busy} onClick={() => { if (held()) return; setSnooze(false); focusAfter(here("request-snooze")); }}>{tr("common.cancel")}</button>
+                <button type="button" className="gs-link" data-testid="request-snooze-cancel" aria-describedby={about} aria-disabled={busy} onClick={() => { if (held()) return; setSnooze(false); focusAfter(here("request-snooze")); }}>{tr("common.cancel")}</button>
               </span>
             ) : <button type="button" className="gs-link" data-testid="request-snooze" aria-describedby={about} aria-disabled={busy} onClick={() => { if (held()) return; setSnooze(true); focusAfter(here("request-snooze-for")); }}>{tr("needs.snooze")}</button>
           ) : null}
@@ -355,7 +357,7 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
       ) : r.kind === "fyi" && r.state === "fyi" ? (
         <div className="req-tools"><button type="button" className="gs-link" data-testid="request-dismiss" aria-describedby={about} aria-disabled={busy} onClick={() => answer(() => api.dismissRequest(r.id), here("request-dismiss"), tr("needs.done.dismissed", { id: r.id }))}>{tr("needs.dismiss")}</button></div>
       ) : null}
-      {error ? <p className="error" role="alert" data-testid="request-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={`${cid}-error`} data-testid="request-error">{error}</p> : null}
     </li>
   );
 }
