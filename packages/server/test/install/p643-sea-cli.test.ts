@@ -41,7 +41,7 @@ describe("self-spawn: how Orcie starts its own scripts", () => {
   it("orcie.ts takes a test build from a TEST-BUILD file or the binary's asset, for fake mode and the image registry", () => {
     const src = readFileSync(join(root, "packages/server/src/cli/orcie.ts"), "utf8");
     expect(src).toContain('const testBuild = existsSync(join(root, "TEST-BUILD")) || binaryIsTestBuild();');
-    expect(src).toContain('imageRegistryOf(process.env, existsSync(join(root, "RELEASE")) && !testBuild)');
+    expect(src).toContain('imageRegistryOf(process.env, existsSync(join(root, "RELEASE")), testBuild)');
     expect(src).toMatch(/prebuilt: existsSync\(join\(root, "RELEASE"\)\), testBuild,/);
     expect(src).not.toMatch(/ORCIE_(SEA_)?TEST_BUILD/);
   });
