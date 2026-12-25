@@ -16,6 +16,9 @@ version="${1:-}"
 export ORCIE_INSTALL_DIR=/opt/orcie ORCIE_BIN_DIR=/usr/local/bin ORCIE_SKIP_DOCKER="${ORCIE_SKIP_DOCKER:-}"
 sh "${ORCIE_INSTALLER:-./scripts/install.sh}" --yes ${version:+--version "$version"} </dev/null 2>&1 | tee /root/orcie-install.log
 ok() { echo "ok   $*"; }
+# #213 gap 3 [automapal-orcie-be-2]: root with a bare PATH (cron, a unit, `env -i`) has no /usr/sbin or /sbin, where useradd,
+# usermod, runuser, modprobe and userdel live. The real setup, a status and the uninstall run so: each must find them itself.
+bare() { env -i PATH=/usr/bin:/bin HOME=/root /usr/local/bin/orcie "$@"; }
 # The server's processes, from the package (node .../packages/server/dist/main.js) or the binary (<binary> __entry main).
 SERVER='packages/server/dist/main\.js|__entry main( |$)'
 # The release folder the command runs: the launcher's last line is exec "<DIR>/releases/X.Y.Z/orcie" "$@".
@@ -48,7 +51,7 @@ for up in "$(dirname "$rel")" "$(dirname "$(dirname "$rel")")"; do
   ! systemctl is-enabled --quiet orcie.service 2>/dev/null || { echo "FAIL the refused setup enabled the unit"; exit 1; }
   ok "setup refuses $up (above the program folder) others can write, and changes nothing"
 done
-orcie setup --headless --server --yes </dev/null
+bare setup --headless --server --yes </dev/null
 port="$(sed -n 's/^ORCIE_PORT=//p' /etc/orcie/orcie.env)"
 health() { curl -fsS --max-time 3 "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; }
 wait_for() { for _ in $(seq 1 60); do "$@" && return 0; sleep 2; done; return 1; }
@@ -62,6 +65,10 @@ for d in /var/lib/orcie /var/lib/orcie/data /var/lib/orcie/config; do [ "$(stat 
 [ "$(stat -c '%a %U' /etc/orcie/orcie.env)" = "600 orcie" ] || { echo "FAIL env file mode"; exit 1; }
 ok "data folder 0700 and env file 0600, owned by orcie"
 ! sudo -u nobody orcie status >/dev/null 2>&1 || { echo "FAIL a plain user ran orcie status"; exit 1; }
+bare status </dev/null >/root/orcie-bare.log 2>&1 || { echo "FAIL orcie status as root with a bare PATH (#213)"; cat /root/orcie-bare.log; exit 1; }
+bare restart </dev/null >/root/orcie-bare.log 2>&1 || { echo "FAIL orcie restart as root with a bare PATH (#213)"; cat /root/orcie-bare.log; exit 1; }
+wait_for health || { echo "FAIL not answering after a bare-PATH restart"; exit 1; }
+ok "setup, status and restart as root with a bare PATH (PATH=/usr/bin:/bin)"
 # A second setup on the live install must leave the service running (it stops the unit for the first-run steps, then starts it).
 orcie setup --headless --server --yes </dev/null
 wait_for health || { echo "FAIL not answering after a second setup"; exit 1; }
@@ -95,8 +102,8 @@ fi
 env -i PATH=/usr/local/bin:/usr/bin:/bin orcie version >/dev/null || { echo "FAIL orcie no longer runs with a bare PATH after the upgrade (the launcher lost its Node)"; exit 1; }
 [ ! -w /opt/orcie ] || sudo -u orcie test ! -w /opt/orcie || { echo "FAIL orcie can write the program folder"; exit 1; }
 ok "upgrade works under the hardened unit; the program folder is not writable by orcie"
-orcie uninstall --server </dev/null; ! systemctl is-enabled --quiet orcie.service 2>/dev/null; [ -d /var/lib/orcie ]
-ok "uninstall --server removed the unit and kept the data"
+bare uninstall --server </dev/null; ! systemctl is-enabled --quiet orcie.service 2>/dev/null; [ -d /var/lib/orcie ]
+ok "uninstall --server (bare PATH) removed the unit and kept the data"
 ! pgrep -f "$SERVER" >/dev/null || { echo "FAIL a server is still running after uninstall"; exit 1; }
 ok "no server is left running after uninstall"
 echo SERVER-E2E-OK
