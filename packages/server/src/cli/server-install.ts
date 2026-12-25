@@ -152,14 +152,14 @@ export function systemBin(cmd: string, path: string, exists: (p: string) => bool
 const onSystemPath = (io: ServerIo): ServerIo => ({ ...io, run: (cmd, args, opts) => io.run(systemBin(cmd, io.path, io.exists), args, opts) });
 
 /** #231: the exact system-wide reinstall, as the docs give it (a `curl | sh` install leaves no install.sh to run with sudo). */
+export const REINSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh";
+
 /** The first folder above `root`, from `/` down, that isn't root's or that group or others can write (or that can't be read), else undefined. */
 export function unsafeParent(root: string, stat: ServerIo["stat"]): string | undefined {
   const above: string[] = [];
   for (let d = dirname(root); ; d = dirname(d)) { above.unshift(d); if (dirname(d) === d) break; }
   return above.find((d) => { const st = stat(d); return st === undefined || st.uid !== 0 || (st.mode & 0o022) !== 0; });
 }
-
-export const REINSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh";
 
 export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Promise<number> {
   const io = onSystemPath(given);
