@@ -117,7 +117,7 @@ refused() { # refused <label> <expected text> <command...>
 }
 for t in 1 2 3 4 5 6 7 8 9; do refused "a script cut off at $t/10 runs nothing" "" env ORCIE_RELEASES=/e2e/rel sh -c "cat /e2e/install-cut-$t.sh | sh"; done
 refused "a binary that fails its sha256" "didn.t match its checksum" env ORCIE_RELEASES=/e2e/bad sh /e2e/install.sh
-refused "a binary with no sha256" "couldn.t get the checksum" env ORCIE_RELEASES=/e2e/nosum sh /e2e/install.sh
+refused "a binary with no sha256" "couldn.t get orcie-9.9.9-linux-[a-z0-9]*.sha256 for 9.9.9" env ORCIE_RELEASES=/e2e/nosum sh /e2e/install.sh
 refused "an install folder the launcher can't hold" "can.t hold safely" env ORCIE_RELEASES=/e2e/rel sh /e2e/install.sh --dir "$HOME/a\$b"
 
 ORCIE_RELEASES=/e2e/rel sh /e2e/install.sh < /dev/null > install.log 2>&1 || { cat install.log; exit 1; }
