@@ -5,7 +5,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { tryAgainText } from "./notEncrypted";
 import { copyText } from "./copyText";
 import { ApiError, SignedOutError, type Api, type InviteRow } from "./api";
-import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
+import { GrantsPicker, scopeIncomplete, useGrants, type GrantAgent } from "./GrantsPicker";
+import { ownerScopeLine } from "./ownerScopeText";
 import { until } from "./relativeTime";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { InlineConfirm } from "./InlineConfirm";
@@ -18,6 +19,7 @@ export function inviteErrorText(e: unknown, when: "load" | "act" = "act"): strin
     if (e.code === "invite_exists") return t("people.invite.err.exists");
     if (e.code === "bad_email") return t("people.invite.err.badEmail");
     if (e.code === "bad_grants") return t("people.err.badGrants");
+    if (e.code === "bad_scope") return t("people.err.badScope");
     if (e.code === "invite_used") return t("people.invite.err.used");
     if (e.code === "invite_not_open") return t("people.invite.err.notOpen");
     if (e.status === 404) return t("people.invite.err.gone");
@@ -105,9 +107,9 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
           <label className="invite-email">{tr("people.invite.email")}
             <input type="email" data-testid="invite-email" value={email} maxLength={320} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
           </label>
-          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} busy={busy} />
+          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy} />
           <div className="req-options">
-            <button type="submit" className="primary" data-testid="invite-create" disabled={busy || email.trim() === ""}>{tr("people.invite.send")}</button>
+            <button type="submit" className="primary" data-testid="invite-create" disabled={busy || email.trim() === "" || scopeIncomplete(grants.state)}>{tr("people.invite.send")}</button>
             <button type="button" data-testid="invite-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); focusAfter({ testid: "invite-new" }); }}>{tr("common.cancel")}</button>
           </div>
         </form>
@@ -119,9 +121,11 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
               <div className="admin-main">
                 <span className="admin-name" data-testid="invite-email-text">{i.email}</span>
                 <span className="admin-sub"><span data-testid="invite-status">{tr(WORD_KEY[i.status])}</span>{i.status === "open" ? ` · ${tr("people.expires", { when: until(i.expiresAt) })}` : ""}</span>
+                {/* D153: a co-owner invite says what it makes them owner of. */}
+                {i.coOwner ? <span className="admin-sub" data-testid="invite-owner-scope">{tr("people.tag.coOwner")}: {ownerScopeLine(i.ownerScope, agents)}</span> : null}
               </div>
               {i.status === "open" && editing === i.id && i.grants ? (
-                <EditInvite invite={i} grants={i.grants} rooms={rooms} busy={busy} onCancel={() => { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }}
+                <EditInvite invite={i} grants={i.grants} rooms={rooms} allowOwner={api.firstOwner} agents={agents} busy={busy} onCancel={() => { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }}
                   onSave={async (body) => {
                     if (await run(() => api.editInvite(i.id, body))) { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }
                     else focusAfter(inRow(i.id, "invite-edit-save"));
@@ -150,8 +154,11 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
 }
 
 /** GAPS 148: change an open invite's choices. The picker starts from what the invite grants now, since saving replaces them whole. */
-function EditInvite({ invite, grants: from, rooms, busy, onCancel, onSave }: {
+function EditInvite({ invite, grants: from, rooms, allowOwner, agents, busy, onCancel, onSave }: {
   invite: InviteRow;
+  /** D153: the first owner may make it a co-owner invite, or change a co-owner invite's scope. */
+  allowOwner: boolean;
+  agents?: readonly GrantAgent[] | undefined;
   grants: NonNullable<InviteRow["grants"]>;
   rooms: readonly { id: string; title: string }[];
   busy: boolean;
@@ -159,13 +166,14 @@ function EditInvite({ invite, grants: from, rooms, busy, onCancel, onSave }: {
   onSave: (body: ReturnType<ReturnType<typeof useGrants>["body"]>) => Promise<void>;
 }) {
   const tr = useT();
-  const grants = useGrants(from.choice, { choice: from.choice, rooms: from.rooms.filter((r) => rooms.some((c) => c.id === r)) });
+  // D153: a full co-owner sends `ownerScope: null` here, so narrowing and widening both save.
+  const grants = useGrants(from.choice, { choice: from.choice, rooms: from.rooms.filter((r) => rooms.some((c) => c.id === r)), ownerScope: invite.ownerScope }, { clearScope: true });
   return (
     <form className="access-picker" data-testid="invite-edit-form" onSubmit={(e) => { e.preventDefault(); void onSave(grants.body()); }}>
       <p className="admin-sub">{tr("people.invite.editLead", { email: invite.email })}</p>
-      <GrantsPicker name={`edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} busy={busy} />
+      <GrantsPicker name={`edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={allowOwner} scopeAgents={allowOwner ? agents ?? [] : undefined} busy={busy} />
       <div className="req-options">
-        <button type="submit" className="primary" data-testid="invite-edit-save" disabled={busy}>{tr("people.save")}</button>
+        <button type="submit" className="primary" data-testid="invite-edit-save" disabled={busy || scopeIncomplete(grants.state)}>{tr("people.save")}</button>
         <button type="button" data-testid="invite-edit-cancel" disabled={busy} onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
     </form>
