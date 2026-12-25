@@ -1,7 +1,7 @@
 // Reminders and promises (web-ui-parity U7), owner only: what each agent promised and what it asked to be reminded of.
 // Open promises come first, overdue ones marked; the owner can cancel a pending reminder. Adapted under D38 from the
 // earlier Orcie reminders view: plain JSX and CSS classes only, notes and promise text shown as text.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useFocusOnOpen } from "./focusOnOpen";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { ApiError, SignedOutError, type Api } from "./api";
@@ -57,6 +57,9 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
   // stays on "Cancel it" instead of falling to the page, and a second press (or Escape, or Keep) does nothing until it ends.
   const [cancelling, setCancelling] = useState(false);
   const cancellingRef = useRef(false);
+  const [done, setDone] = useState<string | undefined>(undefined);
+  const ids = useId();
+  const noteId = (id: string) => `${ids}-note-${id}`;
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
 
   const load = useCallback(async () => {
@@ -79,10 +82,14 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
   const inRow = (id: string, testid: string): FocusTo => ({ testid, row: id, rowTestid: "reminder-row", rowAttr: "id" });
   function ask(id: string) { setConfirming(id); focusAfter(inRow(id, "reminder-cancel-confirm")); }
   function keep(id: string) { if (cancellingRef.current) return; setConfirming(undefined); focusAfter(inRow(id, "reminder-cancel")); }
+  // Reminders a11y [automapal-orcie-fe-3] (lead #333): each row's "Cancel…", "Cancel it" and "Keep" read the same in every row;
+  // they are described by the row's note. Once cancelled, the row goes and focus moves to the title, so a status line says which
+  // reminder was cancelled (it is always there, so a screen reader hears it change).
   async function cancel(id: string) {
     if (cancellingRef.current) return;
-    cancellingRef.current = true; setCancelling(true); setError(undefined);
-    try { await api.cancelReminder(id); await load(); setConfirming(undefined); focusAfter({ testid: "reminders-title" }); }
+    cancellingRef.current = true; setCancelling(true); setError(undefined); setDone(undefined);
+    const note = reminders.find((r) => r.id === id)?.note ?? "";
+    try { await api.cancelReminder(id); await load(); setConfirming(undefined); setDone(note); focusAfter({ testid: "reminders-title" }); }
     catch (e) {
       setConfirming(undefined);
       if (e instanceof SignedOutError) { onSignedOut(); return; }
@@ -109,6 +116,7 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
         <label className="check"><input type="checkbox" data-testid="plans-all" checked={all} onChange={(e) => setAll(e.target.checked)} /> {tr("reminders.showFinished")}</label>
       </div>
       {error ? <p className="error" role="alert" data-testid="plans-error">{error}</p> : null}
+      <p className="sr-only" role="status" data-testid="reminders-status">{done !== undefined ? tr("reminders.cancelled", { note: done }) : ""}</p>
 
       <h2>{tr("reminders.promises")} {overdue > 0 ? <span className="tag overdue-tag" data-testid="overdue-count">{tr("reminders.overdueCount", { count: overdue })}</span> : null}</h2>
       {!loading && promises.length === 0 ? <p className="admin-note" data-testid="promises-empty">{all ? tr("reminders.promises.none") : tr("reminders.promises.noneOpen")}</p> : null}
@@ -133,7 +141,7 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
         {reminders.map((r) => (
           <li key={r.id} className={`plans-row${r.state !== "pending" ? " ended" : ""}`} data-testid="reminder-row" data-id={r.id} data-state={r.state}>
             <span className="plans-text">
-              <b>{r.note}</b>
+              <b id={noteId(r.id)}>{r.note}</b>
               <small>
                 {showAgent ? `${name(r.agentId)} · ` : ""}
                 {r.state === "pending" ? `${at(r.dueAt)} (${when(r.dueAt)})` : ended(r.state, r.endedAt)}
@@ -142,10 +150,10 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
             {r.state === "pending" ? (
               confirming === r.id ? (
                 <span className="plans-actions" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); keep(r.id); } }}>
-                  <button type="button" className="danger" data-testid="reminder-cancel-confirm" aria-disabled={cancelling} onClick={() => void cancel(r.id)}>{tr("reminders.cancelIt")}</button>
-                  <button type="button" data-testid="reminder-cancel-keep" aria-disabled={cancelling} onClick={() => keep(r.id)}>{tr("reminders.keep")}</button>
+                  <button type="button" className="danger" data-testid="reminder-cancel-confirm" aria-disabled={cancelling} aria-describedby={noteId(r.id)} onClick={() => void cancel(r.id)}>{tr("reminders.cancelIt")}</button>
+                  <button type="button" data-testid="reminder-cancel-keep" aria-disabled={cancelling} aria-describedby={noteId(r.id)} onClick={() => keep(r.id)}>{tr("reminders.keep")}</button>
                 </span>
-              ) : <button type="button" data-testid="reminder-cancel" onClick={() => ask(r.id)}>{tr("reminders.cancelAsk")}</button>
+              ) : <button type="button" data-testid="reminder-cancel" aria-describedby={noteId(r.id)} onClick={() => ask(r.id)}>{tr("reminders.cancelAsk")}</button>
             ) : null}
           </li>
         ))}

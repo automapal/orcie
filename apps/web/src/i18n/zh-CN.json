@@ -893,6 +893,7 @@
  "reminders.cancelIt": "取消它",
  "reminders.keep": "保留",
  "reminders.cancelAsk": "取消…",
+ "reminders.cancelled": "已取消提醒：{note}",
  "settings.usage.title": "用量",
  "settings.usage.intro": "谁使用了哪个智能体。成员的私聊计入该成员，房间消息计入发送者，智能体之间的对话计入发起人。",
  "settings.usage.range.today": "今天",
