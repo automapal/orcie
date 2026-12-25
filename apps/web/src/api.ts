@@ -8,7 +8,7 @@ import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
-import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
+import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
@@ -1097,7 +1097,8 @@ export function isVaultUrl(s: string): boolean { return s.length <= 2048 && VAUL
 /** A vault entry from the server, or undefined if it isn't one. Anything extra (never a secret, but still) is dropped. */
 export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
   const e = raw as { id?: unknown; service?: unknown; account?: unknown; url?: unknown; grantedTo?: unknown; short?: unknown; createdAt?: unknown; updatedAt?: unknown;
-    kind?: unknown; host?: unknown; access?: unknown; allowApi?: unknown; sudoCheck?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown; lastUsedAt?: unknown; lastUsedBy?: unknown } | null;
+    kind?: unknown; host?: unknown; access?: unknown; allowApi?: unknown; sudoCheck?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown; lastUsedAt?: unknown; lastUsedBy?: unknown;
+    repoScope?: unknown; checkedPath?: unknown; allowUnscoped?: unknown } | null;
   if (!e || typeof e !== "object") return undefined;
   if (typeof e.id !== "string" || !VAULT_ID.test(e.id) || typeof e.service !== "string" || !VAULT_SERVICE.test(e.service)) return undefined;
   if (typeof e.account !== "string") return undefined;
@@ -1112,6 +1113,10 @@ export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
     // #1017: the api choice and the server's last check of a GitLab token, when it is one the contract lists.
     ...(code && e.allowApi === true ? { allowApi: true } : {}),
     ...(code && (GITLAB_SUDO_CHECKS as readonly unknown[]).includes(e.sudoCheck) ? { sudoCheck: e.sudoCheck as GitlabSudoCheck } : {}),
+    // #1704: the owner's repository scope, the path the server's last check found (GitLab) and "allow anyway"; only real paths.
+    ...(code && codeHostRepoPath(e.repoScope) !== undefined ? { repoScope: codeHostRepoPath(e.repoScope) } : {}),
+    ...(code && codeHostRepoPath(e.checkedPath) !== undefined ? { checkedPath: codeHostRepoPath(e.checkedPath) } : {}),
+    ...(code && e.allowUnscoped === true ? { allowUnscoped: true } : {}),
     grantPrefixes: prefixes(e.grantPrefixes), excludePrefixes: prefixes(e.excludePrefixes),
     // D122: last used, both or neither: a time the page can read and an agent id.
     ...(typeof e.lastUsedAt === "string" && !Number.isNaN(Date.parse(e.lastUsedAt)) && typeof e.lastUsedBy === "string" && isValidId(e.lastUsedBy) ? { lastUsedAt: e.lastUsedAt, lastUsedBy: e.lastUsedBy } : {}) } as VaultEntryView;
@@ -1639,23 +1644,28 @@ export class Api {
     return this.vaultEntry(await this.call("POST", "/api/vault", { service: entry.service, account: entry.account, secret: entry.secret, ...(entry.url ? { url: entry.url } : {}) }));
   }
   /** D66: a code-host token for git; the account may be empty (the server then uses its default). */
-  async vaultCreateCodeHost(entry: { service: string; host: string; account: string; secret: string; access: CodeHostAccess; allowApi?: boolean }): Promise<VaultEntryView> {
+  async vaultCreateCodeHost(entry: { service: string; host: string; account: string; secret: string; access: CodeHostAccess; allowApi?: boolean; repoScope?: string }): Promise<VaultEntryView> {
     if (!isVaultService(entry.service) || !isCodeHost(entry.host)) throw new ApiError(400, "bad_request");
+    const scope = entry.repoScope === undefined || entry.repoScope === "" ? undefined : codeHostRepoPath(entry.repoScope);
+    if (entry.repoScope !== undefined && entry.repoScope !== "" && scope === undefined) throw new ApiError(400, "bad_request");
     if (entry.secret.length < 1 || entry.secret.length > VAULT_SECRET_MAX) throw new ApiError(400, "bad_request");
     return this.vaultEntry(await this.call("POST", "/api/vault", { kind: "code_host", service: entry.service, host: entry.host, secret: entry.secret, access: entry.access,
-      ...(entry.account !== "" ? { account: entry.account } : {}), ...(entry.allowApi ? { allowApi: true } : {}) }));
+      ...(entry.account !== "" ? { account: entry.account } : {}), ...(entry.allowApi ? { allowApi: true } : {}), ...(scope ? { repoScope: scope } : {}) }));
   }
-  /** Changes only the fields given; an empty `url` clears it; `access` and `allowApi` (#1017) are for code-host entries. */
-  async vaultUpdate(id: string, change: { account?: string; secret?: string; url?: string; access?: CodeHostAccess; allowApi?: boolean }): Promise<VaultEntryView> {
+  /** Changes only the fields given; an empty `url` clears it; `access`, `allowApi` (#1017) and `repoScope` (#1704, "" clears it) are for code-host entries. */
+  async vaultUpdate(id: string, change: { account?: string; secret?: string; url?: string; access?: CodeHostAccess; allowApi?: boolean; repoScope?: string }): Promise<VaultEntryView> {
     if (change.secret !== undefined && (change.secret.length < 1 || change.secret.length > VAULT_SECRET_MAX)) throw new ApiError(400, "bad_request");
     if (change.url !== undefined && change.url !== "" && !isVaultUrl(change.url)) throw new ApiError(400, "bad_request");
-    return this.vaultEntry(await this.call("PATCH", `/api/vault/${Api.vaultId(id)}`, change));
+    const scope = change.repoScope === undefined || change.repoScope === "" ? change.repoScope : codeHostRepoPath(change.repoScope);
+    if (change.repoScope !== undefined && scope === undefined) throw new ApiError(400, "bad_request");
+    return this.vaultEntry(await this.call("PATCH", `/api/vault/${Api.vaultId(id)}`, scope === undefined ? change : { ...change, repoScope: scope }));
   }
   async vaultRemove(id: string): Promise<void> { await this.call("DELETE", `/api/vault/${Api.vaultId(id)}`); }
-  /** The full lists; the prefixes only for a code-host entry (D66). */
-  async vaultSetGrants(id: string, agentIds: readonly string[], prefixes?: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[] }): Promise<VaultEntryView> {
+  /** The full lists; the prefixes and "allow anyway" (#1704: full state too, left out is off) only for a code-host entry (D66). */
+  async vaultSetGrants(id: string, agentIds: readonly string[], prefixes?: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[]; allowUnscoped?: boolean }): Promise<VaultEntryView> {
     if (prefixes && ![...prefixes.grantPrefixes, ...prefixes.excludePrefixes].every(isAgentPrefix)) throw new ApiError(400, "bad_request");
-    return this.vaultEntry(await this.call("PUT", `/api/vault/${Api.vaultId(id)}/grants`, { agentIds: agentIds.map((a) => Api.id(a)), ...(prefixes ? { grantPrefixes: prefixes.grantPrefixes, excludePrefixes: prefixes.excludePrefixes } : {}) }));
+    return this.vaultEntry(await this.call("PUT", `/api/vault/${Api.vaultId(id)}/grants`, { agentIds: agentIds.map((a) => Api.id(a)), ...(prefixes ? { grantPrefixes: prefixes.grantPrefixes, excludePrefixes: prefixes.excludePrefixes } : {}),
+      ...(prefixes?.allowUnscoped ? { allowUnscoped: true } : {}) }));
   }
   private vaultEntry(raw: unknown): VaultEntryView {
     const e = normalizeVaultEntry(raw);

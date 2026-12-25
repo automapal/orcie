@@ -5,7 +5,7 @@
 import { OrgTreeList, withPeople } from "./OrgTreeList";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError, SignedOutError, isVaultService, isVaultUrl, originOf, type Api } from "./api";
-import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, CODE_HOST_GITLAB_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView } from "./contract";
+import { codeHostRepoPath, codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, CODE_HOST_GITLAB_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView } from "./contract";
 import type { TokenScopeReason } from "./api";
 import { Icon } from "./Icons";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
@@ -20,7 +20,7 @@ export interface VaultAgent { readonly id: string; readonly name: string; readon
 
 const ACCOUNT_MAX = 512;
 /** Examples typed into empty fields: the same in every language (D140 keeps them out of the catalogs). */
-const EXAMPLE = { service: "github", account: "you@example.com", url: "https://github.com/login", host: "github.com", gitlabHost: "gitlab.com", gitlabServer: "gitlab.example.com:8443", grantPrefixes: "dev-, build-", excludePrefixes: "intern-" } as const;
+const EXAMPLE = { service: "github", account: "you@example.com", url: "https://github.com/login", host: "github.com", gitlabHost: "gitlab.com", gitlabServer: "gitlab.example.com:8443", grantPrefixes: "dev-, build-", excludePrefixes: "intern-", repoScope: "acme", gitlabRepoScope: "group/sub" } as const;
 
 export function vaultErrorText(e: unknown, service?: string): string {
   if (e instanceof ApiError) {
@@ -296,6 +296,10 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                   <div className="vault-panel" id={panelId} data-testid={`vault-panel-${e.service}`}>
                     {code ? <p className="admin-sub vault-site" data-testid={`vault-codehost-${e.service}`}>{tr("passwords.codehost.line", { host: e.host ?? "", access: tr(e.access === "write" ? "passwords.access.write" : "passwords.access.read") })}</p> : null}
                     {code && e.allowApi ? <p className="admin-sub" data-testid={`vault-allowapi-${e.service}`}>{tr("passwords.gitlab.apiAllowed")}</p> : null}
+                    {/* #1704: which repositories this token is for (several tokens per host are picked by it), and the owner's "allow anyway". */}
+                    {code ? <p className="admin-sub" data-testid={`vault-repo-scope-${e.service}`}>{e.repoScope ? tr("passwords.repoScope.line", { path: e.repoScope }) : tr("passwords.repoScope.any")}</p> : null}
+                    {code && e.checkedPath ? <p className="admin-sub" data-testid={`vault-checked-path-${e.service}`}>{tr("passwords.repoScope.checked", { path: e.checkedPath })}</p> : null}
+                    {code && e.allowUnscoped ? <p className="admin-sub" data-testid={`vault-unscoped-${e.service}`}>{tr("passwords.unscoped.on")}</p> : null}
                     {code && e.sudoCheck ? <p className="admin-sub" data-testid={`vault-sudocheck-${e.service}`}>{tr("passwords.sudoCheck.label")} {sudoCheckText(e.sudoCheck)}</p> : null}
                     {!code && e.url && hostOf(e.url).toLowerCase() === "github.com" ? (
                       <p className="admin-sub" data-testid={`vault-git-hint-${e.service}`}>{tr("passwords.gitHint")}</p>
@@ -331,8 +335,9 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                     {mode.view === "edit" && code ? (
                       <CodeHostForm key={`edit-${e.id}`} entry={e} busy={busy} onCancel={() => back(e.id, `vault-edit-${e.service}`)}
                         onSave={(v) => write(async () => {
-                          const change: { account?: string; secret?: string; access?: CodeHostAccess; allowApi?: boolean } = {};
+                          const change: { account?: string; secret?: string; access?: CodeHostAccess; allowApi?: boolean; repoScope?: string } = {};
                           if (v.account !== "" && v.account !== e.account) change.account = v.account;
+                          if ((v.repoScope ?? "") !== (e.repoScope ?? "")) change.repoScope = v.repoScope ?? ""; // #1704: "" clears it
                           if (v.allowApi !== undefined && v.allowApi !== (e.allowApi === true)) change.allowApi = v.allowApi;
                           if (v.access !== e.access) change.access = v.access;
                           if (v.secret !== "") change.secret = v.secret;
@@ -539,10 +544,11 @@ export function parsePrefixes(text: string): string[] | undefined {
 /** Add (no `entry`) or change a code-host token (D66). On change, an empty token field keeps the saved token. */
 function CodeHostForm({ entry, busy, onSave, onCancel }: {
   entry?: VaultEntryView; busy: boolean;
-  onSave: (v: { service: string; host: string; account: string; secret: string; access: CodeHostAccess; allowApi?: boolean }) => Promise<boolean>; onCancel: () => void;
+  onSave: (v: { service: string; host: string; account: string; secret: string; access: CodeHostAccess; allowApi?: boolean; repoScope?: string }) => Promise<boolean>; onCancel: () => void;
 }) {
   const tr = useT();
   const adding = entry === undefined;
+  const [repoScope, setRepoScope] = useState(entry?.repoScope ?? ""); // #1704
   // #1017: GitHub, or a GitLab server (gitlab.com or the owner's own, host[:port]); a saved entry keeps its host.
   const [kind, setKind] = useState<"github" | "gitlab">(entry === undefined || entry.host === EXAMPLE.host ? "github" : "gitlab");
   const gitlab = kind === "gitlab";
@@ -574,7 +580,10 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
     if (typed.length > VAULT_SECRET_MAX) { setProblem(t("passwords.err.tokenLong", { max: VAULT_SECRET_MAX })); return; }
     if (typed !== "" && typed.length < VAULT_MIN_GRANTABLE) { setProblem(t("passwords.err.tokenShort", { min: VAULT_MIN_GRANTABLE })); return; }
     if (typed !== "" && !codeHostSecretOk(adding ? h : entry.host ?? h, typed)) { setProblem(githubNeedsToken()); return; }
-    await onSave({ service: s, host: adding ? h : entry.host ?? h, account: a, secret: typed, access, ...(gitlab ? { allowApi } : {}) });
+    // #1704: a repository scope is an owner (GitHub) or a group or project path (GitLab), as the server keeps it: lower case, no ".git".
+    const r = repoScope.trim(), scope = r === "" ? "" : codeHostRepoPath(r);
+    if (scope === undefined) { setProblem(t("passwords.err.repoScope")); return; }
+    await onSave({ service: s, host: adding ? h : entry.host ?? h, account: a, secret: typed, access, ...(gitlab ? { allowApi } : {}), ...(scope !== "" || !adding ? { repoScope: scope } : {}) });
   }
 
   return (
@@ -614,11 +623,18 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
           <input type="checkbox" data-testid={`${id}-allow-api`} checked={allowApi} disabled={busy} onChange={(e) => setAllowApi(e.target.checked)} /> {tr("passwords.gitlab.allowApi")}
         </label>
       ) : null}
+      <label className="vault-field"><span>{tr("passwords.repoScope.field")} <span className="req">{tr("passwords.optional")}</span></span>
+        <input data-testid={`${id}-repo-scope`} value={repoScope} maxLength={2100} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={gitlab ? EXAMPLE.gitlabRepoScope : EXAMPLE.repoScope}
+          aria-describedby={`${id}-repo-scope-hint`} disabled={busy} onChange={(e) => setRepoScope(e.target.value)} />
+      </label>
+      <p className="admin-sub" id={`${id}-repo-scope-hint`} data-testid={`${id}-repo-scope-hint`}>{tr(gitlab ? "passwords.repoScope.hintGitlab" : "passwords.repoScope.hint")}</p>
+      {!adding && gitlab && entry.checkedPath ? <p className="admin-sub" data-testid={`${id}-checked-path`}>{tr("passwords.repoScope.checkedUsed", { path: entry.checkedPath })}</p> : null}
       <p className="admin-sub">{tr("passwords.labelHint")}</p>
       <div className="vault-field">{tr(adding ? "passwords.token" : "passwords.newToken")}
         <SecretInput testId={`${id}-secret`} label={tr(adding ? "passwords.token" : "passwords.newToken")} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} errorId={problemId} />
       </div>
       {adding ? null : <p className="admin-sub">{tr("passwords.keepToken")}</p>}
+      {!adding && entry.allowUnscoped ? <p className="admin-sub" data-testid={`${id}-unscoped-note`}>{tr("passwords.unscoped.newTokenOff")}</p> : null}
       {problem ? <p className="error" role="alert" id={problemId} data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
         <button type="button" className="primary" data-testid={`${id}-save`} disabled={adding && !filled} aria-disabled={busy} onClick={() => { if (!busy) void save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
@@ -634,7 +650,7 @@ function CodeHostShareForm({ entry, agents, busy, refusal, onSave, onCancel }: {
   entry: VaultEntryView; agents: readonly VaultAgent[]; busy: boolean;
   /** #263: the server's refusal of the last Save, shown and focused here, by the Save it is about. */
   refusal?: string | undefined;
-  onSave: (ids: readonly string[], prefixes: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[] }) => Promise<boolean>; onCancel: () => void;
+  onSave: (ids: readonly string[], prefixes: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[]; allowUnscoped?: boolean }) => Promise<boolean>; onCancel: () => void;
 }) {
   // Owner, #59: an agent with sudo may be given a code-host token; it's marked, since root in its container can read the token.
   const tr = useT();
@@ -644,7 +660,10 @@ function CodeHostShareForm({ entry, agents, busy, refusal, onSave, onCancel }: {
   // GitHub's; and while the server's check fails, an agent with sudo is marked as not getting it.
   const gitlab = entry.host !== undefined && entry.host !== EXAMPLE.host;
   const blocked = gitlab && entry.sudoCheck !== undefined && entry.sudoCheck !== "ok" && entry.sudoCheck !== "pending";
-  const sudoTag = blocked ? "passwords.codehostSudoBlocked" : gitlab ? "passwords.codehostSudoGitlab" : "passwords.codehostSudo";
+  // #1704: the owner's "allow anyway" (full state with the grants: saved as ticked here, off when not): agents with sudo then get
+  // this token whatever it is limited to, and each use is audited.
+  const [unscoped, setUnscoped] = useState(entry.allowUnscoped === true);
+  const sudoTag = unscoped ? "passwords.codehostSudoUnscoped" : blocked ? "passwords.codehostSudoBlocked" : gitlab ? "passwords.codehostSudoGitlab" : "passwords.codehostSudo";
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(entry.grantedTo.filter((id) => offered.some((a) => a.id === id))));
   const [grantText, setGrantText] = useState(entry.grantPrefixes.join(", "));
   const [excludeText, setExcludeText] = useState(entry.excludePrefixes.join(", "));
@@ -656,7 +675,7 @@ function CodeHostShareForm({ entry, agents, busy, refusal, onSave, onCancel }: {
     const g = parsePrefixes(grantText), x = parsePrefixes(excludeText);
     if (!g || !x) { setProblem(t("passwords.err.prefixes")); return; }
     setProblem(undefined);
-    void onSave([...picked], { grantPrefixes: g, excludePrefixes: x });
+    void onSave([...picked], { grantPrefixes: g, excludePrefixes: x, ...(unscoped ? { allowUnscoped: true } : {}) });
   }
   return (
     <div className="provider-signin vault-share" data-testid={`vault-share-form-${entry.service}`}>
@@ -682,6 +701,11 @@ function CodeHostShareForm({ entry, agents, busy, refusal, onSave, onCancel }: {
           disabled={busy} onChange={(e) => setExcludeText(e.target.value)} />
       </label>
       <p className="admin-sub">{tr(gitlab ? "passwords.share.hintGitlab" : "passwords.share.hint")}</p>
+      <label className="vault-agent">
+        <input type="checkbox" data-testid={`codehost-allow-unscoped-${entry.service}`} checked={unscoped} disabled={busy} aria-describedby={`${uid}-unscoped`}
+          onChange={(e) => setUnscoped(e.target.checked)} /> {tr("passwords.unscoped.label")}
+      </label>
+      <p className="admin-sub" id={`${uid}-unscoped`} data-testid={`codehost-unscoped-warn-${entry.service}`}>{tr(unscoped ? "passwords.unscoped.warn" : "passwords.unscoped.hint")}</p>
       {problem ? <p className="error" role="alert" data-testid={`codehost-share-problem-${entry.service}`}>{problem}</p> : null}
       {refusal && !problem ? <p className="error" role="alert" tabIndex={-1} id={`${uid}-refusal`} data-testid={`vault-share-refusal-${entry.service}`}>{refusal}</p> : null}
       <div className="row">
