@@ -2926,7 +2926,7 @@
  "ext.link.cli": "智能体",
  "ext.link.once": "配对码只能用一次，10 分钟后失效。令牌会保存在那台机器上，这里不会显示。",
  "ext.link.waiting": "等待连接。剩余时间：",
- "ext.link.left": "剩余时间",
+ "ext.link.waitingSr": "等待连接。",
  "ext.link.linked": "{name} 已连接。",
  "ext.link.lastSeen": "最后在线：{when}。",
  "ext.link.expired": "配对码已过期。",
