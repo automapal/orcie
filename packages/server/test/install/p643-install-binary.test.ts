@@ -136,10 +136,35 @@ describe("#643 install.sh: a single binary that can't start here", { timeout: 60
     expect(r.status).not.toBe(0);
     expect(r.out).toContain(`orcie install: the single binary doesn't run here: `);
     expect(r.out).toContain("libatomic.so.1: cannot open shared object file");
-    expect(r.out).toContain("Nothing installed.");
+    expect(r.out).toContain("It needs libatomic.so.1, which the libatomic1 package has: run apt-get install -y libatomic1, then run this installer again. Nothing installed.");
     expect(r.ran).toBeUndefined();
     expect(existsSync(join(r.home, "install", "releases", V))).toBe(false);
     expect(existsSync(join(r.home, "install", "releases", `${V}.new`))).toBe(false);
+  });
+
+  // #1111 follow-up [automapal-orcie-be-4]: other loader errors name the library, its package for this system's package manager
+  // (none is run for them: only libatomic1 is offered), or the glibc the binary needs.
+  const fails = (line: string) => `#!/bin/sh\necho "$0: ${line.replace(/`/g, "\\`")}" >&2; exit 127\n`;
+  const cases: [string, string, string, string][] = [
+    ["libstdc++ with apt", "apt-get", "error while loading shared libraries: libstdc++.so.6: cannot open shared object file: No such file or directory",
+      "It needs libstdc++.so.6, which the libstdc++6 package has: run apt-get install -y libstdc++6, then run this installer again. Nothing installed."],
+    ["libgcc_s with dnf", "dnf", "error while loading shared libraries: libgcc_s.so.1: cannot open shared object file: No such file or directory",
+      "It needs libgcc_s.so.1, which the libgcc package has: run dnf install -y libgcc, then run this installer again. Nothing installed."],
+    ["an unknown library, no package manager", "", "error while loading shared libraries: libfoo.so.3: cannot open shared object file: No such file or directory",
+      "It needs libfoo.so.3: install the package that has it, then run this installer again. Nothing installed."],
+    ["too old a glibc", "apt-get", "/lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.34' not found (required by orcie)",
+      "It needs glibc 2.34 or newer, and this system's is older. Nothing installed."],
+  ];
+  it.each(cases)("%s: prints the loader's error and what to install, installs nothing", (_n, pm, line, hint) => {
+    const fb = tmp("p643-pm-"), log = join(fb, "pm.log");
+    if (pm) writeFileSync(join(fb, pm), `#!/bin/sh\necho "$*" >> "${log}"\n`, { mode: 0o755 });
+    const r = install({ ORCIE_RELEASES: github({ binSum: "right", binBody: fails(line) }), PATH: `${fb}:${pathWith()}` });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain(`orcie install: the single binary doesn't run here: `);
+    expect(r.out).toContain(`${line}. ${hint}`);
+    expect(existsSync(log)).toBe(false); // nothing run for these
+    expect(r.ran).toBeUndefined();
+    expect(existsSync(join(r.home, "install", "releases", V))).toBe(false);
   });
 });
 
