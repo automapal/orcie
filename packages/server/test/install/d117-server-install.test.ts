@@ -10,7 +10,7 @@ import { openServerKey, defaultKeyPath } from "../../src/adapters/server-key.js"
 import { up, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
-import { REINSTALL, serverStartRefusal, systemBin } from "../../src/cli/server-install.js";
+import { REINSTALL, serverStartRefusal, systemBin, unsafeParent } from "../../src/cli/server-install.js";
 import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../../src/cli/server-install.js";
 import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
 import { isSnap, unitDocker, unitPath } from "../../src/cli/server-install.js";
@@ -233,6 +233,26 @@ describe("D117 sudo orcie setup --headless --server", () => {
       expect(w.out.join("\n")).toContain(REINSTALL);
       expect(w.ran.filter((c) => !c.startsWith("docker"))).toEqual([]);
     }
+  });
+  it("#1106 QA: refuses when /opt/orcie or /opt/orcie/releases (any folder above the program) isn't root's or others can write it", async () => {
+    const root = "/opt/orcie/releases/9.9.9";
+    for (const dir of ["/opt/orcie", "/opt/orcie/releases", "/opt", "/"]) {
+      for (const st of [{ uid: 1001, mode: 0o755 }, { uid: 0, mode: 0o775 }, { uid: 0, mode: 0o757 }, undefined]) {
+        const w = world({ root, launcher: `${root}/orcie`, stat: (p) => (p === dir ? st : { uid: 0, mode: 0o755 }) });
+        expect(await serverSetup(w.io, { yes: true }), `${dir} ${JSON.stringify(st)}`).toBe(1);
+        expect(w.out.join("\n")).toContain(`The folder ${dir}, above the program folder ${root}, must be owned by root`);
+        expect(w.ran.filter((c) => !c.startsWith("docker"))).toEqual([]); // nothing made, the unit never enabled
+        expect([...w.files.keys()].filter((f) => f === SERVER_UNIT_FILE || f === SERVER_ENV_FILE)).toEqual([]);
+      }
+    }
+    const ok = world({ root, launcher: `${root}/orcie`, stat: (p) => (p === "/opt/orcie/releases" ? { uid: 0, mode: 0o1755 } : { uid: 0, mode: 0o755 }) });
+    expect(await serverSetup(ok.io, { yes: true })).toBe(0); // root's, 755 (other bits such as sticky don't matter)
+  });
+  it("unsafeParent walks every folder above the program, from / down", async () => {
+    const seen: string[] = [];
+    expect(unsafeParent("/opt/orcie/releases/1.2.3", (p) => { seen.push(p); return { uid: 0, mode: 0o755 }; })).toBeUndefined();
+    expect(seen).toEqual(["/", "/opt", "/opt/orcie", "/opt/orcie/releases"]);
+    expect(unsafeParent("/opt/orcie/releases/1.2.3", (p) => (p.startsWith("/opt") ? { uid: 1001, mode: 0o777 } : { uid: 0, mode: 0o755 }))).toBe("/opt");
   });
   it("a re-run on a live install stops the unit before the first-run steps and leaves it started", async () => {
     const w = world();
