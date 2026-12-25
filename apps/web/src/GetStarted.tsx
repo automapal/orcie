@@ -104,7 +104,8 @@ export function GetStarted({ state, actions, onBack, health }: { state: GetStart
       {health}
       <ol className="gs-steps">
         {steps.map((s) => (
-          <li key={s.id} className={`gs-step${s.done ? " done" : ""}${s === next ? " next" : ""}`} data-testid="gs-step" data-step={s.id} data-done={s.done ? "true" : "false"}>
+          <li key={s.id} className={`gs-step${s.done ? " done" : ""}${s === next ? " next" : ""}`} data-testid="gs-step" data-step={s.id} data-done={s.done ? "true" : "false"}
+            aria-current={s === next ? "step" : undefined /* [automapal-orcie-fe-3] the highlighted next step is announced as the current one */}>
             <span className="gs-check" aria-hidden="true">{s.done ? "✓" : ""}</span>
             <span className="gs-body">
               <b>{s.title}</b>

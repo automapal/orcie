@@ -1366,6 +1366,14 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
   .profile-form .profile-tabs .chip, .self-edit-actions button, .self-edit-editor input, .self-edit-editor textarea { min-height: 44px; }
   .self-edit-editor textarea { font-size: 14px; }
 }
+/* #224 [automapal-orcie-frontend]: at 390px the hire form's buttons and fields are full touch targets, long labels wrap, and inputs
+   use 16px so iOS doesn't zoom in on focus. */
+@media (max-width: 640px) {
+  .form-actions button { height: auto; min-height: 44px; }
+  .hire-form input:not([type="checkbox"]):not([type="radio"]), .hire-form select, .hire-form textarea { min-height: 44px; font-size: 16px; box-sizing: border-box; max-width: 100%; }
+  .hire-form .label-text { white-space: normal; }
+  .hire-preview summary, .profile-form details.instructions > summary { padding-block: 12px; } /* keeps the disclosure marker (no display change) */
+}
 
 /* D58(d)/D62: why an agent's browser can't be used right now, under the header's status line. */
 .chat-status.browser-note { color: var(--warn-text); font-size: 12px; margin-top: 2px; }
@@ -1579,7 +1587,10 @@ a.vault-site { color: var(--accent); }
 @media (max-width: 640px) { .org-modal-backdrop, .modal-backdrop:has(.org-modal) { align-items: flex-end; padding: 0; } .org-modal { border-radius: 14px 14px 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom)); } .org-modal .modal-actions button { flex: 1; min-height: 44px; } }
 
 /* @mention chip in message text (owner request): a pill in the mentioned name's own hue, like its avatar and sender name. */
-.at { display: inline-block; padding: 0 6px; border-radius: 10px; font-weight: 600; background: hsl(var(--h) 70% 92%); color: hsl(var(--h) 62% 28%); }
+.at { display: inline-block; padding: 0 6px; border-radius: 10px; font-weight: 600; background: hsl(var(--h) 70% 92%); color: hsl(var(--h) 62% 28%); max-width: 100%; overflow-wrap: anywhere; }
+/* MentionChips a11y [automapal-orcie-fe-2]: a long name wraps inside its chip on a phone instead of pushing the page sideways;
+   with forced colours the chip keeps an outline, since its background is dropped. */
+@media (forced-colors: active) { .at { outline: 1px solid CanvasText; } }
 @media (prefers-color-scheme: dark) { .at { background: hsl(var(--h) 40% 22%); color: hsl(var(--h) 70% 82%); } }
 .at-hue-0 { --h: 0; }
 .at-hue-1 { --h: 30; }
@@ -1986,6 +1997,8 @@ h1[tabindex="-1"]:focus, p[tabindex="-1"]:focus { outline: none; } /* #463: a pa
 .model-filter { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; max-width: 100%; }
 @media (max-width: 640px) { .model-field select, .model-filter { min-height: 44px; font-size: 16px; } }
 .model-field .hint { font-size: 13px; color: var(--muted); }
+/* ModelSelect a11y [automapal-orcie-fe-2]: the count is a live region that stays in the page while empty; it takes no room then. */
+.model-field .hint:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Hire and Profile at 390 (commander, 2026-12-15): back in the title, Save always in reach, 44px taps, notices in line. */
 .hire-form .notice.warn { margin: 0; }

@@ -67,6 +67,9 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   const done = useRef(onDone); done.current = onDone;
   /** #269: whether the owner pressed Add or Retry here; only then does focus follow the block (and the list once it is ready). */
   const pressed = useRef(false);
+  // [automapal-orcie-fe] Add / Retry are aria-disabled (not disabled) while the request runs, so the pressed button keeps
+  // focus instead of it falling to the page; this ref turns away a second press meanwhile.
+  const startingNow = useRef(false);
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
   const uiState: ProviderSetupState = progress?.state ?? (requestError !== undefined ? "failed" : "idle");
 
@@ -150,6 +153,8 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   const focusAfter = useFocusAfter();
 
   const start = useCallback(async () => {
+    if (startingNow.current) return;
+    startingNow.current = true;
     pressed.current = true;
     setStarting(true); setRequestError(undefined);
     try {
@@ -160,7 +165,7 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
       if (e instanceof SignedOutError) { signedOut.current(); return; }
       if (e instanceof ApiError && e.code === "provider_unknown") setRequestError(tr("settings.providers.setup.failed", { name }));
       else setRequestError(tr("settings.providers.setup.network"));
-    } finally { setStarting(false); }
+    } finally { startingNow.current = false; setStarting(false); }
   }, [api, provider.id, name, tr]);
 
   // Before anything is started: what will happen and the Add button; if starting it failed, Retry instead.
@@ -171,13 +176,13 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
         {requestError ? (
           <div className="provider-setup-failed" role="alert" data-testid={`provider-setup-error-${provider.id}`}>
             <p className="error">{requestError}</p>
-            <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} disabled={starting} onClick={() => void start()}>
+            <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} aria-disabled={starting || undefined} onClick={() => void start()}>
               {tr(starting ? "settings.providers.setup.retrying" : "settings.providers.setup.retry")}
             </button>
           </div>
         ) : (
           <div className="row">
-            <button type="button" className="primary" data-testid={`provider-add-${provider.id}`} disabled={starting} onClick={() => void start()}>
+            <button type="button" className="primary" data-testid={`provider-add-${provider.id}`} aria-disabled={starting || undefined} onClick={() => void start()}>
               {tr(starting ? "settings.providers.setup.starting" : "settings.providers.setup.add", { name })}
             </button>
           </div>
@@ -206,8 +211,10 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   const errorLine = requestError ?? (codeKey ? tr(codeKey, { name }) : tr("settings.providers.setup.unfinished"));
   const errorDetail = requestError === undefined && !codeKey && progress.error ? progress.error : undefined;
 
+  // [automapal-orcie-fe] No aria-busy on the block: screen readers hold back a live region inside a busy one, so the
+  // current-step status wasn't read out while it built.
   return (
-    <div className="provider-setup" data-testid={`provider-setup-${provider.id}`} aria-busy={progress.state === "building"}>
+    <div className="provider-setup" data-testid={`provider-setup-${provider.id}`}>
       <p className="provider-setup-head" tabIndex={-1} data-testid={`provider-setup-head-${provider.id}`}><strong>{tr("settings.providers.setup.heading", { name })}</strong></p>
       <progress data-testid={`provider-setup-bar-${provider.id}`} max={100} value={pct} aria-label={tr("settings.providers.setup.progress", { name })} />
       <p className="provider-setup-current" data-testid={`provider-setup-current-${provider.id}`} role={progress.state === "building" ? "status" : undefined}>
@@ -230,7 +237,7 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
         <div className="provider-setup-failed" role="alert" data-testid={`provider-setup-error-${provider.id}`}>
           <p className="error">{errorLine}</p>
           {errorDetail ? <p className="admin-sub provider-setup-detail">{errorDetail}</p> : null}
-          <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} disabled={starting} onClick={() => void start()}>
+          <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} aria-disabled={starting || undefined} onClick={() => void start()}>
             {tr(starting ? "settings.providers.setup.retrying" : "settings.providers.setup.retry")}
           </button>
         </div>

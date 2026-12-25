@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { copyText } from "./copyText";
 import { isJoinToken, type Api, type JoinInfo } from "./api";
 import type { MemberSessionState, SigninOutcome } from "./contract";
@@ -61,10 +61,25 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
   const [lan, setLan] = useState(false);
   const [automapal, setAutomapal] = useState(false);
   const [copied, setCopied] = useState<"" | CopyWhich>("");
+  const [copyFailed, setCopyFailed] = useState(false);
   const kind = signedOutKind();
   const tr = useT();
   useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); setAutomapal(m.automapal === true); }).catch(() => undefined); }, [api]);
-  const copy = (which: CopyWhich) => { void copyText(COPY_TEXT[which]).then(() => { setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => undefined); };
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  // [automapal-orcie-fe-3] Empty the status first and fill it on the next tick, so a second copy (or a second failure)
+  // changes its text and is read out again; one timer, so an earlier copy's reset can't blank a later one.
+  const copy = (which: CopyWhich) => {
+    clearTimeout(copyTimer.current);
+    setCopied(""); setCopyFailed(false);
+    const show = (ok: boolean) => { copyTimer.current = setTimeout(() => {
+      if (ok) { setCopied(which); copyTimer.current = setTimeout(() => setCopied(""), 2000); } else setCopyFailed(true);
+    }, 0); };
+    void copyText(COPY_TEXT[which]).then(() => show(true), () => show(false));
+  };
+  const cmd = (which: CopyWhich, testId: string) => <CopyCmd text={COPY_TEXT[which]} testId={testId} copied={copied === which} onCopy={() => copy(which)} />;
+  // [automapal-orcie-fe-3] A button's new text ("Copied") isn't read out: this line says what was copied, or that it failed.
+  const copyStatus = <p className="sr-only" role="status" data-testid="signin-copy-status">{copied ? tr("signin.copiedStatus", { cmd: COPY_TEXT[copied] }) : copyFailed ? tr("signin.copyFailed") : ""}</p>;
   // Owner, 2026-12-17: on the home-network address only a link from the server signs you in, so say that and nothing else.
   // #184: unless the server offers Google there (its https listener, through the cloud): then the usual page without the terminal card.
   // On plain http this link is the only way back in once the 2 h session ends, so it stays (server-commands test, LAN_LINK_KEPT).
@@ -75,10 +90,11 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
         <h1>{tr("signin.lan.title")}</h1>
         <p className="so-lead">{tr("signin.lan.lead")}</p>
         <p className="so-cmd-label">{tr("signin.lan.cmd")}</p>
-        <span className="so-cmd"><code>{LAN_LINK_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-lan-copy" onClick={() => copy("lan")}>{tr(copied === "lan" ? "common.copied" : "common.copy")}</button></span>
+        {cmd("lan", "signin-lan-copy")}
         <p className="so-cmd-label">{tr("signin.lan.cmdMac")}</p>
-        <span className="so-cmd"><code>{LAN_LINK_COMMAND_MAC}</code><button type="button" className="so-copy" data-testid="signin-lan-copy-mac" onClick={() => copy("lanMac")}>{tr(copied === "lanMac" ? "common.copied" : "common.copy")}</button></span>
+        {cmd("lanMac", "signin-lan-copy-mac")}
       </div>
+      {copyStatus}
     </main>
   );
   return (
@@ -98,14 +114,23 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
         <h2>{tr(google ? "signin.card.owner" : "signin.card")}</h2>
         <ol className="so-steps">
           <li>{tr("signin.step.terminal")}</li>
-          <li>{tr("signin.step.run")} <span className="so-cmd"><code>{SIGNIN_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-copy" onClick={() => copy("brew")}>{tr(copied === "brew" ? "common.copied" : "common.copy")}</button></span>
-            <span className="so-alt" data-testid="signin-alt">{tr("signin.step.alt")} <span className="so-cmd"><code>{SIGNIN_COMMAND_FOLDER}</code><button type="button" className="so-copy" data-testid="signin-copy-folder" onClick={() => copy("folder")}>{tr(copied === "folder" ? "common.copied" : "common.copy")}</button></span></span>
-            <span className="so-alt" data-testid="signin-alt-server">{tr("signin.step.server")} <span className="so-cmd"><code>{SIGNIN_COMMAND_SERVER}</code><button type="button" className="so-copy" data-testid="signin-copy-server" onClick={() => copy("server")}>{tr(copied === "server" ? "common.copied" : "common.copy")}</button></span></span></li>
+          <li>{tr("signin.step.run")} {cmd("brew", "signin-copy")}
+            <span className="so-alt" data-testid="signin-alt">{tr("signin.step.alt")} {cmd("folder", "signin-copy-folder")}</span>
+            <span className="so-alt" data-testid="signin-alt-server">{tr("signin.step.server")} {cmd("server", "signin-copy-server")}</span></li>
           <li>{tr("signin.step.open")}</li>
         </ol>
       </div>}
+      {copyStatus}
     </main>
   );
+}
+
+/** [automapal-orcie-fe-3] A command and its Copy button. Every button reads "Copy", so each is described by its own command
+ *  (a screen reader's list of buttons tells them apart); the words stay the visible ones, in every language. */
+function CopyCmd({ text, testId, copied, onCopy }: { text: string; testId: string; copied: boolean; onCopy: () => void }) {
+  const tr = useT();
+  const id = useId();
+  return <span className="so-cmd"><code id={id}>{text}</code><button type="button" className="so-copy" data-testid={testId} aria-describedby={id} onClick={onCopy}>{tr(copied ? "common.copied" : "common.copy")}</button></span>;
 }
 
 /** What a signed-in member who can't use the app yet sees (D78). The words never name the owner: the address is the one the

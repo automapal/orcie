@@ -37,7 +37,7 @@ describe("server test groups", () => {
     expect(groups.core).toHaveLength(4);
     expect(groups.cloud).toContain("test/cloud/c1-instance.test.ts"); // slice 12 added cloud-* here [automapal-orcie-be]
     expect(groups.external).toHaveLength(6);
-    expect(groups.members).toHaveLength(24); // 14, plus 10 in slice 17 [automapal-orcie-be]
+    expect(groups.members).toHaveLength(25); // 14, plus 10 in slice 17, plus peer-owner-tag (#223) [automapal-orcie-be]
     // Slice 4 [automapal-orcie-be-4]: the flat peer and D116/D88a member files joined peers/ and members/.
     expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/peers.test.ts", "test/peers/peers-relay.test.ts", "test/peers/peer-registry.test.ts", "test/peers/peers-store-clock.test.ts"]));
     expect(groups.members).toEqual(expect.arrayContaining(["test/members/d116-member-dm.test.ts", "test/members/d88a-member-reach.test.ts"]));
@@ -102,8 +102,8 @@ describe("server test groups", () => {
     expect(groups.router).toHaveLength(12);
     expect(groups.router).toEqual(expect.arrayContaining(["test/router/routing.test.ts", "test/router/wake-cap.test.ts", "test/router/d87-claim.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d140-locale|d140d-language|d87-claim|d87-history|fake-echo-no-mention|notice-codes|notice-gate|notice-reasons|recall-full-history|reply-last-block|routing|wake-cap)\.test\.ts$/.test(f))).toBe(false);
-    // Slice 20 [automapal-orcie-be-4]: the 19 install files (install.sh, launcher, server install, update, #643 SEA CLI, #643's release binaries) are in test/install/.
-    expect(groups.install).toHaveLength(19);
+    // Slice 20 [automapal-orcie-be-4]: the 20 install files (install.sh, launcher, server install, update, #643 SEA CLI, #643's release binaries, #213 launcher PATH [automapal-orcie-be-2]) are in test/install/.
+    expect(groups.install).toHaveLength(20);
     expect(groups.install).toEqual(expect.arrayContaining(["test/install/d187-install.test.ts", "test/install/orcie-wrapper.test.ts", "test/install/d121-update.test.ts", "test/install/p643-release-binaries.test.ts"]));
     expect(groups.units.some((f) => /^test\/(autostart|d117-|d121-|d139-|d142-|d187-|d203-scenario30|d231-|launcher-commands|orcie-wrapper|p643-|safe-cwd|server-env-passthrough)/.test(f))).toBe(false);
     // Slice 21 [automapal-orcie-be-4]: the 11 ops files (fleet, doctor, drain, data dir, second stack, export/import) are in test/ops/;

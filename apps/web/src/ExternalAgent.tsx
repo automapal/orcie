@@ -49,6 +49,8 @@ export function TokenPanel({ name, token, endpoint, onClose, returnFocusTo }: { 
           <button type="button" data-testid="external-token-copy" onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
         </div>
         {copied === "no" ? <p className="error" role="alert">{tr("ext.token.copyFailed")}</p> : null}
+        {/* #222 [automapal-orcie-frontend]: the button's new label alone is not announced. On purpose there is no Escape here: the token shows once. */}
+        <p className="sr-only" role="status" data-testid="external-token-copy-status">{copied === "yes" ? tr("common.copied") : ""}</p>
         {base ? (
           <>
             <p>{tr(isLoopback(base) ? "ext.token.howLocal" : "ext.token.howRemote")}</p>
@@ -161,10 +163,13 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
   const [error, setError] = useState<string | undefined>(undefined);
   const [copied, setCopied] = useState<"yes" | "no" | undefined>(undefined);
   const done = useRef<HTMLButtonElement>(null);
-  const make = async () => {
+  const base = endpoint ? (endpoint.endsWith(EXTERNAL_BASE) ? endpoint : `${endpoint.replace(/\/$/, "")}${EXTERNAL_BASE}`) : undefined;
+  // #222 [automapal-orcie-frontend]: New code hides itself, so focus goes to the new command's Copy (or to Done if it failed).
+  const focusAfter = useFocusAfter();
+  const make = async (again = false) => {
     setError(undefined); setCopied(undefined); setSt(undefined);
-    try { const r = await issue(); setMade({ code: r.code, expiresAt: Date.parse(r.expiresAt) }); setNow(Date.now()); }
-    catch (e) { setMade(undefined); setError(externalErrorText(e)); }
+    try { const r = await issue(); setMade({ code: r.code, expiresAt: Date.parse(r.expiresAt) }); setNow(Date.now()); if (again) focusAfter({ testid: base ? "link-copy" : "link-done" }); }
+    catch (e) { setMade(undefined); setError(externalErrorText(e)); if (again) focusAfter({ testid: "link-done" }); }
   };
   useEffect(() => { void make(); /* once, when the panel opens */ // eslint-disable-line react-hooks/exhaustive-deps
   }, []);
@@ -182,7 +187,6 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
   const left = made ? Math.max(0, Math.ceil((made.expiresAt - now) / 1000)) : 0;
   const expired = made !== undefined && left === 0 && !linked;
   const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
-  const base = endpoint ? (endpoint.endsWith(EXTERNAL_BASE) ? endpoint : `${endpoint.replace(/\/$/, "")}${EXTERNAL_BASE}`) : undefined;
   const command = made && base ? `orcie-external link --cli ${cli} --code ${made.code} --url ${base}` : undefined;
   async function copy() {
     if (!command) return;
@@ -192,14 +196,19 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
   async function copyMcp() {
     try { await copyText(MCP_COMMAND); setMcpCopied("yes"); } catch { setMcpCopied("no"); }
   }
+  // #222: Escape closes it like Done (the code stays valid until it ends; nothing shown here is lost). One quiet live line says
+  // waiting, linked or expired; the ticking clock is outside it, or it would be read out every second.
+  const said = linked ? tr("ext.link.linked", { name }) : expired ? tr("ext.link.expired") : made && command ? tr("ext.link.waitingSr") : "";
+  const copiedSaid = copied === "yes" || mcpCopied === "yes" ? tr("common.copied") : "";
   return (
     <div className="modal-backdrop" data-testid="external-link-panel">
-      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="ext-link-title">
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ext-link-title"
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); return; } trapTab(e); }}>
         <h2 id="ext-link-title">{tr("ext.link.title", { name })}</h2>
         {error ? <p className="error" role="alert" data-testid="link-error">{error}</p> : null}
         {!base && !error ? <p className="muted" data-testid="external-no-listener">{tr("ext.token.noListener", { name, host: "ORCIE_EXTERNAL_HOST", port: "ORCIE_EXTERNAL_PORT" })}</p> : null}
         {linked ? (
-          <p role="status" data-testid="link-status">{tr("ext.link.linked", { name })} <span data-testid="link-last-seen">{tr("ext.link.lastSeen", { when: formatDate(st!.lastSeenAt ?? st!.linkedAt!, FULL) })}</span></p>
+          <p data-testid="link-status">{tr("ext.link.linked", { name })} <span data-testid="link-last-seen">{tr("ext.link.lastSeen", { when: formatDate(st!.lastSeenAt ?? st!.linkedAt!, FULL) })}</span></p>
         ) : made && !expired && command ? (
           <>
             <p>{tr("ext.link.how")}</p>
@@ -215,10 +224,10 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
             </div>
             {copied === "no" ? <p className="error" role="alert">{tr("ext.token.copyFailed")}</p> : null}
             <p className="muted">{tr("ext.link.once")}</p>
-            <p role="status" data-testid="link-status">{tr("ext.link.waiting")} <span data-testid="link-countdown" aria-label={tr("ext.link.left")}>{clock}</span></p>
+            <p data-testid="link-status">{tr("ext.link.waiting")} <span data-testid="link-countdown">{clock}</span></p>
           </>
         ) : expired ? (
-          <p role="status" data-testid="link-status">{tr("ext.link.expired")}</p>
+          <p data-testid="link-status">{tr("ext.link.expired")}</p>
         ) : null}
         {base && !error ? (
           <section className="ext-mcp" data-testid="link-mcp" aria-labelledby="ext-mcp-title">
@@ -231,8 +240,10 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
             {mcpCopied === "no" ? <p className="error" role="alert">{tr("ext.token.copyFailed")}</p> : null}
           </section>
         ) : null}
+        <p className="sr-only" role="status" data-testid="link-announce">{said}</p>
+        <p className="sr-only" role="status" data-testid="link-copy-status">{copiedSaid}</p>
         <div className="modal-actions">
-          {expired || linked ? <button type="button" data-testid="link-new" onClick={() => void make()}>{tr("ext.link.new")}</button> : null}
+          {expired || linked ? <button type="button" data-testid="link-new" onClick={() => void make(true)}>{tr("ext.link.new")}</button> : null}
           <button ref={done} type="button" className="primary" data-testid="link-done" onClick={onClose}>{tr("ext.link.done")}</button>
         </div>
       </div>
@@ -282,7 +293,7 @@ export function DenyDialog({ name, agents, load, save, onClose, returnFocusTo }:
       <form className="modal-form" onSubmit={(e) => void submit(e)}>
         <h2 id="deny-title">{tr("ext.deny.title", { name })}</h2>
         <p className="muted">{tr("ext.deny.hint", { name })}</p>
-        {deny === undefined && !error ? <p className="muted">{tr("common.loading")}</p> : null}
+        {deny === undefined && !error ? <p className="muted" role="status" data-testid="deny-loading">{tr("common.loading")}</p> : null}
         {deny !== undefined ? (
           agents.length === 0 ? <p className="muted">{tr("ext.deny.none")}</p> : (
             <ul className="ext-deny-list">

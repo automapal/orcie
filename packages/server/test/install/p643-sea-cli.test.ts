@@ -12,7 +12,7 @@ import { launcherFrom } from "../../src/cli/autostart.js";
 import { entryName, runningAsBinary, selfArgs } from "../../src/cli/self-spawn.js";
 
 const root = join(__dirname, "../../../..");
-type Facts = { env: Record<string, string | undefined>; uid: number; user: string; platform: string; home: string; exe: string; envFile: string | null };
+type Facts = { env: Record<string, string | undefined>; uid: number; user: string; platform: string; home: string; exe: string; envFile: string | null; unitFile?: string | null };
 const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
   plan(argv: string[]): { exit: number; version?: true; err?: string } | { entry: string; args: string[]; cli: boolean } | { hook: string; args: string[] };
   serverPlan(argv: string[], f: Facts): any;
@@ -138,6 +138,20 @@ describe("the binary's server-install part (tools/sea-launcher.cjs serverPlan)",
     expect(serverPlan(["status"], server({ uid: 0, user: "root" }))).toEqual({ exec: svc(exe, "status") });
     expect(serverPlan(["logs", "-f"], server({ uid: 0, user: "root", env: { ORCIE_LAUNCHER: "/usr/local/bin/orcie" } }))).toEqual({ exec: svc("/usr/local/bin/orcie", "logs", "-f") });
     expect(serverPlan(["status"], server())).toMatchObject({ exit: 1, err: "This Orcie runs as a system service; use sudo orcie status.\n" });
+  });
+  it("#213 [automapal-orcie-be-2]: the re-run as the service user carries the unit's PATH, not sudo's /snap/bin one", () => {
+    const sudo = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin";
+    const unitPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/node/bin";
+    const unitFile = `[Service]\nEnvironment="HOME=/var/lib/orcie"\nEnvironment="PATH=${unitPath}"\nExecStart=/x watch\n`;
+    const root = server({ uid: 0, user: "root", env: { PATH: sudo }, unitFile });
+    const argv = (p: { exec?: string[]; steps?: Array<{ argv?: string[] }> }) => p.exec ?? p.steps?.find((s) => s.argv?.[0] === "runuser")?.argv ?? [];
+    for (const cmd of ["status", "doctor", "restart", "up", "down"]) {
+      const a = argv(serverPlan([cmd], root));
+      expect(a.filter((x) => x.startsWith("PATH="))).toEqual([`PATH=${unitPath}`]);
+      expect(a.indexOf(`PATH=${unitPath}`)).toBeLessThan(a.indexOf(exe)); // an env assignment, before the command
+    }
+    // no unit yet: the caller's PATH
+    expect(argv(serverPlan(["status"], { ...root, unitFile: null }))).toContain(`PATH=${sudo}`);
   });
   it("down, up and restart go through systemd, as root", () => {
     const root = server({ uid: 0, user: "root" });

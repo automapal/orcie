@@ -367,7 +367,7 @@ describe("D117 the launcher re-runs commands as orcie", () => {
   }
   it("root re-runs the command as orcie, with the service's home", () => {
     const r = run({ envFile: true, user: "root", id: "0", args: ["status"] });
-    expect(r.out).toMatch(/^RUNUSER -u orcie -- env HOME=\/var\/lib\/orcie XDG_CONFIG_HOME=\/var\/lib\/orcie\/config ORCIE_LAUNCHER=\S+ \S+ status$/m);
+    expect(r.out).toMatch(/^RUNUSER -u orcie -- env HOME=\/var\/lib\/orcie XDG_CONFIG_HOME=\/var\/lib\/orcie\/config PATH=\S+ ORCIE_LAUNCHER=\S+ \S+ status$/m);
   });
   it("anyone else is told to use sudo, and nothing runs", () => {
     const r = run({ envFile: true, user: "alex", id: "1000", args: ["logs"] });
