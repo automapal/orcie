@@ -207,7 +207,8 @@ rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
 # upload, since install.sh would find nothing to install; a note says to make them by hand. [automapal-orcie-be-4]
 bin_files=()
 if [ -x "$work/src/tools/release-binaries.sh" ]; then
-  "$work/src/tools/release-binaries.sh" "$ver" "$sha" "$work/pkg" "$work/bin" 2>&1 | shown \
+  # Never a test build (ORCIE_TEST_BUILD is for tools/linux-install-e2e.sh only), whatever this shell has set.
+  env -u ORCIE_TEST_BUILD -u ORCIE_SEA_TEST_BUILD "$work/src/tools/release-binaries.sh" "$ver" "$sha" "$work/pkg" "$work/bin" 2>&1 | shown \
     || echo "note: tools/release-binaries.sh $ver failed."
   for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
     if [ -f "$work/bin/orcie-$ver-$p" ] && [ -f "$work/bin/orcie-$ver-$p.sha256" ]; then bin_files+=("bin/orcie-$ver-$p" "bin/orcie-$ver-$p.sha256"); fi

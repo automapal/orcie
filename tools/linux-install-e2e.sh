@@ -74,6 +74,7 @@ fi
 
 # Release hosts laid out like GitHub releases (latest/download/LATEST, download/vX.Y.Z/orcie-X.Y.Z-linux-<arch> and .sha256):
 #   rel  the binary from this checkout, as release-brew.sh makes it
+#   tst  the same binary built as a test build (ORCIE_TEST_BUILD=1, the only kind that may run fake mode), as 9.9.8
 #   bad  a binary that doesn't match its sha256;  nosum  a binary with no sha256
 host() { # host <dir> <version> <binaries folder>
   b="orcie-$2-linux-$narch"
@@ -86,6 +87,11 @@ tools/check-release-package.sh "$work/orcie-9.9.9" >/dev/null || { echo "the pac
 mkdir -p "$work/bin"; tools/release-binaries.sh 9.9.9 "$(git rev-parse HEAD)" "$work/orcie-9.9.9" "$work/bin" >/dev/null
 [ -f "$work/bin/orcie-9.9.9-linux-$narch" ] || { echo "tools/release-binaries.sh made no linux-$narch binary"; exit 1; }
 host "$work/rel" 9.9.9 "$work/bin"
+# #643 step 5 [automapal-orcie-be-4]: the test build. Only this script sets ORCIE_TEST_BUILD (release-brew.sh never does, a test
+# checks); install.sh has no such switch, so no install from a release can ask for fake mode.
+mkdir -p "$work/tbin"; ORCIE_TEST_BUILD=1 tools/release-binaries.sh 9.9.8 "$(git rev-parse HEAD)" "$work/orcie-9.9.9" "$work/tbin" >/dev/null
+[ -f "$work/tbin/orcie-9.9.8-linux-$narch" ] || { echo "tools/release-binaries.sh made no linux-$narch test build"; exit 1; }
+host "$work/tst" 9.9.8 "$work/tbin"
 host "$work/bad" 9.9.9 "$work/bin"; echo "$(printf '0%.0s' $(seq 64))  orcie-9.9.9-linux-$narch" > "$work/bad/download/v9.9.9/orcie-9.9.9-linux-$narch.sha256"
 host "$work/nosum" 9.9.9 "$work/bin"; rm "$work/nosum/download/v9.9.9/orcie-9.9.9-linux-$narch.sha256"
 cp scripts/install.sh "$work/install.sh"
@@ -122,9 +128,12 @@ grep -q "isn't available" fake.log || { cat fake.log; exit 1; }
 ! orcie status 2>/dev/null | grep -qi "running" || { echo "FAIL something started"; exit 1; }
 echo "ok   a release refuses --fake and starts nothing"
 
-# #643 step 5 [automapal-orcie-be-4]: the headless setup ran on a TEST-BUILD package (the only kind that may run fake mode).
-# There is no TEST-BUILD binary yet, so that leg, and the reboot one after it, wait for one (open question on the step 5 PR).
-echo "skip headless setup on a test build: no TEST-BUILD binary yet (#643 step 5)"
+ORCIE_RELEASES=/e2e/tst sh /e2e/install.sh --version 9.9.8 < /dev/null > install2.log 2>&1 || { cat install2.log; exit 1; }
+orcie setup --yes --fake < /dev/null > setup.log 2>&1 || { tail -30 setup.log; exit 1; }
+ok=""; for i in $(seq 1 30); do if orcie status 2>/dev/null | grep -qi running; then ok=1; break; fi; sleep 1; done
+[ -n "$ok" ] || { echo "FAIL not running"; tail -30 setup.log; exit 1; }
+echo "ok   headless setup on a test build: $(orcie status 2>&1 | grep -i stack | tr -s ' ')"
+orcie down > /dev/null 2>&1 || true
 echo E2E-OK
 INBOX
 
@@ -133,18 +142,14 @@ docker run --rm --network none -e ORCIE_SKIP_DOCKER=1 -e SRC="$(git rev-parse HE
     useradd -m tester
     su tester -c "env SRC=$SRC ORCIE_SKIP_DOCKER=1 sh /e2e/inbox.sh"
   '
-echo "skip the reboot gate: it installs the TEST-BUILD 9.9.8, which has no binary yet (#643 step 5)"
-exit 0
 
-
-# (Unreached until there is a TEST-BUILD binary; kept as it was, to bring back then.)
 # D86, QA's gate: a reboot with nobody logged in. Ubuntu with systemd as PID 1 (privileged; libpam-systemd so a user manager
 # can run). The owner logs in once (as over SSH), installs, sets up and turns autostart on (linger through sudo -n, allowed for
 # exactly that command); then the box restarts, and with no session at all Orcie must answer.
 sysimg="orcie-e2e-systemd:$(echo "$image" | tr ':/' '--')"
 docker image inspect "$sysimg" >/dev/null 2>&1 || printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus dbus-user-session libpam-systemd libatomic1 sudo && rm -rf /var/lib/apt/lists/*\nCMD ["/sbin/init"]\n' "$image" | docker build -q -t "$sysimg" - >/dev/null
 cid="$(docker run -d --privileged --cgroupns=host --network none -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock \
-  -v "$work:/e2e:ro" -v "$cache/node:/node-mirror:ro" "$sysimg")"
+  -v "$work:/e2e:ro" "$sysimg")"
 trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 booted() { for i in $(seq 1 40); do s="$(docker exec "$cid" systemctl is-system-running 2>/dev/null || true)"; case "$s" in running|degraded) return 0 ;; esac; sleep 1; done; return 1; }
 booted || { echo "FAIL systemd didn't boot"; exit 1; }
@@ -152,7 +157,7 @@ docker exec "$cid" bash -euo pipefail -c '
   useradd -m -s /bin/bash tester
   echo "tester ALL=(root) NOPASSWD: /usr/bin/loginctl enable-linger tester" > /etc/sudoers.d/orcie-linger; chmod 440 /etc/sudoers.d/orcie-linger
   su - tester -c "set -e
-    export ORCIE_NODE_MIRROR=/node-mirror ORCIE_NODE_VERSION='"$NODE_VERSION"' ORCIE_SKIP_DOCKER=1 PATH=\$HOME/.local/bin:\$PATH
+    export ORCIE_SKIP_DOCKER=1 PATH=\$HOME/.local/bin:\$PATH
     ORCIE_RELEASES=/e2e/tst sh /e2e/install.sh --version 9.9.8 < /dev/null > install.log 2>&1 || { cat install.log; exit 1; }
     orcie setup --yes --fake < /dev/null > setup.log 2>&1 || { tail -20 setup.log; exit 1; }
     orcie autostart on < /dev/null > autostart.log 2>&1 || { cat autostart.log; exit 1; }
@@ -167,11 +172,13 @@ booted || { echo "FAIL systemd didn't boot after the restart"; exit 1; }
 docker exec "$cid" bash -euo pipefail -c '
   [ "$(loginctl list-sessions --no-legend | wc -l)" = 0 ] || { echo "FAIL someone is logged in"; exit 1; }
   th=$(getent passwd tester | cut -d: -f6)
-  node=$th/.local/share/automapal-orcie/install/node/bin/node
-  port=$($node -e "console.log(require(process.argv[1]).port)" "$th/.local/share/automapal-orcie/default/settings.json")
+  # #643 step 5: the box has no Node (the binary carries its own), so bash asks for /api/health itself.
+  port=$(grep -o "\"port\": *[0-9]*" "$th/.local/share/automapal-orcie/default/settings.json" | head -1 | tr -dc 0-9)
+  [ -n "$port" ] || { echo "FAIL no port in settings.json"; exit 1; }
+  healthy() { exec 3<>"/dev/tcp/127.0.0.1/$port" || return 1; printf "GET /api/health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" >&3; head -1 <&3 | grep -q " 200"; }
   for i in $(seq 1 60); do
-    if $node -e "fetch(\"http://127.0.0.1:$port/api/health\").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"; then
-      who=$(ps -o user= -p "$(pgrep -f "orcie.js watch" | head -1)" | tr -d " ")
+    if (healthy) 2>/dev/null; then
+      who=$(ps -o user= -p "$(pgrep -f "orcie.* watch" | head -1)" | tr -d " ")
       [ "$who" = tester ] || { echo "FAIL the watchdog runs as \"$who\", not tester"; exit 1; }
       echo "ok   after a reboot with nobody logged in, Orcie answers on $port (watchdog runs as $who)"; exit 0; fi
     sleep 2
