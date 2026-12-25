@@ -50,6 +50,11 @@ export interface Deps {
   readonly root: string;
   /** An installed release package: already built, so setup builds only the agent image. */
   readonly prebuilt?: boolean;
+  /**
+   * #643 [automapal-orcie-be-4]: the folder images are built in (the Dockerfiles and what they COPY), when it isn't root: the
+   * single binary's, which it writes from its assets (imageContextOf). Absent: root.
+   */
+  readonly imageContext?: string;
   /** A release package built for tests (a TEST-BUILD file beside RELEASE): only such a package may run fake mode (QA, D86). */
   readonly testBuild?: boolean;
   readonly dataDir: string;
@@ -195,6 +200,15 @@ export async function imageBuild(d: Deps, image: string): Promise<string | undef
 }
 
 /**
+ * #643 [automapal-orcie-be-4]: where the images are built from. The single binary has no checkout beside it: it writes the build
+ * files it carries to a cache folder and names it in ORCIE_IMAGE_CONTEXT (tools/sea-launcher.cjs). Anywhere else, root.
+ */
+export function imageContextOf(env: NodeJS.ProcessEnv, root: string, exists: (p: string) => boolean = existsSync): string {
+  const c = env["ORCIE_IMAGE_CONTEXT"];
+  return c && exists(join(c, "packages/agent/Dockerfile")) ? c : root;
+}
+
+/**
  * Owner #579/#581: one image for this build, the fastest way there is. An image already here with this build's label is kept
  * (a second setup, or `up` after a failed start, builds nothing). Else a release pulls its prebuilt image from `d.imageRegistry`
  * and keeps it only when its label is this build (the server refuses others anyway). Else it builds here, as before.
@@ -212,7 +226,7 @@ export async function obtainImage(d: Deps, file: string, tag: string, label: rea
     }
     d.log(`The prebuilt ${tag} isn't available; building it here instead (this takes a few minutes).`);
   }
-  const r = await d.run("docker", ["build", "-f", file, "-t", tag, ...label, "."], { cwd: d.root, inherit: true });
+  const r = await d.run("docker", ["build", "-f", file, "-t", tag, ...label, "."], { cwd: d.imageContext ?? d.root, inherit: true });
   return r.code === 0 ? { ok: true, how: "built" } : { ok: false, how: "failed" };
 }
 
