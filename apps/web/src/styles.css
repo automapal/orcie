@@ -1578,6 +1578,8 @@ a.vault-site { color: var(--accent); }
 .org-modal-head h2 { margin: 0; overflow-wrap: anywhere; }
 .org-modal-head p { margin: 2px 0 0; }
 .org-modal label { font-weight: 600; font-size: 13px; }
+/* #324: a field is a box of its label, control, hint and count (the label names the control only). */
+.org-modal .org-field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; min-width: 0; }
 .modal.org-modal select, .modal.org-modal textarea, .modal.org-modal input:not([type="checkbox"]) { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); min-height: 40px; box-sizing: border-box; width: 100%; }
 .org-modal textarea { resize: vertical; min-height: 76px; line-height: 1.45; }
 .org-modal select:focus, .org-modal textarea:focus, .org-modal input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
@@ -1586,7 +1588,9 @@ a.vault-site { color: var(--accent); }
 .org-modal .count.over { color: var(--bad); }
 .org-modal .modal-actions { margin-top: 4px; }
 .org-modal .modal-actions button { min-width: 88px; font-weight: 600; }
-@media (max-width: 640px) { .org-modal-backdrop, .modal-backdrop:has(.org-modal) { align-items: flex-end; padding: 0; } .org-modal { border-radius: 14px 14px 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom)); } .org-modal .modal-actions button { flex: 1; min-height: 44px; } }
+@media (max-width: 640px) { .org-modal-backdrop, .modal-backdrop:has(.org-modal) { align-items: flex-end; padding: 0; } .org-modal { border-radius: 14px 14px 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom)); } .org-modal .modal-actions button { flex: 1; min-height: 44px; }
+  /* #324 [automapal-orcie-fe-2]: the fields' own 40px would beat the 44px phone tap target. */
+  .modal.org-modal select, .modal.org-modal input:not([type="checkbox"]) { min-height: 44px; } }
 
 /* @mention chip in message text (owner request): a pill in the mentioned name's own hue, like its avatar and sender name. */
 .at { display: inline-block; padding: 0 6px; border-radius: 10px; font-weight: 600; background: hsl(var(--h) 70% 92%); color: hsl(var(--h) 62% 28%); max-width: 100%; overflow-wrap: anywhere; }
