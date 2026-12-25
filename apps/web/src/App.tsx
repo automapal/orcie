@@ -1660,7 +1660,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             ) : null}
             {/* #399 [automapal-orcie-fe-4]: always in the page, so its live region exists (empty) before an agent starts working. */}
             <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} />
-            {workingAgents.length > 0 ? null : <TypingIndicator agentIds={typingNow} names={agentNames} />}
+            {/* #337 [automapal-orcie-fe-2]: the typing status stays mounted so it never re-reads a line it just said. */}
+            <TypingIndicator agentIds={workingAgents.length > 0 ? [] : typingNow} names={agentNames} />
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView}
               composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" composerId="message-box" mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
