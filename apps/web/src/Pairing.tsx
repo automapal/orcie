@@ -108,7 +108,9 @@ export function CodePanel({ api, made, onAccepted, onClose, onFail, pollMs = 200
     try { await copyText(made.code); setCopied("yes"); } catch { setCopied("no"); }
   }
   return (
-    <div className="pair-panel" data-testid="pair-code-panel">
+    // #399 [automapal-orcie-fe-4]: Escape closes the panel as its own button does (Cancel while the code waits, Close once it ended);
+    // focus goes back to Make a code, like Cancel. Nothing while an accepted code moves on to the fingerprint.
+    <div className="pair-panel" data-testid="pair-code-panel" onKeyDown={onEscape(() => { if (shown === "waiting") void cancel(); else if (shown !== "accepted") onClose(); })}>
       {shown === "waiting" || shown === "accepted" ? (
         <>
           <p>{rich(tr("settings.pairing.code.how", { count: Math.round(PEER_LIMITS.codeTtlMs / 60_000) }), { enter: <b>{tr("settings.pairing.enter")}</b> })}</p>
