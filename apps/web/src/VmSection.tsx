@@ -126,6 +126,8 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
   const restarting = s?.state === "restarting" || following;
   useEffect(() => {
     if (!restarting || pollMs <= 0) return;
+    // [automapal-orcie-frontend] The restarting line goes when the restart ends, and focus on it (or on Check again) with it:
+    // focus goes to the line that says how it ended. Check again also hides itself, so focus goes back to the restarting line.
     const timer = setInterval(() => {
       void load().then((v) => {
         if (!following || !v) return;
