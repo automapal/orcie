@@ -870,13 +870,22 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     delete browserClosed.current[agentId];
     if (browserAgents.some((x) => x.id === agentId)) setBrowserFor(agentId);
     else openDm(a.dmId); // the panel opens by itself there: the request is pending and wasn't closed
+    // a11y pass [automapal-orcie-fe]: the notice's Open leaves focus in the view, on the control that helps (Take, or typing once held).
+    focusAfter({ testid: browsers?.[agentId]?.holder === "owner" ? "browser-type-text" : "browser-take" });
   };
   // #955 [automapal-orcie-fe-4]: Dismiss on a help notice ends the request; the agent is told the owner declined.
   const dismissHelp = async (agentId: string) => {
     const v = await api.browserDecline(agentId);
     dispatch({ type: "browser-set", agentId, state: v });
   };
-  const closeBrowser = () => { if (browserFor) browserClosed.current[browserFor] = browsers?.[browserFor]?.session ?? 0; setBrowserFor(undefined); };
+  const closeBrowser = () => {
+    if (browserFor) {
+      browserClosed.current[browserFor] = browsers?.[browserFor]?.session ?? 0;
+      // a11y pass [automapal-orcie-fe]: Close (or Escape on the view) returns focus to that agent's browser button, not <body>.
+      focusAfter({ testid: "browser-open", row: browserFor, rowTestid: "browser-open", rowAttr: "id" });
+    }
+    setBrowserFor(undefined);
+  };
   const browserAgent = browserFor ? browserAgents.find((a) => a.id === browserFor) : undefined;
   const browserButton = browserAgents.length > 0 ? (
     <span className="browser-buttons">
@@ -884,7 +893,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         const b = browsers?.[a.id];
         const label = b?.helpPending ? tr("app.browser.help", { name: a.name }) : tr(b?.active ? "app.browser.active" : "app.browser.open", { name: a.name });
         return (
-          <button key={a.id} type="button" className={`browser-open${b?.active ? " active" : ""}${b?.helpPending ? " help" : ""}`} data-testid="browser-open"
+          <button key={a.id} type="button" className={`browser-open${b?.active ? " active" : ""}${b?.helpPending ? " help" : ""}`} data-testid="browser-open" data-id={a.id}
             aria-pressed={browserFor === a.id} aria-label={label} title={label}
             onClick={() => (browserFor === a.id ? closeBrowser() : setBrowserFor(a.id))}>
             <Icon name="browser" />{selected?.kind === "room" ? <span className="browser-open-name">{a.name}</span> : null}{b?.active || b?.helpPending ? <span className="browser-dot" aria-hidden="true" /> : null}

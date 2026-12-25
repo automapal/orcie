@@ -45,15 +45,17 @@ export function BrowserHelpNotice({ asks, onOpen, onDismiss }: {
     }
     const el = root.current?.querySelector<HTMLElement>(`[data-testid="browser-help-dismiss-${to}"]`);
     if (!el) { if (!asks.some((a) => a.id === to)) { focusTo.current = asks.length ? asks[0]!.id : null; } return; }
-    if (el.matches(":disabled")) return;
+    if (el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") return;
     focusTo.current = undefined;
     if (!moved) el.focus();
   });
 
   if (asks.length === 0) return null;
 
+  // a11y pass [automapal-orcie-fe]: a busy Dismiss stays focusable (aria-disabled), so a second press is refused here.
   const dismiss = (ids: readonly string[]) => {
-    if (!onDismiss) return;
+    if (!onDismiss || ids.every((id) => busy.has(id))) return;
+    ids = ids.filter((id) => !busy.has(id));
     const left = asks.filter((a) => !ids.includes(a.id));
     // The next request after the (last) dismissed one, else the one before it.
     const at = asks.findIndex((a) => a.id === ids[ids.length - 1]);
@@ -82,9 +84,9 @@ export function BrowserHelpNotice({ asks, onOpen, onDismiss }: {
           </span>
           <span className="help-ask-actions">
             <button type="button" className="gs-action primary" data-testid={`browser-help-open-${a.id}`} onClick={() => onOpen(a.id)}
-              aria-label={tr("browser.noticeOpenLabel", { name: a.name })}>{tr("browser.noticeOpen")}</button>
+              aria-label={tr("browser.noticeOpenLabel", { name: a.name })}>{tr("browser.noticeOpen", { name: a.name })}</button>
             {onDismiss ? (
-              <button type="button" className="gs-action" data-testid={`browser-help-dismiss-${a.id}`} disabled={busy.has(a.id)}
+              <button type="button" className="gs-action" data-testid={`browser-help-dismiss-${a.id}`} aria-disabled={busy.has(a.id) || undefined}
                 aria-label={tr("browser.noticeDismissLabel", { name: a.name })} onClick={() => dismiss([a.id])}>{tr("browser.noticeDismiss")}</button>
             ) : null}
           </span>
@@ -92,7 +94,7 @@ export function BrowserHelpNotice({ asks, onOpen, onDismiss }: {
       ))}
       {onDismiss && asks.length >= 2 ? (
         <p className="help-asks-all">
-          <button type="button" className="gs-action" data-testid="browser-help-dismiss-all" disabled={asks.every((a) => busy.has(a.id))}
+          <button type="button" className="gs-action" data-testid="browser-help-dismiss-all" aria-disabled={asks.every((a) => busy.has(a.id)) || undefined}
             aria-label={tr("browser.noticeDismissAllLabel", { count: asks.length })} onClick={() => dismiss(asks.map((a) => a.id))}>{tr("browser.noticeDismissAll")}</button>
         </p>
       ) : null}

@@ -2669,7 +2669,7 @@
  "browser.dl.failed": "Couldn't update downloads.",
  "browser.noticeAsk": "{name} needs your help in its browser.",
  "browser.noticeOpenLabel": "Open {name}'s browser to help",
- "browser.noticeOpen": "Open its browser",
+ "browser.noticeOpen": "Open {name}'s browser",
  "browser.noticeDismiss": "Dismiss",
  "browser.noticeDismissLabel": "Dismiss {name}'s request for help",
  "browser.noticeDismissAll": "Dismiss all",

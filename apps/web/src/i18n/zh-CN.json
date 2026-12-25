@@ -2625,7 +2625,7 @@
  "browser.dl.failed": "无法更新下载文件。",
  "browser.noticeAsk": "{name} 需要你在它的浏览器中帮忙。",
  "browser.noticeOpenLabel": "打开 {name} 的浏览器去帮忙",
- "browser.noticeOpen": "打开它的浏览器",
+ "browser.noticeOpen": "打开 {name} 的浏览器",
  "browser.noticeDismiss": "忽略",
  "browser.noticeDismissLabel": "忽略 {name} 的求助",
  "browser.noticeDismissAll": "全部忽略",
