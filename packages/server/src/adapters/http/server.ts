@@ -7542,6 +7542,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!session) return refuseUpgrade(sock, 401);
       if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
       if (!session.passed && (twofa.required() || pub || ts)) return refuseUpgrade(sock, 403); // the public address and the tailnet always ask; the home network asks once two-step is set up (twofa.required()), and not before it (owner's decision, D136)
+      // D153: the live view is an agent route like the browser's HTTP ones, so a scoped owner sees only its scope's agents. A view
+      // of an agent outside it gets what a missing agent gets, and is audited like scopedGate's refusals.
+      const usc = scopeOf(session.person);
+      if (usc && !scopeSet(usc).has(m[1]!)) {
+        audit.record({ kind: "owner.refused", detail: "GET /api/agents/:id/browser/live (out of scope)" }, clock.now());
+        return refuseUpgrade(sock, 404);
+      }
       const a = store.agent(m[1]!);
       if (!a || noBox(a)) return refuseUpgrade(sock, 404);
       if (!browserAvailable || !a.browser || !opts.containers || opts.containers.hasBrowser?.(a.id) === false) return refuseUpgrade(sock, 409);
@@ -7563,7 +7570,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         checking = true;
         void (async () => {
           const s = sessions.get(session.key), p = s ? people.get(s.personId) : undefined, now = store.agent(a.id);
-          if (!s || !p || p.state === "disabled" || !now?.browser) return ws.close(1008);
+          if (!s || !p || p.state === "disabled" || p.role !== "owner" || !now?.browser) return ws.close(1008);
+          const sc = scopeOf(p); // D153: the scope narrowed or the agent moved out of it while the view was open
+          if (sc && !scopeSet(sc).has(a.id)) return ws.close(1008);
           const fresh = browserStateOf(await opts.containers!.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
           if (fresh) noteBrowserState(a.id, fresh);
           else setHolder(a.id, "agent"); // no answer: fail closed, input is dropped until the sidecar says otherwise
