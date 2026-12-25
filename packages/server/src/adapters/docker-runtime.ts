@@ -1129,6 +1129,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const ids = async (kind: "ps" | "network" | "volume") => {
         const args = kind === "ps" ? ["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}}"] : [kind, "ls", "--filter", `label=${label}`, "--format", kind === "volume" ? "{{.Name}}" : "{{.ID}}"];
         const r = await exec(args);
+        // #190 [automapal-orcie-be-2]: Docker missing or stopped must not read as "none of ours": the container list failing
+        // throws, so a caller says Docker didn't answer instead of "removed 0" (and uninstall --purge names what is left).
+        if (r.code !== 0 && kind === "ps") throw new Error("docker didn't answer");
         return r.code === 0 ? r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(x)) : [];
       };
       const labelOf = async (kind: "container" | "network" | "volume", id: string) =>
