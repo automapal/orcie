@@ -24,7 +24,7 @@ TooManyAttemptsError = Literal["too_many_attempts"]
 TwoFactorRefusalError = Literal["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required"]
 VaultEntryViewKind = Literal["login", "code_host"]
 VaultEntryViewAccess = Literal["read", "write"]
-VaultEntryViewSudoCheck = Literal["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified"]
+VaultEntryViewSudoCheck = Literal["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified", "certificate", "no_https", "proxy", "redirect", "not_gitlab"]
 VaultEntryCreateKind = Literal["login", "code_host"]
 VaultEntryCreateAccess = Literal["read", "write"]
 VaultEntryUpdateAccess = Literal["read", "write"]
@@ -781,7 +781,12 @@ RULES = {
         "inactive",
         "rejected",
         "unreachable",
-        "unverified"
+        "unverified",
+        "certificate",
+        "no_https",
+        "proxy",
+        "redirect",
+        "not_gitlab"
       ]
     }
   },
