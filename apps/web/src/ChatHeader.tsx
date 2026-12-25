@@ -1,7 +1,7 @@
 import { ApiError } from "./api";
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { HeaderNoteContext, type HeaderNote } from "./headerNote";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
@@ -111,6 +111,25 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const [bannerFor, setBannerFor] = useState(conversation.id);
   if (bannerFor !== conversation.id) { setBannerFor(conversation.id); setBanner(undefined); } // another chat: its note isn't this one's
   const titleText = isRoom ? `#${conversation.title}` : conversation.title;
+  // #202 [automapal-orcie-fe]: focus after Stop and after a manager's Add (see stopFocus / addFocus below).
+  const showStop = working && !!onStop;
+  const stopHadFocus = useRef(false);
+  useEffect(() => {
+    // Stop goes away once the turn ends; with focus on it the page lost focus. It goes to the composer instead.
+    if (showStop || !stopHadFocus.current) return;
+    stopHadFocus.current = false;
+    if (lostFocus()) document.querySelector<HTMLElement>("#message-box:not(:disabled)")?.focus();
+  }, [showStop]);
+  const rosterMenu = useRef<HTMLDetailsElement>(null);
+  const addFocus = useRef(false);
+  useEffect(() => {
+    // An added agent's row leaves the list when the room updates: focus goes to the next Add, else to the list's summary.
+    if (!addFocus.current) return;
+    if (!lostFocus()) { if (!(document.activeElement as HTMLElement).matches('[data-testid="manager-add-agent"]')) addFocus.current = false; return; }
+    addFocus.current = false;
+    const m = rosterMenu.current;
+    (m?.querySelector<HTMLElement>('[data-testid="manager-add-agent"]') ?? m?.querySelector<HTMLElement>("summary"))?.focus();
+  });
   const meta = [role ? { k: "role", v: role } : undefined, model ? { k: "model", v: model } : undefined, resources ? { k: "resources", v: resources } : undefined].filter((x): x is { k: string; v: string } => !!x);
   return (
     <>
@@ -139,7 +158,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         {!isRoom && browserNote ? <p className="chat-status browser-note" data-testid="browser-status-note">{browserNote}</p> : null}
       </div>
       {isRoom && roster && rosterCount > 0 ? (
-        <details className="members" data-testid="member-menu" onKeyDown={closeOnEscape}>
+        <details className="members" data-testid="member-menu" onKeyDown={closeOnEscape} ref={rosterMenu}>
           <summary className="member-stack roster-btn" data-testid="member-stack">
             <svg className="roster-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="9" cy="8" r="3.2" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" /><circle cx="17" cy="9" r="2.4" /><path d="M17 14.2c2.4 0 4 1.8 4 4.3" /></svg>
             <span className="roster-n">{rosterCount}</span>{" "}
@@ -160,7 +179,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
                 <span className="member-role">{a.answersYou ? tr("header.role.agent") : tr("header.role.agentSilent")}</span>
               </li>
             ))}
-            {managerAdd ? <ManagerAdd add={managerAdd} inRoom={roster.agents} /> : null}
+            {managerAdd ? <ManagerAdd add={managerAdd} inRoom={roster.agents} onPending={(on) => { addFocus.current = on; }} /> : null}
           </ul>
         </details>
       ) : isRoom && !roster && members && members.length > 0 ? (
@@ -174,7 +193,9 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
               <li key={m.id ?? i} data-testid="member-row">
                 <Avatar name={m.name} size="sm" status={uiStatus(m.status)} />
                 <span className="member-name">{m.name}</span>
-                {!m.remote && isBusy(uiStatus(m.status)) ? <span className="sr-only" data-testid="member-status">{tr(uiStatus(m.status) === "browsing" ? "header.browsing" : "header.working")}</span> : null}
+                {/* #202: the dot is in the hidden picture, so any status but idle is said in words (stopped and not responding were not) */}
+                {!m.remote && isBusy(uiStatus(m.status)) ? <span className="sr-only" data-testid="member-status">{tr(uiStatus(m.status) === "browsing" ? "header.browsing" : "header.working")}</span>
+                  : !m.remote && uiStatus(m.status) !== "idle" ? <span className="sr-only" data-testid="member-status">{tr(`dot.${uiStatus(m.status)}`)}</span> : null}
                 {m.remote && remoteActivityText(m.status, m.tool) ? <span className="member-tool" data-testid="member-tool">{remoteActivityText(m.status, m.tool)}</span> : null}
                 {m.role ? <span className="member-role">{m.role}</span> : null}
                 {onEditMemberProfile && m.id ? (
@@ -193,8 +214,10 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         </button>
       ) : null}
       {!isRoom && agent && agentMenu ? <HeaderNoteContext.Provider value={setBanner}>{agentMenu}</HeaderNoteContext.Provider> : null}
-      {working && onStop ? (
-        <button type="button" className="stop" data-testid="stop" onClick={onStop} disabled={stopping}>{stopping ? tr("header.stopping") : tr("header.stop")}</button>
+      {showStop ? (
+        // #202: aria-disabled while stopping, so focus stays on it (a disabled button dropped focus to the page)
+        <button type="button" className="stop" data-testid="stop" aria-disabled={stopping || undefined} onClick={() => { if (!stopping) onStop!(); }}
+          onFocus={() => { stopHadFocus.current = true; }} onBlur={(e) => { if (e.relatedTarget) stopHadFocus.current = false; }}>{stopping ? tr("header.stopping") : tr("header.stop")}</button>
       ) : null}
       {trustedLine ? <p className="chat-status room-trusted" data-testid="room-trusted">{TRUST_TEXT.line}</p> : null}
     </header>
@@ -218,6 +241,12 @@ function closeOnEscape(e: KeyboardEvent<HTMLDetailsElement>): void {
   e.preventDefault(); e.stopPropagation();
   e.currentTarget.open = false;
   e.currentTarget.querySelector<HTMLElement>("summary")?.focus();
+}
+
+/** Focus fell back to the page (the focused control was taken out), so it may be moved without taking it from anything. */
+function lostFocus(): boolean {
+  const a = document.activeElement;
+  return !a || a === document.body || !a.isConnected;
 }
 
 function isRoomKind(c: ConversationView): boolean { return c.kind === "room"; }
@@ -256,15 +285,18 @@ export function notInRoom<A extends { id: string; name: string }>(managed: reado
   return managed.filter((a) => (byId ? !ids.has(a.id) : !names.has(a.name)));
 }
 
-function ManagerAdd({ add, inRoom }: { add: NonNullable<Parameters<typeof ChatHeader>[0]["managerAdd"]>; inRoom: readonly { name: string; id?: string | undefined }[] }) {
+function ManagerAdd({ add, inRoom, onPending }: { add: NonNullable<Parameters<typeof ChatHeader>[0]["managerAdd"]>; inRoom: readonly { name: string; id?: string | undefined }[]; onPending: (on: boolean) => void }) {
   const tr = useT();
   const [busy, setBusy] = useState<string | undefined>(undefined);
+  const busyNow = useRef(false); // a second press before the busy render is refused too
   const [error, setError] = useState<string | undefined>(undefined);
   const offered = notInRoom(add.agents, inRoom);
   if (offered.length === 0) return null;
   const go = async (a: { id: string; name: string }) => {
-    setBusy(a.id); setError(undefined);
-    try { await add.onAdd(a.id); } catch (e) { setError(managerAddErrorText(e, a.name)); } finally { setBusy(undefined); }
+    if (busyNow.current) return;
+    busyNow.current = true; setBusy(a.id); setError(undefined); onPending(true);
+    // (pending from the press on: the room may update, and the row go, before onAdd returns)
+    try { await add.onAdd(a.id); } catch (e) { onPending(false); setError(managerAddErrorText(e, a.name)); } finally { busyNow.current = false; setBusy(undefined); }
   };
   return (
     // One item of the room's member list (inside its popover): a heading, a row per agent, then any refusal.
@@ -274,8 +306,9 @@ function ManagerAdd({ add, inRoom }: { add: NonNullable<Parameters<typeof ChatHe
         <div key={a.id} className="manager-add-row">
           <Avatar name={a.name} size="sm" />
           <span className="member-name">{a.name}</span>
-          <button type="button" className="manager-add-btn" data-testid="manager-add-agent" data-agent={a.id} disabled={busy !== undefined}
-            aria-label={tr("header.add.aria", { name: a.name })} onClick={() => void go(a)}>{busy === a.id ? tr("header.add.busy") : tr("header.add")}</button>
+          <button type="button" className="manager-add-btn" data-testid="manager-add-agent" data-agent={a.id} aria-disabled={busy !== undefined || undefined}
+            // #202: the name holds the shown text (WCAG 2.5.3): "Adding… QA" while busy; the zh-CN name said 加 for the button's 添加
+            aria-label={busy === a.id ? `${tr("header.add.busy")} ${a.name}` : tr("header.add.aria", { name: a.name })} onClick={() => void go(a)}>{busy === a.id ? tr("header.add.busy") : tr("header.add")}</button>
         </div>
       ))}
       {error ? <p className="error" role="alert" data-testid="manager-add-error">{error}</p> : null}

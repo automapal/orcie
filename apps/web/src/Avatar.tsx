@@ -44,12 +44,16 @@ export function StatusDot({ status, decorative = false }: { status: UiStatus; de
     : <span className={`dot dot-${status}`} data-testid="status-dot" data-status={status} role="img" aria-label={tr(`dot.${status}`)} />;
 }
 
+/**
+ * The picture is hidden from screen readers (the name is always beside it), so its status dot is too: a named image inside
+ * aria-hidden is never read. #202 [automapal-orcie-fe]: where the status matters, the text beside the avatar says it.
+ */
 export function Avatar({ name, status, size = "md" }: { name: string; status?: UiStatus | undefined; size?: "sm" | "md" }) {
   const initials = initialsOf(name);
   return (
     <span className={`avatar avatar-${size} hue-${hueOf(name)}${initials.length > 1 ? " avatar-2" : ""}`} data-testid="avatar" aria-hidden="true">
       {initials}
-      {status ? <StatusDot status={status} /> : null}
+      {status ? <StatusDot status={status} decorative /> : null}
     </span>
   );
 }
