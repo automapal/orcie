@@ -91,7 +91,10 @@ test.describe("#324 runbooks by keyboard", () => {
       // Open it, change a word: Escape goes to Cancel and keeps the words.
       await page.keyboard.press("Enter");
       await check(page, `${w} ${lang} opened`, "runbook-text");
-      await page.keyboard.press("Control+End");
+      // Caret to the end once the saved words are in. Control+End is no caret move on macOS (commander's run typed at the start),
+      // so set it directly: where the caret starts isn't what this checks.
+      await expect(page.getByTestId("runbook-text")).toHaveValue("# Deploy\nRun the tests.");
+      await page.getByTestId("runbook-text").evaluate((e: HTMLTextAreaElement) => e.setSelectionRange(e.value.length, e.value.length));
       await page.keyboard.type(" Twice.");
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("runbook-text")).toHaveValue("# Deploy\nRun the tests. Twice.");
