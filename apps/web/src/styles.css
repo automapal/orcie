@@ -72,7 +72,7 @@ body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(
 .thread-header h2 { font-size: 15px; margin: 0; }
 .thread-header button, .thread .error { font: inherit; }
 .thread-header button { border: 1px solid var(--line); background: var(--bg); color: inherit; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-.thread-parent { flex: 0 1 auto; max-height: 40%; overflow-y: auto; padding: 12px 16px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--line) 35%, var(--bg)); }
+.thread-parent { overflow-wrap: anywhere; flex: 0 1 auto; max-height: 40%; overflow-y: auto; padding: 12px 16px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--line) 35%, var(--bg)); }
 .thread-replies { list-style: none; margin: 0; padding: 8px 16px; overflow-y: auto; flex: 1 1 0; min-height: 96px; }
 .thread-header, .thread > .mbox { flex: none; }
 .thread .error { color: var(--bad); margin: 0; padding: 8px 16px; }
@@ -203,6 +203,8 @@ li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; 
 .post-body li { margin: 1px 0; }
 .post-body code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: color-mix(in srgb, var(--fg) 5%, var(--bg));
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; color: color-mix(in srgb, #e01e5a 75%, var(--fg)); }
+/* #345 [automapal-orcie-fe-2]: at 75% the dark code text was 4.39:1 on its own background (WCAG 1.4.3); 60% is 5.4:1, 4.9:1 on a hovered row. */
+@media (prefers-color-scheme: dark) { .post-body code { color: color-mix(in srgb, #e01e5a 60%, var(--fg)); } }
 .post-body pre { margin: 6px 0; padding: 10px 12px; max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px;
   background: color-mix(in srgb, var(--fg) 4%, var(--bg)); line-height: 1.5; }
 .post-body pre code { padding: 0; border: 0; background: none; color: var(--fg); font-size: 13px; white-space: pre; }
@@ -213,6 +215,8 @@ li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; 
 .post-body hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 .post-plain { white-space: pre-wrap; }
 .post-notice { margin: 2px 0; color: var(--muted); font-style: italic; }
+/* #229 [automapal-orcie-fe]: Chinese has no italic face, so the browser slants the glyphs (faux oblique) and they read badly; upright in zh. */
+.notice:lang(zh), .post-notice:lang(zh) { font-style: normal; }
 .notice-action { min-height: 32px; padding: 0; font-size: 13px; }
 @media (max-width: 640px) { .notice-action { min-height: 44px; } }
 .from-system { grid-template-columns: 44px 1fr; }
@@ -351,10 +355,10 @@ button.activity-toggle { cursor: pointer; }
 .chat-header details.members > summary::-webkit-details-marker { display: none; }
 .member-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 240px; max-width: min(320px, 90vw); margin: 0; padding: 6px; list-style: none; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.15); }
 .member-list li { display: flex; align-items: center; gap: 8px; padding: 6px; }
-.member-list .member-name { font-weight: 600; }
+.member-list .member-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .member-list .member-role { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .member-list .member-tool { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9em; }
-.member-list button { margin-left: auto; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.member-list button { flex: none; white-space: nowrap; margin-left: auto; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .chat-header details.members + .stop { margin-left: 8px; }
 /* Web access toggle and its warning in the Profile view; the "Web" tag in the DM header. */
 .web-warning { border: 1px solid #e0a800; background: rgba(224,168,0,.08); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
@@ -943,6 +947,10 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .chat-header .chat-title { display: flex; align-items: center; min-width: 0; }
 .chat-title-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* #356 [automapal-orcie-fe-3]: in zh-CN at 1280 the member list's "资料" wrapped one character per line beside a long agent name,
+   a thread parent's long URL ran past the panel edge, and with a thread open the room name was cut to one line ("…标题很长很长很…").
+   The name now wraps to two lines at every width, as on phones; the button keeps its width and the name and URL wrap instead. */
+.chat-header .chat-title-name { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.2; }
 .chat-title .tag { flex-shrink: 0; }
 .chat-heading { min-width: 0; }
 /* On phones the header's Profile becomes an icon so the agent's name has room (commander, X review). */
@@ -1036,6 +1044,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 @media (max-width: 700px) { .provider-signin button:not(.link) { min-height: 44px; } .provider-signin button.link { min-height: 44px; padding: 0 6px; } }
 .provider-signin .error, .providers-section > .error { color: var(--bad); margin: 0; font-size: 13px; }
 .provider-signin .admin-sub { margin: 0; }
+/* #229 [automapal-orcie-fe]: the sign-in links (Google page, auth.openai.com) kept the browser's default link colour instead of the app accent. */
+.provider-signin a { color: var(--accent); }
 .provider-row > :last-child { margin-bottom: 0; }
 /* Settings → Agents (D71): one card per agent, like AI providers, with a switch on the right (PM, 0.0.86). */
 .sudo-label { display: flex; align-items: center; gap: 12px; cursor: pointer; }
@@ -1389,7 +1399,8 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .secret-input.masked { -webkit-text-security: disc; }
 .secret-input { font: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; width: 100%; box-sizing: border-box; min-height: 44px; }
 .claude-signin, .deepseek-signin { margin-top: 8px; }
-.claude-signin .row, .deepseek-signin .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+/* #229 [automapal-orcie-fe]: the Gemini code card's 登录/取消 touched with no gap; it shares the other cards' button row. */
+.claude-signin .row, .deepseek-signin .row, .gemini-signin .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .notice.claude-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 16px; padding: 8px 12px; border: 1px solid var(--warn, #e0a800); border-radius: 8px; background: color-mix(in srgb, var(--warn, #e0a800) 10%, transparent); font-size: 13px; font-style: normal; }
 .notice.claude-banner span { flex: 1 1 240px; }
 .phone-notice { display: none; }
@@ -2189,7 +2200,8 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .ov-work-h { color: var(--muted); font-size: 12px; }
 .spark { display: block; margin-top: 4px; max-width: 100%; fill: var(--accent); }
 @media (max-width: 720px) { .ov-row { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 400px) { .ov-usage { grid-template-columns: minmax(0, 1fr); } }
+/* #345 [automapal-orcie-fe-2]: the three ranges stay side by side on a phone; their compact totals ("1.2k") fit in a third of 390px,
+   and one range per line made every card about 90px taller. */
 .ov-use { min-width: 0; }
 
 /* #385: provider image build progress (Settings → AI providers). Clear steps, current step and percent, wraps at 390px. */

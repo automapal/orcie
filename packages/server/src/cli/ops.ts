@@ -55,6 +55,11 @@ export interface Deps {
    * single binary's, which it writes from its assets (imageContextOf). Absent: root.
    */
   readonly imageContext?: string;
+  /**
+   * [automapal-orcie-be-3] #1188 QA note 2: ORCIE_IMAGE_CONTEXT as set, even when imageContextOf ignored it (no Dockerfile there),
+   * so the single binary's "can't build" names that folder rather than root.
+   */
+  readonly imageContextSet?: string;
   /** A release package built for tests (a TEST-BUILD file beside RELEASE): only such a package may run fake mode (QA, D86). */
   readonly testBuild?: boolean;
   readonly dataDir: string;
@@ -270,6 +275,9 @@ export async function obtainImage(d: Deps, file: string, tag: string, label: rea
     if (!cantBuild) d.log(`The prebuilt ${tag} isn't available; building it here instead (this takes a few minutes).`);
   }
   if (cantBuild) {
+    if (d.imageContextSet && !existsSync(join(d.imageContextSet, file))) {
+      d.log(`ORCIE_IMAGE_CONTEXT is ${d.imageContextSet}, which has no ${file}, so there are no image build files to build ${tag} from. Unset ORCIE_IMAGE_CONTEXT (the binary then writes its own) or point it at a folder that has ${file}.`);
+    }
     d.log(d.buildId && d.imageRegistry
       ? `Couldn't pull the prebuilt ${tag} from ${d.imageRegistry}, and this install (the single binary) can't build images itself. Check that this machine can reach ${d.imageRegistry}, then run setup again.`
       : noRegistryText(d, tag));
@@ -492,8 +500,10 @@ export async function printStatus(d: Deps): Promise<number> {
 // ---------------------------------------------------------------- up and down
 
 /** The shell variables `orcie up` passes on to the server (an allow-list; nothing else from the shell is). ORCIE_SHARED_AGENTS only
- *  passes C3's switch through: it stays off unless the owner sets it to 1 (#2457). [automapal-orcie-be-3] */
-export const SERVER_ENV_PASSTHROUGH: readonly string[] = ["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE", "ORCIE_SHARED_AGENTS"];
+ *  passes C3's switch through: it stays off unless the owner sets it to 1 (#2457). [automapal-orcie-be-3]
+ *  #194: the disk-limit switch and sizes too, or the `ORCIE_DISK_LIMIT=0` that `setup --server` writes to the unit's env file
+ *  (no loop devices, rootless Docker) never reached the server the watchdog starts. [automapal-orcie-be-4] */
+export const SERVER_ENV_PASSTHROUGH: readonly string[] = ["ORCIE_DISK_LIMIT", "ORCIE_DISK_GB", "ORCIE_BROWSER_DISK_GB", "XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE", "ORCIE_SHARED_AGENTS"];
 export const passthroughEnv = (env: Readonly<Record<string, string | undefined>>): Record<string, string> =>
   Object.fromEntries(SERVER_ENV_PASSTHROUGH.flatMap((k) => (env[k] ? [[k, env[k]!]] : [])));
 

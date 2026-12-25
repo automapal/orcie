@@ -216,7 +216,9 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
           ))}
         </div>
       ) : null}
-      <div {...(toolCalls ? { role: "tabpanel", id: `${ids}-panel`, "aria-labelledby": `${ids}-tab-${tab}` } : {})} className="audit-panel" data-testid="audit-panel">
+      {/* #252 [automapal-orcie-frontend]: busy while a page loads; a failed Load older describes that button; each row's room
+          link reads the same in many rows, so it is described by what happened. */}
+      <div {...(toolCalls ? { role: "tabpanel", id: `${ids}-panel`, "aria-labelledby": `${ids}-tab-${tab}` } : {})} className="audit-panel" data-testid="audit-panel" aria-busy={loading || undefined}>
       {tab === "calls" && toolCalls ? toolCalls : <>
       <p className="admin-sub page-lead">{tr("audit.lead")}</p>
       <div className="audit-filters" role="group" aria-label={tr("audit.show")}>
@@ -226,7 +228,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       </div>
       {/* #196: what the list now shows, said once after a filter or Load older (the error has its own alert). */}
       <p className="sr-only" role="status" data-testid="audit-status">{loading || error ? "" : entries.length === 0 ? tr("audit.empty") : tr("audit.shown", { count: entries.length })}</p>
-      {error ? <p className="error" role="alert" data-testid="audit-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={`${ids}-error`} data-testid="audit-error">{error}</p> : null}
       {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="audit-empty">{tr("audit.empty")}</p> : null}
       <ol className="audit-list">
         {entries.map((e) => {
@@ -236,9 +238,9 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
             <li key={e.id} ref={e.id === firstNew ? firstNewRef : undefined} tabIndex={e.id === firstNew ? -1 : undefined} className={isWarning(e.kind) ? "audit-row warn" : "audit-row"} data-testid="audit-row" data-kind={e.kind}>
               <time dateTime={e.at} title={formatDate(e.at, FULL)}>{ago(e.at)}</time>
               <span className="audit-what">
-                <b>{auditWords(e.kind)}</b>
+                <b id={`${ids}-kind-${e.id}`}>{auditWords(e.kind)}</b>
                 {agent ? <span className="audit-agent" title={e.agentId}> · {agent}</span> : null}
-                {e.conversationId && conv ? <> · <button type="button" className="gs-link" data-testid="audit-conversation" onClick={() => onOpenConversation(e.conversationId!)}>{conv}</button></> : null}
+                {e.conversationId && conv ? <> · <button type="button" className="gs-link" data-testid="audit-conversation" aria-describedby={`${ids}-kind-${e.id}`} onClick={() => onOpenConversation(e.conversationId!)}>{conv}</button></> : null}
                 {e.detail ? <small data-testid="audit-detail">{renderDetailParts(detailParts(e.kind, e.detail, names))}</small> : null}
                 {e.detail && capHint(e.kind, e.detail) ? <small className="audit-hint" data-testid="audit-cap-hint">{capHint(e.kind, e.detail)}</small> : null}
               </span>
@@ -247,7 +249,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
         })}
       </ol>
       {more ? (
-        <button type="button" className="audit-more" data-testid="audit-more" ref={moreRef} aria-disabled={loading || undefined} onClick={loadOlder}>
+        <button type="button" className="audit-more" data-testid="audit-more" ref={moreRef} aria-disabled={loading || undefined} aria-describedby={error ? `${ids}-error` : undefined} onClick={loadOlder}>
           {loading ? tr("common.loading") : tr("audit.loadOlder")}
         </button>
       ) : null}

@@ -8,6 +8,8 @@ const control = (method: string, route: string, body?: unknown) => raw(method, r
 const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 type Agent = { id: string; name: string; dmId: string; role: string; profile: { role: string; description: string; instructions: string } };
 const agents = async (page: Page) => ((await (await page.request.get("/api/agents")).json()) as { agents: Agent[] }).agents;
+type Turn = { seq: number; agentId: string; prompt: string; toolResults: Array<{ name: string; ok: boolean; out: string }> };
+const hrTurns = async (agentId: string): Promise<Turn[]> => (JSON.parse((await control("GET", "/api/test/turns")).body) as { turns: Turn[] }).turns.filter((t) => t.agentId === agentId);
 const MARKUP = `<img src=x onerror="window.__pwned=1"><b>bold</b>`;
 
 /** This run's own agent, so data left in .data/e2e by an earlier run never stands in for it. */
@@ -55,6 +57,7 @@ test("Hire opens the onboarding window: HR's chat beside the agent plan; Send po
 });
 
 for (const [width, height] of [[1280, 800], [390, 844]] as const) test(`HR's proposed plan opens the window beside its chat, filled in (${width})`, async ({ page }) => {
+  test.setTimeout(120_000); // HR's turn may wait behind its earlier one under release load
   await page.setViewportSize({ width, height });
   const session = await signInAsOwner(page.request);
   const hr = (await agents(page)).find((x) => x.role === "hr")!;
@@ -62,9 +65,15 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) test(`HR's pro
   await expect(page.getByTestId("composer-input")).toBeVisible();
   await expect(page.getByTestId("hire-plan")).toHaveCount(0);
   const name = `Plan${letters()}`;
-  expect((await control("POST", "/api/test/script", { replies: [{ text: "Here is a plan.", tools: [{ name: "propose_plan", args: {
+  // [automapal-orcie-be-2] Load-tolerant (commander's flake, 890/892): the script is HR's own, so a turn another worker's spec
+  // starts on the same server can't take it, and the test waits on the state it needs (HR's turn ran propose_plan) with room
+  // for HR's earlier turn still queued under load, before it reads the window.
+  const seen = Math.max(0, ...(await hrTurns(hr.id)).map((t) => t.seq));
+  expect((await control("POST", "/api/test/script", { agentId: hr.id, replies: [{ text: "Here is a plan.", tools: [{ name: "propose_plan", args: {
     name, role: "Docs writer", purpose: "Keep the docs current.", size: "small", skills: "docs, editing", startingMemory: "The owner likes short answers.", notes: "Not hired yet: please check it." } }] }] })).status).toBe(200);
   expect((await page.request.post(`/api/conversations/${hr.dmId}/messages`, { data: { text: "I need someone for the docs", clientMessageId: `hp-${name}` }, headers: { [CSRF]: session.csrfToken } })).status()).toBeLessThan(300);
+  await expect.poll(async () => (await hrTurns(hr.id)).some((t) => t.seq > seen && t.toolResults.some((r) => r.name === "propose_plan" && r.ok)),
+    { message: "HR's scripted turn ran propose_plan", timeout: 45_000 }).toBe(true);
   await expect(page.getByTestId("hire-plan")).toBeVisible();
   await expect(page.getByTestId("hire-name")).toHaveValue(name);
   await expect(page.getByTestId("hire-role")).toHaveValue("Docs writer");
@@ -85,7 +94,7 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) test(`HR's pro
   await expect(page.locator(".post", { hasText: "Here is a plan." }).first()).toBeVisible();
   await page.getByTestId("plan-open").click();
   await expect(page.getByTestId("hire-team")).toHaveValue("Docs");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath(`hire-plan-filled-${page.viewportSize()!.width}.png`) });
   // After a reload the window reads the same plan from the server.
   await page.goto("/"); // a fresh load; on a phone + Hire is in the sidebar, which is the home page there
