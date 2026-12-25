@@ -154,11 +154,11 @@ const onSystemPath = (io: ServerIo): ServerIo => ({ ...io, run: (cmd, args, opts
 /** #231: the exact system-wide reinstall, as the docs give it (a `curl | sh` install leaves no install.sh to run with sudo). */
 export const REINSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh";
 
-/** The first folder above `root`, from `/` down, that isn't root's or that group or others can write (or that can't be read), else undefined. */
 /** #191 QA-1 [automapal-orcie-be]: the folders the root binary unpacked for itself (root's cache) aren't the service user's: runuser
  * drops them, so the orcie user's launcher unpacks its own. */
 const DROP_ENV = ["-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR"];
 
+/** The first folder above `root`, from `/` down, that isn't root's or that group or others can write (or that can't be read), else undefined. */
 export function unsafeParent(root: string, stat: ServerIo["stat"]): string | undefined {
   const above: string[] = [];
   for (let d = dirname(root); ; d = dirname(d)) { above.unshift(d); if (dirname(d) === d) break; }

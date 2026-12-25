@@ -141,6 +141,16 @@ function webCacheDir(env, platform, home, hash) { return cacheDir("web", env, pl
  * renamed into place, so a server never serves half a UI, and two servers writing it at once both end with the same folder.
  * exec: the files written runnable (0755), as the image build context's scripts are in the checkout.
  */
+/**
+ * #191 QA-1 [automapal-orcie-be]: whether a folder (its stat) lets another user rename or remove what is in it: writable by others,
+ * or by its group when it isn't this user's own folder and group (a umask 002 home makes ~/.cache 775, which is fine), unless sticky.
+ */
+function openToOthers(st, uid, gid) {
+  if ((st.mode & 0o1000) !== 0) return false;
+  if ((st.mode & 0o002) !== 0) return true;
+  return (st.mode & 0o020) !== 0 && !(st.uid === uid && st.gid === gid);
+}
+
 function extractWeb(dir, files, read, exec = []) {
   const fs = require("node:fs");
   const { dirname, join, isAbsolute, normalize, sep } = require("node:path");
@@ -149,12 +159,13 @@ function extractWeb(dir, files, read, exec = []) {
   // #191 QA-1 [automapal-orcie-be]: the folder itself must not be a link (to someone else's files), and no folder on its path may
   // be writable by others unless sticky (as /tmp is), or another user could swap the folder for theirs (as #1165 checks above
   // the program folder). Folders not made yet are skipped; this runs again once the folder is in place.
+  const uid = typeof process.getuid === "function" ? process.getuid() : -1, gid = typeof process.getgid === "function" ? process.getgid() : -1;
   const safe = () => {
     const own = fs.lstatSync(dir, { throwIfNoEntry: false });
     if (own?.isSymbolicLink()) throw new Error(`${dir} is a link; remove it and start Orcie again`);
     for (let p = dir; ; p = dirname(p)) {
       const st = p === dir ? own : fs.statSync(p, { throwIfNoEntry: false });
-      if (st && (st.mode & 0o022) !== 0 && (st.mode & 0o1000) === 0) throw new Error(`${p} is writable by other users, so ${dir} can't be trusted; run chmod go-w ${p}`);
+      if (st && openToOthers(st, uid, gid)) throw new Error(`${p} is writable by other users, so ${dir} can't be trusted; run chmod go-w ${p}`);
       if (dirname(p) === p) break;
     }
   };
@@ -319,7 +330,7 @@ function main() {
   });
 }
 
-module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, envLines, COMMANDS, ENTRIES };
+module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, openToOthers, envLines, COMMANDS, ENTRIES };
 let inSea = false;
 try { inSea = require("node:sea").isSea(); } catch { /* Node without node:sea */ }
 if (inSea) main();

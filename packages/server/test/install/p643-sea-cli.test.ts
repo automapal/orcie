@@ -20,6 +20,7 @@ const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
   cacheDir(kind: string, env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
   webCacheDir(env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
   extractWeb(dir: string, files: string[], read: (rel: string) => Buffer, exec?: string[]): string;
+  openToOthers(st: { mode: number; uid: number; gid: number }, uid: number, gid: number): boolean;
   envLines(text: string): [string, string][];
   COMMANDS: string[];
   ENTRIES: string[];
@@ -267,7 +268,7 @@ describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, ext
   it("refuses a folder anywhere on its path that others may write, unless it is sticky (as /tmp is)", () => {
     const base = tmp(), open = join(base, "open"), dir = join(open, "web", "h6");
     mkdirSync(open);
-    for (const mode of [0o777, 0o775, 0o757]) {
+    for (const mode of [0o777, 0o757]) {
       chmodSync(open, mode);
       expect(() => sea.extractWeb(dir, Object.keys(files), read)).toThrow(new RegExp(`${open} is writable by other users`));
       expect(existsSync(join(open, "web"))).toBe(false);
@@ -281,6 +282,24 @@ describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, ext
     expect(() => sea.extractWeb(dir, Object.keys(files), read)).toThrow(/h6 is writable by other users/);
     chmodSync(dir, 0o700);
     expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+  });
+  // #191 QA-1 [automapal-orcie-be]: with umask 002 (a user's own group), ~/.cache is 775; orcie must still start there.
+  it("allows a folder its group may write when it is this user's, in this user's own group (~/.cache at 775)", () => {
+    const home = tmp(), cache = join(home, ".cache"), dir = join(cache, "orcie", "web", "h7");
+    mkdirSync(cache); chmodSync(home, 0o775); chmodSync(cache, 0o775);
+    expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+    expect(readFileSync(join(dir, "index.html"), "utf8")).toBe(files["index.html"]);
+    expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+  });
+  it("still refuses a group-writable folder of another owner or another group (openToOthers)", () => {
+    const me = 501, mine = 20;
+    expect(sea.openToOthers({ mode: 0o40775, uid: me, gid: mine }, me, mine)).toBe(false);
+    expect(sea.openToOthers({ mode: 0o40775, uid: me, gid: 100 }, me, mine)).toBe(true); // a shared group (users)
+    expect(sea.openToOthers({ mode: 0o40775, uid: 0, gid: mine }, me, mine)).toBe(true); // someone else's folder
+    expect(sea.openToOthers({ mode: 0o40777, uid: me, gid: mine }, me, mine)).toBe(true); // others may write
+    expect(sea.openToOthers({ mode: 0o40757, uid: me, gid: mine }, me, mine)).toBe(true);
+    expect(sea.openToOthers({ mode: 0o41777, uid: 0, gid: 0 }, me, mine)).toBe(false); // sticky, as /tmp
+    expect(sea.openToOthers({ mode: 0o40755, uid: 0, gid: 0 }, me, mine)).toBe(false);
   });
 });
 
