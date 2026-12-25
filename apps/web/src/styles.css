@@ -801,20 +801,22 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .avatar-sm.avatar-2 { font-size: 8.5px; letter-spacing: -0.03em; }
 .avatar-md { width: 36px; height: 36px; border-radius: 8px; font-weight: 600; }
 .avatar-sm { border-radius: 5px; }
-.name-hue-0 { --h: 355; }
+.name-hue-0 { --h: 355; --nd: 74%; }
 .name-hue-1 { --h: 22; }
-.name-hue-2 { --h: 42; }
-.name-hue-3 { --h: 145; }
-.name-hue-4 { --h: 175; }
-.name-hue-5 { --h: 198; }
+.name-hue-2 { --h: 42; --nl: 33%; }
+.name-hue-3 { --h: 145; --nl: 30%; }
+.name-hue-4 { --h: 175; --nl: 29%; }
+.name-hue-5 { --h: 198; --nl: 36%; }
 .name-hue-6 { --h: 218; }
-.name-hue-7 { --h: 240; }
-.name-hue-8 { --h: 262; }
-.name-hue-9 { --h: 285; }
+.name-hue-7 { --h: 240; --nd: 78%; }
+.name-hue-8 { --h: 262; --nd: 76%; }
+.name-hue-9 { --h: 285; --nd: 74%; }
 .name-hue-10 { --h: 312; }
-.name-hue-11 { --h: 335; }
-.post-author[class*="name-hue-"] { color: hsl(var(--h) 62% 38%); }
-@media (prefers-color-scheme: dark) { .post-author[class*="name-hue-"] { color: hsl(var(--h) 62% 72%); } }
+.name-hue-11 { --h: 335; --nd: 73%; }
+/* --nl darkens the light-mode name (amber, green, teal, cyan) and --nd lightens the dark-mode name (red, blue, violet, purple,
+   pink) so every name is 4.5:1 or better on the page, on a hovered row and on a focused (yellow) row; test/chat/a11y-232-name-hue-contrast checks every hue in both schemes. [automapal-orcie-fe-4] */
+.post-author[class*="name-hue-"] { color: hsl(var(--h) 62% var(--nl, 38%)); }
+@media (prefers-color-scheme: dark) { .post-author[class*="name-hue-"] { color: hsl(var(--h) 62% var(--nd, 72%)); } }
 .post-role { background: none; border: 1px solid var(--line); }
 .post-lead { margin-top: 8px; }
 
