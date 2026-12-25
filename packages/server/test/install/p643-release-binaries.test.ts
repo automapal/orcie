@@ -224,6 +224,14 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(readFileSync(join(repo, "scripts/install.sh"), "utf8")).not.toMatch(/TEST_BUILD|TEST-BUILD|--fake/);
   });
 
+  // [automapal-orcie-be-4] the nosum leg expects what install.sh says when a release's .sha256 is missing.
+  it("linux-install-e2e's nosum leg expects install.sh's own missing-checksum message", () => {
+    const e2e = readFileSync(join(repo, "tools/linux-install-e2e.sh"), "utf8");
+    const want = /^refused "a binary with no sha256" "([^"]+)"/m.exec(e2e)![1]!;
+    expect(readFileSync(join(repo, "scripts/install.sh"), "utf8")).toContain(`die "couldn't get $bname.sha256 for $VERSION: $no_binary"`);
+    for (const narch of ["x64", "arm64"]) expect(`couldn't get orcie-9.9.9-linux-${narch}.sha256 for 9.9.9: release 9.9.9 has`).toMatch(new RegExp(want));
+  });
+
   // #643 step 5 [automapal-orcie-be-4]: a release is never a test build. release-brew sets neither switch, and clears both for
   // its release-binaries call, so one left in the releaser's shell can't reach the binaries; the call is run as written.
   it("release-brew never passes ORCIE_TEST_BUILD (or ORCIE_SEA_TEST_BUILD) to release-binaries", () => {
