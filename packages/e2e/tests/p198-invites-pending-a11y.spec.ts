@@ -47,13 +47,17 @@ async function focused(page: Page): Promise<string> {
   });
 }
 
-/** Presses Tab until the control with this test id has focus. */
-async function tabTo(page: Page, testId: string, max = 120): Promise<void> {
+/** Presses Tab until the control with this test id has focus. The budget is the page's own count of focusable controls: the
+ *  sidebar lists every room, and rooms made earlier in the run (this spec's and others', there is no room delete) pushed Share
+ *  past a fixed 120 stops. [automapal-orcie-be-2] */
+async function tabTo(page: Page, testId: string): Promise<void> {
+  const max = await page.evaluate(() => document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])').length + 10);
   const path: string[] = [];
   for (let i = 0; i < max; i++) {
     await page.keyboard.press("Tab");
-    if ((await focused(page)) === testId) return;
-    path.push(await focused(page));
+    const at = await focused(page);
+    if (at === testId) return;
+    path.push(at);
   }
   throw new Error(`${testId} can't be reached with Tab; focus went: ${path.join(" → ")}`);
 }
