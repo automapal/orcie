@@ -5,14 +5,15 @@
 // #182: while the listener is on, the home-network HTTPS state, read from the same `lan-https` row as `orcie doctor`
 // (GET /api/doctor) and worded by doctorWords, so Connections, the CLI and the Doctor panel never disagree. While HTTPS is
 // serving, its https://<name>:<port> link (GET /api/lan `tls.name`, as `orcie lan status` prints it) is listed first. [automapal-orcie-fe-4]
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Api, ApiError, SignedOutError } from "./api";
 import type { DoctorCheck, LanStatus } from "./api";
 import { doctorWords } from "./doctorText";
 import { withCode } from "./Doctor";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
-import { bothText } from "./commands";
+import { bothText, serverForm } from "./commands";
+import { rich } from "./i18n/rich";
 
 /** The commands, the same in every language; they go into the sentence as {on} and {off}. */
 const LAN_OFF_CMD = "orcie lan off"; // no `lan on` hint: setup turns it on (server-commands rule)
@@ -34,6 +35,14 @@ export const LAN_TEXT = {
   get otherAddresses() { return t("settings.lan.otherAddresses"); },
 };
 
+/** #272 [automapal-orcie-frontend]: the how-to line with each command as code marked lang="en", so a Chinese voice reads
+ * `orcie lan off` as written instead of spelling it in Chinese. Its text is LAN_TEXT.how / howHttps, word for word. */
+function HowLine({ https }: { https: boolean }) {
+  const cmd = (c: string) => <code lang="en">{c}</code>;
+  const off = rich(t("cmd.both"), { cmd: cmd(LAN_OFF_CMD), sudo: cmd(serverForm(LAN_OFF_CMD)) });
+  return <>{rich(t(https ? "settings.lan.howHttps" : "settings.lan.how"), { off: <>{off}</> })}</>;
+}
+
 /** #182: the doctor's `lan-https` row (no row: the server doesn't report it, so nothing is shown). */
 function LanHttps({ check }: { check: DoctorCheck }) {
   const w = doctorWords(check);
@@ -51,6 +60,7 @@ function LanHttps({ check }: { check: DoctorCheck }) {
 
 export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   useT(); // re-render in the new language (LAN_TEXT reads it)
+  const errorId = useId();
   const [lan, setLan] = useState<LanStatus | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [https, setHttps] = useState<DoctorCheck | undefined>();
@@ -73,9 +83,10 @@ export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => 
     });
     return () => { live = false; };
   }, [api, onSignedOut]);
-  return <section data-testid="lan-section" aria-labelledby="lan-heading">
+  // #272: a failed read describes the section, so moving into it says why it is empty, not only the one-time alert.
+  return <section data-testid="lan-section" aria-labelledby="lan-heading" {...(error ? { "aria-describedby": errorId } : {})}>
     <h2 id="lan-heading">{LAN_TEXT.heading}</h2>
-    {error ? <p className="error" role="alert" data-testid="lan-error">{error}</p>
+    {error ? <p className="error" role="alert" data-testid="lan-error" id={errorId}>{error}</p>
       // #308 [automapal-orcie-fe-2]: a status while GET /api/lan is out, so the heading never stands alone and silent.
       : !lan ? <p className="admin-sub" role="status" data-testid="lan-loading">{t("common.loading")}</p>
       : <div data-testid={lan.on ? "lan-on" : "lan-off"}>
@@ -95,7 +106,7 @@ export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => 
         {lan.on && lan.skipped.length > 0 ? <p className="admin-sub" data-testid="lan-skipped">{LAN_TEXT.skipped} {lan.skipped.map((k) => `${k.iface} (${k.why})`).join(", ")}</p> : null}
         {lan.on && https ? <LanHttps check={https} /> : null}
         {lan.dropped > 0 ? <p className="admin-sub" data-testid="lan-dropped">{LAN_TEXT.dropped(lan.dropped)}</p> : null}
-        {lan.on ? <p className="admin-sub" data-testid="lan-how">{lan.httpsLink ? LAN_TEXT.howHttps : LAN_TEXT.how}</p> : null}
+        {lan.on ? <p className="admin-sub" data-testid="lan-how"><HowLine https={Boolean(lan.httpsLink)} /></p> : null}
       </div>}
   </section>;
 }

@@ -333,6 +333,8 @@
  "thread.error": "无法刷新这个话题。你发送的内容仍会保留。",
  "thread.tainted": "读过外部内容",
  "thread.readOnly": "成员可以在这里阅读话题。只有所有者可以在话题中发言。",
+ "thread.parent": "{name} 的消息",
+ "thread.replies": "回复",
  "msg.role.member": "协作者",
  "msg.replies": {
   "other": "{count} 条回复"
