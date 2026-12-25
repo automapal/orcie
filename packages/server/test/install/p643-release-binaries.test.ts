@@ -52,16 +52,14 @@ function setup(buildSea = STUB, host = HOST) {
     sums.push(`${sha(join(nd, `${name}.tar.gz`))}  ${name}.tar.gz`);
   }
   writeFileSync(join(nd, "SHASUMS256.txt"), sums.join("\n") + "\n");
-  // #643 step 2 [automapal-orcie-be-4]: another host than this one is a uname that says so, and a codesign that logs its
-  // arguments (and fails for the binary named in CODESIGN_FAILS), first on PATH.
-  let path = process.env.PATH ?? "";
-  if (host !== HOST) {
-    const fb = join(d, "fakebin"), [os, arch] = host.split("-");
-    mkdirSync(fb);
-    writeFileSync(join(fb, "uname"), `#!/bin/sh\ncase "$1" in -s) echo ${os === "darwin" ? "Darwin" : "Linux"} ;; -m) echo ${arch === "arm64" ? "arm64" : "x86_64"} ;; esac\n`, { mode: 0o755 });
-    writeFileSync(join(fb, "codesign"), `#!/bin/sh\necho "$*" >> "${join(d, "codesign.log")}"\ncase "$*" in *"\${CODESIGN_FAILS:-^}") echo "code object is not signed at all" >&2; exit 1 ;; esac\n`, { mode: 0o755 });
-    path = `${fb}:${path}`;
-  }
+  // #643 step 2 [automapal-orcie-be-4]: the host is a uname that says so, and a codesign that logs its arguments (and fails for
+  // the binary named in CODESIGN_FAILS), first on PATH. Always, even when the host asked for is this one: on a Mac the real
+  // codesign would check the stub's shell scripts and find them unsigned (commander on #1097, batch 6a3cb6b3).
+  const fb = join(d, "fakebin"), [os, arch] = host.split("-");
+  mkdirSync(fb);
+  writeFileSync(join(fb, "uname"), `#!/bin/sh\ncase "$1" in -s) echo ${os === "darwin" ? "Darwin" : "Linux"} ;; -m) echo ${arch === "arm64" ? "arm64" : "x86_64"} ;; esac\n`, { mode: 0o755 });
+  writeFileSync(join(fb, "codesign"), `#!/bin/sh\necho "$*" >> "${join(d, "codesign.log")}"\ncase "$*" in *"\${CODESIGN_FAILS:-^}") echo "code object is not signed at all" >&2; exit 1 ;; esac\n`, { mode: 0o755 });
+  const path = `${fb}:${process.env.PATH ?? ""}`;
   const go = (env: Record<string, string> = {}) => run("sh", [join(src, "tools/release-binaries.sh"), V, COMMIT, pkg, join(d, "bin")],
     { env: { ...process.env, PATH: path, ORCIE_NODE_DIST: `file://${join(d, "node")}`, ...env } });
   return { d, src, pkg, nd, out: join(d, "bin"), go, codesignLog: join(d, "codesign.log") };
