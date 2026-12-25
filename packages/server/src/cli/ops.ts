@@ -55,7 +55,8 @@ export interface Deps {
    * single binary's, which it writes from its assets (imageContextOf). Absent: root.
    */
   readonly imageContext?: string;
-  /** A release package built for tests (a TEST-BUILD file beside RELEASE): only such a package may run fake mode (QA, D86). */
+  /** A release built for tests (a TEST-BUILD file beside RELEASE, or a single binary with a `test-build` asset): only such a
+   *  release may run fake mode (QA, D86). */
   readonly testBuild?: boolean;
   readonly dataDir: string;
   readonly workspaceId: string;
