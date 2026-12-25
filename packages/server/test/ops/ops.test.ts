@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { orcieCmd, buildingMark, checkPrerequisites, down, drainServer, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../../src/cli/ops.js";
+import { orcieCmd, buildingMark, checkPrerequisites, down, drainServer, imagesCommand, imagesFor, imageRegistryOf, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { mirrorsFromEnv, NODE_IMAGE_DIGEST } from "../../src/cli/mirrors.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
@@ -729,6 +729,32 @@ describe("up and images from another build (lead on 0.0.37)", () => {
       expect(log).not.toMatch(/can't build images itself/);
       expect(labels[T.agent]).toBe(BUILD);
     } finally { rmSync(context, { recursive: true, force: true }); }
+  });
+  // [automapal-orcie-be-2] Lead #319: without a registry the single binary names the actual cause, not "no image registry is set".
+  it("#643: the single binary without a registry names why: ORCIE_IMAGE_REGISTRY=off, a bad value, a test build, or a mirror setting", async () => {
+    const reason = async (env: NodeJS.ProcessEnv, testBuild = false) => {
+      const w = labelled({});
+      w.w.deps = { ...w.w.deps, bundled: true, ...imageRegistryOf(env, true, testBuild) };
+      expect(await setup(w.w.deps)).toBe(1);
+      expect(w.builds).toEqual([]);
+      expect(w.w.ran.some((c) => c.startsWith("docker pull"))).toBe(false);
+      const log = w.w.logs.join("\n");
+      expect(log).not.toMatch(/no image registry is set/);
+      return log;
+    };
+    expect(await reason({ ORCIE_IMAGE_REGISTRY: "off" })).toContain(`Couldn't pull the prebuilt ${T.agent}: ORCIE_IMAGE_REGISTRY=off turns pulling off`);
+    expect(await reason({ ORCIE_IMAGE_REGISTRY: "Not A Registry" })).toContain(`ORCIE_IMAGE_REGISTRY ("Not A Registry") isn't a registry address`);
+    expect(await reason({}, true)).toContain(`Couldn't pull the prebuilt ${T.agent}: this is a test build (TEST-BUILD), which has no published images`);
+    expect(await reason({ ORCIE_NPM_REGISTRY: "https://npm.example", ORCIE_APT_MIRROR: "http://apt.example" })).toContain("a mirror setting (ORCIE_NPM_REGISTRY, ORCIE_APT_MIRROR) means build here instead of pulling");
+  });
+  it("#581: imageRegistryOf: a release pulls from ghcr.io/automapal unless off, a test build or mirrored; a clone has neither field", () => {
+    expect(imageRegistryOf({}, true, false)).toEqual({ imageRegistry: "ghcr.io/automapal" });
+    expect(imageRegistryOf({ ORCIE_IMAGE_REGISTRY: "registry.example:5000/orcie" }, false, true)).toEqual({ imageRegistry: "registry.example:5000/orcie" });
+    expect(imageRegistryOf({ ORCIE_IMAGE_REGISTRY: " off " }, true, false)).toEqual({ noRegistry: { why: "off" } });
+    expect(imageRegistryOf({}, true, true)).toEqual({ noRegistry: { why: "test-build" } });
+    expect(imageRegistryOf({ ORCIE_WHISPER_BASE: "x", ORCIE_NODE_IMAGE: "" }, true, false)).toEqual({ noRegistry: { why: "mirrors", vars: ["ORCIE_WHISPER_BASE"] } });
+    expect(imageRegistryOf({ ORCIE_NPM_REGISTRY: "x" }, false, false)).toEqual({});
+    expect(imageRegistryOf({}, false, false)).toEqual({});
   });
   it("an older image: up rebuilds the images, says why, and starts on them", async () => {
     const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });

@@ -14,7 +14,7 @@ import { Writable } from "node:stream";
 import { createClaudeProvider, locateBin, claudeSignInPlan, signInImage } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { readSettings, imagesFor, browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, SETUP_HELP, uninstall, up, validPort, passthroughEnv, type Deps } from "./ops.js";
+import { readSettings, imagesFor, browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, SETUP_HELP, uninstall, up, validPort, passthroughEnv, imageRegistryOf, type Deps } from "./ops.js";
 import { createPrivateKey } from "node:crypto";
 import { openSqliteCloud, readCloudName } from "../adapters/sqlite-cloud.js";
 import { loadPeerIdentity } from "../adapters/peer-identity.js";
@@ -98,14 +98,6 @@ function buildIdOf(dir: string): string | undefined {
   } catch { return undefined; }
 }
 
-function imageRegistryOf(env: NodeJS.ProcessEnv, release: boolean): { imageRegistry?: string } {
-  const v = env.ORCIE_IMAGE_REGISTRY?.trim();
-  if (v === "off") return {};
-  if (v) return /^[a-z0-9.-]+(:[0-9]+)?(\/[a-z0-9._-]+)*$/.test(v) ? { imageRegistry: v.replace(/\/+$/, "") } : {};
-  const mirrored = Object.keys(env).some((k) => /^ORCIE_(NODE_IMAGE|NPM_REGISTRY|APT_MIRROR|PROTOC_BASE|FFMPEG_BASE|WHISPER_SRC_BASE|WHISPER_BASE)$/.test(k) && env[k]);
-  return release && !mirrored ? { imageRegistry: "ghcr.io/automapal" } : {};
-}
-
 const deps: Deps = {
   buildId: buildIdOf(root),
   // D139(c): ORCIE_NODE_IMAGE, ORCIE_NPM_REGISTRY, ORCIE_APT_MIRROR, ORCIE_PROTOC_BASE, ORCIE_FFMPEG_BASE, ORCIE_WHISPER_SRC_BASE,
@@ -113,7 +105,7 @@ const deps: Deps = {
   ...(stack ? { stack: { name: stack.name, port: stack.port, peerPort: stack.peerPort } } : {}),
   mirrors: mirrorsFromEnv(process.env),
   // Owner #581: a release pulls its prebuilt images; ORCIE_IMAGE_REGISTRY moves it, `off` (or any mirror setting) builds here.
-  ...imageRegistryOf(process.env, existsSync(join(root, "RELEASE")) && !existsSync(join(root, "TEST-BUILD"))),
+  ...imageRegistryOf(process.env, existsSync(join(root, "RELEASE")), existsSync(join(root, "TEST-BUILD"))),
   root, prebuilt: existsSync(join(root, "RELEASE")), testBuild: existsSync(join(root, "TEST-BUILD")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
   cloudName: () => readCloudName(dataDir),
