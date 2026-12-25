@@ -1,0 +1,83 @@
+// #643 step 3 [automapal-orcie-be-4]: tools/linux-install-e2e.sh --server, D117's server install from the single binary, and what
+// tools/server-install-e2e.sh needs for it. The e2e itself needs Docker with systemd; these check the scripts here: they parse,
+// the server pattern finds the server from the package and the binary (and nothing else), release_dir reads install.sh's
+// launcher, and the texts they wait for are the ones install.sh and setup print.
+import * as cp from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+const BOUND = { timeout: 30_000, killSignal: "SIGKILL" as const, encoding: "utf8" as const };
+const repo = join(__dirname, "../../../..");
+const read = (p: string) => readFileSync(join(repo, p), "utf8");
+const E2E = read("tools/server-install-e2e.sh");
+const LINUX = read("tools/linux-install-e2e.sh");
+const INSTALL = read("scripts/install.sh");
+const tmps: string[] = [];
+afterEach(() => { for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true }); });
+
+describe("#643 step 3: the server e2e from the single binary", () => {
+  it("both scripts parse", () => {
+    for (const f of ["tools/server-install-e2e.sh", "tools/linux-install-e2e.sh"]) {
+      const r = cp.spawnSync("bash", ["-n", join(repo, f)], BOUND);
+      expect(r.status, `${f}: ${r.stderr}`).toBe(0);
+    }
+  });
+
+  it("finds the server from the package and from the binary, and not the binary's other bundles", () => {
+    const pat = /^SERVER='([^']+)'$/m.exec(E2E)![1]!;
+    expect(E2E).not.toMatch(/pgrep[^\n]*'packages\/server\/dist\/main\.js'/); // every pgrep uses the pattern
+    const lines = [
+      "node --no-warnings /opt/orcie/releases/9.9.9/packages/server/dist/main.js",
+      "/opt/orcie/releases/9.9.9/orcie __entry main",
+      "/opt/orcie/releases/9.9.9/orcie __entry main --port=7000",
+      "/opt/orcie/releases/9.9.9/orcie __entry cli/orcie watch",
+      "/opt/orcie/releases/9.9.9/orcie __entry mainly",
+      "node /opt/orcie/releases/9.9.9/packages/server/dist/cli/orcie.js watch",
+    ];
+    const r = cp.spawnSync("grep", ["-E", pat], { ...BOUND, input: lines.join("\n") + "\n" });
+    expect(r.stdout.trim().split("\n")).toEqual(lines.slice(0, 3));
+  });
+
+  it("release_dir reads the folder from the launcher install.sh writes", () => {
+    const launch = /cat > "\$BIN\/orcie\.new" <<LAUNCH\n([\s\S]*?)\nLAUNCH\n/.exec(INSTALL)![1]!;
+    const fn = /^release_dir\(\) \{ (sed .*) \/usr\/local\/bin\/orcie; \}$/m.exec(E2E)![1]!;
+    const d = mkdtempSync(join(tmpdir(), "orcie-srv-e2e-")); tmps.push(d);
+    for (const node of ["", "/opt/orcie/node/bin"]) {
+      const sh = `BIN=/usr/local/bin; dest=/opt/orcie/releases/9.9.10; NODE_DIR='${node}'\ncat > "${d}/orcie" <<LAUNCH\n${launch}\nLAUNCH\n${fn} "${d}/orcie"\n`;
+      const r = cp.spawnSync("sh", ["-c", sh], BOUND);
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout).toBe("/opt/orcie/releases/9.9.10\n");
+    }
+  });
+
+  it("waits for what install.sh and setup print, and the binary layout install.sh makes", () => {
+    for (const said of ["Using the single binary for linux-", "Node.js: not needed"]) {
+      expect(E2E).toContain(said);
+      expect(INSTALL).toContain(said.replace("linux-", "$plat-"));
+    }
+    const refusal = "must be owned by root and not writable by anyone else";
+    expect(E2E).toContain(refusal);
+    expect(read("packages/server/src/cli/server-install.ts")).toContain(refusal);
+    expect(E2E).toContain('"RELEASE orcie "');
+    expect(INSTALL).toContain('cp "$tmp/download" "$dest.new/orcie"; chmod 755 "$dest.new/orcie"; printf \'%s\\n\' "$VERSION" > "$dest.new/RELEASE"');
+    // The upgrade goes through the binary's own `orcie upgrade` (tools/sea-launcher.cjs), to the version asked for.
+    expect(E2E).toMatch(/orcie upgrade \$\{to:\+--version "\$to"\}/);
+    expect(read("tools/sea-launcher.cjs")).toMatch(/const COMMANDS = \[[^\]]*"upgrade"/);
+  });
+
+  it("--server makes the binaries as a release does, hosts them where install.sh looks, and runs the server e2e on them", () => {
+    expect(LINUX).toMatch(/server=""; if \[ "\$\{1:-\}" = --server \]; then server=1; shift; fi\nimage="\$\{1:-ubuntu:24\.04\}"/);
+    expect(LINUX).toContain('ORCIE_NODE_DIST="file://$cache/node" tools/release-binaries.sh "$v"');
+    // install.sh's burl is $RELEASES/download/v$VERSION/orcie-$VERSION-$plat-$narch, with its .sha256 beside it.
+    expect(INSTALL).toContain('burl="$RELEASES/download/v$VERSION/$bname"');
+    expect(LINUX).toContain('cp "$4/orcie-$2-linux-$narch" "$4/orcie-$2-linux-$narch.sha256" "$1/download/v$2/"');
+    for (const v of ["9.9.9", "9.9.10"]) expect(LINUX).toContain(v);
+    expect(LINUX).toMatch(/-e ORCIE_RELEASES=\/e2e\/rel -e ORCIE_INSTALLER=\/e2e\/install\.sh -e ORCIE_EXPECT_BINARY=1 -e ORCIE_UPGRADE_TO=9\.9\.10 \\\n\s+"\$cid" bash \/e2e\/server-install-e2e\.sh 9\.9\.9\n/);
+    expect(LINUX).toContain("cp scripts/install.sh tools/server-install-e2e.sh \"$work/\"");
+    // The server block ends the run: the user install checks below are a separate run.
+    const block = LINUX.slice(LINUX.indexOf('if [ -n "$server" ]; then'));
+    expect(block.indexOf("exit 0\nfi\n")).toBeLessThan(block.indexOf("tools/check-release-package.sh"));
+  });
+});
