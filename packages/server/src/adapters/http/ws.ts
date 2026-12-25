@@ -14,6 +14,10 @@ export class WsConn {
   onClose: () => void = () => {};
   constructor(private readonly sock: Duplex, head?: Buffer) {
     sock.on("data", (d: Buffer) => this.feed(d));
+    // The HTTP server's sockets are half-open: a client that goes without a close frame (a crash, a dropped network) sends
+    // only FIN, which is "end", never "close". Without this the view stayed open and kept the agent's sidecar up for good
+    // (d62-on-demand.test.ts). [automapal-orcie-be]
+    sock.on("end", () => this.end());
     sock.on("close", () => this.end());
     sock.on("error", () => this.end());
     if (head?.length) this.feed(head);

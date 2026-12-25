@@ -1,7 +1,7 @@
 // D119: per-agent "Don't add to shared rooms" (the C4 rooms shared between Orcies, both ways). The agent's menu has the switch;
 // turning it on while the agent is in shared rooms first asks, listing them, and only then does it leave them (as with Remove).
 // The pickers only hide such an agent; the server refuses the add with 409 agent_not_shareable, and these words explain it.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, type SharedRoomRef } from "./api";
 import { t, useT } from "./i18n";
 import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
@@ -50,36 +50,39 @@ export function useNoSharedRooms(name: string, off: boolean, onSet: (on: boolean
 export function LeaveSharedDialog({ name, rooms, onConfirm, onClose, returnFocusTo }: { name: string; rooms: readonly SharedRoomRef[]; onConfirm: () => Promise<void>; onClose: () => void; returnFocusTo?: ReturnFocusTo | undefined }) {
   const tr = useT();
   useReturnFocus({ fallback: () => returnFocusTo?.current });
+  // [automapal-orcie-fe-3] a11y pass: while it is taking the agent out, Cancel and Confirm stay focusable (aria-disabled, and
+  // a second press does nothing), so the keyboard stays on Confirm and a failure finds it there, read with the error. The
+  // dialog is described by what it will do, and the busy words are said in a status line.
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const cancel = useRef<HTMLButtonElement>(null);
+  const ids = useId();
   useEffect(() => { cancel.current?.focus(); }, []);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busyRef.current) onClose(); };
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, [busy, onClose]);
-  // Dialog a11y [automapal-orcie-fe-3] (lead #333): disabling the pressed button while busy dropped focus on <body>, and it
-  // stayed there after a refusal. The buttons say aria-disabled and ignore presses instead, so focus stays on Confirm; the
-  // dialog is described by its body, which names how many rooms it leaves.
   async function go() {
-    if (busy) return;
-    setBusy(true); setError(undefined);
-    try { await onConfirm(); } catch { setError(NO_SHARED_TEXT.failed); setBusy(false); }
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true); setError(undefined);
+    try { await onConfirm(); } catch { setError(NO_SHARED_TEXT.failed); busyRef.current = false; setBusy(false); }
   }
   return (
     <div className="modal-backdrop" data-testid="shared-leave-dialog">
-      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="shared-leave-title" aria-describedby="shared-leave-body">
-        <h2 id="shared-leave-title">{NO_SHARED_TEXT.confirmTitle(name)}</h2>
-        <p id="shared-leave-body">{NO_SHARED_TEXT.confirmBody(name, rooms.length)}</p>
+      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={`${ids}-title`} aria-describedby={`${ids}-body`}>
+        <h2 id={`${ids}-title`}>{NO_SHARED_TEXT.confirmTitle(name)}</h2>
+        <p id={`${ids}-body`}>{NO_SHARED_TEXT.confirmBody(name, rooms.length)}</p>
         <ul className="shared-leave-rooms">
           {rooms.map((r) => <li key={r.id} data-testid="shared-leave-room">#{r.title}</li>)}
         </ul>
-        {error ? <p className="error" role="alert" data-testid="shared-leave-error">{error}</p> : null}
+        {error ? <p className="error" role="alert" data-testid="shared-leave-error" id={`${ids}-error`}>{error}</p> : null}
         <div className="modal-actions">
-          <button type="button" ref={cancel} data-testid="shared-leave-cancel" onClick={() => { if (!busy) onClose(); }} aria-disabled={busy}>{tr("common.cancel")}</button>
-          <button type="button" className="danger" data-testid="shared-leave-confirm" onClick={() => void go()} aria-disabled={busy}>{busy ? tr("noShared.takingOut") : NO_SHARED_TEXT.confirm}</button>
+          <button type="button" ref={cancel} data-testid="shared-leave-cancel" onClick={() => { if (!busyRef.current) onClose(); }} aria-disabled={busy}>{tr("common.cancel")}</button>
+          <button type="button" className="danger" data-testid="shared-leave-confirm" aria-describedby={error ? `${ids}-error` : undefined} onClick={() => void go()} aria-disabled={busy}>{busy ? tr("noShared.takingOut") : NO_SHARED_TEXT.confirm}</button>
         </div>
+        <p className="sr-only" role="status" data-testid="shared-leave-status">{busy ? tr("noShared.takingOut") : ""}</p>
       </div>
     </div>
   );
