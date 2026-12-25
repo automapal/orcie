@@ -157,48 +157,61 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     const gh = rb.indexOf("gh release create");
     expect(call).toBeGreaterThan(rb.indexOf('scripts/package-release.sh "$ver" "$work/pkg"'));
     expect(call).toBeLessThan(gh);
-    expect(rb.slice(gh, rb.indexOf("\n", rb.indexOf("assets/LATEST", gh)))).toContain('${bin_files[@]+"${bin_files[@]}"}');
+    // #643 step 5 [automapal-orcie-be-4]: the release's files are LATEST and the binaries; no tarball is made or attached.
+    expect(rb.slice(gh, rb.indexOf("\n", rb.indexOf("assets/LATEST", gh)))).toContain('assets/LATEST "${bin_files[@]}"');
+    expect(rb).not.toContain(".tar.gz\"");
+    expect(rb).not.toContain("git archive HEAD) | tar");
     expect(rb).toContain('bin_files+=("bin/orcie-$ver-$p" "bin/orcie-$ver-$p.sha256")');
     expect(rb).toContain("for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do"); // step 2: the Mac's darwin ones too
-    // A failure is a note, never the end of the release.
-    expect(rb.slice(call, gh)).toMatch(/\| shown \\\n\s+\|\| echo "note: no single binaries/);
+    // A failure is a note, never the end of the release run.
+    expect(rb.slice(call, gh)).toMatch(/\| shown \\\n\s+\|\| echo "note: tools\/release-binaries\.sh \$ver failed\."/);
   });
 
-  // #643 step 1 [automapal-orcie-be-4]: release-brew's mirror block, run as written, with a stub publish-mirror.sh that lists the
-  // folder it is given: the binaries release-binaries made are in it beside the tarball (publish-mirror stages and signs every
-  // binary there, d139-install-mirror.test.ts); with none made, it gets the tarball's files only.
+  // #643 step 1/5 [automapal-orcie-be-4]: release-brew's mirror block, run as written (with the lines that decide whether the
+  // release has both Linux binaries), with a stub publish-mirror.sh that lists the folder it is given: the binaries
+  // release-binaries made are in it beside LATEST (publish-mirror stages and signs every binary there, d139-install-mirror.test.ts);
+  // without both Linux binaries there is nothing for install.sh to fetch, so it isn't called.
+  const rbSrc = () => readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+  const haveLinux = () => {
+    const lines = rbSrc().split("\n"), i = lines.indexOf("have_linux=1");
+    expect(i).toBeGreaterThan(0);
+    expect(lines[i + 1]).toMatch(/^for p in linux-x64 linux-arm64; do/);
+    return `${lines[i]}\n${lines[i + 1]}\n`;
+  };
   const block = () => {
-    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const rb = rbSrc();
     const from = rb.indexOf('if [ -x "$work/src/tools/publish-mirror.sh" ]');
     const to = rb.indexOf("\n", rb.indexOf("fi\n", rb.indexOf("note: no mirror upload", from)));
     expect(from).toBeGreaterThan(rb.indexOf("gh release create"));
     return rb.slice(from, to + 1);
   };
-  const mirrorRun = (bins: boolean) => {
+  const BIN_PLATS = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"];
+  const mirrorRun = (plats: string[]) => {
     const work = tmp("orcie-brewmirror-");
     for (const p of ["src/tools", "assets", "bin", "pkg"]) mkdirSync(join(work, p), { recursive: true });
-    for (const f of [`orcie-${V}.tar.gz`, `orcie-${V}.tar.gz.sha256`, "LATEST"]) writeFileSync(join(work, "assets", f), "x");
+    writeFileSync(join(work, "assets", "LATEST"), "x");
     writeFileSync(join(work, "src/tools/publish-mirror.sh"), '#!/bin/sh\necho "args: $*"; ls "$2"\n', { mode: 0o755 });
     const files: string[] = [];
     // step 2: a Mac's run makes the darwin pair too, and they go to the mirror the same way.
-    if (bins) for (const p of ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"]) for (const f of [`orcie-${V}-${p}`, `orcie-${V}-${p}.sha256`]) {
-      writeFileSync(join(work, "bin", f), f); files.push(`bin/${f}`);
-    }
-    const script = `set -eu\nwork="$1"; ver="$2"; shown() { cat; }; mirror_failed=0\nbin_files=(${files.map((f) => `"${f}"`).join(" ")})\n${block()}`;
+    for (const p of plats) for (const f of [`orcie-${V}-${p}`, `orcie-${V}-${p}.sha256`]) { writeFileSync(join(work, "bin", f), f); files.push(`bin/${f}`); }
+    const script = `set -eu\nwork="$1"; ver="$2"; short=abc; shown() { cat; }; mirror_failed=0\nbin_files=(${files.map((f) => `"${f}"`).join(" ")})\n${haveLinux()}${block()}`;
     const r = run("bash", ["-c", script, "brew", work, V]);
     expect(r.status, r.stderr).toBe(0);
     return { r, work };
   };
-  it("release-brew hands the single binaries to publish-mirror beside the tarball, and only the tarball when none were made", () => {
-    const { r, work } = mirrorRun(true);
+  it("release-brew hands the single binaries to publish-mirror beside LATEST, and nothing when a Linux one is missing", () => {
+    const { r, work } = mirrorRun(BIN_PLATS);
     expect(r.stdout).toContain(`args: ${V} ${join(work, "assets")} ${join(work, "pkg/install.sh")}`);
     const listed = r.stdout.split("\n").filter((l) => l && !l.startsWith("args: ")).sort();
-    expect(listed).toEqual([`orcie-${V}-darwin-arm64`, `orcie-${V}-darwin-arm64.sha256`, `orcie-${V}-darwin-x64`, `orcie-${V}-darwin-x64.sha256`,
-      `orcie-${V}-linux-arm64`, `orcie-${V}-linux-arm64.sha256`, `orcie-${V}-linux-x64`, `orcie-${V}-linux-x64.sha256`,
-      `orcie-${V}.tar.gz`, `orcie-${V}.tar.gz.sha256`, "LATEST"].sort());
+    expect(listed).toEqual([...BIN_PLATS.flatMap((p) => [`orcie-${V}-${p}`, `orcie-${V}-${p}.sha256`]), "LATEST"].sort());
     expect(readFileSync(join(work, "assets", `orcie-${V}-linux-x64`), "utf8")).toBe(`orcie-${V}-linux-x64`);
-    const none = mirrorRun(false);
-    expect(none.r.stdout.split("\n").filter((l) => l && !l.startsWith("args: ")).sort()).toEqual([`orcie-${V}.tar.gz`, `orcie-${V}.tar.gz.sha256`, "LATEST"].sort());
+    const linuxOnly = mirrorRun(["linux-x64", "linux-arm64"]);
+    expect(linuxOnly.r.stdout).toContain("args: ");
+    for (const plats of [[], ["linux-x64"], ["linux-arm64", "darwin-arm64"]]) {
+      const none = mirrorRun(plats);
+      expect(none.r.stdout, plats.join()).toBe(""); // not called; release-brew's earlier note says why
+      expect(readdirSync(join(none.work, "assets"))).toEqual(["LATEST"]);
+    }
   });
 
   // [automapal-orcie-be]: a listed binary that is gone by the copy is named and publish-mirror is skipped, not a bare cp error. The
@@ -211,7 +224,7 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(from).toBeLessThan(rb.indexOf('if [ -x "$work/src/tools/publish-mirror.sh" ]'));
     const work = tmp("orcie-brewmissing-"), cwd = tmp("orcie-brewcwd-");
     for (const p of ["src/tools", "assets", "bin", "pkg", "tap/Casks"]) mkdirSync(join(work, p), { recursive: true });
-    writeFileSync(join(work, "assets", `orcie-${V}.tar.gz`), "x");
+    writeFileSync(join(work, "assets", "LATEST"), "x");
     writeFileSync(join(work, "src/tools/publish-mirror.sh"), '#!/bin/sh\necho "PUBLISHED"\n', { mode: 0o755 });
     writeFileSync(join(work, "tap/Casks/orcie.rb"), '  version "0.9.3"\n  url "old"\n');
     writeFileSync(join(work, "bin", `orcie-${V}-linux-x64`), "b"); writeFileSync(join(work, "bin", `orcie-${V}-linux-x64.sha256`), "s");
@@ -220,7 +233,7 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
       'gh() { echo "GH $*"; }',
       'git() { echo "GIT $*"; [ "$1" != ls-remote ]; }',
       "shown() { cat; }",
-      'SRC_REPO=a/src; TAP_REPO=a/tap; REL_REPO=a/rel; rel_sha=r1; sha=s1; short=s1; local_src=here; docker_note=none; npm_tgz=""',
+      'SRC_REPO=a/src; TAP_REPO=a/tap; REL_REPO=a/rel; rel_sha=r1; sha=s1; short=s1; local_src=here; docker_note=none; npm_tgz=""; have_linux=1',
     ].join("\n");
     const script = `set -euo pipefail\nwork="$1"; ver="$2"\n${stubs}\nbin_files=(${files.map((f) => `"${f}"`).join(" ")})\nsite_failed=0\n${rb.slice(from)}`;
     const go = () => cp.spawnSync("bash", ["-c", script, "brew", work, V], { ...BOUND, cwd });
@@ -248,22 +261,6 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(existsSync(join(work, "assets", `orcie-${V}-linux-arm64`))).toBe(true);
   });
 
-  // #643 step 4 [automapal-orcie-be-4]: a release with binaries says in its notes that the package is deprecated; one without
-  // (binaries failed to build) doesn't, since the installer then has nothing else. Runs release-brew's own two lines in bash.
-  it("release notes carry the deprecation note exactly when the release has single binaries", () => {
-    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
-    const noteLine = noteBlock(rb);
-    expect(noteLine).toContain("is deprecated");
-    const notes = /--notes ("[^"\n]*\$\{bin_files\[@\]\+ \$bin_note\}")/.exec(rb)?.[1];
-    expect(notes).toBeDefined();
-    const say = (bins: string) => run("bash", ["-uc", `ver=1.2.3; SRC_REPO=a/b; short=abc; bin_files=(${bins}); ${noteLine}; printf '%s' ${notes}`]);
-    const without = say(""), withBins = say("bin/x bin/x.sha256");
-    expect(without.status, String(without.stderr)).toBe(0);
-    expect(String(without.stdout)).toBe("Built from a/b abc.");
-    expect(withBins.status, String(withBins.stderr)).toBe(0);
-    expect(String(withBins.stdout)).toMatch(/^Built from a\/b abc\. The single binaries .* The package \(orcie-1\.2\.3\.tar\.gz\) is deprecated/);
-  });
-
   // #1107 follow-up [automapal-orcie-be-2]: the note names the binaries actually attached, so a release built on a Mac lists its
   // darwin ones, and one missing a binary doesn't name it. The old fixed note named the two Linux binaries whatever was attached.
   it("release notes name exactly the single binaries attached", () => {
@@ -277,6 +274,25 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(note(files(["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"])))
       .toBe("orcie-1.2.3-linux-x64, orcie-1.2.3-linux-arm64, orcie-1.2.3-darwin-x64, orcie-1.2.3-darwin-arm64");
     expect(note(files(["linux-x64", "darwin-arm64"]))).toBe("orcie-1.2.3-linux-x64, orcie-1.2.3-darwin-arm64");
+  });
+
+  // #643 step 5 [automapal-orcie-be-4]: the notes say the package is no longer made; a release without both Linux binaries
+  // isn't created at all (one note instead). Runs release-brew's own lines in bash.
+  it("release notes say the package is no longer made, and no release is created without both Linux binaries", () => {
+    const rb = rbSrc();
+    const noteLine = noteBlock(rb);
+    expect(noteLine).toContain("the package (orcie-<version>.tar.gz) is no longer made; older releases keep theirs");
+    const notes = /--notes ("Built from \$SRC_REPO \$short\. \$bin_note")/.exec(rb)?.[1];
+    expect(notes).toBeDefined();
+    const say = run("bash", ["-uc", `ver=1.2.3; SRC_REPO=a/b; short=abc; bin_files=(bin/orcie-1.2.3-linux-x64 bin/orcie-1.2.3-linux-x64.sha256); ${noteLine}; printf '%s' ${notes}`]);
+    expect(say.status, String(say.stderr)).toBe(0);
+    expect(String(say.stdout)).toMatch(/^Built from a\/b abc\. The single binaries .* From 1\.2\.3 on, the package \(orcie-<version>\.tar\.gz\) is no longer made/);
+    const gate = (plats: string[]) => run("bash", ["-uc", `ver=1.2.3; bin_files=(${plats.map((p) => `bin/orcie-1.2.3-${p}`).join(" ")}); ${haveLinux()}printf '%s' "$have_linux"`]);
+    expect(String(gate(["linux-x64", "linux-arm64"]).stdout)).toBe("1");
+    for (const p of [[], ["linux-x64"], ["darwin-x64", "darwin-arm64", "linux-arm64"]]) expect(String(gate(p).stdout), p.join()).toBe("");
+    const gh = rb.indexOf("gh release create");
+    expect(rb.lastIndexOf('if [ -n "$have_linux" ]; then', gh)).toBeGreaterThan(rb.indexOf("have_linux=1"));
+    expect(rb).toContain('else echo "note: no single Linux binaries for $ver, so no GitHub release files and no mirror upload');
   });
 });
 
