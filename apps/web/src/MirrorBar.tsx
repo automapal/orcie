@@ -67,6 +67,7 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
   const [view, setView] = useState<"menu" | "agents">("menu");
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [err, setErr] = useState<string>();
   const wrap = useRef<HTMLDivElement>(null);
   const focusAfter = useFocusAfter(wrap);
@@ -82,11 +83,14 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
   // [automapal-orcie-frontend] #216: `focus` is where keyboard focus goes once the action worked and its control is gone
   // (a removed agent's Remove, the closed picker, the menu after Leave) or was disabled while busy. A failure keeps it on
   // the control, which is enabled again next to the error.
+  // [automapal-orcie-fe-3] lead #343: busy controls are aria-disabled, not disabled (native disabled drops focus to the page in
+  // a real browser, so a failure left focus nowhere); a press while busy does nothing.
   const run = async (f: () => Promise<void>, fail: string, agentId?: string, after?: () => void, focus = "mirror-add") => {
-    setBusy(true); setErr(undefined);
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true); setErr(undefined);
     try { await f(); setOpen(false); after?.(); focusAfter({ testid: focus }); }
     catch (e) { setErr(e instanceof ApiError && e.status === 409 && e.code === "agent_removed" ? tr("mirror.removedLine") : notShareableText(e, myAgents.find((a) => a.id === agentId)?.name) ?? fail); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   };
   // #216: Escape first closes the picker (focus back on Add my agent); with no picker open it closes the menu as before,
   // and the popover hands focus back to the ⋯ button.
@@ -98,7 +102,7 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
   // Owner #617: an ended mirror has no ⋯ menu (nothing to add, remove or leave); one header button archives or unarchives it.
   if (ended && onArchive) return (
     <div className="room-controls mirror-room-controls" ref={wrap}>
-      <button type="button" className="hdr-btn" data-testid="room-archive" disabled={busy} title={archived ? undefined : tr("room.menu.archiveHint")}
+      <button type="button" className="hdr-btn" data-testid="room-archive" aria-disabled={busy} title={archived ? undefined : tr("room.menu.archiveHint")}
         onClick={() => void run(() => onArchive(!archived), tr("mirror.err.archive"), undefined, undefined, "room-archive")}>
         {tr(archived ? "room.menu.unarchive" : "room.menu.archive")}
       </button>
@@ -142,14 +146,14 @@ export function MirrorControls({ mirror, hostAgents, myAgents, onAdd, onRemove, 
                   <ul className="mirror-added" data-testid="mirror-added" aria-label={tr("mirror.yoursLabel")}>
                     {mirror.agents.map((a) => (
                       <li key={a.agentId}><span className="grow">{a.name}</span>
-                        <button type="button" data-testid="mirror-remove" aria-label={tr("mirror.removeLabel", { name: a.name })} disabled={busy} onClick={() => void run(() => onRemove(a.agentId), tr("mirror.err.remove"))}>{tr("mirror.remove")}</button></li>
+                        <button type="button" data-testid="mirror-remove" aria-label={tr("mirror.removeLabel", { name: a.name })} aria-disabled={busy} onClick={() => void run(() => onRemove(a.agentId), tr("mirror.err.remove"))}>{tr("mirror.remove")}</button></li>
                     ))}
                   </ul>
                 ) : null}
                 <div className="mirror-actions">
-                  <button ref={addRef} type="button" className="primary" data-testid="mirror-add" aria-expanded={open} aria-controls={open ? pickerId : undefined} disabled={busy} onClick={() => setOpen((v) => !v)}>{tr("mirror.add")}</button>
+                  <button ref={addRef} type="button" className="primary" data-testid="mirror-add" aria-expanded={open} aria-controls={open ? pickerId : undefined} aria-disabled={busy} onClick={() => { if (!busyRef.current) setOpen((v) => !v); }}>{tr("mirror.add")}</button>
                   <button type="button" data-testid="mirror-less" onClick={() => { setOpen(false); setView("menu"); pop.setOpen(false); }}>{tr("mirror.done")}</button>
-                  <button type="button" data-testid="mirror-leave" disabled={busy} onClick={() => void run(onLeave, tr("mirror.err.leave"), undefined, () => pop.setOpen(false), onArchive ? "room-archive" : "mirror-menu")}>{tr("mirror.leave")}</button>
+                  <button type="button" data-testid="mirror-leave" aria-disabled={busy} onClick={() => void run(onLeave, tr("mirror.err.leave"), undefined, () => pop.setOpen(false), onArchive ? "room-archive" : "mirror-menu")}>{tr("mirror.leave")}</button>
                 </div>
                 {open ? (
                   <div className="mirror-picker" id={pickerId} data-testid="mirror-picker">
