@@ -189,6 +189,12 @@
  "composer.mention": "提及智能体",
  "composer.hint": "{shift}+{enter} 换行",
  "composer.send": "发送",
+ "composer.left": {
+  "other": "还可以输入 {count} 个字符"
+ },
+ "composer.over": {
+  "other": "超出 {count} 个字符"
+ },
  "upload.tooLarge": "文件太大（最多 25 MB）",
  "upload.archived": "此房间已归档",
  "upload.full": "存储已满（共 5 GB），放不下更多文件",
@@ -350,6 +356,7 @@
  "header.answers.many": "{count} 个智能体会回复你",
  "header.namesWorking": "{names} 正在工作",
  "header.working": "正在工作…",
+ "header.statusSaid": "{name}：{line}",
  "header.shared.ended": "由 {org} 共享（已结束）",
  "header.shared.agents": "由 {org} 共享 · 你的智能体：{names}",
  "header.shared.none": "由 {org} 共享 · 还没有你的智能体",
