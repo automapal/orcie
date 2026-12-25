@@ -109,12 +109,14 @@ export function GetStarted({ state, actions, onBack, health }: { state: GetStart
     if (fresh.length === 0) return;
     const titles = fresh.map((s) => s.title).join(", ");
     setSaid(next ? tr("gs.doneSaid", { title: titles, done, total: steps.length }) : tr("gs.allDoneSaid", { title: titles }));
+    // Only a step that was just checked off loses its button; focus on another step's button stays tracked (#437).
     const lost = focusedStep.current;
-    if (lost !== undefined && fresh.some((s) => s.id === lost) && (document.activeElement === document.body || document.activeElement === null)) {
+    if (lost === undefined || !fresh.some((s) => s.id === lost)) return;
+    focusedStep.current = undefined;
+    if (document.activeElement === document.body || document.activeElement === null) {
       const to = listRef.current?.querySelector<HTMLElement>(".gs-action.primary") ?? titleRef.current;
       to?.focus();
     }
-    focusedStep.current = undefined;
   });
   return (
     <section className="get-started" data-testid="get-started" aria-label={tr("gs.aria")}>

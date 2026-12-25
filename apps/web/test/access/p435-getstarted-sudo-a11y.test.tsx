@@ -44,6 +44,21 @@ describe.each(["en", "zh-CN"] as const)("#435 get started and sudo a11y (%s)", (
     expect(screen.getByTestId("gs-hello")).toHaveFocus();
   });
 
+  it("get started: focus on a step stays tracked while another is checked off, then moves when its own is (#437)", () => {
+    act(() => setLocale(locale));
+    const actions = { onHire: vi.fn(), onNewRoom: vi.fn(), onOpenRoom: vi.fn() };
+    const { rerender } = render(<GetStarted state={fresh} actions={actions} />);
+    const hello = focusOn(screen.getByTestId("gs-hello"));
+    rerender(<GetStarted state={{ ...fresh, workers: 1, firstChat: { agentName: "Ada", stage: "none" } }} actions={actions} />);
+    expect(screen.queryByTestId("gs-hire")).toBeNull();
+    expect(screen.getByTestId("gs-hello")).toBe(hello);
+    expect(hello).toHaveFocus();
+    rerender(<GetStarted state={{ ...fresh, workers: 1, roomsWithAgents: 1, firstChat: { agentName: "Ada", stage: "answered" } }} actions={actions} />);
+    expect(screen.queryByTestId("gs-hello")).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.getByTestId("gs-message")).toHaveFocus();
+  });
+
   it("get started: the last step checked off says all set, and focus goes to the title", () => {
     act(() => setLocale(locale));
     const almost: GetStartedState = { twoFactorEnrolled: true, workers: 1, hasHr: true, roomsWithAgents: 1, roomsWithMessages: 0, firstChat: { agentName: "Ada", stage: "answered" } };
