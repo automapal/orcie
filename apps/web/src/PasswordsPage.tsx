@@ -3,7 +3,7 @@
 // field when sending and cleared at once (on save, Cancel and leaving the page), never kept in React state, storage, the
 // address or the page's text. No route ever sends a secret back, so the page can't show one.
 import { OrgTreeList, withPeople } from "./OrgTreeList";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError, SignedOutError, isVaultService, isVaultUrl, originOf, type Api } from "./api";
 import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, CODE_HOST_GITLAB_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView } from "./contract";
 import type { TokenScopeReason } from "./api";
@@ -266,17 +266,19 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
       ) : null}
       {shown.length > 0 ? (
         <ul className="vault-list" data-testid="vault-list">
-          {shown.map((e) => {
+          {shown.map((e, i) => {
             const who = whoOf(e);
             const code = e.kind === "code_host";
             const isOpen = mode.kind === "open" && mode.id === e.id;
             const used = lastUsedText(e, nameOf);
             const panelId = `vault-panel-${e.id}`;
+            // #331 [automapal-orcie-fe-2]: Edit, Delete, Agents and Set the site repeat on every row; each names its row.
+            const rowName = `${uid}-row-${i}`;
             return (
               <li key={e.id} className={isOpen ? "vault-row open" : "vault-row"} data-testid={`vault-entry-${e.service}`}>
                 <button type="button" className="vault-summary" data-testid={`vault-open-${e.service}`} aria-expanded={isOpen} aria-controls={panelId} onClick={() => toggleOpen(e.id)}>
                   <span className="vault-main">
-                    <span className="vault-service">{rowTitle(e)}</span>
+                    <span className="vault-service" id={rowName}>{rowTitle(e)}</span>
                     {rowTitle(e) !== e.service ? <span className="admin-sub vault-name">{e.service}</span> : null}
                     <span className="admin-sub vault-account">{e.account || (code ? CODE_HOST_DEFAULT_ACCOUNT : "")}</span>
                   </span>
@@ -299,7 +301,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                     ) : null}
                     {code ? null : e.url ? <p className="admin-sub">{rich(tr("passwords.site"), { url: <a className="vault-site" href={e.url} target="_blank" rel="noopener noreferrer">{e.url}</a> })}</p> : (
                       <p className="admin-sub vault-site vault-no-site" data-testid={`vault-no-site-${e.service}`}>{tr("passwords.noSite")}{" "}
-                        {mode.view === "edit" ? null : <button type="button" className="link" data-testid={`vault-set-site-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "edit", site: true })}>{tr("passwords.setSite")}</button>}</p>
+                        {mode.view === "edit" ? null : <button type="button" className="link" data-testid={`vault-set-site-${e.service}`} aria-describedby={rowName} onClick={() => open({ kind: "open", id: e.id, view: "edit", site: true })}>{tr("passwords.setSite")}</button>}</p>
                     )}
                     {mode.view === "details" && !code && ask && askMatch?.id === e.id ? (
                       <div className="vault-ask-panel">
@@ -320,9 +322,9 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                     ) : null}
                     {mode.view === "details" ? (
                       <div className="admin-actions vault-actions">
-                        {code ? <button type="button" data-testid={`vault-share-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "share" })}>{tr("passwords.agents")}</button> : null}
-                        <button type="button" data-testid={`vault-edit-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "edit" })}>{tr("passwords.edit")}</button>
-                        <button type="button" className="danger" data-testid={`vault-remove-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "remove" })}>{tr("common.delete")}</button>
+                        {code ? <button type="button" data-testid={`vault-share-${e.service}`} aria-describedby={rowName} onClick={() => open({ kind: "open", id: e.id, view: "share" })}>{tr("passwords.agents")}</button> : null}
+                        <button type="button" data-testid={`vault-edit-${e.service}`} aria-describedby={rowName} onClick={() => open({ kind: "open", id: e.id, view: "edit" })}>{tr("passwords.edit")}</button>
+                        <button type="button" className="danger" data-testid={`vault-remove-${e.service}`} aria-describedby={rowName} onClick={() => open({ kind: "open", id: e.id, view: "remove" })}>{tr("common.delete")}</button>
                       </div>
                     ) : null}
                     {mode.view === "edit" && code ? (
@@ -355,7 +357,8 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                         onSave={(ids, prefixes) => write(async () => { const n = await api.vaultSetGrants(e.id, ids, prefixes); replace(n); return t("passwords.share.saved", { service: e.service }); }, e.service, { kind: "open", id: e.id, view: "details" }, { testid: `vault-share-${e.service}` })} />
                     ) : null}
                     {mode.view === "remove" ? (
-                      <div className="provider-confirm" role="alertdialog" aria-label={tr("passwords.remove.aria", { service: e.service })} aria-describedby={`${uid}-remove-q`} data-testid={`vault-remove-ask-${e.service}`}>
+                      <div className="provider-confirm" role="alertdialog" aria-label={tr("passwords.remove.aria", { service: e.service })} aria-describedby={`${uid}-remove-q`} data-testid={`vault-remove-ask-${e.service}`}
+                        onKeyDown={onEscape(busy, () => { if (!busyNow.current) back(e.id, `vault-remove-${e.service}`); })}>
                         <p id={`${uid}-remove-q`}>{tr(e.grantedTo.length > 0 ? "passwords.remove.askGranted" : "passwords.remove.ask", { service: e.service })}</p>
                         <div className="row">
                           <button type="button" className="danger" data-testid={`vault-remove-confirm-${e.service}`} aria-disabled={busy} autoFocus
@@ -373,6 +376,34 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
       ) : null}
     </section>
   );
+}
+
+/**
+ * #331 [automapal-orcie-fe-2]: Escape leaves a form or the delete step once (a field that already used it, like the secret
+ * field, marks it handled) and does nothing while a save runs.
+ */
+function onEscape(busy: boolean, close: () => void) {
+  return (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    e.preventDefault(); e.stopPropagation();
+    if (!busy) close();
+  };
+}
+
+/**
+ * #331 [automapal-orcie-fe-2]: Save sends once: a second press before `busy` reaches the button (same tick) does nothing,
+ * rather than check a password field the first press already cleared. Only a press that got as far as sending counts,
+ * so a press the checks turned back leaves the next one free.
+ */
+function useSendOnce(busy: boolean) {
+  const going = useRef(false);
+  return {
+    blocked: () => busy || going.current,
+    send: async <T,>(run: () => Promise<T>): Promise<T> => {
+      going.current = true;
+      try { return await run(); } finally { going.current = false; }
+    },
+  };
 }
 
 /** Add (no `entry`) or change one entry. On change, an empty password field keeps the saved password. */
@@ -398,8 +429,10 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
   const adding = entry === undefined;
   const suggestion = suggestedSite(adding ? service : entry.service, account);
   const id = adding ? "vault-new" : `vault-${entry.service}`;
+  const once = useSendOnce(busy);
 
   async function save() {
+    if (once.blocked()) return;
     const typed = secret.current?.value ?? "";
     wipe(); // cleared on save, whatever the answer
     setProblem(undefined);
@@ -415,11 +448,11 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
     if (!adding && typed !== "" && typed.length < VAULT_MIN_GRANTABLE && entry.grantedTo.length > 0) {
       setProblem(t("passwords.err.inUse", { min: VAULT_MIN_GRANTABLE })); return;
     }
-    await onSave({ service: adding ? s : entry.service, account: a, secret: typed, url: u === "" ? undefined : u, ...(askGrant ? { grantAsker } : {}) });
+    await once.send(() => onSave({ service: adding ? s : entry.service, account: a, secret: typed, url: u === "" ? undefined : u, ...(askGrant ? { grantAsker } : {}) }));
   }
 
   return (
-    <div className={adding ? "provider-signin vault-form vault-new" : "provider-signin vault-form"} data-testid={adding ? "vault-form-new" : `vault-form-${entry.service}`}>
+    <div className={adding ? "provider-signin vault-form vault-new" : "provider-signin vault-form"} data-testid={adding ? "vault-form-new" : `vault-form-${entry.service}`} onKeyDown={onEscape(busy, cancel)}>
       {askLine}
       {adding ? (
         <label className="vault-field">{tr("passwords.field.name")}
@@ -440,7 +473,7 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
       ) : null}
       <p className="admin-sub">{tr("passwords.siteHint")}</p>
       <div className="vault-field">{tr(adding ? "password.field.password" : "passwords.newPassword")}
-        <SecretInput testId={`${id}-secret`} label={tr(adding ? "password.field.password" : "passwords.newPassword")} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} />
+        <SecretInput testId={`${id}-secret`} label={tr(adding ? "password.field.password" : "passwords.newPassword")} inputRef={secret} onFilled={setFilled} onEscape={busy ? undefined : cancel} disabled={busy} invalid={problem !== undefined} />
       </div>
       <p className="admin-sub" data-testid={`${id}-secret-hint`}>{adding ? tr("passwords.minHint", { min: VAULT_MIN_GRANTABLE }) : tr("passwords.keepHint")}</p>
       {askGrant ? (
@@ -450,7 +483,7 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
       ) : null}
       {problem ? <p className="error" role="alert" data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
-        <button type="button" className="primary" data-testid={`${id}-save`} disabled={adding && !filled} aria-disabled={busy} onClick={() => { if (!busy) void save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <button type="button" className="primary" data-testid={`${id}-save`} disabled={adding && !filled} aria-disabled={busy} onClick={() => void save()}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
         <SavingStatus busy={busy} testId={`${id}-saving`} />
         <button type="button" data-testid={`${id}-cancel`} disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
       </div>
@@ -481,11 +514,14 @@ function GrantToggles({ entry, agents, busy, onSet }: {
   // The switch moves at once and shows the saved list again when the write answers (or is refused).
   const [pending, setPending] = useState<readonly string[] | undefined>(undefined);
   const current = pending ?? saved;
+  // #331 [automapal-orcie-fe-2]: a second flip before the page re-renders busy sends nothing (and doesn't reset the first).
+  const flipping = useRef(false);
   const flip = (id: string) => {
-    if (busy) return;
+    if (busy || flipping.current) return;
+    flipping.current = true;
     const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
     setPending(next);
-    void onSet(next).finally(() => setPending(undefined));
+    void onSet(next).finally(() => { flipping.current = false; setPending(undefined); });
   };
   return (
     <div className="vault-share" data-testid={`vault-grants-${entry.service}`}>
@@ -553,8 +589,10 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
   const wipe = useCallback(() => { clearSecret(secret); setFilled(false); }, []);
   const cancel = () => { wipe(); onCancel(); };
   const id = adding ? "codehost-new" : `codehost-${entry.service}`;
+  const once = useSendOnce(busy);
 
   async function save() {
+    if (once.blocked()) return;
     const typed = secret.current?.value ?? "";
     wipe();
     setProblem(undefined);
@@ -567,11 +605,11 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
     if (typed.length > VAULT_SECRET_MAX) { setProblem(t("passwords.err.tokenLong", { max: VAULT_SECRET_MAX })); return; }
     if (typed !== "" && typed.length < VAULT_MIN_GRANTABLE) { setProblem(t("passwords.err.tokenShort", { min: VAULT_MIN_GRANTABLE })); return; }
     if (typed !== "" && !codeHostSecretOk(adding ? h : entry.host ?? h, typed)) { setProblem(githubNeedsToken()); return; }
-    await onSave({ service: s, host: adding ? h : entry.host ?? h, account: a, secret: typed, access, ...(gitlab ? { allowApi } : {}) });
+    await once.send(() => onSave({ service: s, host: adding ? h : entry.host ?? h, account: a, secret: typed, access, ...(gitlab ? { allowApi } : {}) }));
   }
 
   return (
-    <div className={adding ? "provider-signin vault-form vault-new" : "provider-signin vault-form"} data-testid={adding ? "codehost-form-new" : `codehost-form-${entry.service}`}>
+    <div className={adding ? "provider-signin vault-form vault-new" : "provider-signin vault-form"} data-testid={adding ? "codehost-form-new" : `codehost-form-${entry.service}`} onKeyDown={onEscape(busy, cancel)}>
       {adding ? (
         <fieldset className="vault-field codehost-kind" disabled={busy}>
           <legend>{tr("passwords.codehost.kind")}</legend>
@@ -609,12 +647,12 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
       ) : null}
       <p className="admin-sub">{tr("passwords.labelHint")}</p>
       <div className="vault-field">{tr(adding ? "passwords.token" : "passwords.newToken")}
-        <SecretInput testId={`${id}-secret`} label={tr(adding ? "passwords.token" : "passwords.newToken")} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} />
+        <SecretInput testId={`${id}-secret`} label={tr(adding ? "passwords.token" : "passwords.newToken")} inputRef={secret} onFilled={setFilled} onEscape={busy ? undefined : cancel} disabled={busy} invalid={problem !== undefined} />
       </div>
       {adding ? null : <p className="admin-sub">{tr("passwords.keepToken")}</p>}
       {problem ? <p className="error" role="alert" data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
-        <button type="button" className="primary" data-testid={`${id}-save`} disabled={adding && !filled} aria-disabled={busy} onClick={() => { if (!busy) void save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <button type="button" className="primary" data-testid={`${id}-save`} disabled={adding && !filled} aria-disabled={busy} onClick={() => void save()}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
         <SavingStatus busy={busy} testId={`${id}-saving`} />
         <button type="button" data-testid={`${id}-cancel`} disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
       </div>
@@ -644,7 +682,7 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
     void onSave([...picked], { grantPrefixes: g, excludePrefixes: x });
   }
   return (
-    <div className="provider-signin vault-share" data-testid={`vault-share-form-${entry.service}`}>
+    <div className="provider-signin vault-share" data-testid={`vault-share-form-${entry.service}`} onKeyDown={onEscape(busy, onCancel)}>
       {entry.short ? <p className="admin-sub">{tr("passwords.shortToken", { min: VAULT_MIN_GRANTABLE })}</p> : null}
       {offered.length === 0 ? <p className="admin-sub">{tr("passwords.noAgents")}</p> : (
         <fieldset className="vault-agents" disabled={busy || entry.short}>

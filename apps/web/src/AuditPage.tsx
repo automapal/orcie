@@ -193,11 +193,19 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   const moreRef = useRef<HTMLButtonElement>(null);
   const firstNewRef = useRef<HTMLLIElement>(null);
   const [firstNew, setFirstNew] = useState<number | undefined>(undefined);
+  // #331 [automapal-orcie-fe-2]: a second press before `loading` re-renders asks for nothing (it would also drop the
+  // first read as stale). A last page with no new rows still takes the button away, so focus goes to the last row then.
+  const olderNow = useRef(false);
   const loadOlder = () => {
-    if (loading) return;
+    if (loading || olderNow.current) return;
+    olderNow.current = true;
     const seen = new Set(entries.map((e) => e.id));
+    const last = entries[entries.length - 1]?.id;
     setFirstNew(undefined);
-    void load(area, entries[entries.length - 1]?.id).then((page) => setFirstNew(page?.find((e) => !seen.has(e.id))?.id));
+    void load(area, last).then((page) => {
+      olderNow.current = false;
+      if (page) setFirstNew(page.find((e) => !seen.has(e.id))?.id ?? last);
+    });
   };
   useEffect(() => {
     if (firstNew !== undefined && !moreRef.current) firstNewRef.current?.focus();
@@ -236,9 +244,9 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
             <li key={e.id} ref={e.id === firstNew ? firstNewRef : undefined} tabIndex={e.id === firstNew ? -1 : undefined} className={isWarning(e.kind) ? "audit-row warn" : "audit-row"} data-testid="audit-row" data-kind={e.kind}>
               <time dateTime={e.at} title={formatDate(e.at, FULL)}>{ago(e.at)}</time>
               <span className="audit-what">
-                <b>{auditWords(e.kind)}</b>
+                <b id={`${ids}-row-${e.id}`}>{auditWords(e.kind)}</b>
                 {agent ? <span className="audit-agent" title={e.agentId}> · {agent}</span> : null}
-                {e.conversationId && conv ? <> · <button type="button" className="gs-link" data-testid="audit-conversation" onClick={() => onOpenConversation(e.conversationId!)}>{conv}</button></> : null}
+                {e.conversationId && conv ? <> · <button type="button" className="gs-link" data-testid="audit-conversation" aria-describedby={`${ids}-row-${e.id}`} onClick={() => onOpenConversation(e.conversationId!)}>{conv}</button></> : null}
                 {e.detail ? <small data-testid="audit-detail">{renderDetailParts(detailParts(e.kind, e.detail, names))}</small> : null}
                 {e.detail && capHint(e.kind, e.detail) ? <small className="audit-hint" data-testid="audit-cap-hint">{capHint(e.kind, e.detail)}</small> : null}
               </span>
