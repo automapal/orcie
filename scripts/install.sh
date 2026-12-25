@@ -74,14 +74,15 @@ ask() {
   if (: </dev/tty) 2>/dev/null; then printf '%s [y/N] ' "$1" > /dev/tty; read -r a < /dev/tty || a=""; else a=""; fi
   case "$a" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
+# fetch and probe follow redirects (GitHub sends one) only to https: a redirect can't drop to plain http (#191).
 fetch() { # fetch URL-or-path OUT
   case "$1" in
-    http://*|https://*) if have curl; then curl -fsSL "$1" -o "$2"; elif have wget; then wget -q "$1" -O "$2"; else die "needs curl or wget"; fi ;;
+    http://*|https://*) if have curl; then curl -fsSL --proto-redir '=https' "$1" -o "$2"; elif have wget; then wget -q "$1" -O "$2"; else die "needs curl or wget"; fi ;;
     *) cp "$1" "$2" ;;
   esac
 }
 # For "can GitHub be reached at all": a short connect timeout, so a blocked host fails fast instead of hanging.
-probe() { if have curl; then curl -fsSL --connect-timeout 8 --max-time 30 "$1" -o "$2"; elif have wget; then wget -q -T 15 -t 1 "$1" -O "$2"; else die "needs curl or wget"; fi; }
+probe() { if have curl; then curl -fsSL --proto-redir '=https' --connect-timeout 8 --max-time 30 "$1" -o "$2"; elif have wget; then wget -q -T 15 -t 1 "$1" -O "$2"; else die "needs curl or wget"; fi; }
 # ver_lt A B: true when version A is older than B (both X.Y.Z, digits only).
 ver_lt() {
   a1=${1%%.*}; ar=${1#*.}; a2=${ar%%.*}; a3=${ar#*.}; b1=${2%%.*}; br=${2#*.}; b2=${br%%.*}; b3=${br#*.}
@@ -125,7 +126,7 @@ USE_MIRROR=""
 case "${ORCIE_MIRROR:-}" in automapal) USE_MIRROR=1 ;; "") ;; *) die "ORCIE_MIRROR can only be automapal" ;; esac
 # GitHub first, unless the mirror was asked for. If it doesn't answer and nobody chose another host, the mirror instead.
 if [ -z "$USE_MIRROR" ] && [ -z "${ORCIE_RELEASES:-}" ]; then
-  case "$VERSION" in *[!0-9.]*) die "not a version: $VERSION" ;; esac
+  [ -z "$VERSION" ] || is_ver "$VERSION" || die "not a version: $VERSION"
   if [ -z "$VERSION" ]; then probe "$RELEASES/latest/download/LATEST" "$tmp/latest" 2>/dev/null || USE_MIRROR=1
   else probe "$RELEASES/download/v$VERSION/orcie-$VERSION.tar.gz.sha256" "$tmp/sum" 2>/dev/null || USE_MIRROR=1; fi
   [ -z "$USE_MIRROR" ] || say "GitHub can't be reached from here; using the Orcie mirror ($MIRROR)."
@@ -156,7 +157,7 @@ else
     fetch "$RELEASES/latest/download/LATEST" "$tmp/latest" 2>/dev/null || die "couldn't find the newest version at $RELEASES (is it reachable without signing in?). Pass --version."
   fi
   [ -n "$VERSION" ] || VERSION="$(tr -d ' \r\n' < "$tmp/latest")"
-  case "$VERSION" in *[!0-9.]*|"") die "not a version: $VERSION" ;; esac
+  is_ver "$VERSION" || die "not a version: $VERSION"
   url="$RELEASES/download/v$VERSION/orcie-$VERSION.tar.gz"
   say "Downloading Orcie $VERSION ..."
   [ -s "$tmp/sum" ] || fetch "$url.sha256" "$tmp/sum" 2>/dev/null || die "couldn't get the checksum for $VERSION; nothing installed."

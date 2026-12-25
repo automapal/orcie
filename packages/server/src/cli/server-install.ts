@@ -156,6 +156,10 @@ const onSystemPath = (io: ServerIo): ServerIo => ({ ...io, run: (cmd, args, opts
 /** #231: the exact system-wide reinstall, as the docs give it (a `curl | sh` install leaves no install.sh to run with sudo). */
 export const REINSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh";
 
+/** #191 QA-1 [automapal-orcie-be]: the folders the root binary unpacked for itself (root's cache) aren't the service user's: runuser
+ * drops them, so the orcie user's launcher unpacks its own. */
+const DROP_ENV = ["-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR"];
+
 /** The first folder above `root`, from `/` down, that isn't root's or that group or others can write (or that can't be read), else undefined. */
 export function unsafeParent(root: string, stat: ServerIo["stat"]): string | undefined {
   const above: string[] = [];
@@ -261,7 +265,7 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
 
   // (5) the D86 headless steps, as the service user: AI sign-in, the build check, and the name when given
   // #194: the first-run server (`setup` ends with `up`) runs with the env file's disk switch, not with limits the box can't hold.
-  const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", ...(noDisk === undefined ? [] : ["ORCIE_DISK_LIMIT=0"]), `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
+  const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", ...DROP_ENV, `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", ...(noDisk === undefined ? [] : ["ORCIE_DISK_LIMIT=0"]), `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
   await io.run("systemctl", ["stop", "orcie.service"]); // a re-run on a live install: the watchdog must not run beside the first-run steps
   say("\nNow the first-run steps, as the orcie user (AI sign-in, then the name and two-step)...");
   if ((await asUser(["setup", "--docker", `--port=${port}`, ...(flags.yes ? ["--yes"] : [])])).code !== 0) { say("Setup as orcie did not finish. The service is not started; fix the message above and run this command again."); return 1; }
@@ -288,7 +292,7 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
   }
   // The home network is on after setup (owner, #187): that link is how Orcie is opened on a box with no screen.
   const on = (await asUser(["lan", "on", "--wait"])).code === 0;
-  const got = on ? await io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, "lan", "link", "--url"]) : undefined;
+  const got = on ? await io.run("runuser", ["-u", SERVER_USER, "--", "env", ...DROP_ENV, `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, "lan", "link", "--url"]) : undefined;
   const urls = (got?.stdout ?? "").trim().split("\n").map((l) => l.trim()).filter((l) => /^https?:\/\/\S+$/.test(l));
   // #187 re-walk: a cloud VM (point-to-point interfaces only) has no home-network link; `lan link --url` exits 2 with the cloud address
   // when the box is linked, 1 with the reason when it isn't.
