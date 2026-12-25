@@ -139,7 +139,7 @@ describe("server test groups", () => {
     expect(groups.instance).toEqual(expect.arrayContaining(["test/instance/live-listeners.test.ts", "test/instance/public-cli.test.ts", "test/instance/public-mode.test.ts"]));
     expect(groups.units.some((f) => /^test\/(account-models|b385-|claude-signin|claude-token|codex-hire|d100-switch|d138-retired|d148-|d49-|images-building-|model-proxy|colima-host-block|d71-sudo|disk-size|engine|system-vm|live-listeners|public-cli|public-mode)[.-]/.test(f))).toBe(false);
     // Slice 17 [automapal-orcie-be]: 10 D115 owner, invite and display-name files joined members/; 14 pairing, guest and restricted files joined peers/.
-    expect(groups.peers).toHaveLength(47); // 33, plus 14 in slice 17
+    expect(groups.peers).toHaveLength(48); // 33, plus 14 in slice 17, plus d223-peer-room-e2e (#223) [automapal-orcie-be]
     expect(groups.members).toEqual(expect.arrayContaining(["test/members/d115-router.test.ts", "test/members/invites.test.ts", "test/members/stream-filter.test.ts"]));
     expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/sqlite-pairing.test.ts", "test/peers/restricted-turn.test.ts", "test/peers/c198-remove-orcie.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d108-relaxed|d113-invite-links|d115-approvals|d115-dm-privacy|d115-names|d115-router|display-name|invites|invites-routes|stream-filter|c198-invites-expire|c198-remove-orcie|d111-dup-names|d111-wired|d128-delivery-store|d98-owner-api|guest-restricted-wired|invite-client|name-statement|net-pending|paired-peer|restricted-gate|restricted-turn|sqlite-pairing)\.test\.ts$/.test(f))).toBe(false);
