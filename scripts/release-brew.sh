@@ -236,6 +236,7 @@ mirror_failed=0
 if [ -x "$work/src/tools/publish-mirror.sh" ] && [ -f "$work/assets/orcie-$ver.tar.gz" ]; then
   # A listed binary gone before this copy (or a copy that fails) is named, and the mirror upload is skipped, not a bare cp error.
   # The release above is live, so the site, the tap and the tag still follow, and the run exits 1 at the end. [automapal-orcie-be]
+  # publish-mirror itself failing counts the same way: named, the rest still runs, exit 1 at the end. [automapal-orcie-be-3]
   for f in ${bin_files[@]+"${bin_files[@]}"}; do
     if [ ! -f "$work/$f" ]; then
       echo "error: the single binary $f is missing from $work (made by tools/release-binaries.sh above); orcie $ver is not on the mirror." >&2
@@ -245,7 +246,7 @@ if [ -x "$work/src/tools/publish-mirror.sh" ] && [ -f "$work/assets/orcie-$ver.t
   done
   if [ "$mirror_failed" = 0 ]; then
     "$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh" 2>&1 | shown \
-      || echo "note: orcie $ver is not on the mirror; run tools/publish-mirror.sh $ver by hand."
+      || { echo "error: tools/publish-mirror.sh failed (its lines are above); orcie $ver is not on the mirror." >&2; mirror_failed=1; }
   fi
 else echo "note: no mirror upload for $ver (no tools/publish-mirror.sh at $short, or no release tarball)."; fi
 # #845 (was #643's check): the home page's download section is written from this release (tools/release-site.sh), checked,
@@ -289,5 +290,5 @@ if [ -x tools/publish-images.sh ]; then
 fi
 # #845: the site step's failure, last, so everything above still ran. The same for a single binary the mirror step couldn't copy.
 if [ "$site_failed" = 1 ]; then echo "The site step failed (see the site: lines above): the home page may not show orcie $ver. Run tools/release-site.sh $ver <checkout> by hand."; fi
-if [ "$mirror_failed" = 1 ]; then echo "The mirror step failed (see the error: line above): orcie $ver is on GitHub but not on the mirror. Put the single binaries in place, then run tools/publish-mirror.sh $ver by hand."; fi
+if [ "$mirror_failed" = 1 ]; then echo "The mirror step failed (see the error: line above): orcie $ver is on GitHub but not on the mirror. Fix what it names (a missing single binary, or publish-mirror itself), then run tools/publish-mirror.sh $ver by hand."; fi
 if [ "$site_failed" = 1 ] || [ "$mirror_failed" = 1 ]; then exit 1; fi
