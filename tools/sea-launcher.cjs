@@ -62,7 +62,8 @@ function envLines(text) {
 /**
  * The `orcie` wrapper's server-install part (D117, D142, D147) and its release data folder, for a command the owner typed, without
  * doing it. `f` is the facts it depends on: env, uid, user (the login name), platform, home, exe (process.execPath) and envFile
- * (the server env file's text, ORCIE_SERVER_ENV_FILE or /etc/orcie/orcie.env, or null when there is none). The result is one of:
+ * (the server env file's text, ORCIE_SERVER_ENV_FILE or /etc/orcie/orcie.env, or null when there is none), and unitFile (the unit's
+ * text, ORCIE_SERVER_UNIT_FILE or /etc/systemd/system/orcie.service, or null). The result is one of:
  *   { exit, err }      refuse
  *   { exec: argv }     run this instead (root re-running itself as the service user) and exit with its code
  *   { steps }          run these in order, stopping at the first that fails: { argv, env?, okIfOutput? } (a command; okIfOutput: its
@@ -81,7 +82,11 @@ function serverPlan(argv, f) {
   if (cmd === "upgrade" && f.envFile === null) {
     return { exit: 1, err: "orcie upgrade is for a server install (sudo orcie setup --headless --server); run the install command again to upgrade this one.\n" };
   }
-  const asService = (args) => ["runuser", "-u", svc, "--", "env", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
+  // #213: the re-run gets the unit's PATH, so it finds the same docker and node as the service (sudo's PATH adds /snap/bin, whose
+  // programs the unit cannot start); with no unit yet, this PATH.
+  const unitPath = [...(f.unitFile ?? "").matchAll(/^Environment="PATH=(.*)"\r?$/gm)].pop()?.[1];
+  const path = unitPath || env.PATH;
+  const asService = (args) => ["runuser", "-u", svc, "--", "env", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", ...(path ? [`PATH=${path}`] : []), `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
   const refuse = { exit: 1, err: `This Orcie runs as a system service; use sudo orcie ${cmd}.\n` };
   if (f.envFile !== null && ["down", "up", "restart", "upgrade"].includes(cmd) && (f.user !== svc || cmd === "upgrade")) {
     if (f.uid !== 0) return refuse;
@@ -195,7 +200,9 @@ function hostFacts() {
   try { user = os.userInfo().username; } catch { /* no passwd entry */ }
   let envFile = null;
   try { envFile = fs.readFileSync(process.env.ORCIE_SERVER_ENV_FILE || "/etc/orcie/orcie.env", "utf8"); } catch { /* not a server install */ }
-  return { env: process.env, uid: typeof process.getuid === "function" ? process.getuid() : -1, user, platform: process.platform, home: os.homedir(), exe: process.execPath, envFile };
+  let unitFile = null;
+  try { unitFile = fs.readFileSync(process.env.ORCIE_SERVER_UNIT_FILE || "/etc/systemd/system/orcie.service", "utf8"); } catch { /* no unit yet */ }
+  return { env: process.env, uid: typeof process.getuid === "function" ? process.getuid() : -1, user, platform: process.platform, home: os.homedir(), exe: process.execPath, envFile, unitFile };
 }
 
 /** Gives the server the web UI the binary carries, unless ORCIE_WEB_DIR names one that is there. */
