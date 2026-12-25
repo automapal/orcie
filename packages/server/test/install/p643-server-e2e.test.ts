@@ -7,6 +7,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { imagesFor } from "../../src/cli/ops.js";
+import { IMAGE_BUILD_LABEL } from "../../src/domain/agent-containers.js";
 
 const BOUND = { timeout: 30_000, killSignal: "SIGKILL" as const, encoding: "utf8" as const };
 const repo = join(__dirname, "../../../..");
@@ -77,10 +79,43 @@ describe("#643 step 3: the server e2e from the single binary", () => {
     expect(INSTALL).toContain('burl="$RELEASES/download/v$VERSION/$bname"');
     expect(LINUX).toContain('cp "$4/orcie-$2-linux-$narch" "$4/orcie-$2-linux-$narch.sha256" "$1/download/v$2/"');
     for (const v of ["9.9.9", "9.9.10"]) expect(LINUX).toContain(v);
-    expect(LINUX).toMatch(/-e ORCIE_RELEASES=\/e2e\/rel -e ORCIE_INSTALLER=\/e2e\/install\.sh -e ORCIE_EXPECT_BINARY=1 -e ORCIE_UPGRADE_TO=9\.9\.10 \\\n\s+"\$cid" bash \/e2e\/server-install-e2e\.sh 9\.9\.9\n/);
+    expect(LINUX).toMatch(/-e ORCIE_RELEASES=\/e2e\/rel -e ORCIE_INSTALLER=\/e2e\/install\.sh -e ORCIE_EXPECT_BINARY=1 -e ORCIE_UPGRADE_TO=9\.9\.10 \\\n\s+-e ORCIE_IMAGE_REGISTRY=localhost:5000 \\\n\s+"\$cid" bash \/e2e\/server-install-e2e\.sh 9\.9\.9\n/);
     expect(LINUX).toContain("cp scripts/install.sh tools/server-install-e2e.sh \"$work/\"");
     // The server block ends the run: the user install checks below are a separate run.
     const block = LINUX.slice(LINUX.indexOf('if [ -n "$server" ]; then'));
     expect(block.indexOf("exit 0\nfi\n")).toBeLessThan(block.indexOf("tools/check-release-package.sh"));
+  });
+
+  // Lead #365 [automapal-orcie-be-4]: a binary install has no packages/ to build from and 9.9.9 has no image on ghcr, so the box
+  // gets this checkout's images from its own localhost:5000, under the names, tags and label setup's obtainImage looks for.
+  it("--server builds every image setup obtains, labelled with each build id, into a local registry setup and the unit pull from", () => {
+    const block = LINUX.slice(LINUX.indexOf('if [ -n "$server" ]; then'), LINUX.indexOf("exit 0\nfi\n"));
+    const pairs = [...block.matchAll(/"(orcie-[a-z-]+) (packages\/[a-z]+\/Dockerfile[.a-z]*)"/g)].map((m) => [m[1]!, m[2]!] as const);
+    // The same five images setup obtains, each from the Dockerfile ops.ts builds it from, tagged as imageTag tags a build id.
+    const ops = read("packages/server/src/cli/ops.ts");
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const want = imagesFor(`9.9.10+${sha}`);
+    expect(pairs.map(([n]) => `${n}:9.9.10-${sha}`).sort()).toEqual(Object.values(want).sort());
+    for (const [name, file] of pairs) {
+      const key = Object.entries(want).find(([, t]) => t.startsWith(`${name}:`))![0];
+      expect(ops, `${name} from ${file}`).toContain(`obtainImage(d, "${file}", img.${key}, label)`);
+    }
+    // Built from each version's package, labelled <version>+<commit> under the label setup checks.
+    expect(block).toContain(`label="$(sed -n 's/^export const IMAGE_BUILD_LABEL = "\\(.*\\)";.*/\\1/p' packages/server/src/domain/agent-containers.ts)"`);
+    expect(read("packages/server/src/domain/agent-containers.ts")).toContain(`export const IMAGE_BUILD_LABEL = "${IMAGE_BUILD_LABEL}";`);
+    expect(block).toContain('-e LABEL="$label" -e SHA="$(git rev-parse HEAD)"');
+    expect(block).toContain("for v in 9.9.9 9.9.10; do");
+    expect(block).toContain('r="localhost:5000/${x%% *}:$v-$SHA"');
+    expect(block).toContain('(cd "/e2e/orcie-$v" && docker build -q --label "$LABEL=$v+$SHA" -t "$r" -f "${x#* }" .');
+    // Pushed, and the box's own copies dropped, so setup must pull (and check the label) rather than keep them.
+    expect(block).toContain('docker push -q "$r" >/dev/null && docker rmi "$r" >/dev/null');
+    expect(block).toMatch(/docker run -d --restart=always -p 127\.0\.0\.1:5000:5000 --name registry registry:2/);
+    // ORCIE_IMAGE_REGISTRY for setup's shell and, through a drop-in (setup rewrites the env file), for the unit's `watch` after
+    // the upgrade; localhost:5000 is a registry imageRegistryOf accepts.
+    expect(block).toContain("-e ORCIE_IMAGE_REGISTRY=localhost:5000");
+    expect(block).toContain('printf "[Service]\\nEnvironment=ORCIE_IMAGE_REGISTRY=localhost:5000\\n" > /etc/systemd/system/orcie.service.d/e2e-registry.conf');
+    const re = /if \(v\) return \/(.*)\/\.test\(v\)/.exec(read("packages/server/src/cli/orcie.ts"))![1]!;
+    expect(new RegExp(re).test("localhost:5000")).toBe(true);
+    expect(block.indexOf("e2e-registry.conf")).toBeLessThan(block.indexOf("bash /e2e/server-install-e2e.sh"));
   });
 });

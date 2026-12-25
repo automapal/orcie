@@ -23,8 +23,12 @@ name="node-v$NODE_VERSION-linux-$narch.tar.gz"; m="$cache/node/v$NODE_VERSION"
 # them (tools/release-binaries.sh, which needs npm ci here, with Node from the cache above), as 9.9.9 and 9.9.10, each hosted
 # beside its package. As root the box installs 9.9.9 into /opt/orcie, then tools/server-install-e2e.sh checks the service with
 # ORCIE_EXPECT_BINARY (the binary, no node/, a program folder others can write is refused) and upgrades to 9.9.10 under the
-# hardened unit. Every Orcie download comes from those local hosts; the box keeps its network only because setup builds the
-# agent images with its Docker, which pulls their base images.
+# hardened unit. Every Orcie download comes from those local hosts. A binary install has no packages/ to `docker build` from,
+# and these builds have no prebuilt images on ghcr, so the box's Docker builds the five images from this checkout's package,
+# labelled with each build id (<version>+<commit>, as tools/publish-images.sh labels a release's), pushes them to a registry
+# on the box's localhost:5000 and drops its own copies; ORCIE_IMAGE_REGISTRY=localhost:5000 (for setup, and through a drop-in
+# for the unit, which re-obtains them after the upgrade) makes setup pull them from there. The box keeps its network for the
+# registry image and the images' base images.
 if [ -n "$server" ]; then
   case "$(uname -m)" in x86_64) hp=x64 ;; aarch64|arm64) hp=arm64 ;; *) echo "no Node for $(uname -m)"; exit 1 ;; esac
   hostp="$(uname -s | tr '[:upper:]' '[:lower:]')-$hp"
@@ -55,7 +59,26 @@ if [ -n "$server" ]; then
     case "$s" in running|degraded) docker exec "$cid" docker info >/dev/null 2>&1 && { up=1; break; } ;; esac; sleep 1
   done
   [ -n "$up" ] || { echo "FAIL systemd or its Docker didn't start"; exit 1; }
+  label="$(sed -n 's/^export const IMAGE_BUILD_LABEL = "\(.*\)";.*/\1/p' packages/server/src/domain/agent-containers.ts)"
+  [ -n "$label" ] || { echo "couldn't read IMAGE_BUILD_LABEL"; exit 1; }
+  docker exec -e LABEL="$label" -e SHA="$(git rev-parse HEAD)" "$cid" bash -euo pipefail -c '
+    docker run -d --restart=always -p 127.0.0.1:5000:5000 --name registry registry:2 >/dev/null
+    for _ in $(seq 1 30); do curl -fs http://localhost:5000/v2/ >/dev/null && break; sleep 1; done
+    for v in 9.9.9 9.9.10; do
+      for x in "orcie-agent packages/agent/Dockerfile" "orcie-browser packages/browser/Dockerfile" \
+               "orcie-agent-codex packages/agent/Dockerfile.codex" "orcie-agent-gemini packages/agent/Dockerfile.gemini" \
+               "orcie-connectors packages/connectors/Dockerfile"; do
+        r="localhost:5000/${x%% *}:$v-$SHA"
+        (cd "/e2e/orcie-$v" && docker build -q --label "$LABEL=$v+$SHA" -t "$r" -f "${x#* }" . >/dev/null) || { echo "FAIL building $r"; exit 1; }
+        docker push -q "$r" >/dev/null && docker rmi "$r" >/dev/null
+      done
+    done
+    mkdir -p /etc/systemd/system/orcie.service.d
+    printf "[Service]\nEnvironment=ORCIE_IMAGE_REGISTRY=localhost:5000\n" > /etc/systemd/system/orcie.service.d/e2e-registry.conf
+  '
+  echo "ok   the images of 9.9.9 and 9.9.10, built from this checkout, are on the box's localhost:5000"
   docker exec -e ORCIE_RELEASES=/e2e/rel -e ORCIE_INSTALLER=/e2e/install.sh -e ORCIE_EXPECT_BINARY=1 -e ORCIE_UPGRADE_TO=9.9.10 \
+    -e ORCIE_IMAGE_REGISTRY=localhost:5000 \
     "$cid" bash /e2e/server-install-e2e.sh 9.9.9
   echo SERVER-BINARY-E2E-OK
   exit 0
