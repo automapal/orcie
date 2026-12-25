@@ -1342,6 +1342,8 @@
  "settings.safety.firstOwner": "Only the first owner of this Orcie can change this.",
  "settings.safety.default": "Off by default. Sign-in, two-step codes, agent containers and accepting other Orcies keep their checks either way.",
  "settings.safety.turnOn": "Turn on relaxed mode",
+ "settings.safety.turningOn": "Turning on relaxed mode…",
+ "settings.safety.turningOff": "Turning off relaxed mode…",
  "settings.sharedName.heading": "Shared rooms",
  "settings.sharedName.label": "Your name in shared rooms",
  "settings.sharedName.help": "Other Orcies see this next to your Orcie's name when you post in a room they share with you. Leave it empty to use your own name in this Orcie.",

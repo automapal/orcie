@@ -1320,6 +1320,8 @@
  "settings.safety.firstOwner": "只有这个 Orcie 的第一位所有者可以更改此项。",
  "settings.safety.default": "默认关闭。无论开关与否，登录、双重验证码、智能体容器以及接受其他 Orcie 的检查都会保留。",
  "settings.safety.turnOn": "开启宽松模式",
+ "settings.safety.turningOn": "正在开启宽松模式…",
+ "settings.safety.turningOff": "正在关闭宽松模式…",
  "settings.sharedName.heading": "共享房间",
  "settings.sharedName.label": "你在共享房间里的名字",
  "settings.sharedName.help": "你在与其他 Orcie 共享的房间里发言时，他们会在你的 Orcie 名称旁看到这个名字。留空则使用你在这个 Orcie 中的名字。",
