@@ -1046,8 +1046,9 @@ describe("taint (D30, spec 04.5)", () => {
     expect(p).toContain("DMTOKEN-7f3a"); expect(p).toContain("NOTETOKEN-9c1d"); expect(p).toContain("<memory>");
     rosterFor = () => [];
   });
-  // D89 (docs/ARCHITECTURE.md, bf304fc0): QA's three tests, written before the code. Whoever builds D89 makes the todo cases pass
-  // without changing what they assert. Test 1 holds today because of the f7784cdc guard; with the switch off it must keep holding.
+  // D89 (docs/ARCHITECTURE.md, bf304fc0): QA's three tests, written before the code. D89's per-room switch was never built:
+  // D91/D93 replaced it (every turn gets the full context). Test 1 is inverted below as D93; test 2 tested the switch and is
+  // removed [automapal-orcie-be-3]; test 3 holds as written.
   it("D93 (inverts D89 test 1): the owner's DM and notes reach a shared-room turn: the prompt, read_room and recall", async () => {
     const { ada, room } = world();
     owner(ada.dmId, "D89-DMTOKEN-4e1b owner plan"); await router.idle();
@@ -1062,9 +1063,6 @@ describe("taint (D30, spec 04.5)", () => {
     expect(r).toContain("D89-DMTOKEN"); expect(r).toContain("D89-NOTETOKEN");
     rosterFor = () => [];
   });
-  it.todo("D89 test 2, switch on for this agent in this room only: the owner-DM token and the owner's note may reach this room's turn (prompt, read_room, recall); " +
-    "a token seeded in member A's DM with the agent never reaches a room member B is in; a token from another shared room never appears; " +
-    "the same agent in a second shared room with the switch off still gets none of them");
   // D89 test 3 [automapal-orcie-be-3]: D89's switch was never built (D91, D93: every room gets the full context), so "either setting"
   // is the one setting there is; what the test asserts is unchanged.
   it("D89 test 3: a vault value fetched in an owner DM never reaches a shared-room prompt or tool result; a member's turn refuses vault_get, egress and remember, audited by tool name", async () => {
