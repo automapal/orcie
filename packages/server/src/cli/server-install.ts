@@ -109,6 +109,7 @@ ExecStartPre=-+/usr/sbin/apparmor_parser -r ${APPARMOR_FILE}
 ExecStart="${launcher}" watch
 Restart=always
 RestartSec=10
+TimeoutStopSec=45
 UMask=0077
 ${HARDENING.join("\n")}
 StandardOutput=journal
