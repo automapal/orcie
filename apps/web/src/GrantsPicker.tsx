@@ -49,6 +49,9 @@ export function GrantsPicker({ name, rooms, state, onChange: change, allowOwner 
   const nothing = state.rooms.size === 0;
   const onChange = (s: GrantsState) => { if (!busy) change(s); };
   const off = busy || undefined;
+  // Board #232 [automapal-orcie-fe-4]: the warning a choice brings up (co-owner, or agents ticked) is said when it shows: an
+  // always-mounted status holds it, and the visible copy is hidden from screen readers so it isn't read twice.
+  const warning = state.choice === "owner" ? tr("grants.ownerNote") : agents && state.agents.size > 0 ? tr(state.agents.size === 1 ? "grants.agentNote.one" : "grants.agentNote.many") : "";
   return (
     <>
       <fieldset>
@@ -57,7 +60,7 @@ export function GrantsPicker({ name, rooms, state, onChange: change, allowOwner 
         <label><input type="radio" name={`role-${name}`} data-testid="access-role-member" checked={state.choice === "member"} aria-disabled={off} onChange={() => onChange({ ...state, choice: "member" })} /> {tr("grants.role.member")}</label>
         {allowOwner ? <label><input type="radio" name={`role-${name}`} data-testid="access-role-owner" checked={state.choice === "owner"} aria-disabled={off} onChange={() => onChange({ ...state, choice: "owner" })} /> {tr("grants.role.owner")}</label> : null}
       </fieldset>
-      {state.choice === "owner" ? <p className="req-meta warn" data-testid="access-owner-note">{tr("grants.ownerNote")}</p> : <>
+      {state.choice === "owner" ? <p className="req-meta warn" aria-hidden="true" data-testid="access-owner-note">{tr("grants.ownerNote")}</p> : <>
       <fieldset onKeyDown={moveInChecklist}>
         <legend>{tr("grants.legend.rooms")}</legend>
         {rooms.length === 0 ? <p className="admin-sub">{tr("grants.noRooms")}</p> : rooms.map((c) => (
@@ -73,11 +76,12 @@ export function GrantsPicker({ name, rooms, state, onChange: change, allowOwner 
               <label><input type="checkbox" data-testid="access-agent" checked={state.agents.has(it.id)} aria-disabled={off} onChange={() => onChange({ ...state, agents: toggle(state.agents, it.id) })} /> {it.name}</label>
             ) : <span>{it.name}</span>} />
           )}
-          {state.agents.size > 0 ? <p className="req-meta warn" data-testid="access-agent-note">{tr(state.agents.size === 1 ? "grants.agentNote.one" : "grants.agentNote.many")}</p> : null}
+          {state.agents.size > 0 ? <p className="req-meta warn" aria-hidden="true" data-testid="access-agent-note">{tr(state.agents.size === 1 ? "grants.agentNote.one" : "grants.agentNote.many")}</p> : null}
         </fieldset>
       ) : null}
       {nothing && state.agents.size === 0 ? <p className="req-meta" data-testid="access-nothing">{tr("grants.nothing")}</p> : null}
       </>}
+      <span className="sr-only" role="status" data-testid="access-warning-live">{warning}</span>
     </>
   );
 }
