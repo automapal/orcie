@@ -2755,6 +2755,7 @@
  "qs.label": "跳转到",
  "qs.placeholder": "跳转到房间、智能体、成员或页面",
  "qs.where": "在 {where}",
+ "qs.sep": "，",
  "qs.searching": "正在搜索消息…",
  "qs.none": "没有与“{query}”匹配的结果。",
  "qs.count": {

@@ -18,6 +18,14 @@ export interface SwitchItem {
 const KIND_WORD: Readonly<Record<SwitchItem["kind"], TKey>> = { room: "qs.kind.room", agent: "qs.kind.agent", chat: "qs.kind.chat", person: "qs.kind.person", page: "qs.kind.page", message: "qs.kind.message" };
 const SEARCH_DELAY_MS = 250;
 
+/** An option's parts are separate spans, so a screen reader ran them together ("Eechoin echoecho"). A visually hidden,
+ * localized separator before each later part makes the name read "Echo, Writer, Agent" while the name still comes from the
+ * visible text (no aria-label, so it never drifts from what is shown). [automapal-orcie-fe-4] */
+function Sep() {
+  const tr = useT();
+  return <span className="sr-only">{tr("qs.sep")}</span>;
+}
+
 /** The snippet as text, with the marked ranges wrapped in <mark>. Never markup from the server. */
 function Highlighted({ text, marks }: { text: string; marks: ReadonlyArray<readonly [number, number]> }) {
   const parts: JSX.Element[] = [];
@@ -104,9 +112,9 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
               {i.kind === "room" ? <span className="qs-ico" aria-hidden="true">#</span> : i.kind === "page" ? <span className="qs-ico" aria-hidden="true">›</span> : <Avatar name={i.label} size="sm" />}
               <span className="qs-label">{i.label}</span>
               {i.kind === "message" && i.snippet !== undefined
-                ? <span className="qs-hit">{i.sub ? <span className="qs-where" data-testid="quick-switch-where">{tr("qs.where", { where: i.sub })}</span> : null}<span className="qs-sub qs-snippet"><Highlighted text={i.snippet} marks={i.marks ?? []} /></span></span>
-                : i.sub ? <span className="qs-sub">{i.sub}</span> : null}
-              <span className="qs-kind">{tr(KIND_WORD[i.kind])}</span>
+                ? <span className="qs-hit">{i.sub ? <span className="qs-where" data-testid="quick-switch-where"><Sep />{tr("qs.where", { where: i.sub })}</span> : null}<span className="qs-sub qs-snippet"><Sep /><Highlighted text={i.snippet} marks={i.marks ?? []} /></span></span>
+                : i.sub ? <span className="qs-sub"><Sep />{i.sub}</span> : null}
+              <span className="qs-kind"><Sep />{tr(KIND_WORD[i.kind])}</span>
             </li>
           ))}
         </ul>
