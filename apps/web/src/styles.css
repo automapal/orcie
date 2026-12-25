@@ -1364,6 +1364,14 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
   .profile-form .profile-tabs .chip, .self-edit-actions button, .self-edit-editor input, .self-edit-editor textarea { min-height: 44px; }
   .self-edit-editor textarea { font-size: 14px; }
 }
+/* #224 [automapal-orcie-frontend]: at 390px the hire form's buttons and fields are full touch targets, long labels wrap, and inputs
+   use 16px so iOS doesn't zoom in on focus. */
+@media (max-width: 640px) {
+  .form-actions button { height: auto; min-height: 44px; }
+  .hire-form input:not([type="checkbox"]):not([type="radio"]), .hire-form select, .hire-form textarea { min-height: 44px; font-size: 16px; box-sizing: border-box; max-width: 100%; }
+  .hire-form .label-text { white-space: normal; }
+  .hire-preview summary, .profile-form details.instructions > summary { padding-block: 12px; } /* keeps the disclosure marker (no display change) */
+}
 
 /* D58(d)/D62: why an agent's browser can't be used right now, under the header's status line. */
 .chat-status.browser-note { color: var(--warn-text); font-size: 12px; margin-top: 2px; }
