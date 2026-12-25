@@ -36,6 +36,23 @@ test("finds x.js, x.d.ts and their maps beside x.ts or x.tsx, in src, test and t
   } finally { rmSync(dir, { recursive: true }); }
 });
 
+test("apps/* is scanned like packages/*", () => {
+  const { dir } = fixture();
+  const web = join(dir, "apps", "web");
+  for (const d of ["src/ui", "test"]) mkdirSync(join(web, d), { recursive: true });
+  for (const f of ["src/ui/App.tsx", "test/app.test.tsx", "src/ui/App.js", "test/app.test.js"]) writeFileSync(join(web, f), "");
+  try {
+    assert.deepEqual(findStray(dir).map((f) => relative(dir, f)).sort(), ["apps/web/src/ui/App.js", "apps/web/test/app.test.js"]);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test("a repo with only apps/ (no packages/) is still scanned", () => {
+  const dir = mkdtempSync(join(tmpdir(), "stray-js-"));
+  mkdirSync(join(dir, "apps/web/src"), { recursive: true });
+  for (const f of ["src/a.ts", "src/a.js"]) writeFileSync(join(dir, "apps/web", f), "");
+  try { assert.deepEqual(findStray(dir).map((f) => relative(dir, f)), ["apps/web/src/a.js"]); } finally { rmSync(dir, { recursive: true }); }
+});
+
 test("node_modules and dist are not looked at", () => {
   const { dir, pkg } = fixture();
   mkdirSync(join(pkg, "src/node_modules"), { recursive: true });

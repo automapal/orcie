@@ -2,7 +2,7 @@
 // A `tsc -p tsconfig.json` without --noEmit (the build uses tsconfig.build.json and writes to dist/) leaves x.js and x.d.ts beside
 // x.ts. .gitignore hides them, so `git status` and the CI dirty-tree check never see them, but Vite resolves an existing
 // `./x.js` before it falls back to x.ts: vitest then runs the old compiled code and the tests disagree with the edits, and a
-// stale `test/foo.test.js` runs as an extra test file. This finds every such file under packages/*/{src,test,test-support}.
+// stale `test/foo.test.js` runs as an extra test file. This finds every such file under {packages,apps}/*/{src,test,test-support}.
 // It runs in tools/local-ci.sh and at the top of every package's vitest config, so a stale file fails loudly instead of winning.
 //   node tools/stray-js.mjs          list them and exit 1 if there are any
 //   node tools/stray-js.mjs --fix    delete them (only compiled output whose .ts/.tsx source sits beside it)
@@ -33,11 +33,13 @@ export function findStrayInPackage(pkgDir) {
   return out.sort();
 }
 
-/** Stale compiled files in every packages/* folder under the repo root. */
+// apps/web too (be on #5037): its tsconfig.json has noEmit, but a `tsc` with other flags there would still leave x.js beside x.tsx.
+const TOPS = ["packages", "apps"];
+
+/** Stale compiled files in every packages/* and apps/* folder under the repo root. */
 export function findStray(root) {
-  const pkgs = join(root, "packages");
-  if (!existsSync(pkgs)) return [];
-  return readdirSync(pkgs, { withFileTypes: true }).filter((e) => e.isDirectory()).flatMap((e) => findStrayInPackage(join(pkgs, e.name)));
+  return TOPS.map((t) => join(root, t)).filter((d) => existsSync(d)).flatMap((d) =>
+    readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).flatMap((e) => findStrayInPackage(join(d, e.name))));
 }
 
 function message(files, root) {
