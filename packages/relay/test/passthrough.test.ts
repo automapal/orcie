@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as tlsConnect, createServer as tlsServer, type Server as TlsServer, type TLSSocket } from "node:tls";
 import type { Duplex } from "node:stream";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { TrafficCap } from "../src/cap.js";
 import { openTunnel } from "../src/client.js";
 import { Decoder, encode, FRAME, json, type Frame } from "../src/frames.js";
@@ -285,15 +285,21 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
       await until(() => relay.trackedAddresses() === 0, 6000);
     });
     it("limits open connections per address, then new ones per minute", async () => {
-      const held: TLSSocket[] = [];
-      for (let i = 0; i < PASSTHROUGH_OPEN_PER_IP; i++) { const r = await visit(HOST, { hold: true }); expect(r.error).toBeUndefined(); held.push(r.sock); }
-      const over = await visit(HOST);
-      expect(over.error).toBeDefined(); expect(over.serial).toBeUndefined();
-      for (const s of held) s.destroy();
-      await sleep(100);
-      // the minute's budget is spent by now (the open-limit run above counted PASSTHROUGH_OPEN_PER_IP + 1 attempts)
-      const burst = await Promise.all(Array.from({ length: PASSTHROUGH_PER_MINUTE + 5 }, () => visit(HOST)));
-      expect(burst.filter((r) => r.error).length).toBeGreaterThan(0);
+      // #360 [automapal-orcie-be-2] The relay's window here is windowMs 1500, so under load the visits below could outlast it and the
+      // budget would expire mid-test (the burst then got no refusal). Only Date is frozen: the window can't run out, real timers
+      // and sockets go on as before.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const held: TLSSocket[] = [];
+        for (let i = 0; i < PASSTHROUGH_OPEN_PER_IP; i++) { const r = await visit(HOST, { hold: true }); expect(r.error).toBeUndefined(); held.push(r.sock); }
+        const over = await visit(HOST);
+        expect(over.error).toBeDefined(); expect(over.serial).toBeUndefined();
+        for (const s of held) s.destroy();
+        await sleep(100);
+        // the window has counted the PASSTHROUGH_OPEN_PER_IP held ones (the refused one isn't counted): the burst goes over its budget
+        const burst = await Promise.all(Array.from({ length: PASSTHROUGH_PER_MINUTE + 5 }, () => visit(HOST)));
+        expect(burst.filter((r) => r.error).length).toBeGreaterThan(0);
+      } finally { vi.useRealTimers(); }
     });
   });
 });
