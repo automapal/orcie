@@ -37,9 +37,15 @@ export const LAN_TEXT = {
 /** #182: the doctor's `lan-https` row (no row: the server doesn't report it, so nothing is shown). */
 function LanHttps({ check }: { check: DoctorCheck }) {
   const w = doctorWords(check);
+  // Next 1 [automapal-orcie-fe-3]: the level is said, not only shown by color (the same named mark as the Doctor panel), and
+  // the fix line starts with "Fix: " as it does there.
+  const level = check.level === "ok" ? "ok" : check.level === "warn" ? "warn" : "fail";
   return <div className={`lan-https doctor-check ${check.level}`} data-testid="lan-https" data-level={check.level} data-code={check.code}>
-    <p>{LAN_TEXT.https(w.detail)}</p>
-    {check.level !== "ok" && w.fix ? <p className="admin-sub" data-testid="lan-https-fix">{withCode(w.fix)}</p> : null}
+    <span className="doctor-mark" role="img" data-testid="lan-https-mark" aria-label={t(`doctor.level.${level}`)}>{level === "ok" ? "✓" : level === "warn" ? "!" : "✕"}</span>
+    <div className="doctor-body">
+      <p>{LAN_TEXT.https(w.detail)}</p>
+      {check.level !== "ok" && w.fix ? <p className="admin-sub" data-testid="lan-https-fix">{t("doctor.fix")}{withCode(w.fix)}</p> : null}
+    </div>
   </div>;
 }
 
@@ -74,15 +80,16 @@ export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => 
       : !lan ? <p className="admin-sub" role="status" data-testid="lan-loading">{t("common.loading")}</p>
       : <div data-testid={lan.on ? "lan-on" : "lan-off"}>
         {lan.on && lan.httpsLink ? <div data-testid="lan-https-link">
-          <p>{LAN_TEXT.httpsLink}</p>
-          <ul className="lan-list"><li><code>{lan.httpsLink}</code></li></ul>
+          {/* Next 1 [automapal-orcie-fe-3]: each list is named by the line that introduces it. */}
+          <p id="lan-https-link-label">{LAN_TEXT.httpsLink}</p>
+          <ul className="lan-list" aria-labelledby="lan-https-link-label"><li><code>{lan.httpsLink}</code></li></ul>
         </div> : null}
         {!lan.on ? <p>{LAN_TEXT.off}</p> : lan.addresses.length === 0 ? (lan.httpsLink ? null : <p>{LAN_TEXT.noAddress}</p>) : lan.httpsLink ? <>
-          <p className="admin-sub">{LAN_TEXT.otherAddresses}</p>
-          <ul className="lan-list" data-testid="lan-addresses">{lan.addresses.map((a) => <li key={a}><code>{a}</code></li>)}</ul>
+          <p className="admin-sub" id="lan-addresses-label">{LAN_TEXT.otherAddresses}</p>
+          <ul className="lan-list" data-testid="lan-addresses" aria-labelledby="lan-addresses-label">{lan.addresses.map((a) => <li key={a}><code>{a}</code></li>)}</ul>
         </> : <>
-          <p>{LAN_TEXT.on(lan.port)}</p>
-          <ul className="lan-list" data-testid="lan-addresses">{lan.addresses.map((a) => <li key={a}><code>{a}</code></li>)}</ul>
+          <p id="lan-addresses-label">{LAN_TEXT.on(lan.port)}</p>
+          <ul className="lan-list" data-testid="lan-addresses" aria-labelledby="lan-addresses-label">{lan.addresses.map((a) => <li key={a}><code>{a}</code></li>)}</ul>
         </>}
         {lan.on && lan.names.length > 0 ? <p data-testid="lan-names">{LAN_TEXT.names} {lan.names.join(", ")}</p> : null}
         {lan.on && lan.skipped.length > 0 ? <p className="admin-sub" data-testid="lan-skipped">{LAN_TEXT.skipped} {lan.skipped.map((k) => `${k.iface} (${k.why})`).join(", ")}</p> : null}
