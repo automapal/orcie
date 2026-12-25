@@ -2974,7 +2974,7 @@
  "ext.link.cli": "Agent",
  "ext.link.once": "The code works once and ends in 10 minutes. The token is saved on that machine and is never shown here.",
  "ext.link.waiting": "Waiting for it to link. Time left:",
- "ext.link.left": "Time left",
+ "ext.link.waitingSr": "Waiting for it to link.",
  "ext.link.linked": "{name} is linked.",
  "ext.link.lastSeen": "Last seen {when}.",
  "ext.link.expired": "The code expired.",
