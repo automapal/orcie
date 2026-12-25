@@ -1,6 +1,6 @@
 import { noticeAction, noticeActionLabel, type NoticeAction } from "./noticeActions";
 import { copyText } from "./copyText";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { RelaxedHere } from "./CallDetail";
 import { Avatar, hueOf } from "./Avatar";
 import { MessageText } from "./MessageText";
@@ -21,6 +21,7 @@ import type { ActivityEntry } from "./contract";
 import { UntrustedReplyMark } from "./ConnectedAgents";
 import { TrustMark } from "./TrustMark";
 import { useFocusAfter } from "./focusAfter";
+import { useBusy } from "./busy";
 
 // As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
 const roleWord = (r: MessageView["senderRole"]): string => (r === "member" ? t("msg.role.member") : "");
@@ -72,6 +73,9 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   const showTainted = isOwner && m.tainted === true && !relaxed && !fromService; // D134: no warning while relaxed here
   const [touchOpen, setTouchOpen] = useState(false);
   const [copied, setCopied] = useState<"text" | "link" | undefined>(undefined);
+  // Lead #375 [automapal-orcie-fe-3]: what a copy did is said in a status that is always there (a button's new name isn't read).
+  const [copyNote, setCopyNote] = useState("");
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const system = m.senderRole === "system";
   const action = system ? noticeAction(m as { noticeCode?: string; noticeAgentId?: unknown }, isOwner) : undefined;
@@ -90,7 +94,11 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
 
   async function copy(what: "text" | "link") {
     const value = what === "text" ? m.text : new URL(formatLocation({ kind: "conversation", id: m.conversationId, seq: m.seq }), window.location.origin).href;
-    if (await toClipboard(value)) { setCopied(what); setTimeout(() => setCopied(undefined), 1500); }
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    if (await toClipboard(value)) {
+      setCopied(what); setCopyNote(t(what === "text" ? "msg.copiedText" : "msg.copiedLink"));
+      copyTimer.current = setTimeout(() => { setCopied(undefined); setCopyNote(""); }, 1500);
+    } else { setCopied(undefined); setCopyNote(t("msg.copyFailed")); }
   }
   const startPress = () => { press.current = setTimeout(() => setTouchOpen(true), LONG_PRESS_MS); };
   const endPress = () => { if (press.current) clearTimeout(press.current); };
@@ -104,7 +112,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
     document.addEventListener("touchstart", outside, true);
     return () => { window.removeEventListener("scroll", close, true); document.removeEventListener("touchstart", outside, true); };
   }, [touchOpen]);
-  useEffect(() => () => { if (press.current) clearTimeout(press.current); }, []);
+  useEffect(() => () => { if (press.current) clearTimeout(press.current); if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
 
   const classes = ["post", showHeader ? "post-lead" : "post-follow", `from-${m.senderRole}`, focused ? "post-focused" : "", touchOpen ? "post-actions-open" : ""].filter(Boolean).join(" ");
   return (
@@ -189,6 +197,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
           ) : null}
           <button type="button" data-testid="copy-text" onClick={() => void copy("text")}>{copied === "text" ? tr("common.copied") : tr("msg.copyText")}</button>
           <button type="button" data-testid="copy-link" onClick={() => void copy("link")}>{copied === "link" ? tr("common.copied") : tr("msg.copyLink")}</button>
+          <span className="sr-only" role="status" data-testid="copy-status">{copyNote}</span>
         </div>
       ) : null}
     </li>
@@ -203,16 +212,22 @@ export function DeliveryState({ m, onRetry, onDelete }: { m: MessageView; onRetr
   const tr = useT();
   const [busy, setBusy] = useState<"retry" | "delete" | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
-  // #269 [automapal-orcie-fe-3]: the button is disabled while it works; on a refusal focus goes back to it.
+  // #269 [automapal-orcie-fe-3]: on a refusal focus goes back to the button. Lead #375: while it works the button stays
+  // focusable (aria-disabled, not disabled, which dropped focus to the page), a second press does nothing (a ref, so even a
+  // press before the next render), and a status that is always there says what is happening.
   const box = useRef<HTMLDivElement>(null);
   const focusAfter = useFocusAfter(box);
+  const { start, end, isBusy } = useBusy();
+  const reasonId = useId();
   const act = (kind: "retry" | "delete", f: (m: MessageView) => Promise<void>) => {
+    if (isBusy()) return;
     if (kind === "delete" && !window.confirm(t("delivery.confirmDelete"))) return;
+    if (!start()) return;
     setBusy(kind); setError(undefined);
     f(m).catch((e: unknown) => {
       setError(lanPowerText(e) ?? lanRefusalText(e) ?? (e instanceof Error && e.message ? e.message : tryAgainText(e)));
       focusAfter({ testid: `delivery-${kind}` });
-    }).finally(() => setBusy(undefined));
+    }).finally(() => { end(); setBusy(undefined); });
   };
   if (m.delivery === "pending") return (
     <div className="post-delivery" data-testid="delivery-pending" role="status"><Icon name="clock" /><span>{tr("delivery.sending")}</span></div>
@@ -221,10 +236,11 @@ export function DeliveryState({ m, onRetry, onDelete }: { m: MessageView; onRetr
   const canRetry = m.deliveryFailure !== undefined && retriable(m.deliveryFailure);
   return (
     <div ref={box} className="post-delivery post-unsent" data-testid="delivery-failed" data-failure={m.deliveryFailure ?? ""}>
-      <span role="alert" className="pending-reason" data-testid="delivery-reason">{why ? tr("pending.notSentWhy", { why }) : tr("pending.notSent")}</span>
-      {canRetry && onRetry ? <button type="button" data-testid="delivery-retry" disabled={busy !== undefined} onClick={() => act("retry", onRetry)}>{busy === "retry" ? tr("pending.sending") : tr("common.retry")}</button> : null}
-      {onDelete ? <button type="button" data-testid="delivery-delete" disabled={busy !== undefined} onClick={() => act("delete", onDelete)}>{busy === "delete" ? tr("delivery.deleting") : tr("common.delete")}</button> : null}
+      <span role="alert" className="pending-reason" data-testid="delivery-reason" id={reasonId}>{why ? tr("pending.notSentWhy", { why }) : tr("pending.notSent")}</span>
+      {canRetry && onRetry ? <button type="button" data-testid="delivery-retry" aria-disabled={busy !== undefined} aria-describedby={reasonId} onClick={() => act("retry", onRetry)}>{busy === "retry" ? tr("pending.sending") : tr("common.retry")}</button> : null}
+      {onDelete ? <button type="button" data-testid="delivery-delete" aria-disabled={busy !== undefined} aria-describedby={reasonId} onClick={() => act("delete", onDelete)}>{busy === "delete" ? tr("delivery.deleting") : tr("common.delete")}</button> : null}
       {error ? <span className="error" role="alert" data-testid="delivery-error">{error}</span> : null}
+      <span className="sr-only" role="status" data-testid="delivery-status">{busy === "retry" ? tr("delivery.retryingStatus") : busy === "delete" ? tr("delivery.deletingStatus") : ""}</span>
     </div>
   );
 }

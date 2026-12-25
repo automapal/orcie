@@ -1,7 +1,7 @@
 // D78: invite someone by email before they ask. The invite carries the grants the owner chose, so it uses the same picker as an
 // approval, starting with nothing ticked. Email addresses are the owner's own typing or Google text: shown as plain text only.
 // The backend enforces everything (two-step, one open invite per email, grants must exist); this page asks for the right thing.
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { tryAgainText } from "./notEncrypted";
 import { copyText } from "./copyText";
 import { ApiError, SignedOutError, type Api, type InviteRow } from "./api";
@@ -59,11 +59,15 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
   }, [api, onSignedOut]);
   useEffect(() => { void load(); }, [load]);
 
+  // #235 [automapal-orcie-fe]: set before the re-render that marks the page busy, so the revoke confirm turns back a press
+  // that lands while another change is still out (it is aria-disabled, not disabled, so focus stays on it).
+  const going = useRef(false);
   async function run(f: () => Promise<unknown>) {
+    going.current = true;
     setBusy(true); setError(undefined);
     try { await f(); await load(); return true; }
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(inviteErrorText(e)); if (e instanceof ApiError && (e.code === "invite_used" || e.code === "invite_not_open")) { setEditing(undefined); await load(); } } return false; }
-    finally { setBusy(false); }
+    finally { going.current = false; setBusy(false); }
   }
   async function create(ev: FormEvent) {
     ev.preventDefault();
@@ -126,8 +130,9 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
                 <div className="admin-actions">
                   {i.grants && confirming !== i.id ? <button type="button" data-testid="invite-edit" disabled={busy} onClick={() => { setError(undefined); setEditing(i.id); focusAfter(inRow(i.id, `access-role-${i.grants?.choice ?? "member"}`)); }}>{tr("people.invite.edit")}</button> : null}
                   {confirming === i.id
-                    ? <InlineConfirm ask={tr("people.invite.revokeAsk", { email: i.email })} cancelTestid="invite-revoke-cancel" onCancel={() => { setConfirming(undefined); focusAfter(inRow(i.id, "invite-revoke")); }}>
-                        <button type="button" className="danger" data-testid="invite-revoke-confirm" disabled={busy} onClick={() => {
+                    ? <InlineConfirm ask={tr("people.invite.revokeAsk", { email: i.email })} cancelTestid="invite-revoke-cancel" busy={busy} onCancel={() => { setConfirming(undefined); focusAfter(inRow(i.id, "invite-revoke")); }}>
+                        <button type="button" className="danger" data-testid="invite-revoke-confirm" aria-disabled={busy} onClick={() => {
+                          if (going.current) return;
                           setConfirming(undefined);
                           void run(() => api.deleteInvite(i.id)).then((ok) => focusAfter(ok ? { testid: "invite-new" } : inRow(i.id, "invite-revoke")));
                         }}>{tr("people.revoke")}</button></InlineConfirm>

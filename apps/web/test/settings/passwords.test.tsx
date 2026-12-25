@@ -406,7 +406,7 @@ describe("Passwords: code-host tokens (D66)", () => {
   });
   it("tells the owner the HR agent and outside agents can't have one, and that GitHub needs a token", () => {
     expect(vaultErrorText(new ApiError(400, "grant_not_eligible"))).toContain("HR agent");
-    expect(vaultErrorText(new ApiError(400, "token_scope"))).toContain("limited to one repository");
+    expect(vaultErrorText(new ApiError(400, "token_scope"))).toContain("limited to the repositories it needs");
     expect(vaultErrorText(new ApiError(400, "token_scope"))).toContain("Only select repositories");
     expect(vaultErrorText(new ApiError(400, "not_a_token"))).toContain("not the account password");
   });
@@ -464,6 +464,24 @@ describe("Passwords: code-host tokens (D66)", () => {
     expect(scope("scopes")).toBe("This GitLab token can't be given to an agent with sudo: its scopes are wider than read_repository, write_repository and read_api. Create one with only those (or allow api above).");
     for (const [r, w] of [["ok", "passed"], ["pending", "not checked yet"], ["personal", "personal token"], ["inactive", "revoked"], ["rejected", "doesn't accept"], ["unreachable", "couldn't reach"], ["unverified", "didn't show"]])
       expect(sudoCheckText(r as never), r).toContain(w);
+  });
+  // [automapal-orcie-fe-2] #353: the refusal said "limited to one repository" and read as "one agent, one repo".
+  // It must allow several repositories (never all), name GitLab project/group tokens (the not_allowed case on a GitLab host) and say why.
+  it("#353: the token_scope refusal allows several repositories, names GitLab project or group tokens, and says why", () => {
+    const scope = (reason?: string) => vaultErrorText(new ApiError(400, "token_scope", undefined, undefined, undefined, reason ? { tokenScope: reason as never } : undefined));
+    for (const text of [scope(), scope("not_allowed")]) {
+      expect(text).not.toContain("one repository");
+      expect(text).toContain("one or several, but never all");
+      expect(text).toContain("github_pat_");
+      expect(text).toContain("project or group access token, not a personal one");
+      expect(text).toContain("as root it can read the token");
+    }
+    const z = zh["passwords.err.tokenScope"];
+    expect(z).not.toContain("一个仓库");
+    expect(z).toContain("一个或多个");
+    expect(z).toContain("不要选全部");
+    expect(z).toContain("项目或群组访问令牌");
+    expect(z).toContain("root 身份可以读取令牌");
   });
   it("#1017: reads the api choice and the check from the server, and edits the api choice alone", async () => {
     expect(normalizeVaultEntry({ ...code("gl", { host: "10.0.0.5:8443" }), allowApi: true, sudoCheck: "ok" })).toMatchObject({ host: "10.0.0.5:8443", allowApi: true, sudoCheck: "ok" });
