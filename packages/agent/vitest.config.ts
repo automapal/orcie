@@ -1,4 +1,8 @@
 import { defineConfig } from "vitest/config";
+import { assertNoStrayJs } from "../../tools/stray-js.mjs";
+
+// A stale src/x.js from a stray tsc run would be imported instead of src/x.ts; refuse to run (lead #294, tools/stray-js.mjs).
+assertNoStrayJs(import.meta.url);
 
 // 15 s per test and hook (the default is 5 s): release runs load the machine and tests that start real processes (ffmpeg, a fake
 // CLI) went past 5 s, holding 0.1.105-0.1.107. A deadline, not a speed. Tests that check timing keep their own explicit limits.
