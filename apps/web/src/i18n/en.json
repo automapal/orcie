@@ -1170,7 +1170,7 @@
  "passwords.err.notFound": "That password isn't there any more. It may have been removed in another tab.",
  "passwords.err.unavailable": "The password vault can't be opened right now. The Orcie log on the computer running Orcie says why.",
  "passwords.external": "Agents that run on other computers can't be given passwords.",
- "passwords.err.tokenScope": "An agent with sudo can only be given a GitHub fine-grained token (it starts with github_pat_), limited to one repository. As root it could read the token, and a classic token reaches every repository of the account. When you create it on GitHub, under Repository access choose “Only select repositories” and pick just the one it needs: a github_pat_ token can still be set to all repositories.",
+ "passwords.err.tokenScope": "An agent with sudo can be given only a token limited to the repositories it needs, because as root it can read the token. On GitHub, use a fine-grained token (it starts with github_pat_): under Repository access choose “Only select repositories” and pick the ones it needs, one or several, but never all. On a GitLab host, use a project or group access token, not a personal one; Orcie checks it with the GitLab server.",
  "passwords.err.notEligible": "The HR agent and agents that run on other computers can't be given a code-host token.",
  "passwords.err.siteRequired": "Enter the sign-in site: the page where you type this password, starting with https://. A saved site can be changed but not removed.",
  "passwords.err.badRequest": "Orcie didn't accept that. Check the name, the account and the site (it must start with https://), then try again.",

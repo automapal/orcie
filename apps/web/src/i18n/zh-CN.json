@@ -1150,7 +1150,7 @@
  "passwords.err.notFound": "这个密码已不存在。它可能已在另一个标签页中被删除。",
  "passwords.err.unavailable": "密码库暂时无法打开。运行 Orcie 的电脑上的 Orcie 日志会说明原因。",
  "passwords.external": "在其他电脑上运行的智能体不能获得密码。",
- "passwords.err.tokenScope": "有 sudo 的智能体只能获得仅限一个仓库的 GitHub 细粒度令牌（以 github_pat_ 开头）。它以 root 身份可以读取令牌，而经典令牌能访问该账户的所有仓库。在 GitHub 上创建时，请在 Repository access 下选择“Only select repositories”，只选它需要的那一个：github_pat_ 令牌也可以被设为访问所有仓库。",
+ "passwords.err.tokenScope": "有 sudo 的智能体只能获得仅限于它所需仓库的令牌，因为它以 root 身份可以读取令牌。在 GitHub 上，请使用细粒度令牌（以 github_pat_ 开头）：在 Repository access 下选择“Only select repositories”，选出它需要的仓库，一个或多个都可以，但不要选全部。在 GitLab 服务器上，请使用项目或群组访问令牌，不要用个人令牌；Orcie 会向 GitLab 服务器核验。",
  "passwords.err.notEligible": "HR 智能体和在其他电脑上运行的智能体不能获得代码托管令牌。",
  "passwords.err.siteRequired": "请输入登录网站：你输入这个密码的页面，以 https:// 开头。已保存的网站可以更改，但不能删除。",
  "passwords.err.badRequest": "Orcie 未接受这些内容。请检查名称、账户和网站（必须以 https:// 开头），然后重试。",
