@@ -4,7 +4,7 @@ import { ECHO_DM, signInAsOwner } from "./helpers";
 
 // [automapal-orcie-fe-3] a11y pass on the Needs-you security notices, the D119 leave-shared dialog and the DeepSeek key card
 // (SecretInput), at 1280 and 390, light and dark, in English and 简体中文. While an answer is on its way the pressed button keeps
-// focus (aria-disabled, not disabled); the secret field is described by its hidden-state hint and, once refused, by the
+// focus (aria-disabled, not disabled); the secret field is described by its hidden-state hint and, once refused, first by the
 // error; the dialog is named and described and says it is busy in a status line. If ORCIE_AXE names an axe.min.js file, each
 // state is also checked with axe (WCAG 2.2 AA plus best practice, color-contrast included). Server answers are held or mocked.
 test.use({ bypassCSP: true });
@@ -118,7 +118,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) for (const lang of ["en
       await put.release((r) => r.fulfill({ status: 400, json: { code: "invalid_key" } }));
       const err = page.getByTestId("deepseek-key-error");
       await expect(err).toBeVisible();
-      await expect(field).toHaveAccessibleDescription(new RegExp(`${TEXT[lang].hint}.*${(await err.textContent())!.trim().slice(0, 8).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+      await expect(field).toHaveAccessibleDescription(new RegExp(`${(await err.textContent())!.trim().slice(0, 8).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*${TEXT[lang].hint}`));
       await axeClean(page, `${at} key refused`);
       expect(await overflow(page), at).toBeLessThanOrEqual(0);
     });
