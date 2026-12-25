@@ -28,8 +28,17 @@ function pathWith(extra: string[] = []) {
   return b;
 }
 
+// #4857 [automapal-orcie-be-4]: a release binary prints its RELEASE ("<version>\n<full commit>") for `--release`, and its short
+// commit in --version; install.sh writes that RELEASE beside it, so Orcie's buildId (version+commit) is the package's.
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+/** A stand-in single binary: `pre` runs first; `release` false is one built before `--release` (exits 2 as unknown flags do). */
+function binary(o: { pre?: string; release?: boolean; version?: string } = {}) {
+  const rel = o.release === false ? `echo "orcie: unknown option --release" >&2; exit 2` : `printf '%s\\n%s\\n' "${V}" "${COMMIT}"`;
+  return `#!/bin/sh\n${o.pre ?? ""}case "$1" in --release) ${rel} ;; --version) echo "${o.version ?? `orcie ${V} (built from ${COMMIT.slice(0, 7)})`}" ;; *) echo binary ;; esac\n`;
+}
+
 /** The release's two kinds of asset: the package tarball (RELEASE + orcie) and a stand-in single binary. */
-function assets(into: string, binBody = "#!/bin/sh\necho binary\n") {
+function assets(into: string, binBody = binary()) {
   const work = tmp("p643-build-"), pkg = join(work, `orcie-${V}`);
   mkdirSync(pkg); writeFileSync(join(pkg, "RELEASE"), `${V}\n`); writeFileSync(join(pkg, "orcie"), "#!/bin/sh\necho package\n"); chmodSync(join(pkg, "orcie"), 0o755);
   mkdirSync(into, { recursive: true });
@@ -69,8 +78,32 @@ describe("#643 install.sh from GitHub", { timeout: 60_000 }, () => {
     expect(r.out).not.toContain("deprecated"); // #643 step 4: only the package path warns [automapal-orcie-be-4]
     expect(r.launcher).not.toContain("PATH=");
     expect(r.launcher).toContain(`exec "${join(r.home, "install", "releases", V, "orcie")}" "$@"`); // the line installed_version and upgrade read
-    expect(readFileSync(join(r.home, "install", "releases", V, "RELEASE"), "utf8")).toBe(`${V}\n`);
+    expect(readFileSync(join(r.home, "install", "releases", V, "RELEASE"), "utf8")).toBe(`${V}\n${COMMIT}\n`); // #4857: with the commit
     expect(existsSync(join(r.home, "install", "node"))).toBe(false);
+  });
+
+  // #4857 [automapal-orcie-be-4]: RELEASE held only the version, so Orcie had no buildId and `orcie up` said "install is damaged".
+  it("a binary built before --release: RELEASE gets the short commit from --version", () => {
+    const r = install({ ORCIE_RELEASES: github({ binSum: "right", binBody: binary({ release: false }) }) });
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(join(r.home, "install", "releases", V, "RELEASE"), "utf8")).toBe(`${V}\n${COMMIT.slice(0, 7)}\n`);
+    expect(r.ran).toBe("binary");
+  });
+
+  it("a binary whose --release is for another version: falls back to --version's commit", () => {
+    const other = binary({ pre: `[ "$1" = --release ] && { printf '9.9.9\\n${"f".repeat(40)}\\n'; exit 0; }\n` });
+    const r = install({ ORCIE_RELEASES: github({ binSum: "right", binBody: other }) });
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(join(r.home, "install", "releases", V, "RELEASE"), "utf8")).toBe(`${V}\n${COMMIT.slice(0, 7)}\n`);
+  });
+
+  it("a binary that names no commit at all: exit 1, nothing installed", () => {
+    const r = install({ ORCIE_RELEASES: github({ binSum: "right", binBody: binary({ release: false, version: `orcie ${V}` }) }) });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("the single binary doesn't say which commit it was built from. Nothing installed.");
+    expect(r.ran).toBeUndefined();
+    expect(existsSync(join(r.home, "install", "releases", V))).toBe(false);
+    expect(existsSync(join(r.home, "install", "releases", `${V}.new`))).toBe(false);
   });
 
   it("refuses a binary that doesn't match its .sha256, installing nothing (no quiet switch to the package)", () => {
@@ -103,7 +136,7 @@ describe("#643 install.sh: a single binary that can't start here", { timeout: 60
   const LIBATOMIC = "error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory";
   function needsLibatomic() {
     const d = tmp("p643-lib-"), marker = join(d, "libatomic"), log = join(d, "apt.log"), fb = join(d, "fakebin");
-    const binBody = `#!/bin/sh\n[ -f "${marker}" ] || { echo "$0: ${LIBATOMIC}" >&2; exit 127; }\necho binary\n`;
+    const binBody = binary({ pre: `[ -f "${marker}" ] || { echo "$0: ${LIBATOMIC}" >&2; exit 127; }\n` });
     mkdirSync(fb);
     return { marker, log, fb, binBody, apt: (body: string) => writeFileSync(join(fb, "apt-get"), `#!/bin/sh\necho "$*" >> "${log}"\n${body}`, { mode: 0o755 }) };
   }
