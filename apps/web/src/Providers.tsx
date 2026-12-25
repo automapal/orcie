@@ -170,7 +170,8 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
       <div className="provider-signin openai-signin" data-testid={`provider-signin-flow-${provider.id}`} onKeyDown={onEscape(() => void cancel())}>
         <p className="provider-step-lead">{tr("settings.providers.chatgpt.lead", { time: timeOf(flow.expiresAt) })}</p>
         <p className="provider-code-row">
-          <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`} aria-label={shown ? undefined : tr("settings.providers.chatgpt.codeHidden")}>{shown ? flow.userCode : "••••-•••••"}</code>
+          <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`}>{shown ? flow.userCode
+            : <><span aria-hidden="true">••••-•••••</span><span className="sr-only">{tr("settings.providers.chatgpt.codeHidden")}</span></>}</code>
           <button type="button" className="link" data-testid={`provider-signin-show-${provider.id}`} onClick={() => setShown((s) => !s)}>{tr(shown ? "settings.providers.chatgpt.hideCode" : "settings.providers.chatgpt.showCode")}</button>
         </p>
         <div className="row"><button type="button" className="primary" data-testid={`provider-signin-go-${provider.id}`} onClick={go}>{tr("settings.providers.chatgpt.go")}</button></div>
@@ -180,7 +181,9 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
           <li>{rich(tr("settings.providers.chatgpt.step3"), { state: <strong>{tr("settings.providers.state.signedIn")}</strong> })}</li>
         </ol>
         <p className="admin-sub">{rich(tr("settings.providers.chatgpt.otherDevice"), { link: <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer" data-testid={`provider-signin-link-${provider.id}`}>{flow.verificationUrl.replace(/^https:\/\//, "")}</a> })}{" "}
-          <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>{tr(copied ? "common.copied" : "settings.providers.chatgpt.copyCode")}</button></p>
+          <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>{tr(copied ? "common.copied" : "settings.providers.chatgpt.copyCode")}</button>
+          {/* #232 [automapal-orcie-fe]: a live region says the code was copied; a button label change is not announced. */}
+          <span className="sr-only" role="status" data-testid={`provider-signin-copied-${provider.id}`}>{copied ? tr("common.copied") : ""}</span></p>
         <p className="admin-sub" role="status" data-testid={`provider-signin-waiting-${provider.id}`}>{tr("settings.providers.chatgpt.waiting")}</p>
         <button type="button" data-testid={`provider-signin-cancel-${provider.id}`} onClick={() => void cancel()}>{tr("settings.providers.cancel")}</button>
       </div>
@@ -211,7 +214,8 @@ function CopyCommand({ cmd, testId }: { cmd: string; testId: string }) {
     <span className="so-cmd"><code data-testid={`${testId}-cmd`}>{cmd}</code>
       <button type="button" className="so-copy" data-testid={`${testId}-copy`}
         onClick={() => { copyText(cmd).then(() => setCopied("yes"), () => setCopied("no")).finally(() => setTimeout(() => setCopied(""), 2000)); }}>
-        {tr(copied === "yes" ? "common.copied" : "common.copy")}</button></span>
+        {tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
+      <span className="sr-only" role="status" data-testid={`${testId}-copied`}>{copied === "yes" ? tr("common.copied") : ""}</span></span>
   );
 }
 

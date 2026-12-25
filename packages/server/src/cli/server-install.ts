@@ -257,7 +257,8 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
   })) && !loaded) say("The browser profile was not loaded; agents answer with their browser off.");
 
   // (5) the D86 headless steps, as the service user: AI sign-in, the build check, and the name when given
-  const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", ...DROP_ENV, `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
+  // #194: the first-run server (`setup` ends with `up`) runs with the env file's disk switch, not with limits the box can't hold.
+  const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", ...DROP_ENV, `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", ...(noDisk === undefined ? [] : ["ORCIE_DISK_LIMIT=0"]), `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
   await io.run("systemctl", ["stop", "orcie.service"]); // a re-run on a live install: the watchdog must not run beside the first-run steps
   say("\nNow the first-run steps, as the orcie user (AI sign-in, then the name and two-step)...");
   if ((await asUser(["setup", "--docker", `--port=${port}`, ...(flags.yes ? ["--yes"] : [])])).code !== 0) { say("Setup as orcie did not finish. The service is not started; fix the message above and run this command again."); return 1; }

@@ -186,6 +186,9 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(bare.files.get(SERVER_ENV_FILE)).toBe(serverEnvFile(8088, "default", false));
     expect(bare.files.get(SERVER_ENV_FILE)).toContain("ORCIE_DISK_LIMIT=0\n");
     expect(bare.out.join("\n")).toMatch(/per-agent disk limits are off: this kernel has no loop device/);
+    // The first run (setup, which ends with `up`) gets the switch too; a box with loop support doesn't. [automapal-orcie-be-4]
+    expect(bare.ran.find((c) => c.endsWith("setup --docker --port=8088 --yes"))).toContain(" ORCIE_DISK_LIMIT=0 ");
+    expect(on.ran.find((c) => c.endsWith("setup --docker --port=8088 --yes"))).not.toContain("ORCIE_DISK_LIMIT");
     const rootless = world();
     const run = rootless.io.run;
     (rootless.io as { run: ServerIo["run"] }).run = async (c, a) => c.endsWith("docker") && a[0] === "info" ? { code: 0, stdout: '["name=seccomp","name=rootless"]', stderr: "" } : run(c, a);

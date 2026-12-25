@@ -743,7 +743,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .post-calls > summary:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg); }
 .post-calls .ic { width: 16px; height: 16px; }
 .post-calls ol { list-style: none; margin: 6px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
-.post-call { padding: 6px 10px; font-size: 12px; }
+.post-call { padding: 6px 10px; font-size: 12px; position: relative; }
 .post-call + .post-call { border-top: 1px solid var(--line); }
 .post-call-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .post-call-line .ic { width: 14px; height: 14px; flex: none; opacity: .65; }
@@ -2227,7 +2227,9 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .post-call .call-detail-wrap, .activity-calls .call-detail-wrap { display: contents; }
 .post-call .call-toggle, .activity-calls .call-toggle { grid-column: 2; grid-row: 1; justify-self: end; white-space: nowrap; }
 .post-call .call-detail-body, .activity-calls .call-detail-body { grid-column: 1 / -1; grid-row: 2; }
-.activity-calls > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 1px 0; }
+/* [automapal-orcie-frontend] #237: each call keeps an always-mounted sr-only status (position: absolute). The row is its
+   containing block, so the status stays inside the scrolling list instead of stretching the page (tool-transcript-layout:34). */
+.activity-calls > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 1px 0; position: relative; }
 .activity-call-line { grid-column: 1; grid-row: 1; flex-wrap: wrap; row-gap: 0; }
 .activity-tool, .activity-call-line .ic { flex: none; }
 .activity-call-state { padding-left: 8px; }

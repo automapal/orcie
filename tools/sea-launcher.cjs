@@ -150,8 +150,10 @@ function openToOthers(st, uid, gid) {
  * complete (its .complete mark) is used as is, if it is this user's; it is written whole in a temporary folder beside it and
  * renamed into place, so a server never serves half a UI, and two servers writing it at once both end with the same folder.
  * exec: the files written runnable (0755), as the image build context's scripts are in the checkout.
+ * intact(dir): [automapal-orcie-be-3] #1188 QA note 1: when given, a complete folder is used only if this says it is still what
+ * this build writes; otherwise it is written again (the image build files: imageIntact, against image-index.json's hash).
  */
-function extractWeb(dir, files, read, exec = []) {
+function extractWeb(dir, files, read, exec = [], intact) {
   const fs = require("node:fs");
   const { dirname, join, isAbsolute, normalize, sep } = require("node:path");
   const mark = join(dir, ".complete");
@@ -172,7 +174,7 @@ function extractWeb(dir, files, read, exec = []) {
   safe();
   if (fs.existsSync(mark)) {
     if (!mine(dir)) throw new Error(`${dir} is not this user's`);
-    return dir;
+    if (!intact || intact(dir)) return dir;
   }
   fs.mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
   if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true }); // an incomplete one (no mark)
@@ -197,6 +199,45 @@ function extractWeb(dir, files, read, exec = []) {
   safe();
   if (!mine(dir)) throw new Error(`${dir} is not this user's`);
   return dir;
+}
+
+/**
+ * [automapal-orcie-be-3] #1188 QA note 1: the hash image-index.json carries (tools/build-sea.sh computes it with this): each file's
+ * name, whether it is runnable (isExec) and its bytes, under dir. 16 hex digits.
+ */
+function imageHash(dir, files, isExec) {
+  const fs = require("node:fs");
+  const { join } = require("node:path");
+  const h = require("node:crypto").createHash("sha256");
+  for (const f of files) { h.update(f + (isExec(f) ? "\0x\0" : "\0-\0")); h.update(fs.readFileSync(join(dir, f))); h.update("\0"); }
+  return h.digest("hex").slice(0, 16);
+}
+
+/**
+ * [automapal-orcie-be-3] #1188 QA note 1: whether the image build folder dir is still exactly this build's (hash, image-index.json):
+ * the files listed and no others (but .complete), none a link, and their bytes and exec bits, as on disk, hashing to hash. A
+ * folder edited since it was written is not, so it is written again before an image is built from it with this build's label.
+ */
+function imageIntact(dir, files, hash) {
+  const fs = require("node:fs");
+  const { join, relative } = require("node:path");
+  try {
+    const seen = [];
+    const walk = (d) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = join(d, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (e.isFile()) seen.push(relative(dir, p));
+        else seen.push("\0"); // a link or anything else: never a listed name, so not as written
+      }
+    };
+    walk(dir);
+    const want = [...files, ".complete"].sort();
+    if (seen.length !== want.length || seen.sort().some((f, i) => f !== want[i])) return false;
+    return imageHash(dir, files, (f) => (fs.statSync(join(dir, f)).mode & 0o111) !== 0) === hash;
+  } catch {
+    return false;
+  }
 }
 
 /** Runs serverPlan's steps; returns the exit code. */
@@ -271,7 +312,7 @@ function provideImageContext(sea) {
   try { index = JSON.parse(sea.getAsset("image-index.json", "utf8")); } catch { return; } // built without it
   try {
     const dir = cacheDir("image", process.env, process.platform, os.homedir(), index.hash);
-    process.env.ORCIE_IMAGE_CONTEXT = extractWeb(dir, index.files, (rel) => Buffer.from(sea.getAsset(`image/${rel}`)), index.exec ?? []);
+    process.env.ORCIE_IMAGE_CONTEXT = extractWeb(dir, index.files, (rel) => Buffer.from(sea.getAsset(`image/${rel}`)), index.exec ?? [], (d) => imageIntact(d, index.files, index.hash));
   } catch (e) {
     process.stderr.write(`orcie: the image build files could not be written (${e && e.message ? e.message : e}); images can't be built\n`);
   }
@@ -330,7 +371,7 @@ function main() {
   });
 }
 
-module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, openToOthers, envLines, COMMANDS, ENTRIES };
+module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, openToOthers, imageHash, imageIntact, envLines, COMMANDS, ENTRIES };
 let inSea = false;
 try { inSea = require("node:sea").isSea(); } catch { /* Node without node:sea */ }
 if (inSea) main();
