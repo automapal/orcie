@@ -11,7 +11,7 @@ import { up, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { REINSTALL, serverStartRefusal, systemBin, unsafeParent } from "../../src/cli/server-install.js";
-import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../../src/cli/server-install.js";
+import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_ETC, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../../src/cli/server-install.js";
 import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
 import { isSnap, unitDocker, unitPath } from "../../src/cli/server-install.js";
 
@@ -346,6 +346,56 @@ describe("D117 sudo orcie uninstall --server", () => {
   it("is refused without root and where nothing is installed", async () => {
     expect(await serverUninstall(world({ uid: 1000 }).io)).toBe(1);
     expect(await serverUninstall(world().io)).toBe(1);
+  });
+
+  // #190 [automapal-orcie-be-4]: what uninstall --server used to leave behind: the empty /etc/orcie and the agent images.
+  // rmdir and docker behave as they do: rmdir refuses a folder with files in it; image rm refuses an image a container uses.
+  function withDocker(extra: Record<string, string> = {}) {
+    const w = world({ files: { [SERVER_ETC]: "", [SERVER_ENV_FILE]: serverEnvFile(8088), [SERVER_UNIT_FILE]: "u", ...extra }, typed: "orcie" });
+    const labels: Record<string, string> = { "orcie-agent:v1": "v1", "orcie-browser:v1": "v1", "orcie-agent-codex:v0": "v0", "orcie-agent:other": "<no value>" };
+    const run = w.io.run;
+    (w.io as { run: ServerIo["run"] }).run = async (cmd, args) => {
+      const r = await run(cmd, args);
+      if (cmd.endsWith("rmdir")) {
+        if ([...w.files.keys()].some((k) => k.startsWith(`${args[0]}/`))) return { code: 1, stdout: "", stderr: "Directory not empty" };
+        w.files.delete(args[0]!); return r;
+      }
+      if (!cmd.endsWith("/docker") || args[0] !== "image") return r;
+      if (args[1] === "ls") return { code: 0, stdout: "orcie-agent:v1\norcie-browser:v1\norcie-agent-codex:v0\norcie-agent:other\nnginx:latest\norcie-agentx:1\nsomeone/orcie-agent:v1\n", stderr: "" };
+      if (args[1] === "inspect") return { code: 0, stdout: `${labels[args.at(-1)!] ?? "<no value>"}\n`, stderr: "" };
+      if (args[1] === "rm") return { code: args[2] === "orcie-browser:v1" ? 1 : 0, stdout: "", stderr: "" }; // in use
+      return r;
+    };
+    return w;
+  }
+  it("#190 removes the empty /etc/orcie, and keeps it when other files are in it", async () => {
+    const w = withDocker();
+    expect(await serverUninstall(w.io)).toBe(0);
+    expect(w.files.has(SERVER_ETC)).toBe(false);
+    expect(w.out).toContain(`removed ${SERVER_ETC}`);
+    const other = withDocker({ [`${SERVER_ETC}/mine.conf`]: "x" });
+    expect(await serverUninstall(other.io)).toBe(0);
+    expect(other.files.has(`${SERVER_ETC}/mine.conf`)).toBe(true);
+    expect(other.out).toContain(`kept ${SERVER_ETC} (it has other files in it)`);
+  });
+  it("#190 --purge removes the images Orcie pulled or built (its names with its build label), never by force; without --purge none", async () => {
+    const kept = withDocker();
+    expect(await serverUninstall(kept.io)).toBe(0);
+    expect(kept.ran.some((c) => c.includes("docker image"))).toBe(false);
+    const w = withDocker();
+    expect(await serverUninstall(w.io, { purge: true })).toBe(0);
+    const rm = w.ran.filter((c) => c.includes("docker image rm"));
+    expect(rm).toEqual(["/usr/bin/docker image rm orcie-agent:v1", "/usr/bin/docker image rm orcie-browser:v1", "/usr/bin/docker image rm orcie-agent-codex:v0"]);
+    expect(w.ran.some((c) => c.includes("--force") || c.includes(" -f "))).toBe(false);
+    expect(w.out).toContain("removed 2 Orcie image(s); kept 1 a container still uses");
+  });
+  it("#190 --purge says so and goes on when Docker doesn't answer", async () => {
+    const w = withDocker();
+    const run = w.io.run;
+    (w.io as { run: ServerIo["run"] }).run = async (cmd, args) => cmd.endsWith("/docker") ? { code: 1, stdout: "", stderr: "" } : run(cmd, args);
+    expect(await serverUninstall(w.io, { purge: true })).toBe(0);
+    expect(w.out).toContain("Docker didn't answer, so Orcie's images are left as they are.");
+    expect(w.ran.some((c) => c.includes("image rm"))).toBe(false);
   });
 });
 

@@ -3,6 +3,7 @@
 // Every side effect goes through `ServerIo`, so the steps and the unit text are tested with fakes. Later commands (`sudo orcie
 // <cmd>`) re-run as `orcie` in the launcher script (`orcie`), which reads the same env file.
 // Author: automapal-backend-dev-2.
+import { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
 import { createHash } from "node:crypto";
 import { BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256 } from "./vm-harden.js";
 import { dirname } from "node:path";
@@ -14,7 +15,8 @@ export const SERVER_USER = "orcie";
 export const SERVER_HOME = "/var/lib/orcie";
 export const SERVER_DATA = `${SERVER_HOME}/data`;
 export const SERVER_CONFIG = `${SERVER_HOME}/config`;
-export const SERVER_ENV_FILE = "/etc/orcie/orcie.env";
+export const SERVER_ETC = "/etc/orcie";
+export const SERVER_ENV_FILE = `${SERVER_ETC}/orcie.env`;
 export const SERVER_UNIT_FILE = "/etc/systemd/system/orcie.service";
 const DEFAULT_PORT = 8088;
 
@@ -338,5 +340,32 @@ export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}):
     io.remove(SERVER_HOME, true); say(`removed ${SERVER_HOME}`);
     if ((await io.run("userdel", [SERVER_USER])).code === 0) say(`removed user ${SERVER_USER}`);
   } else say(`kept ${SERVER_HOME} and the ${SERVER_USER} user (add --purge to remove them).`);
+  // #190 [automapal-orcie-be-4]: the env file's folder goes too, but only when nothing else is in it (rmdir refuses a non-empty one).
+  if (io.exists(SERVER_ETC)) say((await io.run("rmdir", [SERVER_ETC])).code === 0 ? `removed ${SERVER_ETC}` : `kept ${SERVER_ETC} (it has other files in it)`);
+  if (flags.purge === true) {
+    const img = await removeOrcieImages(io);
+    say(img === undefined ? "Docker didn't answer, so Orcie's images are left as they are." : img.kept ? `removed ${img.removed} Orcie image(s); kept ${img.kept} a container still uses` : `removed ${img.removed} Orcie image(s)`);
+  }
   return 0;
+}
+
+/** The names Orcie gives the images it pulls or builds (D48: `orcie-agent:<build tag>` and the like). */
+export const ORCIE_IMAGE_NAME = /^orcie-(agent|agent-codex|agent-gemini|browser|connectors):[A-Za-z0-9_.-]+$/;
+
+/**
+ * #190 [automapal-orcie-be-4]: `uninstall --server --purge` removes the images Orcie pulled or built: an image goes only when
+ * its name is one of Orcie's AND it carries Orcie's build label (D47), so another product's `orcie-agent` image is never touched.
+ * Never --force: Docker keeps an image a container still uses, and that is counted. Undefined when Docker doesn't answer.
+ */
+async function removeOrcieImages(io: ServerIo): Promise<{ removed: number; kept: number } | undefined> {
+  const ls = await io.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]).catch(() => undefined);
+  if (ls?.code !== 0) return undefined;
+  let removed = 0; let kept = 0;
+  for (const n of ls.stdout.split("\n").map((x) => x.trim()).filter((x) => ORCIE_IMAGE_NAME.test(x))) {
+    const b = await io.run("docker", ["image", "inspect", "--format", `{{ index .Config.Labels "${IMAGE_BUILD_LABEL}" }}`, n]);
+    const build = b.code === 0 ? b.stdout.trim() : "";
+    if (!build || build === "<no value>") continue; // not built or pulled by Orcie
+    if ((await io.run("docker", ["image", "rm", n])).code === 0) removed++; else kept++;
+  }
+  return { removed, kept };
 }
