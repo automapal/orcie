@@ -149,6 +149,20 @@ describe("#642 Settings → Skills", () => {
     expect(await rowOf("skills-settings-row", "review")).toBeTruthy();
   });
 
+  // [automapal-orcie-fe-4] #396: Try again goes away while the page loads, so "Loading" is a status a screen reader hears.
+  it("says Loading as a status while the page loads", async () => {
+    let release = () => undefined as void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const { api } = fakeApi(happy);
+    await api.session();
+    const slow = Object.assign(Object.create(Object.getPrototypeOf(api) as object) as Api, api, { agents: async () => { await gate; return api.agents(); } });
+    render(<SkillsSettingsSection api={slow} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("skills-settings-loading")).toHaveAttribute("role", "status");
+    release();
+    expect(await rowOf("skills-settings-row", "review")).toBeTruthy();
+    expect(screen.queryByTestId("skills-settings-loading")).toBeNull();
+  });
+
   // [automapal-orcie-fe-3] #822: Try again goes away while the page loads; focus lands on what shows next, never the page.
   it("after Try again, focus goes to the heading once the list is back, or back to Try again when it fails again", async () => {
     let fail = 2;
