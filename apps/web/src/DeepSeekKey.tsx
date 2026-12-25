@@ -3,7 +3,7 @@
 // answer, and on Cancel, Escape and leaving; never in React state, browser storage, the address or the page's text. The server
 // refuses the route over the plain-http home network (403 needs_encrypted_connection): the box says so and names the command.
 // Author: automapal-orcie-frontend-2.
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { useT } from "./i18n";
 import { SecretInput, clearSecret } from "./SecretInput";
@@ -18,6 +18,7 @@ export function DeepSeekKey({ api, onSignedIn, onSignedOut, label, startOpen = f
   const { busy, start: startBusy, end: endBusy, isBusy } = useBusy();
   const focusAfter = useFocusAfter();
   const [error, setError] = useState<string | undefined>(undefined);
+  const errorId = useId(); // Next-1: the field is described by the error line
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
   // #304 [automapal-orcie-fe-2]: closing gives focus back to the button that opened the card.
   const close = useCallback(() => { if (isBusy()) return; wipe(); setOpen(false); setError(undefined); focusAfter({ testid: "deepseek-key-open" }); }, [wipe, isBusy, focusAfter]);
@@ -53,12 +54,12 @@ export function DeepSeekKey({ api, onSignedIn, onSignedOut, label, startOpen = f
     // [automapal-orcie-fe-2] a11y pass: Escape from Save or Cancel closes the card too (the field handles its own Escape and marks it handled).
     <div className="provider-signin deepseek-signin" data-testid="deepseek-key-card" onKeyDown={onEscape(close)}>
       <p className="admin-sub">{tr("settings.providers.deepseek.steps")}</p>
-      <SecretInput testId="deepseek-key" label={tr("settings.providers.deepseek.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} autoFocus />
+      <SecretInput testId="deepseek-key" label={tr("settings.providers.deepseek.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} errorId={errorId} autoFocus />
       <div className="row">
         <button type="button" className="primary" data-testid="deepseek-key-save" disabled={!filled && !busy} aria-disabled={busy} onClick={() => void send()}>{busy ? tr("settings.providers.deepseek.saving") : tr("settings.providers.deepseek.save")}</button>
         <button type="button" data-testid="deepseek-key-cancel" aria-disabled={busy} onClick={close}>{tr("settings.providers.deepseek.cancel")}</button>
       </div>
-      {error ? <p className="error" role="alert" data-testid="deepseek-key-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="deepseek-key-error">{error}</p> : null}
       <p className="sr-only" role="status" data-testid="deepseek-key-status">{busy ? tr("settings.providers.deepseek.saving") : ""}</p>
       <p className="admin-sub">{tr("settings.providers.deepseek.privacy")}</p>
     </div>
