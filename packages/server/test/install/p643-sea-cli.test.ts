@@ -19,8 +19,8 @@ const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
   serverPlan(argv: string[], f: Facts): any;
   cacheDir(kind: string, env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
   webCacheDir(env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
-  extractWeb(dir: string, files: string[], read: (rel: string) => Buffer, exec?: string[], intact?: (dir: string) => boolean): string;
-  openToOthers(st: { mode: number; uid: number; gid: number }, uid: number, gid: number): boolean;
+  extractWeb(dir: string, files: string[], read: (rel: string) => Buffer, exec?: string[], intact?: (dir: string) => boolean, platform?: string): string;
+  openToOthers(st: { mode: number; uid: number; gid: number }, uid: number, gid: number, privateGroup?: boolean): boolean;
   imageHash(dir: string, files: string[], isExec: (f: string) => boolean): string;
   imageIntact(dir: string, files: string[], hash: string): boolean;
   envLines(text: string): [string, string][];
@@ -292,6 +292,29 @@ describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, ext
     expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
     expect(readFileSync(join(dir, "index.html"), "utf8")).toBe(files["index.html"]);
     expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+  });
+  // #5279 [automapal-orcie-be]: a link above the folder (~/.cache into a folder anyone may write) is followed, and the folders on
+  // its real path are checked too.
+  it("refuses a folder whose path goes, through a link above it, into a folder others may write", () => {
+    const base = tmp(), shared = join(base, "shared"), home = join(base, "home"), dir = join(home, ".cache", "orcie", "web", "h8");
+    mkdirSync(join(shared, "cache"), { recursive: true }); mkdirSync(home);
+    chmodSync(shared, 0o777); chmodSync(join(shared, "cache"), 0o700);
+    symlinkSync(join(shared, "cache"), join(home, ".cache"));
+    expect(() => sea.extractWeb(dir, Object.keys(files), read)).toThrow(new RegExp(`${shared} is writable by other users`));
+    expect(readdirSync(join(shared, "cache"))).toEqual([]);
+    chmodSync(shared, 0o755); // the same link into a folder only this user may write is fine
+    expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+  });
+  // #5279 [automapal-orcie-be]: on a Mac the user's group is staff, every user's, so a 775 ~/.cache is open to all of them.
+  it("refuses any group-writable folder on a Mac, where the user's group (staff) is every user's", () => {
+    const home = tmp(), cache = join(home, ".cache"), dir = join(cache, "orcie", "web", "h9");
+    mkdirSync(cache); chmodSync(cache, 0o775);
+    expect(() => sea.extractWeb(dir, Object.keys(files), read, [], undefined, "darwin")).toThrow(new RegExp(`${cache} is writable by other users`));
+    expect(existsSync(join(cache, "orcie"))).toBe(false);
+    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux")).toBe(dir);
+    expect(sea.openToOthers({ mode: 0o40775, uid: 501, gid: 20 }, 501, 20, false)).toBe(true);
+    expect(sea.openToOthers({ mode: 0o40755, uid: 501, gid: 20 }, 501, 20, false)).toBe(false);
+    expect(sea.openToOthers({ mode: 0o41777, uid: 0, gid: 0 }, 501, 20, false)).toBe(false);
   });
   it("still refuses a group-writable folder of another owner or another group (openToOthers)", () => {
     const me = 501, mine = 20;

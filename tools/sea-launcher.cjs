@@ -138,11 +138,12 @@ function webCacheDir(env, platform, home, hash) { return cacheDir("web", env, pl
 /**
  * #191 QA-1 [automapal-orcie-be]: whether a folder (its stat) lets another user rename or remove what is in it: writable by others,
  * or by its group when it isn't this user's own folder and group (a umask 002 home makes ~/.cache 775, which is fine), unless sticky.
+ * privateGroup: whether the user's group is theirs alone. Not on a Mac, where it is staff, every user's, so group-write is open (#5279).
  */
-function openToOthers(st, uid, gid) {
+function openToOthers(st, uid, gid, privateGroup = true) {
   if ((st.mode & 0o1000) !== 0) return false;
   if ((st.mode & 0o002) !== 0) return true;
-  return (st.mode & 0o020) !== 0 && !(st.uid === uid && st.gid === gid);
+  return (st.mode & 0o020) !== 0 && !(privateGroup && st.uid === uid && st.gid === gid);
 }
 
 /**
@@ -153,23 +154,32 @@ function openToOthers(st, uid, gid) {
  * intact(dir): [automapal-orcie-be-3] #1188 QA note 1: when given, a complete folder is used only if this says it is still what
  * this build writes; otherwise it is written again (the image build files: imageIntact, against image-index.json's hash).
  */
-function extractWeb(dir, files, read, exec = [], intact) {
+function extractWeb(dir, files, read, exec = [], intact, platform = process.platform) {
   const fs = require("node:fs");
   const { dirname, join, isAbsolute, normalize, sep } = require("node:path");
   const mark = join(dir, ".complete");
   const mine = (p) => typeof process.getuid !== "function" || fs.statSync(p).uid === process.getuid();
   // #191 QA-1 [automapal-orcie-be]: the folder itself must not be a link (to someone else's files), and no folder on its path may
   // be writable by others unless sticky (as /tmp is), or another user could swap the folder for theirs (as #1165 checks above
-  // the program folder). Folders not made yet are skipped; this runs again once the folder is in place.
+  // the program folder). Folders not made yet are skipped; this runs again once the folder is in place. A link above it (~/.cache
+  // into a shared folder) is followed: the folders its real path goes through are checked too (#5279).
   const uid = typeof process.getuid === "function" ? process.getuid() : -1, gid = typeof process.getgid === "function" ? process.getgid() : -1;
+  const open = (st) => openToOthers(st, uid, gid, platform !== "darwin");
+  const walk = (from) => {
+    for (let p = from; ; p = dirname(p)) {
+      const st = fs.statSync(p, { throwIfNoEntry: false });
+      if (st && open(st)) throw new Error(`${p} is writable by other users, so ${dir} can't be trusted; run chmod go-w ${p}`);
+      if (dirname(p) === p) break;
+    }
+  };
   const safe = () => {
     const own = fs.lstatSync(dir, { throwIfNoEntry: false });
     if (own?.isSymbolicLink()) throw new Error(`${dir} is a link; remove it and start Orcie again`);
-    for (let p = dir; ; p = dirname(p)) {
-      const st = p === dir ? own : fs.statSync(p, { throwIfNoEntry: false });
-      if (st && openToOthers(st, uid, gid)) throw new Error(`${p} is writable by other users, so ${dir} can't be trusted; run chmod go-w ${p}`);
-      if (dirname(p) === p) break;
-    }
+    walk(dir);
+    let there = dir;
+    while (!fs.existsSync(there) && dirname(there) !== there) there = dirname(there);
+    const real = fs.realpathSync(there);
+    if (real !== there) walk(real);
   };
   safe();
   if (fs.existsSync(mark)) {
