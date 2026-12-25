@@ -220,7 +220,11 @@ fi
 # darwin ones and a partial set is never overstated. [automapal-orcie-be-2]
 bin_names=""
 for f in ${bin_files[@]+"${bin_files[@]}"}; do case "$f" in *.sha256) ;; *) bin_names="${bin_names:+$bin_names, }${f#bin/}" ;; esac; done
-bin_note="The single binaries ($bin_names) are what the installer uses on those machines. The package (orcie-$ver.tar.gz) is deprecated: it stops being made in a later release, which these notes will name. See INSTALL.md."
+# INSTALL.md promises the notes name the last release that makes the package: ORCIE_LAST_TARBALL=1, set for that one run only,
+# makes this release's note say so (the one after it is #643 step 5, which stops making it). [automapal-orcie-be-4]
+tar_end="it stops being made in a later release, which these notes will name"
+if [ "${ORCIE_LAST_TARBALL:-0}" = 1 ]; then tar_end="this is the last release that makes it; from the next release on, only the single binaries are attached"; fi
+bin_note="The single binaries ($bin_names) are what the installer uses on those machines. The package (orcie-$ver.tar.gz) is deprecated: $tar_end. See INSTALL.md."
 # D86: the Linux installer (install.sh) downloads a release file and its required sha256, and LATEST for the newest version.
 ( cd "$work" && mkdir -p "assets/orcie-$ver" && (cd rel && git archive HEAD) | tar -x -C "assets/orcie-$ver" \
   && COPYFILE_DISABLE=1 tar --no-xattrs -czf "assets/orcie-$ver.tar.gz" -C assets "orcie-$ver" && (cd assets && shasum -a 256 "orcie-$ver.tar.gz" > "orcie-$ver.tar.gz.sha256") \

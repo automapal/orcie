@@ -29,9 +29,20 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
   // #334 [automapal-orcie-fe-2]: a busy trigger that is aria-disabled (not disabled) keeps focus while its request runs. Focus
   // still on that same control when the answer renders is the trigger staying, not the owner moving on, so it is moved.
   const from = useRef<Element | null>(null);
+  // [automapal-orcie-be-2] The control focus was put on. The early effect above can focus a `to` that the very next commit
+  // takes out of the page (Delete of the last password: the toolbar's Add goes, the empty list's Add comes), and focus falls to
+  // the page. So `want` is kept until a later commit: if that control is still in the page, we are done; if it went and focus
+  // fell with it, focus goes to the `to` shown now; if the owner moved focus on, it is left alone.
+  const placed = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const to = want.current;
     if (!to) return;
+    const put = placed.current;
+    if (put) {
+      const fell = !put.isConnected && (!document.activeElement || document.activeElement === document.body || document.activeElement === put);
+      placed.current = null;
+      if (!fell) { want.current = undefined; spared.current = false; from.current = null; return; }
+    }
     const base: ParentNode = root?.current ?? document;
     const scope = to.row === undefined ? base
       : [...base.querySelectorAll<HTMLElement>(`[data-testid="${to.rowTestid ?? ""}"]`)].find((e) => e.dataset[to.rowAttr ?? "name"] === to.row);
@@ -46,12 +57,13 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
       if (spared.current) { want.current = undefined; spared.current = false; from.current = null; } else spared.current = true;
       return;
     }
-    want.current = undefined; spared.current = false; from.current = null;
+    spared.current = false; from.current = null;
     el.focus();
+    placed.current = el; // `want` stays for one more commit (see `placed`)
   });
   // #287 [automapal-orcie-fe-3]: the same function every render, so callbacks built on it can sit in effect deps.
   return useCallback((to: FocusTo) => {
-    want.current = to; spared.current = false;
+    want.current = to; spared.current = false; placed.current = null;
     const now = document.activeElement;
     from.current = now?.getAttribute("aria-disabled") === "true" ? now : null;
   }, []);

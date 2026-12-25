@@ -378,6 +378,8 @@ button.activity-toggle { cursor: pointer; }
 .twofa-card input { padding: 10px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .twofa-card .code-input { font-size: 24px; letter-spacing: .3em; font-variant-numeric: tabular-nums; text-align: center; }
 .twofa-card .qr { align-self: center; border: 1px solid var(--line); border-radius: 6px; }
+/* Lead #378 [automapal-orcie-fe-3]: "Can't scan it?" was a 22px-tall tap target at phone width (WCAG 2.5.8 asks 24px). */
+.twofa-card details.secret > summary { cursor: pointer; padding-block: 11px; } /* keeps the disclosure marker (no display change) */
 .twofa-card .secret-text { display: block; padding: 8px; word-break: break-all; background: rgba(127,127,127,.1); border-radius: 6px; margin-top: 6px; }
 .twofa-card .recovery-codes { columns: 2; font-size: 15px; padding-left: 24px; margin: 0; }
 .twofa-card .row { display: flex; gap: 8px; }
@@ -2070,13 +2072,16 @@ h1[tabindex="-1"]:focus, p[tabindex="-1"]:focus { outline: none; } /* #463: a pa
 .profile-report-text { margin: 2px 0 0; overflow-wrap: anywhere; }
 /* The shared org tree in pickers and lists (OrgTreeList): the same indent and toggle as the sidebar, in the page's colours. */
 .org-tree-list { list-style: none; margin: 0; padding: 0; }
-.org-tree-list .tree-li { display: flex; align-items: center; min-width: 0; }
+.org-tree-list .tree-row { display: flex; align-items: center; min-width: 0; }
+.org-tree-list .tree-sub { list-style: none; margin: 0; padding: 0; }
+/* The sudo cards (AgentsSudoSection): a manager's reports stack under its card with the grid's gap. */
+.org-tree-list.provider-list .tree-sub { display: grid; gap: 12px; margin-top: 12px; }
 .org-tree-list .tree-item { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .org-tree-list .tree-toggle, .org-tree-list .tree-spacer { flex: none; box-sizing: border-box; width: calc(24px + var(--tree-indent, 0px)); height: 32px; }
 .org-tree-list .tree-toggle { display: inline-flex; align-items: center; justify-content: flex-end; padding: 0 4px 0 0; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; font-size: 20px; line-height: 1; }
 .org-tree-list .tree-toggle:hover { background: var(--line); }
 .org-tree-list .tree-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.org-tree-list .tree-li[data-kind="person"] .tree-item { font-weight: 600; }
+.org-tree-list .tree-li[data-kind="person"] > .tree-row > .tree-item { font-weight: 600; }
 @media (max-width: 640px) { .org-tree-list .tree-toggle, .org-tree-list .tree-spacer { width: calc(36px + var(--tree-indent, 0px)); height: 44px; } }
 /* The fold arrow is the 20px caret the Passwords rows use (a text triangle rendered ~6-8px): down when open, right when folded. */
 .tree-toggle .ic { width: 20px; height: 20px; flex: none; transform: rotate(180deg); transition: transform .12s; }

@@ -610,9 +610,10 @@ export interface ContainerRuntime {
   stopAll(): Promise<number>;
   /**
    * `orcie uninstall`: removes every container, network and volume carrying this install's workspace label, by label only and
-   * checked again per object (D34). Files in the data folder are not touched here.
+   * checked again per object (D34). Files in the data folder are not touched here. #190 [automapal-orcie-be-4]: with
+   * `volumes: false` the volumes stay (uninstall --server without --purge keeps the data); 0 volumes is then reported.
    */
-  removeWorkspace?(): Promise<{ containers: number; networks: number; volumes: number }>;
+  removeWorkspace?(o?: { volumes?: boolean }): Promise<{ containers: number; networks: number; volumes: number }>;
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
   /**
    * D48 migration: removes containers of an older namespace (`oldNamespace`, by its label) whose every mount is inside
