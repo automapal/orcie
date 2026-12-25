@@ -239,6 +239,41 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(existsSync(join(work, "assets", `orcie-${V}-linux-arm64`))).toBe(true);
   });
 
+  // [automapal-orcie-be-3]: publish-mirror itself failing (every binary there) counts as a mirror failure too: named on stderr,
+  // the site, the tap and the tag still run, and release-brew exits 1 at the end (it was a note and exit 0).
+  it("release-brew names a failed publish-mirror, still runs the site, the tap and the tag, and exits 1", () => {
+    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const from = rb.indexOf("mirror_failed=0\n");
+    expect(from).toBeGreaterThan(rb.indexOf("gh release create"));
+    const work = tmp("orcie-brewpubfail-"), cwd = tmp("orcie-brewcwd-");
+    for (const p of ["src/tools", "assets", "bin", "pkg", "tap/Casks"]) mkdirSync(join(work, p), { recursive: true });
+    writeFileSync(join(work, "assets", `orcie-${V}.tar.gz`), "x");
+    writeFileSync(join(work, "src/tools/publish-mirror.sh"), '#!/bin/sh\necho "PUBLISHING"; echo "mirror: upload refused" >&2; exit 3\n', { mode: 0o755 });
+    writeFileSync(join(work, "src/tools/release-site.sh"), '#!/bin/sh\necho "SITE $1"\n', { mode: 0o755 });
+    writeFileSync(join(work, "tap/Casks/orcie.rb"), '  version "0.9.3"\n  url "old"\n');
+    const files = [`bin/orcie-${V}-linux-x64`, `bin/orcie-${V}-linux-x64.sha256`];
+    for (const f of files) writeFileSync(join(work, f), "b");
+    const stubs = [
+      'gh() { echo "GH $*"; }',
+      'git() { echo "GIT $*"; [ "$1" != ls-remote ]; }',
+      "shown() { cat; }",
+      'SRC_REPO=a/src; TAP_REPO=a/tap; REL_REPO=a/rel; rel_sha=r1; sha=s1; short=s1; local_src=here; docker_note=none; npm_tgz=""',
+    ].join("\n");
+    const script = `set -euo pipefail\nwork="$1"; ver="$2"\n${stubs}\nbin_files=(${files.map((f) => `"${f}"`).join(" ")})\n${rb.slice(from)}`;
+    const r = cp.spawnSync("bash", ["-c", script, "brew", work, V], { ...BOUND, cwd });
+    expect(r.status, r.stderr + r.stdout).toBe(1);
+    expect(r.stdout).toContain("PUBLISHING");
+    expect(r.stdout).toContain("mirror: upload refused");
+    expect(r.stderr).toContain(`error: tools/publish-mirror.sh failed (its lines are above); orcie ${V} is not on the mirror.`);
+    expect(r.stdout).toContain(`SITE ${V}`);
+    expect(r.stdout).toContain(`GIT commit -q -s -am orcie ${V}`);
+    expect(r.stdout).toContain("GIT push -q origin HEAD:main");
+    expect(r.stdout).toContain(`GIT push -q https://github.com/a/src.git refs/tags/v${V}`);
+    expect(r.stdout).toContain(`Released orcie ${V} from s1.`);
+    expect(r.stdout).toContain("The mirror step failed");
+    expect(r.stdout).not.toContain("The site step failed");
+  });
+
   // #643 step 4 [automapal-orcie-be-4]: a release with binaries says in its notes that the package is deprecated; one without
   // (binaries failed to build) doesn't, since the installer then has nothing else. Runs release-brew's own two lines in bash.
   it("release notes carry the deprecation note exactly when the release has single binaries", () => {
