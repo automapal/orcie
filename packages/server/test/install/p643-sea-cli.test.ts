@@ -289,9 +289,10 @@ describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, ext
   it("allows a folder its group may write when it is this user's, in this user's own group (~/.cache at 775)", () => {
     const home = tmp(), cache = join(home, ".cache"), dir = join(cache, "orcie", "web", "h7");
     mkdirSync(cache); chmodSync(home, 0o775); chmodSync(cache, 0o775);
-    expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+    // the Linux rule, whatever this test runs on: on a Mac the same folder is refused (the test below) [automapal-orcie-be]
+    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux")).toBe(dir);
     expect(readFileSync(join(dir, "index.html"), "utf8")).toBe(files["index.html"]);
-    expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux")).toBe(dir);
   });
   // #5279 [automapal-orcie-be]: a link above the folder (~/.cache into a folder anyone may write) is followed, and the folders on
   // its real path are checked too.
