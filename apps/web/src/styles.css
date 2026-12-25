@@ -374,6 +374,8 @@ button.activity-toggle { cursor: pointer; }
 .twofa-card input { padding: 10px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .twofa-card .code-input { font-size: 24px; letter-spacing: .3em; font-variant-numeric: tabular-nums; text-align: center; }
 .twofa-card .qr { align-self: center; border: 1px solid var(--line); border-radius: 6px; }
+/* Lead #378 [automapal-orcie-fe-3]: "Can't scan it?" was a 22px-tall tap target at phone width (WCAG 2.5.8 asks 24px). */
+.twofa-card details.secret > summary { cursor: pointer; padding-block: 11px; } /* keeps the disclosure marker (no display change) */
 .twofa-card .secret-text { display: block; padding: 8px; word-break: break-all; background: rgba(127,127,127,.1); border-radius: 6px; margin-top: 6px; }
 .twofa-card .recovery-codes { columns: 2; font-size: 15px; padding-left: 24px; margin: 0; }
 .twofa-card .row { display: flex; gap: 8px; }
