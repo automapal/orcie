@@ -66,6 +66,7 @@ describe("#643 install.sh from GitHub", { timeout: 60_000 }, () => {
     expect(r.ran).toBe("binary");
     expect(r.out).toContain(`Using the single binary for ${plat}-${narch}.`);
     expect(r.out).toContain("Node.js: not needed");
+    expect(r.out).not.toContain("deprecated"); // #643 step 4: only the package path warns [automapal-orcie-be-4]
     expect(r.launcher).not.toContain("PATH=");
     expect(r.launcher).toContain(`exec "${join(r.home, "install", "releases", V, "orcie")}" "$@"`); // the line installed_version and upgrade read
     expect(readFileSync(join(r.home, "install", "releases", V, "RELEASE"), "utf8")).toBe(`${V}\n`);
@@ -80,14 +81,18 @@ describe("#643 install.sh from GitHub", { timeout: 60_000 }, () => {
     expect(r.ran).toBeUndefined();
   });
 
-  it("no binary for this machine (an older release), or ORCIE_NO_BINARY: the package, as before", () => {
+  // #643 step 4 [automapal-orcie-be-4]: the package path still works, and now says why it was taken and that the package is going.
+  it("no binary for this machine (an older release), or ORCIE_NO_BINARY: the package, with the deprecation note", () => {
     const none = install({ ORCIE_RELEASES: github() }, ["node"]);
     expect(none.status, none.out).toBe(0);
     expect(none.ran).toBe("package");
-    expect(none.out).not.toContain("single binary");
+    expect(none.out).not.toContain("Using the single binary");
+    expect(none.out).toContain(`Using the package (this release has no single binary for ${plat}-${narch}). Note: the package is deprecated`);
+    expect(none.out).toContain("see INSTALL.md");
     const optedOut = install({ ORCIE_RELEASES: github({ binSum: "right" }), ORCIE_NO_BINARY: "1" }, ["node"]);
     expect(optedOut.status, optedOut.out).toBe(0);
     expect(optedOut.ran).toBe("package");
+    expect(optedOut.out).toContain("Using the package (ORCIE_NO_BINARY is set). Note: the package is deprecated");
   });
 });
 
@@ -123,7 +128,7 @@ describe("#643 install.sh from the mirror", { timeout: 60_000 }, () => {
     const r = install({ ORCIE_MIRROR: "automapal", ORCIE_MIRROR_BASE: x.m }, ["node"], x.sc);
     expect(r.status, r.out).toBe(0);
     expect(r.ran).toBe("package");
-    expect(r.out).toContain(`The single binary for ${plat}-${narch} couldn't be downloaded; using the package instead.`);
+    expect(r.out).toContain(`Using the package (the single binary for ${plat}-${narch} couldn't be downloaded). Note: the package is deprecated`);
     expect(r.out).not.toContain("Using the single binary");
   });
 
@@ -135,7 +140,8 @@ describe("#643 install.sh from the mirror", { timeout: 60_000 }, () => {
     const r = install({ ORCIE_MIRROR: "automapal", ORCIE_MIRROR_BASE: x.m }, ["node"], x.sc);
     expect(r.status, r.out).toBe(0);
     expect(r.ran).toBe("package");
-    expect(r.out).not.toContain("single binary");
+    expect(r.out).not.toContain("Using the single binary");
+    expect(r.out).toContain(`Using the package (this release has no single binary for ${plat}-${narch}). Note: the package is deprecated`); // [automapal-orcie-be-4]
   });
 });
 
@@ -168,5 +174,13 @@ describe("#643: INSTALL.md matches install.sh's binary path", () => {
     expect(script).toContain('bsum="$(signed "$bname")"');
     expect(doc).toContain("From the mirror, it uses a binary only when the release's signed checksum list names it.");
     expect(doc).not.toContain("doesn't serve the binaries");
+  });
+  // #643 step 4 [automapal-orcie-be-4]: the installer's note points at INSTALL.md, so the doc must carry the deprecation and its window.
+  it("the doc says the package is deprecated, how long it stays, and that installs using it say so", () => {
+    expect(script).toContain("Note: the package is deprecated and will stop being made in a later release");
+    expect(doc).toContain("**The package is deprecated.**");
+    expect(doc).toContain("for at least three releases after that");
+    expect(doc).toContain("The release notes name the last release");
+    expect(doc).toContain("An install that\nuses the package says why, and says the package is going.");
   });
 });

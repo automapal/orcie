@@ -169,7 +169,9 @@ case "$sum" in *[!0-9a-f]*|"") die "the checksum file for $VERSION isn't a sha25
 # SHA256SUMS lists it. No binary for this platform (older releases), or ORCIE_NO_BINARY set: the package above, as before.
 KIND=package
 bname="orcie-$VERSION-$plat-$narch"
-if [ -z "${ORCIE_NO_BINARY:-}" ]; then
+pkg_why="this release has no single binary for $plat-$narch"
+if [ -n "${ORCIE_NO_BINARY:-}" ]; then pkg_why="ORCIE_NO_BINARY is set"
+else
   bsum=""
   if [ -n "$USE_MIRROR" ]; then bsum="$(signed "$bname")"; burl="$MIRROR/$VERSION/$bname"
   else burl="$RELEASES/download/v$VERSION/$bname"; if fetch "$burl.sha256" "$tmp/bsum" 2>/dev/null; then bsum="$(cut -d' ' -f1 < "$tmp/bsum")"; fi; fi
@@ -178,12 +180,15 @@ if [ -z "${ORCIE_NO_BINARY:-}" ]; then
     # Listed but not downloadable (say a mirror that doesn't serve binaries yet): the package, checked as before. A binary that
     # downloads but doesn't match its checksum still stops the install below. [automapal-orcie-be-4]
     if fetch "$burl" "$tmp/download" 2>/dev/null; then KIND=binary; sum="$bsum"; url="$burl"
-    else rm -f "$tmp/download"; say "The single binary for $plat-$narch couldn't be downloaded; using the package instead."; fi
+    else rm -f "$tmp/download"; pkg_why="the single binary for $plat-$narch couldn't be downloaded"; fi
   fi
 fi
 [ "$KIND" = binary ] || fetch "$url" "$tmp/download" || die "couldn't download $url"
 [ "$sum" = "$(sha256_of "$tmp/download")" ] || die "the download didn't match its checksum; nothing installed."
-if [ "$KIND" = binary ]; then say "Using the single binary for $plat-$narch."; fi
+# #643 step 4: the package is deprecated in favour of the single binary, so an install that uses it says why and that it is going
+# (INSTALL.md has the window; the release notes name the last release that makes it). [automapal-orcie-be-4]
+if [ "$KIND" = binary ]; then say "Using the single binary for $plat-$narch."
+else say "Using the package ($pkg_why). Note: the package is deprecated and will stop being made in a later release, which the release notes will name; see INSTALL.md."; fi
 mkdir -p "$DIR" "$BIN"
 
 # 2. Node.js

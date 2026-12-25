@@ -67,6 +67,13 @@ Node.js instead, as before, when you set `ORCIE_NO_BINARY=1` or when a release h
 installer still uses the package.
 <!-- [automapal-orcie-be-4] -->
 
+**The package is deprecated.** The release package (`orcie-<version>.tar.gz`), which the installer uses when it can't use a
+single binary, is being retired in favour of the binary. Releases keep making it until single binaries cover every machine
+the installer supports, macOS included, and for at least three releases after that. The release notes name the last release
+that makes it before it stops. Releases already made keep theirs, so `--version` installs of them keep working. An install that
+uses the package says why, and says the package is going.
+<!-- [automapal-orcie-be-4] -->
+
 `orcie autostart on` starts Orcie at login with a
 systemd user unit. Whether it also runs while you are logged out (`loginctl enable-linger`) is your choice: Orcie prints the
 command and does not run it.
