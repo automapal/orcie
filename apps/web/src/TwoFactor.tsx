@@ -123,6 +123,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   const focusAfter = useFocusAfter();
   const errId = useId();
   const errorId = error ? errId : undefined;
+  const secretId = useId(); // #337 [automapal-orcie-fe-2]: the secret as text describes the QR code
   const [setupCode, setSetupCode] = useState("");
   const needsSetupCode = api.publicAddress; // D85: on the public address first-time setup needs a code from the computer itself
   // QA: the recovery codes are shown once. While they are on screen and the box isn't ticked, closing or reloading the tab asks
@@ -215,10 +216,10 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
         {step === "scan" && secret ? (
           <form onSubmit={(e) => void confirm(e)}>
             <p ref={scanRef} tabIndex={-1} data-testid="twofa-scan-lead">{tr("twofa.enroll.scanLead")}</p>
-            <QrCode text={secret.otpauthUri} label={tr("twofa.enroll.qrLabel")} />
+            <QrCode text={secret.otpauthUri} label={tr("twofa.enroll.qrLabel")} describedBy={secretId} />
             <details className="secret">
               <summary>{tr("twofa.enroll.cantScan")}</summary>
-              <code data-testid="twofa-secret" className="secret-text">{secret.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
+              <code data-testid="twofa-secret" className="secret-text" id={secretId}>{secret.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
             </details>
             <p>{tr("twofa.enroll.scanThen")}</p>
             <CodeInput value={code} onChange={setCode} autoFocus={false} errorId={errorId} />
