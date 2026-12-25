@@ -1,7 +1,8 @@
 // The owner's tool-call feed (web-ui-parity U11, activity half), from GET /api/activity: what each agent ran, where, how
 // long it took, and how it ended. Only what the live activity view shows is stored (tool label, summary, times), so this
 // page shows nothing more. Adapted under D38 from the earlier Orcie activity view: plain JSX and CSS classes only.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useFocusAfter } from "./focusAfter";
 import { callDetailText } from "./toolText";
 import { SignedOutError, type Api } from "./api";
 import type { ActivityEntry } from "./contract";
@@ -77,24 +78,30 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const root = useRef<HTMLDivElement>(null);
+  const focusAfter = useFocusAfter(root);
 
-  const load = useCallback(async (agent: string, before: number | undefined) => {
+  // [automapal-orcie-frontend] #216: Load older is disabled while it loads, so focus would fall to the page. After the page
+  // arrives focus goes back to it, or to the list when there is nothing older left and the button is gone.
+  const load = useCallback(async (agent: string, before: number | undefined, refocus = false) => {
     setLoading(true); setError(undefined);
     try {
       const page = await api.activity({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(agent ? { agentId: agent } : {}) });
       setEntries((old) => (before === undefined ? page : [...old, ...page.filter((e) => !old.some((o) => o.id === e.id))]));
       setMore(page.length === PAGE);
+      if (refocus) focusAfter({ testid: page.length === PAGE ? "activity-more" : "activity-list" });
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
       setError(t("activity.loadError"));
+      if (refocus) focusAfter({ testid: "activity-more" });
     } finally { setLoading(false); }
-  }, [api, onSignedOut]);
+  }, [api, onSignedOut, focusAfter]);
 
   useEffect(() => { void load(agentId, undefined); }, [agentId, load]);
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
 
   return (
-    <div className="activity-feed" data-testid="activity-feed">
+    <div className="activity-feed" data-testid="activity-feed" ref={root}>
       <p className="admin-note">{tr("activity.lead")}</p>
       <label className="plans-pick">{tr("activity.agent")}{" "}
         <select data-testid="activity-agent" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
@@ -103,8 +110,8 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
         </select>
       </label>
       {error ? <p className="error" role="alert" data-testid="activity-error">{error}</p> : null}
-      {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="activity-empty">{tr("activity.empty")}</p> : null}
-      <ol className="audit-list">
+      {!loading && !error && entries.length === 0 ? <p className="admin-note" role="status" data-testid="activity-empty">{tr("activity.empty")}</p> : null}
+      <ol className="audit-list" data-testid="activity-list" aria-label={tr("activity.listLabel")} tabIndex={-1}>
         {entries.map((e) => {
           const st = callState(e, isWorking(e.agentId, e.conversationId));
           const conv = conversationTitle(e.conversationId);
@@ -126,11 +133,11 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
         })}
       </ol>
       {more ? (
-        <button type="button" className="audit-more" data-testid="activity-more" disabled={loading} onClick={() => void load(agentId, entries[entries.length - 1]?.id)}>
+        <button type="button" className="audit-more" data-testid="activity-more" disabled={loading} onClick={() => void load(agentId, entries[entries.length - 1]?.id, true)}>
           {loading ? tr("common.loading") : tr("audit.loadOlder")}
         </button>
       ) : null}
-      {loading && entries.length === 0 ? <p className="admin-note">{tr("common.loading")}</p> : null}
+      {loading && entries.length === 0 ? <p className="admin-note" role="status" data-testid="activity-loading">{tr("common.loading")}</p> : null}
     </div>
   );
 }
