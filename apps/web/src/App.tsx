@@ -263,7 +263,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const triedIds = useRef(new Set<string>()); // one refetch per unknown id, so an id the list never shows (not granted) can't loop
   const [stopping, setStopping] = useState(false);
   const [newMarker, setNewMarker] = useState<{ id: string; unread: number; lastSeq: number } | undefined>(undefined);
-  const [thread, setThread] = useState<{ seq: number; error?: string } | undefined>(undefined);
+  const [thread, setThread] = useState<{ seq: number; error?: string; loaded?: boolean } | undefined>(undefined);
   const threadOpener = useRef<HTMLElement | null>(null); // the message control that opened the thread
   const threadBack = useRef<number | undefined>(undefined); // set by an explicit close: return focus to that message
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
@@ -602,9 +602,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     try {
       const t = await api.thread(selectedId, seq);
       dispatch({ type: "load", id: selectedId, messages: [t.parent, ...t.replies] });
+      setThread((x) => (x?.seq === seq ? { ...x, loaded: true } : x)); // [automapal-orcie-fe-3] the announcer's baseline
     } catch (e) {
       if (e instanceof SignedOutError) { goSignedOut(); return; }
-      setThread({ seq, error: "refresh failed" });
+      setThread({ seq, error: "refresh failed", loaded: true });
     }
   }, [api, selectedId, goSignedOut]);
   useEffect(() => { setThread(undefined); }, [selectedId]);
@@ -1682,6 +1683,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           connectedSender={(id) => connectorOf(allAgents.find((a) => a.id === id)) !== undefined}
           pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === thread.seq)}
           error={thread.error}
+          loaded={thread.loaded === true}
           onReply={(t, ids) => void send(t, thread.seq, ids)}
           onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined}
           onClose={closeThread}

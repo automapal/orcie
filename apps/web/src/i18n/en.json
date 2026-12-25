@@ -906,6 +906,7 @@
  "reminders.cancelIt": "Cancel it",
  "reminders.keep": "Keep",
  "reminders.cancelAsk": "Cancel…",
+ "reminders.cancelled": "Reminder cancelled: {note}",
  "settings.usage.title": "Usage",
  "settings.usage.intro": "Who used which agent. A member's chat counts to the member, a room message to whoever posted it, and a chat between agents to the person who started it.",
  "settings.usage.range.today": "Today",
