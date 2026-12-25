@@ -316,6 +316,26 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(String(withBins.stdout)).toMatch(/^Built from a\/b abc\. The single binaries .* The package \(orcie-1\.2\.3\.tar\.gz\) is deprecated/);
   });
 
+  // INSTALL.md:72 [automapal-orcie-be-4]: the notes name the last release with the package. Only ORCIE_LAST_TARBALL=1 says
+  // "last"; unset or any other value keeps the "later release" wording, so no ordinary release claims to be the last.
+  it("ORCIE_LAST_TARBALL=1, and only that, makes the note say this is the last release with the package", () => {
+    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const note = (env: Record<string, string>) => {
+      const r = run("bash", ["-uc", `ver=1.2.3; bin_files=("bin/x" "bin/x.sha256"); ${noteBlock(rb)}; printf '%s' "$bin_note"`],
+        { env: { PATH: process.env.PATH ?? "", ...env } });
+      expect(r.status, String(r.stderr)).toBe(0);
+      return String(r.stdout);
+    };
+    const last = note({ ORCIE_LAST_TARBALL: "1" });
+    expect(last).toContain("The package (orcie-1.2.3.tar.gz) is deprecated: this is the last release that makes it; from the next release on, only the single binaries are attached. See INSTALL.md.");
+    expect(last).not.toContain("later release");
+    for (const env of [{}, { ORCIE_LAST_TARBALL: "0" }, { ORCIE_LAST_TARBALL: "yes" }]) {
+      const n = note(env);
+      expect(n).toContain("it stops being made in a later release, which these notes will name. See INSTALL.md.");
+      expect(n).not.toContain("last release");
+    }
+  });
+
   // #1107 follow-up [automapal-orcie-be-2]: the note names the binaries actually attached, so a release built on a Mac lists its
   // darwin ones, and one missing a binary doesn't name it. The old fixed note named the two Linux binaries whatever was attached.
   it("release notes name exactly the single binaries attached", () => {
