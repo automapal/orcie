@@ -15,7 +15,6 @@ async function focused(page: Page): Promise<string> {
   });
 }
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-const CANCEL = { en: "Cancel", "zh-CN": "取消" } as const;
 
 for (const loc of ["en", "zh-CN"] as const) for (const w of [390, 1280]) {
   test(`Agents overview by keyboard in ${loc} at ${w}`, async ({ page }) => {
@@ -57,7 +56,7 @@ for (const loc of ["en", "zh-CN"] as const) for (const w of [390, 1280]) {
     await page.keyboard.press("Tab");
     expect(await focused(page)).toBe(`overview-save-${id}`);
     await page.keyboard.press("Tab");
-    expect(await focused(page)).toBe(CANCEL[loc]);
+    expect(await focused(page)).toBe(`overview-cancel-${id}`); // [automapal-orcie-fe-3] Cancel has its own testid since lead #373.
     await page.keyboard.press("Enter");
     await expect(row.getByTestId(`overview-confirm-${id}`)).toBeHidden();
     await expect(pick).toHaveValue("claude/sonnet");
