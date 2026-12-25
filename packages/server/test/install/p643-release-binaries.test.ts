@@ -148,4 +148,20 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(rb).toContain('"$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh"');
     expect(rb).not.toMatch(/publish-mirror\.sh[^\n]*work\/bin/);
   });
+
+  // #643 step 4 [automapal-orcie-be-4]: a release with binaries says in its notes that the package is deprecated; one without
+  // (binaries failed to build) doesn't, since the installer then has nothing else. Runs release-brew's own two lines in bash.
+  it("release notes carry the deprecation note exactly when the release has single binaries", () => {
+    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const noteLine = rb.split("\n").find((l) => l.startsWith("bin_note="))!;
+    expect(noteLine).toContain("is deprecated");
+    const notes = /--notes ("[^"\n]*\$\{bin_files\[@\]\+ \$bin_note\}")/.exec(rb)?.[1];
+    expect(notes).toBeDefined();
+    const say = (bins: string) => run("bash", ["-uc", `ver=1.2.3; SRC_REPO=a/b; short=abc; bin_files=(${bins}); ${noteLine}; printf '%s' ${notes}`]);
+    const without = say(""), withBins = say("bin/x bin/x.sha256");
+    expect(without.status, String(without.stderr)).toBe(0);
+    expect(String(without.stdout)).toBe("Built from a/b abc.");
+    expect(withBins.status, String(withBins.stderr)).toBe(0);
+    expect(String(withBins.stdout)).toMatch(/^Built from a\/b abc\. The single Linux binaries .* The package \(orcie-1\.2\.3\.tar\.gz\) is deprecated/);
+  });
 });
