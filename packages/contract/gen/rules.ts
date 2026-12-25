@@ -23,7 +23,7 @@ export type TooManyAttemptsError = "too_many_attempts";
 export type TwoFactorRefusalError = "bad_code" | "not_enrolled" | "already_enrolled" | "2fa_key_unavailable" | "2fa_required";
 export type VaultEntryViewKind = "login" | "code_host";
 export type VaultEntryViewAccess = "read" | "write";
-export type VaultEntryViewSudoCheck = "ok" | "pending" | "personal" | "scopes" | "inactive" | "rejected" | "unreachable" | "unverified";
+export type VaultEntryViewSudoCheck = "ok" | "pending" | "personal" | "scopes" | "inactive" | "rejected" | "unreachable" | "unverified" | "certificate" | "no_https" | "proxy" | "redirect" | "not_gitlab";
 export type VaultEntryCreateKind = "login" | "code_host";
 export type VaultEntryCreateAccess = "read" | "write";
 export type VaultEntryUpdateAccess = "read" | "write";
@@ -780,7 +780,12 @@ export const RULES = {
         "inactive",
         "rejected",
         "unreachable",
-        "unverified"
+        "unverified",
+        "certificate",
+        "no_https",
+        "proxy",
+        "redirect",
+        "not_gitlab"
       ]
     },
     "repoScope": {

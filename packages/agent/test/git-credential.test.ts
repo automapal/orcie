@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { withDecide, toolAllowed, type HookAccess, type TurnFn } from "../src/claude.js";
 import { HOST, REFUSAL, credentialHost, credentialPath, parseCredentialInput, refusalMessage } from "../src/git-credential.js";
-import { CODE_HOST_PATTERN } from "../../contract/src/vault.js";
+import { CODE_HOST_PATTERN, GITLAB_SUDO_CHECKS } from "../../contract/src/vault.js";
 import { createAgentService } from "../src/service.js";
 
 const TOKEN = "t".repeat(32);
@@ -64,6 +64,12 @@ describe("git credential input", () => {
   });
   it("the container's git config sends the repository path to the helper (#1704)", () => {
     expect(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "gitconfig"), "utf8")).toMatch(/^\s*useHttpPath = true$/m);
+  });
+  it("has its own words for every way the server's GitLab check refuses, including a self-hosted GitLab's (owner #1674)", () => {
+    const generic = refusalMessage("git.example.com", "token_scope:new_kind");
+    for (const c of GITLAB_SUDO_CHECKS.filter((x) => x !== "ok")) expect(refusalMessage("git.example.com", `token_scope:${c}`)).not.toBe(generic);
+    expect(refusalMessage("git.example.com", "token_scope:certificate")).toContain("certificate");
+    expect(refusalMessage("git.example.com", "token_scope:no_https")).toContain("never sent over http");
   });
 });
 
