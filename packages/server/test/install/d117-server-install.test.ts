@@ -10,7 +10,7 @@ import { openServerKey, defaultKeyPath } from "../../src/adapters/server-key.js"
 import { up, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
-import { serverStartRefusal, systemBin } from "../../src/cli/server-install.js";
+import { REINSTALL, serverStartRefusal, systemBin } from "../../src/cli/server-install.js";
 import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../../src/cli/server-install.js";
 import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
 
@@ -130,11 +130,20 @@ describe("D117 sudo orcie setup --headless --server", () => {
       expect(io.modes.size).toBe(0);
     }
   });
+  it("#231: a home-folder install is told the exact system-wide reinstall, the one the docs and site give", async () => {
+    const w = world({ root: "/home/me/orcie", launcher: "/home/me/orcie/orcie" });
+    expect(await serverSetup(w.io, { yes: true })).toBe(1);
+    expect(w.out.join("\n")).toContain(`run setup again: ${REINSTALL},`);
+    expect(w.out.join("\n")).not.toContain("sudo sh install.sh"); // after `curl | sh` there is no install.sh to run
+    const repo = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
+    for (const f of ["docs/INSTALL.md", "docs/publish/INSTALL.md", "site/index.html"]) expect(readFileSync(join(repo, f), "utf8"), f).toContain(REINSTALL);
+  });
   it("refuses a program folder that isn't root's or that others can write", async () => {
     for (const st of [{ uid: 1001, mode: 0o755 }, { uid: 0, mode: 0o775 }, { uid: 0, mode: 0o757 }, undefined]) {
       const w = world({ stat: () => st });
       expect(await serverSetup(w.io, { yes: true })).toBe(1);
       expect(w.out.join("\n")).toMatch(/owned by root/);
+      expect(w.out.join("\n")).toContain(REINSTALL);
       expect(w.ran.filter((c) => !c.startsWith("docker"))).toEqual([]);
     }
   });
