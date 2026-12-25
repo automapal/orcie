@@ -10,6 +10,7 @@ const LANGS = ["en", "zh-CN"] as const;
 const SIZES = [[390, 844], [1280, 800]] as const;
 const setLang = (page: Page, l: string) => page.addInitScript((x) => { try { localStorage.setItem("orcie.locale", x); } catch { /* storage off */ } }, l);
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+// After a close, focus comes back a tick after the surface goes (useReturnFocus's timer), so the "closed" checks poll for it.
 const onBody = (page: Page) => page.evaluate(() => document.activeElement === document.body || document.activeElement === null);
 
 /** axe from a same-origin route (the page's CSP refuses other scripts); skipped when ORCIE_AXE_JS isn't there. */
@@ -103,7 +104,7 @@ test.describe("Reminders, thread and shared-rooms confirm a11y (lead #333)", () 
     await clean(page, "[data-testid=thread-panel]", "thread");
     await page.keyboard.press("Escape");
     await expect(panel).toHaveCount(0);
-    expect(await onBody(page), "thread closed").toBe(false);
+    await expect.poll(() => onBody(page), { message: "thread closed" }).toBe(false);
 
     // The shared-rooms confirm (the 409 mocked as in d119-no-shared-rooms-ui.spec), confirm held so its busy state shows.
     let release: () => void = () => {};
@@ -129,6 +130,6 @@ test.describe("Reminders, thread and shared-rooms confirm a11y (lead #333)", () 
     expect(await onBody(page), "confirm failed").toBe(false);
     await page.keyboard.press("Escape");
     await expect(dlg).toHaveCount(0);
-    expect(await onBody(page), "confirm closed").toBe(false);
+    await expect.poll(() => onBody(page), { message: "confirm closed" }).toBe(false);
   });
 });
