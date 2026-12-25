@@ -92,7 +92,7 @@ function serverPlan(argv, f) {
   // PATH, then the unit's, then those two (f.isExe, when given, says whether a path is an executable); else the bare name.
   const runuser = (f.isExe && [...(env.PATH ?? "").split(":"), ...(unitPath ?? "").split(":"), "/usr/sbin", "/sbin"]
     .filter((d) => d.startsWith("/")).map((d) => `${d}/runuser`).find((p) => f.isExe(p))) || "runuser";
-  const asService = (args) => [runuser, "-u", svc, "--", "env", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", ...(path ? [`PATH=${path}`] : []), `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
+  const asService = (args) => [runuser, "-u", svc, "--", "env", "-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", ...(path ? [`PATH=${path}`] : []), `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
   const refuse = { exit: 1, err: `This Orcie runs as a system service; use sudo orcie ${cmd}.\n` };
   if (f.envFile !== null && ["down", "up", "restart", "upgrade"].includes(cmd) && (f.user !== svc || cmd === "upgrade")) {
     if (f.uid !== 0) return refuse;
@@ -136,19 +136,45 @@ function cacheDir(kind, env, platform, home, hash) {
 function webCacheDir(env, platform, home, hash) { return cacheDir("web", env, platform, home, hash); }
 
 /**
+ * #191 QA-1 [automapal-orcie-be]: whether a folder (its stat) lets another user rename or remove what is in it: writable by others,
+ * or by its group when it isn't this user's own folder and group (a umask 002 home makes ~/.cache 775, which is fine), unless sticky.
+ */
+function openToOthers(st, uid, gid) {
+  if ((st.mode & 0o1000) !== 0) return false;
+  if ((st.mode & 0o002) !== 0) return true;
+  return (st.mode & 0o020) !== 0 && !(st.uid === uid && st.gid === gid);
+}
+
+/**
  * Writes the files (relative paths; read(rel) gives a file's bytes) to dir once and returns dir. A folder that is there and
  * complete (its .complete mark) is used as is, if it is this user's; it is written whole in a temporary folder beside it and
  * renamed into place, so a server never serves half a UI, and two servers writing it at once both end with the same folder.
  * exec: the files written runnable (0755), as the image build context's scripts are in the checkout.
+ * intact(dir): [automapal-orcie-be-3] #1188 QA note 1: when given, a complete folder is used only if this says it is still what
+ * this build writes; otherwise it is written again (the image build files: imageIntact, against image-index.json's hash).
  */
-function extractWeb(dir, files, read, exec = []) {
+function extractWeb(dir, files, read, exec = [], intact) {
   const fs = require("node:fs");
   const { dirname, join, isAbsolute, normalize, sep } = require("node:path");
   const mark = join(dir, ".complete");
   const mine = (p) => typeof process.getuid !== "function" || fs.statSync(p).uid === process.getuid();
+  // #191 QA-1 [automapal-orcie-be]: the folder itself must not be a link (to someone else's files), and no folder on its path may
+  // be writable by others unless sticky (as /tmp is), or another user could swap the folder for theirs (as #1165 checks above
+  // the program folder). Folders not made yet are skipped; this runs again once the folder is in place.
+  const uid = typeof process.getuid === "function" ? process.getuid() : -1, gid = typeof process.getgid === "function" ? process.getgid() : -1;
+  const safe = () => {
+    const own = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (own?.isSymbolicLink()) throw new Error(`${dir} is a link; remove it and start Orcie again`);
+    for (let p = dir; ; p = dirname(p)) {
+      const st = p === dir ? own : fs.statSync(p, { throwIfNoEntry: false });
+      if (st && openToOthers(st, uid, gid)) throw new Error(`${p} is writable by other users, so ${dir} can't be trusted; run chmod go-w ${p}`);
+      if (dirname(p) === p) break;
+    }
+  };
+  safe();
   if (fs.existsSync(mark)) {
     if (!mine(dir)) throw new Error(`${dir} is not this user's`);
-    return dir;
+    if (!intact || intact(dir)) return dir;
   }
   fs.mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
   if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true }); // an incomplete one (no mark)
@@ -170,8 +196,48 @@ function extractWeb(dir, files, read, exec = []) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+  safe();
   if (!mine(dir)) throw new Error(`${dir} is not this user's`);
   return dir;
+}
+
+/**
+ * [automapal-orcie-be-3] #1188 QA note 1: the hash image-index.json carries (tools/build-sea.sh computes it with this): each file's
+ * name, whether it is runnable (isExec) and its bytes, under dir. 16 hex digits.
+ */
+function imageHash(dir, files, isExec) {
+  const fs = require("node:fs");
+  const { join } = require("node:path");
+  const h = require("node:crypto").createHash("sha256");
+  for (const f of files) { h.update(f + (isExec(f) ? "\0x\0" : "\0-\0")); h.update(fs.readFileSync(join(dir, f))); h.update("\0"); }
+  return h.digest("hex").slice(0, 16);
+}
+
+/**
+ * [automapal-orcie-be-3] #1188 QA note 1: whether the image build folder dir is still exactly this build's (hash, image-index.json):
+ * the files listed and no others (but .complete), none a link, and their bytes and exec bits, as on disk, hashing to hash. A
+ * folder edited since it was written is not, so it is written again before an image is built from it with this build's label.
+ */
+function imageIntact(dir, files, hash) {
+  const fs = require("node:fs");
+  const { join, relative } = require("node:path");
+  try {
+    const seen = [];
+    const walk = (d) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = join(d, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (e.isFile()) seen.push(relative(dir, p));
+        else seen.push("\0"); // a link or anything else: never a listed name, so not as written
+      }
+    };
+    walk(dir);
+    const want = [...files, ".complete"].sort();
+    if (seen.length !== want.length || seen.sort().some((f, i) => f !== want[i])) return false;
+    return imageHash(dir, files, (f) => (fs.statSync(join(dir, f)).mode & 0o111) !== 0) === hash;
+  } catch {
+    return false;
+  }
 }
 
 /** Runs serverPlan's steps; returns the exit code. */
@@ -246,7 +312,7 @@ function provideImageContext(sea) {
   try { index = JSON.parse(sea.getAsset("image-index.json", "utf8")); } catch { return; } // built without it
   try {
     const dir = cacheDir("image", process.env, process.platform, os.homedir(), index.hash);
-    process.env.ORCIE_IMAGE_CONTEXT = extractWeb(dir, index.files, (rel) => Buffer.from(sea.getAsset(`image/${rel}`)), index.exec ?? []);
+    process.env.ORCIE_IMAGE_CONTEXT = extractWeb(dir, index.files, (rel) => Buffer.from(sea.getAsset(`image/${rel}`)), index.exec ?? [], (d) => imageIntact(d, index.files, index.hash));
   } catch (e) {
     process.stderr.write(`orcie: the image build files could not be written (${e && e.message ? e.message : e}); images can't be built\n`);
   }
@@ -305,7 +371,7 @@ function main() {
   });
 }
 
-module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, envLines, COMMANDS, ENTRIES };
+module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, openToOthers, imageHash, imageIntact, envLines, COMMANDS, ENTRIES };
 let inSea = false;
 try { inSea = require("node:sea").isSea(); } catch { /* Node without node:sea */ }
 if (inSea) main();

@@ -88,7 +88,7 @@ describe("the page", () => {
   it("#407: the sense line reads in Chinese; with 0 reply turns it shows only a dash", async () => {
     act(() => setLocale("zh-CN"));
     setup();
-    expect(await screen.findByTestId("overview-sense-a1")).toHaveTextContent("NO_REPLY 75%（4 个回复回合中 3 个）· 仅智能体之间的连续消息 2");
+    expect(await screen.findByTestId("overview-sense-a1")).toHaveTextContent("NO_REPLY 75%（4 个回复回合中 3 个）\u2060· 仅智能体之间的连续消息 2"); // #345: a word joiner keeps "·" off the start of a line
     const a2 = screen.getByTestId("overview-sense-a2");
     expect(a2).toHaveTextContent("NO_REPLY — · 仅智能体之间的连续消息 0 · 自服务器启动以来");
     expect(a2).not.toHaveTextContent("回复回合");
