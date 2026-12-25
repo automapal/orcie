@@ -1,5 +1,5 @@
 import type { NoticeAction } from "./noticeActions";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MessageItem } from "./MessageItem";
 import { useT } from "./i18n";
 import { unsentReason } from "./unsent";
@@ -97,6 +97,8 @@ export function MessagePane(props: MessagePaneProps) {
   const settled = useRef<string | undefined>(undefined); // the conversation whose opening scroll has been done
   const lastSeen = useRef<{ id: string; newest: number; count: number; pending: number }>({ id: "", newest: 0, count: 0, pending: 0 });
   const older = useRef<{ busy: boolean; done: boolean; anchor?: { height: number; top: number } }>({ busy: false, done: false });
+  // Lead #375 [automapal-orcie-fe-3]: loading older history, and a failure to, is said in a status that is always there.
+  const [olderNote, setOlderNote] = useState<"" | "loading" | "failed">("");
   const { onRetry, onDiscard } = usePendingFocus(pending, composerTestId, props.onRetry, props.onDiscard);
   // #269 [automapal-orcie-fe-3]: a shared-room post's Retry and Delete go with the "Not sent" line. Once one has worked,
   // focus goes to the post (Retry) or the composer (Delete); a refusal keeps focus on the button (see DeliveryState). The
@@ -139,7 +141,7 @@ export function MessagePane(props: MessagePaneProps) {
   }
 
   // A different conversation: forget the previous one's scroll state.
-  useEffect(() => { older.current = { busy: false, done: false }; setMissed(0); setAtEnd(true); }, [conversationId]);
+  useEffect(() => { older.current = { busy: false, done: false }; setMissed(0); setAtEnd(true); setOlderNote(""); }, [conversationId]);
 
   // Opening scroll: the addressed message, else the New line, else the newest message. Done once per conversation,
   // after its messages are in.
@@ -189,10 +191,10 @@ export function MessagePane(props: MessagePaneProps) {
   async function fetchOlder() {
     const el = scroller.current; const o = older.current;
     if (!el || !onLoadOlder || o.busy || o.done) return;
-    o.busy = true;
+    o.busy = true; setOlderNote("loading");
     o.anchor = { height: el.scrollHeight, top: el.scrollTop };
-    try { const n = await onLoadOlder(); if (n === 0) { o.done = true; o.anchor = undefined; } }
-    catch { o.anchor = undefined; }
+    try { const n = await onLoadOlder(); if (n === 0) { o.done = true; o.anchor = undefined; } if (older.current === o) setOlderNote(""); }
+    catch { o.anchor = undefined; if (older.current === o) setOlderNote("failed"); }
     finally { o.busy = false; }
   }
   function onScroll() {
@@ -205,6 +207,7 @@ export function MessagePane(props: MessagePaneProps) {
 
   return (
     <div className="pane">
+      <p className="sr-only" role="status" data-testid="older-status">{olderNote === "loading" ? tr("pane.loadingOlder") : olderNote === "failed" ? tr("pane.olderFailed") : ""}</p>
       <div className="sr-only" aria-live="polite" data-testid="reply-announcer">{said.map((x) => <p key={x.seq}>{x.text}</p>)}</div>
       <div className="pane-scroll" ref={scroller} onScroll={onScroll} data-testid="message-list" role="log" aria-live="off" aria-label={tr("pane.messages")}>
         {posts.length === 0 && pending.length === 0 && emptyText ? <p className="pane-empty" data-testid="empty-conversation">{emptyText}</p> : null}
@@ -218,9 +221,11 @@ export function MessagePane(props: MessagePaneProps) {
           {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
         </ol>
       </div>
+      {/* Lead #375 [automapal-orcie-fe-3]: the count is named in words; the button isn't live (it comes and goes, and the
+          reply announcer already reads new replies). */}
       {missed > 0 && !atEnd ? (
-        <button type="button" className="pane-jump" data-testid="jump-latest" onClick={toEnd} aria-live="polite">
-          {tr("pane.jump")} <span className="pane-jump-count">{missed}</span>
+        <button type="button" className="pane-jump" data-testid="jump-latest" onClick={toEnd}>
+          {tr("pane.jump")} <span className="pane-jump-count">{missed}</span><span className="sr-only"> {tr("pane.jumpNew", { count: missed })}</span>
         </button>
       ) : null}
     </div>
@@ -231,6 +236,8 @@ export function MessagePane(props: MessagePaneProps) {
 export function PendingItem({ p, onRetry, onDiscard }: { p: Pending; onRetry?: ((id: string) => void) | undefined; onDiscard?: ((id: string) => void) | undefined }) {
   const tr = useT();
   const failed = p.state === "failed";
+  // Lead #375 [automapal-orcie-fe-3]: Retry and Delete are described by why it wasn't sent; "Sending…" is a status.
+  const reasonId = useId();
   return (
     <li className={`post post-lead post-outgoing${failed ? " post-unsent" : ""}`} data-testid="pending-message" data-client-id={p.clientId} data-state={p.state}>
       <div className="post-gutter" />
@@ -239,11 +246,11 @@ export function PendingItem({ p, onRetry, onDiscard }: { p: Pending; onRetry?: (
         <div className="post-outgoing-state">
           {failed ? (
             <>
-              <span role="alert" className="pending-reason" data-testid="pending-reason">{unsentReason(p.error) ? tr("pending.notSentWhy", { why: unsentReason(p.error) }) : tr("pending.notSent")}</span>
-              {onRetry ? <button type="button" data-testid="pending-retry" onClick={() => onRetry(p.clientId)}>{tr("common.retry")}</button> : null}
-              {onDiscard ? <button type="button" data-testid="pending-delete" onClick={() => onDiscard(p.clientId)}>{tr("common.delete")}</button> : null}
+              <span role="alert" className="pending-reason" data-testid="pending-reason" id={reasonId}>{unsentReason(p.error) ? tr("pending.notSentWhy", { why: unsentReason(p.error) }) : tr("pending.notSent")}</span>
+              {onRetry ? <button type="button" data-testid="pending-retry" aria-describedby={reasonId} onClick={() => onRetry(p.clientId)}>{tr("common.retry")}</button> : null}
+              {onDiscard ? <button type="button" data-testid="pending-delete" aria-describedby={reasonId} onClick={() => onDiscard(p.clientId)}>{tr("common.delete")}</button> : null}
             </>
-          ) : <span>{tr("pending.sending")}</span>}
+          ) : <span role="status" data-testid="pending-sending">{tr("pending.sending")}</span>}
         </div>
       </div>
     </li>
