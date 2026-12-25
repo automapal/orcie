@@ -1110,15 +1110,16 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       // Selected by our label only (D34). Each is acted on by id, and the label is checked again on the id.
       const r = await exec(["ps", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
       if (r.code !== 0) return 0;
-      let n = 0;
-      for (const id of r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x))) {
+      // #351 [automapal-orcie-be-2]: all at once, so shutdown takes one stop grace (10 s), not one per agent.
+      const ids = [...new Set(r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x)))];
+      const done = await Promise.all(ids.map(async (id) => {
         const l = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}`, id]);
-        if (l.code !== 0 || l.stdout.trim() !== opts.workspaceId) continue;
-        if ((await exec(["stop", id])).code === 0) n++;
-      }
-      return n;
+        if (l.code !== 0 || l.stdout.trim() !== opts.workspaceId) return false;
+        return (await exec(["stop", id])).code === 0;
+      }));
+      return done.filter(Boolean).length;
     },
-    async removeWorkspace() {
+    async removeWorkspace(o) {
       // By our label only (D34), each object checked again by id before it is removed; never --force on volumes or networks.
       const out = { containers: 0, networks: 0, volumes: 0 };
       const ids = async (kind: "ps" | "network" | "volume") => {
@@ -1130,7 +1131,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         (await exec([kind, "inspect", "--format", `{{index ${kind === "container" ? ".Config.Labels" : ".Labels"} "${WORKSPACE_LABEL}"}}`, id])).stdout.trim();
       for (const id of await ids("ps")) if (await labelOf("container", id) === opts.workspaceId && (await exec(["rm", "--force", id])).code === 0) out.containers++;
       for (const id of await ids("network")) if (await labelOf("network", id) === opts.workspaceId && (await exec(["network", "rm", id])).code === 0) out.networks++;
-      for (const id of await ids("volume")) if (await labelOf("volume", id) === opts.workspaceId && (await exec(["volume", "rm", id])).code === 0) out.volumes++;
+      if (o?.volumes !== false) for (const id of await ids("volume")) if (await labelOf("volume", id) === opts.workspaceId && (await exec(["volume", "rm", id])).code === 0) out.volumes++;
       return out;
     },
     async remove(agentId) {

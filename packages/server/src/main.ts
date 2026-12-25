@@ -27,6 +27,8 @@ import { createAgentContainers } from "./domain/agent-containers.js";
 import { createProviderRegistry } from "./domain/provider-registry.js";
 import { startServer, type ProviderKeys } from "./adapters/http/server.js";
 import { HIRE_CAPS } from "./domain/hiring.js";
+import { parseGitlabPaths } from "./domain/gitlab-token-check.js";
+import { isCodeHost } from "@orcie/contract";
 import { openColimaVm } from "./adapters/colima-vm.js";
 import { acquireDataDirLock, DataDirLockedError, type DataDirLock } from "./adapters/data-dir-lock.js";
 import { parseLocalCloud } from "./adapters/local-cloud.js";
@@ -268,7 +270,10 @@ const stopUpdateChecks = startUpdateChecks({
 // D138c: HR is first created on the first signed-in provider (Claude, then DeepSeek); an HR that already exists keeps its own.
 // #1001: only registered providers count (a stored OpenAI sign-in without the Codex image would stop the server starting).
 const hrStart = real ? hrProviderFor(registeredSignIn(real.providers.ids(), (id) => openFileCredentials(dataDir, workspaceId).get("provider", id) !== undefined), env["ORCIE_MODEL"] ?? "sonnet") : { providerId: "fake", model: "fake" };
+// Owner #1674: a self-hosted GitLab under a sub-path (https://host/gitlab), as host=/path pairs. A bad value stops the start.
+const gitlabPaths = parseGitlabPaths(env["ORCIE_GITLAB_PATHS"], isCodeHost);
 const server = await startServer({
+  ...(gitlabPaths.size ? { gitlabPaths } : {}),
   ...(real ? { localProvider: real.localProvider } : {}),
   onStopRequest: () => stop(),
   // D121 head 4: the same condition that turns the runtime's host block on, so doctor reports it.

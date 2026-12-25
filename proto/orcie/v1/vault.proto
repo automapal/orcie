@@ -57,8 +57,12 @@ message VaultEntryView {
   // not checked yet, or the check is out of date (refused until it passes). Otherwise why it is refused:
   // "personal" (a person's token, not a project or group one), "scopes" (wider scopes), "inactive" (revoked
   // or expired), "rejected" (GitLab refused the token), "unreachable" (no answer from https://<host>/api/v4),
-  // "unverified" (GitLab's answer did not show a bot user or the scopes).
-  optional string sudo_check = 17 [(rules) = {allowed: ["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified"]}];
+  // "unverified" (GitLab's answer did not show a bot user or the scopes). For a self-hosted GitLab (#1674):
+  // "certificate" (its https certificate is not trusted: a private CA or self-signed), "no_https" (the port
+  // speaks plain http; the token is never sent over it), "proxy" (the https proxy refused the connection),
+  // "redirect" (a redirect, never followed: a sign-in page, or GitLab under a sub-path), "not_gitlab" (the
+  // answer was not GitLab's API, e.g. an HTML sign-in page).
+  optional string sudo_check = 17 [(rules) = {allowed: ["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified", "certificate", "no_https", "proxy", "redirect", "not_gitlab"]}];
 }
 
 message VaultList {
