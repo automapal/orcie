@@ -37,6 +37,11 @@ const REASONS: Record<string, string> = {
   "token_scope:rejected": "this agent has sudo, and GitLab does not accept the token",
   "token_scope:unreachable": "this agent has sudo, and the server could not reach the GitLab API to check the token",
   "token_scope:unverified": "this agent has sudo, and GitLab's answer did not show a project or group token",
+  "token_scope:certificate": "this agent has sudo, and the server does not trust the GitLab server's https certificate (a private CA or self-signed); the owner can add the CA file",
+  "token_scope:no_https": "this agent has sudo, and the GitLab server answers only plain http; the token is never sent over http",
+  "token_scope:proxy": "this agent has sudo, and the server's https proxy refused the connection to GitLab",
+  "token_scope:redirect": "this agent has sudo, and the GitLab API answered with a redirect (a sign-in page, or GitLab under a sub-path)",
+  "token_scope:not_gitlab": "this agent has sudo, and the server's GitLab address did not answer as a GitLab API (a sign-in page, or a sub-path)",
 };
 
 /** The line git shows (it passes a helper's stderr through) when the server gives no credential, so the turn can say why. */
