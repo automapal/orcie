@@ -1260,7 +1260,7 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 
 /* After an update: a notice above the page, and a line in the sidebar footer (seen on a phone too). */
 .notice.update-notice { font-style: normal; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 16px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent); font-size: 13px; }
-.notice.update-notice span { flex: 1 1 240px; }
+.notice.update-notice span, .notice.update-notice .update-live { flex: 1 1 240px; }
 /* B4: an agent asks for help in its browser, shown in every conversation until the owner opens it. */
 .help-asks { display: flex; flex-direction: column; gap: 6px; margin: 8px 16px; }
 .notice.help-ask { font-style: normal; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0; padding: 8px 12px; border: 1px solid var(--warn); border-left-width: 4px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 14%, var(--bg)); font-size: 13px; }

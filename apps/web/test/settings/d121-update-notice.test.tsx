@@ -42,3 +42,21 @@ describe("D121 update notice: the component", () => {
     await waitFor(() => expect(onSignedOut).toHaveBeenCalledTimes(1));
   });
 });
+
+// Board #232 [automapal-orcie-fe-4]: the notice comes into a status that was there, empty, before it, so it is said.
+describe("D121 update notice a11y (board #232)", () => {
+  it("fills a status that was already in the page", async () => {
+    let answer: ((s: { latest?: string; command?: string }) => void) | undefined;
+    render(<UpdateNotice api={{ updateStatus: () => new Promise((r) => { answer = r; }) }} onSignedOut={() => undefined} testId="settings-update" />);
+    const live = screen.getByTestId("settings-update-live");
+    expect(live).toHaveAttribute("role", "status");
+    expect(live.textContent).toBe("");
+    await waitFor(() => expect(answer).toBeDefined());
+    answer!({ latest: "0.1.46", command: "orcie update" });
+    const note = await screen.findByTestId("settings-update");
+    expect(screen.getByTestId("settings-update-live")).toBe(live);
+    expect(live.contains(note)).toBe(true);
+    expect(note).not.toHaveAttribute("role");
+    expect(live.querySelectorAll("button")).toHaveLength(0); // nothing to dismiss
+  });
+});

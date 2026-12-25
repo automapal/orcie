@@ -1528,12 +1528,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
         {isOwner ? <DrainBanner state={drain} onSkip={skipDrain} /> : null}
         <BrowserHelpNotice asks={helpAsks.filter((h) => h.id !== browserFor)} onOpen={openHelp} onDismiss={dismissHelp} />
-        {stale ? (
-          <p className="notice update-notice" role="status" data-testid="update-available">
-            <span>{version && version.version !== "dev" ? tr("app.updated.to", { version: version.version }) : tr("app.updated")}</span>
-            <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>{tr("app.reload")}</button>
-          </p>
-        ) : null}
+        {/* Board #232 [automapal-orcie-fe-4]: the status is there, empty, before the notice comes, so its words are said when they
+            do. Only the words are live; the Reload button sits outside the status. The box takes the notice look only when shown. */}
+        <div className={stale ? "notice update-notice" : undefined} data-testid={stale ? "update-available" : undefined}>
+          <div role="status" className="update-live" data-testid="update-available-live">
+            {stale ? <span data-testid="update-available-text">{version && version.version !== "dev" ? tr("app.updated.to", { version: version.version }) : tr("app.updated")}</span> : null}
+          </div>
+          {stale ? <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>{tr("app.reload")}</button> : null}
+        </div>
         {showClaudeBanner ? claudeBanner("claude-banner") : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>{tr("app.dismiss")}</button></p> : null}
         {panel === "none" && location.kind === "home" && isOwner && vmOk ? <VmHomeBanner api={api} onOpenSettings={ownerPages ? () => openPage("settings") : undefined} /> : null}
