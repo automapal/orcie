@@ -120,8 +120,15 @@ describe("the binary's server-install part (tools/sea-launcher.cjs serverPlan)",
   const envFile = "ORCIE_DATA_DIR=/var/lib/orcie/data\nORCIE_WORKSPACE=main\r\nORCIE_PORT=8080\nORCIE_SERVER_MODE=docker\nOTHER=x\nORCIE_PORT=9\n";
   const owner: Facts = { env: {}, uid: 1000, user: "ann", platform: "linux", home: "/home/ann", exe, envFile: null };
   const server = (o: Partial<Facts> = {}): Facts => ({ ...owner, envFile, ...o });
-  const svc = (L: string, ...args: string[]) => ["runuser", "-u", "orcie", "--", "env", "-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", `ORCIE_LAUNCHER=${L}`, L, ...args];
+  const svc = (L: string, ...args: string[]) => ["runuser", "-u", "orcie", "--", "env", "-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "-u", "XDG_CACHE_HOME", "-u", "XDG_DATA_HOME", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", `ORCIE_LAUNCHER=${L}`, L, ...args];
 
+  // [automapal-orcie-be-3] #191 QA-1 part 2: runuser keeps root's XDG_CACHE_HOME (sudo -E, a root shell); the orcie user's launcher
+  // would unpack the web UI and image files into root's cache, which it can't write.
+  it("drops root's XDG cache and data folders when it runs a command as the service user", () => {
+    const argv = serverPlan(["status"], server({ uid: 0, user: "root", env: { XDG_CACHE_HOME: "/root/.cache", XDG_DATA_HOME: "/root/.local/share" } })).exec;
+    expect(argv.slice(0, argv.indexOf("HOME=/var/lib/orcie")).join(" ")).toContain("-u XDG_CACHE_HOME -u XDG_DATA_HOME");
+    expect(argv.some((a: string) => a.startsWith("XDG_CACHE_HOME=") || a.startsWith("XDG_DATA_HOME="))).toBe(false);
+  });
   it("reads an env file's KEY=value lines in order", () => {
     expect(envLines("A=1\r\n# c\nB=x=y\n\nC=\n")).toEqual([["A", "1"], ["B", "x=y"], ["C", ""]]);
   });
@@ -302,6 +309,17 @@ describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, ext
     expect(sea.openToOthers({ mode: 0o40757, uid: me, gid: mine }, me, mine)).toBe(true);
     expect(sea.openToOthers({ mode: 0o41777, uid: 0, gid: 0 }, me, mine)).toBe(false); // sticky, as /tmp
     expect(sea.openToOthers({ mode: 0o40755, uid: 0, gid: 0 }, me, mine)).toBe(false);
+  });
+  // [automapal-orcie-be-3] #191 QA-1 part 2: another user's folder above the cache is theirs to rename, whatever its mode; sticky
+  // guards nothing from the sticky folder's own owner.
+  it("refuses a folder another (non-root) user owns, even read-only to them or sticky (openToOthers)", () => {
+    const me = 501, mine = 20, alice = 1000;
+    expect(sea.openToOthers({ mode: 0o40755, uid: alice, gid: alice }, me, mine)).toBe(true);
+    expect(sea.openToOthers({ mode: 0o40700, uid: alice, gid: mine }, me, mine)).toBe(true);
+    expect(sea.openToOthers({ mode: 0o41777, uid: alice, gid: alice }, me, mine)).toBe(true); // alice's sticky folder: alice may swap
+    expect(sea.openToOthers({ mode: 0o41777, uid: me, gid: mine }, me, mine)).toBe(false); // this user's own sticky folder
+    expect(sea.openToOthers({ mode: 0o40755, uid: me, gid: 100 }, me, mine)).toBe(false);
+    expect(sea.openToOthers({ mode: 0o40755, uid: alice, gid: alice }, -1, -1)).toBe(false); // no uids (Windows): mode bits only
   });
 });
 

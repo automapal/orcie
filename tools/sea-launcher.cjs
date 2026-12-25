@@ -92,7 +92,7 @@ function serverPlan(argv, f) {
   // PATH, then the unit's, then those two (f.isExe, when given, says whether a path is an executable); else the bare name.
   const runuser = (f.isExe && [...(env.PATH ?? "").split(":"), ...(unitPath ?? "").split(":"), "/usr/sbin", "/sbin"]
     .filter((d) => d.startsWith("/")).map((d) => `${d}/runuser`).find((p) => f.isExe(p))) || "runuser";
-  const asService = (args) => [runuser, "-u", svc, "--", "env", "-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", ...(path ? [`PATH=${path}`] : []), `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
+  const asService = (args) => [runuser, "-u", svc, "--", "env", "-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "-u", "XDG_CACHE_HOME", "-u", "XDG_DATA_HOME", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", ...(path ? [`PATH=${path}`] : []), `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
   const refuse = { exit: 1, err: `This Orcie runs as a system service; use sudo orcie ${cmd}.\n` };
   if (f.envFile !== null && ["down", "up", "restart", "upgrade"].includes(cmd) && (f.user !== svc || cmd === "upgrade")) {
     if (f.uid !== 0) return refuse;
@@ -140,6 +140,9 @@ function webCacheDir(env, platform, home, hash) { return cacheDir("web", env, pl
  * or by its group when it isn't this user's own folder and group (a umask 002 home makes ~/.cache 775, which is fine), unless sticky.
  */
 function openToOthers(st, uid, gid) {
+  // [automapal-orcie-be-3] #191 QA-1 part 2: a folder another (non-root) user owns is theirs to rename or chmod, whatever its mode
+  // bits, and sticky only guards entries from users other than the folder's owner: neither is safe above this user's cache.
+  if (uid !== -1 && st.uid !== uid && st.uid !== 0) return true;
   if ((st.mode & 0o1000) !== 0) return false;
   if ((st.mode & 0o002) !== 0) return true;
   return (st.mode & 0o020) !== 0 && !(st.uid === uid && st.gid === gid);

@@ -157,8 +157,9 @@ const onSystemPath = (io: ServerIo): ServerIo => ({ ...io, run: (cmd, args, opts
 export const REINSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh";
 
 /** #191 QA-1 [automapal-orcie-be]: the folders the root binary unpacked for itself (root's cache) aren't the service user's: runuser
- * drops them, so the orcie user's launcher unpacks its own. */
-const DROP_ENV = ["-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR"];
+ * drops them, so the orcie user's launcher unpacks its own. [automapal-orcie-be-3] part 2: and root's XDG cache and data folders
+ * (runuser keeps them; `sudo -E` or a root shell has them), or the orcie user's launcher unpacks into root's cache and can't. */
+const DROP_ENV = ["-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "-u", "XDG_CACHE_HOME", "-u", "XDG_DATA_HOME"];
 
 /** The first folder above `root`, from `/` down, that isn't root's or that group or others can write (or that can't be read), else undefined. */
 export function unsafeParent(root: string, stat: ServerIo["stat"]): string | undefined {
