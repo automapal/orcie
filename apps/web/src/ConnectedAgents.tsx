@@ -2,12 +2,13 @@
 // address and a credential. The credential is write-only: it lives in this form's state until it is sent to /signin, is cleared right
 // after, and no view ever shows it. A connected agent's view carries only its service tag and "connected" or "login expired".
 // [automapal-orcie-fe-3]
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { useT } from "./i18n";
 import { TrustMark } from "./TrustMark";
 import { tryAgainText } from "./notEncrypted";
 import { trapTab, useReturnFocus } from "./modalFocus";
+import { useFocusAfter, type FocusTo } from "./focusAfter";
 import type { AgentView } from "./contract";
 
 export type ConnectorStatus = "connected" | "login expired";
@@ -59,6 +60,7 @@ export function ConnectorConsent({ agentName, service, where, onConfirm, onCance
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const cancel = useRef<HTMLButtonElement>(null);
+  const id = useId();
   useEffect(() => { cancel.current?.focus(); }, []);
   async function allow() {
     setBusy(true); setError(undefined);
@@ -73,9 +75,9 @@ export function ConnectorConsent({ agentName, service, where, onConfirm, onCance
   return (
     <div className="modal-backdrop" data-testid="connector-consent-backdrop">
       <div className="modal" role="alertdialog" aria-modal="true" onKeyDown={(e) => { if (!escape(e)) trapTab(e); }}
-        aria-labelledby="connector-consent-title" aria-describedby="connector-consent-text" data-testid="connector-consent" data-where={where.kind}>
-        <h2 id="connector-consent-title">{tr("connected.consent.title")}</h2>
-        <p id="connector-consent-text">{where.kind === "dm" ? tr("connected.consent.dm", { agent: agentName, service }) : tr("connected.consent.room", { agent: agentName, service, room: where.name })}</p>
+        aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`} data-testid="connector-consent" data-where={where.kind}>
+        <h2 id={`${id}-title`}>{tr("connected.consent.title")}</h2>
+        <p id={`${id}-text`}>{where.kind === "dm" ? tr("connected.consent.dm", { agent: agentName, service }) : tr("connected.consent.room", { agent: agentName, service, room: where.name })}</p>
         <p>{tr("connected.consent.hint")}</p>
         {error ? <p className="error" role="alert" data-testid="connector-consent-error">{error}</p> : null}
         <div className="modal-actions">
@@ -88,24 +90,32 @@ export function ConnectorConsent({ agentName, service, where, onConfirm, onCance
 }
 
 interface Card { readonly id: string; readonly name: string; readonly tag: ConnectorTag }
+/** [automapal-orcie-frontend] #222: a control in one card, for focus after an action that hid or disabled the one that had it. */
+type FocusIn = (testid: string) => void;
+const inCard = (id: string, testid: string): FocusTo => ({ testid, row: id, rowTestid: "connector-card", rowAttr: "id" });
 const cardsOf = (agents: readonly AgentView[]): Card[] => agents.flatMap((a) => { const tag = connectorOf(a); return tag ? [{ id: a.id, name: a.name, tag }] : []; });
 
 /** An expired card's sign-in: the token goes to /signin once and the field is cleared whatever the answer. */
-function SignInAgain({ api, card, onSigned, onSignedOut }: { api: ConnectedApi; card: Card; onSigned: (a: AgentView) => void; onSignedOut: () => void }) {
+function SignInAgain({ api, card, onSigned, onSignedOut, focusIn }: { api: ConnectedApi; card: Card; onSigned: (a: AgentView) => void; onSignedOut: () => void; focusIn: FocusIn }) {
   const tr = useT();
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  // A refusal re-renders only this form, so its own hook puts focus back (the section's runs on the section's renders).
+  const form = useRef<HTMLFormElement>(null);
+  const here = useFocusAfter(form);
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (token === "" || busy) return;
     setBusy(true); setError(undefined);
-    try { onSigned(await api.signInConnector(card.id, token)); }
-    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else setError(tryAgainText(err)); }
+    // #222: a sign-in that worked takes this form away, so focus goes to the card's Check connection; one that failed, back to the
+    // emptied field (its button is disabled until something is typed again).
+    try { const a = await api.signInConnector(card.id, token); focusIn(connectorOf(a)?.status === "login expired" ? "connector-signin-token" : "connector-check"); onSigned(a); }
+    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else { setError(tryAgainText(err)); here({ testid: "connector-signin-token" }); } }
     finally { setToken(""); setBusy(false); }
   }
   return (
-    <form className="connect-form" onSubmit={(e) => void submit(e)} data-testid="connector-signin" autoComplete="off">
+    <form className="connect-form" ref={form} onSubmit={(e) => void submit(e)} data-testid="connector-signin" autoComplete="off">
       <label className="vault-field">{tr("connected.credential.for", { name: card.name })}<input data-testid="connector-signin-token" type="password" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} disabled={busy} /></label>
       <button type="submit" data-testid="connector-signin-submit" disabled={token === "" || busy}>{tr("connected.signin")}</button>
       {error ? <p className="error" role="alert" data-testid="connector-signin-error">{error}</p> : null}
@@ -126,6 +136,9 @@ function CardActions({ api, card, onChecked, onRemoved, onSignedOut }: { api: Co
   const opener = useRef<HTMLButtonElement>(null);
   // The opener is not rendered while the confirm is open, so focus goes back to it after the re-render.
   const backToOpener = useRef(false);
+  // #222 [automapal-orcie-frontend]: Check and a refused Disconnect re-render only this card, so focus is put back from here.
+  const box = useRef<HTMLDivElement>(null);
+  const here = useFocusAfter(box);
   useEffect(() => {
     if (confirming) cancel.current?.focus();
     else if (backToOpener.current) { backToOpener.current = false; opener.current?.focus(); }
@@ -138,16 +151,17 @@ function CardActions({ api, card, onChecked, onRemoved, onSignedOut }: { api: Co
       onChecked(r.agent);
       const key = r.probe === "ok" ? "connected.check.ok" : r.probe === "login_expired" ? "connected.check.expired" : "connected.check.unreachable";
       setNote({ ok: r.probe === "ok", text: tr(key, { name: card.name }) });
-    } catch (err) { fail(err); } finally { setBusy(undefined); }
+    } catch (err) { fail(err); } finally { setBusy(undefined); here({ testid: "connector-check" }); } // #222: it was disabled while checking
   }
   async function remove() {
     setBusy("remove"); setNote(undefined);
+    // #222: the card goes (the section moves focus to the list); a refusal keeps the confirm, with focus back on Disconnect.
     try { await api.removeConnector(card.id); onRemoved(card.id); }
-    catch (err) { fail(err); setBusy(undefined); }
+    catch (err) { fail(err); setBusy(undefined); here({ testid: "connector-remove-yes" }); }
   }
   const stopConfirm = () => { backToOpener.current = true; setConfirming(false); };
   return (
-    <div className="connector-actions">
+    <div className="connector-actions" ref={box}>
       {confirming ? (
         <div className="connector-confirm" role="group" aria-labelledby={`connector-remove-${card.id}`} data-testid="connector-remove-confirm"
           onKeyDown={(e) => { if (e.key === "Escape" && busy === undefined) { e.preventDefault(); e.stopPropagation(); stopConfirm(); } }}>
@@ -178,6 +192,10 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [asking, setAsking] = useState(false);
+  // [automapal-orcie-frontend] #222: where focus goes after Connect, a card's sign-in, Check connection and Disconnect.
+  const root = useRef<HTMLDivElement>(null);
+  const focusAfter = useFocusAfter(root);
+  const ids = useId();
   useEffect(() => {
     let live = true;
     Promise.resolve().then(() => api.agents()).then((v) => { if (live) setList(cardsOf(v)); },
@@ -192,7 +210,9 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
     const gone = (list ?? []).find((x) => x.id === id);
     setList((l) => (l ?? []).filter((x) => x.id !== id));
     if (gone) setNote({ ok: true, text: tr("connected.removed", { name: gone.name, service: gone.tag.service }) });
+    focusAfter({ testid: "connector-list" });
   };
+  const focusIn = (id: string): FocusIn => (testid) => focusAfter(inCard(id, testid));
   const put = (a: AgentView) => setList((l) => { const c = cardsOf([a]); const rest = (l ?? []).filter((x) => x.id !== a.id); return [...rest, ...c]; });
   // Connect asks first (the DM goes to the service); Cancel there leaves the form as it was, credential included.
   function submit(e: FormEvent) {
@@ -208,7 +228,12 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
       put(added);
       put(await api.signInConnector(added.id, credential));
       setNote({ ok: true, text: tr("connected.added", { name: added.name }) });
+      // #222: the dialog's Allow goes away and Connect is disabled on the emptied form: start the next one at its name.
+      focusAfter({ testid: "connect-name" });
     } catch (err) {
+      // #222: added but not signed in: the new card's sign-in; refused: the name if it is taken, else the emptied credential.
+      const taken = err instanceof ApiError && err.code === "name_taken";
+      focusAfter(added ? inCard(added.id, "connector-signin-token") : { testid: taken ? "connect-name" : "connect-credential" });
       if (err instanceof SignedOutError) onSignedOut();
       else if (added) setNote({ ok: false, text: tr("connected.signinFailed", { name: added.name }) });
       else setNote({ ok: false, text: err instanceof ApiError && err.code === "name_taken" ? tr("connected.nameTaken") : err instanceof ApiError && err.code === "first_owner_only" ? tr("settings.host.firstOwner") : tryAgainText(err) });
@@ -219,17 +244,17 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
     }
   }
   return (
-    <div data-testid="connected-agents-section">
+    <div data-testid="connected-agents-section" ref={root}>
       <p className="sudo-text"><strong>{tr("connected.title")}</strong></p>
       <p className="admin-sub">{tr("connected.sub")}</p>
-      {list === null ? <p>{tr("common.loading")}</p> : (
-        <ul className="connector-list" data-testid="connector-list">
+      {list === null ? <p role="status" data-testid="connector-loading">{tr("common.loading")}</p> : (
+        <ul className="connector-list" data-testid="connector-list" aria-label={tr("connected.title")} tabIndex={-1}>
           {list.map((c) => (
-            <li key={c.id} className="connector-card" data-testid="connector-card">
+            <li key={c.id} className="connector-card" data-testid="connector-card" data-id={c.id}>
               <div className="connector-head"><strong className="connector-name">{c.name}</strong> <span className="admin-sub connector-service">{c.tag.service}</span> <ConnectorStatusChip status={c.tag.status} /></div>
               {c.tag.status === "login expired" ? <>
                 <p className="admin-sub connector-hint" data-testid="connector-expired-hint">{tr("connected.expiredHint")}</p>
-                {readOnly ? null : <SignInAgain api={api} card={c} onSigned={put} onSignedOut={onSignedOut} />}
+                {readOnly ? null : <SignInAgain api={api} card={c} onSigned={put} onSignedOut={onSignedOut} focusIn={focusIn(c.id)} />}
               </> : null}
               {readOnly ? null : <CardActions api={api} card={c} onChecked={put} onRemoved={drop} onSignedOut={onSignedOut} />}
             </li>
@@ -240,10 +265,10 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
         <form className="connect-form" onSubmit={submit} data-testid="connect-form" autoComplete="off">
           <label className="vault-field">{tr("connected.name")}<input data-testid="connect-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} disabled={busy} /></label>
           <label className="vault-field">{tr("connected.service")}<input data-testid="connect-service" value={service} placeholder={tr("connected.service.placeholder")} onChange={(e) => setService(e.target.value)} maxLength={40} disabled={busy} /></label>
-          <label className="vault-field">{tr("connected.endpoint")}<input data-testid="connect-endpoint" type="url" value={endpoint} placeholder={tr("connected.endpoint.placeholder")} onChange={(e) => setEndpoint(e.target.value)} disabled={busy} aria-invalid={badUrl} aria-describedby={badUrl ? "connect-endpoint-error" : undefined} /></label>
-          {badUrl ? <p className="error" role="alert" id="connect-endpoint-error" data-testid="connect-endpoint-error">{tr("connected.endpoint.https")}</p> : null}
-          <label className="vault-field">{tr("connected.credential")}<input data-testid="connect-credential" type="password" autoComplete="new-password" value={credential} onChange={(e) => setCredential(e.target.value)} maxLength={4096} disabled={busy} aria-describedby="connect-credential-once" /></label>
-          <p className="admin-sub" id="connect-credential-once">{tr("connected.credential.once")}</p>
+          <label className="vault-field">{tr("connected.endpoint")}<input data-testid="connect-endpoint" type="url" value={endpoint} placeholder={tr("connected.endpoint.placeholder")} onChange={(e) => setEndpoint(e.target.value)} disabled={busy} aria-invalid={badUrl} aria-describedby={badUrl ? `${ids}-endpoint` : undefined} /></label>
+          {badUrl ? <p className="error" role="alert" id={`${ids}-endpoint`} data-testid="connect-endpoint-error">{tr("connected.endpoint.https")}</p> : null}
+          <label className="vault-field">{tr("connected.credential")}<input data-testid="connect-credential" type="password" autoComplete="new-password" value={credential} onChange={(e) => setCredential(e.target.value)} maxLength={4096} disabled={busy} aria-describedby={`${ids}-once`} /></label>
+          <p className="admin-sub" id={`${ids}-once`}>{tr("connected.credential.once")}</p>
           <button type="submit" data-testid="connect-submit" disabled={!ready || busy}>{tr("connected.submit")}</button>
         </form>
       )}

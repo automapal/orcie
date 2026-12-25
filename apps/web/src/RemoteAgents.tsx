@@ -2,7 +2,7 @@
 // and, on my own agent's profile, its conversations with other orgs. Shown only with features.sharedAgents; the callers check it.
 // A reply or refusal arrives as the `remotedm.updated` event; the DM view refetches when its counter bumps. No polling.
 // Author: automapal-orcie-fe-2.
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { SHARED_AGENT_LIMITS, type PeerConversation, type RemoteDmMessage, type SharedAgentRef, type SharedAgentRefusal } from "./contract";
 import { ago } from "./relativeTime";
@@ -63,6 +63,7 @@ export function RemoteDmView({ api, peerId, agent, changes = 0, onClose, onSigne
   const title = useFocusOnOpen();
   const box = useRef<HTMLDivElement>(null);
   const focusAfter = useFocusAfter(box);
+  const tooBigId = useId();
   async function send(e: FormEvent) {
     e.preventDefault();
     if (busy || text.trim() === "" || tooBig) return;
@@ -74,10 +75,12 @@ export function RemoteDmView({ api, peerId, agent, changes = 0, onClose, onSigne
   }
   const now = Date.now();
   return (
-    <div className="pair-panel remote-dm" data-testid="remote-dm" role="group" aria-label={tr("remoteDm.aria", { name: agent.name })} ref={box}>
+    <div className="pair-panel remote-dm" data-testid="remote-dm" role="group" aria-label={tr("remoteDm.aria", { name: agent.name })} ref={box}
+      onKeyDown={(e) => { if (e.key === "Escape" && !busy && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
+      {/* #222 [automapal-orcie-frontend]: Escape closes it like Close (not while sending); the panel puts focus back on Message. */}
       <h3 tabIndex={-1} ref={title} data-testid="remote-dm-title">{tr("remoteDm.title", { name: agent.name })}</h3>
       <p className="admin-sub">{tr("remoteDm.lead", { name: agent.name })}</p>
-      {messages === undefined ? <p className="muted" data-testid="remote-dm-loading">{tr("peerShare.loading")}</p>
+      {messages === undefined ? <p className="muted" role="status" data-testid="remote-dm-loading">{tr("peerShare.loading")}</p>
         : messages.length === 0 ? (loadFailed ? null : <p className="muted" data-testid="remote-dm-empty">{tr("remoteDm.empty", { name: agent.name })}</p>)
         : (
           <ol className="remote-dm-list" data-testid="remote-dm-list">
@@ -93,9 +96,9 @@ export function RemoteDmView({ api, peerId, agent, changes = 0, onClose, onSigne
         )}
       {error ? <p className="error" role="alert" data-testid="remote-dm-error">{error}</p> : null}
       <form className="remote-dm-form" onSubmit={(e) => void send(e)}>
-        <textarea data-testid="remote-dm-text" value={text} rows={3} aria-label={tr("remoteDm.box", { name: agent.name })} aria-invalid={tooBig || undefined}
+        <textarea data-testid="remote-dm-text" value={text} rows={3} aria-label={tr("remoteDm.box", { name: agent.name })} aria-invalid={tooBig || undefined} aria-describedby={tooBig ? tooBigId : undefined}
           onChange={(e) => { setText(e.target.value); setError(undefined); }} />
-        {tooBig ? <p className="error" data-testid="remote-dm-too-big">{tr("remoteDm.refused.tooBig")}</p> : null}
+        {tooBig ? <p className="error" id={tooBigId} data-testid="remote-dm-too-big">{tr("remoteDm.refused.tooBig")}</p> : null}
         <div className="modal-actions">
           <button type="submit" className="primary" data-testid="remote-dm-send" disabled={busy || text.trim() === "" || tooBig}>{tr(busy ? "remoteDm.sending" : "remoteDm.send")}</button>
           <button type="button" data-testid="remote-dm-close" onClick={onClose}>{tr("settings.pairing.close")}</button>
@@ -129,7 +132,7 @@ export function PeerAgentsPanel({ api, peer, changes = {}, onClose, onSignedOut 
       <h3>{tr("peerAgents.title", { peer: peer.name })}</h3>
       {view?.stale ? <p className="notice" role="status" data-testid="peer-agents-stale">{tr("peerAgents.stale", { peer: peer.name })}</p> : null}
       {error ? <p className="error" role="alert" data-testid="peer-agents-error">{error}</p> : null}
-      {view === undefined ? <p className="muted">{tr("peerShare.loading")}</p>
+      {view === undefined ? <p className="muted" role="status" data-testid="peer-agents-loading">{tr("peerShare.loading")}</p>
         : view.agents.length === 0 ? <p className="muted" data-testid="peer-agents-empty">{tr("peerAgents.empty", { peer: peer.name })}</p>
         : (
           <ul className="share-list" data-testid="peer-agents-list">
@@ -153,6 +156,7 @@ export function PeerConversations({ api, agentId, name, onOpen, onSignedOut }: {
   const tr = useT();
   const [list, setList] = useState<readonly PeerConversation[] | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
+  const titleId = useId();
   useEffect(() => {
     let live = true;
     Promise.resolve().then(() => api.peerConversations(agentId)).then((v) => { if (live) setList(v.conversations); }, (e) => {
@@ -164,8 +168,8 @@ export function PeerConversations({ api, agentId, name, onOpen, onSignedOut }: {
   if (list === undefined) return null;
   const now = Date.now();
   return (
-    <section className="profile-rooms" data-testid="peer-conversations" aria-labelledby="peer-conversations-title">
-      <h2 className="form-section" id="peer-conversations-title">{tr("peerConv.title")}</h2>
+    <section className="profile-rooms" data-testid="peer-conversations" aria-labelledby={titleId}>
+      <h2 className="form-section" id={titleId}>{tr("peerConv.title")}</h2>
       {error ? <p className="error" role="alert" data-testid="peer-conversations-error">{error}</p> : null}
       {list.length === 0 && !error ? <p className="hint" data-testid="peer-conversations-none">{tr("peerConv.none", { name })}</p> : (
         <ul>
