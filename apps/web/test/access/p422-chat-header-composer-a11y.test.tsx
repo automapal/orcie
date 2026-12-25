@@ -61,15 +61,15 @@ describe.each(["en", "zh-CN"] as const)("chat header and composer a11y (%s)", (l
 
   it("the status line is said when it changes in this chat, and not when another chat opens", () => {
     act(() => setLocale(locale));
-    const { rerender } = render(<ChatHeader conversation={dm} agent={{ name: "Ada", status: "idle" }} working={false} />);
+    const { rerender } = render(<ChatHeader conversation={dm} agent={{ name: "Ada", status: "idle", model: "sonnet" }} working={false} />);
     const said = screen.getByTestId("conversation-status-live");
     expect(said).toHaveAttribute("role", "status");
     expect(said).toHaveTextContent("");
-    rerender(<ChatHeader conversation={dm} agent={{ name: "Ada", status: "working" }} working />);
+    rerender(<ChatHeader conversation={dm} agent={{ name: "Ada", status: "working", model: "sonnet" }} working />);
     expect(said).toHaveTextContent(t("header.statusSaid", { name: "Ada", line: t("header.working") }));
-    rerender(<ChatHeader conversation={dm} agent={{ name: "Ada", status: "idle" }} working={false} />);
+    rerender(<ChatHeader conversation={dm} agent={{ name: "Ada", status: "idle", model: "sonnet" }} working={false} />);
     expect(said).toHaveTextContent(t("header.statusSaid", { name: "Ada", line: t("header.idle") }));
-    rerender(<ChatHeader conversation={dm2} agent={{ name: "Bo", status: "stopped" }} working={false} />);
+    rerender(<ChatHeader conversation={dm2} agent={{ name: "Bo", status: "stopped", model: "sonnet" }} working={false} />);
     expect(screen.getByTestId("conversation-status-live")).toHaveTextContent("");
   });
 
