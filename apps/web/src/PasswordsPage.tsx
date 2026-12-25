@@ -53,6 +53,11 @@ export function sudoCheckText(c: GitlabSudoCheck | Exclude<TokenScopeReason, "no
     case "rejected": return t("passwords.sudoCheck.rejected");
     case "unreachable": return t("passwords.sudoCheck.unreachable");
     case "unverified": return t("passwords.sudoCheck.unverified");
+    case "certificate": return t("passwords.sudoCheck.certificate");
+    case "no_https": return t("passwords.sudoCheck.no_https");
+    case "proxy": return t("passwords.sudoCheck.proxy");
+    case "redirect": return t("passwords.sudoCheck.redirect");
+    case "not_gitlab": return t("passwords.sudoCheck.not_gitlab");
   }
 }
 

@@ -172,6 +172,21 @@ export function composerPlaceholder(kind: string, title: string, phone = narrowS
 function narrowScreen(): boolean {
   try { return window.matchMedia?.("(max-width: 640px)").matches === true; } catch { return false; }
 }
+/** #344 [automapal-orcie-fe-2]: whether a media query matches now, kept up to date as the window changes. */
+function useMatches(query: string): boolean {
+  const now = () => { try { return window.matchMedia?.(query).matches === true; } catch { return false; } };
+  const [on, setOn] = useState(now);
+  useEffect(() => {
+    let mq: MediaQueryList | undefined;
+    try { mq = window.matchMedia?.(query); } catch { return; }
+    if (!mq) return;
+    const sync = () => setOn(mq!.matches);
+    sync();
+    mq.addEventListener?.("change", sync);
+    return () => mq?.removeEventListener?.("change", sync);
+  }, [query]);
+  return on;
+}
 
 /** D116: the member a member DM belongs to, as the owners' view names them (absent until the server sends it). */
 function memberNameOf(c: ConversationView): string | undefined {
@@ -266,6 +281,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [stopping, setStopping] = useState(false);
   const [newMarker, setNewMarker] = useState<{ id: string; unread: number; lastSeq: number } | undefined>(undefined);
   const [thread, setThread] = useState<{ seq: number; error?: string; loaded?: boolean } | undefined>(undefined);
+  const threadOverlays = useMatches("(max-width: 900px)"); // #344: where the thread panel is drawn over the chat (styles.css)
   const threadOpener = useRef<HTMLElement | null>(null); // the message control that opened the thread
   const threadBack = useRef<number | undefined>(undefined); // set by an explicit close: return focus to that message
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
@@ -1248,6 +1264,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   if (!ready && loadFail?.kind === "noAccess" && loadFail.code === "2fa_setup_required") return <SetupTwoStepFirstScreen lan={api.listener === "lan"} onRetry={() => window.location.reload()} onSignOut={signOutNow} />;
   if (!ready && loadFail?.kind === "noAccess") return <NoAccessScreen onSignOut={signOutNow} code={loadFail.code} />;
   if (!ready && loadFail?.kind === "failed") return <LoadFailedScreen onSignOut={signOutNow} onRetry={() => { setLoadFail(undefined); setLoadTry((n) => n + 1); }} />;
+  const threadCovers = threadOverlays && panel === "none" && !!selected && !!thread && messages.some((x) => x.seq === thread.seq);
   if (!ready) return <main className="loading"><p>{tr("common.loading")}</p></main>;
 
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
@@ -1505,7 +1522,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           : memberGone ? <p className="notice" role="status" data-testid="member-notice">{tr("app.memberGone")} <button type="button" className="link" data-testid="member-notice-dismiss" onClick={() => setGoneSeen(location.kind === "conversation" ? location.id : "")}>{tr("app.dismiss")}</button></p> : undefined}
         getStarted={isOwner ? { ...getStartedProgress(getStarted), onOpen: () => { goHome(); setHomeOnPhone(true); } } : undefined} />
       <RelaxedHere.Provider value={relaxedHere}>
-      <main className="chat">
+      {/* #344 [automapal-orcie-fe-2]: at 900px and below the thread is drawn over the chat, so the chat is inert while it is
+          open: Tab can't reach controls hidden under the panel (WCAG 2.4.11) and a screen reader doesn't read them. */}
+      <main className="chat" inert={threadCovers}>
         {isOwner && twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
             {twoFactor.recoveryCodesLeft === 0 ? tr("app.recovery.none") : tr(twoFactor.recoveryCodesLeft === 1 ? "app.recovery.one" : "app.recovery.few", { count: twoFactor.recoveryCodesLeft })} {tr("app.recovery.lostBefore")}{bothNodes(tr, RESET_2FA_CMD)}{tr("app.recovery.lostAfter")}

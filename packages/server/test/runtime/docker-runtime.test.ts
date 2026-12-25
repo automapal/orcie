@@ -325,6 +325,10 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
     expect(r).toEqual({ containers: 1, networks: 1, volumes: 1 });
     expect(s.calls.filter((c) => c[0] === "rm" || c[1] === "rm")).toEqual([["rm", "--force", "aaaaaaaaaaaa"], ["network", "rm", "netours"], ["volume", "rm", "volours"]]);
     for (const c of s.calls.filter((c) => c.includes("--filter"))) expect(c.join(" ")).toContain(`label=${WORKSPACE_LABEL}=default`);
+    // #190 [automapal-orcie-be-4]: uninstall --server without --purge keeps the volumes (the agents' data).
+    const k = script([(a) => (a[0] === "ps" ? { code: 0, stdout: "aaaaaaaaaaaa\n" } : a[0] === "volume" && a[1] === "ls" ? { code: 0, stdout: "volours\n" } : a[1] === "inspect" ? { code: 0, stdout: "default\n" } : { code: 0 })]);
+    expect(await createDockerRuntime({ workspaceId: "default", exec: withNets(k.exec) }).removeWorkspace!({ volumes: false })).toEqual({ containers: 1, networks: 0, volumes: 0 });
+    expect(k.calls.some((c) => c[0] === "volume")).toBe(false);
   });
   it("no docker call in the runtime selects containers by name prefix", () => {
     const src = readFileSync(new URL("../../src/adapters/docker-runtime.ts", import.meta.url), "utf8");

@@ -236,6 +236,8 @@ export interface ServerOptions {
   readonly mcpFetch?: Fetch;
   /** #1017, D73 amendment: how the server asks a GitLab about a glpat- token (default fetch). Tests set a fake GitLab. */
   readonly gitlabFetch?: (url: string, init: RequestInit) => Promise<Response>;
+  /** Owner #1674 (ORCIE_GITLAB_PATHS): the sub-path a self-hosted GitLab is under, by host (git.example.com -> /gitlab). */
+  readonly gitlabPaths?: ReadonlyMap<string, string>;
   /** The machine's size, for refusing a per-agent request the host cannot give. Defaults to this machine. */
   readonly hostResources?: HostResources;
   /** Creates the HR agent on this provider if it does not exist. The provider must be registered. */
@@ -2282,6 +2284,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // #1017, D73 amendment: a GitLab token (glpat-) goes to an agent with sudo only while its last check with that GitLab passed
   // (a project or group token with repository scopes). Checked when saved, when stale at a use, at start and every 30 minutes.
   const gitlabChecks = createGitlabChecks({ fetch: opts.gitlabFetch ?? ((u, init) => fetch(u, init)), now: () => clock.now().getTime(),
+    ...(opts.gitlabPaths ? { paths: opts.gitlabPaths } : {}),
     onResult: (id, host, outcome) => audit.record({ kind: "codehost.check", detail: `${id} ${host} ${outcome}` }, clock.now()) }); // never the token
   /** The entry's GitLab check, for the owner's view and the grant route; undefined when it isn't a GitLab code-host entry. */
   const gitlabCheckOf = (e: VaultEntryView, start: boolean): GitlabSudoCheck | undefined => {
@@ -8048,6 +8051,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       let waited: NodeJS.Timeout | undefined;
       await Promise.race([router.idle(), new Promise<void>((ok) => { waited = setTimeout(ok, 2000); })]);
       clearTimeout(waited);
+      // #190 [automapal-orcie-be-4]: the agents' containers stop with the server (`systemctl stop orcie`, uninstall --server), so
+      // none runs on without it; an `unless-stopped` one stopped here stays stopped across a Docker restart. Storage is kept.
+      await opts.containers?.stopAll?.().catch(() => 0);
       store.close();
       sessionStore.close();
       sessions.close();
