@@ -120,6 +120,45 @@ export interface Deps {
    * Undefined: always build here (a clone, mirrors set, or ORCIE_IMAGE_REGISTRY=off).
    */
   readonly imageRegistry?: string;
+  /** Why `imageRegistry` is undefined (imageRegistryOf), so the single binary can name the cause. Undefined: none is set. */
+  readonly noRegistry?: NoRegistry;
+}
+
+/** [automapal-orcie-be-2] Why a release has no image registry: each says something different to the single binary's owner. */
+export type NoRegistry =
+  | { readonly why: "off" }
+  | { readonly why: "invalid"; readonly value: string }
+  | { readonly why: "test-build" }
+  | { readonly why: "mirrors"; readonly vars: readonly string[] };
+
+const MIRROR_VARS = ["ORCIE_NODE_IMAGE", "ORCIE_NPM_REGISTRY", "ORCIE_APT_MIRROR", "ORCIE_PROTOC_BASE", "ORCIE_FFMPEG_BASE", "ORCIE_WHISPER_SRC_BASE", "ORCIE_WHISPER_BASE"] as const;
+
+/**
+ * Owner #581: a release pulls its prebuilt images; ORCIE_IMAGE_REGISTRY moves it, `off` (or any mirror setting) builds here.
+ * `release`: RELEASE is present; `testBuild`: TEST-BUILD is (a test build has no published images). A clone gets neither field.
+ */
+export function imageRegistryOf(env: NodeJS.ProcessEnv, release: boolean, testBuild: boolean): { imageRegistry?: string; noRegistry?: NoRegistry } {
+  const v = env.ORCIE_IMAGE_REGISTRY?.trim();
+  if (v === "off") return { noRegistry: { why: "off" } };
+  if (v) return /^[a-z0-9.-]+(:[0-9]+)?(\/[a-z0-9._-]+)*$/.test(v) ? { imageRegistry: v.replace(/\/+$/, "") } : { noRegistry: { why: "invalid", value: v } };
+  if (!release) return {};
+  if (testBuild) return { noRegistry: { why: "test-build" } };
+  const vars = MIRROR_VARS.filter((k) => env[k]);
+  return vars.length > 0 ? { noRegistry: { why: "mirrors", vars } } : { imageRegistry: "ghcr.io/automapal" };
+}
+
+/** The single binary's reason, when it has no registry to pull `tag` from. */
+function noRegistryText(d: Deps, tag: string): string {
+  const cant = "and this install (the single binary) can't build images itself.";
+  const n = d.noRegistry;
+  if (d.imageRegistry && !d.buildId) return `Couldn't pull the prebuilt ${tag}: this install has no build id (its RELEASE file is missing or unreadable), ${cant} Reinstall Orcie with its installer.`;
+  if (!n) return `Couldn't pull the prebuilt ${tag}: no image registry is set (ORCIE_IMAGE_REGISTRY), ${cant}`;
+  switch (n.why) {
+    case "off": return `Couldn't pull the prebuilt ${tag}: ORCIE_IMAGE_REGISTRY=off turns pulling off, ${cant} Unset ORCIE_IMAGE_REGISTRY, then run setup again.`;
+    case "invalid": return `Couldn't pull the prebuilt ${tag}: ORCIE_IMAGE_REGISTRY (${JSON.stringify(n.value)}) isn't a registry address like ghcr.io/automapal, ${cant} Fix or unset it, then run setup again.`;
+    case "test-build": return `Couldn't pull the prebuilt ${tag}: this is a test build (TEST-BUILD), which has no published images, ${cant} Set ORCIE_IMAGE_REGISTRY to a registry that has this build's images, or use a clone.`;
+    case "mirrors": return `Couldn't pull the prebuilt ${tag}: a mirror setting (${n.vars.join(", ")}) means build here instead of pulling, ${cant} Unset it (or set ORCIE_IMAGE_REGISTRY), then run setup again.`;
+  }
 }
 
 const NO_ENGINE_ENV: EngineEnv = { platform: "other", host: { cpus: 4, memGiB: 16 }, home: "/nonexistent", path: "", exists: () => false };
@@ -211,7 +250,7 @@ export async function obtainImage(d: Deps, file: string, tag: string, label: rea
   if (d.bundled) {
     d.log(d.buildId && d.imageRegistry
       ? `Couldn't pull the prebuilt ${tag} from ${d.imageRegistry}, and this install (the single binary) can't build images itself. Check that this machine can reach ${d.imageRegistry}, then run setup again.`
-      : `Couldn't pull the prebuilt ${tag}: no image registry is set (ORCIE_IMAGE_REGISTRY), and this install (the single binary) can't build images itself.`);
+      : noRegistryText(d, tag));
     return { ok: false, how: "failed" };
   }
   const r = await d.run("docker", ["build", "-f", file, "-t", tag, ...label, "."], { cwd: d.root, inherit: true });
