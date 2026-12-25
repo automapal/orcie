@@ -213,11 +213,14 @@ if [ -x "$work/src/tools/release-binaries.sh" ]; then
     if [ -f "$work/bin/orcie-$ver-$p" ] && [ -f "$work/bin/orcie-$ver-$p.sha256" ]; then bin_files+=("bin/orcie-$ver-$p" "bin/orcie-$ver-$p.sha256"); fi
   done
 fi
+# #643 step 4: a release with the single binaries says in its notes that the package is deprecated (INSTALL.md has the window).
+# [automapal-orcie-be-4]
+bin_note="The single Linux binaries (orcie-$ver-linux-x64, -linux-arm64) are what the installer uses on those machines. The package (orcie-$ver.tar.gz) is deprecated: it stops being made in a later release, which these notes will name. See INSTALL.md."
 # D86: the Linux installer (install.sh) downloads a release file and its required sha256, and LATEST for the newest version.
 ( cd "$work" && mkdir -p "assets/orcie-$ver" && (cd rel && git archive HEAD) | tar -x -C "assets/orcie-$ver" \
   && COPYFILE_DISABLE=1 tar --no-xattrs -czf "assets/orcie-$ver.tar.gz" -C assets "orcie-$ver" && (cd assets && shasum -a 256 "orcie-$ver.tar.gz" > "orcie-$ver.tar.gz.sha256") \
   && echo "$ver" > assets/LATEST \
-  && gh release create "v$ver" --repo "$REL_REPO" --verify-tag --latest --title "orcie $ver" --notes "Built from $SRC_REPO $short." \
+  && gh release create "v$ver" --repo "$REL_REPO" --verify-tag --latest --title "orcie $ver" --notes "Built from $SRC_REPO $short.${bin_files[@]+ $bin_note}" \
        "assets/orcie-$ver.tar.gz" "assets/orcie-$ver.tar.gz.sha256" assets/LATEST ${bin_files[@]+"${bin_files[@]}"} >/dev/null ) \
   || echo "note: the GitHub release files for v$ver (Linux install) weren't made; make them by hand."
 # D139(b): the same files on the Orcie mirror, signed with the release key from this Mac's keychain (tools/publish-mirror.sh:
