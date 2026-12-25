@@ -122,7 +122,7 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
 }) {
   const tr = useT();
   // #224 [automapal-orcie-frontend]: inputs and the submit button point at the text that explains them.
-  const nameErr = useId(), folderErr = useId(), whyId = useId(), hostErrId = useId();
+  const nameErr = useId(), folderErr = useId(), whyId = useId(), hostErrId = useId(), purposeCount = useId(), memoryCount = useId();
   const [d, setD] = useState<HireDraft>({ name: "", role: "", purpose: "", team: "", managerName: "", size: "standard", notes: "" });
   const set = <K extends keyof HireDraft>(k: K, v: HireDraft[K]) => setD((o) => ({ ...o, [k]: v }));
   const nameRef = useRef<HTMLInputElement>(null);
@@ -285,7 +285,9 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
     } finally { setHiring(false); }
   }
   return (
-    <form className="create-form hire-form" data-testid="hire-form" onSubmit={submit} aria-label={tr("hire.title")}>
+    <form className="create-form hire-form" data-testid="hire-form" onSubmit={submit} aria-label={tr("hire.title")}
+      // #232 [automapal-orcie-fe]: Escape cancels the form, unless a field inside handled it (an open preview) or a hire is out.
+      onKeyDown={(e) => { if (e.key !== "Escape" || e.defaultPrevented || hiring) return; e.preventDefault(); onCancel(); }}>
       <h1>{side ? tr("hire.titleSide") : tr("hire.title")}</h1>
       <p className="hint">{side ? tr("hire.hintSide") : tr("hire.hint")}</p>
       {proposal ? <p className="notice" role="status" data-testid="hire-plan-from-hr">{tr("hire.fromHr", { time: clock(proposal.at) })}</p> : null}
@@ -300,8 +302,8 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
         <input data-testid="hire-role" aria-required={!link} value={d.role} maxLength={LIMITS.role} placeholder={tr("hire.rolePh")} onChange={(e) => set("role", e.target.value)} />
       </label>
       <label>{tr("hire.purpose")}
-        <textarea data-testid="hire-purpose" rows={3} value={d.purpose} maxLength={LIMITS.purpose} placeholder={tr("hire.purposePh")} onChange={(e) => set("purpose", e.target.value)} />
-        <span className="counter">{d.purpose.length}/{LIMITS.purpose}</span>
+        <textarea data-testid="hire-purpose" aria-describedby={purposeCount} rows={3} value={d.purpose} maxLength={LIMITS.purpose} placeholder={tr("hire.purposePh")} onChange={(e) => set("purpose", e.target.value)} />
+        <span className="counter" id={purposeCount}>{d.purpose.length}/{LIMITS.purpose}</span>
       </label>
       <div className="hire-row">
         <label>{tr("hire.team")} <input data-testid="hire-team" value={d.team} maxLength={LIMITS.team} placeholder={tr("hire.teamPh")} onChange={(e) => set("team", e.target.value)} /></label>
@@ -422,8 +424,8 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
         <input data-testid="hire-skills" value={d.skills ?? ""} maxLength={LIMITS.skills} placeholder={tr("hire.skillsPh")} onChange={(e) => set("skills", e.target.value)} />
       </label>
       <label>{tr("hire.memory")}
-        <textarea data-testid="hire-memory" rows={3} value={d.startingMemory ?? ""} maxLength={LIMITS.startingMemory} placeholder={tr("hire.memoryPh")} onChange={(e) => set("startingMemory", e.target.value)} />
-        <span className="counter">{(d.startingMemory ?? "").length}/{LIMITS.startingMemory}</span>
+        <textarea data-testid="hire-memory" aria-describedby={memoryCount} rows={3} value={d.startingMemory ?? ""} maxLength={LIMITS.startingMemory} placeholder={tr("hire.memoryPh")} onChange={(e) => set("startingMemory", e.target.value)} />
+        <span className="counter" id={memoryCount}>{(d.startingMemory ?? "").length}/{LIMITS.startingMemory}</span>
       </label>
       {/* Notes are for HR to read; a host hire has no HR step, so there is nowhere for them to go. */}
       {host ? null : <label>{tr("hire.notes")}

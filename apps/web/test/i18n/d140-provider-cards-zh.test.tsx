@@ -27,7 +27,7 @@ describe("D140 provider sign-in cards in zh-CN", () => {
     fireEvent.click(screen.getByTestId("provider-signin-openai"));
     const flow = await screen.findByTestId("provider-signin-flow-openai");
     expect(flow).toHaveTextContent("用这个一次性验证码登录 OpenAI");
-    expect(screen.getByTestId("provider-signin-code-openai")).toHaveAttribute("aria-label", "验证码已隐藏");
+    expect(screen.getByTestId("provider-signin-code-openai")).toHaveTextContent("验证码已隐藏"); // #218: sr-only text, not a name on a <code> [automapal-orcie-fe]
     expect(screen.getByTestId("provider-signin-show-openai")).toHaveTextContent("显示验证码");
     expect(screen.getByTestId("provider-signin-go-openai")).toHaveTextContent("复制验证码并打开 OpenAI");
     expect(flow).toHaveTextContent("这张卡片会自动显示已登录");
