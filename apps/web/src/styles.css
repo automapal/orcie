@@ -203,6 +203,8 @@ li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; 
 .post-body li { margin: 1px 0; }
 .post-body code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: color-mix(in srgb, var(--fg) 5%, var(--bg));
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; color: color-mix(in srgb, #e01e5a 75%, var(--fg)); }
+/* #345 [automapal-orcie-fe-2]: at 75% the dark code text was 4.39:1 on its own background (WCAG 1.4.3); 60% is 5.4:1, 4.9:1 on a hovered row. */
+@media (prefers-color-scheme: dark) { .post-body code { color: color-mix(in srgb, #e01e5a 60%, var(--fg)); } }
 .post-body pre { margin: 6px 0; padding: 10px 12px; max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px;
   background: color-mix(in srgb, var(--fg) 4%, var(--bg)); line-height: 1.5; }
 .post-body pre code { padding: 0; border: 0; background: none; color: var(--fg); font-size: 13px; white-space: pre; }
@@ -2189,7 +2191,8 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .ov-work-h { color: var(--muted); font-size: 12px; }
 .spark { display: block; margin-top: 4px; max-width: 100%; fill: var(--accent); }
 @media (max-width: 720px) { .ov-row { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 400px) { .ov-usage { grid-template-columns: minmax(0, 1fr); } }
+/* #345 [automapal-orcie-fe-2]: the three ranges stay side by side on a phone; their compact totals ("1.2k") fit in a third of 390px,
+   and one range per line made every card about 90px taller. */
 .ov-use { min-width: 0; }
 
 /* #385: provider image build progress (Settings → AI providers). Clear steps, current step and percent, wraps at 390px. */
