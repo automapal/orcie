@@ -62,7 +62,7 @@ export function DeepSeekKey({ api, onSignedIn, onSignedOut, label, startOpen = f
     <div className="provider-signin deepseek-signin" data-testid="deepseek-key-card" onKeyDown={onEscape(close)}>
       <p className="admin-sub" id={stepsId}>{tr("settings.providers.deepseek.steps")}</p>
       <SecretInput testId="deepseek-key" label={tr("settings.providers.deepseek.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={keyBad} errorId={errorId}
-        describedBy={error !== undefined && !keyBad ? `${errorId} ${stepsId}` : stepsId} autoFocus />
+        describedFirst={error !== undefined && !keyBad ? errorId : undefined} describedBy={stepsId} autoFocus />
       <div className="row">
         <button type="button" className="primary" data-testid="deepseek-key-save" disabled={!filled && !busy} aria-disabled={busy} aria-describedby={error !== undefined ? errorId : undefined} onClick={() => void send()}>{busy ? tr("settings.providers.deepseek.saving") : tr("settings.providers.deepseek.save")}</button>
         <button type="button" data-testid="deepseek-key-cancel" aria-disabled={busy} onClick={close}>{tr("settings.providers.deepseek.cancel")}</button>

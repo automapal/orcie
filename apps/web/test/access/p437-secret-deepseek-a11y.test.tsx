@@ -48,7 +48,9 @@ describe.each(["en", "zh-CN"] as const)("#437 secret input and DeepSeek key a11y
     const field = screen.getByTestId("deepseek-key");
     await waitFor(() => expect(field).toHaveFocus());
     expect(field).toHaveAttribute("aria-invalid", "false");
-    expect(describedBy(field)).toContain(err);
+    // #5545: the error is read first, before the hidden-text hint and the steps line (e2e fe3-notices-secret-a11y:121).
+    expect(describedBy(field)[0]).toBe(err);
+    expect(describedBy(field).map((e) => e?.textContent)).toEqual([err.textContent, t("secret.hiddenHint"), t("settings.providers.deepseek.steps")]);
     paste();
     expect(describedBy(screen.getByTestId("deepseek-key-save"))).toEqual([err]);
   });
