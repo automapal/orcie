@@ -11,11 +11,13 @@ answers single-range requests.
 
 ```
 /releases/LATEST
-/releases/<X.Y.Z>/orcie-<X.Y.Z>.tar.gz   (+ .sha256)
-/releases/<X.Y.Z>/SHA256SUMS             the Orcie tarball and the four Node tarballs install.sh may fetch
+/releases/<X.Y.Z>/orcie-<X.Y.Z>-<linux|darwin>-<x64|arm64>   the single binaries
+/releases/<X.Y.Z>/SHA256SUMS             the single binaries install.sh may fetch
 /releases/<X.Y.Z>/SHA256SUMS.sig         ed25519 over SHA256SUMS, by the release key
-/releases/node/v<A.B.C>/node-v<A.B.C>-<linux|darwin>-<x64|arm64>.tar.gz, SHASUMS256.txt
 ```
+
+#643 step 5: releases no longer carry the package (`orcie-<X.Y.Z>.tar.gz`) or Node. Releases published before that keep
+their tarball, its list entries and `/releases/node/v<A.B.C>/` on the mirror, so their own install.sh still works. [automapal-orcie-be-4]
 
 `/releases/install.sh` is the newest release's installer, so a China install can start without GitHub:
 `curl -fsSL https://orcie.automapal.com/releases/install.sh | ORCIE_MIRROR=automapal sh`.
@@ -24,7 +26,7 @@ answers single-range requests.
 mirror, 20 GB an hour. Past either, 429 with Retry-After. A range counts its own length; HEAD counts nothing. This bounds the
 egress the owner pays for, and stops downloads crowding out sign-in on the same VM.
 
-The Node folder keeps nodejs.org's `v`, so a copy of `https://nodejs.org/dist/v<A.B.C>/` can be placed there unchanged.
+The Node folder (older releases only) keeps nodejs.org's `v`, so a copy of `https://nodejs.org/dist/v<A.B.C>/` could be placed there unchanged.
 
 ## Installing (install.sh)
 
@@ -32,8 +34,7 @@ The Node folder keeps nodejs.org's `v`, so a copy of `https://nodejs.org/dist/v<
   `ORCIE_RELEASES` isn't set. A host the owner chose explicitly never switches quietly to the mirror.
 - **What is checked:** from the mirror, install.sh first checks `SHA256SUMS.sig` against `RELEASE_PUBKEY`, the release key's
   public half pinned in install.sh. It does this with OpenSSL 3, or with Node.js 22+ if one is already on the machine. It then
-  installs only files whose sha256 that list names: the Orcie tarball and Node. Node's `SHASUMS256.txt` on the mirror is never
-  read. With no pinned key, mirror installs refuse.
+  installs only a file whose sha256 that list names: the single binary for the machine (#643 step 5; it carries its own Node). With no pinned key, mirror installs refuse.
 - **No going back:** every old release's list stays validly signed, so a mirror could serve an old version with known holes.
   From the mirror, install.sh refuses anything older than the newer of two floors (the lead's rule):
   - **its own release:** `RELEASE_FLOOR`, stamped by `scripts/package-release.sh` (release-brew publishes that copy);
@@ -52,7 +53,7 @@ The Node folder keeps nodejs.org's `v`, so a copy of `https://nodejs.org/dist/v<
 1. **Key, once (commander, with the owner's OK):** on the Mac, run
    `openssl genpkey -algorithm ed25519 -out release.pem && openssl pkey -in release.pem -pubout`. The private key goes to the
    vault. The public base64 line is pinned as `RELEASE_PUBKEY` in `scripts/install.sh`, in one reviewed commit.
-2. **Each release:** run `tools/sign-release.sh <version> <folder with orcie-<version>.tar.gz> <private-key.pem> <Node's SHASUMS256.txt>`.
-   Node's `SHASUMS256.txt` is fetched from nodejs.org over TLS. The script refuses a key that isn't the pinned one, checks its own
+2. **Each release:** run `tools/sign-release.sh <version> <folder with orcie-<version>-<platform>-<arch>> <private-key.pem>` (#643 step 5: the single binaries only, no package and no Node. [automapal-orcie-be-4]).
+   The script refuses a key that isn't the pinned one, checks its own
    signature with the pinned key, and only then writes `SHA256SUMS` and `SHA256SUMS.sig`.
-3. **Upload (commander):** upload `LATEST`, the version folder and `node/v<NODE_VERSION>/` to `/var/lib/orcie-cloud/releases`.
+3. **Upload (commander):** upload `LATEST` and the version folder to `/var/lib/orcie-cloud/releases`.
