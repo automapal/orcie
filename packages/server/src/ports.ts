@@ -668,6 +668,9 @@ export interface JournalMessage {
   readonly createdAt: string;
   /** `others()` only: the agent itself wrote this message (its own words rank higher in automatic recall). */
   readonly mine?: boolean;
+  /** #223: the message came from a peer Orcie (its org); senderRole then says whether an agent or a person wrote it. Absent for local senders. */
+  readonly senderOrg?: string;
+  readonly senderRole?: string;
 }
 
 /** #373: hashes of the prompt blocks last shown to one agent in one conversation (notes+promises, roster, rooms). */
