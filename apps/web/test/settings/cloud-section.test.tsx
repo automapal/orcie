@@ -99,6 +99,20 @@ describe("Settings: Automapal cloud", () => {
     expect(screen.getByTestId("cloud-name-claim")).toHaveTextContent("Claim name");
   });
 
+  it("D84 step 3 [automapal-orcie-be]: Show full address reveals the whole account beside the masked line, and Hide masks it again", async () => {
+    const api = fake([{ offered: true, registered: true, signInReady: true, nameState: "none" }]);
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} account="ann@example.com" />);
+    const show = await screen.findByTestId("cloud-linked-show");
+    expect(show).toHaveTextContent("Show full address");
+    expect(show).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(show);
+    expect(screen.getByTestId("cloud-linked")).toHaveTextContent("Linked to ann@example.com");
+    expect(show).toHaveTextContent("Hide full address");
+    expect(show).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(show);
+    expect(screen.getByTestId("cloud-linked")).not.toHaveTextContent("ann@");
+  });
+
   it("D99: a first name answered active shows the address only after GET /api/cloud says so; refused says why; no Google step", async () => {
     const base = { offered: true, registered: true, signInReady: true } as const;
     const api = fake([{ ...base, nameState: "none" }, { ...base, nameState: "active", name: "ann", address: ADDR, tunnel: "on" }], undefined, async () => ({ state: "active" }));

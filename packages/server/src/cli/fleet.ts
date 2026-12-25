@@ -274,6 +274,6 @@ async function browserFix(d: Deps): Promise<string> {
   if (vm.kind === "shared") return readConsent(d.dataDir)[vm.profile] === true
     ? "Agents still answer, with their browser off. Run `orcie up`: it loads the profile in your Colima VM."
     : "Agents still answer, with their browser off. Run `orcie browser-profile on` to let Orcie load it into your Colima VM (it asks first).";
-  if ((d.os ?? process.platform) === "linux") return "Agents still answer, with their browser off. Load the profile with `sudo apparmor_parser -r /etc/apparmor.d/orcie-browser` (`sudo orcie setup` puts the file there; run it again if the file is missing).";
+  if ((d.os ?? process.platform) === "linux") return "Agents still answer, with their browser off. Load the profile with `sudo apparmor_parser -r /etc/apparmor.d/orcie-browser` (`sudo orcie setup --server` puts the file there; run it again if the file is missing).";
   return "Agents still answer, with their browser off. The browser needs Colima; Docker Desktop and OrbStack can't run it safely.";
 }

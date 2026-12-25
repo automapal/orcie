@@ -34,6 +34,7 @@ import { parseCloudProfile } from "./adapters/cloud-profile.js";
 import { currentVersion, installKind, parseCache, startUpdateChecks, updateInfo } from "./cli/update.js";
 import { readCacheText, refreshInBackground } from "./cli/update-npm.js";
 import { runningAsBinary } from "./cli/self-spawn.js";
+import { imageContextOf } from "./cli/ops.js";
 
 const env = process.env;
 // A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
@@ -180,7 +181,8 @@ if (image) {
   const notSetUp = [...(codexImage ? [] : ["openai"]), ...(geminiImage ? [] : ["gemini"])];
   // #385: the page builds a missing provider's image; when it is built the provider is registered and its image added, live.
   const buildProviderImage = createImageBuilder({
-    root: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), dataDir, ...(env["ORCIE_BUILD"] ? { buildId: env["ORCIE_BUILD"] } : {}),
+    // #643 [automapal-orcie-be-4]: the single binary builds from the files it carries (it has no checkout).
+    root: imageContextOf(env, resolve(dirname(fileURLToPath(import.meta.url)), "../../..")), dataDir, ...(env["ORCIE_BUILD"] ? { buildId: env["ORCIE_BUILD"] } : {}),
     onBuilt: (pid, img) => { if (providers.ids().includes(pid)) return; images[pid] = img; if (pid === "openai") addOpenAI(); else if (pid === "gemini") addGemini(); },
   });
   // #558: the local provider needs the store (accounts and endpoints), so the server builds it once that is open.

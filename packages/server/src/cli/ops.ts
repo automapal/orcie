@@ -55,6 +55,11 @@ export interface Deps {
    * single binary's, which it writes from its assets (imageContextOf). Absent: root.
    */
   readonly imageContext?: string;
+  /**
+   * [automapal-orcie-be-3] #1188 QA note 2: ORCIE_IMAGE_CONTEXT as set, even when imageContextOf ignored it (no Dockerfile there),
+   * so the single binary's "can't build" names that folder rather than root.
+   */
+  readonly imageContextSet?: string;
   /** A release package built for tests (a TEST-BUILD file beside RELEASE): only such a package may run fake mode (QA, D86). */
   readonly testBuild?: boolean;
   readonly dataDir: string;
@@ -125,6 +130,45 @@ export interface Deps {
    * Undefined: always build here (a clone, mirrors set, or ORCIE_IMAGE_REGISTRY=off).
    */
   readonly imageRegistry?: string;
+  /** Why `imageRegistry` is undefined (imageRegistryOf), so the single binary can name the cause. Undefined: none is set. */
+  readonly noRegistry?: NoRegistry;
+}
+
+/** [automapal-orcie-be-2] Why a release has no image registry: each says something different to the single binary's owner. */
+export type NoRegistry =
+  | { readonly why: "off" }
+  | { readonly why: "invalid"; readonly value: string }
+  | { readonly why: "test-build" }
+  | { readonly why: "mirrors"; readonly vars: readonly string[] };
+
+const MIRROR_VARS = ["ORCIE_NODE_IMAGE", "ORCIE_NPM_REGISTRY", "ORCIE_APT_MIRROR", "ORCIE_PROTOC_BASE", "ORCIE_FFMPEG_BASE", "ORCIE_WHISPER_SRC_BASE", "ORCIE_WHISPER_BASE"] as const;
+
+/**
+ * Owner #581: a release pulls its prebuilt images; ORCIE_IMAGE_REGISTRY moves it, `off` (or any mirror setting) builds here.
+ * `release`: RELEASE is present; `testBuild`: TEST-BUILD is (a test build has no published images). A clone gets neither field.
+ */
+export function imageRegistryOf(env: NodeJS.ProcessEnv, release: boolean, testBuild: boolean): { imageRegistry?: string; noRegistry?: NoRegistry } {
+  const v = env.ORCIE_IMAGE_REGISTRY?.trim();
+  if (v === "off") return { noRegistry: { why: "off" } };
+  if (v) return /^[a-z0-9.-]+(:[0-9]+)?(\/[a-z0-9._-]+)*$/.test(v) ? { imageRegistry: v.replace(/\/+$/, "") } : { noRegistry: { why: "invalid", value: v } };
+  if (!release) return {};
+  if (testBuild) return { noRegistry: { why: "test-build" } };
+  const vars = MIRROR_VARS.filter((k) => env[k]);
+  return vars.length > 0 ? { noRegistry: { why: "mirrors", vars } } : { imageRegistry: "ghcr.io/automapal" };
+}
+
+/** The single binary's reason, when it has no registry to pull `tag` from. */
+function noRegistryText(d: Deps, tag: string): string {
+  const cant = "and this install (the single binary) can't build images itself.";
+  const n = d.noRegistry;
+  if (d.imageRegistry && !d.buildId) return `There's no prebuilt ${tag} for this package (it has no release build id), ${cant}`; // lead #372 (#1149)'s text
+  if (!n) return `Couldn't pull the prebuilt ${tag}: no image registry is set (ORCIE_IMAGE_REGISTRY), ${cant}`;
+  switch (n.why) {
+    case "off": return `Couldn't pull the prebuilt ${tag}: ORCIE_IMAGE_REGISTRY=off turns pulling off, ${cant} Unset ORCIE_IMAGE_REGISTRY, then run setup again.`;
+    case "invalid": return `Couldn't pull the prebuilt ${tag}: ORCIE_IMAGE_REGISTRY (${JSON.stringify(n.value)}) isn't a registry address like ghcr.io/automapal, ${cant} Fix or unset it, then run setup again.`;
+    case "test-build": return `Couldn't pull the prebuilt ${tag}: this is a test build (TEST-BUILD), which has no published images, ${cant} Set ORCIE_IMAGE_REGISTRY to a registry that has this build's images, or use a clone.`;
+    case "mirrors": return `Couldn't pull the prebuilt ${tag}: a mirror setting (${n.vars.join(", ")}) means build here instead of pulling, ${cant} Unset it (or set ORCIE_IMAGE_REGISTRY), then run setup again.`;
+  }
 }
 
 const NO_ENGINE_ENV: EngineEnv = { platform: "other", host: { cpus: 4, memGiB: 16 }, home: "/nonexistent", path: "", exists: () => false };
@@ -153,6 +197,11 @@ export function imageTag(buildId: string | undefined): string {
   return /^[A-Za-z0-9_]/.test(t) ? t : `b${t.slice(0, 127)}`;
 }
 export interface Images { readonly agent: string; readonly browser: string; readonly codex: string; readonly gemini: string; readonly connectors: string }
+/** How to reinstall this install: Homebrew on a Mac, install.sh on Linux (with sudo for the system service). [automapal-orcie-be-4] */
+export function reinstallLine(d: Pick<Deps, "engineEnv" | "serverMode">): string {
+  if ((d.engineEnv?.platform ?? process.platform) === "darwin") return "Reinstall Orcie (brew reinstall --cask automapal/tap/orcie).";
+  return `Reinstall Orcie (${d.serverMode === true ? REINSTALL : REINSTALL.replace(" | sudo sh", " | sh")}).`;
+}
 export const imagesFor = (buildId: string | undefined): Images => {
   const t = imageTag(buildId);
   return { agent: `orcie-agent:${t}`, browser: `orcie-browser:${t}`, codex: `orcie-agent-codex:${t}`, gemini: `orcie-agent-gemini:${t}`, connectors: `orcie-connectors:${t}` };
@@ -185,12 +234,22 @@ export function canonicalPath(p: string): string {
 /** The label every image setup builds carries: the build it came from. `up` and the server refuse an image from another build. */
 export { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
 import { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
+import { REINSTALL } from "./server-install.js";
 
 /** The build label of a local image, or undefined (no such image, no label, Docker unreachable). */
 export async function imageBuild(d: Deps, image: string): Promise<string | undefined> {
   const r = await d.run("docker", ["image", "inspect", "--format", `{{ index .Config.Labels "${IMAGE_BUILD_LABEL}" }}`, image]);
   const v = r.code === 0 ? r.stdout.trim() : "";
   return v && v !== "<no value>" ? v : undefined;
+}
+
+/**
+ * #643 [automapal-orcie-be-4]: where the images are built from. The single binary has no checkout beside it: it writes the build
+ * files it carries to a cache folder and names it in ORCIE_IMAGE_CONTEXT (tools/sea-launcher.cjs). Anywhere else, root.
+ */
+export function imageContextOf(env: NodeJS.ProcessEnv, root: string, exists: (p: string) => boolean = existsSync): string {
+  const c = env["ORCIE_IMAGE_CONTEXT"];
+  return c && exists(join(c, "packages/agent/Dockerfile")) ? c : root;
 }
 
 /**
@@ -216,11 +275,12 @@ export async function obtainImage(d: Deps, file: string, tag: string, label: rea
     if (!cantBuild) d.log(`The prebuilt ${tag} isn't available; building it here instead (this takes a few minutes).`);
   }
   if (cantBuild) {
+    if (d.imageContextSet && !existsSync(join(d.imageContextSet, file))) {
+      d.log(`ORCIE_IMAGE_CONTEXT is ${d.imageContextSet}, which has no ${file}, so there are no image build files to build ${tag} from. Unset ORCIE_IMAGE_CONTEXT (the binary then writes its own) or point it at a folder that has ${file}.`);
+    }
     d.log(d.buildId && d.imageRegistry
       ? `Couldn't pull the prebuilt ${tag} from ${d.imageRegistry}, and this install (the single binary) can't build images itself. Check that this machine can reach ${d.imageRegistry}, then run setup again.`
-      : !d.imageRegistry
-        ? `Couldn't pull the prebuilt ${tag}: no image registry is set (ORCIE_IMAGE_REGISTRY), and this install (the single binary) can't build images itself.`
-        : `There's no prebuilt ${tag} for this package (it has no release build id), and this install (the single binary) can't build images itself.`);
+      : noRegistryText(d, tag));
     return { ok: false, how: "failed" };
   }
   const r = await d.run("docker", ["build", "-f", file, "-t", tag, ...label, "."], { cwd: d.imageContext ?? d.root, inherit: true });
@@ -440,8 +500,10 @@ export async function printStatus(d: Deps): Promise<number> {
 // ---------------------------------------------------------------- up and down
 
 /** The shell variables `orcie up` passes on to the server (an allow-list; nothing else from the shell is). ORCIE_SHARED_AGENTS only
- *  passes C3's switch through: it stays off unless the owner sets it to 1 (#2457). [automapal-orcie-be-3] */
-export const SERVER_ENV_PASSTHROUGH: readonly string[] = ["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE", "ORCIE_SHARED_AGENTS"];
+ *  passes C3's switch through: it stays off unless the owner sets it to 1 (#2457). [automapal-orcie-be-3]
+ *  #194: the disk-limit switch and sizes too, or the `ORCIE_DISK_LIMIT=0` that `setup --server` writes to the unit's env file
+ *  (no loop devices, rootless Docker) never reached the server the watchdog starts. [automapal-orcie-be-4] */
+export const SERVER_ENV_PASSTHROUGH: readonly string[] = ["ORCIE_DISK_LIMIT", "ORCIE_DISK_GB", "ORCIE_BROWSER_DISK_GB", "XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE", "ORCIE_SHARED_AGENTS"];
 export const passthroughEnv = (env: Readonly<Record<string, string | undefined>>): Record<string, string> =>
   Object.fromEntries(SERVER_ENV_PASSTHROUGH.flatMap((k) => (env[k] ? [[k, env[k]!]] : [])));
 
@@ -451,7 +513,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
   if (!s0) { d.log(`Not set up yet. Run \`${localCmd(d, "setup")}\` first.`); return 1; }
   // Without a build id the image checks can't run (QA on 6c26b10): a release then refuses to start; a clone only warns.
   if (s0.mode === "docker" && !d.buildId) {
-    if (d.prebuilt) { d.log("This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit, so the agent images can't be checked. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie)."); return 1; }
+    if (d.prebuilt) { d.log(`This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit, so the agent images can't be checked. ${reinstallLine(d)}`); return 1; }
     d.log("Warning: can't tell which build this checkout is (no git?), so the agent images aren't checked against it.");
   }
   const st = await status(d);
@@ -694,7 +756,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     if (tries >= 4) { d.log("No usable port chosen."); return 1; }
   }
 
-  if (mode === "docker" && d.prebuilt && !d.buildId) { d.log("This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie)."); return 1; }
+  if (mode === "docker" && d.prebuilt && !d.buildId) { d.log(`This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit. ${reinstallLine(d)}`); return 1; }
   d.log("\nBuilding (this can take a few minutes the first time)...");
   let codexBuilt = false;
   let geminiBuilt = false;

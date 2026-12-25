@@ -92,7 +92,10 @@ export function AgentPicker({ agents, checked, onToggle, disabled = false, testI
           <span className="grow">{a.name}{a.role ? <span className="pick-role"> {a.role}</span> : null}</span>
         </label>
       ); }} />
-      {needle && shown.length === 0 ? <p className="pop-hint">{tr("picker.noMatch", { q: q.trim() })}</p> : null}
+      {/* Board #232 [automapal-orcie-fe-4]: with a filter box, "no match" shows inside an always-mounted status, so it is said. */}
+      {agents.length > FILTER_FROM
+        ? <div role="status" data-testid={`${idPrefix}-filter-live`}>{needle && shown.length === 0 ? <p className="pop-hint">{tr("picker.noMatch", { q: q.trim() })}</p> : null}</div>
+        : null}
     </div>
   );
 }

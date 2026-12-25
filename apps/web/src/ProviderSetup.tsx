@@ -74,6 +74,10 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   // Next-1 [automapal-orcie-frontend]: Retry is described by the failure words, so a screen reader hears why when focus
   // lands on it; only those words are the alert (not Retry, whose "Retrying…" would read the whole alert out again).
   const whyId = useId();
+  // #246 [automapal-orcie-frontend]: Add is described by the hint above it (what it builds and how long that takes), the bar
+  // by the current-step line, and Retry is named for its provider ("Retry setting up OpenAI"), not one of several bare "Retry"s.
+  const hintId = useId();
+  const currentId = useId();
   const uiState: ProviderSetupState = progress?.state ?? (requestError !== undefined ? "failed" : "idle");
 
   // The server's provider list only says "missing"; the row label follows what this block is actually doing.
@@ -175,17 +179,17 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   if (!progress || progress.state === "idle") {
     return (
       <div className="provider-setup" data-testid={`provider-setup-${provider.id}`}>
-        <p className="hint">{tr("settings.providers.setup.hint", { name })}</p>
+        <p className="hint" id={hintId}>{tr("settings.providers.setup.hint", { name })}</p>
         {requestError ? (
           <div className="provider-setup-failed" data-testid={`provider-setup-error-${provider.id}`}>
             <div className="provider-setup-why" role="alert" id={whyId}><p className="error">{requestError}</p></div>
-            <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} aria-describedby={whyId} aria-disabled={starting || undefined} onClick={() => void start()}>
+            <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} aria-describedby={whyId} aria-label={starting ? undefined : tr("settings.providers.setup.retryAria", { name })} aria-disabled={starting || undefined} onClick={() => void start()}>
               {tr(starting ? "settings.providers.setup.retrying" : "settings.providers.setup.retry")}
             </button>
           </div>
         ) : (
           <div className="row">
-            <button type="button" className="primary" data-testid={`provider-add-${provider.id}`} aria-disabled={starting || undefined} onClick={() => void start()}>
+            <button type="button" className="primary" data-testid={`provider-add-${provider.id}`} aria-describedby={hintId} aria-disabled={starting || undefined} onClick={() => void start()}>
               {tr(starting ? "settings.providers.setup.starting" : "settings.providers.setup.add", { name })}
             </button>
           </div>
@@ -219,8 +223,8 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   return (
     <div className="provider-setup" data-testid={`provider-setup-${provider.id}`}>
       <p className="provider-setup-head" tabIndex={-1} data-testid={`provider-setup-head-${provider.id}`}><strong>{tr("settings.providers.setup.heading", { name })}</strong></p>
-      <progress data-testid={`provider-setup-bar-${provider.id}`} max={100} value={pct} aria-label={tr("settings.providers.setup.progress", { name })} />
-      <p className="provider-setup-current" data-testid={`provider-setup-current-${provider.id}`} role={progress.state === "building" ? "status" : undefined}>
+      <progress data-testid={`provider-setup-bar-${provider.id}`} max={100} value={pct} aria-label={tr("settings.providers.setup.progress", { name })} aria-describedby={currentId} />
+      <p className="provider-setup-current" id={currentId} data-testid={`provider-setup-current-${provider.id}`} role={progress.state === "building" ? "status" : undefined}>
         {tr("settings.providers.setup.current", { n: currentIndex + 1, total: steps.length, step: stepWords(steps[currentIndex] ?? "", name, tr), pct })}
       </p>
       <ol className="provider-setup-steps" data-testid={`provider-setup-steps-${provider.id}`}>
@@ -242,7 +246,7 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
             <p className="error">{errorLine}</p>
             {errorDetail ? <p className="admin-sub provider-setup-detail">{errorDetail}</p> : null}
           </div>
-          <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} aria-describedby={whyId} aria-disabled={starting || undefined} onClick={() => void start()}>
+          <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} aria-describedby={whyId} aria-label={starting ? undefined : tr("settings.providers.setup.retryAria", { name })} aria-disabled={starting || undefined} onClick={() => void start()}>
             {tr(starting ? "settings.providers.setup.retrying" : "settings.providers.setup.retry")}
           </button>
         </div>

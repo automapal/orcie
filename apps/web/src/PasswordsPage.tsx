@@ -395,7 +395,8 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
   const secret = useRef<HTMLInputElement>(null);
   const wipe = useCallback(() => { clearSecret(secret); setFilled(false); }, []);
   // Leaving (another entry, another page) empties the field: SecretInput clears its own element when it goes.
-  const cancel = () => { wipe(); onCancel(); };
+  // [automapal-orcie-fe-3] Escape in the secret field reaches here too: a save on its way is never wiped or closed.
+  const cancel = () => { if (busy) return; wipe(); onCancel(); };
   const adding = entry === undefined;
   const suggestion = suggestedSite(adding ? service : entry.service, account);
   const id = adding ? "vault-new" : `vault-${entry.service}`;
@@ -553,7 +554,8 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
   const problemId = useId(); // Next-1: the secret field is described by the problem line
   const secret = useRef<HTMLInputElement>(null);
   const wipe = useCallback(() => { clearSecret(secret); setFilled(false); }, []);
-  const cancel = () => { wipe(); onCancel(); };
+  // [automapal-orcie-fe-3] Escape in the secret field reaches here too: a save on its way is never wiped or closed.
+  const cancel = () => { if (busy) return; wipe(); onCancel(); };
   const id = adding ? "codehost-new" : `codehost-${entry.service}`;
 
   async function save() {

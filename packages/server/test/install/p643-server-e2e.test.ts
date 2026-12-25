@@ -121,8 +121,30 @@ describe("#643 step 3: the server e2e from the single binary", () => {
     // the upgrade; localhost:5000 is a registry imageRegistryOf accepts.
     expect(block).toContain("-e ORCIE_IMAGE_REGISTRY=localhost:5000");
     expect(block).toContain('printf "[Service]\\nEnvironment=ORCIE_IMAGE_REGISTRY=localhost:5000\\n" > /etc/systemd/system/orcie.service.d/e2e-registry.conf');
-    const re = /if \(v\) return \/(.*)\/\.test\(v\)/.exec(read("packages/server/src/cli/orcie.ts"))![1]!;
+    const re = /if \(v\) return \/(.*)\/\.test\(v\)/.exec(read("packages/server/src/cli/ops.ts"))![1]!; // [automapal-orcie-be-2] imageRegistryOf moved to ops.ts
     expect(new RegExp(re).test("localhost:5000")).toBe(true);
     expect(block.indexOf("e2e-registry.conf")).toBeLessThan(block.indexOf("bash /e2e/server-install-e2e.sh"));
+  });
+});
+
+// #213 [automapal-orcie-be-2]: root with a bare PATH (cron, a unit, `env -i`: no /usr/sbin or /sbin) runs the real setup, a status,
+// a restart and the uninstall, so the e2e proves each finds useradd, runuser and the rest by itself.
+describe("#213: the server e2e runs root's commands with a bare PATH", () => {
+  it("bare() gives the installed command only PATH=/usr/bin:/bin and HOME, nothing of the caller's", () => {
+    const fn = /^bare\(\) \{ (.*) \/usr\/local\/bin\/orcie "\$@"; \}$/m.exec(E2E)?.[1];
+    expect(fn).toBe("env -i PATH=/usr/bin:/bin HOME=/root");
+    const r = cp.spawnSync("bash", ["-c", `bare() { ${fn} /usr/bin/env; }; bare`], { ...BOUND, env: { ...process.env, PATH: `/usr/sbin:/sbin:${process.env.PATH}`, LEAK: "1" } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim().split("\n").sort()).toEqual(["HOME=/root", "PATH=/usr/bin:/bin"]);
+  });
+  it("the first setup, a status, a restart and the uninstall go through bare()", () => {
+    for (const line of [
+      "bare setup --headless --server --yes </dev/null\nport=",
+      "bare status </dev/null >/root/orcie-bare.log 2>&1 ||",
+      "bare restart </dev/null >/root/orcie-bare.log 2>&1 ||",
+      "bare uninstall --server </dev/null;",
+    ]) expect(E2E).toContain(line);
+    // the restart must come back, or a bare-PATH restart that stopped the unit would pass
+    expect(E2E).toMatch(/bare restart [^\n]*\nwait_for health \|\|/);
   });
 });

@@ -181,6 +181,9 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(bare.files.get(SERVER_ENV_FILE)).toBe(serverEnvFile(8088, "default", false));
     expect(bare.files.get(SERVER_ENV_FILE)).toContain("ORCIE_DISK_LIMIT=0\n");
     expect(bare.out.join("\n")).toMatch(/per-agent disk limits are off: this kernel has no loop device/);
+    // The first run (setup, which ends with `up`) gets the switch too; a box with loop support doesn't. [automapal-orcie-be-4]
+    expect(bare.ran.find((c) => c.endsWith("setup --docker --port=8088 --yes"))).toContain(" ORCIE_DISK_LIMIT=0 ");
+    expect(on.ran.find((c) => c.endsWith("setup --docker --port=8088 --yes"))).not.toContain("ORCIE_DISK_LIMIT");
     const rootless = world();
     const run = rootless.io.run;
     (rootless.io as { run: ServerIo["run"] }).run = async (c, a) => c.endsWith("docker") && a[0] === "info" ? { code: 0, stdout: '["name=seccomp","name=rootless"]', stderr: "" } : run(c, a);
@@ -330,6 +333,15 @@ describe("D117 sudo orcie uninstall --server", () => {
     expect(await serverUninstall(ok.io, { purge: true })).toBe(0);
     expect(ok.files.has(`${SERVER_DATA}/orcie.db`)).toBe(false);
     expect(ok.ran).toContain("userdel orcie");
+  });
+  it("#190: unloads the browser's AppArmor profile and removes its file, so the next boot does not load it again [automapal-orcie-be-4]", async () => {
+    const w = world({ files: { [SERVER_ENV_FILE]: serverEnvFile(8088), [SERVER_UNIT_FILE]: "u", [APPARMOR_FILE]: "profile" } });
+    expect(await serverUninstall(w.io)).toBe(0);
+    expect(w.ran).toContain(`apparmor_parser -R ${APPARMOR_FILE}`);
+    expect(w.files.has(APPARMOR_FILE)).toBe(false);
+    // a box whose setup never wrote it (no AppArmor): nothing is run
+    const n = installed(); expect(await serverUninstall(n.io)).toBe(0);
+    expect(n.ran.some((c) => c.startsWith("apparmor_parser"))).toBe(false);
   });
   it("is refused without root and where nothing is installed", async () => {
     expect(await serverUninstall(world({ uid: 1000 }).io)).toBe(1);
@@ -539,19 +551,21 @@ describe("#187 setup --server ends with the service answering and one home-netwo
 describe("the browser's AppArmor profile on a Linux server", () => {
   const real = readFileSync(new URL("../../../browser/apparmor/orcie-browser", import.meta.url), "utf8");
   const src = "/opt/orcie/packages/browser/apparmor/orcie-browser";
+  // A host with the apparmor package: its parser in /usr/sbin, on the unit's PATH (#190: without it setup skips the profile).
+  const PARSER = "/usr/sbin/apparmor_parser"; const SBIN = { path: "/usr/local/bin:/usr/bin:/bin:/usr/sbin" };
   it("with AppArmor: the shipped profile is written to /etc/apparmor.d and loaded with apparmor_parser -r, before the service starts", async () => {
-    const w = world({ files: { "/sys/kernel/security/apparmor": "", [src]: real } });
+    const w = world({ ...SBIN, files: { "/sys/kernel/security/apparmor": "", [PARSER]: "", [src]: real } });
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
     expect(w.files.get(APPARMOR_FILE)).toBe(real);
-    const load = w.ran.indexOf(`apparmor_parser -r ${APPARMOR_FILE}`);
+    const load = w.ran.indexOf(`${PARSER} -r ${APPARMOR_FILE}`);
     expect(load).toBeGreaterThan(-1); expect(load).toBeLessThan(w.ran.indexOf("systemctl enable --now orcie.service"));
     expect(w.out.join("\n")).not.toContain("The browser profile was not loaded");
   });
   it("a profile that differs from the shipped hash is never written or loaded", async () => {
-    const w = world({ files: { "/sys/kernel/security/apparmor": "", [src]: real + "\n# extra" } });
+    const w = world({ ...SBIN, files: { "/sys/kernel/security/apparmor": "", [PARSER]: "", [src]: real + "\n# extra" } });
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
     expect(w.files.has(APPARMOR_FILE)).toBe(false);
-    expect(w.ran.some((c) => c.startsWith("apparmor_parser"))).toBe(false);
+    expect(w.ran.some((c) => c.includes("apparmor_parser"))).toBe(false);
     expect(w.out.join("\n")).toMatch(/refused.*differs from the shipped profile/);
     expect(w.out.join("\n")).toContain("The browser profile was not loaded"); // QA-2 [automapal-orcie-be]: the closing note was never said
   });
@@ -559,7 +573,26 @@ describe("the browser's AppArmor profile on a Linux server", () => {
     const w = world({ files: { [src]: real } });
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
     expect(w.files.has(APPARMOR_FILE)).toBe(false);
-    expect(w.ran.some((c) => c.startsWith("apparmor_parser"))).toBe(false);
+    expect(w.ran.some((c) => c.includes("apparmor_parser"))).toBe(false);
+  });
+  // #190 [automapal-orcie-be]
+  it("a host with AppArmor in the kernel but no apparmor package: setup says so and finishes, nothing written to a missing folder", async () => {
+    const w = world({ files: { "/sys/kernel/security/apparmor": "", [src]: real } });
+    const write = w.io.write; // the real write: no folder made for it
+    w.io = { ...w.io, write: (p, c, m) => { if (p === APPARMOR_FILE && !w.files.has(dirname(p))) throw new Error(`ENOENT: no such file or directory, open '${p}'`); write(p, c, m); } };
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(w.files.has(APPARMOR_FILE)).toBe(false);
+    expect(w.out.join("\n")).toMatch(/skipped.*apparmor_parser is not installed/);
+    expect(w.out.join("\n")).toContain("The browser profile was not loaded");
+    expect(w.ran).toContain("systemctl enable --now orcie.service");
+  });
+  it("apparmor_parser there but no /etc/apparmor.d yet: the folder is made, then the profile written and loaded", async () => {
+    const w = world({ ...SBIN, files: { "/sys/kernel/security/apparmor": "", [PARSER]: "", [src]: real } });
+    const write = w.io.write;
+    w.io = { ...w.io, write: (p, c, m) => { if (p === APPARMOR_FILE && !w.files.has(dirname(p))) throw new Error(`ENOENT: ${p}`); write(p, c, m); } };
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(w.files.get(APPARMOR_FILE)).toBe(real);
+    expect(w.ran).toContain(`${PARSER} -r ${APPARMOR_FILE}`);
   });
   it("the unit reloads it at every start, with full privileges and without failing the start", () => {
     expect(serverUnit("/opt/orcie/orcie", "/usr/bin:/bin").split("\n")).toContain(`ExecStartPre=-+/usr/sbin/apparmor_parser -r ${APPARMOR_FILE}`);

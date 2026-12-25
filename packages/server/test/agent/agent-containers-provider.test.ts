@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createAgentContainers } from "../../src/domain/agent-containers.js";
+import { createAgentContainers, ProviderUnknown } from "../../src/domain/agent-containers.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { claudeProviderKeys, createClaudeProvider } from "../../src/adapters/claude-provider.js";
@@ -23,12 +23,13 @@ function setup(providers: Record<string, string>, signedIn: string[], more: Reco
 }
 
 describe("AgentContainers per provider (P1)", () => {
-  it("each agent gets its provider's image; an unset provider is Claude", async () => {
+  it("each agent gets its provider's image; an unset provider is refused, not run as Claude (owner: no default to Claude)", async () => {
     const { c, runtime } = setup({ ada: "claude", cody: "openai" }, ["claude", "openai"]);
-    await c.ensure("ada"); await c.ensure("cody"); await c.ensure("old");
+    await c.ensure("ada"); await c.ensure("cody");
     expect(runtime.specs.get("ada")!.image).toBe("orcie-agent:1");
     expect(runtime.specs.get("cody")!.image).toBe("orcie-agent-codex:1");
-    expect(runtime.specs.get("old")!.image).toBe("orcie-agent:1");
+    await expect(c.ensure("old")).rejects.toMatchObject({ code: "provider_unknown" });
+    expect(runtime.specs.has("old")).toBe(false);
   });
   it("D138: a DeepSeek agent can run here, on the Claude image, once its key is stored; without the key it can't start", async () => {
     const { c, runtime } = setup({ dee: "deepseek", or: "openrouter" }, ["deepseek", "openrouter"]);
@@ -160,5 +161,63 @@ describe("#642/#855: the skills snapshot reaches every agent that has skills", (
     for (const id of ["ada", "dee", "or", "cody", "gem"]) expect(runtime.specs.get(id)!.skills).toEqual(snap);
     expect(runtime.specs.get("gem")!.image).toBe("orcie-agent-gemini:1");
     expect(runtime.specs.get("none")!.skills).toBeUndefined();
+  });
+});
+
+describe("no default to Claude: an agent with no known provider (owner's rule) [automapal-orcie-be-4]", () => {
+  // A runtime with the disk-limit calls, recording the image each one is given.
+  function withDisks(providers: Record<string, string>) {
+    const dir = mkdtempSync(join(tmpdir(), "acn-"));
+    const credentials = openFileCredentials(dir, "ws");
+    credentials.put("provider", "claude", OAUTH); credentials.put("provider", "openai", OPENAI);
+    const runtime = new FakeRuntime();
+    const calls: Array<{ call: string; image: string }> = [];
+    Object.assign(runtime, {
+      startBrowser: async () => { calls.push({ call: "startBrowser", image: "orcie-browser:1" }); },
+      releaseDisks: async (_id: string, _d: string, images: { data: string }) => { calls.push({ call: "release", image: images.data }); },
+      archiveDisk: async (_id: string, _d: string, _o: string, _n: string, _u: string, image: string) => { calls.push({ call: "archive", image }); return true; },
+      resizeDisk: async (_id: string, _d: string, _gb: number, _u: string, image: string) => { calls.push({ call: "resize", image }); },
+    });
+    const c = createAgentContainers({ runtime, credentials, dataDir: dir, image: "orcie-agent:1", images: { openai: "orcie-agent-codex:1" },
+      browser: { image: "orcie-browser:1", seccompProfile: "/x.json" }, disks: { dataGb: 20, browserGb: 2 } });
+    c.useProvider((id) => providers[id]); c.useBrowser(() => true);
+    return { c, runtime, calls };
+  }
+  it("start is refused with code provider_unknown before anything is made: no container, no token, no browser", async () => {
+    const { c, runtime, calls } = withDisks({});
+    const e = await c.ensure("ghost").catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ProviderUnknown);
+    expect(e).toMatchObject({ code: "provider_unknown" });
+    expect(runtime.specs.has("ghost")).toBe(false);
+    expect(c.token("ghost")).toBeUndefined();
+    expect(c.hasBrowser!("ghost")).toBe(false);
+    expect(c.diskInfo!("ghost")).toEqual({ diskGb: 20 }); // no browser disk counted for it
+    await expect(c.startBrowser("ghost")).rejects.toThrow(/no browser/);
+    expect(calls).toEqual([]);
+  });
+  it("an empty stored provider is unknown too, not Claude", async () => {
+    const { c, runtime } = withDisks({ blank: "" });
+    await expect(c.ensure("blank")).rejects.toMatchObject({ code: "provider_unknown" });
+    expect(runtime.specs.size).toBe(0);
+  });
+  it("release uses the stored provider's image, and is skipped when there is none (never the Claude image)", async () => {
+    const { c, calls } = withDisks({ cody: "openai" });
+    await c.retire("cody"); await c.retire("ghost");
+    expect(calls).toEqual([{ call: "release", image: "orcie-agent-codex:1" }]);
+  });
+  it("archive uses the stored provider's image, and is refused when there is none (a skip would pack the old folder instead)", async () => {
+    const { c, calls } = withDisks({ cody: "openai" });
+    expect(await c.archive!("cody", "/out", "a.tar.gz")).toBe(true);
+    await expect(c.archive!("ghost", "/out", "b.tar.gz")).rejects.toMatchObject({ code: "provider_unknown" });
+    expect(calls).toEqual([{ call: "archive", image: "orcie-agent-codex:1" }]);
+  });
+  it("a disk resize is refused without a provider and leaves no lock behind; with one it uses that provider's image", async () => {
+    const { c, calls } = withDisks({ cody: "openai" });
+    let saved = 0;
+    await expect(c.resizeDisk!("ghost", 30, () => saved++)).rejects.toMatchObject({ code: "provider_unknown" });
+    await expect(c.resizeDisk!("ghost", 30, () => saved++)).rejects.toMatchObject({ code: "provider_unknown" }); // not DiskBusy
+    await c.resizeDisk!("cody", 30, () => saved++);
+    expect(saved).toBe(1);
+    expect(calls).toEqual([{ call: "resize", image: "orcie-agent-codex:1" }]);
   });
 });

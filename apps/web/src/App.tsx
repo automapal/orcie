@@ -456,6 +456,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     onSwitch: async (slot) => { await api.switchSession(slot); reloadInto(); },
     returnPath: () => window.location.pathname,
   }), [api]);
+  // D84 step 3 [automapal-orcie-be]: dismissed here, so a session poll that lands before the server has it can't bring it back.
+  const [linkNoticeSeen, setLinkNoticeSeen] = useState(false);
+  const dismissLinkNotice = (): void => { setLinkNoticeSeen(true); void api.cloudLinkNoticeSeen().catch(() => setLinkNoticeSeen(false)); };
   const followAccount = useCallback((s: unknown) => { const a = parseAccount(s); setAccount((cur) => (JSON.stringify(cur) === JSON.stringify(a) ? cur : a)); }, []);
 
   // Load the session and the conversation list once.
@@ -1557,6 +1560,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           {stale ? <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>{tr("app.reload")}</button> : null}
         </div>
         {showClaudeBanner ? claudeBanner("claude-banner") : null}
+        {/* D84 step 3: once a link finishes, the owner sees the whole account it was linked to (a mask hides a look-alike). */}
+        {isOwner && account.cloud?.linkNotice && account.cloud.account && !linkNoticeSeen ? (
+          <p className="notice" role="status" data-testid="cloud-linked-notice">{tr("app.cloudLinked", { account: account.cloud.account })}{" "}
+            {ownerPages ? <button type="button" className="gs-link" data-testid="cloud-linked-notice-disconnect" onClick={() => openPage("settings", "connections")}>{tr("app.cloudLinked.disconnect")}</button> : null}{" "}
+            <button type="button" className="gs-link" data-testid="cloud-linked-notice-ok" onClick={dismissLinkNotice}>{tr("app.dismiss")}</button></p>
+        ) : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>{tr("app.dismiss")}</button></p> : null}
         {panel === "none" && location.kind === "home" && isOwner && vmOk ? <VmHomeBanner api={api} onOpenSettings={ownerPages ? () => openPage("settings") : undefined} /> : null}
         {panel === "none" && location.kind === "home" && !isOwner && ready ? (

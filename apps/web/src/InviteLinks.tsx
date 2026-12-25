@@ -69,6 +69,8 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
   const [made, setMade] = useState<InviteLinkCreated | undefined>(undefined);
   const [copy, setCopy] = useState<"" | "ok" | "failed">("");
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
+  // [automapal-orcie-fe-3] Lead #370: what the last revoke did, in a live region that is always there (the row it came from goes).
+  const [said, setSaid] = useState("");
   // #305 [automapal-orcie-fe-2]: busy buttons keep focus (aria-disabled) and act once.
   const { busy, start, end, isBusy } = useBusy();
   const grants = useGrants("member", undefined, { agents: agents !== undefined });
@@ -102,16 +104,18 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
   }
   async function revoke(id: string) {
     if (!start()) return;
-    // #344 [automapal-orcie-fe-2]: the strip stays up while the request runs, so focus stays on the button pressed and
-    // Cancel/Escape are held (InlineConfirm `busy`); it closes only once the outcome is known.
-    setError(undefined);
-    try { await api.revokeInviteLink(id); await load(); setConfirming(undefined); focusAfter({ testid: "link-new" }); }
+    // [automapal-orcie-fe-3] Lead #370: the confirm strip stays (its Cancel aria-disabled) until the answer, so focus stays on Revoke.
+    setError(undefined); setSaid("");
+    try { await api.revokeInviteLink(id); await load(); setConfirming(undefined); setSaid(tr("people.links.done.revoked")); focusAfter({ testid: "link-new" }); }
     catch (e) { setConfirming(undefined); if (e instanceof SignedOutError) onSignedOut(); else { setError(linkErrorText(e)); await load(); focusAfter(inRow(id, "link-revoke")); } }
     finally { end(); }
   }
   function copyLink() {
     if (!made) return;
-    const fallback = () => { linkField.current?.select(); setCopy("failed"); };
+    // [automapal-orcie-fe-3] Lead #370: cleared first, so a second Copy is read out again; a failed copy puts focus in the
+    // link, selected, as its message asks.
+    const fallback = () => { linkField.current?.focus(); linkField.current?.select(); setCopy("failed"); };
+    setCopy("");
     copyText(made.url).then(() => setCopy("ok"), fallback);
   }
 
@@ -120,6 +124,7 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
       <h2>{LINK_TEXT.title}</h2>
       <p className="admin-sub">{LINK_TEXT.lead}</p>
       {error ? <p className="error" role="alert" data-testid="link-error">{error}</p> : null}
+      <p className="sr-only" role="status" data-testid="link-status">{said}</p>
       {made ? (
         <div className="link-made" data-testid="link-made">
           <label htmlFor="link-url"><strong>{tr("people.links.yours")}</strong></label>

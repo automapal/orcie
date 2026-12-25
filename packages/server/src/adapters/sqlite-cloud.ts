@@ -27,6 +27,10 @@ export interface CloudStore {
   /** D94: the Google account this Orcie was connected with (shown to the owner only). Cleared on disconnect. */
   accountEmail(): string | undefined;
   setAccountEmail(email: string | undefined): void;
+  /** D84 step 3 (GAPS 163): a link just finished and the owner hasn't seen the full account yet. Set by every link, cleared once
+   * the owner dismisses the notice or disconnects. Survives a restart, so a link made from the terminal is still shown. */
+  linkNotice(): boolean;
+  setLinkNotice(on: boolean): void;
   /** #388: the owner's switch for the cloud address (Settings). Off until turned on; an install that already had an active name
    * when this switch first existed starts on, so nobody using the cloud loses it on upgrade. */
   cloudAccess(): boolean;
@@ -89,6 +93,8 @@ export function openSqliteCloud(dataDir: string): CloudStore & { close(): void }
     setPendingDelete(id) { if (id === undefined) del("pending_delete"); else put("pending_delete", id); },
     accountEmail: () => get("account_email"),
     setAccountEmail(e) { if (e === undefined) del("account_email"); else put("account_email", e); },
+    linkNotice: () => get("link_notice") === "1",
+    setLinkNotice(on) { if (on) put("link_notice", "1"); else del("link_notice"); },
     cloudAccess: () => get("cloud_access") === "1",
     setCloudAccess(on) { put("cloud_access", on ? "1" : "0"); },
     close: () => db.close(),
