@@ -90,4 +90,22 @@ describe.each(["en", "zh-CN"] as const)("#232 focus after pause and drain action
     await new Promise((r) => setTimeout(r, 10));
     expect(document.activeElement).toBe(screen.getByTestId("chat-input"));
   });
+
+  for (const locale of ["en", "zh-CN"] as const) {
+    it(`${locale}: the drain banner's live region is its words only, so Update now is not read as part of the status [automapal-orcie-fe-3]`, () => {
+      act(() => setLocale(locale));
+      render(<DrainBanner state={{ draining: true, running: [{ agentId: "a_ada", name: "Ada" }] }} onSkip={async () => undefined} />);
+      expect(screen.getByTestId("drain-banner")).not.toHaveAttribute("role");
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent("Ada");
+      expect(screen.getByTestId("drain-banner-skip").closest("[role=status]")).toBeNull();
+      // jsdom versions differ on spacing between the status's child elements in the computed description, so check the
+      // link to the status and its words, not the exact string.
+      const skip = screen.getByTestId("drain-banner-skip");
+      expect(status.id).not.toBe("");
+      expect((skip.getAttribute("aria-describedby") ?? "").split(/\s+/)).toContain(status.id);
+      expect(skip).toHaveAccessibleDescription(expect.stringContaining(status.querySelector("b")!.textContent!));
+      expect(skip).toHaveAccessibleDescription(expect.stringContaining("Ada"));
+    });
+  }
 });

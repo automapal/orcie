@@ -33,8 +33,10 @@ export function DrainBanner({ state, onSkip, testId = "drain-banner" }: { state:
   const count = state.running.length;
   const names = state.running.map((r) => r.name).join(tr("status.listSep"));
   return (
-    <div className="drain-banner" role="status" data-testid={testId}>
-      <span className="drain-text" id={textId}>
+    // [automapal-orcie-fe-3] The live region is the words only: on the whole banner it wrapped Update now, so screen readers
+    // read the button out as part of the status and some skipped it when tabbing.
+    <div className="drain-banner" data-testid={testId}>
+      <span className="drain-text" id={textId} role="status">
         <b>{tr("drain.banner", { count })}</b>
         {names ? <small data-testid={`${testId}-running`}>{tr("drain.running", { names })}</small> : null}
       </span>
