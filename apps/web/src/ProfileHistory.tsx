@@ -47,16 +47,20 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
 }) {
   const tr = useT();
   // #224 [automapal-orcie-frontend]: heading ids from useId, so two panels on one page never share them.
-  const heldTitle = useId(), versionsTitle = useId();
+  const heldTitle = useId(), versionsTitle = useId(), panelId = useId();
   const [versions, setVersions] = useState<ProfileVersion[] | null | undefined>(null); // null loading; undefined failed
   const [held, setHeld] = useState<HeldProposal[] | null | undefined>(null);
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
+  // #258 [automapal-orcie-frontend]: the buttons stay focusable while one works (aria-disabled); this ref makes a second press a
+  // no-op before React re-renders, and `errorFor` is the button the last refusal is about, so it is described by it.
+  const busyNow = useRef(false);
+  const [errorFor, setErrorFor] = useState<string | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
   const applied = useRef(onApplied); applied.current = onApplied;
-  // [automapal-orcie-fe] An approve, reject or revert disables every button (and approve/reject remove the row), so focus would
-  // fall to <body>; once it settles, focus moves to the notice or the error that says what happened.
+  // [automapal-orcie-fe] An approve or reject removes its row (and a revert re-renders the list), so focus could fall to <body>;
+  // once it settles, focus moves to the notice or the error that says what happened.
   const focusNext = useRef<"note" | "error" | undefined>(undefined);
   const noteEl = useRef<HTMLParagraphElement>(null), errorEl = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -80,8 +84,9 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
   useEffect(() => { if (proposalChanges !== firstChanges.current) { firstChanges.current = proposalChanges; void loadProposals(); void loadHistory(); } }, [proposalChanges, loadProposals, loadHistory]);
 
   async function revert(v: number) {
-    if (busy !== undefined) return;
-    setBusy(`revert-${v}`); setError(undefined); setNotice(undefined);
+    if (busyNow.current) return;
+    busyNow.current = true;
+    setBusy(`revert-${v}`); setError(undefined); setErrorFor(undefined); setNotice(undefined);
     try {
       const version = await api.revertProfile(agentId, v);
       setNotice(tr("profile.history.reverted", { v })); focusNext.current = "note";
@@ -89,12 +94,13 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
       try { await applied.current?.(version); } catch { /* the revert itself succeeded; a refresh failure shows on the page */ }
     } catch (e) {
       if (e instanceof SignedOutError) { signedOut.current(); return; }
-      setError(revertErrorText(e)); focusNext.current = "error";
-    } finally { setBusy(undefined); }
+      setError(revertErrorText(e)); setErrorFor(`revert-${v}`); focusNext.current = "error";
+    } finally { busyNow.current = false; setBusy(undefined); }
   }
   async function decide(p: HeldProposal, action: "approve" | "reject") {
-    if (busy !== undefined) return;
-    setBusy(`${action}-${p.id}`); setError(undefined); setNotice(undefined);
+    if (busyNow.current) return;
+    busyNow.current = true;
+    setBusy(`${action}-${p.id}`); setError(undefined); setErrorFor(undefined); setNotice(undefined);
     try {
       if (action === "approve") {
         const r = await api.approveProposal(agentId, p.id);
@@ -108,22 +114,30 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
       }
     } catch (e) {
       if (e instanceof SignedOutError) { signedOut.current(); return; }
-      setError(proposalErrorText(e)); focusNext.current = "error";
-    } finally { setBusy(undefined); }
+      setError(proposalErrorText(e)); setErrorFor(`${action}-${p.id}`); focusNext.current = "error";
+    } finally { busyNow.current = false; setBusy(undefined); }
   }
 
+  const errorId = `${panelId}-error`;
+  /** What describes a button: its row's head (if any) and the refusal that is about it. */
+  const why = (key: string, head?: string) => [head ?? "", error && errorFor === key ? errorId : ""].filter(Boolean).join(" ") || undefined;
+  const working = busy?.startsWith("approve-") ? tr("proposals.approving") : busy?.startsWith("reject-") ? tr("proposals.rejecting")
+    : busy !== undefined ? tr("profile.history.reverting") : "";
+
   return (
-    <section className="self-edit-panel" data-testid="profile-history" aria-label={tr("profile.history.title")}>
-      <h2 className="form-section">{tr("profile.history.title")}</h2>
+    <section className="self-edit-panel" data-testid="profile-history" aria-labelledby={`${panelId}-title`}>
+      <h2 className="form-section" id={`${panelId}-title`}>{tr("profile.history.title")}</h2>
       <p className="hint">{tr("profile.history.lead")}</p>
+      <p className="sr-only" role="status" data-testid="profile-history-status">{working}</p>
       {notice ? <p className="notice" role="status" data-testid="profile-history-note" ref={noteEl} tabIndex={-1}>{notice}</p> : null}
-      {error ? <p className="error" role="alert" data-testid="profile-history-action-error" ref={errorEl} tabIndex={-1}>{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="profile-history-action-error" ref={errorEl} tabIndex={-1}>{error}</p> : null}
 
       <section className="self-edit-sub" data-testid="held-proposals" aria-labelledby={heldTitle}>
         <h3 id={heldTitle}>{tr("proposals.title")}</h3>
         <p className="hint">{tr("proposals.lead")}</p>
         {held === null ? <p className="hint" role="status" data-testid="held-proposals-loading">{tr("proposals.loading")}</p>
-          : held === undefined ? <p className="error" role="alert" data-testid="held-proposals-error">{tr("proposals.failed")}</p>
+          : held === undefined ? <p className="error" role="alert" data-testid="held-proposals-error"><span id={`${heldTitle}-failed`}>{tr("proposals.failed")}</span>{" "}
+            <button type="button" className="link" data-testid="held-proposals-retry" aria-describedby={`${heldTitle}-failed`} onClick={() => void loadProposals(true)}>{tr("common.retry")}</button></p>
           : held.length === 0 ? <p className="hint" data-testid="held-proposals-empty">{tr("proposals.empty")}</p>
           : (
             <ul className="self-edit-list" data-testid="held-proposal-list">
@@ -143,10 +157,10 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
                     </div>
                   </details>
                   <div className="row self-edit-actions">
-                    <button type="button" data-testid="held-proposal-approve" data-id={p.id} aria-describedby={`${heldTitle}-${i}`} disabled={busy !== undefined} onClick={() => void decide(p, "approve")}>
+                    <button type="button" data-testid="held-proposal-approve" data-id={p.id} aria-describedby={why(`approve-${p.id}`, `${heldTitle}-${i}`)} aria-disabled={busy !== undefined || undefined} onClick={() => void decide(p, "approve")}>
                       {busy === `approve-${p.id}` ? tr("proposals.approving") : tr("proposals.approve")}
                     </button>
-                    <button type="button" className="danger" data-testid="held-proposal-reject" data-id={p.id} aria-describedby={`${heldTitle}-${i}`} disabled={busy !== undefined} onClick={() => void decide(p, "reject")}>
+                    <button type="button" className="danger" data-testid="held-proposal-reject" data-id={p.id} aria-describedby={why(`reject-${p.id}`, `${heldTitle}-${i}`)} aria-disabled={busy !== undefined || undefined} onClick={() => void decide(p, "reject")}>
                       {busy === `reject-${p.id}` ? tr("proposals.rejecting") : tr("proposals.reject")}
                     </button>
                   </div>
@@ -159,7 +173,8 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
       <section className="self-edit-sub" data-testid="profile-versions" aria-labelledby={versionsTitle}>
         <h3 id={versionsTitle}>{tr("profile.history.versions")}</h3>
         {versions === null ? <p className="hint" role="status" data-testid="profile-history-loading">{tr("profile.history.loading")}</p>
-          : versions === undefined ? <p className="error" role="alert" data-testid="profile-history-error">{tr("profile.history.failed")}</p>
+          : versions === undefined ? <p className="error" role="alert" data-testid="profile-history-error"><span id={`${versionsTitle}-failed`}>{tr("profile.history.failed")}</span>{" "}
+            <button type="button" className="link" data-testid="profile-history-retry" aria-describedby={`${versionsTitle}-failed`} onClick={() => void loadHistory(true)}>{tr("common.retry")}</button></p>
           : versions.length === 0 ? <p className="hint" data-testid="profile-history-empty">{tr("profile.history.empty")}</p>
           : (
             <ul className="self-edit-list" data-testid="profile-version-list">
@@ -180,7 +195,7 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
                     </div>
                   </details>
                   <div className="row self-edit-actions">
-                    <button type="button" data-testid="profile-revert" data-v={v.v} disabled={busy !== undefined}
+                    <button type="button" data-testid="profile-revert" data-v={v.v} aria-disabled={busy !== undefined || undefined} aria-describedby={why(`revert-${v.v}`)}
                       aria-label={tr("profile.history.revertAria", { v: v.v })} onClick={() => void revert(v.v)}>
                       {busy === `revert-${v.v}` ? tr("profile.history.reverting") : tr("profile.history.revert")}
                     </button>
