@@ -3,11 +3,11 @@
 // Every side effect goes through `ServerIo`, so the steps and the unit text are tested with fakes. Later commands (`sudo orcie
 // <cmd>`) re-run as `orcie` in the launcher script (`orcie`), which reads the same env file.
 // Author: automapal-backend-dev-2.
+import { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
 import { createHash } from "node:crypto";
 import { BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256 } from "./vm-harden.js";
 import { dirname } from "node:path";
 import { NO_LAN_INTERFACE } from "../domain/lan-net.js";
-import { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
 
 export const SERVER_USER = "orcie";
 /** The service user's home and state root (0700). The data folder and the config folder (the server key) are siblings in it:
@@ -325,14 +325,16 @@ export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}):
     await io.run("systemctl", ["daemon-reload"]);
   }
   if (io.exists(SERVER_ENV_FILE)) { io.remove(SERVER_ENV_FILE); say(`removed ${SERVER_ENV_FILE}`); }
-  // #190 [automapal-orcie-be-4]: the env file's folder goes too, but only when nothing else is in it (rmdir refuses a non-empty one).
-  if (io.exists(SERVER_ETC)) say((await io.run("rmdir", [SERVER_ETC])).code === 0 ? `removed ${SERVER_ETC}` : `kept ${SERVER_ETC} (it has other files in it)`);
   if (flags.purge === true) {
     io.remove(SERVER_HOME, true); say(`removed ${SERVER_HOME}`);
     if ((await io.run("userdel", [SERVER_USER])).code === 0) say(`removed user ${SERVER_USER}`);
+  } else say(`kept ${SERVER_HOME} and the ${SERVER_USER} user (add --purge to remove them).`);
+  // #190 [automapal-orcie-be-4]: the env file's folder goes too, but only when nothing else is in it (rmdir refuses a non-empty one).
+  if (io.exists(SERVER_ETC)) say((await io.run("rmdir", [SERVER_ETC])).code === 0 ? `removed ${SERVER_ETC}` : `kept ${SERVER_ETC} (it has other files in it)`);
+  if (flags.purge === true) {
     const img = await removeOrcieImages(io);
     say(img === undefined ? "Docker didn't answer, so Orcie's images are left as they are." : img.kept ? `removed ${img.removed} Orcie image(s); kept ${img.kept} a container still uses` : `removed ${img.removed} Orcie image(s)`);
-  } else say(`kept ${SERVER_HOME} and the ${SERVER_USER} user (add --purge to remove them).`);
+  }
   return 0;
 }
 
