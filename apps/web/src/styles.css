@@ -2008,6 +2008,8 @@ h1[tabindex="-1"]:focus, p[tabindex="-1"]:focus { outline: none; } /* #463: a pa
 .hire-model-field { font-size: 13px; }
 .model-field select { max-width: 100%; }
 .model-filter { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; max-width: 100%; }
+/* ModelSelect a11y [automapal-orcie-fe-4]: Chrome's own placeholder grey (#757575) is 3.9:1 on the dark --bg; --muted is 4.5:1 or better on --bg in both schemes. */
+.model-filter::placeholder { color: var(--muted); opacity: 1; }
 @media (max-width: 640px) { .model-field select, .model-filter { min-height: 44px; font-size: 16px; } }
 .model-field .hint { font-size: 13px; color: var(--muted); }
 /* ModelSelect a11y [automapal-orcie-fe-2]: the count is a live region that stays in the page while empty; it takes no room then. */
