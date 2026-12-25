@@ -53,6 +53,9 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  // Tasks/Reminders a11y [automapal-orcie-fe]: busy buttons are aria-disabled, not disabled (a disabled button drops focus to the
+  // page, #858; a refused Add left it there), so this ref stops a second press while one runs.
+  const busyRef = useRef(false);
   const [newAgent, setNewAgent] = useState("");
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
@@ -70,19 +73,14 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   }, [api, agentId, state, onSignedOut]);
   useEffect(() => { void load(); }, [load]);
 
-  async function run(f: () => Promise<unknown>) {
-    setBusy(true); setError(undefined);
-    try { await f(); await load(); }
-    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(errorText(e)); }
-    finally { setBusy(false); }
-  }
   // #269 [automapal-orcie-fe-3]: Approve, Cancel and Retry hide themselves (or the row goes), so focus fell to the page. After
   // the action: the same button if the row still shows it, else the row's first one, else the page heading; on a refusal the
   // pressed button again.
   const focusAfter = useFocusAfter();
   const button = (id: string, a: TaskAction): FocusTo => ({ testid: `task-${a}`, row: id, rowTestid: "task-row", rowAttr: "id" });
   async function act(id: string, a: TaskAction) {
-    setBusy(true); setError(undefined);
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true); setError(undefined);
     try {
       await api.taskAction(id, a);
       const after = (await load())?.find((x) => x.id === id);
@@ -93,13 +91,18 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
       setError(errorText(e));
       focusAfter(button(id, a));
-    } finally { setBusy(false); }
+    } finally { busyRef.current = false; setBusy(false); }
   }
+  // Added: the form closes and focus returns to "Add a task" (useReturnFocus). Refused: the form stays, the reason is announced,
+  // and focus stays where it was (Add, or the field Enter was pressed in).
   async function add() {
-    if (newAgent === "" || title.trim() === "") return;
-    await run(async () => { await api.addTask({ agentId: newAgent, title, text }); setTitle(""); setText(""); setAdding(false); });
+    if (busyRef.current || newAgent === "" || title.trim() === "") return;
+    busyRef.current = true; setBusy(true); setError(undefined);
+    try { await api.addTask({ agentId: newAgent, title, text }); setTitle(""); setText(""); setAdding(false); await load(); }
+    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(errorText(e)); }
+    finally { busyRef.current = false; setBusy(false); }
   }
-  function closeAdd() { setAdding(false); setNewAgent(""); setTitle(""); setText(""); }
+  function closeAdd() { if (busyRef.current) return; setAdding(false); setNewAgent(""); setTitle(""); setText(""); }
 
   return (
     <section className="admin plans-page tasks-page" data-testid="tasks-page" aria-label={tr("side.tasks")}>
@@ -126,7 +129,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
 
       {adding ? (
         <form className="provider-signin vault-form tasks-add" data-testid="task-add-form" onSubmit={(e) => { e.preventDefault(); void add(); }}
-          onKeyDown={(e) => { if (e.key === "Escape") closeAdd(); }}>
+          onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); closeAdd(); } }}>
           <h2>{tr("tasks.add.open")}</h2>
           <label className="vault-field">{tr("tasks.agent")}
             <select data-testid="task-add-agent" value={newAgent} onChange={(e) => setNewAgent(e.target.value)} autoFocus>
@@ -141,8 +144,8 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
             <textarea data-testid="task-add-text" rows={4} value={text} maxLength={TASK_LIMITS.text} onChange={(e) => setText(e.target.value)} />
           </label>
           <div className="row">
-            <button type="submit" className="primary" data-testid="task-add" disabled={busy || newAgent === "" || title.trim() === ""}>{busy ? tr("header.add.busy") : tr("tasks.add.submit")}</button>
-            <button type="button" data-testid="task-add-cancel" disabled={busy} onClick={closeAdd}>{tr("common.cancel")}</button>
+            <button type="submit" className="primary" data-testid="task-add" aria-disabled={busy} disabled={newAgent === "" || title.trim() === ""}>{busy ? tr("header.add.busy") : tr("tasks.add.submit")}</button>
+            <button type="button" data-testid="task-add-cancel" aria-disabled={busy} onClick={closeAdd}>{tr("common.cancel")}</button>
           </div>
         </form>
       ) : (
@@ -162,9 +165,9 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
               {t.result ? <small className="task-result" data-testid="task-result">{tr("tasks.result", { text: t.result })}</small> : null}
             </span>
             <span className="plans-actions">
-              {t.held && !t.cancelled ? <button type="button" data-testid="task-approve" disabled={busy} onClick={() => void act(t.id, "approve")}>{tr("tasks.approve")}</button> : null}
-              {!t.cancelled && (t.state === "queued" || t.state === "running" || t.state === "blocked") ? <button type="button" className="danger" data-testid="task-cancel" disabled={busy} onClick={() => void act(t.id, "cancel")}>{tr("common.cancel")}</button> : null}
-              {t.cancelled || t.state === "failed" || t.state === "blocked" ? <button type="button" data-testid="task-retry" disabled={busy} onClick={() => void act(t.id, "retry")}>{tr("common.retry")}</button> : null}
+              {t.held && !t.cancelled ? <button type="button" data-testid="task-approve" aria-disabled={busy} onClick={() => void act(t.id, "approve")}>{tr("tasks.approve")}</button> : null}
+              {!t.cancelled && (t.state === "queued" || t.state === "running" || t.state === "blocked") ? <button type="button" className="danger" data-testid="task-cancel" aria-disabled={busy} onClick={() => void act(t.id, "cancel")}>{tr("common.cancel")}</button> : null}
+              {t.cancelled || t.state === "failed" || t.state === "blocked" ? <button type="button" data-testid="task-retry" aria-disabled={busy} onClick={() => void act(t.id, "retry")}>{tr("common.retry")}</button> : null}
             </span>
           </li>
         ))}
