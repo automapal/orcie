@@ -1697,6 +1697,8 @@
  "settings.vm.resizing": "正在调整…",
  "settings.vm.restartResize": "重启并调整大小",
  "settings.vm.resize": "调整大小…",
+ "settings.vm.resizeWhy.same": "先修改上面的大小，再调整。",
+ "settings.vm.resizeWhy.restarting": "请等待重启完成。",
  "settings.vm.openSettings": "打开 Docker 虚拟机设置",
  "settings.vm.stops.container": "容器 {name}",
  "settings.vm.stops.stack": "Orcie 服务栈 {name}",

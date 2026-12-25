@@ -1618,6 +1618,13 @@ a.vault-site { color: var(--accent); }
 .vm-stepper button { min-width: 36px; }
 @media (max-width: 560px) { .vm-facts { grid-template-columns: 1fr; } .vm-facts dd { margin-bottom: 6px; } }
 .notice.vm-home { margin: 8px 16px; font-style: normal; }
+/* #226 [automapal-orcie-frontend]: phone-sized targets for the steppers, Resize, the confirm, Check again and Open settings. */
+@media (max-width: 640px) {
+  .vm-stepper button { min-width: 44px; min-height: 44px; }
+  .pair-section [data-testid="vm-resize"], [data-testid="vm-confirm"] .row button, [data-testid="vm-retry"], [data-testid="vm-home-open"] { min-height: 44px; }
+  [data-testid="vm-confirm"] .row { flex-wrap: wrap; }
+  [data-testid="usage-retry"] { min-height: 44px; }
+}
 
 /* Selects: no native chrome, a drawn chevron (CSS gradients; the CSP allows no data: images). Placed last and setting only
    the arrow, so it wins over the earlier "background: var(--bg)" rules without changing their colours. */

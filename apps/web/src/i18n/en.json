@@ -1732,6 +1732,8 @@
  "settings.vm.resizing": "Resizing…",
  "settings.vm.restartResize": "Restart and resize",
  "settings.vm.resize": "Resize…",
+ "settings.vm.resizeWhy.same": "Change a size above to resize.",
+ "settings.vm.resizeWhy.restarting": "Wait until the restart finishes.",
  "settings.vm.openSettings": "Open Docker VM settings",
  "settings.vm.stops.container": "Container {name}",
  "settings.vm.stops.stack": "Orcie stack {name}",
