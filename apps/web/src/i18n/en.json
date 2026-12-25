@@ -2795,6 +2795,7 @@
  "qs.label": "Jump to",
  "qs.placeholder": "Jump to a room, agent, person or page",
  "qs.where": "in {where}",
+ "qs.sep": ", ",
  "qs.searching": "Searching messages…",
  "qs.none": "Nothing matches “{query}”.",
  "qs.count": {

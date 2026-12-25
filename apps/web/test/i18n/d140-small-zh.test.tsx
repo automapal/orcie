@@ -37,7 +37,7 @@ describe("D140 small screens in zh-CN", () => {
     render(<QuickSwitcher items={items} onClose={() => undefined} />);
     expect(screen.getByRole("dialog")).toHaveAttribute("aria-label", "跳转到");
     expect(screen.getByTestId("quick-switch-input")).toHaveAttribute("placeholder", "跳转到房间、智能体、成员或页面");
-    expect(screen.getAllByTestId("quick-switch-option").map((o) => o.textContent)).toEqual(["#launch房间", "AAdaWriter智能体"]);
+    expect(screen.getAllByTestId("quick-switch-option").map((o) => o.textContent)).toEqual(["#launch，房间", "AAda，Writer，智能体"]); // visually hidden "，" between parts (#232) [automapal-orcie-fe-4]
     expect(screen.getByRole("dialog")).toHaveTextContent("↑↓ 移动 · Enter 打开 · Esc 关闭");
     fireEvent.change(screen.getByTestId("quick-switch-input"), { target: { value: "zzz" } });
     expect(screen.getByRole("dialog")).toHaveTextContent("没有与“zzz”匹配的结果。");
