@@ -68,7 +68,13 @@ svc_path="$(sed -n 's/^Environment="PATH=\(.*\)"$/\1/p' "${ORCIE_SERVER_UNIT_FIL
 svc_path="${svc_path:-$PATH}"
 # #213 gap 3 [automapal-orcie-be-2]: runuser lives in /usr/sbin or /sbin, which a bare root PATH (cron, a unit, `env -i`) lacks, so
 # it is looked up on this PATH, then the unit's, then those two; not found anywhere, the bare name (the shell then reports it).
-runuser_bin="$(PATH="$PATH:$svc_path:/usr/sbin:/sbin" command -v runuser 2>/dev/null || true)"
+# Relative entries ('.', empty) are skipped, as in sea-launcher.cjs, so a ./runuser in the cwd is never run as root.
+runuser_bin=""
+_ru_dirs="$PATH:$svc_path:/usr/sbin:/sbin"; _ru_ifs="$IFS"; IFS=:
+for _ru_dir in $_ru_dirs; do
+  case "$_ru_dir" in /*) [ -f "$_ru_dir/runuser" ] && [ -x "$_ru_dir/runuser" ] && { runuser_bin="$_ru_dir/runuser"; break; } ;; esac
+done
+IFS="$_ru_ifs"; unset _ru_ifs _ru_dir _ru_dirs
 runuser_bin="${runuser_bin:-runuser}"
 case " $* " in *" --server "*) server_flag=1 ;; *) server_flag=0 ;; esac
 # D147: `sudo orcie setup` on Linux is the server setup with or without --server (rootMeansServer in the node CLI), so root's rerun on a
