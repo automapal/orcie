@@ -83,6 +83,7 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
   const { busy, start: startBusy, end: endBusy } = useBusy();
   const focusAfter = useFocusAfter();
   const [error, setError] = useState<string | undefined>(undefined);
+  const errorId = useId(); // #243 [automapal-orcie-frontend]: Sign in / Start over are described by the error line
   const [waitingElsewhere, setWaitingElsewhere] = useState(false);
   const live = useRef<string | undefined>(undefined); // the running flow's id, for the cancel on leaving
   const name = nameOf(provider);
@@ -189,11 +190,11 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
     <div className="provider-signin">
       {waitingElsewhere ? (
         <p className="admin-sub" data-testid={`provider-signin-pending-${provider.id}`}>{tr("settings.providers.chatgpt.pending")}{" "}
-          <button type="button" className="link" data-testid={`provider-signin-restart-${provider.id}`} aria-disabled={busy} onClick={() => void startOver()}>{tr("settings.providers.chatgpt.startOver")}</button></p>
+          <button type="button" className="link" data-testid={`provider-signin-restart-${provider.id}`} aria-disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => void startOver()}>{tr("settings.providers.chatgpt.startOver")}</button></p>
       ) : (
-        <button type="button" className="primary" data-testid={`provider-signin-${provider.id}`} aria-disabled={busy} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.chatgpt.signIn")}</button>
+        <button type="button" className="primary" data-testid={`provider-signin-${provider.id}`} aria-disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.chatgpt.signIn")}</button>
       )}
-      {error ? <p className="error" role="alert" data-testid={`provider-signin-error-${provider.id}`}>{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid={`provider-signin-error-${provider.id}`}>{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.chatgpt.privacy")}</p>
     </div>
   );
@@ -331,9 +332,9 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut, label }: { api: Api
   if (!url) {
     return (
       <div className="provider-signin gemini-signin">
-        <div className="row"><button type="button" className="primary" data-testid="gemini-signin-start" aria-disabled={busy} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.gemini.start")}</button></div>
+        <div className="row"><button type="button" className="primary" data-testid="gemini-signin-start" aria-disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.gemini.start")}</button></div>
         <p className="admin-sub" data-testid="provider-hint-gemini">{cliHint(tr, "orcie provider signin gemini")}</p>
-        {error ? <p className="error" role="alert" data-testid="gemini-signin-error">{error}</p> : null}
+        {error ? <p className="error" role="alert" id={errorId} data-testid="gemini-signin-error">{error}</p> : null}
       </div>
     );
   }
@@ -422,8 +423,9 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
                 {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini" || p.id === "deepseek") && confirming !== p.id ? <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} aria-disabled={busy} onClick={() => askSignOut(p)}>{tr("settings.providers.signOut")}</button> : null}
               </div>
               {p.signedIn && confirming === p.id ? (
-                <div className="provider-confirm" role="alertdialog" aria-label={tr("settings.providers.signOutAsk", { name: nameOf(p) })} aria-describedby={`provider-signout-text-${p.id}`} data-testid={`provider-signout-ask-${p.id}`} onKeyDown={onEscape(() => keepSignedIn(p))}>
-                  <p id={`provider-signout-text-${p.id}`}><strong>{tr("settings.providers.signOutAsk", { name: nameOf(p) })}</strong> {tr("settings.providers.signOutWarn", { name: nameOf(p) })}</p>
+                <div className="provider-confirm" role="alertdialog" aria-labelledby={`provider-signout-ask-text-${p.id}`} aria-describedby={`provider-signout-text-${p.id}`} data-testid={`provider-signout-ask-${p.id}`} onKeyDown={onEscape(() => keepSignedIn(p))}>
+                  {/* #243 [automapal-orcie-frontend]: named by the question, described by the warning only (it read the question twice). */}
+                  <p><strong id={`provider-signout-ask-text-${p.id}`}>{tr("settings.providers.signOutAsk", { name: nameOf(p) })}</strong> <span id={`provider-signout-text-${p.id}`}>{tr("settings.providers.signOutWarn", { name: nameOf(p) })}</span></p>
                   <div className="row">
                     <button type="button" className="danger" data-testid={`provider-signout-confirm-${p.id}`} aria-disabled={busy} onClick={() => void signOut(p)}>{tr("settings.providers.signOut")}</button>
                     <button type="button" data-testid={`provider-signout-cancel-${p.id}`} aria-disabled={busy} onClick={() => keepSignedIn(p)}>{tr("settings.providers.cancel")}</button>
