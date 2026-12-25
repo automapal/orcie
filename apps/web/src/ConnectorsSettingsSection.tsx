@@ -107,7 +107,9 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   // Cancel (and Escape inside a confirm) closes it and gives focus back to the button that opened it; not while it is running.
   const closeRemove = (server: string) => { if (busyRef.current) return; setConfirm(undefined); inRow(server, "connectors-settings-remove"); };
   const closeForget = (server: string) => { if (busyRef.current) return; setForgetting(undefined); inRow(server, "connectors-settings-forget"); };
-  const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
+  // Settings a11y [automapal-orcie-frontend]: an Escape a control inside already handled isn't acted on twice, and this one goes
+  // no further, so it closes only the confirm, not whatever holds the page.
+  const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 
   const heading = <><h2>{tr("connectors.settings.heading")}</h2><p className="admin-sub">{tr("connectors.settings.lead")}</p></>;
   if (state === "unserved") return <>{heading}<p className="admin-sub" data-testid="connectors-settings-unserved">{tr("connectors.settings.unserved")}</p></>;

@@ -81,7 +81,7 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
           {/* D104 (owner): a guest agent's turns in a shared room follow its own Orcie's relaxed mode. */}
           <p className="admin-sub" data-testid="safety-shared">{SAFETY_TEXT.shared}</p>
           {confirming ? (
-            <div className="confirm-card" data-testid="safety-confirm" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } }}>
+            <div className="confirm-card" data-testid="safety-confirm" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); cancel(); } }}>
               {/* #298 [automapal-orcie-fe-3]: the alert is the words only; a live region around the buttons reads them out too. */}
               <div className="confirm-text" role="alert" data-testid="safety-confirm-text">
                 <p id={riskId}>{SAFETY_TEXT.risk}</p>

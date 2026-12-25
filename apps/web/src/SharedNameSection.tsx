@@ -2,7 +2,7 @@
 // posts then carry the owner's own Orcie name (#358), and "Owner" only when nobody has signed in yet (no name at all). The org
 // label always comes from the pairing, never from here. The server refuses over 60 characters, control/invisible ones or an
 // email-like name (bad_name); this form only says why.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { t, useT } from "./i18n";
 import { useFocusAfter } from "./focusAfter";
@@ -24,6 +24,9 @@ export function SharedNameSection({ api, onSignedOut }: { api: Api; onSignedOut:
   const [stored, setStored] = useState<string | undefined | null>(null); // null: loading; undefined: not served
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  // Settings a11y [automapal-orcie-frontend]: while a save runs, Save/Clear stay focusable (aria-disabled, #858) and a ref drops
+  // a second press before React re-renders, so one press sends one request.
+  const busyRef = useRef(false);
   const focusAfter = useFocusAfter();
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const fail = useCallback((e: unknown) => {
@@ -43,21 +46,23 @@ export function SharedNameSection({ api, onSignedOut }: { api: Api; onSignedOut:
   const next = draft.trim();
   const tooLong = [...next].length > SHARED_NAME_MAX;
   async function save(name: string) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true); setNote(undefined);
     try { const v = await api.setSharedName(name); setStored(v); setDraft(v); setNote({ ok: true, text: v ? SHARED_NAME_TEXT.saved : SHARED_NAME_TEXT.cleared }); }
-    catch (e) { fail(e); } finally { setBusy(false); }
+    catch (e) { fail(e); } finally { busyRef.current = false; setBusy(false); }
   }
   return (
     <>
       <h2>{tr("settings.sharedName.heading")}</h2>
-      <form className="shared-name" data-testid="shared-name" onSubmit={(e) => { e.preventDefault(); if (!tooLong && next !== stored) void save(next); }}>
+      <form className="shared-name" data-testid="shared-name" onSubmit={(e) => { e.preventDefault(); if (busyRef.current || tooLong || next === stored) return; focusAfter({ testid: "shared-name-input" }); void save(next); }}>
         <label htmlFor="shared-name-input"><strong>{SHARED_NAME_TEXT.label}</strong></label>
         <p className="admin-sub" id="shared-name-help">{SHARED_NAME_TEXT.help}</p>
         <div className="row">
           <input id="shared-name-input" data-testid="shared-name-input" type="text" autoComplete="off" spellCheck={false} placeholder={tr("settings.sharedName.placeholder")}
-            aria-describedby={tooLong ? "shared-name-help shared-name-long" : "shared-name-help"} aria-invalid={tooLong} value={draft} disabled={busy} onChange={(e) => { setDraft(e.target.value); setNote(undefined); }} />
-          <button type="submit" className="primary" data-testid="shared-name-save" disabled={busy || tooLong || next === stored}>{tr("settings.sharedName.save")}</button>
-          {stored ? <button type="button" data-testid="shared-name-clear" disabled={busy} onClick={() => { focusAfter({ testid: "shared-name-input" }); void save(""); }}>{tr("settings.sharedName.clear")}</button> : null}
+            aria-describedby={tooLong ? "shared-name-help shared-name-long" : "shared-name-help"} aria-invalid={tooLong} value={draft} readOnly={busy} onChange={(e) => { setDraft(e.target.value); setNote(undefined); }} />
+          <button type="submit" className="primary" data-testid="shared-name-save" aria-disabled={busy || undefined} disabled={!busy && (tooLong || next === stored)}>{tr("settings.sharedName.save")}</button>
+          {stored ? <button type="button" data-testid="shared-name-clear" aria-disabled={busy || undefined} onClick={() => { if (busyRef.current) return; focusAfter({ testid: "shared-name-input" }); void save(""); }}>{tr("settings.sharedName.clear")}</button> : null}
         </div>
         {tooLong ? <p className="error" role="alert" id="shared-name-long" data-testid="shared-name-long">{SHARED_NAME_TEXT.tooLong}</p> : null}
       </form>
