@@ -139,10 +139,24 @@ function webCacheDir(env, platform, home, hash) { return cacheDir("web", env, pl
  * #191 QA-1 [automapal-orcie-be]: whether a folder (its stat) lets another user rename or remove what is in it: writable by others,
  * or by its group when it isn't this user's own folder and group (a umask 002 home makes ~/.cache 775, which is fine), unless sticky.
  */
+/** [automapal-orcie-be-3] #191 QA-1 part 2: whether a folder belongs to a user other than this one and root (never without uids). */
+function ownedByOther(st, uid) { return uid !== -1 && st.uid !== uid && st.uid !== 0; }
+
+/**
+ * [automapal-orcie-be-3] #191 QA-1 part 2: why extractWeb refuses dir, given the folder p on its path that openToOthers flagged (its
+ * stat st), and what to do. chmod can't fix another user's folder (sudo on macOS keeps HOME=/Users/ann): run as that user, or point
+ * the cache elsewhere, XDG_CACHE_HOME on Linux, sudo -H on macOS (whose cache folder is always under HOME).
+ */
+function unsafeFolder(p, dir, st, uid, platform) {
+  if (!ownedByOther(st, uid)) return `${p} is writable by other users, so ${dir} can't be trusted; run chmod go-w ${p}`;
+  const elsewhere = platform === "darwin" ? "with sudo -H" : "with XDG_CACHE_HOME set to a folder of your own";
+  return `${p} belongs to another user, so ${dir} can't be trusted; run Orcie as that user, or ${elsewhere}`;
+}
+
 function openToOthers(st, uid, gid) {
   // [automapal-orcie-be-3] #191 QA-1 part 2: a folder another (non-root) user owns is theirs to rename or chmod, whatever its mode
   // bits, and sticky only guards entries from users other than the folder's owner: neither is safe above this user's cache.
-  if (uid !== -1 && st.uid !== uid && st.uid !== 0) return true;
+  if (ownedByOther(st, uid)) return true;
   if ((st.mode & 0o1000) !== 0) return false;
   if ((st.mode & 0o002) !== 0) return true;
   return (st.mode & 0o020) !== 0 && !(st.uid === uid && st.gid === gid);
@@ -155,8 +169,9 @@ function openToOthers(st, uid, gid) {
  * exec: the files written runnable (0755), as the image build context's scripts are in the checkout.
  * intact(dir): [automapal-orcie-be-3] #1188 QA note 1: when given, a complete folder is used only if this says it is still what
  * this build writes; otherwise it is written again (the image build files: imageIntact, against image-index.json's hash).
+ * platform: process.platform unless given; it picks the advice when a folder above belongs to another user.
  */
-function extractWeb(dir, files, read, exec = [], intact) {
+function extractWeb(dir, files, read, exec = [], intact, platform = process.platform) {
   const fs = require("node:fs");
   const { dirname, join, isAbsolute, normalize, sep } = require("node:path");
   const mark = join(dir, ".complete");
@@ -170,7 +185,7 @@ function extractWeb(dir, files, read, exec = [], intact) {
     if (own?.isSymbolicLink()) throw new Error(`${dir} is a link; remove it and start Orcie again`);
     for (let p = dir; ; p = dirname(p)) {
       const st = p === dir ? own : fs.statSync(p, { throwIfNoEntry: false });
-      if (st && openToOthers(st, uid, gid)) throw new Error(`${p} is writable by other users, so ${dir} can't be trusted; run chmod go-w ${p}`);
+      if (st && openToOthers(st, uid, gid)) throw new Error(unsafeFolder(p, dir, st, uid, platform));
       if (dirname(p) === p) break;
     }
   };
@@ -374,7 +389,7 @@ function main() {
   });
 }
 
-module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, openToOthers, imageHash, imageIntact, envLines, COMMANDS, ENTRIES };
+module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, openToOthers, unsafeFolder, imageHash, imageIntact, envLines, COMMANDS, ENTRIES };
 let inSea = false;
 try { inSea = require("node:sea").isSea(); } catch { /* Node without node:sea */ }
 if (inSea) main();

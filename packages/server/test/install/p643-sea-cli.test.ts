@@ -21,6 +21,7 @@ const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
   webCacheDir(env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
   extractWeb(dir: string, files: string[], read: (rel: string) => Buffer, exec?: string[], intact?: (dir: string) => boolean): string;
   openToOthers(st: { mode: number; uid: number; gid: number }, uid: number, gid: number): boolean;
+  unsafeFolder(p: string, dir: string, st: { mode: number; uid: number; gid: number }, uid: number, platform: string): string;
   imageHash(dir: string, files: string[], isExec: (f: string) => boolean): string;
   imageIntact(dir: string, files: string[], hash: string): boolean;
   envLines(text: string): [string, string][];
@@ -320,6 +321,17 @@ describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, ext
     expect(sea.openToOthers({ mode: 0o41777, uid: me, gid: mine }, me, mine)).toBe(false); // this user's own sticky folder
     expect(sea.openToOthers({ mode: 0o40755, uid: me, gid: 100 }, me, mine)).toBe(false);
     expect(sea.openToOthers({ mode: 0o40755, uid: alice, gid: alice }, -1, -1)).toBe(false); // no uids (Windows): mode bits only
+  });
+  // [automapal-orcie-be-3] #191 QA-1 part 2 (lead's 1278 review): chmod can't fix another user's folder; say whose it is and what helps.
+  it("says a folder above belongs to another user, with advice for the platform, and keeps chmod for an open one (unsafeFolder)", () => {
+    const me = 501, alice = 1000, dir = "/Users/ann/Library/Caches/automapal-orcie/web/h1";
+    const theirs = { mode: 0o40755, uid: alice, gid: alice };
+    expect(sea.unsafeFolder("/Users/ann", dir, theirs, me, "darwin")).toBe(`/Users/ann belongs to another user, so ${dir} can't be trusted; run Orcie as that user, or with sudo -H`);
+    const linux = sea.unsafeFolder("/home/ann", "/home/ann/.cache/automapal-orcie/web/h1", theirs, me, "linux");
+    expect(linux).toMatch(/^\/home\/ann belongs to another user, .* run Orcie as that user, or with XDG_CACHE_HOME set to a folder of your own$/);
+    expect(linux).not.toMatch(/chmod/);
+    expect(sea.unsafeFolder("/srv/c", "/srv/c/x", { mode: 0o40777, uid: me, gid: 20 }, me, "linux")).toBe("/srv/c is writable by other users, so /srv/c/x can't be trusted; run chmod go-w /srv/c");
+    expect(sea.unsafeFolder("/srv/c", "/srv/c/x", { mode: 0o40777, uid: 0, gid: 0 }, me, "darwin")).toMatch(/writable by other users.*chmod go-w/); // root's: chmod helps
   });
 });
 
