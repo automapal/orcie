@@ -7,7 +7,6 @@ import { modelLabel } from "./ResourcesDialog";
 import { SignedOutError, type Api, type UsageLine, type UsageModel, type UsagePair, type UsageReport } from "./api";
 import { USAGE_RANGES, type ProviderAccount, type UsageRange } from "./contract";
 import { t, useT } from "./i18n";
-import { useFocusAfter } from "./focusAfter";
 
 // D140: every word is read from the catalogs when asked, so it follows the chosen language.
 export const USAGE_TEXT = {
@@ -95,9 +94,9 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState<string | undefined>(undefined);
   const [accountLabels, setAccountLabels] = useState<Readonly<Record<string, string>>>({});
-  // #226 [automapal-orcie-frontend]: ids from useId, and Retry hands focus to the chosen range once it is gone.
+  // #226 [automapal-orcie-frontend]: ids from useId, and Retry hands focus to the chosen range. The range is always shown, so
+  // Retry focuses it at once, before the loading render takes Retry away (waiting for that render raced: focus fell to the page).
   const id = useId();
-  const focusAfter = useFocusAfter();
   const [attempt, setAttempt] = useState(0);
   const load = useCallback((r: UsageRange) => {
     let live = true;
@@ -162,7 +161,7 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
       </div>
       {loading ? <p className="admin-sub" role="status" data-testid="usage-loading">{tr("settings.usage.loading")}</p> : null}
       {report === null ? null
-        : report === undefined ? (loading ? null : <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed} <button type="button" className="link" data-testid="usage-retry" onClick={() => { focusAfter({ testid: `usage-range-${range}` }); setAttempt((n) => n + 1); }}>{tr("common.retry")}</button></p>)
+        : report === undefined ? (loading ? null : <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed} <button type="button" className="link" data-testid="usage-retry" onClick={() => { radios.current[range]?.focus(); setAttempt((n) => n + 1); }}>{tr("common.retry")}</button></p>)
         : (
           <div className="usage-report" aria-busy={loading}>
             {report.since ? <p className="admin-sub" data-testid="usage-since">{USAGE_TEXT.since(report.since)}</p> : null}
