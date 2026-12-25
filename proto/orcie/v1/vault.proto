@@ -59,6 +59,18 @@ message VaultEntryView {
   // or expired), "rejected" (GitLab refused the token), "unreachable" (no answer from https://<host>/api/v4),
   // "unverified" (GitLab's answer did not show a bot user or the scopes).
   optional string sudo_check = 17 [(rules) = {allowed: ["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified"]}];
+  // code_host only (#1704): the repository path the owner says the token reaches, set on create or update: for a GitHub
+  // fine-grained token its resource owner ("acme"), or any path prefix ("group/sub"). Used only to pick between several
+  // tokens for one host granted to one agent (see "Several tokens for one host" below). Left out: none.
+  optional string repo_scope = 18 [(rules).pattern = "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"];
+  // code_host with a GitLab project or group token only (#1704): the project's or group's full path as the server's last check
+  // of the token saw it (GitLab's path_with_namespace or full_path, e.g. "group/sub/repo"). Read-only; left out when not known.
+  // Picking uses it before repo_scope.
+  optional string checked_path = 19;
+  // code_host only (#1704, owner-only): "allow anyway". The owner lets this token go to an agent with sudo although it is
+  // not one D73 allows (a GitHub classic or a GitLab personal token, or one whose check did not pass). Set with
+  // PUT /api/vault/:id/grants and audited vault.grant_unscoped; left out: false, and today's rule (token_scope) holds.
+  optional bool allow_unscoped = 20;
 }
 
 message VaultList {
@@ -82,6 +94,8 @@ message VaultEntryCreate {
   // code_host only (#1017, D73 amendment): the owner allows a GitLab token with the "api" scope to go to an
   // agent with sudo. Left out: false.
   optional bool allow_api = 8;
+  // code_host only (#1704): see VaultEntryView.repo_scope.
+  optional string repo_scope = 9 [(rules).pattern = "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"];
 }
 
 // PATCH /api/vault/:id. Any of the fields; a field left out is unchanged. Making a granted secret
@@ -95,6 +109,8 @@ message VaultEntryUpdate {
   optional string access = 4 [(rules) = {allowed: ["read", "write"]}];
   // code_host only (#1017): see VaultEntryCreate.allow_api.
   optional bool allow_api = 5;
+  // code_host only (#1704): see VaultEntryView.repo_scope. "" clears it.
+  optional string repo_scope = 6 [(rules).pattern = "^$|^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"];
 }
 
 // PUT /api/vault/:id/grants: the full list of agents that may get this entry. Granting a short secret
@@ -104,6 +120,9 @@ message VaultGrants {
   repeated string agent_ids = 1;
   repeated string grant_prefixes = 2;
   repeated string exclude_prefixes = 3;
+  // code_host only (#1704): VaultEntryView.allow_unscoped, the owner's "allow anyway" for agents with sudo. Left out: false
+  // (the full state, like the lists). true on a login entry is bad_request.
+  optional bool allow_unscoped = 4;
 }
 
 // Code-host credential (spec 02.5 and 07.6, D66; scenario 29). A vault entry of kind code_host holds a
@@ -123,7 +142,16 @@ message VaultGrants {
 // A GitLab token's user name defaults to oauth2 (x-access-token otherwise). A refused ask gives git's
 // helper the reason (no credential: <code>), which shows in the agent's turn. D73 as amended: an agent
 // with sudo gets only a github_pat_ token on github.com, or a glpat- project or group token whose last
-// check with that GitLab passed (sudo_check "ok"); otherwise token_scope:<sudo_check>.
+// check with that GitLab passed (sudo_check "ok"); otherwise token_scope:<sudo_check>, unless the owner set allow_unscoped on
+// the entry ("allow anyway", #1704): then any token goes, and each use is audited "(sudo, unscoped)".
+//
+// Several tokens for one host (#1704). An agent may be granted several code-host entries for one host, e.g. one GitLab project
+// token per repository. git sends the repository path with each ask (the agent's git config sets credential.useHttpPath), and
+// the server picks among the entries granted at the best level (by id, else by prefix): each entry's path is its checked_path,
+// else its repo_scope, else none; an entry matches when the asked path is that path or under it (whole segments, case-
+// insensitive), and one with no path matches any. The longest match wins. Two at the same length, or more than one entry
+// when git sent no path, is refused "ambiguous" (never picked from); none matching is "no_match". A path that isn't a plain
+// repository path is refused "bad_path".
 
 // Refusals on the vault routes, as {error}.
 // - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.
@@ -135,6 +163,7 @@ message VaultGrants {
 // - token_scope (400, as {error: "bad_request", code: "token_scope", reason}): a new code-host grant to an agent
 //   with sudo whose token isn't one D73 allows: a GitHub fine-grained token for github.com, or a GitLab project or
 //   group token that passed the check (reason is the entry's sudo_check, or "not_allowed" for any other token).
+//   Not refused when the same PUT sets allow_unscoped (#1704).
 // - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
 //   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the
 //   rest of the server keeps running.
