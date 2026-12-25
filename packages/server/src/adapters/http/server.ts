@@ -1395,6 +1395,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // Lead (D94 b): a re-bind is recorded with the old sub's kind only, never its value.
     if (owner.googleSub && owner.googleSub !== sub) audit.record({ kind: "owner.rebound", detail: "from a cloud pairwise sub to Google's sub" }, clock.now());
     cloudStore.setAccountEmail(email);
+    cloudStore.setLinkNotice(true); // D84 step 3: the owner's Orcie shows the full account once, every link path comes here
     audit.record({ kind: "owner.linked", detail: email }, clock.now());
     audit.record({ kind: "cloud.registered", detail: instanceId }, clock.now());
     connectFlow = undefined;
@@ -2390,7 +2391,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Who holds each browser, as last read from its sidecar; the live view lets input through only for "owner". */
   const browserHolder = new Map<string, BrowserHolder>();
   /** D94: the owner-only part of GET /api/session: the owner's Google email and the cloud connection. */
-  const accountOf = (): { owner?: { email: string }; cloud: { name: string | null; email: string | null; linked: boolean; account?: string; nameState?: "active" | "pending" | "refused" } } => {
+  const accountOf = (): { owner?: { email: string }; cloud: { name: string | null; email: string | null; linked: boolean; account?: string; nameState?: "active" | "pending" | "refused"; linkNotice?: true } } => {
     const o = people.get(OWNER_ID);
     const linked = cloud?.instanceId() !== undefined;
     const active = linked ? cloudStore.nameState().active : undefined;
@@ -2399,7 +2400,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const ns = linked ? c1View().nameState : "none";
     return {
       ...(o?.email ? { owner: { email: o.email } } : {}),
-      cloud: { name: active ? `${active}.${nameDomain}` : null, email: account ?? null, linked, ...(account ? { account } : {}), ...(ns === "active" || ns === "pending" || ns === "refused" ? { nameState: ns } : {}) },
+      cloud: { name: active ? `${active}.${nameDomain}` : null, email: account ?? null, linked, ...(account ? { account } : {}), ...(ns === "active" || ns === "pending" || ns === "refused" ? { nameState: ns } : {}),
+        // D84 step 3: the page shows "Linked to {full account}" once, until the owner dismisses it (POST /api/cloud/link-notice/seen).
+        ...(account && cloudStore.linkNotice() ? { linkNotice: true as const } : {}) },
     };
   };
   /** Records the holder; when control leaves the owner, every open view lets go of the keys and buttons it let through. */
@@ -4294,6 +4297,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (was !== b["on"]) audit.record({ kind: b["on"] ? "cloud.access_on" : "cloud.access_off", detail: `from ${viaOf(req)}` }, clock.now());
           void c1Connect(); // the tunnel stays up either way: with access off it answers the address with the plain page
           return send(res, 200, { access: b["on"] });
+        }
+        case "POST /api/cloud/link-notice/seen": {
+          // D84 step 3 (GAPS 163): the owner dismissed "Linked to {full email}"; it isn't shown again until the next link.
+          req.resume();
+          cloudStore.setLinkNotice(false);
+          return send(res, 200, { ok: true });
         }
         case "DELETE /api/cloud": {
           // D99 Unlink. Owner only, CSRF and the second factor are the owner-route gates above; the unlink is a sensitive action.
@@ -7600,7 +7609,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       c1CertForget();                                // the certificate and its key go with the name
       cloudStore.setPendingDelete(id);               // kept first, so a crash after step 2 still tells the cloud
       cloudStore.setRegistration(undefined);         // 2. no instance id: every cloud sign-in token is refused, issued ones too
-      cloudStore.setNameState({}); cloudStore.setAccountEmail(undefined);
+      cloudStore.setNameState({}); cloudStore.setAccountEmail(undefined); cloudStore.setLinkNotice(false);
       cloudPending = undefined;
       publicHost = undefined;                        // the public listener answers nobody, and no public session matches
       const ended = sessions.deletePublic();         // 3. public sign-ins end, local ones stay

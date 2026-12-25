@@ -72,6 +72,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** #388: the switch for the cloud address (Settings). Owner; home network only. */
   { method: "PUT", pattern: "/api/cloud/access", access: "owner" },
   { method: "DELETE", pattern: "/api/cloud", access: "owner" },
+  /** D84 step 3: the owner saw the one-time "Linked to {full email}" notice (GET /api/session's cloud.linkNotice). Owner. */
+  { method: "POST", pattern: "/api/cloud/link-notice/seen", access: "owner" },
   /** Link the owner's Google account: starts the flow for this session only; unlink removes it. Owner, 2FA. */
   { method: "GET", pattern: "/api/auth/google/link", access: "owner" },
   { method: "POST", pattern: "/api/auth/google/link/complete", access: "owner" },
