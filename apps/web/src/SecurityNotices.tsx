@@ -2,7 +2,7 @@
 // sentences, what was done from a device this person hadn't used before. The owner can sign that device out (it revokes
 // exactly the session in the notice's `deviceId`, never the one in use here), open the room it names, or dismiss it.
 // Owner only: the route answers 404 to anyone else, and then this shows nothing.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { unusualDeviceText } from "./account";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { NoticeView } from "./notices-d94";
@@ -11,6 +11,7 @@ import { ago } from "./relativeTime";
 import { t } from "./i18n";
 import { isLanPower, tryAgainText } from "./notEncrypted";
 import { LanPowerNote } from "./LanPowerNote";
+import { focusedTestid, useFocusAfter } from "./focusAfter";
 
 /** The section's words, in the chosen language: read when used, so a language switch applies at once. */
 export const NOTICE_TEXT = {
@@ -59,29 +60,55 @@ export function SecurityNotices({ api, changes, rooms, agents = [], lan = false,
     }
   }, [api, onCount, onSignedOut]);
   useEffect(() => { void load(); }, [load, changes]);
+  // #212 [automapal-orcie-frontend]: a card that is answered (dismissed, signed out, allowed) goes away with the button that had
+  // focus. Focus then moves to the next card's first control (or the one before), else the "signed out" line, else the Needs
+  // page's empty line or its panel, so the keyboard isn't sent back to the top of the page.
+  const gone = useRef<{ id: number; at: number } | undefined>(undefined);
+  const onGone = useCallback((id: number) => { gone.current = { id, at: list.findIndex((n) => n.id === id) }; }, [list]);
+  useEffect(() => {
+    const g = gone.current;
+    if (!g) return;
+    if (list.some((n) => n.id === g.id)) return; // not reloaded yet: wait for the list without it
+    gone.current = undefined;
+    const now = document.activeElement as HTMLElement | null;
+    if (now && now !== document.body && now.isConnected && !(now as HTMLButtonElement).disabled) return; // the owner already moved on
+    const next = list[Math.min(g.at, list.length - 1)];
+    const card = next ? [...document.querySelectorAll<HTMLElement>('[data-testid="notice"]')].find((e) => e.dataset["id"] === String(next.id)) : undefined;
+    const to = card?.querySelector<HTMLElement>("button:not(:disabled)")
+      ?? ["notices-done", "needs-empty", "needs-panel"].map((t) => document.querySelector<HTMLElement>(`[data-testid="${t}"]`)).find(Boolean);
+    to?.focus();
+  }, [list, done]);
+  const headingId = useId();
   if (list.length === 0 && !done) return null;
   return (
-    <section className="security-notices" data-testid="notices" aria-label={NOTICE_TEXT.heading}>
-      <h2 className="plans-h">{list.some((n) => n.download) ? NOTICE_TEXT.headingAll : NOTICE_TEXT.heading}</h2>
-      {done ? <p className="admin-sub" role="status" data-testid="notices-done">{done}</p> : null}
+    <section className="security-notices" data-testid="notices" aria-labelledby={headingId}>
+      <h2 className="plans-h" id={headingId}>{list.some((n) => n.download) ? NOTICE_TEXT.headingAll : NOTICE_TEXT.heading}</h2>
+      {/* Always mounted, so the line is read out when it appears. */}
+      <div role="status">{done ? <p className="admin-sub" data-testid="notices-done" tabIndex={-1}>{done}</p> : null}</div>
       <ol className="needs-list">
-        {list.map((n) => n.download ? <DownloadCard key={n.id} n={n} d={n.download} agent={agents.find((a) => a.id === n.download!.agentId)?.name ?? n.download.agentId} api={api} lan={lan} onSignedOut={onSignedOut} reload={load} /> : <NoticeCard key={n.id} n={n} api={api} current={current} canOpenRoom={!!n.roomId && rooms.some((r) => r.id === n.roomId)} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} reload={load} onDone={setDone} />)}
+        {list.map((n) => n.download ? <DownloadCard key={n.id} n={n} d={n.download} agent={agents.find((a) => a.id === n.download!.agentId)?.name ?? n.download.agentId} api={api} lan={lan} onSignedOut={onSignedOut} reload={load} onGone={onGone} /> : <NoticeCard key={n.id} n={n} api={api} current={current} canOpenRoom={!!n.roomId && rooms.some((r) => r.id === n.roomId)} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} reload={load} onDone={setDone} onGone={onGone} />)}
       </ol>
     </section>
   );
 }
 
-function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSignedOut, reload, onDone }: {
+function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSignedOut, reload, onDone, onGone }: {
   n: NoticeView; api: Pick<Api, "dismissNotice" | "revokeSession">; current: string | null | undefined; canOpenRoom: boolean;
   onOpenConversation: (id: string) => void; onSignedOut: () => void; reload: () => Promise<void>; onDone: (text: string | undefined) => void;
+  onGone: (id: number) => void;
 }) {
+  const ids = useId();
+  // #212: a refused action leaves the card; focus, lost while its button was off, goes back to that button.
+  const focusAfter = useFocusAfter();
+  const back = (testid: string | undefined) => { if (testid) focusAfter({ testid, row: String(n.id), rowTestid: "notice", rowAttr: "id" }); };
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | undefined>(undefined);
   const gone = (e: unknown) => e instanceof ApiError && e.status === 404;
   async function run(f: () => Promise<void>, done?: string) {
+    const from = focusedTestid();
     setBusy(true); setFailed(undefined); onDone(undefined);
-    try { await f(); onDone(done); await reload(); }
-    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed(tryAgainText(e)); }
+    try { await f(); onGone(n.id); onDone(done); await reload(); }
+    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed(tryAgainText(e)); back(from); }
     finally { setBusy(false); }
   }
   // A session that has already ended (404) counts as signed out; the notice is dismissed once the device is out.
@@ -91,17 +118,19 @@ function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSigned
   }, NOTICE_TEXT.signedOut);
   const dismiss = () => run(async () => { try { await api.dismissNotice(n.id); } catch (e) { if (!gone(e)) throw e; } });
   const isHere = n.deviceId !== undefined && n.deviceId === current;
+  // Each card's buttons have the same names, so each says which notice it answers, and the error once one failed.
+  const about = failed ? `${ids}-text ${ids}-error` : `${ids}-text`;
   return (
     <li className="req-card notice-card" data-testid="notice" data-id={n.id}>
-      <p className="req-title" data-testid="notice-text">{unusualDeviceText(n)}</p>
+      <p className="req-title" data-testid="notice-text" id={`${ids}-text`}>{unusualDeviceText(n)}</p>
       <p className="req-meta">{ago(n.createdAt)}</p>
       {isHere ? <p className="req-meta" data-testid="notice-this-device">{NOTICE_TEXT.thisDevice}</p> : null}
       <div className="req-tools">
-        {n.deviceId && typeof current === "string" && !isHere ? <button type="button" className="danger" data-testid="notice-sign-out" disabled={busy} onClick={() => void signOut(n.deviceId!)}>{NOTICE_TEXT.signOut}</button> : null}
-        {canOpenRoom ? <button type="button" className="gs-link" data-testid="notice-room" onClick={() => onOpenConversation(n.roomId!)}>{NOTICE_TEXT.openRoom}</button> : null}
-        <button type="button" className="gs-link" data-testid="notice-dismiss" disabled={busy} onClick={() => void dismiss()}>{NOTICE_TEXT.dismiss}</button>
+        {n.deviceId && typeof current === "string" && !isHere ? <button type="button" className="danger" data-testid="notice-sign-out" disabled={busy} aria-describedby={about} onClick={() => void signOut(n.deviceId!)}>{NOTICE_TEXT.signOut}</button> : null}
+        {canOpenRoom ? <button type="button" className="gs-link" data-testid="notice-room" aria-describedby={`${ids}-text`} onClick={() => onOpenConversation(n.roomId!)}>{NOTICE_TEXT.openRoom}</button> : null}
+        <button type="button" className="gs-link" data-testid="notice-dismiss" disabled={busy} aria-describedby={about} onClick={() => void dismiss()}>{NOTICE_TEXT.dismiss}</button>
       </div>
-      {failed ? <p className="error" role="alert" data-testid="notice-error">{failed}</p> : null}
+      {failed ? <p className="error" role="alert" data-testid="notice-error" id={`${ids}-error`}>{failed}</p> : null}
     </li>
   );
 }
@@ -109,35 +138,42 @@ function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSigned
 // #636: an agent's browser saved a file. Its file tools stay marked untrusted until the owner allows it to read the file; that
 // clears just this file's entry (the file stays in the agent's storage) and the server dismisses the notice. A file already
 // cleared or allowed (404) just drops the notice.
-function DownloadCard({ n, d, agent, api, lan, onSignedOut, reload }: {
+function DownloadCard({ n, d, agent, api, lan, onSignedOut, reload, onGone }: {
   n: NoticeView; d: { agentId: string; file: string }; agent: string; api: Pick<Api, "dismissNotice" | "browserClearDownloads">; lan: boolean;
-  onSignedOut: () => void; reload: () => Promise<void>;
+  onSignedOut: () => void; reload: () => Promise<void>; onGone: (id: number) => void;
 }) {
+  const ids = useId();
+  // #212: a refused action leaves the card; focus, lost while its button was off, goes back to that button.
+  const focusAfter = useFocusAfter();
+  const back = (testid: string | undefined) => { if (testid) focusAfter({ testid, row: String(n.id), rowTestid: "notice", rowAttr: "id" }); };
   const [busy, setBusy] = useState(false);
   // #671: the catch's own words (tryAgainText), and whether it was the home-network refusal, which also says what to do.
   const [failed, setFailed] = useState<{ text: string; lanPower: boolean } | undefined>(undefined);
   async function allow() {
+    const from = focusedTestid();
     setBusy(true); setFailed(undefined);
     try {
       try { await api.browserClearDownloads(d.agentId, d.file); } catch (e) {
         if (!(e instanceof ApiError && e.status === 404)) throw e;
         try { await api.dismissNotice(n.id); } catch (e2) { if (!(e2 instanceof ApiError && e2.status === 404)) throw e2; }
       }
+      onGone(n.id);
       await reload();
-    } catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed({ text: tryAgainText(e), lanPower: isLanPower(e) }); }
+    } catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed({ text: tryAgainText(e), lanPower: isLanPower(e) }); back(from); }
     finally { setBusy(false); }
   }
   const noteId = `notice-lan-${n.id}`;
+  const about = [`${ids}-text`, lan ? noteId : "", failed ? `${ids}-error` : ""].filter(Boolean).join(" ");
   return (
     <li className="req-card notice-card" data-testid="notice" data-id={n.id}>
-      <p className="req-title" data-testid="notice-text" title={d.file}>{NOTICE_TEXT.download(agent, shortFileName(d.file))}</p>
+      <p className="req-title" data-testid="notice-text" id={`${ids}-text`} title={d.file}>{NOTICE_TEXT.download(agent, shortFileName(d.file))}</p>
       <p className="req-meta">{ago(n.createdAt)}</p>
       <div className="req-tools">
-        <button type="button" data-testid="notice-allow" disabled={busy || lan} aria-describedby={lan ? noteId : undefined} onClick={() => void allow()}>{NOTICE_TEXT.allow}</button>
+        <button type="button" data-testid="notice-allow" disabled={busy || lan} aria-describedby={about} onClick={() => void allow()}>{NOTICE_TEXT.allow}</button>
       </div>
       {lan ? <LanPowerNote id={noteId} testId="notice-lan" /> : null}
-      {failed?.lanPower ? <LanPowerNote testId="notice-error" role="alert" />
-        : failed ? <p className="error" role="alert" data-testid="notice-error">{failed.text}</p> : null}
+      {failed?.lanPower ? <LanPowerNote id={`${ids}-error`} testId="notice-error" role="alert" />
+        : failed ? <p className="error" role="alert" data-testid="notice-error" id={`${ids}-error`}>{failed.text}</p> : null}
     </li>
   );
 }

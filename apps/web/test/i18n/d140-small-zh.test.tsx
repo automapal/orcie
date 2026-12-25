@@ -62,7 +62,7 @@ describe("D140 small screens in zh-CN", () => {
     act(() => setLocale("zh-CN"));
     render(<SecurityNotices api={noticeApi()} changes={0} rooms={[{ id: "r1" }]} onCount={() => undefined} onOpenConversation={() => undefined} onSignedOut={() => undefined} />);
     expect(await screen.findByRole("heading", { level: 2 })).toHaveTextContent("新设备");
-    expect(screen.getByTestId("notices")).toHaveAttribute("aria-label", "新设备");
+    expect(screen.getByTestId("notices")).toHaveAccessibleName("新设备"); // #212: named by its heading
     expect(await screen.findByTestId("notice-sign-out")).toHaveTextContent("让那台设备退出登录");
     expect(screen.getByTestId("notice-room")).toHaveTextContent("打开房间");
     fireEvent.click(screen.getByTestId("notice-dismiss"));
