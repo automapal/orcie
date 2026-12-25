@@ -153,6 +153,11 @@ export function imageTag(buildId: string | undefined): string {
   return /^[A-Za-z0-9_]/.test(t) ? t : `b${t.slice(0, 127)}`;
 }
 export interface Images { readonly agent: string; readonly browser: string; readonly codex: string; readonly gemini: string; readonly connectors: string }
+/** How to reinstall this install: Homebrew on a Mac, install.sh on Linux (with sudo for the system service). [automapal-orcie-be-4] */
+export function reinstallLine(d: Pick<Deps, "engineEnv" | "serverMode">): string {
+  if ((d.engineEnv?.platform ?? process.platform) === "darwin") return "Reinstall Orcie (brew reinstall --cask automapal/tap/orcie).";
+  return `Reinstall Orcie (${d.serverMode === true ? REINSTALL : REINSTALL.replace(" | sudo sh", " | sh")}).`;
+}
 export const imagesFor = (buildId: string | undefined): Images => {
   const t = imageTag(buildId);
   return { agent: `orcie-agent:${t}`, browser: `orcie-browser:${t}`, codex: `orcie-agent-codex:${t}`, gemini: `orcie-agent-gemini:${t}`, connectors: `orcie-connectors:${t}` };
@@ -185,12 +190,22 @@ export function canonicalPath(p: string): string {
 /** The label every image setup builds carries: the build it came from. `up` and the server refuse an image from another build. */
 export { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
 import { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
+import { REINSTALL } from "./server-install.js";
 
 /** The build label of a local image, or undefined (no such image, no label, Docker unreachable). */
 export async function imageBuild(d: Deps, image: string): Promise<string | undefined> {
   const r = await d.run("docker", ["image", "inspect", "--format", `{{ index .Config.Labels "${IMAGE_BUILD_LABEL}" }}`, image]);
   const v = r.code === 0 ? r.stdout.trim() : "";
   return v && v !== "<no value>" ? v : undefined;
+}
+
+/**
+ * #643 [automapal-orcie-be-4]: where the images are built from. The single binary has no checkout beside it: it writes the build
+ * files it carries to a cache folder and names it in ORCIE_IMAGE_CONTEXT (tools/sea-launcher.cjs). Anywhere else, root.
+ */
+export function imageContextOf(env: NodeJS.ProcessEnv, root: string, exists: (p: string) => boolean = existsSync): string {
+  const c = env["ORCIE_IMAGE_CONTEXT"];
+  return c && exists(join(c, "packages/agent/Dockerfile")) ? c : root;
 }
 
 /**
@@ -451,7 +466,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
   if (!s0) { d.log(`Not set up yet. Run \`${localCmd(d, "setup")}\` first.`); return 1; }
   // Without a build id the image checks can't run (QA on 6c26b10): a release then refuses to start; a clone only warns.
   if (s0.mode === "docker" && !d.buildId) {
-    if (d.prebuilt) { d.log("This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit, so the agent images can't be checked. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie)."); return 1; }
+    if (d.prebuilt) { d.log(`This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit, so the agent images can't be checked. ${reinstallLine(d)}`); return 1; }
     d.log("Warning: can't tell which build this checkout is (no git?), so the agent images aren't checked against it.");
   }
   const st = await status(d);
@@ -694,7 +709,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     if (tries >= 4) { d.log("No usable port chosen."); return 1; }
   }
 
-  if (mode === "docker" && d.prebuilt && !d.buildId) { d.log("This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie)."); return 1; }
+  if (mode === "docker" && d.prebuilt && !d.buildId) { d.log(`This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit. ${reinstallLine(d)}`); return 1; }
   d.log("\nBuilding (this can take a few minutes the first time)...");
   let codexBuilt = false;
   let geminiBuilt = false;

@@ -4,6 +4,7 @@
 // of them, chosen by its arguments as the `orcie` wrapper chooses a script:
 //   (none), serve                 the server (dist/main.js), as step 1's binary did
 //   --version, -v, version        the version, from the version.txt asset
+//   --release                     the RELEASE asset ("<version>\n<commit>"), which install.sh writes beside the binary
 //   help, -h, --help              the CLI's usage
 //   setup, up, status, ...        the CLI (dist/cli/orcie.js; signin, connect, 2fa and 2fa-reset have their own scripts)
 //   __entry <name> [args]         one bundle by name, how Orcie starts its own scripts again (packages/server/src/cli/self-spawn.ts)
@@ -26,7 +27,7 @@ const ENTRIES = ["main", "cli/orcie", "cli/update-check", "cli/login-start", "cl
 /**
  * What the binary does with its arguments, without doing it: print and exit, or run a bundle with arguments (`cli`: a command the
  * owner typed, run from the binary's folder as the wrapper runs from its own).
- * @returns {{ exit: number, version?: true, err?: string } | { entry: string, args: string[], cli: boolean } | { hook: string, args: string[] }}
+ * @returns {{ exit: number, version?: true, release?: true, err?: string } | { entry: string, args: string[], cli: boolean } | { hook: string, args: string[] }}
  */
 function plan(argv) {
   const [cmd, ...rest] = argv;
@@ -34,6 +35,7 @@ function plan(argv) {
     return rest.length ? { exit: 2, err: "orcie serve: the server takes no arguments (its settings are ORCIE_* variables)\n" } : { entry: "main", args: [], cli: false };
   }
   if (argv.length === 1 && ["--version", "-v", "version"].includes(cmd)) return { exit: 0, version: true };
+  if (argv.length === 1 && cmd === "--release") return { exit: 0, release: true };
   if (cmd === "__hook") {
     return rest[0] && require("node:path").isAbsolute(rest[0]) ? { hook: rest[0], args: rest.slice(1) } : { exit: 2, err: "orcie: __hook needs a script's absolute path\n" };
   }
@@ -122,19 +124,24 @@ function serverPlan(argv, f) {
   return { env: add, ...(mkdir ? { mkdir } : {}) };
 }
 
-/** Where the binary writes the web UI it carries: one folder per build of the UI (its hash), in the owner's cache folder. */
-function webCacheDir(env, platform, home, hash) {
+/**
+ * Where the binary writes what it carries: one folder per build (its hash), in the owner's cache folder. kind: "web" (the web
+ * UI) or "image" (the image build context, #643 [automapal-orcie-be-4]).
+ */
+function cacheDir(kind, env, platform, home, hash) {
   const { join } = require("node:path");
   const base = platform === "darwin" ? join(home, "Library/Caches") : env.XDG_CACHE_HOME || join(home, ".cache");
-  return join(base, "automapal-orcie", "web", hash);
+  return join(base, "automapal-orcie", kind, hash);
 }
+function webCacheDir(env, platform, home, hash) { return cacheDir("web", env, platform, home, hash); }
 
 /**
  * Writes the files (relative paths; read(rel) gives a file's bytes) to dir once and returns dir. A folder that is there and
  * complete (its .complete mark) is used as is, if it is this user's; it is written whole in a temporary folder beside it and
  * renamed into place, so a server never serves half a UI, and two servers writing it at once both end with the same folder.
+ * exec: the files written runnable (0755), as the image build context's scripts are in the checkout.
  */
-function extractWeb(dir, files, read) {
+function extractWeb(dir, files, read, exec = []) {
   const fs = require("node:fs");
   const { dirname, join, isAbsolute, normalize, sep } = require("node:path");
   const mark = join(dir, ".complete");
@@ -152,6 +159,7 @@ function extractWeb(dir, files, read) {
       if (isAbsolute(n) || n === ".." || n.startsWith(`..${sep}`)) throw new Error(`bad web file name ${rel}`);
       fs.mkdirSync(dirname(join(tmp, n)), { recursive: true });
       fs.writeFileSync(join(tmp, n), read(rel));
+      if (exec.includes(rel)) fs.chmodSync(join(tmp, n), 0o755);
     }
     fs.writeFileSync(join(tmp, ".complete"), "");
     try {
@@ -225,6 +233,25 @@ function provideWeb(sea) {
   }
 }
 
+/**
+ * #643 [automapal-orcie-be-4]: gives `orcie setup` and the server the image build context the binary carries (the Dockerfiles and
+ * what they COPY; tools/sea-image-context.cjs), as ORCIE_IMAGE_CONTEXT, unless that names a folder that is there. A binary
+ * install has no checkout to build the agent images from.
+ */
+function provideImageContext(sea) {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  if (process.env.ORCIE_IMAGE_CONTEXT && fs.existsSync(process.env.ORCIE_IMAGE_CONTEXT)) return;
+  let index;
+  try { index = JSON.parse(sea.getAsset("image-index.json", "utf8")); } catch { return; } // built without it
+  try {
+    const dir = cacheDir("image", process.env, process.platform, os.homedir(), index.hash);
+    process.env.ORCIE_IMAGE_CONTEXT = extractWeb(dir, index.files, (rel) => Buffer.from(sea.getAsset(`image/${rel}`)), index.exec ?? []);
+  } catch (e) {
+    process.stderr.write(`orcie: the image build files could not be written (${e && e.message ? e.message : e}); images can't be built\n`);
+  }
+}
+
 function main() {
   const sea = require("node:sea");
   const fs = require("node:fs");
@@ -234,6 +261,11 @@ function main() {
   const p = plan(argv);
   if ("exit" in p) {
     if (p.version) process.stdout.write(sea.getAsset("version.txt", "utf8"));
+    if (p.release) {
+      let rel;
+      try { rel = sea.getAsset("RELEASE", "utf8"); } catch { process.stderr.write("orcie: this binary carries no RELEASE (not a release build)\n"); process.exit(1); }
+      process.stdout.write(rel);
+    }
     if (p.err) process.stderr.write(p.err);
     process.exit(p.exit);
   }
@@ -255,6 +287,7 @@ function main() {
     if (s.mkdir) fs.mkdirSync(s.mkdir, { recursive: true });
   }
   if (p.entry === "main") provideWeb(sea);
+  if (p.entry === "main" || p.entry === "cli/orcie") provideImageContext(sea);
   const home = dirname(process.execPath);
   if (p.cli) process.chdir(home);
   const script = join(home, "packages/server/dist", `${p.entry}.js`);
@@ -272,7 +305,7 @@ function main() {
   });
 }
 
-module.exports = { plan, serverPlan, webCacheDir, extractWeb, envLines, COMMANDS, ENTRIES };
+module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, envLines, COMMANDS, ENTRIES };
 let inSea = false;
 try { inSea = require("node:sea").isSea(); } catch { /* Node without node:sea */ }
 if (inSea) main();
