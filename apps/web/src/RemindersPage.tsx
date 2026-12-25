@@ -66,7 +66,7 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
 
   const load = useCallback(async () => {
-    setLoading(true); setError(undefined);
+    setLoading(true); setError(undefined); setRefused(undefined); // lead's 1217 nit: a later load error doesn't describe that row
     try {
       const q = { ...(agentId ? { agentId } : {}), all };
       const [r, p] = await Promise.all([api.reminders(q), api.promises(q)]);
