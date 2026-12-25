@@ -89,9 +89,9 @@ type GitlabCheckInput = { host: string; path?: string; token: string; allowApi: 
  */
 export async function checkGitlabTokenDetail(o: GitlabCheckInput): Promise<{ outcome: GitlabCheckOutcome; path?: string }> {
   const r = await checkBot(o);
-  if (r.outcome !== "ok" || r.username === undefined) return { outcome: r.outcome };
+  if ((r.outcome !== "ok" && r.outcome !== "scopes") || r.username === undefined) return { outcome: r.outcome };
   const m = /^(project|group)_(\d+)_bot/.exec(r.username);
-  if (!m) return { outcome: "ok" };
+  if (!m) return { outcome: r.outcome };
   const base = `https://${o.host}${o.path ?? ""}/api/v4`, t = o.timeoutMs ?? 10_000; // o.path was checked by checkBot
   const [url, field] = m[1] === "project" ? [`${base}/projects/${m[2]}`, "path_with_namespace"] : [`${base}/groups/${m[2]}`, "full_path"];
   for (const token of [o.token, undefined]) {
@@ -99,9 +99,9 @@ export async function checkGitlabTokenDetail(o: GitlabCheckInput): Promise<{ out
     const b = ok(g) && g.status === 200 ? rec(g.body) : undefined;
     if (!b || b["id"] !== Number(m[2])) continue;
     const path = codeHostRepoPath(b[field]);
-    if (path !== undefined) return { outcome: "ok", path };
+    if (path !== undefined) return { outcome: r.outcome, path };
   }
-  return { outcome: "ok" };
+  return { outcome: r.outcome };
 }
 
 async function checkBot(o: GitlabCheckInput): Promise<{ outcome: GitlabCheckOutcome; username?: string }> {
@@ -130,10 +130,13 @@ async function checkBot(o: GitlabCheckInput): Promise<{ outcome: GitlabCheckOutc
   const scopes = s["scopes"];
   if (!Array.isArray(scopes) || scopes.length === 0 || !scopes.every((x) => typeof x === "string")) return fail("unverified");
   const allowed = new Set<string>([...GITLAB_SUDO_SCOPES, ...(o.allowApi ? [GITLAB_API_SCOPE] : [])]);
-  if (!(scopes as string[]).every((x) => allowed.has(x))) return fail("scopes");
-  if (Array.isArray(s["granular_scopes"]) ? s["granular_scopes"].length > 0 : s["granular_scopes"] != null) return fail("scopes");
+  // [automapal-orcie-be-4] #1704 follow-up: scopes too wide still end "scopes", but a bot's user is looked up all the same, so
+  // the entry gets its project's or group's path: an agent without sudo may use such a token, and with two for one host git's
+  // repository path picks between them. A person (or a user GitLab won't show) stays plain "scopes", with no path.
+  const wide = !(scopes as string[]).every((x) => allowed.has(x))
+    || (Array.isArray(s["granular_scopes"]) ? s["granular_scopes"].length > 0 : s["granular_scopes"] != null);
   const userId = s["user_id"];
-  if (typeof userId !== "number" || !Number.isInteger(userId) || userId <= 0) return fail("unverified");
+  if (typeof userId !== "number" || !Number.isInteger(userId) || userId <= 0) return fail(wide ? "scopes" : "unverified");
   // The token's own user first, then its user page. /personal_access_tokens/self takes a token of any scope, but these two need
   // read_api (or api): a repository-only token gets 403 and ends "unverified" unless the server shows the user page unsigned.
   const me = await getJson(o.fetch, `${base}/user`, o.token, t);
@@ -147,6 +150,7 @@ async function checkBot(o: GitlabCheckInput): Promise<{ outcome: GitlabCheckOutc
       if (verdict !== undefined) break;
     }
   }
+  if (wide) return verdict === "bot" ? { outcome: "scopes", username: user!["username"] as string } : fail("scopes");
   if (verdict === "person") return fail("personal");
   return verdict === "bot" ? { outcome: "ok", username: user!["username"] as string } : fail("unverified");
 }
@@ -181,7 +185,7 @@ export interface GitlabChecks {
   /** status, and starts a new check when it is "pending" (none yet, or out of date). */
   ensure(entryId: string, host: string, secret: string, allowApi: boolean): GitlabSudoCheck;
   forget(entryId: string): void;
-  /** #1704: the project's or group's path from the last check, when status is "ok" for this token; else undefined. */
+  /** #1704: the project's or group's path from the last check, when status is "ok" or "scopes" for this token; else undefined. */
   path(entryId: string, host: string, secret: string, allowApi: boolean): string | undefined;
 }
 
@@ -219,6 +223,6 @@ export function createGitlabChecks(o: { fetch: Fetch; now: () => number; paths?:
       return s;
     },
     forget(id) { done.delete(id); running.delete(id); },
-    path(id, host, secret, allowApi) { return status(id, host, secret, allowApi) === "ok" ? done.get(id)?.path : undefined; },
+    path(id, host, secret, allowApi) { const s = status(id, host, secret, allowApi); return s === "ok" || s === "scopes" ? done.get(id)?.path : undefined; },
   };
 }
