@@ -152,6 +152,13 @@ export function systemBin(cmd: string, path: string, exists: (p: string) => bool
 const onSystemPath = (io: ServerIo): ServerIo => ({ ...io, run: (cmd, args, opts) => io.run(systemBin(cmd, io.path, io.exists), args, opts) });
 
 /** #231: the exact system-wide reinstall, as the docs give it (a `curl | sh` install leaves no install.sh to run with sudo). */
+/** The first folder above `root`, from `/` down, that isn't root's or that group or others can write (or that can't be read), else undefined. */
+export function unsafeParent(root: string, stat: ServerIo["stat"]): string | undefined {
+  const above: string[] = [];
+  for (let d = dirname(root); ; d = dirname(d)) { above.unshift(d); if (dirname(d) === d) break; }
+  return above.find((d) => { const st = stat(d); return st === undefined || st.uid !== 0 || (st.mode & 0o022) !== 0; });
+}
+
 export const REINSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh";
 
 export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Promise<number> {
@@ -167,6 +174,9 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
   if (/^\/(home|root)(\/|$)/.test(io.root) || /^\/(home|root)(\/|$)/.test(io.launcher)) { say(`Orcie is installed under ${io.root}, which the service can't read (it runs with home folders hidden). Install it system-wide and run setup again: ${REINSTALL}, which installs to /opt/orcie and /usr/local/bin as root. Nothing changed.`); return 1; }
   const prog = io.stat(io.root);
   if (prog === undefined || prog.uid !== 0 || (prog.mode & 0o022) !== 0) { say(`The program folder ${io.root} must be owned by root and not writable by anyone else, so the service user can't change the code it runs. Install it as root (${REINSTALL}, which installs to /opt/orcie and /usr/local/bin as root). Nothing changed.`); return 1; }
+  // #1106 QA (be-3): whoever can write a folder above it (/opt/orcie, /opt/orcie/releases) can rename the program folder away and put their own in its place.
+  const parent = unsafeParent(io.root, io.stat);
+  if (parent !== undefined) { say(`The folder ${parent}, above the program folder ${io.root}, must be owned by root and not writable by anyone else, or another user could swap in their own code. Make it root's (sudo chown root:root ${parent}; sudo chmod go-w ${parent}) or reinstall as root (${REINSTALL}). Nothing changed.`); return 1; }
   const bad = [io.launcher, io.path].find(unsafeForUnit);
   if (bad !== undefined) { say(`A path has a character a systemd unit can't hold safely (${JSON.stringify(bad)}). Nothing changed.`); return 1; }
   if (flags.port !== undefined && !(Number.isInteger(flags.port) && flags.port >= 1024 && flags.port <= 65535)) { say("--port must be 1024 to 65535. Nothing changed."); return 1; }
