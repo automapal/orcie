@@ -116,6 +116,7 @@ const deps: Deps = {
   ...imageRegistryOf(process.env, existsSync(join(root, "RELEASE")) && !existsSync(join(root, "TEST-BUILD"))),
   // #643 [automapal-orcie-be-4]: the single binary's image build files (it has no checkout).
   imageContext: imageContextOf(process.env, root),
+  ...(process.env["ORCIE_IMAGE_CONTEXT"] ? { imageContextSet: process.env["ORCIE_IMAGE_CONTEXT"] } : {}),
   root, prebuilt: existsSync(join(root, "RELEASE")), testBuild: existsSync(join(root, "TEST-BUILD")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
   cloudName: () => readCloudName(dataDir),

@@ -55,6 +55,11 @@ export interface Deps {
    * single binary's, which it writes from its assets (imageContextOf). Absent: root.
    */
   readonly imageContext?: string;
+  /**
+   * [automapal-orcie-be-3] #1188 QA note 2: ORCIE_IMAGE_CONTEXT as set, even when imageContextOf ignored it (no Dockerfile there),
+   * so the single binary's "can't build" names that folder rather than root.
+   */
+  readonly imageContextSet?: string;
   /** A release package built for tests (a TEST-BUILD file beside RELEASE): only such a package may run fake mode (QA, D86). */
   readonly testBuild?: boolean;
   readonly dataDir: string;
@@ -231,6 +236,9 @@ export async function obtainImage(d: Deps, file: string, tag: string, label: rea
     if (!cantBuild) d.log(`The prebuilt ${tag} isn't available; building it here instead (this takes a few minutes).`);
   }
   if (cantBuild) {
+    if (d.imageContextSet && !existsSync(join(d.imageContextSet, file))) {
+      d.log(`ORCIE_IMAGE_CONTEXT is ${d.imageContextSet}, which has no ${file}, so there are no image build files to build ${tag} from. Unset ORCIE_IMAGE_CONTEXT (the binary then writes its own) or point it at a folder that has ${file}.`);
+    }
     d.log(d.buildId && d.imageRegistry
       ? `Couldn't pull the prebuilt ${tag} from ${d.imageRegistry}, and this install (the single binary) can't build images itself. Check that this machine can reach ${d.imageRegistry}, then run setup again.`
       : !d.imageRegistry
