@@ -372,7 +372,8 @@ describe("D139(b): publish-mirror.sh", { timeout: 60_000 }, () => {
   it("#643: stages each single binary with its .sha256, lists it in the signed SHA256SUMS, and install.sh installs it from the mirror", () => {
     const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc), dest = tmp("orcie-dest-");
     const bin = `orcie-${V}-${plat}-${narch}`;
-    writeFileSync(join(r.assets, bin), "#!/bin/sh\necho binary\n");
+    // It names its commit as a release binary does (`--release`), which install.sh writes into RELEASE (#4857). [automapal-orcie-be-4]
+    writeFileSync(join(r.assets, bin), `#!/bin/sh\n[ "$1" = --release ] && { printf '%s\\n%s\\n' "${V}" 0123456789abcdef0123456789abcdef01234567; exit 0; }\necho binary\n`);
     writeFileSync(join(r.assets, `${bin}.sha256`), `${sha(join(r.assets, bin))}  ${bin}\n`);
     const p = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: dest });
     expect(p.status, p.stderr).toBe(0);
