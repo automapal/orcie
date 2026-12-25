@@ -47,7 +47,7 @@ export function scopeLine(p: PersonView, rooms: readonly RoomOpt[]): string {
   const rn = g.rooms.map((id) => rooms.find((r) => r.id === id)?.title).filter((t): t is string => !!t);
   return [rn.length ? rn.join(t("people.listSep")) : t("people.scope.noRooms"), t(p.role === "viewer" || !p.canSend ? "people.scope.readOnly" : "people.scope.canPost")].join(" · ");
 }
-function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: PersonView; api: Api; rooms: readonly RoomOpt[]; agents?: readonly GrantAgent[] | undefined; onDone: () => void; onCancel: () => void; onError: (e: unknown) => void }) {
+function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError, errorId }: { /** #251 [automapal-orcie-fe]: the page's failed-save message, while it shows. */ errorId?: string | undefined; p: PersonView; api: Api; rooms: readonly RoomOpt[]; agents?: readonly GrantAgent[] | undefined; onDone: () => void; onCancel: () => void; onError: (e: unknown) => void }) {
   const tr = useT();
   const grants = useGrants("viewer", { choice: p.role === "member" && p.canSend ? "member" : "viewer", rooms: p.grants?.rooms ?? [], agents: p.grants?.agents ?? [] }, { agents: agents !== undefined });
   const [saving, setSaving] = useState(false);
@@ -84,7 +84,7 @@ function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: P
   return (
     <div className="access-picker" data-testid="edit-access-form" onKeyDown={onKey}>
       {p.role === "owner" ? <p className="req-meta warn" data-testid="edit-access-demote-note">{tr("people.edit.demoteNote", { name: p.displayName })}</p> : null}
-      <GrantsPicker name={`edit-${p.id}`} rooms={rooms} state={grants.state} onChange={grants.set} agents={agents} />
+      <GrantsPicker name={`edit-${p.id}`} rooms={rooms} state={grants.state} onChange={grants.set} agents={agents} errorId={errorId} />
       {showCap ? (
         <label className="access-cap"><span id={`${capId}-label`}>{tr("people.edit.cap")}</span>
           <input type="number" aria-labelledby={`${capId}-label`} aria-describedby={`${capId}-note`} inputMode="numeric" min={1} max={DM_CAP_MAX} step={1} data-testid="edit-access-dm-cap" value={cap} placeholder={String(DM_CAP_DEFAULT)}
@@ -94,7 +94,7 @@ function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: P
         </label>
       ) : null}
       <div className="req-options">
-        <button type="button" className="primary" data-testid="edit-access-save" disabled={showCap && capBad} aria-disabled={saving} onClick={() => void save()}>{tr("people.save")}</button>
+        <button type="button" className="primary" data-testid="edit-access-save" aria-describedby={errorId} disabled={showCap && capBad} aria-disabled={saving} onClick={() => void save()}>{tr("people.save")}</button>
         <button type="button" data-testid="edit-access-cancel" aria-disabled={saving} onClick={cancel}>{tr("common.cancel")}</button>
       </div>
     </div>
@@ -200,7 +200,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
     <section className="admin" data-testid="people-page" aria-label={tr("side.people")}>
       <h1 ref={titleRef} tabIndex={-1} data-testid="people-title">{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}{tr("side.people")}</h1>
       <p className="admin-sub page-lead">{tr("people.lead")}</p>
-      {error ? <p className="error" role="alert" data-testid="people-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" data-testid="people-error" id={`${rowId}-err`}>{error}</p> : null}
       <p className="sr-only" role="status" data-testid="people-status">{said}</p>
       {people === undefined ? <p>{tr("common.loading")}</p> : (
         <>
@@ -215,7 +215,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                   {p.role !== "owner" && p.manages && p.manages.agents.length > 0 ? <span className="admin-sub" data-testid="person-manages">{managesLine(p.manages.agents, agents)}</span> : null}
                   {/* The live region stays mounted so "Saved" is read out; the test id is on it only while it says so. */}
                   <span className={saved === p.id ? "admin-sub" : undefined} role="status" data-testid={saved === p.id ? "person-saved" : undefined}>{saved === p.id ? tr("people.saved") : ""}</span>
-                  {editing === p.id ? <EditAccess p={p} api={api} rooms={rooms ?? []} agents={agents} onCancel={() => { setEditing(undefined); focusAfter(inRow(p.id, opener(p))); }}
+                  {editing === p.id ? <EditAccess p={p} api={api} rooms={rooms ?? []} agents={agents} errorId={error ? `${rowId}-err` : undefined} onCancel={() => { setEditing(undefined); focusAfter(inRow(p.id, opener(p))); }}
                       onError={(e) => { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }}
                       onDone={() => { setEditing(undefined); setSaved(p.id); focusAfter(inRow(p.id, "person-edit-access")); void load(); }} /> : null}
                 </div>
