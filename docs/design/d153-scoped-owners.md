@@ -1,6 +1,6 @@
 # D153: scoped owners (design)
 
-Author: [automapal-orcie-be]. Status: proposed (owner request #1704, relayed by the lead as #427, 2026-12-25). No code until
+Author: [automapal-orcie-be]. Status: proposed (owner requests #1704 and #1707, relayed by the lead as #427 and #428, 2026-12-25). No code until
 the lead approves. Extends D115 (co-owners) and reuses D125's derived-set pattern.
 
 ## What the owner asked
@@ -53,6 +53,42 @@ refused.
   new agent's `manager` must be in an `orgNodes` subtree, so the hire is in scope by derivation. A person whose scope is
   only explicit `agents` can't hire. See open point 2.
 
+## The report-to person: what a member can do today vs. what they need (owner #1707, lead #428)
+
+Agents can already report to a person (D125 `managerPerson`). After signing in, though, that person is a member and can
+do very little. The member gate in server.ts (`memberOk`) lets them reach only these routes: the org chart, the event
+stream, conversations and their messages and threads, search, file reads, posting, room agent adds, and the D125 manager
+routes.
+
+| What the report-to person needs | A member/manager today (D116, D125) | A scoped owner, for in-scope agents (D153) |
+|---|---|---|
+| DM the agent | Yes. A restricted, tainted member turn with a daily cap and the "the owner can read this chat" header. | Yes, as an owner. The turn is untainted and unrestricted, with no cap. The DM is hidden from other owners (D115). |
+| See its work: its rooms and its DMs with other agents | Only rooms they are granted. No agent-pair chats and no owner DMs. | Every room whose agents are all in scope, and their agent-pair chats wherever an owner can see those today. Other owners' DMs stay hidden. |
+| See its status and reports (D124) | No. That stays owner-only by the lead's ruling on D125. | Yes. |
+| See its requests (access requests, asks for help) | No. Requests go to owners only. | Yes, for requests raised by in-scope agents. Owner notices for those agents go to the scoped owner too. |
+| Approve its asks (tool and permission approvals, browser help, password requests) | No. | Yes. Password requests are approved only for the entries in `ownerScope.vault`. |
+| Change its settings | Profile text only (`role`, `description`, `skills`, `startingMemory`, `instructions`, `team`), stored as tainted member text. | All agent settings: profile (owner text), provider and model, resources, web and browser, pause, restart and lay-off, and moves within the scope. |
+| Sudo | No. | Yes, through the D152 switch. |
+| Passwords and vault grants | No. | Only the listed entries (`ownerScope.vault`), granted to in-scope agents. |
+| Hire | Into their own chain, at most 5, with web, sudo and grants off. | Into their group, as an owner hire. See open point 2. |
+| Add agents to rooms | Only a managed agent, only to a granted room with `canSend`. Removal stays owner-only. | Add and remove in-scope agents in rooms whose agents are all in scope. Adding people stays with full owners. |
+
+**Proposal:** a scoped owner gets everything in the right-hand column for in-scope agents, as set out in the next section.
+D125's manager role stays as it is, as the lighter option for a member the owner trusts less: a tainted member turn, with
+no approvals and no settings.
+
+**Question for the lead (open point 5):** should being an agent's report-to person grant this scope automatically? I see
+two options:
+- **(a) Automatic.** Setting `managerPerson = P` on an agent makes P a scoped owner of that subtree. `orgNodes` would then be
+  derived from the chart, with no separate scope to keep in line. The owner's "reports to" action would confer owner
+  rights, owner-written text and untainted turns, so the D125 409 confirm must say that plainly, and P must enrol 2FA
+  first.
+- **(b) Separate.** The two stay apart. People edit offers "make them owner of the agents they manage", which copies the
+  `managerPerson` subtrees into `orgNodes` once, through `scope_confirm`.
+
+I lean to (b). Under D125, manager text is tainted on purpose. Under (a), one chart edit would silently turn a member into
+an owner of the agents' full D93 context.
+
 ## What stays full-owner only
 
 - People, invites and invite links, member grants, and D125's `managerPerson`.
@@ -96,6 +132,8 @@ refused.
    refused (proposed) rather than allowed with a confirm?
 3. **2FA.** Scoped owners enrol an authenticator as D115 requires (proposed: yes, the same rule).
 4. **Who sets scopes.** First owner only (proposed, matching D115's making of owners), or full co-owners too?
+5. **Does report-to grant the scope automatically?** (owner #1707) Option (a) is automatic and option (b) is a separate,
+   confirmed step. See the report-to section above. I lean to (b).
 
 ## Slices after approval
 
