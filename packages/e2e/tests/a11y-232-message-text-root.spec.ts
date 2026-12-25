@@ -13,6 +13,15 @@ const LANGS = [
 ] as const;
 const SIZES = [[1280, 800], [390, 844]] as const;
 const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
+// The web app's hueOf (apps/web/src/Avatar.tsx): the agent is named so its author name is name-hue-3, the green that was
+// under 4.5:1 on white before #1114, so the pane scan below covers a name colour. [automapal-orcie-fe-4]
+const hueOf = (name: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 0x01000193);
+  h ^= h >>> 16; h = Math.imul(h, 0x45d9f3b); h ^= h >>> 16;
+  return (h >>> 0) % 12;
+};
+const nameWithHue = (hue: number) => { for (;;) { const n = `Mt${letters()}`; if (hueOf(n) === hue) return n; } };
 const setLang = (page: Page, lang: string) => page.addInitScript((l) => { try { localStorage.setItem("orcie.locale", l); } catch { /* none */ } }, lang);
 const focused = (page: Page) => page.evaluate(() => {
   const el = document.activeElement as HTMLElement | null;
@@ -40,7 +49,7 @@ for (const [lang, words] of LANGS) for (const [w, h] of SIZES) {
   test(`message code blocks and tables by keyboard (${lang}, ${w})`, async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
     const session = await signInAsOwner(page.request);
-    const name = `Mt${letters()}`;
+    const name = nameWithHue(3);
     const made = await page.request.post("/api/agents", { headers: { [CSRF]: session.csrfToken }, data: { name, providerId: "fake" } });
     expect(made.status()).toBe(201);
     const agent = (await made.json()) as { id: string; dmId: string };
@@ -84,8 +93,9 @@ for (const [lang, words] of LANGS) for (const [w, h] of SIZES) {
     if (w < 600) expect(c.y + c.height).toBeLessThanOrEqual(p.y + 1);
     expect(c.height).toBeGreaterThanOrEqual(w < 600 ? 44 : 20);
 
-    // Scoped to the post body (MessageText). Author-name colours in the list (MessageItem) are flagged separately.
-    expect(await axe(page, ".post-body")).toEqual([]);
+    // The whole message pane: the list, each post's author, time and tools, and the jump button (#232). [automapal-orcie-fe-4]
+    await expect(page.locator(".post-author.name-hue-3", { hasText: name }).first()).toBeVisible({ timeout: 20_000 });
+    expect(await axe(page, ".pane")).toEqual([]);
     expect(await noSideways(page)).toBe(true);
     await page.screenshot({ path: test.info().outputPath(`msg-${lang}-${w}.png`) });
   });
