@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode, type Ref } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { useT } from "./i18n";
 
 /** One model in a picker: its id, the words shown, and whether it can be picked. */
@@ -29,20 +29,34 @@ export function ModelSelect({ testId, value, options, onChange, selectRef, disab
   const q = long ? filter.trim() : "";
   const shown = q ? options.filter((o) => o.value === value || matchesModel(o, q)) : options;
   const others = shown.filter((o) => o.value !== value).length;
+  const own = useRef<HTMLSelectElement | null>(null);
+  const setSelect = (el: HTMLSelectElement | null) => {
+    own.current = el;
+    if (typeof selectRef === "function") selectRef(el);
+    else if (selectRef) (selectRef as { current: HTMLSelectElement | null }).current = el;
+  };
+  // ModelSelect a11y [automapal-orcie-fe-2]: in the filter, Enter (or Down) goes to the select instead of submitting the form
+  // around it, and Escape clears the words typed without closing the dialog around it; Escape on an empty filter is left to
+  // the page (it closes the dialog, as before).
+  function onFilterKey(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); own.current?.focus(); return; }
+    if (e.key === "Escape" && filter !== "") { e.preventDefault(); e.stopPropagation(); setFilter(""); }
+  }
   return (
     <div className={`${className} model-field`}>
       <label htmlFor={`${id}-s`}>{caption}</label>
       {long ? (
         <input type="search" className="model-filter" data-testid={`${testId}-filter`} value={filter} disabled={disabled}
-          placeholder={tr("modelSelect.filter", { count: options.length })} aria-label={tr("modelSelect.filterLabel", { count: options.length })} aria-controls={`${id}-s`}
-          autoComplete="off" spellCheck={false} onChange={(e) => setFilter(e.target.value)} />
+          placeholder={tr("modelSelect.filter", { count: options.length })} aria-label={tr("modelSelect.filterLabel", { count: options.length })} aria-controls={`${id}-s`} aria-describedby={`${id}-m`}
+          autoComplete="off" spellCheck={false} onChange={(e) => setFilter(e.target.value)} onKeyDown={onFilterKey} />
       ) : null}
-      <select ref={selectRef} id={`${id}-s`} data-testid={testId} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+      <select ref={setSelect} id={`${id}-s`} data-testid={testId} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
         {shown.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
       </select>
-      {q ? (
-        <span className="hint" data-testid={`${testId}-matches`} role="status">
-          {others === 0 ? tr("modelSelect.none") : tr("modelSelect.matches", { count: others })}
+      {/* The count is a live region that is there from the start (empty until something is typed), so the first count is read. */}
+      {long ? (
+        <span className="hint" id={`${id}-m`} data-testid={`${testId}-matches`} role="status">
+          {!q ? "" : others === 0 ? tr("modelSelect.none") : tr("modelSelect.matches", { count: others })}
         </span>
       ) : null}
     </div>
