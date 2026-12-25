@@ -26,6 +26,9 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
   // answer set `want`, on the old page with focus still on the trigger. Leaving focus alone there once keeps `want` for the next
   // commit (Delete on Passwords left focus on the page about one time in four).
   const spared = useRef(false);
+  // #334 [automapal-orcie-fe-2]: a busy trigger that is aria-disabled (not disabled) keeps focus while its request runs. Focus
+  // still on that same control when the answer renders is the trigger staying, not the owner moving on, so it is moved.
+  const from = useRef<Element | null>(null);
   useEffect(() => {
     const to = want.current;
     if (!to) return;
@@ -39,13 +42,17 @@ export function useFocusAfter(root?: RefObject<HTMLElement | null>): (to: FocusT
     // reports it (focus fixup runs after this effect; not every engine). #293: a button can hide the panel it is in.
     // [automapal-orcie-frontend] So has one just taken out of the page (Chrome can still report it here: Delete on Passwords).
     const now = document.activeElement;
-    if (now && now !== document.body && now !== el && now.isConnected && !now.matches(":disabled") && !now.closest("[hidden]")) {
-      if (spared.current) { want.current = undefined; spared.current = false; } else spared.current = true;
+    if (now && now !== document.body && now !== el && now !== from.current && now.isConnected && !now.matches(":disabled") && !now.closest("[hidden]")) {
+      if (spared.current) { want.current = undefined; spared.current = false; from.current = null; } else spared.current = true;
       return;
     }
-    want.current = undefined; spared.current = false;
+    want.current = undefined; spared.current = false; from.current = null;
     el.focus();
   });
   // #287 [automapal-orcie-fe-3]: the same function every render, so callbacks built on it can sit in effect deps.
-  return useCallback((to: FocusTo) => { want.current = to; spared.current = false; }, []);
+  return useCallback((to: FocusTo) => {
+    want.current = to; spared.current = false;
+    const now = document.activeElement;
+    from.current = now?.getAttribute("aria-disabled") === "true" ? now : null;
+  }, []);
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useFocusOnOpen } from "./focusOnOpen";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { InlineConfirm } from "./InlineConfirm";
@@ -44,6 +44,16 @@ function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: P
   const tr = useT();
   const grants = useGrants("viewer", { choice: p.role === "member" && p.canSend ? "member" : "viewer", rooms: p.grants?.rooms ?? [], agents: p.grants?.agents ?? [] }, { agents: agents !== undefined });
   const [saving, setSaving] = useState(false);
+  // #334 [automapal-orcie-fe-2]: Save and Cancel are aria-disabled while saving, so Save keeps focus; the ref turns back a second
+  // press in the same tick, and Escape (which cancels) checks it too.
+  const going = useRef(false);
+  const held = () => saving || going.current;
+  function cancel() { if (!held()) onCancel(); }
+  function onKey(e: KeyboardEvent<HTMLElement>) {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    e.preventDefault(); e.stopPropagation();
+    cancel();
+  }
   // D116: the member's turns a day with agents. Empty means the default; shown once an agent is ticked.
   const capNow = dmCapOf(p);
   const [cap, setCap] = useState(capNow === undefined ? "" : String(capNow));
@@ -51,7 +61,8 @@ function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: P
   const capBad = capN !== null && (!Number.isInteger(capN) || capN < 1 || capN > DM_CAP_MAX);
   const showCap = agents !== undefined && grants.state.agents.size > 0 && grants.state.choice !== "owner";
   async function save() {
-    if (showCap && capBad) return;
+    if (held() || (showCap && capBad)) return;
+    going.current = true;
     setSaving(true);
     try {
       const b = grants.body();
@@ -59,10 +70,10 @@ function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: P
       await api.setAccess(p.id, { role: b.role === "member" || p.role === "member" ? "member" : "viewer", canSend: b.canSend === true, rooms: b.rooms ?? [], ...(b.agents ? { agents: b.agents } : {}) });
       if (showCap && capN !== (capNow ?? null)) await api.setDmCap(p.id, capN);
       onDone();
-    } catch (e) { onError(e); } finally { setSaving(false); }
+    } catch (e) { onError(e); } finally { going.current = false; setSaving(false); }
   }
   return (
-    <div className="access-picker" data-testid="edit-access-form">
+    <div className="access-picker" data-testid="edit-access-form" onKeyDown={onKey}>
       {p.role === "owner" ? <p className="req-meta warn" data-testid="edit-access-demote-note">{tr("people.edit.demoteNote", { name: p.displayName })}</p> : null}
       <GrantsPicker name={`edit-${p.id}`} rooms={rooms} state={grants.state} onChange={grants.set} agents={agents} />
       {showCap ? (
@@ -74,8 +85,8 @@ function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: P
         </label>
       ) : null}
       <div className="req-options">
-        <button type="button" className="primary" data-testid="edit-access-save" disabled={saving || (showCap && capBad)} onClick={() => void save()}>{tr("people.save")}</button>
-        <button type="button" data-testid="edit-access-cancel" disabled={saving} onClick={onCancel}>{tr("common.cancel")}</button>
+        <button type="button" className="primary" data-testid="edit-access-save" disabled={showCap && capBad} aria-disabled={saving} onClick={() => void save()}>{tr("people.save")}</button>
+        <button type="button" data-testid="edit-access-cancel" aria-disabled={saving} onClick={cancel}>{tr("common.cancel")}</button>
       </div>
     </div>
   );
@@ -131,12 +142,24 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
   }, [api, onSignedOut]);
   useEffect(() => { void load(); }, [load]);
 
-  async function act(key: string, f: () => Promise<unknown>, ok: FocusTo, fail: FocusTo) {
-    setBusy(key); setError(undefined); setConfirming(undefined);
-    try { await f(); await load(); focusAfter(ok); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(refusalText(e)); focusAfter(fail); } }
-    finally { setBusy(undefined); }
+  // #334 [automapal-orcie-fe-2]: row buttons are aria-disabled, not disabled, while a change runs, and a confirm strip stays
+  // open until it ends, so the button pressed keeps focus; the ref turns back a second press in the same tick.
+  const going = useRef(false);
+  const held = () => busy !== undefined || going.current;
+  const off = busy !== undefined;
+  // What the last change did, said in a live region that is always there (the buttons it came from often go).
+  const [said, setSaid] = useState("");
+  async function act(key: string, f: () => Promise<unknown>, ok: FocusTo, fail: FocusTo, done: string) {
+    if (held()) return;
+    going.current = true;
+    setBusy(key); setError(undefined); setSaid("");
+    try { await f(); await load(); setConfirming(undefined); setSaid(done); focusAfter(ok); }
+    catch (e) { setConfirming(undefined); if (e instanceof SignedOutError) onSignedOut(); else { setError(refusalText(e)); focusAfter(fail); } }
+    finally { going.current = false; setBusy(undefined); }
   }
+  /** Cancel or Escape on a confirm strip: nothing while its change runs. */
+  const unconfirm = (to: FocusTo) => () => { if (held()) return; setConfirming(undefined); focusAfter(to); };
+  const ask = (key: string, to: FocusTo) => () => { if (held()) return; setConfirming(key); focusAfter(to); };
   /** After ending a sign-in, focus goes to the next one's End button, or the heading when it was the last. */
   function afterSession(id: string): FocusTo {
     const i = sessions.findIndex((s) => s.id === id);
@@ -144,6 +167,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
     return next && next.id !== id ? inSession(next.id, "session-revoke") : { testid: "signins-title" };
   }
   function openEdit(p: PersonView) {
+    if (held()) return;
     setEditing(p.id); setSaved(undefined); setError(undefined);
     focusAfter(inRow(p.id, `access-role-${p.role === "member" && p.canSend ? "member" : "viewer"}`));
   }
@@ -151,10 +175,12 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
   const opener = (p: PersonView) => p.role === "owner" ? "person-demote" : "person-edit-access";
   // D109: a one-time reset link (24 h) the owner sends to a member who set a password. Shown once, only on that row.
   async function makeReset(id: string) {
+    if (held()) return;
+    going.current = true;
     setBusy(id); setError(undefined); setReset(undefined);
     try { setReset({ id, url: await api.createPasswordReset(id) }); focusAfter(inRow(id, "person-reset-url")); }
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(e instanceof ApiError && e.code === "no_password" ? PASSWORD_TEXT["no_password"] : refusalText(e)); focusAfter(inRow(id, "person-reset")); } }
-    finally { setBusy(undefined); }
+    finally { going.current = false; setBusy(undefined); }
   }
   const nameOf = (id: string) => people?.find((p) => p.id === id)?.displayName ?? tr("people.someone");
   const pending = (people ?? []).filter((p) => p.state === "pending" && !p.deniedUntil);
@@ -164,6 +190,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
       <h1 ref={titleRef} tabIndex={-1} data-testid="people-title">{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}{tr("side.people")}</h1>
       <p className="admin-sub page-lead">{tr("people.lead")}</p>
       {error ? <p className="error" role="alert" data-testid="people-error">{error}</p> : null}
+      <p className="sr-only" role="status" data-testid="people-status">{said}</p>
       {people === undefined ? <p>{tr("common.loading")}</p> : (
         <>
           {pending.length > 0 ? <p className="admin-note" data-testid="people-pending-note">{tr("people.pending", { count: pending.length })}</p> : null}
@@ -184,28 +211,28 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                 {p.role === "owner" && p.id !== "owner" && api.firstOwner && editing !== p.id ? (
                   // D115: only the first owner manages a co-owner: make them a member (Edit access), clear their authenticator, or turn them off.
                   <div className="admin-actions">
-                    <button type="button" data-testid="person-demote" disabled={busy !== undefined} onClick={() => openEdit(p)}>{tr("people.demote")}</button>
+                    <button type="button" data-testid="person-demote" aria-disabled={off} onClick={() => openEdit(p)}>{tr("people.demote")}</button>
                     {confirming === `2fa:${p.id}`
-                      ? <InlineConfirm ask={tr("people.2fa.ask", { name: p.displayName })} cancelTestid="person-2fa-reset-cancel" onCancel={() => { setConfirming(undefined); focusAfter(inRow(p.id, "person-2fa-reset")); }}>
-                          <button type="button" className="danger" data-testid="person-2fa-reset-confirm" onClick={() => void act(p.id, () => api.resetOwnerTwoFactor(p.id), inRow(p.id, "person-2fa-reset"), inRow(p.id, "person-2fa-reset"))}>{tr("people.2fa.clear")}</button></InlineConfirm>
-                      : <button type="button" data-testid="person-2fa-reset" disabled={busy !== undefined} onClick={() => { setConfirming(`2fa:${p.id}`); focusAfter(inRow(p.id, "person-2fa-reset-cancel")); }}>{tr("people.2fa.reset")}</button>}
+                      ? <InlineConfirm ask={tr("people.2fa.ask", { name: p.displayName })} cancelTestid="person-2fa-reset-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-2fa-reset"))}>
+                          <button type="button" className="danger" data-testid="person-2fa-reset-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.resetOwnerTwoFactor(p.id), inRow(p.id, "person-2fa-reset"), inRow(p.id, "person-2fa-reset"), tr("people.done.2fa", { name: p.displayName }))}>{tr("people.2fa.clear")}</button></InlineConfirm>
+                      : <button type="button" data-testid="person-2fa-reset" aria-disabled={off} onClick={ask(`2fa:${p.id}`, inRow(p.id, "person-2fa-reset-cancel"))}>{tr("people.2fa.reset")}</button>}
                     {p.state !== "disabled" ? (confirming === p.id
-                      ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" onCancel={() => { setConfirming(undefined); focusAfter(inRow(p.id, "person-disable")); }}>
-                          <button type="button" className="danger" data-testid="person-disable-confirm" onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"))}>{tr("people.off")}</button></InlineConfirm>
-                      : <button type="button" data-testid="person-disable" disabled={busy !== undefined} onClick={() => { setConfirming(p.id); focusAfter(inRow(p.id, "person-disable-cancel")); }}>{tr("people.off")}</button>)
-                      : <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"))}>{tr("people.on")}</button>}
+                      ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-disable"))}>
+                          <button type="button" className="danger" data-testid="person-disable-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"), tr("people.done.off", { name: p.displayName }))}>{tr("people.off")}</button></InlineConfirm>
+                      : <button type="button" data-testid="person-disable" aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>)
+                      : <button type="button" data-testid="person-approve" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button>}
                   </div>
                 ) : null}
                 {p.role !== "owner" && editing !== p.id ? (
                   <div className="admin-actions">
                     {p.state === "pending" && !p.deniedUntil ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>{tr("people.answer")}</button> : null}
-                    {p.state === "approved" ? <button type="button" data-testid="person-edit-access" disabled={busy !== undefined} onClick={() => openEdit(p)}>{tr("people.editAccess")}</button> : null}
-                    {p.state === "disabled" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"))}>{tr("people.on")}</button> : null}
-                    {p.state !== "pending" && p.email && !p.googleLinked ? <button type="button" data-testid="person-reset" disabled={busy !== undefined} onClick={() => void makeReset(p.id)}>{tr("people.reset.title")}</button> : null}
+                    {p.state === "approved" ? <button type="button" data-testid="person-edit-access" aria-disabled={off} onClick={() => openEdit(p)}>{tr("people.editAccess")}</button> : null}
+                    {p.state === "disabled" ? <button type="button" data-testid="person-approve" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button> : null}
+                    {p.state !== "pending" && p.email && !p.googleLinked ? <button type="button" data-testid="person-reset" aria-disabled={off} onClick={() => void makeReset(p.id)}>{tr("people.reset.title")}</button> : null}
                     {p.state !== "disabled" ? (confirming === p.id
-                      ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" onCancel={() => { setConfirming(undefined); focusAfter(inRow(p.id, "person-disable")); }}>
-                          <button type="button" className="danger" data-testid="person-disable-confirm" onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"))}>{tr("people.off")}</button></InlineConfirm>
-                      : <button type="button" data-testid="person-disable" disabled={busy !== undefined} onClick={() => { setConfirming(p.id); focusAfter(inRow(p.id, "person-disable-cancel")); }}>{tr("people.off")}</button>) : null}
+                      ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-disable"))}>
+                          <button type="button" className="danger" data-testid="person-disable-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"), tr("people.done.off", { name: p.displayName }))}>{tr("people.off")}</button></InlineConfirm>
+                      : <button type="button" data-testid="person-disable" aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>) : null}
                   </div>
                 ) : null}
                 {reset?.id === p.id ? <ResetLink url={reset.url} onDone={() => { setReset(undefined); focusAfter(inRow(p.id, "person-reset")); }} /> : null}
@@ -225,9 +252,9 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                 </div>
                 <div className="admin-actions">
                   {confirming === s.id
-                    ? <InlineConfirm ask={tr(s.current ? "people.session.endSelf" : "people.session.endAsk")} cancelTestid="session-revoke-cancel" onCancel={() => { setConfirming(undefined); focusAfter(inSession(s.id, "session-revoke")); }}>
-                        <button type="button" className="danger" data-testid="session-revoke-confirm" onClick={() => void act(s.id, () => api.revokeSession(s.id), afterSession(s.id), inSession(s.id, "session-revoke"))}>{tr("people.session.end")}</button></InlineConfirm>
-                    : <button type="button" data-testid="session-revoke" disabled={busy !== undefined} onClick={() => { setConfirming(s.id); focusAfter(inSession(s.id, "session-revoke-cancel")); }}>{tr("people.session.endButton")}</button>}
+                    ? <InlineConfirm ask={tr(s.current ? "people.session.endSelf" : "people.session.endAsk")} cancelTestid="session-revoke-cancel" busy={off} onCancel={unconfirm(inSession(s.id, "session-revoke"))}>
+                        <button type="button" className="danger" data-testid="session-revoke-confirm" aria-disabled={off} onClick={() => void act(s.id, () => api.revokeSession(s.id), afterSession(s.id), inSession(s.id, "session-revoke"), tr("people.done.ended", { name: nameOf(s.personId) }))}>{tr("people.session.end")}</button></InlineConfirm>
+                    : <button type="button" data-testid="session-revoke" aria-disabled={off} onClick={ask(s.id, inSession(s.id, "session-revoke-cancel"))}>{tr("people.session.endButton")}</button>}
                 </div>
               </li>
             ))}
