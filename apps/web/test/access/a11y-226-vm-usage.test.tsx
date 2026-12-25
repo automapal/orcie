@@ -46,7 +46,7 @@ describe.each(["en", "zh-CN"] as const)("#226 Docker VM (%s)", (lang) => {
     expect(described(dialog)).toContain(t("settings.vm.confirm"));
     expect(described(dialog)).toContain(t("settings.vm.nothingElse"));
     expect(dialog.getAttribute("aria-describedby")).not.toContain("vm-confirm-text");
-    expect(focused()).toBe("vm-resize-cancel");
+    await waitFor(() => expect(focused()).toBe("vm-resize-cancel"));
     escape();
     expect(screen.queryByTestId("vm-confirm")).toBeNull();
     await waitFor(() => expect(focused()).toBe("vm-resize"));
@@ -112,6 +112,6 @@ describe.each(["en", "zh-CN"] as const)("#226 Usage (%s)", (lang) => {
     press(retry);
     await screen.findAllByTestId("usage-people-row");
     expect(usage).toHaveBeenCalledTimes(2);
-    expect(focused()).toBe("usage-range-today");
+    await waitFor(() => expect(focused()).toBe("usage-range-today"));
   });
 });
