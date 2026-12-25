@@ -5,7 +5,7 @@
 // Claude (D59): the owner runs `claude setup-token` on any computer with Claude Code and pastes the token it prints into a
 // masked field (SecretInput). The token goes to the server once, by fetch, and is cleared from the field and from memory on
 // send, Cancel, Escape and leaving; it is never put in the address, browser storage or the page's text.
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { copyText } from "./copyText";
 import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo, type ProviderSetupState, type ProviderSetupStatus } from "./api";
 import { PROVIDERS, PROVIDER_ACCOUNT_LABEL_MAX, isClaudeToken, normalizeClaudeToken } from "./contract";
@@ -227,6 +227,7 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
   const { busy, start: startBusy, end: endBusy, isBusy } = useBusy();
   const focusAfter = useFocusAfter();
   const [error, setError] = useState<string | undefined>(undefined);
+  const errorId = useId(); // Next-1: the field is described by the error line
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
   // #304 [automapal-orcie-fe-2]: closing gives focus back to the button that opened the card.
   const close = useCallback(() => { if (isBusy()) return; wipe(); setOpen(false); setError(undefined); focusAfter({ testid: "claude-signin-open" }); }, [wipe, isBusy, focusAfter]);
@@ -265,12 +266,12 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
         <li data-testid="claude-step-token">{rich(tr("settings.providers.claude.run"), { cmd: <CopyCommand cmd={CLAUDE_TOKEN_COMMAND} testId="claude-setup-token" /> })}</li>
         <li>{rich(tr("settings.providers.claude.paste"), { prefix: <code>{CLAUDE_TOKEN_PREFIX}</code> })}</li>
       </ol>
-      <SecretInput testId="claude-token" label={tr("settings.providers.claude.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} autoFocus />
+      <SecretInput testId="claude-token" label={tr("settings.providers.claude.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} errorId={errorId} autoFocus />
       <div className="row">
         <button type="button" className="primary" data-testid="claude-token-save" disabled={!filled && !busy} aria-disabled={busy} onClick={() => void send()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
         <button type="button" data-testid="claude-token-cancel" aria-disabled={busy} onClick={close}>{tr("settings.providers.cancel")}</button>
       </div>
-      {error ? <p className="error" role="alert" data-testid="claude-signin-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="claude-signin-error">{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.claude.privacy")}</p>
     </div>
   );
@@ -295,6 +296,7 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut, label }: { api: Api
   const { busy, start: startBusy, end: endBusy, isBusy } = useBusy();
   const focusAfter = useFocusAfter();
   const [error, setError] = useState<string | undefined>(undefined);
+  const errorId = useId(); // Next-1: the field is described by the error line
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
   /** True when the error ends the flow (back to Start). */
   const failed = (e: unknown): boolean => {
@@ -340,12 +342,12 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut, label }: { api: Api
         <li>{rich(tr("settings.providers.gemini.step1"), { link: <a href={url} target="_blank" rel="noopener noreferrer" data-testid="gemini-signin-open">{tr("settings.providers.gemini.openLink")}</a> })}</li>
         <li>{tr("settings.providers.gemini.step2")}</li>
       </ol>
-      <SecretInput testId="gemini-code" label={tr("settings.providers.gemini.label")} inputRef={field} onFilled={setFilled} onEscape={() => void cancel()} disabled={busy} invalid={error !== undefined} />
+      <SecretInput testId="gemini-code" label={tr("settings.providers.gemini.label")} inputRef={field} onFilled={setFilled} onEscape={() => void cancel()} disabled={busy} invalid={error !== undefined} errorId={errorId} />
       <div className="row">
         <button type="button" className="primary" data-testid="gemini-code-save" disabled={!filled && !busy} aria-disabled={busy} onClick={() => void finish()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
         <button type="button" data-testid="gemini-signin-cancel" aria-disabled={busy} onClick={() => void cancel()}>{tr("settings.providers.cancel")}</button>
       </div>
-      {error ? <p className="error" role="alert" data-testid="gemini-signin-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="gemini-signin-error">{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.gemini.privacy")}</p>
     </div>
   );

@@ -3,7 +3,7 @@
 // { state: idle|building|ready|failed, steps (pull, build, bootstrap, verify), step (0-based index), percent, error?, errorCode? }.
 // This shows the steps, the current one and the percent, a translated known failure code (else the server's plain words) with
 // Retry, and the ready state.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api, type ProviderInfo, type ProviderSetupState, type ProviderSetupStatus } from "./api";
 import { PROVIDER_SETUP_STEPS } from "./contract";
 import { useT, type TKey } from "./i18n";
@@ -71,6 +71,9 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   // focus instead of it falling to the page; this ref turns away a second press meanwhile.
   const startingNow = useRef(false);
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
+  // Next-1 [automapal-orcie-frontend]: Retry is described by the failure words, so a screen reader hears why when focus
+  // lands on it; only those words are the alert (not Retry, whose "Retrying…" would read the whole alert out again).
+  const whyId = useId();
   const uiState: ProviderSetupState = progress?.state ?? (requestError !== undefined ? "failed" : "idle");
 
   // The server's provider list only says "missing"; the row label follows what this block is actually doing.
@@ -174,9 +177,9 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
       <div className="provider-setup" data-testid={`provider-setup-${provider.id}`}>
         <p className="hint">{tr("settings.providers.setup.hint", { name })}</p>
         {requestError ? (
-          <div className="provider-setup-failed" role="alert" data-testid={`provider-setup-error-${provider.id}`}>
-            <p className="error">{requestError}</p>
-            <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} aria-disabled={starting || undefined} onClick={() => void start()}>
+          <div className="provider-setup-failed" data-testid={`provider-setup-error-${provider.id}`}>
+            <div className="provider-setup-why" role="alert" id={whyId}><p className="error">{requestError}</p></div>
+            <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} aria-describedby={whyId} aria-disabled={starting || undefined} onClick={() => void start()}>
               {tr(starting ? "settings.providers.setup.retrying" : "settings.providers.setup.retry")}
             </button>
           </div>
@@ -234,10 +237,12 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
       </ol>
       {longStep && !failed ? <p className="admin-sub provider-setup-hint" data-testid={`provider-setup-hint-${provider.id}`}>{tr("settings.providers.setup.longStep")}</p> : null}
       {failed ? (
-        <div className="provider-setup-failed" role="alert" data-testid={`provider-setup-error-${provider.id}`}>
-          <p className="error">{errorLine}</p>
-          {errorDetail ? <p className="admin-sub provider-setup-detail">{errorDetail}</p> : null}
-          <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} aria-disabled={starting || undefined} onClick={() => void start()}>
+        <div className="provider-setup-failed" data-testid={`provider-setup-error-${provider.id}`}>
+          <div className="provider-setup-why" role="alert" id={whyId}>
+            <p className="error">{errorLine}</p>
+            {errorDetail ? <p className="admin-sub provider-setup-detail">{errorDetail}</p> : null}
+          </div>
+          <button type="button" className="primary" data-testid={`provider-setup-retry-${provider.id}`} aria-describedby={whyId} aria-disabled={starting || undefined} onClick={() => void start()}>
             {tr(starting ? "settings.providers.setup.retrying" : "settings.providers.setup.retry")}
           </button>
         </div>

@@ -391,6 +391,7 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
   const [url, setUrl] = useState(entry?.url ?? prefill?.url ?? "");
   const [filled, setFilled] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
+  const problemId = useId(); // Next-1: the secret field is described by the problem line
   const secret = useRef<HTMLInputElement>(null);
   const wipe = useCallback(() => { clearSecret(secret); setFilled(false); }, []);
   // Leaving (another entry, another page) empties the field: SecretInput clears its own element when it goes.
@@ -440,7 +441,7 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
       ) : null}
       <p className="admin-sub">{tr("passwords.siteHint")}</p>
       <div className="vault-field">{tr(adding ? "password.field.password" : "passwords.newPassword")}
-        <SecretInput testId={`${id}-secret`} label={tr(adding ? "password.field.password" : "passwords.newPassword")} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} />
+        <SecretInput testId={`${id}-secret`} label={tr(adding ? "password.field.password" : "passwords.newPassword")} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} errorId={problemId} />
       </div>
       <p className="admin-sub" data-testid={`${id}-secret-hint`}>{adding ? tr("passwords.minHint", { min: VAULT_MIN_GRANTABLE }) : tr("passwords.keepHint")}</p>
       {askGrant ? (
@@ -448,7 +449,7 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
           <input type="checkbox" data-testid="vault-ask-grant-new" checked={grantAsker} disabled={busy} onChange={(e) => setGrantAsker(e.target.checked)} /> {tr("passwords.letUse", { name: askGrant.name })}
         </label>
       ) : null}
-      {problem ? <p className="error" role="alert" data-testid={`${id}-problem`}>{problem}</p> : null}
+      {problem ? <p className="error" role="alert" id={problemId} data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
         <button type="button" className="primary" data-testid={`${id}-save`} disabled={adding && !filled} aria-disabled={busy} onClick={() => { if (!busy) void save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
         <SavingStatus busy={busy} testId={`${id}-saving`} />
@@ -549,6 +550,7 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
   const [access, setAccess] = useState<CodeHostAccess>(entry?.access ?? "read");
   const [filled, setFilled] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
+  const problemId = useId(); // Next-1: the secret field is described by the problem line
   const secret = useRef<HTMLInputElement>(null);
   const wipe = useCallback(() => { clearSecret(secret); setFilled(false); }, []);
   const cancel = () => { wipe(); onCancel(); };
@@ -609,10 +611,10 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
       ) : null}
       <p className="admin-sub">{tr("passwords.labelHint")}</p>
       <div className="vault-field">{tr(adding ? "passwords.token" : "passwords.newToken")}
-        <SecretInput testId={`${id}-secret`} label={tr(adding ? "passwords.token" : "passwords.newToken")} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} />
+        <SecretInput testId={`${id}-secret`} label={tr(adding ? "passwords.token" : "passwords.newToken")} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} errorId={problemId} />
       </div>
       {adding ? null : <p className="admin-sub">{tr("passwords.keepToken")}</p>}
-      {problem ? <p className="error" role="alert" data-testid={`${id}-problem`}>{problem}</p> : null}
+      {problem ? <p className="error" role="alert" id={problemId} data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
         <button type="button" className="primary" data-testid={`${id}-save`} disabled={adding && !filled} aria-disabled={busy} onClick={() => { if (!busy) void save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
         <SavingStatus busy={busy} testId={`${id}-saving`} />
