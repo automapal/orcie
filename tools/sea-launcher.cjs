@@ -4,6 +4,7 @@
 // of them, chosen by its arguments as the `orcie` wrapper chooses a script:
 //   (none), serve                 the server (dist/main.js), as step 1's binary did
 //   --version, -v, version        the version, from the version.txt asset
+//   --release                     the RELEASE asset ("<version>\n<commit>"), which install.sh writes beside the binary
 //   help, -h, --help              the CLI's usage
 //   setup, up, status, ...        the CLI (dist/cli/orcie.js; signin, connect, 2fa and 2fa-reset have their own scripts)
 //   __entry <name> [args]         one bundle by name, how Orcie starts its own scripts again (packages/server/src/cli/self-spawn.ts)
@@ -26,7 +27,7 @@ const ENTRIES = ["main", "cli/orcie", "cli/update-check", "cli/login-start", "cl
 /**
  * What the binary does with its arguments, without doing it: print and exit, or run a bundle with arguments (`cli`: a command the
  * owner typed, run from the binary's folder as the wrapper runs from its own).
- * @returns {{ exit: number, version?: true, err?: string } | { entry: string, args: string[], cli: boolean } | { hook: string, args: string[] }}
+ * @returns {{ exit: number, version?: true, release?: true, err?: string } | { entry: string, args: string[], cli: boolean } | { hook: string, args: string[] }}
  */
 function plan(argv) {
   const [cmd, ...rest] = argv;
@@ -34,6 +35,7 @@ function plan(argv) {
     return rest.length ? { exit: 2, err: "orcie serve: the server takes no arguments (its settings are ORCIE_* variables)\n" } : { entry: "main", args: [], cli: false };
   }
   if (argv.length === 1 && ["--version", "-v", "version"].includes(cmd)) return { exit: 0, version: true };
+  if (argv.length === 1 && cmd === "--release") return { exit: 0, release: true };
   if (cmd === "__hook") {
     return rest[0] && require("node:path").isAbsolute(rest[0]) ? { hook: rest[0], args: rest.slice(1) } : { exit: 2, err: "orcie: __hook needs a script's absolute path\n" };
   }
@@ -229,6 +231,11 @@ function main() {
   const p = plan(argv);
   if ("exit" in p) {
     if (p.version) process.stdout.write(sea.getAsset("version.txt", "utf8"));
+    if (p.release) {
+      let rel;
+      try { rel = sea.getAsset("RELEASE", "utf8"); } catch { process.stderr.write("orcie: this binary carries no RELEASE (not a release build)\n"); process.exit(1); }
+      process.stdout.write(rel);
+    }
     if (p.err) process.stderr.write(p.err);
     process.exit(p.exit);
   }
