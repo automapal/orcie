@@ -393,7 +393,7 @@
  "header.add.notHere": "你不能把 {name} 加到这里。",
  "header.add.failed": "没能添加，请再试一次。",
  "header.add.heading": "你管理的智能体",
- "header.add.aria": "把 {name} 加到这个房间",
+ "header.add.aria": "添加 {name} 到这个房间",
  "header.add.busy": "正在添加…",
  "header.add": "添加",
  "agent.err.mismatch": "名字不对。请准确输入智能体的名字。",
