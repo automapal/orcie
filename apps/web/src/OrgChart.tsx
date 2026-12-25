@@ -107,9 +107,17 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
   const changed = team !== was.team || manager !== was.manager || resp !== was.responsibilities;
   const done = useRef(onDone); done.current = onDone;
   const busy = useRef(saving); busy.current = saving;
+  // #324 [automapal-orcie-fe-2]: Escape with the manager confirm shown is its Cancel (focus back on Save); the whole dialog
+  // closes only on the next one. A key something inside already handled (preventDefault) is left alone.
+  const cancelConfirm = () => { setConfirm(undefined); focusAfter({ testid: "org-save" }); };
+  const escConfirm = useRef<(() => void) | undefined>(undefined); escConfirm.current = confirm ? cancelConfirm : undefined;
   useEffect(() => {
     first.current?.focus();
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy.current) done.current(); };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || busy.current) return;
+      e.preventDefault();
+      if (escConfirm.current) escConfirm.current(); else done.current();
+    };
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, []);
@@ -138,8 +146,12 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
     }
   }
   // A counter shows only near the limit, so an empty field is not a row of "0/60"s.
-  const count = (n: number, max: number) => n >= max * 0.8 ? <small className={n > max ? "count over" : "count"}>{n}/{max}</small> : null;
+  const count = (n: number, max: number, id: string) => n >= max * 0.8 ? <small className={n > max ? "count over" : "count"} id={id}>{n}/{max}</small> : null;
   const titleId = `org-title-${agent.id}`;
+  // #324: each field is named by its label alone; the hint and the counter are its description (else the name changes per key).
+  const fid = { manager: `${titleId}-manager`, managerHint: `${titleId}-manager-hint`, team: `${titleId}-team`, teamCount: `${titleId}-team-count`,
+    resp: `${titleId}-resp`, respCount: `${titleId}-resp-count` };
+  const teamCount = count(chars(team), ORG_LIMITS.team, fid.teamCount), respCount = count(chars(resp), ORG_LIMITS.responsibilities, fid.respCount);
   return (
     <div className="modal-backdrop" data-testid="org-dialog" onMouseDown={(e) => { if (e.target === e.currentTarget && !saving) onDone(); }}>
       {/* A form may not take role="dialog": the dialog is the box, and the form inside it is a column like the box (.modal-form). */}
@@ -152,8 +164,9 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
             <p>{tr("org.form.lead")}</p>
           </div>
         </div>
-        <label>{tr("org.form.reportsTo")}
-          <select ref={first} data-testid="org-manager" value={manager} onChange={(e) => setManager(e.target.value)}>
+        <div className="org-field">
+          <label htmlFor={fid.manager}>{tr("org.form.reportsTo")}</label>
+          <select ref={first} id={fid.manager} aria-describedby={fid.managerHint} data-testid="org-manager" value={manager} onChange={(e) => setManager(e.target.value)}>
             <option value="">{tr("org.you")}</option>
             {offerPeople ? (
               <optgroup label={tr("org.form.people")}>{people.map((p) => <option key={p.id} value={`${PERSON}${p.id}`}>{p.name}</option>)}</optgroup>
@@ -161,19 +174,21 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
             {offerPeople ? <optgroup label={tr("org.form.agents")}>{choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>
               : choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
-          <span className="field-hint">{manager.startsWith(PERSON) ? tr("org.form.personHint") : tr("org.form.agentHint")}</span>
-        </label>
-        <label>{tr("org.form.team")}
-          <input data-testid="org-team" value={team} onChange={(e) => setTeam(e.target.value)} placeholder={tr("org.form.teamPh")} list={teams.length > 0 ? `${titleId}-teams` : undefined} autoComplete="off" />
+          <span className="field-hint" id={fid.managerHint}>{manager.startsWith(PERSON) ? tr("org.form.personHint") : tr("org.form.agentHint")}</span>
+        </div>
+        <div className="org-field">
+          <label htmlFor={fid.team}>{tr("org.form.team")}</label>
+          <input id={fid.team} aria-describedby={teamCount ? fid.teamCount : undefined} data-testid="org-team" value={team} onChange={(e) => setTeam(e.target.value)} placeholder={tr("org.form.teamPh")} list={teams.length > 0 ? `${titleId}-teams` : undefined} autoComplete="off" />
           {teams.length > 0 ? <datalist id={`${titleId}-teams`}>{teams.map((t) => <option key={t} value={t} />)}</datalist> : null}
-          {count(chars(team), ORG_LIMITS.team)}
-        </label>
-        <label>{tr("org.form.responsibilities")}
-          <textarea data-testid="org-responsibilities" rows={3} value={resp} onChange={(e) => setResp(e.target.value)} placeholder={tr("org.form.responsibilitiesPh")} />
-          {count(chars(resp), ORG_LIMITS.responsibilities)}
-        </label>
+          {teamCount}
+        </div>
+        <div className="org-field">
+          <label htmlFor={fid.resp}>{tr("org.form.responsibilities")}</label>
+          <textarea id={fid.resp} aria-describedby={respCount ? fid.respCount : undefined} data-testid="org-responsibilities" rows={3} value={resp} onChange={(e) => setResp(e.target.value)} placeholder={tr("org.form.responsibilitiesPh")} />
+          {respCount}
+        </div>
         {error ? <p className="error" role="alert" data-testid="org-error">{error}</p> : null}
-        {confirm ? <ConfirmManagers confirm={confirm.view} people={people} busy={saving} onConfirm={() => void confirmed()} onCancel={() => { setConfirm(undefined); focusAfter({ testid: "org-save" }); }} /> : null}
+        {confirm ? <ConfirmManagers confirm={confirm.view} people={people} busy={saving} onConfirm={() => void confirmed()} onCancel={cancelConfirm} /> : null}
         {confirm ? null : <div className="modal-actions">
           <button type="button" data-testid="org-cancel" onClick={onDone} disabled={saving}>{tr("common.cancel")}</button>
           <button type="submit" className="primary" data-testid="org-save" disabled={tooLong || saving || !changed} title={!changed ? tr("org.form.unchanged") : undefined}>{saving ? tr("org.saving") : tr("org.save")}</button>
