@@ -63,7 +63,7 @@ function envLines(text) {
  * The `orcie` wrapper's server-install part (D117, D142, D147) and its release data folder, for a command the owner typed, without
  * doing it. `f` is the facts it depends on: env, uid, user (the login name), platform, home, exe (process.execPath) and envFile
  * (the server env file's text, ORCIE_SERVER_ENV_FILE or /etc/orcie/orcie.env, or null when there is none), and unitFile (the unit's
- * text, ORCIE_SERVER_UNIT_FILE or /etc/systemd/system/orcie.service, or null). The result is one of:
+ * text, ORCIE_SERVER_UNIT_FILE or /etc/systemd/system/orcie.service, or null), and optionally isExe(path). The result is one of:
  *   { exit, err }      refuse
  *   { exec: argv }     run this instead (root re-running itself as the service user) and exit with its code
  *   { steps }          run these in order, stopping at the first that fails: { argv, env?, okIfOutput? } (a command; okIfOutput: its
@@ -86,7 +86,11 @@ function serverPlan(argv, f) {
   // programs the unit cannot start); with no unit yet, this PATH.
   const unitPath = [...(f.unitFile ?? "").matchAll(/^Environment="PATH=(.*)"\r?$/gm)].pop()?.[1];
   const path = unitPath || env.PATH;
-  const asService = (args) => ["runuser", "-u", svc, "--", "env", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", ...(path ? [`PATH=${path}`] : []), `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
+  // #213 gap 3 [automapal-orcie-be-2]: runuser lives in /usr/sbin or /sbin, which a bare root PATH lacks: it is looked up on this
+  // PATH, then the unit's, then those two (f.isExe, when given, says whether a path is an executable); else the bare name.
+  const runuser = (f.isExe && [...(env.PATH ?? "").split(":"), ...(unitPath ?? "").split(":"), "/usr/sbin", "/sbin"]
+    .filter((d) => d.startsWith("/")).map((d) => `${d}/runuser`).find((p) => f.isExe(p))) || "runuser";
+  const asService = (args) => [runuser, "-u", svc, "--", "env", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", ...(path ? [`PATH=${path}`] : []), `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
   const refuse = { exit: 1, err: `This Orcie runs as a system service; use sudo orcie ${cmd}.\n` };
   if (f.envFile !== null && ["down", "up", "restart", "upgrade"].includes(cmd) && (f.user !== svc || cmd === "upgrade")) {
     if (f.uid !== 0) return refuse;
@@ -202,7 +206,8 @@ function hostFacts() {
   try { envFile = fs.readFileSync(process.env.ORCIE_SERVER_ENV_FILE || "/etc/orcie/orcie.env", "utf8"); } catch { /* not a server install */ }
   let unitFile = null;
   try { unitFile = fs.readFileSync(process.env.ORCIE_SERVER_UNIT_FILE || "/etc/systemd/system/orcie.service", "utf8"); } catch { /* no unit yet */ }
-  return { env: process.env, uid: typeof process.getuid === "function" ? process.getuid() : -1, user, platform: process.platform, home: os.homedir(), exe: process.execPath, envFile, unitFile };
+  const isExe = (p) => { try { fs.accessSync(p, fs.constants.X_OK); return fs.statSync(p).isFile(); } catch { return false; } };
+  return { isExe, env: process.env, uid: typeof process.getuid === "function" ? process.getuid() : -1, user, platform: process.platform, home: os.homedir(), exe: process.execPath, envFile, unitFile };
 }
 
 /** Gives the server the web UI the binary carries, unless ORCIE_WEB_DIR names one that is there. */

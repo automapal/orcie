@@ -12,7 +12,7 @@ import { launcherFrom } from "../../src/cli/autostart.js";
 import { entryName, runningAsBinary, selfArgs } from "../../src/cli/self-spawn.js";
 
 const root = join(__dirname, "../../../..");
-type Facts = { env: Record<string, string | undefined>; uid: number; user: string; platform: string; home: string; exe: string; envFile: string | null; unitFile?: string | null };
+type Facts = { env: Record<string, string | undefined>; uid: number; user: string; platform: string; home: string; exe: string; envFile: string | null; unitFile?: string | null; isExe?: (p: string) => boolean };
 const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
   plan(argv: string[]): { exit: number; version?: true; err?: string } | { entry: string; args: string[]; cli: boolean } | { hook: string; args: string[] };
   serverPlan(argv: string[], f: Facts): any;
@@ -152,6 +152,16 @@ describe("the binary's server-install part (tools/sea-launcher.cjs serverPlan)",
     }
     // no unit yet: the caller's PATH
     expect(argv(serverPlan(["status"], { ...root, unitFile: null }))).toContain(`PATH=${sudo}`);
+  });
+  it("#213 gap 3 [automapal-orcie-be-2]: with a bare root PATH, runuser runs by its full path (this PATH, the unit's, /usr/sbin, /sbin)", () => {
+    const unitFile = `[Service]\nEnvironment="PATH=/opt/sbin:/usr/bin"\n`;
+    const root = (PATH: string, have: string[], u: string | null = unitFile) => server({ uid: 0, user: "root", env: { PATH }, unitFile: u, isExe: (p) => have.includes(p) });
+    expect(serverPlan(["status"], root("/usr/bin:/bin", ["/usr/sbin/runuser"])).exec[0]).toBe("/usr/sbin/runuser");
+    expect(serverPlan(["status"], root("/usr/bin:/bin", ["/usr/sbin/runuser", "/opt/sbin/runuser"])).exec[0]).toBe("/opt/sbin/runuser"); // the unit's first
+    expect(serverPlan(["status"], root("/x/bin:/bin", ["/x/bin/runuser", "/opt/sbin/runuser"])).exec[0]).toBe("/x/bin/runuser"); // this PATH first
+    expect(serverPlan(["status"], root("/usr/bin:/bin", ["/sbin/runuser"], null)).exec[0]).toBe("/sbin/runuser"); // no unit yet
+    expect(serverPlan(["restart"], root("/usr/bin:/bin", ["/sbin/runuser"])).steps[1].argv[0]).toBe("/sbin/runuser");
+    expect(serverPlan(["status"], root("/usr/bin:/bin", [])).exec[0]).toBe("runuser"); // nowhere: the bare name
   });
   it("down, up and restart go through systemd, as root", () => {
     const root = server({ uid: 0, user: "root" });

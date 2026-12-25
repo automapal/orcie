@@ -66,6 +66,10 @@ server_env="${ORCIE_SERVER_ENV_FILE:-/etc/orcie/orcie.env}"
 # (sudo's PATH adds /snap/bin, whose programs the unit cannot start; a bare root shell may lack node's folder). No unit yet: this PATH.
 svc_path="$(sed -n 's/^Environment="PATH=\(.*\)"$/\1/p' "${ORCIE_SERVER_UNIT_FILE:-/etc/systemd/system/orcie.service}" 2>/dev/null | tail -n 1 || true)"
 svc_path="${svc_path:-$PATH}"
+# #213 gap 3 [automapal-orcie-be-2]: runuser lives in /usr/sbin or /sbin, which a bare root PATH (cron, a unit, `env -i`) lacks, so
+# it is looked up on this PATH, then the unit's, then those two; not found anywhere, the bare name (the shell then reports it).
+runuser_bin="$(PATH="$PATH:$svc_path:/usr/sbin:/sbin" command -v runuser 2>/dev/null || true)"
+runuser_bin="${runuser_bin:-runuser}"
 case " $* " in *" --server "*) server_flag=1 ;; *) server_flag=0 ;; esac
 # D147: `sudo orcie setup` on Linux is the server setup with or without --server (rootMeansServer in the node CLI), so root's rerun on a
 # box that already has the env file stays with root too; re-running it as orcie skipped the unit and exited 0 (#187 re-walk, 0.1.147).
@@ -78,7 +82,7 @@ if [ "$cmd" = upgrade ] && [ ! -f "$server_env" ]; then echo "orcie upgrade is f
 if [ -f "$server_env" ] && { [ "$cmd" = down ] || [ "$cmd" = up ] || [ "$cmd" = restart ] || [ "$cmd" = upgrade ]; } \
    && { [ "$(id -un)" != "${ORCIE_SERVER_USER:-orcie}" ] || [ "$cmd" = upgrade ]; }; then
   if [ "$(id -u)" != 0 ]; then echo "This Orcie runs as a system service; use sudo orcie $cmd." >&2; exit 1; fi
-  as_service() { runuser -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "PATH=$svc_path" "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"; }
+  as_service() { "$runuser_bin" -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "PATH=$svc_path" "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"; }
   case "$cmd" in
     down) systemctl stop orcie.service || exit $?
       # the stop already ended the server, so `down` may find nothing running: that is the goal reached, not a failure
@@ -98,7 +102,7 @@ fi
 if [ -f "$server_env" ] && { [ "$server_flag" = 0 ] || { [ "$cmd" != setup ] && [ "$cmd" != uninstall ]; }; }; then
   if [ "$(id -un)" != "${ORCIE_SERVER_USER:-orcie}" ]; then
     if [ "$(id -u)" = 0 ]; then
-      exec runuser -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "PATH=$svc_path" "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"
+      exec "$runuser_bin" -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "PATH=$svc_path" "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"
     fi
     echo "This Orcie runs as a system service; use sudo orcie $cmd." >&2; exit 1
   fi
