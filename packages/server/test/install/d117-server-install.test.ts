@@ -170,10 +170,11 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(w.modes.get(SERVER_ENV_FILE)).toBe(0o600);
     expect(w.files.get(SERVER_UNIT_FILE)).toBe(serverUnit("/opt/orcie/orcie", "/usr/local/bin:/usr/bin:/bin"));
     expect(w.ran.some((c) => c.startsWith("runuser -u orcie -- env ") && c.endsWith("setup --docker --port=8088 --yes"))).toBe(true);
-    // #191 QA-1 [automapal-orcie-be]: root's unpacked UI and image folders aren't passed on to the orcie user (each runuser, lan link too)
+    // #191 QA-1 [automapal-orcie-be]: root's unpacked UI and image folders aren't passed on to the orcie user (each runuser, lan link too);
+    // [automapal-orcie-be-3] part 2: nor root's XDG cache and data folders
     const asOrcie = w.ran.filter((c) => c.startsWith("runuser"));
     expect(asOrcie.length).toBeGreaterThan(3);
-    for (const c of asOrcie) expect(c).toMatch(/^runuser -u orcie -- env -u ORCIE_IMAGE_CONTEXT -u ORCIE_WEB_DIR HOME=/);
+    for (const c of asOrcie) expect(c).toMatch(/^runuser -u orcie -- env -u ORCIE_IMAGE_CONTEXT -u ORCIE_WEB_DIR -u XDG_CACHE_HOME -u XDG_DATA_HOME HOME=/);
     expect(asOrcie.some((c) => c.endsWith("lan link --url"))).toBe(true);
     expect(w.ran.filter((c) => !c.startsWith("runuser")).at(-1)).toBe("systemctl enable --now orcie.service"); // then wait and signin as orcie (#187)
     expect(w.out.join("\n")).toMatch(/docker group is root-equivalent/);
