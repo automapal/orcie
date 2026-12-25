@@ -15,6 +15,8 @@
  "signin.step.open": "Open the link it prints, in this browser. Each link works once, within 10 minutes.",
  "cmd.both": "{cmd} (on a server install: {sudo})",
  "signin.step.server": "On a Linux server install, run",
+ "signin.copiedStatus": "Copied: {cmd}",
+ "signin.copyFailed": "Couldn't copy. Select the command and copy it yourself.",
  "signin.lan.cmdMac": "On a Mac, without sudo:",
  "common.copy": "Copy",
  "common.copied": "Copied",
