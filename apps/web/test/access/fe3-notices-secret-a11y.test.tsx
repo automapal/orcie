@@ -5,9 +5,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Api } from "../../src/api";
 import { setLocale } from "../../src/i18n";
 import { LeaveSharedDialog, NO_SHARED_TEXT } from "../../src/NoSharedRooms";
 import type { NoticeView } from "../../src/notices-d94";
+import { PasswordsPage } from "../../src/PasswordsPage";
 import { SecretInput } from "../../src/SecretInput";
 import { SecurityNotices } from "../../src/SecurityNotices";
 
@@ -158,5 +160,53 @@ describe.each(["en", "zh-CN"] as const)("security notices while busy (%s)", (loc
     await act(async () => { w.fail(new Error("no")); await w.p.catch(() => undefined); });
     await waitFor(() => expect(btn).toHaveAttribute("aria-disabled", "false"));
     expect(document.activeElement).toBe(btn);
+  });
+});
+
+// [automapal-orcie-fe-3] lead #5115: a busy secret field is read-only (not disabled), so its Escape must not cancel a save
+// on its way: the form stays open and the save's answer lands in it.
+describe.each(["en", "zh-CN"] as const)("Escape while a secret saves (%s)", (loc) => {
+  it("SecretInput holds Escape while busy and passes it on otherwise", () => {
+    act(() => setLocale(loc));
+    const esc = vi.fn();
+    const { rerender } = render(<SecretInput inputRef={createRef()} onFilled={() => undefined} label="Key" testId="s" disabled onEscape={esc} />);
+    fireEvent.keyDown(screen.getByTestId("s"), { key: "Escape" });
+    expect(esc).not.toHaveBeenCalled();
+    rerender(<SecretInput inputRef={createRef()} onFilled={() => undefined} label="Key" testId="s" disabled={false} onEscape={esc} />);
+    fireEvent.keyDown(screen.getByTestId("s"), { key: "Escape" });
+    expect(esc).toHaveBeenCalledTimes(1);
+  });
+  const PAT = ["github", "pat", "UnitCanary0123456789abcdef"].join("_"); // built, so the safety scan doesn't take it for a real token
+  it.each([
+    { what: "a password", open: "vault-add", id: "vault-new", call: "vaultCreate" as const, fill: () => {
+      fireEvent.change(screen.getByTestId("vault-service"), { target: { value: "portal" } });
+      fireEvent.change(screen.getByTestId("vault-new-account"), { target: { value: "me@example.com" } });
+      fireEvent.change(screen.getByTestId("vault-new-url"), { target: { value: "https://portal.example.net/login" } });
+      fireEvent.change(screen.getByTestId("vault-new-secret"), { target: { value: "long-enough-1" } });
+    } },
+    { what: "a code-host token", open: "vault-add-codehost", id: "codehost-new", call: "vaultCreateCodeHost" as const, fill: () => {
+      fireEvent.change(screen.getByTestId("codehost-new-secret"), { target: { value: PAT } });
+    } },
+  ])("$what: Escape in the field mid-save neither closes the form nor drops focus", async ({ open, id, call, fill }) => {
+    act(() => setLocale(loc));
+    const w = pending();
+    const api = { vaultList: vi.fn(async () => []), [call]: vi.fn(() => w.p) };
+    render(<PasswordsPage api={api as unknown as Api} agents={[{ id: "ada", name: "Ada", external: false }]} agentsUse onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId(open));
+    fill();
+    fireEvent.click(screen.getByTestId(`${id}-save`));
+    const field = screen.getByTestId(`${id}-secret`);
+    await waitFor(() => expect(screen.getByTestId(`${id}-save`)).toHaveAttribute("aria-disabled", "true"));
+    expect(field).toHaveAttribute("readonly");
+    field.focus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.getByTestId(`${id === "vault-new" ? "vault-form-new" : "codehost-form-new"}`)).toBeInTheDocument();
+    expect(document.activeElement).toBe(field);
+    expect(api[call]).toHaveBeenCalledTimes(1);
+    await act(async () => { w.fail(new Error("no")); await w.p.catch(() => undefined); });
+    await waitFor(() => expect(screen.getByTestId(`${id}-save`)).not.toHaveAttribute("aria-disabled", "true"));
+    expect(screen.getByTestId(`${id === "vault-new" ? "vault-form-new" : "codehost-form-new"}`)).toBeInTheDocument();
+    expect(screen.getByTestId("vault-note")).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByTestId(`${id}-secret`));
   });
 });

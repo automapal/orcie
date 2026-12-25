@@ -25,7 +25,12 @@ export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disab
   // Leaving the page (or closing the card) empties the field. The element is taken here because React has already cleared
   // the ref by the time an unmount cleanup runs, so a caller's own `clearSecret(ref)` there would find nothing.
   useEffect(() => { const el = inputRef.current; return () => { if (el) el.value = ""; }; }, [inputRef]);
-  function key(e: KeyboardEvent<HTMLInputElement>) { if (e.key === "Escape" && onEscape) { e.preventDefault(); onEscape(); } }
+  // [automapal-orcie-fe-3] While busy (read-only) Escape is held here, so a save on its way isn't cancelled from the field.
+  function key(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== "Escape" || !onEscape) return;
+    e.preventDefault();
+    if (!disabled) onEscape();
+  }
   // QA: a text field drawn as discs is still read out by a screen reader; say so (the owner pastes, rarely reads it back).
   const tr = useT();
   // Next-1 [automapal-orcie-frontend]: useId, not `${testId}-hidden-hint`: two cards with one testId can't share an id.
