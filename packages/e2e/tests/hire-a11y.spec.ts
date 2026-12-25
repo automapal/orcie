@@ -42,13 +42,17 @@ for (const locale of ["en", "zh-CN"] as const) {
     await page.keyboard.press("Space");
     await expect(hostRadio).toBeFocused();
 
-    // A refused host hire: focus goes to the reason.
+    // A refused host hire: focus stays on Hire, which is described by the reason (an alert). #218 [automapal-orcie-fe]
     await page.getByTestId("hire-name").fill("Bo");
     await page.getByTestId("hire-role").fill("Writer");
     await page.getByTestId("hire-host-folder").fill("/etc");
     await page.getByTestId("hire-submit").focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByTestId("hire-host-error")).toBeFocused();
+    const err = page.getByTestId("hire-host-error");
+    await expect(err).toBeVisible();
+    await expect(err).toHaveAttribute("role", "alert");
+    await expect(page.getByTestId("hire-submit")).toBeFocused();
+    await expect(page.getByTestId("hire-submit")).toHaveAttribute("aria-describedby", new RegExp(`(^| )${await err.getAttribute("id")}( |$)`));
 
     // Back to chat: focus goes to HR's message box; Show plan: back to the name field.
     await page.getByTestId("plan-back").focus();

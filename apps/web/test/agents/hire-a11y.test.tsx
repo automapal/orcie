@@ -12,7 +12,9 @@ const providers = async () => [
 const base = { agents: [], takenNames: [], loadProviders: providers, onDone: vi.fn(), onSkip: vi.fn(), onCancel: vi.fn() };
 
 describe("Hire dialog focus", () => {
-  it("moves focus to the error when a host hire is refused", async () => {
+  // #218 [automapal-orcie-fe]: Hire is aria-disabled while busy now, so focus never falls off it; a refusal leaves it there
+  // and the button names the error (the alert also announces it).
+  it("keeps focus on Hire when a host hire is refused", async () => {
     render(<HireForm {...base} side onHireHost={vi.fn(async () => { throw new ApiError(400, "folder_outside_home"); })} />);
     await screen.findByTestId("hire-provider");
     fireEvent.click(screen.getByTestId("hire-where-host").querySelector("input")!);
@@ -22,7 +24,8 @@ describe("Hire dialog focus", () => {
     screen.getByTestId("hire-submit").focus();
     fireEvent.click(screen.getByTestId("hire-submit"));
     const err = await screen.findByTestId("hire-host-error");
-    await waitFor(() => expect(err).toHaveFocus());
+    await waitFor(() => expect(screen.getByTestId("hire-submit")).toHaveFocus());
+    expect(screen.getByTestId("hire-submit").getAttribute("aria-describedby")).toContain(err.id);
   });
   it("moves focus to the session list after Retry, or to the message shown instead", async () => {
     let calls = 0;
@@ -30,7 +33,7 @@ describe("Hire dialog focus", () => {
       calls += 1;
       if (calls === 1) throw new Error("down");
       if (calls === 2) return [];
-      return [{ name: "work", windows: 1, attached: false, folder: "/Users/me/work", command: "claude" }];
+      return [{ name: "work", windows: 1, attached: false, folder: "~/work", command: "claude" }];
     });
     render(<HireForm {...base} side onHireHost={vi.fn(async () => undefined)} onLinkHost={vi.fn(async () => undefined)} loadTmuxSessions={load} />);
     await screen.findByTestId("hire-provider");
@@ -43,7 +46,7 @@ describe("Hire dialog focus", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
   it("leaves focus alone when the sessions load without a Retry", async () => {
-    const load = vi.fn(async () => [{ name: "work", windows: 1, attached: false, folder: "/Users/me/work", command: "claude" }]);
+    const load = vi.fn(async () => [{ name: "work", windows: 1, attached: false, folder: "~/work", command: "claude" }]);
     render(<HireForm {...base} side onHireHost={vi.fn(async () => undefined)} onLinkHost={vi.fn(async () => undefined)} loadTmuxSessions={load} />);
     await screen.findByTestId("hire-provider");
     const radio = screen.getByTestId("hire-where-link").querySelector("input")!;

@@ -15,9 +15,11 @@ export function canMaskText(): boolean {
 
 export function clearSecret(ref: RefObject<HTMLInputElement | null>): void { if (ref.current) ref.current.value = ""; }
 
-export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disabled = false, invalid = false, autoFocus = false }: {
+export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disabled = false, invalid = false, autoFocus = false, errorId }: {
   inputRef: RefObject<HTMLInputElement | null>; onFilled: (filled: boolean) => void; onEscape?: (() => void) | undefined; label: string; testId: string;
   disabled?: boolean; invalid?: boolean; autoFocus?: boolean;
+  /** #218: the id of the error shown under the field, read with it while `invalid`. [automapal-orcie-fe] */
+  errorId?: string | undefined;
 }) {
   const masked = useMemo(canMaskText, []);
   // Leaving the page (or closing the card) empties the field. The element is taken here because React has already cleared
@@ -30,7 +32,7 @@ export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disab
   return (
     <>
     <span id={hintId} className="sr-only">{tr("secret.hiddenHint")}</span>
-    <input ref={inputRef} aria-describedby={hintId} data-testid={testId} aria-label={label} className={masked ? "secret-input masked" : "secret-input"}
+    <input ref={inputRef} aria-describedby={invalid && errorId ? `${hintId} ${errorId}` : hintId} data-testid={testId} aria-label={label} className={masked ? "secret-input masked" : "secret-input"}
       type={masked ? "text" : "password"} autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"
       data-1p-ignore="true" data-lpignore="true" data-form-type="other" disabled={disabled} aria-invalid={invalid}
       autoFocus={autoFocus} onChange={(e) => onFilled(e.target.value.trim() !== "")} onKeyDown={key} />

@@ -168,7 +168,7 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
       <div className="provider-signin openai-signin" data-testid={`provider-signin-flow-${provider.id}`} onKeyDown={onEscape(() => void cancel())}>
         <p className="provider-step-lead">{tr("settings.providers.chatgpt.lead", { time: timeOf(flow.expiresAt) })}</p>
         <p className="provider-code-row">
-          <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`} aria-label={shown ? undefined : tr("settings.providers.chatgpt.codeHidden")}>{shown ? flow.userCode : "••••-•••••"}</code>
+          <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`} >{shown ? flow.userCode : <><span aria-hidden="true">••••-•••••</span><span className="sr-only">{tr("settings.providers.chatgpt.codeHidden")}</span></>}</code>
           <button type="button" className="link" data-testid={`provider-signin-show-${provider.id}`} onClick={() => setShown((s) => !s)}>{tr(shown ? "settings.providers.chatgpt.hideCode" : "settings.providers.chatgpt.showCode")}</button>
         </p>
         <div className="row"><button type="button" className="primary" data-testid={`provider-signin-go-${provider.id}`} onClick={go}>{tr("settings.providers.chatgpt.go")}</button></div>
@@ -178,7 +178,8 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
           <li>{rich(tr("settings.providers.chatgpt.step3"), { state: <strong>{tr("settings.providers.state.signedIn")}</strong> })}</li>
         </ol>
         <p className="admin-sub">{rich(tr("settings.providers.chatgpt.otherDevice"), { link: <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer" data-testid={`provider-signin-link-${provider.id}`}>{flow.verificationUrl.replace(/^https:\/\//, "")}</a> })}{" "}
-          <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>{tr(copied ? "common.copied" : "settings.providers.chatgpt.copyCode")}</button></p>
+          <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>{tr(copied ? "common.copied" : "settings.providers.chatgpt.copyCode")}</button>
+          <span className="sr-only" role="status" data-testid={`provider-signin-copied-${provider.id}`}>{copied ? tr("common.copied") : ""}</span></p>
         <p className="admin-sub" role="status" data-testid={`provider-signin-waiting-${provider.id}`}>{tr("settings.providers.chatgpt.waiting")}</p>
         <button type="button" data-testid={`provider-signin-cancel-${provider.id}`} onClick={() => void cancel()}>{tr("settings.providers.cancel")}</button>
       </div>
@@ -209,7 +210,8 @@ function CopyCommand({ cmd, testId }: { cmd: string; testId: string }) {
     <span className="so-cmd"><code data-testid={`${testId}-cmd`}>{cmd}</code>
       <button type="button" className="so-copy" data-testid={`${testId}-copy`}
         onClick={() => { copyText(cmd).then(() => setCopied("yes"), () => setCopied("no")).finally(() => setTimeout(() => setCopied(""), 2000)); }}>
-        {tr(copied === "yes" ? "common.copied" : "common.copy")}</button></span>
+        {tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
+      <span className="sr-only" role="status" data-testid={`${testId}-copied`}>{copied === "yes" ? tr("common.copied") : ""}</span></span>
   );
 }
 
@@ -265,12 +267,12 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
         <li data-testid="claude-step-token">{rich(tr("settings.providers.claude.run"), { cmd: <CopyCommand cmd={CLAUDE_TOKEN_COMMAND} testId="claude-setup-token" /> })}</li>
         <li>{rich(tr("settings.providers.claude.paste"), { prefix: <code>{CLAUDE_TOKEN_PREFIX}</code> })}</li>
       </ol>
-      <SecretInput testId="claude-token" label={tr("settings.providers.claude.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} autoFocus />
+      <SecretInput testId="claude-token" label={tr("settings.providers.claude.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} errorId="claude-signin-error" autoFocus />
       <div className="row">
         <button type="button" className="primary" data-testid="claude-token-save" disabled={!filled && !busy} aria-disabled={busy} onClick={() => void send()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
         <button type="button" data-testid="claude-token-cancel" aria-disabled={busy} onClick={close}>{tr("settings.providers.cancel")}</button>
       </div>
-      {error ? <p className="error" role="alert" data-testid="claude-signin-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id="claude-signin-error" data-testid="claude-signin-error">{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.claude.privacy")}</p>
     </div>
   );
@@ -340,12 +342,12 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut, label }: { api: Api
         <li>{rich(tr("settings.providers.gemini.step1"), { link: <a href={url} target="_blank" rel="noopener noreferrer" data-testid="gemini-signin-open">{tr("settings.providers.gemini.openLink")}</a> })}</li>
         <li>{tr("settings.providers.gemini.step2")}</li>
       </ol>
-      <SecretInput testId="gemini-code" label={tr("settings.providers.gemini.label")} inputRef={field} onFilled={setFilled} onEscape={() => void cancel()} disabled={busy} invalid={error !== undefined} />
+      <SecretInput testId="gemini-code" label={tr("settings.providers.gemini.label")} inputRef={field} onFilled={setFilled} onEscape={() => void cancel()} disabled={busy} invalid={error !== undefined} errorId="gemini-signin-error" />
       <div className="row">
         <button type="button" className="primary" data-testid="gemini-code-save" disabled={!filled && !busy} aria-disabled={busy} onClick={() => void finish()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
         <button type="button" data-testid="gemini-signin-cancel" aria-disabled={busy} onClick={() => void cancel()}>{tr("settings.providers.cancel")}</button>
       </div>
-      {error ? <p className="error" role="alert" data-testid="gemini-signin-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id="gemini-signin-error" data-testid="gemini-signin-error">{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.gemini.privacy")}</p>
     </div>
   );
