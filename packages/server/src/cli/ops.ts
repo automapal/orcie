@@ -50,6 +50,11 @@ export interface Deps {
   readonly root: string;
   /** An installed release package: already built, so setup builds only the agent image. */
   readonly prebuilt?: boolean;
+  /**
+   * #643 [automapal-orcie-be-4]: the folder images are built in (the Dockerfiles and what they COPY), when it isn't root: the
+   * single binary's, which it writes from its assets (imageContextOf). Absent: root.
+   */
+  readonly imageContext?: string;
   /** A release package built for tests (a TEST-BUILD file beside RELEASE): only such a package may run fake mode (QA, D86). */
   readonly testBuild?: boolean;
   readonly dataDir: string;
@@ -192,12 +197,14 @@ export async function imageBuild(d: Deps, image: string): Promise<string | undef
  * Owner #579/#581: one image for this build, the fastest way there is. An image already here with this build's label is kept
  * (a second setup, or `up` after a failed start, builds nothing). Else a release pulls its prebuilt image from `d.imageRegistry`
  * and keeps it only when its label is this build (the server refuses others anyway). Else it builds here, as before.
- * Lead #370 [automapal-orcie-be-4]: the single binary (`d.bundled`) has no packages/ to build from, so there it says plainly the
- * prebuilt image couldn't be pulled instead of running a `docker build` that fails on Docker's lstat error.
+ * Lead #370/#375 [automapal-orcie-be-4]: the single binary (`d.bundled`) builds in `d.imageContext` when it has one (its assets,
+ * ORCIE_IMAGE_CONTEXT); when that folder has no `file` either, it says plainly the prebuilt image couldn't be pulled instead of
+ * running a `docker build` that fails on Docker's lstat error.
  * `how`: what happened, for the log and tests.
  */
 export async function obtainImage(d: Deps, file: string, tag: string, label: readonly string[]): Promise<{ ok: boolean; how: "kept" | "pulled" | "built" | "failed" }> {
   if (d.buildId && (await imageBuild(d, tag)) === d.buildId) return { ok: true, how: "kept" };
+  const cantBuild = d.bundled === true && !existsSync(join(d.imageContext ?? d.root, file));
   if (d.buildId && d.imageRegistry) {
     const remote = `${d.imageRegistry}/${tag}`;
     d.log(`Downloading ${tag} (prebuilt for this release)...`);
@@ -206,15 +213,17 @@ export async function obtainImage(d: Deps, file: string, tag: string, label: rea
       await d.run("docker", ["image", "rm", remote]); // only the registry name; the image stays under `tag`
       return { ok: true, how: "pulled" };
     }
-    if (!d.bundled) d.log(`The prebuilt ${tag} isn't available; building it here instead (this takes a few minutes).`);
+    if (!cantBuild) d.log(`The prebuilt ${tag} isn't available; building it here instead (this takes a few minutes).`);
   }
-  if (d.bundled) {
+  if (cantBuild) {
     d.log(d.buildId && d.imageRegistry
       ? `Couldn't pull the prebuilt ${tag} from ${d.imageRegistry}, and this install (the single binary) can't build images itself. Check that this machine can reach ${d.imageRegistry}, then run setup again.`
-      : `Couldn't pull the prebuilt ${tag}: no image registry is set (ORCIE_IMAGE_REGISTRY), and this install (the single binary) can't build images itself.`);
+      : !d.imageRegistry
+        ? `Couldn't pull the prebuilt ${tag}: no image registry is set (ORCIE_IMAGE_REGISTRY), and this install (the single binary) can't build images itself.`
+        : `There's no prebuilt ${tag} for this package (it has no release build id), and this install (the single binary) can't build images itself.`);
     return { ok: false, how: "failed" };
   }
-  const r = await d.run("docker", ["build", "-f", file, "-t", tag, ...label, "."], { cwd: d.root, inherit: true });
+  const r = await d.run("docker", ["build", "-f", file, "-t", tag, ...label, "."], { cwd: d.imageContext ?? d.root, inherit: true });
   return r.code === 0 ? { ok: true, how: "built" } : { ok: false, how: "failed" };
 }
 
