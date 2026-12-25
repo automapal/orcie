@@ -331,6 +331,40 @@ describe("D117 sudo orcie uninstall --server", () => {
     expect(ok.files.has(`${SERVER_DATA}/orcie.db`)).toBe(false);
     expect(ok.ran).toContain("userdel orcie");
   });
+  // #190 [automapal-orcie-be-4]: the agents' containers, networks and volumes (this install's namespace and label only) go
+  // too, after the unit has stopped; before, they outlived uninstall and --purge, and an `unless-stopped` one came back.
+  const withAgents = () => {
+    const w = world({ files: { [SERVER_ENV_FILE]: serverEnvFile(8088), [SERVER_UNIT_FILE]: "u", [`${SERVER_DATA}/settings.json`]: JSON.stringify({ dockerNamespace: "abc123" }) } });
+    const base = w.io.run;
+    (w.io as { run: ServerIo["run"] }).run = async (cmd, args, opts) => {
+      const r = await base(cmd, args, opts);
+      if (!cmd.endsWith("/docker")) return r;
+      const a = args.join(" ");
+      const label = "label=com.automapal.orcie.workspace=abc123";
+      if (a.startsWith("ps --all --filter") && a.includes(label)) return { ...r, stdout: "c0ffee\n" };
+      if (a.startsWith("network ls") && a.includes(label)) return { ...r, stdout: "n0ffee\n" };
+      if (a.startsWith("volume ls") && a.includes(label)) return { ...r, stdout: "orcie-abc123-v\n" };
+      if (args.includes("inspect")) return { ...r, stdout: "abc123\n" };
+      return r;
+    };
+    return w;
+  };
+  it("#190 removes this install's agent containers, networks and volumes, with and without --purge", async () => {
+    for (const purge of [false, true]) {
+      const w = withAgents(); (w.io as { ask: ServerIo["ask"] }).ask = async () => "orcie";
+      expect(await serverUninstall(w.io, { purge })).toBe(0);
+      const at = (l: string) => w.ran.findIndex((c) => c.endsWith(l));
+      expect(at("docker rm --force c0ffee")).toBeGreaterThan(at("systemctl disable --now orcie.service"));
+      expect(at("docker network rm n0ffee")).toBeGreaterThan(-1);
+      expect(at("docker volume rm orcie-abc123-v")).toBeGreaterThan(-1);
+      expect(w.out.join("\n")).toMatch(/removed 1 agent container\(s\), 1 network\(s\), 1 volume\(s\)/);
+    }
+  });
+  it("#190 touches no Docker object where the install never recorded a namespace", async () => {
+    const w = installed();
+    expect(await serverUninstall(w.io)).toBe(0);
+    expect(w.ran.some((c) => /docker (rm|network|volume|ps)/.test(c))).toBe(false);
+  });
   it("is refused without root and where nothing is installed", async () => {
     expect(await serverUninstall(world({ uid: 1000 }).io)).toBe(1);
     expect(await serverUninstall(world().io)).toBe(1);

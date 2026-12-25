@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256 } from "./vm-harden.js";
 import { dirname } from "node:path";
 import { NO_LAN_INTERFACE } from "../domain/lan-net.js";
+import { createDockerRuntime } from "../adapters/docker-runtime.js";
 
 export const SERVER_USER = "orcie";
 /** The service user's home and state root (0700). The data folder and the config folder (the server key) are siblings in it:
@@ -306,6 +307,11 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
   return 0;
 }
 
+/** The server's Docker namespace (D48) from its settings, or undefined when it never ran in Docker mode (no containers to find). */
+function serverNamespace(io: ServerIo): string | undefined {
+  try { const n = (JSON.parse(io.read(`${SERVER_DATA}/settings.json`) ?? "") as { dockerNamespace?: unknown }).dockerNamespace; return typeof n === "string" && /^[a-z0-9]{1,40}$/.test(n) ? n : undefined; } catch { return undefined; }
+}
+
 export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}): Promise<number> {
   const io = onSystemPath(given);
   const say = io.log;
@@ -320,6 +326,14 @@ export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}):
     await io.run("systemctl", ["disable", "--now", "orcie.service"]);
     io.remove(SERVER_UNIT_FILE); say(`removed ${SERVER_UNIT_FILE}`);
     await io.run("systemctl", ["daemon-reload"]);
+  }
+  // #190 [automapal-orcie-be-4]: stopping the unit leaves the agents' containers (the server's stop never ends them, and an
+  // `unless-stopped` one comes back with Docker), so they go here, as `orcie uninstall` step 1 does: by this install's
+  // namespace (D48, which `up` writes into the settings) and its label only, after the watchdog has stopped.
+  const ns = serverNamespace(io);
+  if (ns !== undefined) {
+    const r = await createDockerRuntime({ workspaceId: ns, exec: (argv) => io.run("docker", argv) }).removeWorkspace?.().catch(() => undefined);
+    say(r ? `removed ${r.containers} agent container(s), ${r.networks} network(s), ${r.volumes} volume(s)` : "Docker didn't answer, so the agents' containers are left as they are.");
   }
   if (io.exists(SERVER_ENV_FILE)) { io.remove(SERVER_ENV_FILE); say(`removed ${SERVER_ENV_FILE}`); }
   if (flags.purge === true) {
