@@ -5,7 +5,7 @@
 import { InviteSection } from "./PeerInvites";
 import { RoomApplyForm } from "./RoomApply";
 import { copyText } from "./copyText";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { decodePairingCode, NAME_DOMAIN, parseRelayAddress, PEER_LIMITS, type CodeStateView, type PeerView, type PendingCodeView } from "./contract";
 import { QrCode } from "./QrCode";
@@ -107,14 +107,15 @@ export function CodePanel({ api, made, onAccepted, onClose, onFail, pollMs = 200
   async function copy() {
     try { await copyText(made.code); setCopied("yes"); } catch { setCopied("no"); }
   }
+  const codeId = useId(); // #337 [automapal-orcie-fe-2]: the code as text describes the QR code
   return (
     <div className="pair-panel" data-testid="pair-code-panel">
       {shown === "waiting" || shown === "accepted" ? (
         <>
           <p>{rich(tr("settings.pairing.code.how", { count: Math.round(PEER_LIMITS.codeTtlMs / 60_000) }), { enter: <b>{tr("settings.pairing.enter")}</b> })}</p>
-          <div className="pair-qr" data-testid="pair-qr"><QrCode text={made.code} label={tr("settings.pairing.code.qr")} size={220} /></div>
+          <div className="pair-qr" data-testid="pair-qr"><QrCode text={made.code} label={tr("settings.pairing.code.qr")} size={220} describedBy={codeId} /></div>
           <div className="pair-code-row">
-            <code className="pair-code" data-testid="pair-code">{made.code}</code>
+            <code className="pair-code" data-testid="pair-code" id={codeId}>{made.code}</code>
             <button type="button" data-testid="pair-code-copy" onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
           </div>
           {copied === "no" ? <p className="error" role="alert" data-testid="pair-copy-failed">{tr("settings.pairing.code.copyFailed")}</p> : null}

@@ -1658,7 +1658,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               <div className="plan-bar" data-testid="plan-bar"><span>{tr(hirePlan ? "app.plan.ready" : "app.plan.open")}</span>
                 <button type="button" className="primary" data-testid="plan-open" onClick={() => { setPlanHidden(false); focusAfterHire("[data-testid=hire-plan] [data-testid=hire-name]"); }}>{tr("app.plan.show")}</button></div>
             ) : null}
-            {workingAgents.length > 0 ? <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
+            {/* #337 [automapal-orcie-fe-2]: the typing status stays mounted so it never re-reads a line it just said. */}
+            {workingAgents.length > 0 ? <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} /> : null}
+            <TypingIndicator agentIds={workingAgents.length > 0 ? [] : typingNow} names={agentNames} />
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView}
               composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" composerId="message-box" mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
