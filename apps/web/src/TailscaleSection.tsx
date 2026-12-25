@@ -49,9 +49,9 @@ export function TailscaleSection({ api, onSignedOut }: { api: Api; onSignedOut: 
       : <div data-testid="tailscale-on">
         {ts.funnel ? <p className="error" role="alert" data-testid="tailscale-funnel">{TAILSCALE_TEXT.funnel}</p> : null}
         {ts.statusUnknown ? <p className="error" role="alert" data-testid="tailscale-status-unknown">{TAILSCALE_TEXT.statusUnknown}</p> : null}
-        {ts.pointsHere === false ? <p className="error" data-testid="tailscale-not-here">{TAILSCALE_TEXT.notHere}</p> : null}
+        {ts.pointsHere === false ? <p className="error" role="alert" data-testid="tailscale-not-here">{TAILSCALE_TEXT.notHere}</p> : null}
         {ts.name ? <><p>{TAILSCALE_TEXT.on}</p><ul className="lan-list"><li><code data-testid="tailscale-name">{`https://${ts.name}`}</code></li></ul></> : null}
-        {ts.lockedUntil ? <p className="error" data-testid="tailscale-locked">{TAILSCALE_TEXT.locked(ts.lockedUntil)}</p> : null}
+        {ts.lockedUntil ? <p className="error" role="alert" data-testid="tailscale-locked">{TAILSCALE_TEXT.locked(ts.lockedUntil)}</p> : null}
         <p className="admin-sub" data-testid="tailscale-how">{TAILSCALE_TEXT.how}</p>
       </div>}
   </section>;
