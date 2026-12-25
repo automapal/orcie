@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { orcieCmd, buildingMark, checkPrerequisites, down, drainServer, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../../src/cli/ops.js";
+import { orcieCmd, buildingMark, checkPrerequisites, down, drainServer, imagesCommand, imagesFor, reinstallLine, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { mirrorsFromEnv, NODE_IMAGE_DIGEST } from "../../src/cli/mirrors.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
@@ -853,6 +853,16 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     const clone2 = world();
     expect(await up(clone2.deps)).toBe(0);
     expect(clone2.logs.join("\n")).toMatch(/Warning: can't tell which build/);
+  });
+  it("#643 [automapal-orcie-be-4]: the damaged-install line names brew only on a Mac, install.sh on Linux (sudo for the service)", async () => {
+    const env = (platform: string) => ({ platform, host: { cpus: 4, memGiB: 16 }, home: "/nonexistent", path: "", exists: () => false });
+    expect(reinstallLine({ engineEnv: env("darwin") })).toBe("Reinstall Orcie (brew reinstall --cask automapal/tap/orcie).");
+    expect(reinstallLine({ engineEnv: env("linux") })).toBe("Reinstall Orcie (curl -fsSL https://orcie.automapal.com/releases/install.sh | sh).");
+    expect(reinstallLine({ engineEnv: env("linux"), serverMode: true })).toBe("Reinstall Orcie (curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh).");
+    const rel = world({ prebuilt: true, engineEnv: env("linux") });
+    expect(await setup(rel.deps)).toBe(1);
+    expect(rel.logs.join("\n")).toMatch(/install is damaged.*install\.sh \| sh\)/);
+    expect(rel.logs.join("\n")).not.toMatch(/brew/);
   });
   it("#453: when the restart fails after the drain (down can't stop the server), up ends the drain again", async () => {
     const { w } = labelled({});
