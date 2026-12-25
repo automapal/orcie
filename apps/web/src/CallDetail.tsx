@@ -1,6 +1,6 @@
 // D77: a tool call's input and output, fetched only when the owner asks for them. Everything here is plain text in a <pre>
 // (never markdown, links or HTML): it is what a tool or a web page said, not something Orcie checked.
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { copyText } from "./copyText";
 import { SignedOutError, type ActivityDetail } from "./api";
 import { t, useT } from "./i18n";
@@ -38,37 +38,57 @@ function Block({ which, text, size, cut, lines, testId }: { which: "input" | "ou
   const label = tr(which === "input" ? "call.input" : "call.output");
   const [all, setAll] = useState(false);
   const [copied, setCopied] = useState<"" | "yes" | "no">("");
-  if (text === null) {
-    return <div className="call-block" data-testid={testId}><b>{label}</b> <span className="muted">{size > 0 ? tr("call.notShown", { size: bytes(size) }) : tr("call.nothing")}</span></div>;
-  }
-  const body = which === "input" ? prettyInput(text) : text;
+  const ids = useId();
+  const labelId = `${ids}-label`, preId = `${ids}-pre`;
+  const pre = useRef<HTMLPreElement>(null);
+  // #313 [automapal-orcie-fe-2]: a <pre> that scrolls (past its max height) takes a Tab stop, so a keyboard user can scroll it
+  // (axe scrollable-region-focusable); one that fits doesn't add a stop.
+  const [scrolls, setScrolls] = useState(false);
+  const body = text === null ? "" : which === "input" ? prettyInput(text) : text;
   const rows = body.split("\n");
   const long = rows.length > lines;
   const shown = long && !all ? rows.slice(0, lines).join("\n") : body;
+  useLayoutEffect(() => {
+    const el = pre.current;
+    if (!el) return;
+    const check = () => setScrolls(el.scrollHeight > el.clientHeight + 1);
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, [shown]);
+  if (text === null) {
+    return <div className="call-block" data-testid={testId}><b>{label}</b> <span className="muted">{size > 0 ? tr("call.notShown", { size: bytes(size) }) : tr("call.nothing")}</span></div>;
+  }
   async function copy() {
     try { await copyText(body); setCopied("yes"); } catch { setCopied("no"); }
     setTimeout(() => setCopied(""), 2000);
   }
+  const copyWords = tr(copied === "yes" ? "common.copied" : copied === "no" ? "call.copyFailed" : "common.copy");
   return (
     <div className="call-block" data-testid={testId}>
       <div className="call-block-head">
-        <b>{label}</b>
-        <button type="button" className="call-copy" data-testid={`${testId}-copy`} onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : copied === "no" ? "call.copyFailed" : "common.copy")}</button>
+        <b id={labelId}>{label}</b>
+        {/* #313: "Copy" says which block it copies; a screen reader hears "Copied" / "Couldn't copy" from the status. */}
+        <button type="button" className="call-copy" data-testid={`${testId}-copy`} aria-describedby={labelId} onClick={() => void copy()}>{copyWords}</button>
+        <span className="sr-only" role="status" data-testid={`${testId}-copy-status`}>{copied ? copyWords : ""}</span>
       </div>
-      <pre className="call-pre">{shown}</pre>
-      {long ? <button type="button" className="gs-link call-more" data-testid={`${testId}-more`} onClick={() => setAll(!all)}>{all ? tr("call.less") : tr("call.all", { count: rows.length })}</button> : null}
+      <pre className="call-pre" id={preId} ref={pre} tabIndex={scrolls ? 0 : undefined} data-testid={`${testId}-pre`}>{shown}</pre>
+      {long ? <button type="button" className="gs-link call-more" data-testid={`${testId}-more`} aria-expanded={all} aria-controls={preId} aria-describedby={labelId} onClick={() => setAll(!all)}>{all ? tr("call.less") : tr("call.all", { count: rows.length })}</button> : null}
       {cut ? <p className="muted call-cut" data-testid={`${testId}-cut`}>{tr(which === "input" ? "call.cut.input" : "call.cut.output", { size: bytes(size) })}</p> : null}
     </div>
   );
 }
 
 /** The "Input and output" button under one call, and what it opens. Renders nothing when there is no detail to fetch. */
-export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut }: { id: number | string; tool: string; hasDetail: boolean | undefined; tainted: boolean | undefined; onSignedOut?: () => void }) {
+export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut, describedBy }: { id: number | string; tool: string; hasDetail: boolean | undefined; tainted: boolean | undefined; onSignedOut?: () => void; describedBy?: string }) {
   const tr = useT();
   const warn = tainted === true && !useContext(RelaxedHere);
   const load = useContext(DetailLoader);
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<{ kind: "idle" } | { kind: "loading" } | { kind: "none" } | { kind: "error" } | { kind: "ok"; d: ActivityDetail }>({ kind: "idle" });
+  const bodyId = useId();
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   if (!load || !hasDetail) return null;
   async function fetchIt() {
     setState({ kind: "loading" });
@@ -85,16 +105,30 @@ export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut }: { id: 
     setOpen(next);
     if (next && (state.kind === "idle" || state.kind === "error")) void fetchIt();
   }
+  // #313 [automapal-orcie-fe-2]: Esc anywhere in an open detail (or on its button) closes it and puts focus on the button. It
+  // marks the key handled, so the list of calls around it (and a thread panel) doesn't also close.
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== "Escape" || !open || e.defaultPrevented) return;
+    e.preventDefault();
+    setOpen(false);
+    toggleRef.current?.focus();
+  }
+  // Try again unmounts itself; focus moves to the detail box (which then shows Loading, the result or the error) instead of
+  // dropping to the page.
+  function retry() {
+    bodyRef.current?.focus();
+    void fetchIt();
+  }
   return (
-    <div className="call-detail-wrap">
-      <button type="button" className="gs-link call-toggle" data-testid="call-detail-toggle" aria-expanded={open} onClick={toggle}>
+    <div className="call-detail-wrap" onKeyDown={onKey}>
+      <button type="button" ref={toggleRef} className="gs-link call-toggle" data-testid="call-detail-toggle" aria-expanded={open} aria-controls={open ? bodyId : undefined} aria-describedby={describedBy} onClick={toggle}>
         {tr(open ? "call.hide" : "call.show")}
       </button>
       {open ? (
-        <div className="call-detail-body" data-testid="call-detail">
-          {state.kind === "loading" ? <p className="muted">{tr("common.loading")}</p> : null}
+        <div className="call-detail-body" id={bodyId} ref={bodyRef} tabIndex={-1} data-testid="call-detail">
+          {state.kind === "loading" ? <p className="muted" role="status" data-testid="call-detail-loading">{tr("common.loading")}</p> : null}
           {state.kind === "none" ? <p className="muted" data-testid="call-detail-none">{tr("call.none")}</p> : null}
-          {state.kind === "error" ? <p className="error" role="alert" data-testid="call-detail-error">{tr("call.loadError")} <button type="button" className="gs-link" onClick={() => void fetchIt()}>{tr("call.retry")}</button></p> : null}
+          {state.kind === "error" ? <p className="error" role="alert" data-testid="call-detail-error">{tr("call.loadError")} <button type="button" className="gs-link" data-testid="call-detail-retry" onClick={retry}>{tr("call.retry")}</button></p> : null}
           {state.kind === "ok" ? (
             <>
               <p className={warn ? "call-trust warn" : "call-trust muted"} data-testid="call-detail-trust">
