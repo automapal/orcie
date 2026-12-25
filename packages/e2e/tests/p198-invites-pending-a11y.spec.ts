@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CSRF, signInAsOwner } from "./helpers";
+import { CSRF, raw, serviceToken, signInAsOwner } from "./helpers";
 
 // #198 C4 r2 a11y: the waiting unpaired invites in the RoomSharing panel (share-invite-pending rows). An axe-core run
 // (WCAG 2.0/2.1/2.2 A/AA + best-practice) over the open share dialog found 0 violations in en and zh-CN at 320, 390
@@ -8,6 +8,14 @@ import { CSRF, signInAsOwner } from "./helpers";
 
 const letters = (n = 6) => Array.from({ length: n }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 const suffix = ".user.orcie.automapal.com";
+
+// Every invite to an unpaired Orcie counts against the workspace's daily send cap (ROOM_LIMITS.pendingTotal, 50 in 24 h),
+// and other specs send invites too, so a repeated or full run filled it and seedPending got 429 pending_full. Each test
+// starts a fresh 24 h window on the server's test clock instead of depending on what ran before. [automapal-orcie-be-2]
+test.beforeEach(async () => {
+  const r = await raw("POST", "/api/test/clock", { authorization: `Bearer ${serviceToken()}` }, JSON.stringify({ advanceMs: 24 * 60 * 60_000 + 60_000 }));
+  expect(r.status).toBe(200);
+});
 
 async function seedPending(page: Page): Promise<{ room: string; ids: [string, string] }> {
   const session = await signInAsOwner(page.request);
