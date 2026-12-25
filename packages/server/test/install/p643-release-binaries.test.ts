@@ -33,6 +33,16 @@ v="$(head -1 RELEASE)"
   echo "# target=$ORCIE_SEA_TARGET"; echo "# sea-node=$("$ORCIE_SEA_NODE" -v)"; echo "# target-node=$(head -1 "$ORCIE_SEA_TARGET_NODE")"
   echo "# dist=$ORCIE_SEA_DIST"; echo "# web=$ORCIE_SEA_WEB"; echo "# release=$(tr '\\n' ' ' < RELEASE)"; } > "$1/orcie-server-$ORCIE_SEA_TARGET"
 `;
+/** curl -fsSL [--proto P] -o OUT URL for file:// URLs only, as curl -f fails on a missing file; anything else is refused. [automapal-orcie-be-3] */
+const FAKE_CURL = (log: string) => `#!/bin/sh
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o|--proto) [ "$1" = -o ] && out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+case "$url" in file://*) ;; *) echo "fake curl: no network in this test: $url" >&2; exit 7 ;; esac
+echo "$url" >> "${log}"
+f="\${url#file://}"
+[ -f "$f" ] || { echo "curl: (37) Couldn't open file $f" >&2; exit 37; }
+if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
+`;
 const STEP1 = "#!/bin/sh\n# step 1: the host's server only\nmkdir -p \"$1\"; echo server > \"$1/orcie-server-linux-x64\"\n";
 
 function setup(buildSea = STUB, host = HOST) {
@@ -59,10 +69,13 @@ function setup(buildSea = STUB, host = HOST) {
   mkdirSync(fb);
   writeFileSync(join(fb, "uname"), `#!/bin/sh\ncase "$1" in -s) echo ${os === "darwin" ? "Darwin" : "Linux"} ;; -m) echo ${arch === "arm64" ? "arm64" : "x86_64"} ;; esac\n`, { mode: 0o755 });
   writeFileSync(join(fb, "codesign"), `#!/bin/sh\necho "$*" >> "${join(d, "codesign.log")}"\ncase "$*" in *"\${CODESIGN_FAILS:-^}") echo "code object is not signed at all" >&2; exit 1 ;; esac\n`, { mode: 0o755 });
+  // [automapal-orcie-be-3] and a curl that only copies file:// URLs, logging each, so the host's curl is never used: on a host
+  // without network its curl may be a shim that can't read file:// either ("curl shim: fetch failed", lead on #5063).
+  writeFileSync(join(fb, "curl"), FAKE_CURL(join(d, "curl.log")), { mode: 0o755 });
   const path = `${fb}:${process.env.PATH ?? ""}`;
   const go = (env: Record<string, string> = {}) => run("sh", [join(src, "tools/release-binaries.sh"), V, COMMIT, pkg, join(d, "bin")],
     { env: { ...process.env, PATH: path, ORCIE_NODE_DIST: `file://${join(d, "node")}`, ...env } });
-  return { d, src, pkg, nd, out: join(d, "bin"), go, codesignLog: join(d, "codesign.log") };
+  return { d, src, pkg, nd, out: join(d, "bin"), go, codesignLog: join(d, "codesign.log"), curlLog: join(d, "curl.log") };
 }
 
 /** release-brew's lines that build bin_note from bin_files: from `bin_names=""` to the `bin_note=` line. [automapal-orcie-be-2] */
@@ -96,6 +109,10 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     // The checkout's own RELEASE is put back.
     expect(readFileSync(join(s.src, "RELEASE"), "utf8")).toBe("kept\n");
     expect(existsSync(join(s.src, "RELEASE.binaries"))).toBe(false);
+    // Every download went through the test's file:// curl, none through the host's. [automapal-orcie-be-3]
+    const fetched = readFileSync(s.curlLog, "utf8").trim().split("\n");
+    expect(fetched[0]).toBe(`file://${join(s.d, "node", `v${NODE_VERSION}`, "SHASUMS256.txt")}`);
+    for (const t of ["linux-x64", "linux-arm64"]) expect(fetched).toContain(`file://${join(s.nd, `node-v${NODE_VERSION}-${t}.tar.gz`)}`);
   });
 
   it("a Node tarball that doesn't match SHASUMS256.txt: nothing made, exit 1", () => {
