@@ -139,12 +139,12 @@ printf '%s\t%s\n' install.sh "$work/install.sh" >> "$assets"
 # file as image/<path>, and image-index.json (its files, those that are runnable, and a hash of them and their modes), which
 # the binary writes to a cache folder and builds the agent images from: a binary install has no checkout.
 "$node_bin" -e '
-  const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
+  const fs = require("node:fs"), path = require("node:path");
   const [index, assets] = process.argv.slice(1);
   const { files, exec } = require(path.resolve("tools/sea-image-context.cjs")).imageContextFiles(".");
-  const h = crypto.createHash("sha256");
-  for (const f of files) { h.update(f + (exec.includes(f) ? "\0x\0" : "\0-\0")); h.update(fs.readFileSync(f)); h.update("\0"); }
-  fs.writeFileSync(index, JSON.stringify({ hash: h.digest("hex").slice(0, 16), files, exec }));
+  // the binary re-hashes its cached copy with the same function before it builds from it (#1188 QA note 1)
+  const hash = require(path.resolve("tools/sea-launcher.cjs")).imageHash(".", files, (f) => exec.includes(f));
+  fs.writeFileSync(index, JSON.stringify({ hash, files, exec }));
   fs.appendFileSync(assets, files.map((f) => "image/" + f + "\t" + path.resolve(f) + "\n").join("") + "image-index.json\t" + index + "\n");
 ' "$work/image-index.json" "$assets" || fail "the image build files could not be listed"
 "$node_bin" -e '

@@ -3,7 +3,7 @@
 // the watchdog) pass `__entry <name>` to process.execPath when that is the binary. The binary itself is built and run by
 // tools/test-build-sea.sh; this checks the pieces that decide what it runs. Step 3: the server-install part (serverPlan), the web
 // UI it writes to a cache folder (webCacheDir, extractWeb) and host agents' hooks (`__hook`).
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -19,7 +19,9 @@ const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
   serverPlan(argv: string[], f: Facts): any;
   cacheDir(kind: string, env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
   webCacheDir(env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
-  extractWeb(dir: string, files: string[], read: (rel: string) => Buffer, exec?: string[]): string;
+  extractWeb(dir: string, files: string[], read: (rel: string) => Buffer, exec?: string[], intact?: (dir: string) => boolean): string;
+  imageHash(dir: string, files: string[], isExec: (f: string) => boolean): string;
+  imageIntact(dir: string, files: string[], hash: string): boolean;
   envLines(text: string): [string, string][];
   COMMANDS: string[];
   ENTRIES: string[];
@@ -305,11 +307,54 @@ describe("the image build files the binary carries (tools/sea-image-context.cjs)
     expect(statSync(join(dir, "packages/agent/Dockerfile")).mode & 0o111).toBe(0);
     expect(readFileSync(join(dir, "packages/agent/Dockerfile"), "utf8")).toBe(readFileSync(join(root, "packages/agent/Dockerfile"), "utf8"));
   });
+  // [automapal-orcie-be-3] #1188 QA note 1: a cached copy is re-hashed against this build's before it is built from.
+  it("is written again when the cached copy is no longer this build's (edited, a file added or made runnable, a link)", () => {
+    const hash = sea.imageHash(root, files, (f) => exec.includes(f));
+    const fromRoot = (rel: string) => readFileSync(join(root, rel));
+    const intact = (d: string) => sea.imageIntact(d, files, hash);
+    const dockerfile = "packages/agent/Dockerfile";
+    const tampers: [string, (d: string) => void, (d: string) => void][] = [
+      ["edited", (d) => writeFileSync(join(d, dockerfile), "FROM evil\n"), (d) => expect(readFileSync(join(d, dockerfile), "utf8")).toBe(fromRoot(dockerfile).toString("utf8"))],
+      ["a file added", (d) => writeFileSync(join(d, "packages/agent/bin/extra"), "x"), (d) => expect(existsSync(join(d, "packages/agent/bin/extra"))).toBe(false)],
+      ["made runnable", (d) => chmodSync(join(d, dockerfile), 0o755), (d) => expect(statSync(join(d, dockerfile)).mode & 0o111).toBe(0)],
+      ["a link", (d) => { rmSync(join(d, dockerfile)); symlinkSync(join(root, dockerfile), join(d, dockerfile)); }, (d) => expect(lstatSync(join(d, dockerfile)).isSymbolicLink()).toBe(false)],
+    ];
+    for (const [what, tamper, check] of tampers) {
+      const dir = join(tmp(), "image", hash);
+      sea.extractWeb(dir, files, fromRoot, exec, intact);
+      expect(intact(dir), what).toBe(true);
+      let reads = 0;
+      sea.extractWeb(dir, files, (r) => { reads++; return fromRoot(r); }, exec, intact);
+      expect(reads, `${what}: an intact copy is used as it is`).toBe(0);
+      tamper(dir);
+      expect(intact(dir), what).toBe(false);
+      expect(sea.extractWeb(dir, files, fromRoot, exec, intact)).toBe(dir);
+      check(dir);
+      expect(intact(dir), `${what}: written again`).toBe(true);
+    }
+  });
+  it("hashes as tools/build-sea.sh's image-index.json does (it calls imageHash)", () => {
+    expect(readFileSync(join(root, "tools/build-sea.sh"), "utf8")).toContain('require(path.resolve("tools/sea-launcher.cjs")).imageHash(".", files, (f) => exec.includes(f))');
+    expect(sea.imageHash(root, ["tsconfig.base.json"], () => false)).toMatch(/^[0-9a-f]{16}$/);
+    expect(sea.imageHash(root, ["tsconfig.base.json"], () => true)).not.toBe(sea.imageHash(root, ["tsconfig.base.json"], () => false));
+  });
   it("is where setup and the server build, when the binary names it", () => {
     const has = (p: string) => p === "/c/packages/agent/Dockerfile";
     expect(imageContextOf({ ORCIE_IMAGE_CONTEXT: "/c" }, "/r", has)).toBe("/c");
     expect(imageContextOf({ ORCIE_IMAGE_CONTEXT: "/gone" }, "/r", has)).toBe("/r");
     expect(imageContextOf({}, "/r", has)).toBe("/r");
+  });
+  // [automapal-orcie-be-3] #1188 QA note 2: an ORCIE_IMAGE_CONTEXT without the Dockerfile is named, not root.
+  it("obtainImage, in the binary, names an ORCIE_IMAGE_CONTEXT that has no Dockerfile", async () => {
+    const logs: string[] = [];
+    const set = join(tmp(), "no-dockerfile");
+    mkdirSync(set);
+    const d = { root: set + "-root", bundled: true, imageContext: set + "-root", imageContextSet: set, log: (l: string) => logs.push(l), run: async () => ({ code: 1, stdout: "", stderr: "" }) } as unknown as Deps;
+    expect(await obtainImage(d, "packages/agent/Dockerfile", "t", [])).toEqual({ ok: false, how: "failed" });
+    expect(logs[0]).toContain(`ORCIE_IMAGE_CONTEXT is ${set}, which has no packages/agent/Dockerfile`);
+    logs.length = 0;
+    await obtainImage({ ...d, imageContextSet: undefined } as unknown as Deps, "packages/agent/Dockerfile", "t", []);
+    expect(logs.join("\n")).not.toContain("ORCIE_IMAGE_CONTEXT is");
   });
   it("obtainImage builds in it, and in root without one", async () => {
     const cwds: (string | undefined)[] = [];
