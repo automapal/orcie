@@ -4,7 +4,7 @@ import { flatten, neutralize, normalizeText } from "./memory-block.js";
 export const NO_REPLY = "NO_REPLY";
 const ACK_PHRASES = ["ok", "okay", "thanks", "thank you", "got it", "noted", "will do", "sounds good", "agreed"];
 
-export interface Delivered { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly parentSeq?: number; readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }> }
+export interface Delivered { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly parentSeq?: number; readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: set on a line from another Orcie (its org label); never on our own people. */ readonly senderOrg?: string }
 
 const RESERVED = ["user", "owner", "system", "platform", "you", "me", "everyone", "here"];
 const nameKey = (n: string) => n.toLowerCase().replace(/[\s_-]+/g, " ").trim();
@@ -14,17 +14,23 @@ const IMITATES = /^\s*(#\s*\d+\b|\[?\s*(user|owner|system|platform|assistant|hum
 
 /**
  * A message as the agent sees it: the real author tag (the owner is `user`; an agent whose name collides with a reserved word is
- * tagged by id). Owner text goes in as written (spec 04.7: only member and agent text is neutralised). Other text is normalised
+ * tagged by id; a line from another Orcie is `person:remote "<name> (<org>)"` or `agent:remote "<name> (<org>)"`, never `user`,
+ * its owner's included: #223). Our own owner's text goes in as written (spec 04.7: only member and agent text is neutralised). Other text is normalised
  * (every line-break kind, no control or invisible characters), neutralised, and any line imitating a speaker tag is replaced.
  * Continuation lines carry a visible marker so no line of text can start like a speaker line.
  */
 export function messageLine(m: Delivered): string {
   const reserved = RESERVED.includes(nameKey(m.senderName)) || RESERVED.includes(nameKey(m.senderName).replace(/ /g, ""));
+  // #223: a line from another Orcie (senderOrg set) is never `user`, whatever its role: only our own owners carry owner authority.
+  const owner = m.senderRole === "owner" && m.senderOrg === undefined;
+  const quoted = (s: string) => neutralize(flatten(s)).slice(0, 60).replace(/"/g, "'");
   // D115: every owner is the boss and has a name of their own. A line from a named owner says who: `user "Ann (owner)" [id p-1]`.
-  const named = m.senderRole === "owner" && m.senderName !== "Owner" ? ` "${neutralize(flatten(m.senderName)).slice(0, 60).replace(/"/g, "'")}" [id ${flatten(m.senderId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40)}]` : "";
-  const who = m.senderRole === "owner" ? `user${named}` : reserved ? `agent:${flatten(m.senderId).slice(0, 40)}` : neutralize(flatten(m.senderName)).slice(0, 60);
+  const named = owner && m.senderName !== "Owner" ? ` "${quoted(m.senderName)}" [id ${flatten(m.senderId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40)}]` : "";
+  // #223: a peer's person (its owner or a member) or agent says so, with its org: `person:remote "Owner (Beta)"`, `agent:remote "bravo (Beta)"`.
+  const remote = m.senderOrg !== undefined ? `${m.senderRole === "agent" ? "agent" : "person"}:remote "${quoted(m.senderName) || "unknown"} (${quoted(m.senderOrg) || "peer"})"` : undefined;
+  const who = remote ?? (owner ? `user${named}` : reserved ? `agent:${flatten(m.senderId).slice(0, 40)}` : neutralize(flatten(m.senderName)).slice(0, 60));
   const text = normalizeText(m.text);
-  const lines = text.split("\n").map((l) => (m.senderRole === "owner" ? l : IMITATES.test(l) ? IMITATION_PLACEHOLDER : neutralize(l)));
+  const lines = text.split("\n").map((l) => (owner ? l : IMITATES.test(l) ? IMITATION_PLACEHOLDER : neutralize(l)));
   // D63: each attached file as one line the agent can act on. The name is text from whoever posted it, so it is cleaned and
   // neutralised like any member text, whoever sent it; the id is ours (checked by pattern) and the size a number.
   for (const f of m.files ?? []) {

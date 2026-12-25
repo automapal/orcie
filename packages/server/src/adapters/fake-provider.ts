@@ -3,7 +3,8 @@ import { ProviderTurnError, type AiProvider, type CodeHostAnswer, type Connector
 
 /** The text of the last "#<seq> <author>: <text>" line of a turn prompt (indented continuation lines belong to it), else the prompt. */
 export function lastMessageText(prompt: string): string {
-  const ms = [...prompt.matchAll(/^#\d+ [^:\n]*: ([\s\S]*?)(?=\n#\d+ [^:\n]*: |$)/gm)];
+  // A tag may start with a kind, `agent:x` or `person:remote "…"` (#223), so one leading `word:` is part of the tag.
+  const ms = [...prompt.matchAll(/^#\d+ (?:[a-z]+:)?[^:\n]*: ([\s\S]*?)(?=\n#\d+ (?:[a-z]+:)?[^:\n]*: |$)/gm)];
   const last = ms[ms.length - 1];
   return last ? last[1]!.replace(/\n {4}\| /g, "\n") : prompt;
 }
