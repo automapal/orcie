@@ -14,7 +14,7 @@ import { entryName, runningAsBinary, selfArgs } from "../../src/cli/self-spawn.j
 const root = join(__dirname, "../../../..");
 type Facts = { env: Record<string, string | undefined>; uid: number; user: string; platform: string; home: string; exe: string; envFile: string | null; unitFile?: string | null; isExe?: (p: string) => boolean };
 const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
-  plan(argv: string[]): { exit: number; version?: true; err?: string } | { entry: string; args: string[]; cli: boolean } | { hook: string; args: string[] };
+  plan(argv: string[]): { exit: number; version?: true; release?: true; err?: string } | { entry: string; args: string[]; cli: boolean } | { hook: string; args: string[] };
   serverPlan(argv: string[], f: Facts): any;
   webCacheDir(env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
   extractWeb(dir: string, files: string[], read: (rel: string) => Buffer): string;
@@ -63,6 +63,10 @@ describe("the binary's arguments (tools/sea-launcher.cjs plan)", () => {
   });
   it("prints the version", () => {
     for (const a of ["--version", "-v", "version"]) expect(plan([a])).toEqual({ exit: 0, version: true });
+  });
+  it("prints its RELEASE for --release, alone (#4857: install.sh writes it beside the binary) [automapal-orcie-be-4]", () => {
+    expect(plan(["--release"])).toEqual({ exit: 0, release: true });
+    expect(plan(["--release", "x"])).toMatchObject({ exit: 2 });
   });
   it("runs the CLI for its commands, from the binary's folder, with the whole argv", () => {
     expect(plan(["up"])).toEqual({ entry: "cli/orcie", args: ["up"], cli: true });

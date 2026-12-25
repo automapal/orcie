@@ -109,6 +109,9 @@ else
 fi
 printf '%s\n' "$version" > "$work/version.txt"
 printf '%s\t%s\n' version.txt "$work/version.txt" >> "$assets"
+# A release's RELEASE ("<version>\n<commit>", full commit), which `--release` prints and install.sh writes beside the binary, so
+# its buildId is the package's. [automapal-orcie-be-4]
+if [ -f RELEASE ]; then printf '%s\n%s\n' "$v" "$c" > "$work/RELEASE"; printf '%s\t%s\n' RELEASE "$work/RELEASE" >> "$assets"; fi
 # The installer `orcie upgrade` runs; a release's is stamped with its version as scripts/package-release.sh stamps it, so an
 # upgrade never goes below it.
 if [ -f RELEASE ]; then
