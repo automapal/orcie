@@ -194,6 +194,14 @@
  "composer.mention": "Mention an agent",
  "composer.hint": "{shift}+{enter} for a new line",
  "composer.send": "Send",
+ "composer.left": {
+  "one": "{count} character left",
+  "other": "{count} characters left"
+ },
+ "composer.over": {
+  "one": "{count} character too many",
+  "other": "{count} characters too many"
+ },
  "upload.tooLarge": "Too large (25 MB at most)",
  "upload.archived": "This room is archived",
  "upload.full": "Storage is full (5 GB in total); no more files fit",
@@ -356,6 +364,7 @@
  "header.answers.many": "{count} agents answer you",
  "header.namesWorking": "{names} working",
  "header.working": "Working…",
+ "header.statusSaid": "{name}: {line}",
  "header.shared.ended": "Shared from {org} (ended)",
  "header.shared.agents": "Shared from {org} · your agents: {names}",
  "header.shared.none": "Shared from {org} · none of your agents yet",
