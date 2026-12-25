@@ -29,20 +29,20 @@ function pathWith(extra: string[] = []) {
 }
 
 /** The release's two kinds of asset: the package tarball (RELEASE + orcie) and a stand-in single binary. */
-function assets(into: string) {
+function assets(into: string, binBody = "#!/bin/sh\necho binary\n") {
   const work = tmp("p643-build-"), pkg = join(work, `orcie-${V}`);
   mkdirSync(pkg); writeFileSync(join(pkg, "RELEASE"), `${V}\n`); writeFileSync(join(pkg, "orcie"), "#!/bin/sh\necho package\n"); chmodSync(join(pkg, "orcie"), 0o755);
   mkdirSync(into, { recursive: true });
   execFileSync("tar", ["-czf", join(into, `orcie-${V}.tar.gz`), "-C", work, `orcie-${V}`]);
-  writeFileSync(join(into, BIN_NAME), "#!/bin/sh\necho binary\n");
+  writeFileSync(join(into, BIN_NAME), binBody);
   return { tgz: join(into, `orcie-${V}.tar.gz`), bin: join(into, BIN_NAME) };
 }
 
 /** A host laid out like GitHub releases; `binSum` is what the binary's .sha256 says (none: no .sha256, so no binary asset). */
-function github(o: { binSum?: "right" | "wrong" } = {}) {
+function github(o: { binSum?: "right" | "wrong"; binBody?: string } = {}) {
   const rel = tmp("p643-rel-"), d = join(rel, "download", `v${V}`);
   mkdirSync(join(rel, "latest/download"), { recursive: true }); writeFileSync(join(rel, "latest/download/LATEST"), `${V}\n`);
-  const a = assets(d);
+  const a = assets(d, o.binBody);
   writeFileSync(`${a.tgz}.sha256`, `${sha(a.tgz)}  orcie-${V}.tar.gz\n`);
   if (o.binSum) writeFileSync(`${a.bin}.sha256`, `${o.binSum === "right" ? sha(a.bin) : "0".repeat(64)}  ${BIN_NAME}\n`);
   return rel;
@@ -93,6 +93,53 @@ describe("#643 install.sh from GitHub", { timeout: 60_000 }, () => {
     expect(optedOut.status, optedOut.out).toBe(0);
     expect(optedOut.ran).toBe("package");
     expect(optedOut.out).toContain("Using the package (ORCIE_NO_BINARY is set). Note: the package is deprecated");
+  });
+});
+
+// Commander's #1106 run on plain ubuntu:24.04 [automapal-orcie-be-4]: the single binary carries Node's Linux build, which needs
+// libatomic.so.1, so install.sh runs the binary before installing it and offers libatomic1 as it does for Node. The stand-in
+// binary fails like Node does until the fake apt-get has "installed" libatomic1 (a marker file).
+describe("#643 install.sh: a single binary that can't start here", { timeout: 60_000 }, () => {
+  const LIBATOMIC = "error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory";
+  function needsLibatomic() {
+    const d = tmp("p643-lib-"), marker = join(d, "libatomic"), log = join(d, "apt.log"), fb = join(d, "fakebin");
+    const binBody = `#!/bin/sh\n[ -f "${marker}" ] || { echo "$0: ${LIBATOMIC}" >&2; exit 127; }\necho binary\n`;
+    mkdirSync(fb);
+    return { marker, log, fb, binBody, apt: (body: string) => writeFileSync(join(fb, "apt-get"), `#!/bin/sh\necho "$*" >> "${log}"\n${body}`, { mode: 0o755 }) };
+  }
+  const withFake = (fb: string, env: Record<string, string>) => ({ ...env, PATH: `${fb}:${pathWith()}` });
+
+  it("installs libatomic1 with apt (--yes), then the binary, which runs", () => {
+    const l = needsLibatomic();
+    l.apt(`[ "$1 $3" = "install libatomic1" ] && : > "${l.marker}"\n`);
+    const r = install(withFake(l.fb, { ORCIE_RELEASES: github({ binSum: "right", binBody: l.binBody }) }));
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(l.log, "utf8")).toBe("install -y libatomic1\n");
+    expect(r.out).toContain("Orcie's single binary needs libatomic1; installing it.");
+    expect(r.ran).toBe("binary");
+  });
+
+  it("apt's lists empty (a fresh container): apt-get update, then the install again", () => {
+    const l = needsLibatomic();
+    const updated = `${l.marker}.lists`;
+    l.apt(`case "$1" in update) : > "${updated}" ;; install) [ -f "${updated}" ] || { echo "E: Unable to locate package libatomic1" >&2; exit 100; }; : > "${l.marker}" ;; esac\n`);
+    const r = install(withFake(l.fb, { ORCIE_RELEASES: github({ binSum: "right", binBody: l.binBody }) }));
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(l.log, "utf8")).toBe("install -y libatomic1\nupdate\ninstall -y libatomic1\n");
+    expect(r.ran).toBe("binary");
+  });
+
+  it("a binary that still can't start: exit 1, nothing installed, and it says why", () => {
+    const l = needsLibatomic();
+    l.apt("exit 0\n"); // "installs" nothing that helps
+    const r = install(withFake(l.fb, { ORCIE_RELEASES: github({ binSum: "right", binBody: l.binBody }) }));
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain(`orcie install: the single binary doesn't run here: `);
+    expect(r.out).toContain("libatomic.so.1: cannot open shared object file");
+    expect(r.out).toContain("Nothing installed.");
+    expect(r.ran).toBeUndefined();
+    expect(existsSync(join(r.home, "install", "releases", V))).toBe(false);
+    expect(existsSync(join(r.home, "install", "releases", `${V}.new`))).toBe(false);
   });
 });
 
