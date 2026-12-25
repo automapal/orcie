@@ -136,12 +136,6 @@ function cacheDir(kind, env, platform, home, hash) {
 function webCacheDir(env, platform, home, hash) { return cacheDir("web", env, platform, home, hash); }
 
 /**
- * Writes the files (relative paths; read(rel) gives a file's bytes) to dir once and returns dir. A folder that is there and
- * complete (its .complete mark) is used as is, if it is this user's; it is written whole in a temporary folder beside it and
- * renamed into place, so a server never serves half a UI, and two servers writing it at once both end with the same folder.
- * exec: the files written runnable (0755), as the image build context's scripts are in the checkout.
- */
-/**
  * #191 QA-1 [automapal-orcie-be]: whether a folder (its stat) lets another user rename or remove what is in it: writable by others,
  * or by its group when it isn't this user's own folder and group (a umask 002 home makes ~/.cache 775, which is fine), unless sticky.
  */
@@ -151,6 +145,12 @@ function openToOthers(st, uid, gid) {
   return (st.mode & 0o020) !== 0 && !(st.uid === uid && st.gid === gid);
 }
 
+/**
+ * Writes the files (relative paths; read(rel) gives a file's bytes) to dir once and returns dir. A folder that is there and
+ * complete (its .complete mark) is used as is, if it is this user's; it is written whole in a temporary folder beside it and
+ * renamed into place, so a server never serves half a UI, and two servers writing it at once both end with the same folder.
+ * exec: the files written runnable (0755), as the image build context's scripts are in the checkout.
+ */
 function extractWeb(dir, files, read, exec = []) {
   const fs = require("node:fs");
   const { dirname, join, isAbsolute, normalize, sep } = require("node:path");
