@@ -132,3 +132,25 @@ describe("C2 peer listener default host: Tailscale fallback", () => {
     expect(defaultPeerHost({ ORCIE_LAN_PORT: "7794" }, { tailscale0: [v4("100.128.0.1"), v4("100.63.255.255"), v4("100.64.0.9", "255.192.0.0", true)] })).toBe("127.0.0.1");
   });
 });
+
+// #223: the automatic peer address is the LAN or Tailscale one, never loopback or a Docker bridge, whatever order the OS lists
+// the interfaces in (Linux lists lo and docker0 before eth0). [automapal-orcie-be]
+describe("C2 peer listener default host: never loopback or docker0", () => {
+  const on = { ORCIE_LAN_PORT: "7794" };
+  const LO: Ifaces[string] = [v4("127.0.0.1", "255.0.0.0", true), v4("127.0.0.53", "255.0.0.0"), v6("::1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true)];
+  const DOCKER: Ifaces = { docker0: [v4("172.17.0.1", "255.255.0.0")], "br-9f3c": [v4("172.18.0.1", "255.255.0.0")], veth12ab: [v4("169.254.3.4", "255.255.0.0")] };
+  it("picks the LAN address when lo and docker0 come first", () => {
+    for (const lan of ["eth0", "enp3s0", "wlan0", "wlp2s0"]) {
+      const ifaces: Ifaces = { lo: LO, ...DOCKER, [lan]: [v4("192.168.1.30")], tailscale0: [v4("100.101.7.3", "255.255.255.255")] };
+      expect(defaultPeerHost(on, ifaces)).toBe("192.168.1.30");
+    }
+  });
+  it("picks the Tailscale address on a machine whose only other network is Docker", () => {
+    expect(defaultPeerHost(on, { lo: LO, ...DOCKER, tailscale0: [v4("100.101.7.3", "255.255.255.255")] })).toBe("100.101.7.3");
+  });
+  it("with only loopback and Docker, binds loopback, never a docker0 or bridge address", () => {
+    const h = defaultPeerHost(on, { lo: LO, ...DOCKER });
+    expect(h).toBe("127.0.0.1");
+    expect(["172.17.0.1", "172.18.0.1", "127.0.0.53"]).not.toContain(h);
+  });
+});
