@@ -134,7 +134,7 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(r.status).toBe(1); expect(r.stderr).toContain("apps/web/dist");
   });
 
-  it("release-brew makes them from the release checkout before the GitHub release, attaches them, and keeps them off the mirror", () => {
+  it("release-brew makes them from the release checkout before the GitHub release and attaches them", () => {
     const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
     const call = rb.indexOf('"$work/src/tools/release-binaries.sh" "$ver" "$sha" "$work/pkg" "$work/bin"');
     const gh = rb.indexOf("gh release create");
@@ -144,8 +144,40 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(rb).toContain('bin_files+=("bin/orcie-$ver-$p" "bin/orcie-$ver-$p.sha256")');
     // A failure is a note, never the end of the release.
     expect(rb.slice(call, gh)).toMatch(/\| shown \\\n\s+\|\| echo "note: no single binaries/);
-    // publish-mirror is given the tarball's folder only.
-    expect(rb).toContain('"$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh"');
-    expect(rb).not.toMatch(/publish-mirror\.sh[^\n]*work\/bin/);
+  });
+
+  // #643 step 1 [automapal-orcie-be-4]: release-brew's mirror block, run as written, with a stub publish-mirror.sh that lists the
+  // folder it is given: the binaries release-binaries made are in it beside the tarball (publish-mirror stages and signs every
+  // binary there, d139-install-mirror.test.ts); with none made, it gets the tarball's files only.
+  const block = () => {
+    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const from = rb.indexOf('if [ -x "$work/src/tools/publish-mirror.sh" ]');
+    const to = rb.indexOf("\n", rb.indexOf("fi\n", rb.indexOf("note: no mirror upload", from)));
+    expect(from).toBeGreaterThan(rb.indexOf("gh release create"));
+    return rb.slice(from, to + 1);
+  };
+  const mirrorRun = (bins: boolean) => {
+    const work = tmp("orcie-brewmirror-");
+    for (const p of ["src/tools", "assets", "bin", "pkg"]) mkdirSync(join(work, p), { recursive: true });
+    for (const f of [`orcie-${V}.tar.gz`, `orcie-${V}.tar.gz.sha256`, "LATEST"]) writeFileSync(join(work, "assets", f), "x");
+    writeFileSync(join(work, "src/tools/publish-mirror.sh"), '#!/bin/sh\necho "args: $*"; ls "$2"\n', { mode: 0o755 });
+    const files: string[] = [];
+    if (bins) for (const p of ["linux-x64", "linux-arm64"]) for (const f of [`orcie-${V}-${p}`, `orcie-${V}-${p}.sha256`]) {
+      writeFileSync(join(work, "bin", f), f); files.push(`bin/${f}`);
+    }
+    const script = `set -eu\nwork="$1"; ver="$2"; shown() { cat; }\nbin_files=(${files.map((f) => `"${f}"`).join(" ")})\n${block()}`;
+    const r = run("bash", ["-c", script, "brew", work, V]);
+    expect(r.status, r.stderr).toBe(0);
+    return { r, work };
+  };
+  it("release-brew hands the single binaries to publish-mirror beside the tarball, and only the tarball when none were made", () => {
+    const { r, work } = mirrorRun(true);
+    expect(r.stdout).toContain(`args: ${V} ${join(work, "assets")} ${join(work, "pkg/install.sh")}`);
+    const listed = r.stdout.split("\n").filter((l) => l && !l.startsWith("args: ")).sort();
+    expect(listed).toEqual([`orcie-${V}-linux-arm64`, `orcie-${V}-linux-arm64.sha256`, `orcie-${V}-linux-x64`, `orcie-${V}-linux-x64.sha256`,
+      `orcie-${V}.tar.gz`, `orcie-${V}.tar.gz.sha256`, "LATEST"].sort());
+    expect(readFileSync(join(work, "assets", `orcie-${V}-linux-x64`), "utf8")).toBe(`orcie-${V}-linux-x64`);
+    const none = mirrorRun(false);
+    expect(none.r.stdout.split("\n").filter((l) => l && !l.startsWith("args: ")).sort()).toEqual([`orcie-${V}.tar.gz`, `orcie-${V}.tar.gz.sha256`, "LATEST"].sort());
   });
 });

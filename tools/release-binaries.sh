@@ -14,8 +14,8 @@
 # - Both binaries or neither: one that fails leaves the out folder as it was, and the run exits 1. The binary for this host is
 #   also run: its --version must print "orcie <version>" (a binary that can't start, as the 0.9.4 test build did, is never
 #   attached). On a host that is neither target (a Mac) that check can't run, and it says so.
-# The binaries go to their own folder, not the tarball's: tools/publish-mirror.sh stages every binary in the folder it is given,
-# and the mirror doesn't serve them yet, so a mirror install would be offered a binary it then can't download.
+# The binaries go to the out folder given; release-brew attaches them to the GitHub release and copies them beside the tarball
+# for tools/publish-mirror.sh, which stages them on the mirror (#643 step 1). [automapal-orcie-be-4]
 set -eu
 [ $# -eq 4 ] || { echo "usage: $0 <version> <commit> <package folder> <out folder>" >&2; exit 2; }
 ver="$1"; commit="$2"; pkg="$3"; out="$4"
