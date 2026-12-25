@@ -165,6 +165,23 @@ describe("D153 a scoped owner's routes", () => {
     expect((await call(w.max, "GET", "/api/people")).status).toBe(200);
   });
 
+  it("editing a scoped owner invite keeps its scope unless the edit sends a new one or null", async () => {
+    const w = await world();
+    const scope = { agents: [], orgNodes: [w.ids.lead], vault: [w.ids.inV] };
+    const made = await call(w.owner, "POST", "/api/invites", { email: "zoe@example.com", role: "owner", ownerScope: scope });
+    expect(made.status).toBe(201);
+    const iid = (await j(made)).id as string;
+    const stored = async () => ((await j(await call(w.owner, "GET", "/api/invites"))).invites as any[]).find((i) => i.id === iid).grants.ownerScope ?? null;
+    expect((await call(w.owner, "PUT", `/api/invites/${iid}`, { role: "owner" })).status).toBe(200);
+    expect(await stored()).toEqual(scope);
+    const other = { agents: [w.ids.out], orgNodes: [], vault: [] };
+    expect((await call(w.owner, "PUT", `/api/invites/${iid}`, { role: "owner", ownerScope: other })).status).toBe(200);
+    expect(await stored()).toEqual(other);
+    expect((await j(await call(w.owner, "PUT", `/api/invites/${iid}`, { role: "owner", ownerScope: { agents: ["nope"] } }))).code).toBe("bad_scope");
+    expect((await call(w.owner, "PUT", `/api/invites/${iid}`, { role: "owner", ownerScope: null })).status).toBe(200);
+    expect(await stored()).toBeNull();
+  });
+
   it("the requests list only covers in-scope agents", async () => {
     const w = await world();
     const r = await j(await call(w.max, "GET", "/api/requests"));

@@ -4275,9 +4275,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "PUT /api/invites/:id": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["role", "canSend", "rooms", "agents", "ownerScope"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           if (b["role"] === "owner" && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
-          const grants = inviteGrants(b, true);
+          // D153: an edit that does not name ownerScope keeps a scoped owner invite scoped; null makes it a full owner's.
+          const { ownerScope: sentScope, ...unscoped } = b;
+          const kept = sentScope === undefined && b["role"] === "owner" ? invites.list(clock.now()).find((i) => i.id === id)?.grants?.ownerScope : undefined;
+          const grants = sentScope === null ? inviteGrants(unscoped, true) : inviteGrants(kept ? { ...b, ownerScope: kept } : b, true);
           if (grants === "bad_scope") return send(res, 400, { error: "bad_request", code: "bad_scope" });
           if (!grants) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const done = invites.update(id!, grants, clock.now());
