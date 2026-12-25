@@ -31,7 +31,8 @@ v="$(head -1 RELEASE)"
 { echo '#!/bin/sh'; echo '[ -z "\${RUN_FAILS:-}" ] || { echo "SyntaxError: stub" >&2; exit 1; }'
   printf '%s\\n' '[ "$1" = --version ] && echo "\${RUN_SAYS:-orcie '"$v"' (built from stub)}"'
   echo "# target=$ORCIE_SEA_TARGET"; echo "# sea-node=$("$ORCIE_SEA_NODE" -v)"; echo "# target-node=$(head -1 "$ORCIE_SEA_TARGET_NODE")"
-  echo "# dist=$ORCIE_SEA_DIST"; echo "# web=$ORCIE_SEA_WEB"; echo "# release=$(tr '\\n' ' ' < RELEASE)"; } > "$1/orcie-server-$ORCIE_SEA_TARGET"
+  echo "# dist=$ORCIE_SEA_DIST"; echo "# web=$ORCIE_SEA_WEB"; echo "# release=$(tr '\\n' ' ' < RELEASE)"
+  echo "# test-build=\${ORCIE_SEA_TEST_BUILD:-}"; } > "$1/orcie-server-$ORCIE_SEA_TARGET"
 `;
 const STEP1 = "#!/bin/sh\n# step 1: the host's server only\nmkdir -p \"$1\"; echo server > \"$1/orcie-server-linux-x64\"\n";
 
@@ -89,6 +90,31 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(existsSync(join(s.src, "RELEASE.binaries"))).toBe(false);
   });
 
+  // #643 step 5 [automapal-orcie-be-4]: ORCIE_TEST_BUILD=1 (tools/linux-install-e2e.sh's 9.9.8 host) makes test builds; without
+  // it, a stray ORCIE_SEA_TEST_BUILD in the environment never reaches build-sea.sh.
+  it("ORCIE_TEST_BUILD=1 has build-sea.sh mark the binaries test builds, with a note; otherwise they never are", () => {
+    for (const [env, want] of [[{}, ""], [{ ORCIE_SEA_TEST_BUILD: "1" }, ""], [{ ORCIE_TEST_BUILD: "yes" }, ""], [{ ORCIE_TEST_BUILD: "1" }, "1"]] as const) {
+      const s = setup(STUB, "linux-x64");
+      const r = s.go(env);
+      expect(r.status, r.stderr + r.stdout).toBe(0);
+      for (const t of ["linux-x64", "linux-arm64"]) expect(readFileSync(join(s.out, `orcie-${V}-${t}`), "utf8"), JSON.stringify(env)).toContain(`# test-build=${want}\n`);
+      expect(r.stderr.includes("these binaries are test builds"), JSON.stringify(env)).toBe(want === "1");
+    }
+  });
+
+  it("build-sea.sh adds the test-build asset only for ORCIE_SEA_TEST_BUILD=1", () => {
+    const bs = readFileSync(join(repo, "tools/build-sea.sh"), "utf8");
+    const from = bs.indexOf('if [ "${ORCIE_SEA_TEST_BUILD:-}" = 1 ]; then'), to = bs.indexOf("\nfi\n", from);
+    expect(from).toBeGreaterThan(bs.indexOf("version.txt\t"));
+    expect(from).toBeLessThan(bs.indexOf("sea.json"));
+    for (const [v, want] of [["", ""], ["0", ""], ["1", "test-build\t"]] as const) {
+      const work = tmp("orcie-seatb-");
+      const r = run("sh", ["-euc", `work="$1"; assets="$work/assets.tsv"; : > "$assets"\n${bs.slice(from, to + 4)}cat "$assets"`, "sh", work], { env: { ...process.env, ORCIE_SEA_TEST_BUILD: v } });
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout, v).toBe(want ? `${want}${join(work, "test-build")}\n` : "");
+    }
+  });
+
   it("a Node tarball that doesn't match SHASUMS256.txt: nothing made, exit 1", () => {
     const s = setup();
     const t = join(s.nd, `node-v${NODE_VERSION}-linux-x64.tar.gz`);
@@ -144,7 +170,7 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
 
   it("release-brew makes them from the release checkout before the GitHub release and attaches them", () => {
     const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
-    const call = rb.indexOf('"$work/src/tools/release-binaries.sh" "$ver" "$sha" "$work/pkg" "$work/bin"');
+    const call = rb.indexOf('env -u ORCIE_TEST_BUILD -u ORCIE_SEA_TEST_BUILD "$work/src/tools/release-binaries.sh" "$ver" "$sha" "$work/pkg" "$work/bin"');
     const gh = rb.indexOf("gh release create");
     expect(call).toBeGreaterThan(rb.indexOf('scripts/package-release.sh "$ver" "$work/pkg"'));
     expect(call).toBeLessThan(gh);
@@ -156,6 +182,40 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(rb).toContain("for p in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do"); // step 2: the Mac's darwin ones too
     // A failure is a note, never the end of the release run.
     expect(rb.slice(call, gh)).toMatch(/\| shown \\\n\s+\|\| echo "note: tools\/release-binaries\.sh \$ver failed\."/);
+  });
+
+  // #643 step 5 [automapal-orcie-be-4]: the e2e builds its 9.9.8 host, and only that one, as a test build, then runs the
+  // headless setup (fake mode) on it and the reboot gate; install.sh has no switch of its own for it.
+  it("linux-install-e2e sets ORCIE_TEST_BUILD only for the 9.9.8 test-build host, and install.sh never reads it", () => {
+    const e2e = readFileSync(join(repo, "tools/linux-install-e2e.sh"), "utf8");
+    const uses = e2e.split("\n").filter((l) => !l.trimStart().startsWith("#") && l.includes("ORCIE_TEST_BUILD"));
+    expect(uses).toEqual([`mkdir -p "$work/tbin"; ORCIE_TEST_BUILD=1 tools/release-binaries.sh 9.9.8 "$(git rev-parse HEAD)" "$work/orcie-9.9.9" "$work/tbin" >/dev/null`]);
+    expect(e2e).toContain(`host "$work/tst" 9.9.8 "$work/tbin"`);
+    expect(e2e).toContain("ORCIE_RELEASES=/e2e/tst sh /e2e/install.sh --version 9.9.8");
+    expect(e2e).toContain("orcie setup --yes --fake");
+    expect(e2e).not.toMatch(/^exit 0$/m);
+    expect(e2e).not.toMatch(/node-mirror|NODE_VERSION|orcie\.js watch/);
+    expect(readFileSync(join(repo, "scripts/install.sh"), "utf8")).not.toMatch(/TEST_BUILD|TEST-BUILD|--fake/);
+  });
+
+  // #643 step 5 [automapal-orcie-be-4]: a release is never a test build. release-brew sets neither switch, and clears both for
+  // its release-binaries call, so one left in the releaser's shell can't reach the binaries; the call is run as written.
+  it("release-brew never passes ORCIE_TEST_BUILD (or ORCIE_SEA_TEST_BUILD) to release-binaries", () => {
+    const rb = rbSrc();
+    for (const name of ["ORCIE_TEST_BUILD", "ORCIE_SEA_TEST_BUILD"]) {
+      const uses = rb.split("\n").filter((l) => l.includes(name) && !l.trimStart().startsWith("#"));
+      expect(uses.length, name).toBeGreaterThan(0);
+      for (const l of uses) expect(l.replaceAll(`-u ${name} `, ""), l).not.toContain(name);
+    }
+    const line = rb.split("\n").find((l) => l.includes('"$work/src/tools/release-binaries.sh" "$ver"'))!;
+    const call = line.slice(0, line.indexOf(" 2>&1")).trim();
+    expect(call.startsWith("env -u ORCIE_TEST_BUILD -u ORCIE_SEA_TEST_BUILD ")).toBe(true);
+    const work = tmp("orcie-brewtb-");
+    mkdirSync(join(work, "src/tools"), { recursive: true });
+    writeFileSync(join(work, "src/tools/release-binaries.sh"), '#!/bin/sh\necho "tb=${ORCIE_TEST_BUILD:-} sea=${ORCIE_SEA_TEST_BUILD:-} args=$*"\n', { mode: 0o755 });
+    const r = run("bash", ["-euc", `work="$1"; ver=1.2.3; sha=abc\n${call}`, "brew", work], { env: { ...process.env, ORCIE_TEST_BUILD: "1", ORCIE_SEA_TEST_BUILD: "1" } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toBe(`tb= sea= args=1.2.3 abc ${join(work, "pkg")} ${join(work, "bin")}\n`);
   });
 
   // #643 step 1/5 [automapal-orcie-be-4]: release-brew's mirror block, run as written (with the lines that decide whether the
