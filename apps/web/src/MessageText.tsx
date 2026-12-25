@@ -31,20 +31,23 @@ function textOf(n: ReactNode): string {
 }
 
 // True while the element is wider than its box, so it scrolls sideways. Such a box is a tab stop and a named region, so a
-// keyboard user can reach and scroll it (axe scrollable-region-focusable); one that fits adds no tab stop. [automapal-orcie-fe-4]
-function useScrolls<T extends HTMLElement>(): [RefObject<T | null>, boolean] {
+// keyboard user can reach and scroll it (axe scrollable-region-focusable); one that fits adds no tab stop. It measures again
+// when the box resizes and whenever `content` changes, since text growing in place (a streaming reply) can overflow a box
+// that keeps its size. [automapal-orcie-fe-4]
+function useScrolls<T extends HTMLElement>(content: string): [RefObject<T | null>, boolean] {
   const ref = useRef<T | null>(null);
   const [scrolls, setScrolls] = useState(false);
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
-    const measure = () => setScrolls(el.scrollWidth > el.clientWidth + 1);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setScrolls(el.scrollWidth > el.clientWidth + 1));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (el) setScrolls(el.scrollWidth > el.clientWidth + 1);
+  }, [content]);
   return [ref, scrolls];
 }
 
@@ -52,7 +55,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const tr = useT();
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<number | undefined>(undefined);
-  const [pre, scrolls] = useScrolls<HTMLPreElement>();
+  const [pre, scrolls] = useScrolls<HTMLPreElement>(textOf(children));
   useEffect(() => () => window.clearTimeout(timer.current), []);
   async function copy() {
     window.clearTimeout(timer.current);
@@ -76,7 +79,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 
 function PostTable({ children }: { children?: ReactNode }) {
   const tr = useT();
-  const [box, scrolls] = useScrolls<HTMLDivElement>();
+  const [box, scrolls] = useScrolls<HTMLDivElement>(textOf(children));
   return (
     <div ref={box} className="post-table" data-testid="post-table" {...(scrolls ? { tabIndex: 0, role: "region", "aria-label": tr("msgText.tableScrolls") } : {})}>
       <table>{children}</table>
