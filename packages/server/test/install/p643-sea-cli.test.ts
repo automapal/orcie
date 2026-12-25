@@ -3,7 +3,7 @@
 // the watchdog) pass `__entry <name>` to process.execPath when that is the binary. The binary itself is built and run by
 // tools/test-build-sea.sh; this checks the pieces that decide what it runs. Step 3: the server-install part (serverPlan), the web
 // UI it writes to a cache folder (webCacheDir, extractWeb) and host agents' hooks (`__hook`).
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -117,7 +117,7 @@ describe("the binary's server-install part (tools/sea-launcher.cjs serverPlan)",
   const envFile = "ORCIE_DATA_DIR=/var/lib/orcie/data\nORCIE_WORKSPACE=main\r\nORCIE_PORT=8080\nORCIE_SERVER_MODE=docker\nOTHER=x\nORCIE_PORT=9\n";
   const owner: Facts = { env: {}, uid: 1000, user: "ann", platform: "linux", home: "/home/ann", exe, envFile: null };
   const server = (o: Partial<Facts> = {}): Facts => ({ ...owner, envFile, ...o });
-  const svc = (L: string, ...args: string[]) => ["runuser", "-u", "orcie", "--", "env", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", `ORCIE_LAUNCHER=${L}`, L, ...args];
+  const svc = (L: string, ...args: string[]) => ["runuser", "-u", "orcie", "--", "env", "-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", `ORCIE_LAUNCHER=${L}`, L, ...args];
 
   it("reads an env file's KEY=value lines in order", () => {
     expect(envLines("A=1\r\n# c\nB=x=y\n\nC=\n")).toEqual([["A", "1"], ["B", "x=y"], ["C", ""]]);
@@ -252,6 +252,35 @@ describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, ext
     }
     expect(existsSync(join(base, "x"))).toBe(false);
     expect(readdirSync(base)).toEqual([]);
+  });
+  // #191 QA-1 [automapal-orcie-be]: another user's folder, through a link or a folder anyone may write, is never served.
+  it("refuses a folder that is a link, complete or not, and leaves what it points at", () => {
+    const base = tmp(), theirs = join(base, "theirs");
+    mkdirSync(theirs); writeFileSync(join(theirs, "index.html"), "theirs"); writeFileSync(join(theirs, ".complete"), "");
+    symlinkSync(theirs, join(base, "h5"));
+    expect(() => sea.extractWeb(join(base, "h5"), Object.keys(files), read)).toThrow(/h5 is a link/);
+    rmSync(join(theirs, ".complete"));
+    expect(() => sea.extractWeb(join(base, "h5"), Object.keys(files), read)).toThrow(/h5 is a link/);
+    expect(readFileSync(join(theirs, "index.html"), "utf8")).toBe("theirs");
+    expect(readdirSync(base).sort()).toEqual(["h5", "theirs"]);
+  });
+  it("refuses a folder anywhere on its path that others may write, unless it is sticky (as /tmp is)", () => {
+    const base = tmp(), open = join(base, "open"), dir = join(open, "web", "h6");
+    mkdirSync(open);
+    for (const mode of [0o777, 0o775, 0o757]) {
+      chmodSync(open, mode);
+      expect(() => sea.extractWeb(dir, Object.keys(files), read)).toThrow(new RegExp(`${open} is writable by other users`));
+      expect(existsSync(join(open, "web"))).toBe(false);
+    }
+    chmodSync(open, 0o1777); // sticky: others can't rename or remove what this user made there
+    expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+    // complete already, but its own folder or one above was opened up since: refused too
+    chmodSync(join(open, "web"), 0o777);
+    expect(() => sea.extractWeb(dir, Object.keys(files), read)).toThrow(/web is writable by other users/);
+    chmodSync(join(open, "web"), 0o700); chmodSync(dir, 0o722);
+    expect(() => sea.extractWeb(dir, Object.keys(files), read)).toThrow(/h6 is writable by other users/);
+    chmodSync(dir, 0o700);
+    expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
   });
 });
 

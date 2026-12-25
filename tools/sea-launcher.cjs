@@ -92,7 +92,7 @@ function serverPlan(argv, f) {
   // PATH, then the unit's, then those two (f.isExe, when given, says whether a path is an executable); else the bare name.
   const runuser = (f.isExe && [...(env.PATH ?? "").split(":"), ...(unitPath ?? "").split(":"), "/usr/sbin", "/sbin"]
     .filter((d) => d.startsWith("/")).map((d) => `${d}/runuser`).find((p) => f.isExe(p))) || "runuser";
-  const asService = (args) => [runuser, "-u", svc, "--", "env", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", ...(path ? [`PATH=${path}`] : []), `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
+  const asService = (args) => [runuser, "-u", svc, "--", "env", "-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", ...(path ? [`PATH=${path}`] : []), `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
   const refuse = { exit: 1, err: `This Orcie runs as a system service; use sudo orcie ${cmd}.\n` };
   if (f.envFile !== null && ["down", "up", "restart", "upgrade"].includes(cmd) && (f.user !== svc || cmd === "upgrade")) {
     if (f.uid !== 0) return refuse;
@@ -146,6 +146,19 @@ function extractWeb(dir, files, read, exec = []) {
   const { dirname, join, isAbsolute, normalize, sep } = require("node:path");
   const mark = join(dir, ".complete");
   const mine = (p) => typeof process.getuid !== "function" || fs.statSync(p).uid === process.getuid();
+  // #191 QA-1 [automapal-orcie-be]: the folder itself must not be a link (to someone else's files), and no folder on its path may
+  // be writable by others unless sticky (as /tmp is), or another user could swap the folder for theirs (as #1165 checks above
+  // the program folder). Folders not made yet are skipped; this runs again once the folder is in place.
+  const safe = () => {
+    const own = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (own?.isSymbolicLink()) throw new Error(`${dir} is a link; remove it and start Orcie again`);
+    for (let p = dir; ; p = dirname(p)) {
+      const st = p === dir ? own : fs.statSync(p, { throwIfNoEntry: false });
+      if (st && (st.mode & 0o022) !== 0 && (st.mode & 0o1000) === 0) throw new Error(`${p} is writable by other users, so ${dir} can't be trusted; run chmod go-w ${p}`);
+      if (dirname(p) === p) break;
+    }
+  };
+  safe();
   if (fs.existsSync(mark)) {
     if (!mine(dir)) throw new Error(`${dir} is not this user's`);
     return dir;
@@ -170,6 +183,7 @@ function extractWeb(dir, files, read, exec = []) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+  safe();
   if (!mine(dir)) throw new Error(`${dir} is not this user's`);
   return dir;
 }

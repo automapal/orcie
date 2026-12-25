@@ -166,6 +166,11 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(w.modes.get(SERVER_ENV_FILE)).toBe(0o600);
     expect(w.files.get(SERVER_UNIT_FILE)).toBe(serverUnit("/opt/orcie/orcie", "/usr/local/bin:/usr/bin:/bin"));
     expect(w.ran.some((c) => c.startsWith("runuser -u orcie -- env ") && c.endsWith("setup --docker --port=8088 --yes"))).toBe(true);
+    // #191 QA-1 [automapal-orcie-be]: root's unpacked UI and image folders aren't passed on to the orcie user (each runuser, lan link too)
+    const asOrcie = w.ran.filter((c) => c.startsWith("runuser"));
+    expect(asOrcie.length).toBeGreaterThan(3);
+    for (const c of asOrcie) expect(c).toMatch(/^runuser -u orcie -- env -u ORCIE_IMAGE_CONTEXT -u ORCIE_WEB_DIR HOME=/);
+    expect(asOrcie.some((c) => c.endsWith("lan link --url"))).toBe(true);
     expect(w.ran.filter((c) => !c.startsWith("runuser")).at(-1)).toBe("systemctl enable --now orcie.service"); // then wait and signin as orcie (#187)
     expect(w.out.join("\n")).toMatch(/docker group is root-equivalent/);
     expect(w.out.join("\n")).toMatch(/Open this on any device on your network: http/); // #187
