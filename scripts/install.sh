@@ -206,6 +206,33 @@ runs_here() {
   "$1" --version >/dev/null 2>&1
 }
 
+# Why "$1" doesn't start, for the error: the loader's first line, plus, when it names a missing library, the package that has it
+# and the command that installs it here, or, for "version `GLIBC_x' not found", the glibc it needs. [automapal-orcie-be-4]
+lib_pkg() {
+  case "$1" in
+    libatomic.so*) deb=libatomic1 rpm=libatomic apk=libatomic ;;
+    libstdc++.so*) deb=libstdc++6 rpm=libstdc++ apk=libstdc++ ;;
+    libgcc_s.so*) deb=libgcc-s1 rpm=libgcc apk=libgcc ;;
+    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|ld-linux*) deb=libc6 rpm=glibc apk=gcompat ;;
+    *) return 1 ;;
+  esac
+  su=""; [ "$(id -u)" -eq 0 ] || { have sudo && su="sudo "; }
+  if have apt-get; then pkg=$deb; pm="${su}apt-get install -y $deb"
+  elif have dnf; then pkg=$rpm; pm="${su}dnf install -y $rpm"
+  elif have yum; then pkg=$rpm; pm="${su}yum install -y $rpm"
+  elif have apk; then pkg=$apk; pm="${su}apk add $apk"
+  else return 1; fi
+}
+cant_run() {
+  why="$("$1" --version 2>&1 | head -1)"; hint=""
+  lib="$(printf '%s\n' "$why" | sed -n 's/.*error while loading shared libraries: \([^:]*\):.*/\1/p')"
+  glibc="$(printf '%s\n' "$why" | sed -n 's/.*version .GLIBC_\([0-9.]*\). not found.*/\1/p')"
+  if [ -n "$lib" ] && lib_pkg "$lib"; then hint=" It needs $lib, which the $pkg package has: run $pm, then run this installer again."
+  elif [ -n "$lib" ]; then hint=" It needs $lib: install the package that has it, then run this installer again."
+  elif [ -n "$glibc" ]; then hint=" It needs glibc $glibc or newer, and this system's is older."; fi
+  printf '%s.%s' "${why:-it exited with no output}" "$hint"
+}
+
 # 2. Node.js
 node_ok() { "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' 2>/dev/null; }
 NODE_DIR=""
@@ -232,7 +259,7 @@ else
   [ -n "$want" ] && [ "$want" = "$(sha256_of "$tmp/node.tgz")" ] || die "the Node.js download didn't match its checksum; nothing installed."
   rm -rf "$DIR/node"; mkdir -p "$DIR/node"; tar -xzf "$tmp/node.tgz" -C "$DIR/node" --strip-components=1
   NODE_DIR="$DIR/node/bin"
-  runs_here "$NODE_DIR/node" "Node.js" || die "Node.js doesn't run here: $("$NODE_DIR/node" --version 2>&1 | head -1)"
+  runs_here "$NODE_DIR/node" "Node.js" || die "Node.js doesn't run here: $(cant_run "$NODE_DIR/node")"
 fi
 
 # 3. Docker
@@ -253,7 +280,7 @@ if [ "$KIND" = binary ]; then
   # The same layout as the package (RELEASE names the version, orcie runs it), so the launcher, upgrade and orcie.ts don't care which.
   cp "$tmp/download" "$dest.new/orcie"; chmod 755 "$dest.new/orcie"; printf '%s\n' "$VERSION" > "$dest.new/RELEASE"
   # Run here (not in $tmp, which may be noexec) before it replaces anything: a binary that can't start is never installed.
-  runs_here "$dest.new/orcie" "Orcie's single binary" || { why="$("$dest.new/orcie" --version 2>&1 | head -1)"; rm -rf "$dest.new"; die "the single binary doesn't run here: $why. Nothing installed."; }
+  runs_here "$dest.new/orcie" "Orcie's single binary" || { why="$(cant_run "$dest.new/orcie")"; rm -rf "$dest.new"; die "the single binary doesn't run here: $why Nothing installed."; }
 else tar -xzf "$tmp/download" -C "$dest.new" --strip-components=1; fi
 [ -f "$dest.new/RELEASE" ] && [ -x "$dest.new/orcie" ] || die "that download isn't an Orcie release package."
 rm -rf "$dest"; mv "$dest.new" "$dest"
