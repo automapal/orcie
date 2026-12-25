@@ -228,7 +228,14 @@ bin_note="The single Linux binaries (orcie-$ver-linux-x64, -linux-arm64) are wha
 # #643 step 1: the single binaries made above go with it (publish-mirror checks each against its .sha256 and lists it in the
 # signed SHA256SUMS; the cloud serves them, so install.sh there prefers one). [automapal-orcie-be-4]
 if [ -x "$work/src/tools/publish-mirror.sh" ] && [ -f "$work/assets/orcie-$ver.tar.gz" ]; then
-  for f in ${bin_files[@]+"${bin_files[@]}"}; do cp "$work/$f" "$work/assets/"; done
+  # A listed binary gone before this copy (or a copy that fails) stops the run here, naming the file, not with a bare cp error.
+  # [automapal-orcie-be]
+  for f in ${bin_files[@]+"${bin_files[@]}"}; do
+    if [ ! -f "$work/$f" ]; then
+      echo "error: the single binary $f is missing from $work (made by tools/release-binaries.sh above); stopped before the mirror, the site, the tap and the source tag." >&2; exit 1
+    fi
+    cp "$work/$f" "$work/assets/" || { echo "error: could not copy the single binary $f to $work/assets; stopped before the mirror, the site, the tap and the source tag." >&2; exit 1; }
+  done
   "$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh" 2>&1 | shown \
     || echo "note: orcie $ver is not on the mirror; run tools/publish-mirror.sh $ver by hand."
 else echo "note: no mirror upload for $ver (no tools/publish-mirror.sh at $short, or no release tarball)."; fi

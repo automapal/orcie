@@ -181,6 +181,24 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(none.r.stdout.split("\n").filter((l) => l && !l.startsWith("args: ")).sort()).toEqual([`orcie-${V}.tar.gz`, `orcie-${V}.tar.gz.sha256`, "LATEST"].sort());
   });
 
+  // [automapal-orcie-be]: a listed binary that is gone by the copy stops the run with an error naming it, before publish-mirror
+  // runs, instead of a bare cp error.
+  it("release-brew stops with an error naming a listed single binary that is missing, and publish-mirror never runs", () => {
+    const work = tmp("orcie-brewmissing-");
+    for (const p of ["src/tools", "assets", "bin", "pkg"]) mkdirSync(join(work, p), { recursive: true });
+    writeFileSync(join(work, "assets", `orcie-${V}.tar.gz`), "x");
+    writeFileSync(join(work, "src/tools/publish-mirror.sh"), '#!/bin/sh\necho "PUBLISHED"\n', { mode: 0o755 });
+    writeFileSync(join(work, "bin", `orcie-${V}-linux-x64`), "b"); writeFileSync(join(work, "bin", `orcie-${V}-linux-x64.sha256`), "s");
+    const files = [`bin/orcie-${V}-linux-x64`, `bin/orcie-${V}-linux-x64.sha256`, `bin/orcie-${V}-linux-arm64`, `bin/orcie-${V}-linux-arm64.sha256`];
+    const script = `set -euo pipefail\nwork="$1"; ver="$2"; shown() { cat; }\nbin_files=(${files.map((f) => `"${f}"`).join(" ")})\n${block()}echo AFTER\n`;
+    const r = run("bash", ["-c", script, "brew", work, V]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`error: the single binary bin/orcie-${V}-linux-arm64 is missing from ${work}`);
+    expect(r.stderr).not.toMatch(/^cp: /m);
+    expect(r.stdout).not.toContain("PUBLISHED");
+    expect(r.stdout).not.toContain("AFTER");
+  });
+
   // #643 step 4 [automapal-orcie-be-4]: a release with binaries says in its notes that the package is deprecated; one without
   // (binaries failed to build) doesn't, since the installer then has nothing else. Runs release-brew's own two lines in bash.
   it("release notes carry the deprecation note exactly when the release has single binaries", () => {
