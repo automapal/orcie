@@ -61,9 +61,11 @@ export const GITLAB_SUDO_SCOPES = ["read_repository", "write_repository", "read_
 export const GITLAB_API_SCOPE = "api";
 /**
  * The server's check of a GitLab token (#1017, the proto's VaultEntryView.sudo_check). "ok": may go to an agent with sudo.
- * "pending": not checked yet, or out of date (refused until it passes). Anything else: why it is refused.
+ * "pending": not checked yet, or out of date (refused until it passes). Anything else: why it is refused. The last five (owner
+ * #1674) say why a self-hosted GitLab gave no usable answer: an untrusted certificate, plain http only, a proxy that refused, a
+ * redirect, or an answer that isn't GitLab's API.
  */
-export const GITLAB_SUDO_CHECKS = ["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified"] as const;
+export const GITLAB_SUDO_CHECKS = ["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified", "certificate", "no_https", "proxy", "redirect", "not_gitlab"] as const;
 export type GitlabSudoCheck = (typeof GITLAB_SUDO_CHECKS)[number];
 /** Only the static part: a GitHub fine-grained token for github.com. A GitLab token also needs the server's check (codeHostSudoTokenKind). */
 export const codeHostSudoScopeOk = (host: string, secret: string): boolean => host === "github.com" && GITHUB_FINE_GRAINED_PATTERN.test(secret);
