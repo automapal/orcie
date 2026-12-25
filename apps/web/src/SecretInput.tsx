@@ -36,7 +36,7 @@ export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disab
     <span id={hintId} className="sr-only">{tr("secret.hiddenHint")}</span>
     <input ref={inputRef} aria-describedby={describedBy} data-testid={testId} aria-label={label} className={masked ? "secret-input masked" : "secret-input"}
       type={masked ? "text" : "password"} autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"
-      data-1p-ignore="true" data-lpignore="true" data-form-type="other" disabled={disabled} aria-invalid={invalid}
+      data-1p-ignore="true" data-lpignore="true" data-form-type="other" readOnly={disabled} aria-disabled={disabled || undefined} aria-invalid={invalid}
       autoFocus={autoFocus} onChange={(e) => onFilled(e.target.value.trim() !== "")} onKeyDown={key} />
     </>
   );
