@@ -1,5 +1,5 @@
 // #232 [automapal-orcie-fe]: the Hire form and provider sign-in checks on top of #243. Escape cancels the Hire form, but not
-// over a handled Escape or while a hire is out; the purpose and memory fields are described by their counters; the hidden
+// over a handled Escape, while an IME is composing or while a hire is out; the purpose and memory fields are described by their counters; the hidden
 // ChatGPT code is read as hidden text (no aria-label on a <code>, which screen readers skip) and a copy is announced
 // through a live region, in en and zh-CN.
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -29,13 +29,16 @@ async function hostForm(onHireHost: () => Promise<void>) {
 }
 
 describe("Hire form extras (#232)", () => {
-  it("Escape cancels the form, but not over a handled Escape or while hiring", async () => {
+  it("Escape cancels the form, but not over a handled Escape, while an IME is composing or while hiring", async () => {
     let release!: () => void;
     const props = await hostForm(vi.fn(() => new Promise<void>((r) => { release = r; })));
     const name = screen.getByTestId("hire-name");
     const handled = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     handled.preventDefault();
     name.dispatchEvent(handled);
+    expect(props.onCancel).not.toHaveBeenCalled();
+    // A zh-CN user closing the IME candidate list with Escape keeps the form.
+    fireEvent.keyDown(name, { key: "Escape", isComposing: true });
     expect(props.onCancel).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("hire-submit"));
     await waitFor(() => expect(screen.getByTestId("hire-submit")).toHaveAttribute("aria-disabled", "true"));

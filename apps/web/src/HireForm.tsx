@@ -286,8 +286,8 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
   }
   return (
     <form className="create-form hire-form" data-testid="hire-form" onSubmit={submit} aria-label={tr("hire.title")}
-      // #232 [automapal-orcie-fe]: Escape cancels the form, unless a field inside handled it (an open preview) or a hire is out.
-      onKeyDown={(e) => { if (e.key !== "Escape" || e.defaultPrevented || hiring) return; e.preventDefault(); onCancel(); }}>
+      // #232 [automapal-orcie-fe]: Escape cancels the form, unless a field inside handled it (an open preview), an IME is composing or a hire is out.
+      onKeyDown={(e) => { if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing || hiring) return; e.preventDefault(); onCancel(); }}>
       <h1>{side ? tr("hire.titleSide") : tr("hire.title")}</h1>
       <p className="hint">{side ? tr("hire.hintSide") : tr("hire.hint")}</p>
       {proposal ? <p className="notice" role="status" data-testid="hire-plan-from-hr">{tr("hire.fromHr", { time: clock(proposal.at) })}</p> : null}
