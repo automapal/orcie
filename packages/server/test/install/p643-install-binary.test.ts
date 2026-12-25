@@ -138,3 +138,35 @@ describe("#643 install.sh from the mirror", { timeout: 60_000 }, () => {
     expect(r.out).not.toContain("single binary");
   });
 });
+
+// #643 docs [automapal-orcie-be-4]: INSTALL.md's binary section quotes install.sh, so it must say what the script says and
+// install where the script installs. A changed message or folder in either fails here, not in a user's terminal.
+describe("#643: INSTALL.md matches install.sh's binary path", () => {
+  const doc = readFileSync(join(repo, "docs/publish/INSTALL.md"), "utf8");
+  const script = readFileSync(join(repo, "scripts/install.sh"), "utf8");
+  it("the messages, the opt-out and the folders the doc names are install.sh's", () => {
+    expect(script).toContain('say "Using the single binary for $plat-$narch."');
+    expect(doc).toContain("`Using the single binary for linux-x64` (or `linux-arm64`)");
+    expect(script).toContain('say "Node.js: not needed (the single binary carries its own)."');
+    expect(doc).toContain("`Node.js: not needed`");
+    expect(script).toContain("ORCIE_NO_BINARY");
+    expect(doc).toContain("`ORCIE_NO_BINARY=1`");
+    expect(script).toContain("${XDG_DATA_HOME:-$HOME/.local/share}/automapal-orcie/install");
+    expect(doc).toContain("`~/.local/share/automapal-orcie/install`");
+    expect(script).toContain('BIN="${ORCIE_BIN_DIR:-$HOME/.local/bin}"');
+    expect(doc).toContain("`~/.local/bin`");
+  });
+  it("the hand check downloads the names a release attaches, from a folder that may run programs", () => {
+    expect(script).toContain('bname="orcie-$VERSION-$plat-$narch"');
+    expect(doc).toContain("curl -fsSLO $rel/download/v$v/orcie-$v-linux-$a\n");
+    expect(doc).toContain("curl -fsSLO $rel/download/v$v/orcie-$v-linux-$a.sha256\n");
+    expect(doc).toContain('mktemp -d "$HOME/orcie-check.XXXXXX"');
+    expect(doc).toContain("sha256sum -c orcie-$v-linux-$a.sha256");
+  });
+  // #1069 review [automapal-orcie-be-4]: the mirror path takes a binary its signed SHA256SUMS lists; the doc must not say otherwise.
+  it("the mirror case says what install.sh does: a binary only when the signed list names it", () => {
+    expect(script).toContain('bsum="$(signed "$bname")"');
+    expect(doc).toContain("From the mirror, it uses a binary only when the release's signed checksum list names it.");
+    expect(doc).not.toContain("doesn't serve the binaries");
+  });
+});
