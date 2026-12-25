@@ -202,8 +202,7 @@ export function LinkPanel({ name, endpoint, issue, status, onClose, returnFocusT
   const copiedSaid = copied === "yes" || mcpCopied === "yes" ? tr("common.copied") : "";
   return (
     <div className="modal-backdrop" data-testid="external-link-panel">
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ext-link-title"
-        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); return; } trapTab(e); }}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ext-link-title" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); return; } trapTab(e); }}>
         <h2 id="ext-link-title">{tr("ext.link.title", { name })}</h2>
         {error ? <p className="error" role="alert" data-testid="link-error">{error}</p> : null}
         {!base && !error ? <p className="muted" data-testid="external-no-listener">{tr("ext.token.noListener", { name, host: "ORCIE_EXTERNAL_HOST", port: "ORCIE_EXTERNAL_PORT" })}</p> : null}
