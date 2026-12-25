@@ -114,13 +114,13 @@ describe("code blocks", () => {
     expect(buttons).toHaveLength(2);
     fireEvent.click(buttons[0]!);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("const a = 1;\nconst b = <b>;"));
-    expect(await screen.findByText("Copied")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByTestId("code-copy-live")[0]).toHaveTextContent("Copied"));
   });
   it("says so when the clipboard refuses", async () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(async () => { throw new Error("no"); }) }, configurable: true });
     render(<MessageText text={"```\nx\n```"} />);
     fireEvent.click(screen.getByTestId("code-copy"));
-    expect(await screen.findByText("Copy failed")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("code-copy-live")).toHaveTextContent("Copy failed"));
   });
   it("inline code gets no button", () => {
     render(<MessageText text={"use `npm test` here"} />);
