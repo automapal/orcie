@@ -120,6 +120,9 @@ describe("checkGitlabToken: a self-hosted GitLab (owner #1674)", () => {
     const g = gitlab({ [SELF]: { throws: { code: "ERR_SSL_WRONG_VERSION_NUMBER" } } });
     expect(await run(g)).toBe("no_https");
     expect(g.seen.map((s) => s.url)).toEqual(["https://gitlab.example.com/api/v4/personal_access_tokens/self"]);
+    expect(await run(gitlab({ [SELF]: { throws: { code: "EPROTO", message: "ssl3_get_record:wrong version number" } } }))).toBe("no_https");
+    // Any other TLS handshake failure (e.g. a server with only old TLS) is not "plain http" (lead #409).
+    expect(await run(gitlab({ [SELF]: { throws: { code: "EPROTO", message: "tlsv1 alert protocol version" } } }))).toBe("unreachable");
   });
   it("names a proxy that refused the tunnel (Node's env proxy), but a proxy that is down is unreachable", async () => {
     const refused = { code: 0 as unknown as string, message: "Request was cancelled.", cause: Object.assign(new Error("Proxy response (407) !== 200 when HTTP Tunneling"), { code: "UND_ERR_ABORTED" }) };
