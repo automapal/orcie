@@ -169,7 +169,7 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
                 {st === "active" ? (
                   <div className="admin-actions">
                     {confirming === l.id
-                      ? <InlineConfirm ask={tr("people.links.revokeAsk")} cancelTestid="link-revoke-cancel" onCancel={() => { setConfirming(undefined); focusAfter(inRow(l.id, "link-revoke")); }}>
+                      ? <InlineConfirm ask={tr("people.links.revokeAsk")} cancelTestid="link-revoke-cancel" busy={busy} onCancel={() => { setConfirming(undefined); focusAfter(inRow(l.id, "link-revoke")); }}>
                           <button type="button" className="danger" data-testid="link-revoke-confirm" aria-disabled={busy} onClick={() => void revoke(l.id)}>{tr("people.revoke")}</button></InlineConfirm>
                       : <button type="button" data-testid="link-revoke" aria-disabled={busy} onClick={() => { if (isBusy()) return; setConfirming(l.id); focusAfter(inRow(l.id, "link-revoke-cancel")); }}>{tr("people.revokeDots")}</button>}
                   </div>

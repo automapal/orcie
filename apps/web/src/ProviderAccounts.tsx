@@ -41,6 +41,7 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
   useEffect(() => { void load(); }, [load, rev]);
 
   const renameField = useRef<HTMLInputElement>(null);
+  const addField = useRef<HTMLInputElement>(null);
   async function rename(a: ProviderAccount) {
     const label = normalizeAccountLabel(draft);
     // #304 [automapal-orcie-fe-2]: a refused name puts focus back in the field next to the error (Save stays shown, so
@@ -67,8 +68,9 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
   }
   function next() {
     const label = normalizeAccountLabel(newLabel);
-    if (label === undefined) { setAddError(tr("settings.providers.accounts.badLabel", { max: PROVIDER_ACCOUNT_LABEL_MAX })); return; }
-    if (accounts?.some((a) => a.label === label)) { setAddError(tr("settings.providers.accounts.labelTaken")); return; }
+    // [automapal-orcie-frontend]: a refused name puts focus back in the field, which is described by the error.
+    if (label === undefined) { setAddError(tr("settings.providers.accounts.badLabel", { max: PROVIDER_ACCOUNT_LABEL_MAX })); addField.current?.focus(); return; }
+    if (accounts?.some((a) => a.label === label)) { setAddError(tr("settings.providers.accounts.labelTaken")); addField.current?.focus(); return; }
     setNewLabel(label); setAddError(undefined); setAdding("flow");
     // Claude and DeepSeek open their field (autoFocus); the other two start at their first button.
     if (id === "gemini") focusAfter({ testid: "gemini-signin-start" });
@@ -86,13 +88,13 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
           {accounts.map((a) => (
             <li key={a.id} className="account-row" data-testid={`account-${id}-${a.id}`}>
               {renaming === a.id ? (
-                <form className="account-rename" onSubmit={(ev) => { ev.preventDefault(); void rename(a); }}>
+                <form className="account-rename" onSubmit={(ev) => { ev.preventDefault(); void rename(a); }} onKeyDown={onEscape(() => endRename(a))}>
                   <label>{tr("settings.providers.accounts.nameLabel")}
-                    <input ref={renameField} value={draft} maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} autoFocus aria-invalid={rowError !== undefined} data-testid={`account-rename-input-${a.id}`}
-                      onChange={(ev) => setDraft(ev.target.value)} onKeyDown={onEscape(() => endRename(a))} /></label>
+                    <input ref={renameField} value={draft} maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} autoFocus aria-invalid={rowError !== undefined} aria-describedby={rowError ? `account-rename-error-${a.id}` : undefined} data-testid={`account-rename-input-${a.id}`}
+                      onChange={(ev) => setDraft(ev.target.value)} /></label>
                   <button type="submit" className="primary" aria-disabled={busy} data-testid={`account-rename-save-${a.id}`}>{tr("settings.providers.accounts.save")}</button>
                   <button type="button" aria-disabled={busy} data-testid={`account-rename-cancel-${a.id}`} onClick={() => endRename(a)}>{tr("settings.providers.cancel")}</button>
-                  {rowError ? <p className="error" role="alert" data-testid={`account-rename-error-${a.id}`}>{rowError}</p> : null}
+                  {rowError ? <p className="error" role="alert" id={`account-rename-error-${a.id}`} data-testid={`account-rename-error-${a.id}`}>{rowError}</p> : null}
                 </form>
               ) : (
                 <>
@@ -106,8 +108,8 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
                     {a.signedIn && confirming !== a.id ? <button type="button" aria-disabled={busy} data-testid={`account-signout-${a.id}`} aria-label={tr("settings.providers.accounts.signOutAria", { label: a.label })} onClick={() => askSignOut(a)}>{tr("settings.providers.signOut")}</button> : null}
                   </div>
                   {confirming === a.id ? (
-                    <div className="provider-confirm" role="alertdialog" aria-label={tr("settings.providers.accounts.signOutAsk", { label: a.label })} aria-describedby={`account-signout-text-${a.id}`} data-testid={`account-signout-ask-${a.id}`} onKeyDown={onEscape(() => keepSignedIn(a))}>
-                      <p id={`account-signout-text-${a.id}`}><strong>{tr("settings.providers.accounts.signOutAsk", { label: a.label })}</strong> {tr("settings.providers.accounts.signOutWarn")}</p>
+                    <div className="provider-confirm" role="alertdialog" aria-labelledby={`account-signout-ask-text-${a.id}`} aria-describedby={`account-signout-text-${a.id}`} data-testid={`account-signout-ask-${a.id}`} onKeyDown={onEscape(() => keepSignedIn(a))}>
+                      <p><strong id={`account-signout-ask-text-${a.id}`}>{tr("settings.providers.accounts.signOutAsk", { label: a.label })}</strong> <span id={`account-signout-text-${a.id}`}>{tr("settings.providers.accounts.signOutWarn")}</span></p>
                       <div className="row">
                         <button type="button" className="danger" aria-disabled={busy} data-testid={`account-signout-confirm-${a.id}`} onClick={() => void signOut(a)}>{tr("settings.providers.signOut")}</button>
                         <button type="button" aria-disabled={busy} data-testid={`account-signout-cancel-${a.id}`} onClick={() => keepSignedIn(a)}>{tr("settings.providers.cancel")}</button>
@@ -120,17 +122,17 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
           ))}
         </ul>
       )}
-      {adding === undefined ? <div className="row"><button type="button" data-testid={`account-add-${id}`} onClick={() => setAdding("name")}>{tr("settings.providers.accounts.add")}</button></div> : null}
+      {adding === undefined ? <div className="row"><button type="button" aria-disabled={busy} data-testid={`account-add-${id}`} onClick={() => { if (!isBusy()) setAdding("name"); }}>{tr("settings.providers.accounts.add")}</button></div> : null}
       {adding === "name" ? (
-        <form className="account-add" onSubmit={(ev) => { ev.preventDefault(); next(); }} data-testid={`account-add-form-${id}`}>
+        <form className="account-add" onSubmit={(ev) => { ev.preventDefault(); next(); }} onKeyDown={onEscape(stop)} data-testid={`account-add-form-${id}`}>
           <label>{tr("settings.providers.accounts.newLabel")}
-            <input value={newLabel} autoFocus maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} aria-invalid={addError !== undefined} aria-describedby={`account-add-hint-${id}`} data-testid={`account-add-input-${id}`}
-              onChange={(ev) => { setNewLabel(ev.target.value); setAddError(undefined); }} onKeyDown={(ev) => { if (ev.key === "Escape") stop(); }} /></label>
+            <input ref={addField} value={newLabel} autoFocus maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} aria-invalid={addError !== undefined} aria-describedby={addError ? `account-add-hint-${id} account-add-error-${id}` : `account-add-hint-${id}`} data-testid={`account-add-input-${id}`}
+              onChange={(ev) => { setNewLabel(ev.target.value); setAddError(undefined); }} /></label>
           <p className="admin-sub" id={`account-add-hint-${id}`}>{tr("settings.providers.accounts.addHint")}</p>
-          {addError ? <p className="error" role="alert" data-testid={`account-add-error-${id}`}>{addError}</p> : null}
+          {addError ? <p className="error" role="alert" id={`account-add-error-${id}`} data-testid={`account-add-error-${id}`}>{addError}</p> : null}
           <div className="row">
             <button type="submit" className="primary" data-testid={`account-add-next-${id}`}>{tr("settings.providers.accounts.next")}</button>
-            <button type="button" onClick={stop}>{tr("settings.providers.cancel")}</button>
+            <button type="button" data-testid={`account-add-form-cancel-${id}`} onClick={stop}>{tr("settings.providers.cancel")}</button>
           </div>
         </form>
       ) : null}
