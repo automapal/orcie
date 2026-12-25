@@ -121,7 +121,7 @@ describe("#643 step 3: the server e2e from the single binary", () => {
     // the upgrade; localhost:5000 is a registry imageRegistryOf accepts.
     expect(block).toContain("-e ORCIE_IMAGE_REGISTRY=localhost:5000");
     expect(block).toContain('printf "[Service]\\nEnvironment=ORCIE_IMAGE_REGISTRY=localhost:5000\\n" > /etc/systemd/system/orcie.service.d/e2e-registry.conf');
-    const re = /if \(v\) return \/(.*)\/\.test\(v\)/.exec(read("packages/server/src/cli/orcie.ts"))![1]!;
+    const re = /if \(v\) return \/(.*)\/\.test\(v\)/.exec(read("packages/server/src/cli/ops.ts"))![1]!; // [automapal-orcie-be-2] imageRegistryOf moved to ops.ts
     expect(new RegExp(re).test("localhost:5000")).toBe(true);
     expect(block.indexOf("e2e-registry.conf")).toBeLessThan(block.indexOf("bash /e2e/server-install-e2e.sh"));
   });
