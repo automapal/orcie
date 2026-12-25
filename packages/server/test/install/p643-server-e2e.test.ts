@@ -61,7 +61,10 @@ describe("#643 step 3: the server e2e from the single binary", () => {
     expect(E2E).toContain(refusal);
     expect(read("packages/server/src/cli/server-install.ts")).toContain(refusal);
     expect(E2E).toContain('"RELEASE orcie "');
-    expect(INSTALL).toContain('cp "$tmp/download" "$dest.new/orcie"; chmod 755 "$dest.new/orcie"; printf \'%s\\n\' "$VERSION" > "$dest.new/RELEASE"');
+    expect(INSTALL).toContain('cp "$tmp/download" "$dest.new/orcie"; chmod 755 "$dest.new/orcie"');
+    expect(INSTALL).toMatch(/> "\$dest\.new\/RELEASE"/); // what goes in it is p643-install-binary's to check (#4857)
+    // After the upgrade, exactly one server, so the /proc/<pid>/exe loop can't pass on none (be-3's review). [automapal-orcie-be-4]
+    expect(E2E).toContain('[ "$(pgrep -fc "$SERVER")" = 1 ] || { echo "FAIL not one server after the upgrade');
     // The upgrade goes through the binary's own `orcie upgrade` (tools/sea-launcher.cjs), to the version asked for.
     expect(E2E).toMatch(/orcie upgrade \$\{to:\+--version "\$to"\}/);
     expect(read("tools/sea-launcher.cjs")).toMatch(/const COMMANDS = \[[^\]]*"upgrade"/);

@@ -78,6 +78,8 @@ fi
 if [ -n "${ORCIE_EXPECT_BINARY:-}" ]; then
   binary_layout "$(head -1 "$(release_dir)/RELEASE")"
   sleep 5
+  # Exactly one, so an empty pgrep can't pass the loop below (be-3's #1106 review). [automapal-orcie-be-4]
+  [ "$(pgrep -fc "$SERVER")" = 1 ] || { echo "FAIL not one server after the upgrade: $(pgrep -fc "$SERVER")"; exit 1; }
   for p in $(pgrep -f "$SERVER"); do [ "$(readlink "/proc/$p/exe")" = "$(release_dir)/orcie" ] || { echo "FAIL server $p runs $(readlink "/proc/$p/exe"), not $(release_dir)/orcie"; exit 1; }; done
   ok "after the upgrade the unit runs the new binary, still with no node/"
 fi
