@@ -2118,6 +2118,8 @@ body.has-not-encrypted .browser-panel.max { top: calc(12px + var(--ne-h, 0px)); 
 body.has-not-encrypted .twofa.embedded.cover, body.has-not-encrypted .modal-backdrop, body.has-not-encrypted .qs-backdrop { top: var(--ne-h, 0px); }
 body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(--ne-h, 0px)); }
 .lan-list { margin: 4px 0 8px; padding-left: 20px; } .lan-list code { overflow-wrap: anywhere; }
+/* Next 1 [automapal-orcie-fe-3]: the HTTPS row is a doctor row (mark + body); its lines sit against the mark, not a paragraph apart. */
+.lan-https { margin: 8px 0; } .lan-https .doctor-body p { margin: 0; }
 
 /* The set-up-two-step-first and load-failed screens: their two buttons don't touch. */
 .signed-out .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
