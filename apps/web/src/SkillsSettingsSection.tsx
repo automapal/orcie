@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { AgentView } from "@orcie/contract";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { LocalMcpView, McpServerView, SkillSourceView, SkillView } from "./contract";
@@ -33,12 +33,18 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
   const [skills, setSkills] = useState<Skills | undefined>(undefined);
   const [mcp, setMcp] = useState<Mcp | undefined>(undefined);
   const [state, setState] = useState<"ok" | "needs2fa" | "error">("ok");
+  // [automapal-orcie-fe-3] #350: while a load runs. Try again stays on the page, aria-disabled (not disabled, so focus stays
+  // on it), and the always-there status says Loading. `failures` remounts the alert, so a retry that fails again is heard again.
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [failures, setFailures] = useState(0);
   const focusAfter = useFocusAfter();
 
-  /** `retried`: the owner pressed Try again, which goes away while loading, so focus is put on what shows next (#822). */
+  /** `retried`: the owner pressed Try again; focus is put on what shows next (#822). Try again stays while it loads (#350). */
   const load = useCallback(async (retried = false) => {
+    if (busyRef.current) return;
     const land = (testid: string) => { if (retried) focusAfter({ testid }); };
-    setState("ok");
+    busyRef.current = true; setBusy(true);
     try {
       const agents = await api.agents();
       const skillAgents = agents.filter(skillsLoadFor), mcpAgents = agents.filter(connectorsLoadFor);
@@ -67,12 +73,14 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
         })(),
       ]);
       land("skills-settings-heading");
-      setSkills(s); setMcp(m);
+      setSkills(s); setMcp(m); setState("ok");
     } catch (e) {
       if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { onSignedOut(); return; }
       if (e instanceof ApiError && (e.code === "2fa_setup_required" || e.code === "not_enrolled")) { land(onSetUpTwoFactor ? "skills-settings-setup-2fa" : "skills-settings-heading"); setState("needs2fa"); return; }
       land("skills-settings-retry");
-      setState("error");
+      setState("error"); setFailures((n) => n + 1);
+    } finally {
+      busyRef.current = false; setBusy(false);
     }
     // focusAfter is a new function each render but only sets a ref; onSetUpTwoFactor is only checked for being there.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -87,7 +95,9 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
   const sourceText = (s: SkillSourceView) => s.kind === "user" ? tr("skills.src.user") : s.kind === "plugin" ? tr("skills.src.plugin", { plugin: s.plugin }) : tr("skills.src.folder", { folder: s.folder });
   const where = (sv: McpServerView) => sv.transport === "stdio" ? (sv.command ? commandLine(sv.command, sv.args) : tr("connectors.local")) : sv.host ?? "";
 
-  const heading = <><h2 tabIndex={-1} data-testid="skills-settings-heading">{tr("skills.settings.heading")}</h2><p className="admin-sub">{tr("skills.settings.lead")}</p></>;
+  // [automapal-orcie-fe-3] #350: one status, there from the first render, so "Loading" is heard on the first load and on each Try again.
+  const heading = <><h2 tabIndex={-1} data-testid="skills-settings-heading">{tr("skills.settings.heading")}</h2><p className="admin-sub">{tr("skills.settings.lead")}</p>
+    <p className="sr-only" role="status" data-testid="skills-settings-status">{busy ? tr("common.loading") : ""}</p></>;
   if (state === "needs2fa") {
     return <>{heading}
       <p className="admin-sub" role="note" data-testid="skills-settings-needs2fa">{tr("skills.settings.needs2fa")}</p>
@@ -95,20 +105,23 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
     </>;
   }
   if (state === "error") {
-    return <>{heading}<p className="error" role="alert" data-testid="skills-settings-error">{tr("skills.settings.loadFailed")}{tr("common.sentenceSep")}<button type="button" className="link" data-testid="skills-settings-retry" onClick={() => void load(true)}>{tr("skills.retry")}</button></p></>;
+    // [automapal-orcie-fe-3] #350: the alert is the message alone (not Try again inside it), and Try again is described by it.
+    return <>{heading}<p className="error" data-testid="skills-settings-error"><span role="alert" id={`${idBase}-error`} key={failures}>{tr("skills.settings.loadFailed")}</span>{tr("common.sentenceSep")}<button
+      type="button" className="link" data-testid="skills-settings-retry" aria-describedby={`${idBase}-error`} aria-disabled={busy || undefined}
+      onClick={() => void load(true)}>{tr("skills.retry")}</button></p></>;
   }
-  if (skills === undefined || mcp === undefined) return <>{heading}<p role="status" data-testid="skills-settings-loading">{tr("common.loading")}</p></>;
+  if (skills === undefined || mcp === undefined) return <>{heading}<p data-testid="skills-settings-loading">{tr("common.loading")}</p></>;
 
   const gone = typeof skills === "object" ? [...new Set(skills.uses.flatMap((u) => u.names))].filter((n) => !skills.found.some((s) => s.name === n)).sort() : [];
   return (
     <>
       {heading}
-      <h3>{tr("skills.settings.skills")}</h3>
+      <h3 id={`${idBase}-skills`}>{tr("skills.settings.skills")}</h3>
       {skills === "unserved" ? <p className="admin-sub" data-testid="skills-settings-unserved">{tr("skills.settings.unserved")}</p>
         : skills === "no_agent" ? <p className="admin-sub" data-testid="skills-settings-noagent">{tr("skills.settings.noAgent")}</p>
         : skills.found.length === 0 && gone.length === 0 ? <p className="admin-sub" data-testid="skills-settings-none">{tr("skills.settings.none")}</p>
         : (
-          <ul className="provider-list connectors-settings" data-testid="skills-settings-list">
+          <ul className="provider-list connectors-settings" data-testid="skills-settings-list" aria-labelledby={`${idBase}-skills`}>
             {skills.found.map((s, i) => (
               <li key={s.name} data-testid="skills-settings-row" data-name={s.name}>
                 <p><strong id={`${idBase}-skill-${i}`}>{s.name}</strong> <span className="admin-sub" data-testid="skills-settings-meta">· {tr("skills.meta", { source: sourceText(s.source), count: s.files, size: bytesText(s.bytes) })}</span></p>
@@ -127,9 +140,9 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
           </ul>
         )}
       {mcp === "unserved" ? null : <>
-        <h3>{tr("skills.settings.mcp")}</h3>
+        <h3 id={`${idBase}-mcp`}>{tr("skills.settings.mcp")}</h3>
         {mcp.view.servers.length === 0 ? <p className="admin-sub" data-testid="skills-settings-mcp-none">{tr("skills.settings.mcpNone")}</p> : (
-          <ul className="provider-list connectors-settings" data-testid="skills-settings-mcp-list">
+          <ul className="provider-list connectors-settings" data-testid="skills-settings-mcp-list" aria-labelledby={`${idBase}-mcp`}>
             {mcp.view.servers.map((sv) => {
               const connected = mcp.view.connectors.some((c) => c.name === sv.name);
               const secrets = [...sv.envNames, ...sv.headerNames];
