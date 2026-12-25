@@ -99,8 +99,9 @@ export function RemoteDmView({ api, peerId, agent, changes = 0, onClose, onSigne
         <textarea data-testid="remote-dm-text" value={text} rows={3} aria-label={tr("remoteDm.box", { name: agent.name })} aria-invalid={tooBig || undefined} aria-describedby={tooBig ? tooBigId : undefined}
           onChange={(e) => { setText(e.target.value); setError(undefined); }} />
         {tooBig ? <p className="error" id={tooBigId} data-testid="remote-dm-too-big">{tr("remoteDm.refused.tooBig")}</p> : null}
+        {/* #329 [automapal-orcie-fe-2]: Send stays focusable while sending (aria-disabled; send() guards), so focus stays on it. */}
         <div className="modal-actions">
-          <button type="submit" className="primary" data-testid="remote-dm-send" disabled={busy || text.trim() === "" || tooBig}>{tr(busy ? "remoteDm.sending" : "remoteDm.send")}</button>
+          <button type="submit" className="primary" data-testid="remote-dm-send" disabled={!busy && (text.trim() === "" || tooBig)} aria-disabled={busy || undefined}>{tr(busy ? "remoteDm.sending" : "remoteDm.send")}</button>
           <button type="button" data-testid="remote-dm-close" onClick={onClose}>{tr("settings.pairing.close")}</button>
         </div>
       </form>
@@ -118,6 +119,7 @@ export function PeerAgentsPanel({ api, peer, changes = {}, onClose, onSignedOut 
   const [open, setOpen] = useState<SharedAgentRef | undefined>(undefined);
   // #198: closing the DM puts focus back on that agent's Message button.
   const focusAfter = useFocusAfter();
+  const whoId = useId();
   useEffect(() => {
     let live = true;
     Promise.resolve().then(() => api.peerAgents(peer.id)).then((v) => { if (live) setView(v); }, (e) => {
@@ -128,7 +130,9 @@ export function PeerAgentsPanel({ api, peer, changes = {}, onClose, onSignedOut 
   }, [api, peer.id, onSignedOut]);
   if (open) return <RemoteDmView api={api} peerId={peer.id} agent={open} changes={changes[`${peer.id} ${open.ref}`] ?? 0} onClose={() => { focusAfter({ testid: "peer-agent-message", row: open.ref, rowTestid: "peer-agent", rowAttr: "ref" }); setOpen(undefined); }} onSignedOut={onSignedOut} />;
   return (
-    <div className="pair-panel share-panel" data-testid="peer-agents" role="group" aria-label={tr("peerAgents.aria", { peer: peer.name })}>
+    // #329 [automapal-orcie-fe-2]: Escape closes it like Close (the DM inside handles its own first); each Message names its agent.
+    <div className="pair-panel share-panel" data-testid="peer-agents" role="group" aria-label={tr("peerAgents.aria", { peer: peer.name })}
+      onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
       <h3>{tr("peerAgents.title", { peer: peer.name })}</h3>
       {view?.stale ? <p className="notice" role="status" data-testid="peer-agents-stale">{tr("peerAgents.stale", { peer: peer.name })}</p> : null}
       {error ? <p className="error" role="alert" data-testid="peer-agents-error">{error}</p> : null}
@@ -136,10 +140,10 @@ export function PeerAgentsPanel({ api, peer, changes = {}, onClose, onSignedOut 
         : view.agents.length === 0 ? <p className="muted" data-testid="peer-agents-empty">{tr("peerAgents.empty", { peer: peer.name })}</p>
         : (
           <ul className="share-list" data-testid="peer-agents-list">
-            {view.agents.map((a) => (
+            {view.agents.map((a, i) => (
               <li key={a.ref} className="share-row" data-testid="peer-agent" data-ref={a.ref}>
-                <div className="share-who"><b>{a.name}</b>{a.role ? <span className="muted"> · {a.role}</span> : null}</div>
-                <button type="button" data-testid="peer-agent-message" onClick={() => setOpen(a)}>{tr("peerAgents.message")}</button>
+                <div className="share-who" id={`${whoId}-${i}`}><b>{a.name}</b>{a.role ? <span className="muted"> · {a.role}</span> : null}</div>
+                <button type="button" data-testid="peer-agent-message" aria-describedby={`${whoId}-${i}`} onClick={() => setOpen(a)}>{tr("peerAgents.message")}</button>
               </li>
             ))}
           </ul>

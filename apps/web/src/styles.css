@@ -1004,6 +1004,9 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .remote-dm-who { font-size: 12px; }
 .remote-dm-text { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .remote-dm-form textarea { width: 100%; box-sizing: border-box; }
+/* #329 [automapal-orcie-fe-2]: at phone width the DM box is 16px (iOS zooms into anything smaller) and the shared agents'
+   and the DM's buttons are 44px tall, like the pairing section around them. */
+@media (max-width: 700px) { .remote-dm-form textarea { font-size: 16px; } .pair-panel button:not(.link) { min-height: 44px; } }
 .pair-section .muted { color: var(--muted); }
 /* Settings → AI providers (P1): same look as the pairing section. */
 .provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
@@ -1452,6 +1455,7 @@ a.vault-site { color: var(--accent); }
 .connector-confirm p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .connector-actions > p { margin: 8px 0 0; }
 .connector-actions button { min-height: 44px; } /* tap size at every width [automapal-orcie-frontend] */
+@media (max-width: 640px) { .connector-consent .modal-actions button { min-height: 44px; } } /* #329 [automapal-orcie-fe-2] */
 /* Tasks: the add form and its button sit between the filters and the list, like the Passwords page's. */
 .tasks-add-row { display: flex; gap: 8px; margin: 16px 0; }
 .tasks-add { margin: 16px 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; }

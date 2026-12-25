@@ -62,27 +62,31 @@ export function ConnectorConsent({ agentName, service, where, onConfirm, onCance
   const cancel = useRef<HTMLButtonElement>(null);
   const id = useId();
   useEffect(() => { cancel.current?.focus(); }, []);
+  // #329 [automapal-orcie-fe-2]: Allow and Cancel stay focusable while Allow waits (aria-disabled, not disabled), so focus stays on
+  // Allow instead of falling to the page, and a second Enter sends nothing.
   async function allow() {
+    if (busy) return;
     setBusy(true); setError(undefined);
     try { await onConfirm(); } catch (e) { setError(tryAgainText(e)); setBusy(false); }
   }
   // Escape is handled here, and stopped, so a popover behind the dialog (the room's Agents list) stays open.
   const escape = (e: KeyboardEvent<HTMLDivElement>): boolean => {
     if (e.key !== "Escape") return false;
+    if (e.defaultPrevented) return true;
     e.preventDefault(); e.stopPropagation(); if (!busy) onCancel();
     return true;
   };
   return (
     <div className="modal-backdrop" data-testid="connector-consent-backdrop">
-      <div className="modal" role="alertdialog" aria-modal="true" onKeyDown={(e) => { if (!escape(e)) trapTab(e); }}
+      <div className="modal connector-consent" role="alertdialog" aria-modal="true" onKeyDown={(e) => { if (!escape(e)) trapTab(e); }}
         aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`} data-testid="connector-consent" data-where={where.kind}>
         <h2 id={`${id}-title`}>{tr("connected.consent.title")}</h2>
         <p id={`${id}-text`}>{where.kind === "dm" ? tr("connected.consent.dm", { agent: agentName, service }) : tr("connected.consent.room", { agent: agentName, service, room: where.name })}</p>
         <p>{tr("connected.consent.hint")}</p>
         {error ? <p className="error" role="alert" data-testid="connector-consent-error">{error}</p> : null}
         <div className="modal-actions">
-          <button type="button" ref={cancel} data-testid="connector-consent-no" onClick={onCancel} disabled={busy}>{tr("common.cancel")}</button>
-          <button type="button" className="primary" data-testid="connector-consent-yes" onClick={() => void allow()} disabled={busy}>{tr("connected.consent.yes")}</button>
+          <button type="button" ref={cancel} data-testid="connector-consent-no" onClick={() => { if (!busy) onCancel(); }} aria-disabled={busy || undefined}>{tr("common.cancel")}</button>
+          <button type="button" className="primary" data-testid="connector-consent-yes" onClick={() => void allow()} aria-disabled={busy || undefined}>{tr("connected.consent.yes")}</button>
         </div>
       </div>
     </div>
@@ -96,7 +100,7 @@ const inCard = (id: string, testid: string): FocusTo => ({ testid, row: id, rowT
 const cardsOf = (agents: readonly AgentView[]): Card[] => agents.flatMap((a) => { const tag = connectorOf(a); return tag ? [{ id: a.id, name: a.name, tag }] : []; });
 
 /** An expired card's sign-in: the token goes to /signin once and the field is cleared whatever the answer. */
-function SignInAgain({ api, card, onSigned, onSignedOut, focusIn }: { api: ConnectedApi; card: Card; onSigned: (a: AgentView) => void; onSignedOut: () => void; focusIn: FocusIn }) {
+function SignInAgain({ api, card, onSigned, onSignedOut, focusIn, describedBy }: { api: ConnectedApi; card: Card; onSigned: (a: AgentView) => void; onSignedOut: () => void; focusIn: FocusIn; describedBy: string }) {
   const tr = useT();
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -116,8 +120,9 @@ function SignInAgain({ api, card, onSigned, onSignedOut, focusIn }: { api: Conne
   }
   return (
     <form className="connect-form" ref={form} onSubmit={(e) => void submit(e)} data-testid="connector-signin" autoComplete="off">
-      <label className="vault-field">{tr("connected.credential.for", { name: card.name })}<input data-testid="connector-signin-token" type="password" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} disabled={busy} /></label>
-      <button type="submit" data-testid="connector-signin-submit" disabled={token === "" || busy}>{tr("connected.signin")}</button>
+      <label className="vault-field">{tr("connected.credential.for", { name: card.name })}<input data-testid="connector-signin-token" type="password" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} readOnly={busy} aria-describedby={describedBy} /></label>
+      {/* #329: read-only and aria-disabled while signing in, so focus stays put and a second Enter sends nothing. */}
+      <button type="submit" data-testid="connector-signin-submit" disabled={token === "" && !busy} aria-disabled={busy || undefined}>{tr("connected.signin")}</button>
       {error ? <p className="error" role="alert" data-testid="connector-signin-error">{error}</p> : null}
     </form>
   );
@@ -127,7 +132,7 @@ function SignInAgain({ api, card, onSigned, onSignedOut, focusIn }: { api: Conne
  * #229 [automapal-orcie-frontend]: a card's Check connection and Disconnect. Check probes the service and says the answer in plain
  * words (never the service's text); Disconnect asks inline first (Cancel gets focus), then the card goes. The agent record stays.
  */
-function CardActions({ api, card, onChecked, onRemoved, onSignedOut }: { api: ConnectedApi; card: Card; onChecked: (a: AgentView) => void; onRemoved: (id: string) => void; onSignedOut: () => void }) {
+function CardActions({ api, card, onChecked, onRemoved, onSignedOut, describedBy }: { api: ConnectedApi; card: Card; onChecked: (a: AgentView) => void; onRemoved: (id: string) => void; onSignedOut: () => void; describedBy: string }) {
   const tr = useT();
   const [busy, setBusy] = useState<"check" | "remove" | undefined>(undefined);
   const [confirming, setConfirming] = useState(false);
@@ -139,12 +144,16 @@ function CardActions({ api, card, onChecked, onRemoved, onSignedOut }: { api: Co
   // #222 [automapal-orcie-frontend]: Check and a refused Disconnect re-render only this card, so focus is put back from here.
   const box = useRef<HTMLDivElement>(null);
   const here = useFocusAfter(box);
+  const confirmId = useId();
+  // #329 [automapal-orcie-fe-2]: the buttons stay focusable while busy (aria-disabled, guarded here), so focus never falls to the page.
+  const off = busy !== undefined;
   useEffect(() => {
     if (confirming) cancel.current?.focus();
     else if (backToOpener.current) { backToOpener.current = false; opener.current?.focus(); }
   }, [confirming]);
   const fail = (err: unknown) => { if (err instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: tryAgainText(err) }); };
   async function check() {
+    if (off) return;
     setBusy("check"); setNote(undefined);
     try {
       const r = await api.probeConnector(card.id);
@@ -154,27 +163,28 @@ function CardActions({ api, card, onChecked, onRemoved, onSignedOut }: { api: Co
     } catch (err) { fail(err); } finally { setBusy(undefined); here({ testid: "connector-check" }); } // #222: it was disabled while checking
   }
   async function remove() {
+    if (off) return;
     setBusy("remove"); setNote(undefined);
     // #222: the card goes (the section moves focus to the list); a refusal keeps the confirm, with focus back on Disconnect.
     try { await api.removeConnector(card.id); onRemoved(card.id); }
     catch (err) { fail(err); setBusy(undefined); here({ testid: "connector-remove-yes" }); }
   }
-  const stopConfirm = () => { backToOpener.current = true; setConfirming(false); };
+  const stopConfirm = () => { if (off) return; backToOpener.current = true; setConfirming(false); };
   return (
     <div className="connector-actions" ref={box}>
       {confirming ? (
-        <div className="connector-confirm" role="group" aria-labelledby={`connector-remove-${card.id}`} data-testid="connector-remove-confirm"
-          onKeyDown={(e) => { if (e.key === "Escape" && busy === undefined) { e.preventDefault(); e.stopPropagation(); stopConfirm(); } }}>
-          <p id={`connector-remove-${card.id}`}>{tr("connected.remove.confirm", { name: card.name, service: card.tag.service })}</p>
+        <div className="connector-confirm" role="group" aria-labelledby={confirmId} data-testid="connector-remove-confirm"
+          onKeyDown={(e) => { if (e.key === "Escape" && !off && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); stopConfirm(); } }}>
+          <p id={confirmId}>{tr("connected.remove.confirm", { name: card.name, service: card.tag.service })}</p>
           <div className="modal-actions">
-            <button type="button" ref={cancel} data-testid="connector-remove-no" onClick={stopConfirm} disabled={busy !== undefined}>{tr("common.cancel")}</button>
-            <button type="button" className="danger" data-testid="connector-remove-yes" onClick={() => void remove()} disabled={busy !== undefined}>{tr("connected.remove.yes")}</button>
+            <button type="button" ref={cancel} data-testid="connector-remove-no" onClick={stopConfirm} aria-disabled={off || undefined}>{tr("common.cancel")}</button>
+            <button type="button" className="danger" data-testid="connector-remove-yes" onClick={() => void remove()} aria-disabled={off || undefined}>{tr("connected.remove.yes")}</button>
           </div>
         </div>
       ) : (
         <div className="connector-buttons">
-          <button type="button" data-testid="connector-check" onClick={() => void check()} disabled={busy !== undefined}>{busy === "check" ? tr("common.loading") : tr("connected.check")}</button>
-          <button type="button" ref={opener} data-testid="connector-remove" onClick={() => { setNote(undefined); setConfirming(true); }} disabled={busy !== undefined}>{tr("connected.remove")}</button>
+          <button type="button" data-testid="connector-check" onClick={() => void check()} aria-disabled={off || undefined} aria-describedby={describedBy}>{busy === "check" ? tr("common.loading") : tr("connected.check")}</button>
+          <button type="button" ref={opener} data-testid="connector-remove" onClick={() => { if (off) return; setNote(undefined); setConfirming(true); }} aria-disabled={off || undefined} aria-describedby={describedBy}>{tr("connected.remove")}</button>
         </div>
       )}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="connector-card-note">{note.text}</p> : null}
@@ -249,14 +259,14 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
       <p className="admin-sub">{tr("connected.sub")}</p>
       {list === null ? <p role="status" data-testid="connector-loading">{tr("common.loading")}</p> : (
         <ul className="connector-list" data-testid="connector-list" aria-label={tr("connected.title")} tabIndex={-1}>
-          {list.map((c) => (
+          {list.map((c, i) => (
             <li key={c.id} className="connector-card" data-testid="connector-card" data-id={c.id}>
-              <div className="connector-head"><strong className="connector-name">{c.name}</strong> <span className="admin-sub connector-service">{c.tag.service}</span> <ConnectorStatusChip status={c.tag.status} /></div>
+              <div className="connector-head" id={`${ids}-card-${i}`}><strong className="connector-name">{c.name}</strong> <span className="admin-sub connector-service">{c.tag.service}</span> <ConnectorStatusChip status={c.tag.status} /></div>
               {c.tag.status === "login expired" ? <>
                 <p className="admin-sub connector-hint" data-testid="connector-expired-hint">{tr("connected.expiredHint")}</p>
-                {readOnly ? null : <SignInAgain api={api} card={c} onSigned={put} onSignedOut={onSignedOut} focusIn={focusIn(c.id)} />}
+                {readOnly ? null : <SignInAgain api={api} card={c} onSigned={put} onSignedOut={onSignedOut} focusIn={focusIn(c.id)} describedBy={`${ids}-card-${i}`} />}
               </> : null}
-              {readOnly ? null : <CardActions api={api} card={c} onChecked={put} onRemoved={drop} onSignedOut={onSignedOut} />}
+              {readOnly ? null : <CardActions api={api} card={c} onChecked={put} onRemoved={drop} onSignedOut={onSignedOut} describedBy={`${ids}-card-${i}`} />}
             </li>
           ))}
         </ul>
