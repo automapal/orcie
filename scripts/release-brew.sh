@@ -227,17 +227,21 @@ bin_note="The single Linux binaries (orcie-$ver-linux-x64, -linux-arm64) are wha
 # a 0600 temp file for this run only; ORCIE_MIRROR_DEST names the mirror folder). A failure never undoes the release above.
 # #643 step 1: the single binaries made above go with it (publish-mirror checks each against its .sha256 and lists it in the
 # signed SHA256SUMS; the cloud serves them, so install.sh there prefers one). [automapal-orcie-be-4]
+mirror_failed=0
 if [ -x "$work/src/tools/publish-mirror.sh" ] && [ -f "$work/assets/orcie-$ver.tar.gz" ]; then
-  # A listed binary gone before this copy (or a copy that fails) stops the run here, naming the file, not with a bare cp error.
-  # [automapal-orcie-be]
+  # A listed binary gone before this copy (or a copy that fails) is named, and the mirror upload is skipped, not a bare cp error.
+  # The release above is live, so the site, the tap and the tag still follow, and the run exits 1 at the end. [automapal-orcie-be]
   for f in ${bin_files[@]+"${bin_files[@]}"}; do
     if [ ! -f "$work/$f" ]; then
-      echo "error: the single binary $f is missing from $work (made by tools/release-binaries.sh above); stopped before the mirror, the site, the tap and the source tag." >&2; exit 1
+      echo "error: the single binary $f is missing from $work (made by tools/release-binaries.sh above); orcie $ver is not on the mirror." >&2
+      mirror_failed=1; break
     fi
-    cp "$work/$f" "$work/assets/" || { echo "error: could not copy the single binary $f to $work/assets; stopped before the mirror, the site, the tap and the source tag." >&2; exit 1; }
+    cp "$work/$f" "$work/assets/" || { echo "error: could not copy the single binary $f to $work/assets; orcie $ver is not on the mirror." >&2; mirror_failed=1; break; }
   done
-  "$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh" 2>&1 | shown \
-    || echo "note: orcie $ver is not on the mirror; run tools/publish-mirror.sh $ver by hand."
+  if [ "$mirror_failed" = 0 ]; then
+    "$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh" 2>&1 | shown \
+      || echo "note: orcie $ver is not on the mirror; run tools/publish-mirror.sh $ver by hand."
+  fi
 else echo "note: no mirror upload for $ver (no tools/publish-mirror.sh at $short, or no release tarball)."; fi
 # #845 (was #643's check): the home page's download section is written from this release (tools/release-site.sh), checked,
 # deployed to the cloud (ORCIE_SITE_DEST, served with no restart; unset, a note); no pull request (commander lands site/ with the release, #271). A failure never
@@ -278,5 +282,7 @@ if [ -x tools/publish-images.sh ]; then
   tools/publish-images.sh "$ver" "$work/pkg" "$sha" 2>&1 | shown \
     || echo "note: not every prebuilt image of $ver was published; setup builds the missing ones. Run tools/publish-images.sh by hand."
 fi
-# #845: the site step's failure, last, so everything above still ran.
-if [ "$site_failed" = 1 ]; then echo "The site step failed (see the site: lines above): the home page may not show orcie $ver. Run tools/release-site.sh $ver <checkout> by hand."; exit 1; fi
+# #845: the site step's failure, last, so everything above still ran. The same for a single binary the mirror step couldn't copy.
+if [ "$site_failed" = 1 ]; then echo "The site step failed (see the site: lines above): the home page may not show orcie $ver. Run tools/release-site.sh $ver <checkout> by hand."; fi
+if [ "$mirror_failed" = 1 ]; then echo "The mirror step failed (see the error: line above): orcie $ver is on GitHub but not on the mirror. Put the single binaries in place, then run tools/publish-mirror.sh $ver by hand."; fi
+if [ "$site_failed" = 1 ] || [ "$mirror_failed" = 1 ]; then exit 1; fi
