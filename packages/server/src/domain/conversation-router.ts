@@ -57,7 +57,7 @@ export interface RouterDeps {
   readonly skills?: (agentId: string) => readonly string[] | undefined;
   /** #642 slice 2: the owner's remote MCP connectors, run by the server (domain/mcp-connectors.ts). Absent: none is offered. */
   readonly connectors?: RouterConnectors;
-  readonly codeHost?: (ctx: ToolContext, host: string) => CodeHostAnswer;
+  readonly codeHost?: (ctx: ToolContext, host: string, path?: string) => CodeHostAnswer;
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
   /** D125: the cleaned name of a member who wrote part of an agent's profile, for the quoted block's label. */
@@ -864,7 +864,7 @@ export function createRouter(d: RouterDeps): Router {
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => rt === undefined && d.store.agent(agentId)?.web === true,
           decide,
-          ...(d.codeHost ? { codeHost: (host: string) => d.codeHost!(ctx, host) } : {}),
+          ...(d.codeHost ? { codeHost: (host: string, path?: string) => d.codeHost!(ctx, host, path) } : {}),
           ...(handler ? {
             onToolCall: async (n: string, raw: unknown, io?: FileIO) => {
               await checkCalls(); // D129 (QA a): a page read earlier in the turn taints this call before it is decided

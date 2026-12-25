@@ -2291,14 +2291,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (codeHostSudoTokenKind(e.host, secret) !== "gitlab") return undefined;
     return start ? gitlabChecks.ensure(e.id, e.host, secret, e.allowApi === true) : gitlabChecks.status(e.id, e.host, secret, e.allowApi === true);
   };
-  const withGitlabCheck = (e: VaultEntryView): VaultEntryView => { const c = gitlabCheckOf(e, false); return c ? { ...e, sudoCheck: c } : e; };
+  /** #1704: the GitLab project's or group's path from the entry's last passed check, for choosing among several tokens for one host. */
+  const gitlabPathOf = (e: VaultEntryView): string | undefined => {
+    if (e.kind !== "code_host" || !e.host || !vault) return undefined;
+    let secret: string;
+    try { secret = vault.secretFor(e.id); } catch { return undefined; }
+    return codeHostSudoTokenKind(e.host, secret) === "gitlab" ? gitlabChecks.path(e.id, e.host, secret, e.allowApi === true) : undefined;
+  };
+  const withGitlabCheck = (e: VaultEntryView): VaultEntryView => {
+    const c = gitlabCheckOf(e, false), path = c === "ok" ? gitlabPathOf(e) : undefined;
+    return c ? { ...e, sudoCheck: c, ...(path !== undefined ? { checkedPath: path } : {}) } : e;
+  };
   const recheckGitlab = () => { if (vault) for (const e of vault.list()) gitlabCheckOf(e, true); };
   recheckGitlab();
   const gitlabRecheck = setInterval(recheckGitlab, 30 * 60_000);
   gitlabRecheck.unref();
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
     containerProviders: new Set([...CODE_HOST_CONTAINER_PROVIDERS, ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true,
-    gitlabCheck: (e, secret) => gitlabChecks.ensure(e.id, e.host ?? "", secret, e.allowApi === true) });
+    gitlabCheck: (e, secret) => gitlabChecks.ensure(e.id, e.host ?? "", secret, e.allowApi === true), pathOf: (e) => gitlabPathOf(e) ?? e.repoScope });
   // A mirror room's turns are chat-only and tainted; the test hook, if set, is asked first.
   const guestHook = guestRestricted({
     mirror: (cid) => { const m = mirrors.byConversation(cid); return m ? { roomName: m.roomName } : undefined; },
@@ -2334,7 +2344,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -7091,7 +7101,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 // GitHub fine-grained token (github_pat_) for github.com, or a GitLab project or group token whose check passed (waited
                 // for here when none is fresh). Checked again at every use, so a token edited later or sudo turned on later is refused there too.
                 const ce = v.get(vid);
-                if (ce?.kind === "code_host" && ids.some((a) => !had.has(a) && active.get(a)!.sudo)) {
+                // #1704: unless the owner ticks "allow anyway" (allowUnscoped) in this same PUT; audited vault.grant_unscoped.
+                if (ce?.kind === "code_host" && p.value.allowUnscoped !== true && ids.some((a) => !had.has(a) && active.get(a)!.sudo)) {
                   const secret = v.secretFor(vid);
                   const kind = codeHostSudoTokenKind(ce.host ?? "", secret);
                   let reason: string | undefined = kind === undefined ? "not_allowed" : undefined;
@@ -7102,7 +7113,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                   }
                   if (reason) return send(res, 400, { error: "bad_request", code: "token_scope", reason });
                 }
-                const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes });
+                const wasUnscoped = ce?.allowUnscoped === true;
+                const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes, ...(p.value.allowUnscoped !== undefined ? { allowUnscoped: p.value.allowUnscoped } : {}) });
+                if ((e.allowUnscoped === true) !== wasUnscoped) audit.record({ kind: e.allowUnscoped ? "vault.grant_unscoped" : "vault.grant_scoped", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}` }, clock.now());
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 recordSensitive(session!, "vault_used");
                 settlePasswordRequests(e, session!.person); // D122
