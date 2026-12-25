@@ -215,7 +215,7 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     expect(after["approveUrl"]).toBeUndefined();
     const s = await json(await call(w.owner, "GET", "/api/session"));
     expect(s["owner"]).toEqual({ email: "owner@example.com" });
-    expect(s["cloud"]).toEqual({ name: "alice.user.orcie.automapal.com", email: "owner@example.com", linked: true, account: "owner@example.com", nameState: "active" });
+    expect(s["cloud"]).toEqual({ name: "alice.user.orcie.automapal.com", email: "owner@example.com", linked: true, account: "owner@example.com", nameState: "active", linkNotice: true }); // D84 step 3: until the owner dismisses it
     expect((await w.audits()).filter((e) => e.kind === "owner.linked")).toEqual([expect.objectContaining({ detail: "owner@example.com" })]);
     expect(w.names.lookup("alice")?.instanceId).toBe("inst_test");
   });

@@ -146,7 +146,7 @@ describe("server test groups", () => {
     // Slice 18 [automapal-orcie-be]: 10 browser-sidecar, vault-request and fill-guard files joined browser/; 5 2FA and IdP files joined signin/; 3 D143/D92 files joined cloud/.
     expect(groups.browser).toHaveLength(33); // 22, plus 10 in slice 18, plus profile-seed (#635) [automapal-orcie-be-3]
     expect(groups.signin).toHaveLength(14); // 8, plus 5 in slice 18, plus password-hash (flaky-load-waits r4) [automapal-orcie-be-2]
-    expect(groups.cloud).toHaveLength(10); // 7, plus 3 in slice 18
+    expect(groups.cloud).toHaveLength(11); // 7, plus 3 in slice 18, plus d84-link-notice (GAPS 163)
     expect(groups.browser).toEqual(expect.arrayContaining(["test/browser/apparmor-profile.test.ts", "test/browser/d67-fill-guard.test.ts", "test/browser/release-live-host.test.ts"]));
     expect(groups.signin).toEqual(expect.arrayContaining(["test/signin/twofa.test.ts", "test/signin/d94.test.ts", "test/signin/idp-checker-fixtures.test.ts"]));
     expect(groups.cloud).toEqual(expect.arrayContaining(["test/cloud/d143-connect.test.ts", "test/cloud/d92-cloud-profile.test.ts"]));
