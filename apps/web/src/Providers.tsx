@@ -13,6 +13,7 @@ import { ProviderAccounts } from "./ProviderAccounts";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
+import { onEscape } from "./busy";
 import { LocalModelCard } from "./LocalModelCard";
 import { ProviderSetup } from "./ProviderSetup";
 import { useFocusAfter } from "./focusAfter";
@@ -58,8 +59,8 @@ const timeOf = (ms: number) => formatDate(ms, { hour: "2-digit", minute: "2-digi
 
 /** #304 [automapal-orcie-fe-2]: Escape on a confirm card closes it (the handler itself ignores it while busy). */
 // [automapal-orcie-fe] Also on the sign-in cards, so Esc from any control in one (Copy, the link, Cancel) closes it, not only
-// from its field; an Esc the field already handled (default prevented) isn't acted on twice.
-export const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close(); } };
+// from its field; an Esc the field already handled (default prevented) isn't acted on twice. [automapal-orcie-be-2] The one in busy.ts.
+export { onEscape };
 
 /**
  * #304 [automapal-orcie-fe-2]: a busy flag that keeps the pressed button focusable (`aria-disabled`, not `disabled`, so focus
