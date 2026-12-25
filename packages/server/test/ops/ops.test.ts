@@ -672,6 +672,64 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(await setup(w.deps)).toBe(0);
     expect(w.ran.some((c) => c.startsWith("docker pull"))).toBe(false);
   });
+  // Lead #370 [automapal-orcie-be-4]: the single binary has no packages/ to build from; a `docker build` there only fails with
+  // Docker's lstat error. It pulls what it can and says plainly which prebuilt image it couldn't, never building.
+  it("#643: the single binary never builds: an image it can't pull fails with a plain reason, and the pulled ones are kept", async () => {
+    const labels: Record<string, string> = {};
+    const r = withRegistry(labelled(labels), labels, {
+      [`ghcr.io/automapal/${T.agent}`]: BUILD, [`ghcr.io/automapal/${T.browser}`]: BUILD, [`ghcr.io/automapal/${T.connectors}`]: BUILD, [`ghcr.io/automapal/${T.gemini}`]: BUILD,
+    });
+    r.w.deps = { ...r.w.deps, bundled: true };
+    expect(await setup(r.w.deps)).toBe(0); // the agent image was pulled; only Codex is missing
+    expect(r.builds).toEqual([]);
+    expect(r.w.ran.some((c) => c.startsWith("docker build"))).toBe(false);
+    const log = r.w.logs.join("\n");
+    expect(log).toContain(`Couldn't pull the prebuilt ${T.codex} from ghcr.io/automapal, and this install (the single binary) can't build images itself.`);
+    expect(log).not.toMatch(/building it here instead/);
+    expect(readSettings(r.w.deps)?.codexImage).toBeUndefined();
+    expect(labels[T.agent]).toBe(BUILD);
+  });
+  it("#643: the single binary whose agent image can't be pulled stops setup with that reason, and without a registry says none is set", async () => {
+    const labels: Record<string, string> = {};
+    const r = withRegistry(labelled(labels), labels, {});
+    r.w.deps = { ...r.w.deps, bundled: true };
+    expect(await setup(r.w.deps)).toBe(1);
+    expect(r.builds).toEqual([]);
+    expect(r.w.logs.join("\n")).toContain(`Couldn't pull the prebuilt ${T.agent} from ghcr.io/automapal`);
+    const none = labelled({});
+    none.w.deps = { ...none.w.deps, bundled: true };
+    expect(await setup(none.w.deps)).toBe(1);
+    expect(none.builds).toEqual([]);
+    expect(none.w.ran.some((c) => c.startsWith("docker pull"))).toBe(false);
+    expect(none.w.logs.join("\n")).toContain(`Couldn't pull the prebuilt ${T.agent}: no image registry is set (ORCIE_IMAGE_REGISTRY)`);
+    const unreleased = withRegistry(labelled({}), {}, {}); // lead #372: a registry but no build id names that, not the registry
+    unreleased.w.deps = { ...unreleased.w.deps, bundled: true, buildId: undefined };
+    expect(await setup(unreleased.w.deps)).toBe(1);
+    expect(unreleased.w.ran.some((c) => c.startsWith("docker pull") || c.startsWith("docker build"))).toBe(false);
+    const said = unreleased.w.logs.join("\n");
+    expect(said).toMatch(/There's no prebuilt orcie-agent:\S+ for this package \(it has no release build id\)/); expect(said).not.toMatch(/no image registry is set/);
+  });
+  it("lead #375 [automapal-orcie-be-4]: the single binary with an image context (ORCIE_IMAGE_CONTEXT) still builds what it couldn't pull, in that folder", async () => {
+    const context = mkdtempSync(join(tmpdir(), "orcie-imgctx-"));
+    for (const f of ["packages/agent/Dockerfile", "packages/agent/Dockerfile.codex", "packages/agent/Dockerfile.gemini", "packages/browser/Dockerfile", "packages/connectors/Dockerfile"]) {
+      mkdirSync(join(context, f, ".."), { recursive: true }); writeFileSync(join(context, f), "FROM scratch\n");
+    }
+    try {
+      const labels: Record<string, string> = {};
+      const r = withRegistry(labelled(labels), labels, {}); // nothing published: every image is built
+      const cwds: Array<string | undefined> = []; const run = r.w.deps.run;
+      r.w.deps = { ...r.w.deps, bundled: true, imageContext: context, run: async (cmd, args, o) => { if (cmd === "docker" && args[0] === "build") cwds.push(o?.cwd); return run(cmd, args, o); } };
+      expect(await setup(r.w.deps)).toBe(0);
+      expect(r.builds).toContain("packages/agent/Dockerfile");
+      expect(r.builds).toContain("packages/agent/Dockerfile.codex");
+      expect(cwds.length).toBe(r.builds.length);
+      expect(cwds.every((c) => c === context)).toBe(true);
+      const log = r.w.logs.join("\n");
+      expect(log).toContain(`The prebuilt ${T.agent} isn't available; building it here instead`);
+      expect(log).not.toMatch(/can't build images itself/);
+      expect(labels[T.agent]).toBe(BUILD);
+    } finally { rmSync(context, { recursive: true, force: true }); }
+  });
   it("an older image: up rebuilds the images, says why, and starts on them", async () => {
     const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
     expect(await up(w.deps)).toBe(0);
