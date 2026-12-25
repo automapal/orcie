@@ -147,7 +147,7 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
               {LINK_DAYS.map((d) => <option key={d} value={d}>{tr("people.links.days", { count: d })}</option>)}
             </select>) })}
           </label>
-          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} />
+          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} busy={busy} />
           <div className="req-options">
             <button type="submit" className="primary" data-testid="link-create" disabled={!busy && multi && !(uses >= 2 && uses <= LINK_MAX_USES)} aria-disabled={busy}>{tr("people.links.create")}</button>
             <button type="button" data-testid="link-cancel" aria-disabled={busy} onClick={() => { if (isBusy()) return; setCreating(false); setError(undefined); focusAfter({ testid: "link-new" }); }}>{tr("common.cancel")}</button>

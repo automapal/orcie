@@ -125,7 +125,7 @@ function AccessCard({ r, api, rooms, reload, onAnswered, onSignedOut }: {
           Enter) landed on Deny. */}
       {mode === "approve" ? (
         <div key="approve" className="access-picker" data-testid="access-picker" role="group" aria-label={tr("access.pickerLabel", { name: r.displayName })} onKeyDown={onKey}>
-          <GrantsPicker name={r.id} rooms={rooms} state={grants.state} onChange={grants.set} />
+          <GrantsPicker name={r.id} rooms={rooms} state={grants.state} onChange={grants.set} busy={busy} />
           <div className="req-options">
             <button type="button" className="primary" data-testid="access-approve-confirm" aria-disabled={busy} onClick={approve}>{tr("access.approve")}</button>
             <button type="button" data-testid="access-cancel" aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>

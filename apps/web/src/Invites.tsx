@@ -101,7 +101,7 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
           <label className="invite-email">{tr("people.invite.email")}
             <input type="email" data-testid="invite-email" value={email} maxLength={320} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
           </label>
-          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} />
+          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} busy={busy} />
           <div className="req-options">
             <button type="submit" className="primary" data-testid="invite-create" disabled={busy || email.trim() === ""}>{tr("people.invite.send")}</button>
             <button type="button" data-testid="invite-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); focusAfter({ testid: "invite-new" }); }}>{tr("common.cancel")}</button>
@@ -158,7 +158,7 @@ function EditInvite({ invite, grants: from, rooms, busy, onCancel, onSave }: {
   return (
     <form className="access-picker" data-testid="invite-edit-form" onSubmit={(e) => { e.preventDefault(); void onSave(grants.body()); }}>
       <p className="admin-sub">{tr("people.invite.editLead", { email: invite.email })}</p>
-      <GrantsPicker name={`edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} />
+      <GrantsPicker name={`edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} busy={busy} />
       <div className="req-options">
         <button type="submit" className="primary" data-testid="invite-edit-save" disabled={busy}>{tr("people.save")}</button>
         <button type="button" data-testid="invite-edit-cancel" disabled={busy} onClick={onCancel}>{tr("common.cancel")}</button>

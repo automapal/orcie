@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { ApproveBody } from "./contract";
 import { OrgTreeList, withPeople } from "./OrgTreeList";
 import { useT } from "./i18n";
+import { moveInChecklist } from "./checklistKeys";
 
 /** D115: "owner" makes a co-owner, offered only to the first owner on an invite or a single-use link. */
 export type GrantChoice = "viewer" | "member" | "owner";
@@ -30,8 +31,12 @@ export function useGrants(initial: GrantChoice = "viewer", from?: { choice: Gran
 
 const toggle = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => { const n = new Set(set); if (n.has(id)) n.delete(id); else n.add(id); return n; };
 
-export function GrantsPicker({ name, rooms, state, onChange, allowOwner = false, agents }: {
+/** Picker a11y [automapal-orcie-fe]: `busy` (the approval or invite is being sent) leaves every choice focusable but
+ * aria-disabled, and ignores changes until it settles. The room and agent lists answer the arrow keys (see checklistKeys). */
+export function GrantsPicker({ name, rooms, state, onChange: change, allowOwner = false, agents, busy = false }: {
   name: string;
+  /** The choice is on its way to the server: nothing here changes until it lands or fails. */
+  busy?: boolean;
   /** D116: agents to offer for a DM; leave out to offer none. */
   agents?: readonly GrantAgent[] | undefined;
   /** D115: offer "Co-owner" (the first owner, on an invite or a link). */
@@ -42,28 +47,30 @@ export function GrantsPicker({ name, rooms, state, onChange, allowOwner = false,
 }) {
   const tr = useT();
   const nothing = state.rooms.size === 0;
+  const onChange = (s: GrantsState) => { if (!busy) change(s); };
+  const off = busy || undefined;
   return (
     <>
       <fieldset>
         <legend>{tr("grants.legend.role")}</legend>
-        <label><input type="radio" name={`role-${name}`} data-testid="access-role-viewer" checked={state.choice === "viewer"} onChange={() => onChange({ ...state, choice: "viewer" })} /> {tr("grants.role.viewer")}</label>
-        <label><input type="radio" name={`role-${name}`} data-testid="access-role-member" checked={state.choice === "member"} onChange={() => onChange({ ...state, choice: "member" })} /> {tr("grants.role.member")}</label>
-        {allowOwner ? <label><input type="radio" name={`role-${name}`} data-testid="access-role-owner" checked={state.choice === "owner"} onChange={() => onChange({ ...state, choice: "owner" })} /> {tr("grants.role.owner")}</label> : null}
+        <label><input type="radio" name={`role-${name}`} data-testid="access-role-viewer" checked={state.choice === "viewer"} aria-disabled={off} onChange={() => onChange({ ...state, choice: "viewer" })} /> {tr("grants.role.viewer")}</label>
+        <label><input type="radio" name={`role-${name}`} data-testid="access-role-member" checked={state.choice === "member"} aria-disabled={off} onChange={() => onChange({ ...state, choice: "member" })} /> {tr("grants.role.member")}</label>
+        {allowOwner ? <label><input type="radio" name={`role-${name}`} data-testid="access-role-owner" checked={state.choice === "owner"} aria-disabled={off} onChange={() => onChange({ ...state, choice: "owner" })} /> {tr("grants.role.owner")}</label> : null}
       </fieldset>
       {state.choice === "owner" ? <p className="req-meta warn" data-testid="access-owner-note">{tr("grants.ownerNote")}</p> : <>
-      <fieldset>
+      <fieldset onKeyDown={moveInChecklist}>
         <legend>{tr("grants.legend.rooms")}</legend>
         {rooms.length === 0 ? <p className="admin-sub">{tr("grants.noRooms")}</p> : rooms.map((c) => (
-          <label key={c.id}><input type="checkbox" data-testid="access-room" checked={state.rooms.has(c.id)} onChange={() => onChange({ ...state, rooms: toggle(state.rooms, c.id) })} /> {c.title}</label>
+          <label key={c.id}><input type="checkbox" data-testid="access-room" checked={state.rooms.has(c.id)} aria-disabled={off} onChange={() => onChange({ ...state, rooms: toggle(state.rooms, c.id) })} /> {c.title}</label>
         ))}
       </fieldset>
       {agents ? (
-        <fieldset>
+        <fieldset onKeyDown={moveInChecklist}>
           <legend>{tr("grants.legend.agents")}</legend>
           {agents.length === 0 ? <p className="admin-sub">{tr("grants.noAgents")}</p> : (
             // Owner request: agents in the org chart's order, each one's reports indented under it, with a fold per manager.
             <OrgTreeList items={withPeople(agents)} scope="grants" keepOpen={state.agents} renderItem={(it) => it.kind === "agent" ? (
-              <label><input type="checkbox" data-testid="access-agent" checked={state.agents.has(it.id)} onChange={() => onChange({ ...state, agents: toggle(state.agents, it.id) })} /> {it.name}</label>
+              <label><input type="checkbox" data-testid="access-agent" checked={state.agents.has(it.id)} aria-disabled={off} onChange={() => onChange({ ...state, agents: toggle(state.agents, it.id) })} /> {it.name}</label>
             ) : <span>{it.name}</span>} />
           )}
           {state.agents.size > 0 ? <p className="req-meta warn" data-testid="access-agent-note">{tr(state.agents.size === 1 ? "grants.agentNote.one" : "grants.agentNote.many")}</p> : null}
