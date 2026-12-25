@@ -2855,6 +2855,7 @@
  "qs.where": "in {where}",
  "qs.sep": ", ",
  "qs.searching": "Searching messages…",
+ "qs.results": "Results",
  "qs.none": "Nothing matches “{query}”.",
  "qs.count": {
   "one": "{count} result",
@@ -2898,6 +2899,7 @@
  "activityRow.showCalls": "Show each tool call",
  "activityRow.failed": "{count} failed",
  "activityRow.done": "done",
+ "activityRow.stopAgent": "{verb} {name}",
  "activityRow.calls": {
   "one": "{count} tool call",
   "other": "{count} tool calls"
