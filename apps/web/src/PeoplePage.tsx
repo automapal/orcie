@@ -236,7 +236,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                 ) : null}
                 {p.role !== "owner" && editing !== p.id ? (
                   <div className="admin-actions">
-                    {p.state === "pending" && !p.deniedUntil ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>{tr("people.answer")}</button> : null}
+                    {p.state === "pending" && !p.deniedUntil && onOpenNeeds ? <button type="button" data-testid="person-answer" aria-describedby={`${rowId}-p${i}`} onClick={onOpenNeeds}>{tr("people.answer")}</button> : null}
                     {p.state === "approved" ? <button type="button" data-testid="person-edit-access" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => openEdit(p)}>{tr("people.editAccess")}</button> : null}
                     {p.state === "disabled" ? <button type="button" data-testid="person-approve" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button> : null}
                     {p.state !== "pending" && p.email && !p.googleLinked ? <button type="button" data-testid="person-reset" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void makeReset(p.id)}>{tr("people.reset.title")}</button> : null}
