@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { withDecide, toolAllowed, type HookAccess, type TurnFn } from "../src/claude.js";
 import { HOST, REFUSAL, credentialHost, parseCredentialInput, refusalMessage } from "../src/git-credential.js";
-import { CODE_HOST_PATTERN } from "../../contract/src/vault.js";
+import { CODE_HOST_PATTERN, GITLAB_SUDO_CHECKS } from "../../contract/src/vault.js";
 import { createAgentService } from "../src/service.js";
 
 const TOKEN = "t".repeat(32);
@@ -49,6 +49,12 @@ describe("git credential input", () => {
     expect(refusalMessage("github.com", "some_code")).toBe("orcie: no code-host credential for github.com: refused (some_code)\n");
     for (const bad of [undefined, 5, "", "Has Spaces", "glpat-secret0123456789", "a:b:c", "x".repeat(40)]) expect(refusalMessage("github.com", bad)).toBe("orcie: no code-host credential for github.com: refused\n");
     expect(REFUSAL.test("token_scope:unreachable")).toBe(true);
+  });
+  it("has its own words for every way the server's GitLab check refuses, including a self-hosted GitLab's (owner #1674)", () => {
+    const generic = refusalMessage("git.example.com", "token_scope:new_kind");
+    for (const c of GITLAB_SUDO_CHECKS.filter((x) => x !== "ok")) expect(refusalMessage("git.example.com", `token_scope:${c}`)).not.toBe(generic);
+    expect(refusalMessage("git.example.com", "token_scope:certificate")).toContain("certificate");
+    expect(refusalMessage("git.example.com", "token_scope:no_https")).toContain("never sent over http");
   });
 });
 

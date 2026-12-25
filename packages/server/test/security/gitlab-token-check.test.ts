@@ -2,11 +2,18 @@
 // GitLab API. Only a project or group token (a bot user's) with read/write_repository and read_api (api only when allowed) passes; a person's
 // token, wider scopes, an expired or unknown token, an unreachable host or an answer that doesn't show enough all fail closed.
 import { describe, expect, it } from "vitest";
-import { checkGitlabToken, createGitlabChecks } from "../../src/domain/gitlab-token-check.js";
+import { generateKeyPairSync } from "node:crypto";
+import { createServer as createHttpServer, type Server } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import type { AddressInfo } from "node:net";
+import { isCodeHost } from "@orcie/contract";
+import { checkGitlabToken, createGitlabChecks, noAnswerOf, parseGitlabPaths } from "../../src/domain/gitlab-token-check.js";
+import { selfSignedCert } from "../../src/adapters/peer-identity.js";
 
 const TOKEN = "glpat-CanaryGitlabToken_0123456789";
 const NOW = Date.parse("2026-12-24T10:00:00Z");
-type Route = { status?: number; body?: unknown; throws?: boolean; raw?: string };
+/** throws: fetch fails (true), or with Node's cause (e.g. { code: "SELF_SIGNED_CERT_IN_CHAIN" }), as undici gives it. */
+type Route = { status?: number; body?: unknown; throws?: boolean | { code?: string; message?: string; cause?: unknown }; raw?: string; headers?: Record<string, string> };
 type Seen = { url: string; token: string | undefined; redirect: RequestRedirect | undefined };
 
 /** A fake GitLab: answers by path; anything not listed is a 404. Records what was asked and with which token. */
@@ -20,8 +27,9 @@ function gitlab(routes: Record<string, Route | ((token: string | undefined) => R
     const r0 = routes[u.pathname];
     const r = typeof r0 === "function" ? r0(token) : r0;
     if (!r) return new Response("{}", { status: 404 });
-    if (r.throws) throw new TypeError("fetch failed");
-    return new Response(r.raw ?? JSON.stringify(r.body ?? {}), { status: r.status ?? 200 });
+    if (r.throws) throw new TypeError("fetch failed", r.throws === true ? {} : { cause: Object.assign(new Error(r.throws.message ?? ""), r.throws) });
+    const status = r.status ?? 200;
+    return new Response(status >= 300 && status < 400 ? null : r.raw ?? JSON.stringify(r.body ?? {}), { status, ...(r.headers ? { headers: r.headers } : {}) });
   };
   return { fetch, seen };
 }
@@ -82,9 +90,10 @@ describe("checkGitlabToken (D73 amendment)", () => {
     expect(await one(self({ expires_at: "soon" }))).toBe("unverified");
     expect(await one({}, 401)).toBe("rejected");
   });
-  it("fails closed on an unreachable host, a timeout, a redirect or a server error", async () => {
+  it("fails closed on an unreachable host, a timeout or a server error", async () => {
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { throws: true } }))).toBe("unreachable");
-    expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { status: 302 } }))).toBe("unreachable");
+    expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { throws: { code: "ENOTFOUND" } } }))).toBe("unreachable");
+    expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { throws: { code: "ECONNREFUSED" } } }))).toBe("unreachable");
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { status: 502 } }))).toBe("unreachable");
     const hang = (_u: string, init: RequestInit) => new Promise<Response>((_, rej) => init.signal!.addEventListener("abort", () => rej(new Error("aborted"))));
     expect(await checkGitlabToken({ host: "gitlab.example.com", token: TOKEN, allowApi: false, fetch: hang, now: () => NOW, timeoutMs: 20 })).toBe("unreachable");
@@ -92,11 +101,89 @@ describe("checkGitlabToken (D73 amendment)", () => {
   it("is unverified when GitLab's answers don't show enough: no self page, not JSON, no user id, no user, another user", async () => {
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { status: 403 } }))).toBe("unverified");
     expect(await run(gitlab({}))).toBe("unverified");
-    expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { raw: "<html>" } }))).toBe("unverified");
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { body: self({ user_id: "42" }) }, "/api/v4/users/42": { body: bot } }))).toBe("unverified");
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { body: self() } }))).toBe("unverified");
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/users/42": { body: { ...bot, id: 43 } } }))).toBe("unverified");
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/users/42": { body: { id: 42, username: "x" } } }))).toBe("unverified");
+  });
+});
+
+// Owner #1674: a self-hosted GitLab. Each way it can fail says why, and what the owner can do; it still fails closed, and the
+// token only ever goes to https://<host>[<path>]/api/v4.
+describe("checkGitlabToken: a self-hosted GitLab (owner #1674)", () => {
+  const SELF = "/api/v4/personal_access_tokens/self";
+  it("names an untrusted certificate (a private CA or self-signed), as Node's error says it", async () => {
+    for (const code of ["DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "CERT_HAS_EXPIRED", "ERR_TLS_CERT_ALTNAME_INVALID"])
+      expect(await run(gitlab({ [SELF]: { throws: { code } } }))).toBe("certificate");
+  });
+  it("names a port that speaks plain http, and never retries over http", async () => {
+    const g = gitlab({ [SELF]: { throws: { code: "ERR_SSL_WRONG_VERSION_NUMBER" } } });
+    expect(await run(g)).toBe("no_https");
+    expect(g.seen.map((s) => s.url)).toEqual(["https://gitlab.example.com/api/v4/personal_access_tokens/self"]);
+    expect(await run(gitlab({ [SELF]: { throws: { code: "EPROTO", message: "ssl3_get_record:wrong version number" } } }))).toBe("no_https");
+    // Any other TLS handshake failure (e.g. a server with only old TLS) is not "plain http" (lead #409).
+    expect(await run(gitlab({ [SELF]: { throws: { code: "EPROTO", message: "tlsv1 alert protocol version" } } }))).toBe("unreachable");
+  });
+  it("names a proxy that refused the tunnel (Node's env proxy), but a proxy that is down is unreachable", async () => {
+    const refused = { code: 0 as unknown as string, message: "Request was cancelled.", cause: Object.assign(new Error("Proxy response (407) !== 200 when HTTP Tunneling"), { code: "UND_ERR_ABORTED" }) };
+    expect(await run(gitlab({ [SELF]: { throws: refused } }))).toBe("proxy");
+    expect(noAnswerOf(new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:3128"), { code: "ECONNREFUSED" }) }))).toBe("unreachable");
+  });
+  it("names a redirect (to https, or a sign-in page) and never follows it", async () => {
+    for (const location of ["https://gitlab.example.com/api/v4/personal_access_tokens/self", "https://sso.example.com/login?next=/api/v4", "/users/sign_in"]) {
+      const g = gitlab({ [SELF]: { status: 302, headers: { location } } });
+      expect(await run(g)).toBe("redirect");
+      expect(g.seen).toHaveLength(1);
+    }
+    expect(await run(gitlab({ [SELF]: { status: 308, headers: { location: "https://gitlab.example.com/gitlab/api/v4/" } } }))).toBe("redirect");
+  });
+  it("names an answer that isn't GitLab's API: a sign-in page, or the site in front of a sub-path GitLab", async () => {
+    expect(await run(gitlab({ [SELF]: { raw: "<html>sign in</html>" } }))).toBe("not_gitlab");
+    expect(await run(gitlab({ [SELF]: { status: 401, raw: "<html>sign in</html>" } }))).toBe("not_gitlab");
+    expect(await run(gitlab({ [SELF]: { status: 404, raw: "<!DOCTYPE html><h1>Not Found</h1>" } }))).toBe("not_gitlab");
+    expect(await run(gitlab({ [SELF]: { status: 200, raw: "[]" } }))).toBe("not_gitlab");
+    // GitLab's own answers are JSON objects: these keep their meaning.
+    expect(await run(gitlab({ [SELF]: { status: 401, body: { message: "401 Unauthorized" } } }))).toBe("rejected");
+    expect(await run(gitlab({ [SELF]: { status: 404, body: { message: "404 Not Found" } } }))).toBe("unverified");
+  });
+  it("asks GitLab under its sub-path, only ever over https at the same host", async () => {
+    const routes = { "/gitlab/api/v4/personal_access_tokens/self": { body: self() }, "/gitlab/api/v4/users/42": { body: bot } };
+    const g = gitlab(routes);
+    expect(await checkGitlabToken({ host: "git.example.com", path: "/gitlab", token: TOKEN, allowApi: false, fetch: g.fetch, now: () => NOW, timeoutMs: 200 })).toBe("ok");
+    expect(g.seen.every((s) => s.url.startsWith("https://git.example.com/gitlab/api/v4/"))).toBe(true);
+    const c = createGitlabChecks({ fetch: gitlab(routes).fetch, now: () => NOW, paths: parseGitlabPaths("git.example.com=/gitlab/", isCodeHost) });
+    expect(await c.check("v_1", "git.example.com", TOKEN, false)).toBe("ok");
+    for (const path of ["gitlab", "/a/../b", "//evil.example.com", "/x?y", "/x@y", "/x#y"])
+      expect(await checkGitlabToken({ host: "git.example.com", path, token: TOKEN, allowApi: false, fetch: g.fetch, now: () => NOW })).toBe("unverified");
+  });
+  it("reads ORCIE_GITLAB_PATHS, and refuses a bad pair rather than ask the wrong address", () => {
+    expect([...parseGitlabPaths("git.example.com=/gitlab, 10.1.2.3:8443=/code/gl", isCodeHost)]).toEqual([["git.example.com", "/gitlab"], ["10.1.2.3:8443", "/code/gl"]]);
+    expect(parseGitlabPaths(undefined, isCodeHost).size).toBe(0);
+    for (const bad of ["git.example.com", "=/gitlab", "git.example.com=gitlab", "http://git.example.com=/gitlab", "git.example.com=/../x", "git.example.com=//x"])
+      expect(() => parseGitlabPaths(bad, isCodeHost)).toThrow(/ORCIE_GITLAB_PATHS/);
+  });
+  it("without the sub-path set, the same GitLab fails closed (GitLab's 404 at /api/v4 is unverified)", async () => {
+    const routes = { "/gitlab/api/v4/personal_access_tokens/self": { body: self() }, "/gitlab/api/v4/users/42": { body: bot } };
+    expect(await createGitlabChecks({ fetch: gitlab(routes).fetch, now: () => NOW, paths: new Map([["git.example.com", "/gitlab"]]) }).check("v_1", "git.example.com", TOKEN, false)).toBe("ok");
+    expect(await createGitlabChecks({ fetch: gitlab(routes).fetch, now: () => NOW }).check("v_1", "git.example.com", TOKEN, false)).toBe("unverified");
+  });
+});
+
+// The same, with Node's own fetch against real sockets: what an owner's server would see.
+describe("checkGitlabToken: real https and http servers (owner #1674)", () => {
+  const listen = (s: Server) => new Promise<number>((r) => s.listen(0, "127.0.0.1", () => r((s.address() as AddressInfo).port)));
+  const close = (s: Server) => new Promise<void>((r) => s.close(() => r()));
+  const realRun = (port: number) => checkGitlabToken({ host: `127.0.0.1:${port}`, token: TOKEN, allowApi: false, fetch: (u, i) => fetch(u, i), now: () => NOW, timeoutMs: 3000 });
+  it("a self-signed certificate is \"certificate\", and the token never reaches the server", async () => {
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    let asked = 0;
+    const s = createHttpsServer({ key: privateKey.export({ type: "pkcs8", format: "pem" }), cert: selfSignedCert(privateKey, publicKey) }, (_q, r) => { asked++; r.end("{}"); });
+    try { expect(await realRun(await listen(s))).toBe("certificate"); expect(asked).toBe(0); } finally { await close(s); }
+  });
+  it("a plain http port is \"no_https\", and the token is never sent to it", async () => {
+    const got: string[] = [];
+    const s = createHttpServer((q, r) => { got.push(String(q.headers["private-token"] ?? "")); r.end("{}"); });
+    try { expect(await realRun(await listen(s))).toBe("no_https"); expect(got).toEqual([]); } finally { await close(s); }
   });
 });
 
