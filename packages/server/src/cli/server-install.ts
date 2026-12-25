@@ -247,6 +247,11 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
     const bytes = io.read(src);
     if (bytes === undefined) return "missing  (the browser stays off; reinstall Orcie)";
     if (createHash("sha256").update(bytes).digest("hex") !== BROWSER_PROFILE_SHA256) return "refused  (differs from the shipped profile; reinstall Orcie)";
+    // #190 [automapal-orcie-be]: a kernel with AppArmor but no apparmor package (Debian minimal, some cloud images) has neither
+    // apparmor_parser nor /etc/apparmor.d. Say so instead of writing into a missing folder (setup crashed there, the unit written
+    // but the service never started).
+    if (!systemBin("apparmor_parser", io.path, io.exists).includes("/")) return "skipped  (apparmor_parser is not installed: install the apparmor package, then run this command again)";
+    io.mkdir(dirname(APPARMOR_FILE), 0o755);
     if (io.read(APPARMOR_FILE) !== bytes) io.write(APPARMOR_FILE, bytes, 0o644);
     loaded = await sh("apparmor_parser", ["-r", APPARMOR_FILE]);
     return loaded ? "loaded  " : "failed  (the browser stays off; run `sudo apparmor_parser -r " + APPARMOR_FILE + "`)";
