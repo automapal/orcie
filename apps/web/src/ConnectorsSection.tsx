@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { onEscape } from "./busy";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolView, type VaultEntryView } from "./contract";
 import { formatDate } from "./i18n/dates";
@@ -202,7 +203,6 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
     if (busyRef.current) return;
     setRemap((s) => { const n = new Set(s); n.delete(row); return n; }); inRow(row, "connector-remap");
   };
-  const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
   const isBusy = busy !== undefined || undefined;
 
   const toolHints = (t: McpToolView) => [
