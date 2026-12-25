@@ -110,10 +110,12 @@ describe("#643 step 3: the server e2e from the single binary", () => {
     // Pushed, and the box's own copies dropped, so setup must pull (and check the label) rather than keep them.
     expect(block).toContain('docker push -q "$r" >/dev/null && docker rmi "$r" >/dev/null');
     expect(block).toMatch(/docker run -d --restart=always -p 127\.0\.0\.1:5000:5000 --name registry registry:2/);
-    // The box's dockerd keeps its images on a volume, not on the box's overlay root (overlay on overlay fails to mount), and
+    // The box's dockerd keeps its images on volumes, not on the box's overlay root (overlay on overlay fails to mount), and
     // the volume goes with the box. [automapal-orcie-be-4]
     const box = /\n\s*cid="\$\(docker run -d --privileged [^\n]*"\$srvimg"\)"\n\s*trap '([^']*)' EXIT/.exec(block)!;
     expect(box[0]).toContain(" -v /var/lib/docker ");
+    // A Docker on the containerd image store keeps its overlayfs snapshots under /var/lib/containerd. [automapal-orcie-be-4]
+    expect(box[0]).toContain(" -v /var/lib/containerd ");
     expect(box[1]).toContain('docker rm -fv "$cid"');
     // ORCIE_IMAGE_REGISTRY for setup's shell and, through a drop-in (setup rewrites the env file), for the unit's `watch` after
     // the upgrade; localhost:5000 is a registry imageRegistryOf accepts.

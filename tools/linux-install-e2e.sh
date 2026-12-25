@@ -53,8 +53,9 @@ if [ -n "$server" ]; then
   srvimg="orcie-e2e-server:$(echo "$image" | tr ':/' '--')"
   docker image inspect "$srvimg" >/dev/null 2>&1 || printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus docker.io ca-certificates curl iproute2 procps sudo && rm -rf /var/lib/apt/lists/*\nCMD ["/sbin/init"]\n' "$image" | docker build -q -t "$srvimg" - >/dev/null
   # The box's own dockerd can't run overlay on the box's overlay root (registry:2 failed "fstype: overlay ... invalid
-  # argument"), so its /var/lib/docker is an anonymous volume, removed with the box (rm -v). [automapal-orcie-be-4]
-  cid="$(docker run -d --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock -v /var/lib/docker -v "$work:/e2e:ro" "$srvimg")"
+  # argument"), so its stores are anonymous volumes, removed with the box (rm -v): /var/lib/docker, and /var/lib/containerd
+  # for a Docker on the containerd image store (its overlayfs snapshotter lives there). [automapal-orcie-be-4]
+  cid="$(docker run -d --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock -v /var/lib/docker -v /var/lib/containerd -v "$work:/e2e:ro" "$srvimg")"
   trap 'docker rm -fv "$cid" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
   up=""; for _ in $(seq 1 60); do
     s="$(docker exec "$cid" systemctl is-system-running 2>/dev/null || true)"
