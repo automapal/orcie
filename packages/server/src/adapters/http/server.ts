@@ -223,6 +223,8 @@ export interface ServerOptions {
   readonly workspaceId?: string;
   /** When set, each agent runs in its own container and turns go through it; otherwise agents are only what `providers` makes of them. */
   readonly containers?: AgentContainers;
+  /** #351 [automapal-orcie-be-2]: how long stop() waits for the agents' containers to stop (default CONTAINER_STOP_DEADLINE_MS). Tests set it. */
+  readonly containerStopDeadlineMs?: number;
   /** Created at start when no agent runs on its provider yet, so a fresh setup has someone to talk to. */
   readonly defaultAgent?: { name: string; providerId: string; model: string };
   readonly webDir?: string;
@@ -450,6 +452,12 @@ const LAN_SESSION_IDLE_MS = 20 * 60_000;
  * sign-out, revoking the session, `orcie lan off` and a port change still end it. */
 const LAN_TLS_REMEMBER_MS = 30 * 24 * 3600_000;
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/**
+ * #351 [automapal-orcie-be-2]: one deadline for stopping every agent container at shutdown. They stop in parallel (Docker's 10 s
+ * grace each), so this covers one grace with room; the systemd units' TimeoutStopSec (45 s) covers it plus the 2 s turn wait.
+ */
+export const CONTAINER_STOP_DEADLINE_MS = 20_000;
+
 /** The local listener's 421: a tunnel (cloudflared) pointed at the UI port carries the public name and lands here. */
 export const LOCAL_PORT_ONLY = "this is the local port, for 127.0.0.1 and localhost only; point the tunnel at ORCIE_PUBLIC_PORT instead";
 const CSP =
@@ -8048,28 +8056,35 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       let waited: NodeJS.Timeout | undefined;
       await Promise.race([router.idle(), new Promise<void>((ok) => { waited = setTimeout(ok, 2000); })]);
       clearTimeout(waited);
-      // #190 [automapal-orcie-be-4]: the agents' containers stop with the server (`systemctl stop orcie`, uninstall --server), so
-      // none runs on without it; an `unless-stopped` one stopped here stays stopped across a Docker restart. Storage is kept.
-      await opts.containers?.stopAll?.().catch(() => 0);
-      store.close();
-      sessionStore.close();
-      sessions.close();
-      twofaStore.close();
-      for (const m of memberStores.values()) m.store.close();
-      vault?.close();
-      external.close();
-      people.close();
-      invites.close();
-      inviteLinks.close();
-      passwords.close();
-      memory.close();
-      delivery.close();
-      audit.close();
-      reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close(); mcpStore.close();
-      requests.close();
-      control.close();
-      activity.close();
-      turns.close();
+      try {
+        store.close();
+        sessionStore.close();
+        sessions.close();
+        twofaStore.close();
+        for (const m of memberStores.values()) m.store.close();
+        vault?.close();
+        external.close();
+        people.close();
+        invites.close();
+        inviteLinks.close();
+        passwords.close();
+        memory.close();
+        delivery.close();
+        audit.close();
+        reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close(); mcpStore.close();
+        requests.close();
+        control.close();
+        activity.close();
+        turns.close();
+      } finally {
+        // #190 [automapal-orcie-be-4]: the agents' containers stop with the server (`systemctl stop orcie`, uninstall --server), so
+        // none runs on without it; an `unless-stopped` one stopped here stays stopped across a Docker restart. Storage is kept.
+        // #351 [automapal-orcie-be-2]: after the stores close, so a SIGKILL while containers stop loses nothing, and under one
+        // deadline: a container that outlasts it is left to `orcie down` (which stops them again) or Docker.
+        let late: NodeJS.Timeout | undefined;
+        await Promise.race([opts.containers?.stopAll?.().catch(() => 0), new Promise<void>((ok) => { late = setTimeout(ok, opts.containerStopDeadlineMs ?? CONTAINER_STOP_DEADLINE_MS); })]);
+        clearTimeout(late);
+      }
     },
   };
 }
