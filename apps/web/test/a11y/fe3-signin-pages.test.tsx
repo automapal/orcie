@@ -75,6 +75,14 @@ describe.each(["en", "zh-CN"] as const)("signin pages a11y (%s)", (locale) => {
     await vi.waitFor(() => expect(status).toHaveTextContent(zh ? "无法复制" : "Couldn't copy"));
     expect(mac).not.toHaveTextContent(zh ? "已复制" : "Copied");
     expect(btn).not.toHaveTextContent(zh ? "已复制" : "Copied");
+    // A second failure must change the status text (empty, then the words again), or a screen reader stays silent.
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => seen.push(status.textContent ?? ""));
+    watch.observe(status, { childList: true, characterData: true, subtree: true });
+    fireEvent.click(mac);
+    await vi.waitFor(() => expect(seen.at(-1)).toContain(zh ? "无法复制" : "Couldn't copy"));
+    expect(seen).toContain("");
+    watch.disconnect();
   });
   it("the highlighted next Get started step is the current one; done steps are not", () => {
     act(() => setLocale(locale));

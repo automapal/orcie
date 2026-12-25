@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { copyText } from "./copyText";
 import { isJoinToken, type Api, type JoinInfo } from "./api";
 import type { MemberSessionState, SigninOutcome } from "./contract";
@@ -65,7 +65,18 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
   const kind = signedOutKind();
   const tr = useT();
   useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); setAutomapal(m.automapal === true); }).catch(() => undefined); }, [api]);
-  const copy = (which: CopyWhich) => { void copyText(COPY_TEXT[which]).then(() => { setCopyFailed(false); setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => { setCopied(""); setCopyFailed(true); }); };
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  // [automapal-orcie-fe-3] Empty the status first and fill it on the next tick, so a second copy (or a second failure)
+  // changes its text and is read out again; one timer, so an earlier copy's reset can't blank a later one.
+  const copy = (which: CopyWhich) => {
+    clearTimeout(copyTimer.current);
+    setCopied(""); setCopyFailed(false);
+    const show = (ok: boolean) => { copyTimer.current = setTimeout(() => {
+      if (ok) { setCopied(which); copyTimer.current = setTimeout(() => setCopied(""), 2000); } else setCopyFailed(true);
+    }, 0); };
+    void copyText(COPY_TEXT[which]).then(() => show(true), () => show(false));
+  };
   const cmd = (which: CopyWhich, testId: string) => <CopyCmd text={COPY_TEXT[which]} testId={testId} copied={copied === which} onCopy={() => copy(which)} />;
   // [automapal-orcie-fe-3] A button's new text ("Copied") isn't read out: this line says what was copied, or that it failed.
   const copyStatus = <p className="sr-only" role="status" data-testid="signin-copy-status">{copied ? tr("signin.copiedStatus", { cmd: COPY_TEXT[copied] }) : copyFailed ? tr("signin.copyFailed") : ""}</p>;
