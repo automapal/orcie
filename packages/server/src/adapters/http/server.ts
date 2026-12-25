@@ -8048,6 +8048,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       let waited: NodeJS.Timeout | undefined;
       await Promise.race([router.idle(), new Promise<void>((ok) => { waited = setTimeout(ok, 2000); })]);
       clearTimeout(waited);
+      // #190 [automapal-orcie-be-4]: the agents' containers stop with the server (`systemctl stop orcie`, uninstall --server), so
+      // none runs on without it; an `unless-stopped` one stopped here stays stopped across a Docker restart. Storage is kept.
+      await opts.containers?.stopAll?.().catch(() => 0);
       store.close();
       sessionStore.close();
       sessions.close();

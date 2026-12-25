@@ -1118,7 +1118,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       }
       return n;
     },
-    async removeWorkspace() {
+    async removeWorkspace(o) {
       // By our label only (D34), each object checked again by id before it is removed; never --force on volumes or networks.
       const out = { containers: 0, networks: 0, volumes: 0 };
       const ids = async (kind: "ps" | "network" | "volume") => {
@@ -1130,7 +1130,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         (await exec([kind, "inspect", "--format", `{{index ${kind === "container" ? ".Config.Labels" : ".Labels"} "${WORKSPACE_LABEL}"}}`, id])).stdout.trim();
       for (const id of await ids("ps")) if (await labelOf("container", id) === opts.workspaceId && (await exec(["rm", "--force", id])).code === 0) out.containers++;
       for (const id of await ids("network")) if (await labelOf("network", id) === opts.workspaceId && (await exec(["network", "rm", id])).code === 0) out.networks++;
-      for (const id of await ids("volume")) if (await labelOf("volume", id) === opts.workspaceId && (await exec(["volume", "rm", id])).code === 0) out.volumes++;
+      if (o?.volumes !== false) for (const id of await ids("volume")) if (await labelOf("volume", id) === opts.workspaceId && (await exec(["volume", "rm", id])).code === 0) out.volumes++;
       return out;
     },
     async remove(agentId) {
