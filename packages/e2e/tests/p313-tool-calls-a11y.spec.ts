@@ -113,7 +113,9 @@ for (const lang of ["en", "zh-CN"] as const) for (const [w, h] of [[1280, 800], 
     await expect(retry).toHaveText(t.retry);
     await retry.focus();
     await page.keyboard.press("Enter");
-    await expect(box.getByTestId("call-detail-loading")).toHaveAttribute("role", "status");
+    // #237 [automapal-orcie-frontend]: Loading is read from the detail's one persistent status.
+    await expect(box.getByTestId("call-detail-loading")).toBeVisible();
+    await expect(recall.getByTestId("call-detail-status")).toHaveAttribute("role", "status");
     await expect(box).toBeFocused();
     await axeClean(page, `${w} ${lang} loading`);
     state.release();
