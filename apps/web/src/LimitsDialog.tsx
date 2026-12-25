@@ -1,7 +1,7 @@
 // Pause and daily limits (spec 06.2): pause or resume one agent, see today's usage, and set its daily token and action limits.
 // Adapted under D38 from the earlier Orcie "Pause and daily limits" panel (usage bars, blank means the default, Pause this agent):
 // plain JSX and CSS classes only.
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import { AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS, type AgentLimitsView } from "./contract";
 import { forbiddenText } from "./notEncrypted";
@@ -49,6 +49,13 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
   const first = useRef<HTMLButtonElement>(null);
   // #295 [automapal-orcie-fe-3]: every control is disabled while Pause or Save runs, so focus goes back to the one used.
   const focusAfter = useFocusAfter();
+  // #443 [automapal-orcie-fe-4]: ids of its own (two open dialogs, or a stale one closing, no longer share "lim-title"); a ref so a
+  // second Enter or click before the re-render can't send twice; a refusal describes the button that was used (Pause or Save),
+  // and the saved line is a status region that is there from the start, so a screen reader hears it when it fills.
+  const uid = useId();
+  const titleId = `${uid}-title`, invalidId = `${uid}-invalid`, errorId = `${uid}-error`;
+  const busyRef = useRef(false);
+  const [usedFor, setUsedFor] = useState<string | undefined>(undefined);
   const show = (x: AgentLimitsView) => { setV(x); setTokens(x.dailyTokens === null ? "" : String(x.dailyTokens)); setActions(x.dailyActions === null ? "" : String(x.dailyActions)); };
   useEffect(() => {
     let live = true;
@@ -75,16 +82,18 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
   const changed = Object.keys(change).length > 0;
 
   async function run(f: () => Promise<AgentLimitsView>, done: string) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     const from = focusedTestid();
     let ok = false;
-    setBusy(true); setError(undefined); setSaved(undefined);
-    try { show(await f()); setSaved(done); ok = true; } catch (e) { setError(limitsErrorText(e)); } finally { setBusy(false); }
+    setBusy(true); setError(undefined); setSaved(undefined); setUsedFor(from);
+    try { show(await f()); setSaved(done); ok = true; } catch (e) { setError(limitsErrorText(e)); } finally { busyRef.current = false; setBusy(false); }
     // A saved change leaves Save disabled (nothing new to save): focus goes to the first limit instead.
     focusAfter({ testid: ok && from === "limits-save" ? "limits-tokens" : from ?? "limits-close" });
   }
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (!tOk || !aOk || !changed || busy) return;
+    if (!tOk || !aOk || !changed || busyRef.current) return;
     void run(() => onSave(change), tr("limits.saved"));
   }
   const reset = v ? formatDate(v.resetsAt, { weekday: "short", hour: "numeric", minute: "2-digit" }) : "";
@@ -92,11 +101,11 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
   return (
     <div className="modal-backdrop" data-testid="limits-dialog">
       {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
-      <div className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="lim-title">
+      <div className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={titleId}>
       <form className="modal-form" onSubmit={submit}>
-        <h2 id="lim-title">{tr("limits.title", { name })}</h2>
+        <h2 id={titleId}>{tr("limits.title", { name })}</h2>
         {loadError ? <p className="error" role="alert" data-testid="limits-load-error">{tr("limits.loadError")}</p> : null}
-        {!v && !loadError ? <p className="admin-note">{tr("limits.reading")}</p> : null}
+        {!v && !loadError ? <p className="admin-note" role="status" data-testid="limits-reading">{tr("limits.reading")}</p> : null}
         {v ? (
           <>
             <p className="admin-note" data-testid="limits-state">
@@ -117,28 +126,28 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
             <label className="res-row">
               <span className="res-label">{tr("limits.tokens")} <span className="res-range">{tr("limits.range", { min: num(b.tokensMin), max: num(b.tokensMax) })}</span></span>
               <input className="res-num lim-num" inputMode="numeric" data-testid="limits-tokens" value={tokens} placeholder={tr("limits.default", { n: num(AGENT_LIMIT_DEFAULTS.dailyTokens) })}
-                onChange={(e) => setTokens(e.target.value)} disabled={busy} aria-invalid={!tOk} aria-describedby={tOk ? undefined : "lim-invalid"} />
+                onChange={(e) => setTokens(e.target.value)} disabled={busy} aria-invalid={!tOk} aria-describedby={tOk ? undefined : invalidId} />
             </label>
             <label className="res-row">
               <span className="res-label">{tr("limits.actions")} <span className="res-range">{tr("limits.range", { min: num(b.actionsMin), max: num(b.actionsMax) })}</span></span>
               <input className="res-num lim-num" inputMode="numeric" data-testid="limits-actions" value={actions} placeholder={tr("limits.default", { n: num(AGENT_LIMIT_DEFAULTS.dailyActions) })}
-                onChange={(e) => setActions(e.target.value)} disabled={busy} aria-invalid={!aOk} aria-describedby={aOk ? undefined : "lim-invalid"} />
+                onChange={(e) => setActions(e.target.value)} disabled={busy} aria-invalid={!aOk} aria-describedby={aOk ? undefined : invalidId} />
             </label>
             <p className="res-note">{tr("limits.note")}</p>
             </>)}
-            {!tOk || !aOk ? <p className="error" id="lim-invalid" data-testid="limits-invalid">{tr("limits.invalid")}</p> : null}
+            {!tOk || !aOk ? <p className="error" id={invalidId} data-testid="limits-invalid">{tr("limits.invalid")}</p> : null}
           </>
         ) : null}
-        {error ? <p className="error" role="alert" data-testid="limits-error">{error}</p> : null}
-        {saved && !error ? <p className="admin-note" role="status" data-testid="limits-saved">{saved}</p> : null}
+        {error ? <p className="error" role="alert" id={errorId} data-testid="limits-error">{error}</p> : null}
+        <div role="status" data-testid="limits-live">{saved && !error ? <p className="admin-note" data-testid="limits-saved">{saved}</p> : null}</div>
         <div className="modal-actions lim-actions">
           {v ? (
-            <button ref={first} type="button" className={v.paused ? "" : "danger"} data-testid="limits-pause" disabled={busy}
+            <button ref={first} type="button" className={v.paused ? "" : "danger"} data-testid="limits-pause" disabled={busy} aria-describedby={error && usedFor === "limits-pause" ? errorId : undefined}
               onClick={() => void run(() => onPause(!v.paused), tr(v.paused ? "limits.resumed" : "limits.paused", { name }))}>{tr(v.paused ? "limits.resume" : "limits.pause")}</button>
           ) : null}
           <span className="lim-spacer" />
           <button type="button" data-testid="limits-close" onClick={onClose} disabled={busy}>{tr("limits.close")}</button>
-          {v?.limitsOff ? null : <button type="submit" className="primary" data-testid="limits-save" disabled={!v || !tOk || !aOk || !changed || busy}>{tr(busy ? "limits.saving" : "limits.save")}</button>}
+          {v?.limitsOff ? null : <button type="submit" className="primary" data-testid="limits-save" disabled={!v || !tOk || !aOk || !changed || busy} aria-describedby={error && usedFor !== "limits-pause" ? errorId : undefined}>{tr(busy ? "limits.saving" : "limits.save")}</button>}
         </div>
       </form>
       </div>
