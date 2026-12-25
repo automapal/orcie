@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ORG_LIMITS, type AgentProfile, type ProfileVersion } from "./contract";
 import { profileErrorText } from "./formError";
 import { draftOf, ProfileFields, profileTooLong, type ProfileDraft } from "./ProfileFields";
@@ -53,6 +53,8 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   onSave: (change: AgentChange) => Promise<void>; onCancel: () => void;
 }) {
   const tr = useT();
+  // #224 [automapal-orcie-frontend]: unique ids (two forms can be mounted), and the save button points at why it is off.
+  const roomsTitle = useId(), saveWhy = useId();
   // Rooms a11y [automapal-orcie-fe-3]: the editor replaces the chat, so focus starts on its title (the next Tab is the back
   // button) instead of on the body. Closing it puts focus back on the control that opened it; that control went away with the
   // chat, so the room's member list or the agent's Profile button, which come back with the chat, take it.
@@ -196,8 +198,8 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
         <span className="hint">{tr("profile.teamHint", { max: ORG_LIMITS.team })}</span>
       </label>
       {rooms ? (
-        <section className="profile-rooms" data-testid="profile-rooms" aria-labelledby="profile-rooms-title">
-          <h2 className="form-section" id="profile-rooms-title">{tr("profile.rooms")}</h2>
+        <section className="profile-rooms" data-testid="profile-rooms" aria-labelledby={roomsTitle}>
+          <h2 className="form-section" id={roomsTitle}>{tr("profile.rooms")}</h2>
           {rooms.length === 0 ? <p className="hint" data-testid="profile-rooms-none">{tr("profile.rooms.none", { name })}</p> : <>
             <p className="hint">{tr("profile.rooms.hint", { name })}</p>
             <ul>
@@ -243,10 +245,10 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
       {peerBudget ? <><h2 className="form-section">{tr("peerBudget.title")}</h2>{peerBudget}</> : null}
       {error ? <p data-testid="form-error" role="alert" className="error">{error.text}</p> : null}
       <div className="actions profile-actions">
-        <button type="button" data-testid="profile-save" disabled={!canSave} onClick={() => void submit()}>{busy ? tr("profile.saving") : tr("profile.save")}</button>
+        <button type="button" data-testid="profile-save" disabled={!canSave} aria-describedby={!canSave && !busy ? saveWhy : undefined} onClick={() => void submit()}>{busy ? tr("profile.saving") : tr("profile.save")}</button>
         <button type="button" data-testid="form-cancel" onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
-      {!canSave && !busy ? <p className="hint" data-testid="profile-save-why">{tooLong ? tr("profile.why.long") : turningOn && !ack ? tr("profile.why.ack") : tr("profile.why.none")}</p> : null}
+      {!canSave && !busy ? <p className="hint" id={saveWhy} data-testid="profile-save-why">{tooLong ? tr("profile.why.long") : turningOn && !ack ? tr("profile.why.ack") : tr("profile.why.none")}</p> : null}
         </div>
       ) : tab === "runbooks" && api && agentId ? (
         <div className="profile-tab-panel" role="tabpanel" id="profile-panel-runbooks" aria-labelledby="profile-tab-runbooks" data-testid="profile-panel-runbooks">

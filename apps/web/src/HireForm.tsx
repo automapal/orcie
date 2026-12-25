@@ -4,7 +4,8 @@
 import { endpointOptions, pickEndpoint } from "./localModels";
 import { ModelSelect } from "./ModelSelect";
 import { orgOptions } from "./OrgTreeList";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { closeOnEscape } from "./detailsEscape";
 import type { HostTmuxSession, ProviderModels } from "./api";
 import type { ProviderAccount } from "./contract";
 import { inProviderOrder, signedInFirst } from "./providerOrder";
@@ -120,6 +121,8 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
   onCancel: () => void;
 }) {
   const tr = useT();
+  // #224 [automapal-orcie-frontend]: inputs and the submit button point at the text that explains them.
+  const nameErr = useId(), folderErr = useId(), whyId = useId();
   const [d, setD] = useState<HireDraft>({ name: "", role: "", purpose: "", team: "", managerName: "", size: "standard", notes: "" });
   const set = <K extends keyof HireDraft>(k: K, v: HireDraft[K]) => setD((o) => ({ ...o, [k]: v }));
   const nameRef = useRef<HTMLInputElement>(null);
@@ -289,9 +292,9 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
       {proposal?.plan.notes ? <div className="hire-plan-note" data-testid="hire-plan-note"><span className="label-text">{tr("hire.hrNote")}</span><p>{proposal.plan.notes}</p></div> : null}
       {proposal?.tainted ? <p className="notice warn" role="status" data-testid="hire-plan-tainted">{tr("hire.tainted")}</p> : null}
       <label><span className="label-text">{tr("hire.name")} <span className="req">{tr("hire.required")}</span></span>
-        <input ref={nameRef} data-testid="hire-name" value={d.name} maxLength={LIMITS.name} autoComplete="off" placeholder={tr("hire.namePh")} aria-invalid={nameBad || taken} onChange={(e) => set("name", e.target.value)} />
-        {nameBad ? <span className="field-error" data-testid="hire-name-error">{tr("hire.nameBad")}</span> : null}
-        {taken ? <span className="field-error" data-testid="hire-name-error">{tr("hire.nameTaken")}</span> : null}
+        <input ref={nameRef} data-testid="hire-name" value={d.name} maxLength={LIMITS.name} autoComplete="off" placeholder={tr("hire.namePh")} aria-invalid={nameBad || taken} aria-describedby={[nameBad ? nameErr : "", taken ? `${nameErr}-taken` : ""].join(" ").trim() || undefined} onChange={(e) => set("name", e.target.value)} />
+        {nameBad ? <span className="field-error" id={nameErr} data-testid="hire-name-error">{tr("hire.nameBad")}</span> : null}
+        {taken ? <span className="field-error" id={`${nameErr}-taken`} data-testid="hire-name-error">{tr("hire.nameTaken")}</span> : null}
       </label>
       <label><span className="label-text">{tr("hire.role")}{link ? null : <> <span className="req">{tr("hire.required")}</span></>}</span>
         <input data-testid="hire-role" value={d.role} maxLength={LIMITS.role} placeholder={tr("hire.rolePh")} onChange={(e) => set("role", e.target.value)} />
@@ -332,7 +335,7 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
           {host ? <>
             <p className="notice warn" role="status" data-testid="hire-host-warn">{tr(link ? "hire.linkWarn" : "hire.hostWarn")}</p>
             {link ? (
-              sessionsLoading ? <p className="hint" data-testid="hire-host-sessions-loading">{tr("hire.sessionsLoading")}</p>
+              sessionsLoading ? <p className="hint" role="status" data-testid="hire-host-sessions-loading">{tr("hire.sessionsLoading")}</p>
               : sessionsFail ? (
                 <div role="alert" data-testid="hire-host-sessions-error" tabIndex={-1} ref={(el) => { if (el) sessionsSpot.current = el; }}>
                   <p className="error">{sessionsFail === "host_agents_off" ? hostHireErrorText(new ApiError(409, "host_agents_off")) : tr("hire.sessionsLoadError")}</p>
@@ -354,8 +357,8 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
             ) : <>
               <label><span className="label-text">{tr("hire.folder")} <span className="req">{tr("hire.required")}</span></span>
                 <input data-testid="hire-host-folder" value={folder} maxLength={FOLDER_MAX} autoComplete="off" spellCheck={false} placeholder={tr("hire.folderPh")}
-                  aria-invalid={folder.trim() !== "" && !hostFolderOk(folder)} onChange={(e) => { setFolder(e.target.value); setHostError(undefined); }} />
-                {folder.trim() !== "" && !hostFolderOk(folder) ? <span className="field-error" data-testid="hire-host-folder-error">{tr("hire.folderBad")}</span> : null}
+                  aria-invalid={folder.trim() !== "" && !hostFolderOk(folder)} aria-describedby={folder.trim() !== "" && !hostFolderOk(folder) ? folderErr : undefined} onChange={(e) => { setFolder(e.target.value); setHostError(undefined); }} />
+                {folder.trim() !== "" && !hostFolderOk(folder) ? <span className="field-error" id={folderErr} data-testid="hire-host-folder-error">{tr("hire.folderBad")}</span> : null}
               </label>
               {accountPicker}
             </>}
@@ -428,14 +431,14 @@ export function HireForm({ agents, takenNames, loadProviders, loadAccounts, load
       </label>}
       {hostError ? <p className="error" role="alert" data-testid="hire-host-error" tabIndex={-1} ref={errorRef}>{hostError}</p> : null}
       <div className="form-actions">
-        <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid || hiring}>{host ? (hiring ? tr("hire.submitHiring") : link ? tr("hire.submitLink") : tr("hire.submitHost")) : side ? tr("hire.submitSide") : tr("hire.submit")}</button>
+        <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid || hiring} aria-describedby={!valid ? whyId : undefined}>{host ? (hiring ? tr("hire.submitHiring") : link ? tr("hire.submitLink") : tr("hire.submitHost")) : side ? tr("hire.submitSide") : tr("hire.submit")}</button>
         {side || host ? null : <button type="button" data-testid="hire-skip" onClick={onSkip}>{tr("hire.skip")}</button>}
         <button type="button" data-testid="hire-cancel" onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
       {side && valid && !host ? (
-        <details className="hire-preview" data-testid="hire-preview"><summary>{tr("hire.preview")}</summary><pre>{hirePrompt(d)}</pre></details>
+        <details className="hire-preview" data-testid="hire-preview" onKeyDown={closeOnEscape}><summary>{tr("hire.preview")}</summary><pre>{hirePrompt(d)}</pre></details>
       ) : null}
-      {!valid ? <p className="hint" data-testid="hire-why">{newHost && name !== "" && d.role.trim() !== "" && !hostFolderOk(folder) ? tr("hire.why.folder")
+      {!valid ? <p className="hint" id={whyId} data-testid="hire-why">{newHost && name !== "" && d.role.trim() !== "" && !hostFolderOk(folder) ? tr("hire.why.folder")
         : link && name !== "" && session === "" ? tr("hire.why.session")
         : name === "" || (!link && d.role.trim() === "")
           ? tr("hire.why.missing", { what: tr(name === "" && !link && d.role.trim() === "" ? "hire.why.nameRole" : name === "" ? "hire.why.name" : "hire.why.role"), or: tr(side ? "hire.why.orSide" : "hire.why.orPlain") })

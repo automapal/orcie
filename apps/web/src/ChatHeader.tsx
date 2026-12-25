@@ -1,7 +1,7 @@
 import { ApiError } from "./api";
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { HeaderNoteContext, type HeaderNote } from "./headerNote";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
@@ -9,6 +9,7 @@ import { externalPresence, isBusy, remoteActivityText, uiStatus } from "./status
 import { ago } from "./relativeTime";
 import { TRUST_TEXT } from "./RoomControls";
 import { roomPurpose } from "./roomPurpose";
+import { closeOnEscape } from "./detailsEscape";
 import { t, useT } from "./i18n";
 import type { AgentStatus, ConversationView } from "./contract";
 /** A title this short (in characters) is narrower than the name's 5ch minimum; it keeps its own width (styles.css .short). */
@@ -230,17 +231,6 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
     ) : null}
     </>
   );
-}
-
-/**
- * Rooms a11y [automapal-orcie-fe-3]: Escape closes an open member list and leaves focus on its summary, as for the room's
- * other menus. A native <details> ignores Escape, so the list stayed open over the chat with focus inside it.
- */
-function closeOnEscape(e: KeyboardEvent<HTMLDetailsElement>): void {
-  if (e.key !== "Escape" || e.defaultPrevented || !e.currentTarget.open) return;
-  e.preventDefault(); e.stopPropagation();
-  e.currentTarget.open = false;
-  e.currentTarget.querySelector<HTMLElement>("summary")?.focus();
 }
 
 /** Focus fell back to the page (the focused control was taken out), so it may be moved without taking it from anything. */

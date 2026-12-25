@@ -1,6 +1,7 @@
 import { PROFILE_LIMITS, type AgentProfile } from "./contract";
 import { profileLength } from "./api";
 import { useT } from "./i18n";
+import { closeOnEscape } from "./detailsEscape";
 
 export type ProfileDraft = { role: string; description: string; instructions: string; skills: string; startingMemory: string };
 export const EMPTY_PROFILE: ProfileDraft = { role: "", description: "", instructions: "", skills: "", startingMemory: "" };
@@ -44,10 +45,10 @@ export function ProfileFields({ value, onChange, errorField, collapseInstruction
       <Field field="description" value={value.description} onChange={set("description")} error={errorField === "description"} />
       <Field field="skills" value={value.skills} onChange={set("skills")} error={errorField === "skills"} />
       {collapseInstructions
-        ? <details className="instructions" data-testid="profile-memory-section" open={value.startingMemory !== "" || errorField === "startingMemory"}><summary>{tr("profile.field.startingMemory.label")} <span className="req">{tr("profile.optional")}</span></summary>{memory}</details>
+        ? <details className="instructions" data-testid="profile-memory-section" onKeyDown={closeOnEscape} open={value.startingMemory !== "" || errorField === "startingMemory"}><summary>{tr("profile.field.startingMemory.label")} <span className="req">{tr("profile.optional")}</span></summary>{memory}</details>
         : memory}
       {collapseInstructions
-        ? <details className="instructions" data-testid="profile-instructions-section" open={value.instructions !== "" || errorField === "instructions"}><summary>{tr("profile.field.instructions.label")} <span className="req">{tr("profile.optionalRare")}</span></summary>{instructions}</details>
+        ? <details className="instructions" data-testid="profile-instructions-section" onKeyDown={closeOnEscape} open={value.instructions !== "" || errorField === "instructions"}><summary>{tr("profile.field.instructions.label")} <span className="req">{tr("profile.optionalRare")}</span></summary>{instructions}</details>
         : instructions}
     </>
   );

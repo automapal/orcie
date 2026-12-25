@@ -1,11 +1,12 @@
 // #576 autonomous mode: an agent's applied prompt/runbook versions with revert, and the held self-edit proposals the owner
 // approves or rejects. History text is plain text, never markup; every word comes from the catalogs.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { HeldProposal, ProfileVersion, SelfEditField } from "./contract";
 import { formatDate } from "./i18n/dates";
 import { t as tKey, useT } from "./i18n";
 import { forbiddenText } from "./notEncrypted";
+import { closeOnEscape } from "./detailsEscape";
 
 const when = (iso: string) => formatDate(iso, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 type Target = { readonly field?: SelfEditField; readonly runbook?: string };
@@ -45,6 +46,8 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
   onApplied?: ((version: ProfileVersion) => void | Promise<void>) | undefined;
 }) {
   const tr = useT();
+  // #224 [automapal-orcie-frontend]: heading ids from useId, so two panels on one page never share them.
+  const heldTitle = useId(), versionsTitle = useId();
   const [versions, setVersions] = useState<ProfileVersion[] | null | undefined>(null); // null loading; undefined failed
   const [held, setHeld] = useState<HeldProposal[] | null | undefined>(null);
   const [busy, setBusy] = useState<string | undefined>(undefined);
@@ -116,22 +119,23 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
       {notice ? <p className="notice" role="status" data-testid="profile-history-note" ref={noteEl} tabIndex={-1}>{notice}</p> : null}
       {error ? <p className="error" role="alert" data-testid="profile-history-action-error" ref={errorEl} tabIndex={-1}>{error}</p> : null}
 
-      <section className="self-edit-sub" data-testid="held-proposals" aria-labelledby="held-proposals-title">
-        <h3 id="held-proposals-title">{tr("proposals.title")}</h3>
+      <section className="self-edit-sub" data-testid="held-proposals" aria-labelledby={heldTitle}>
+        <h3 id={heldTitle}>{tr("proposals.title")}</h3>
         <p className="hint">{tr("proposals.lead")}</p>
-        {held === null ? <p className="hint" data-testid="held-proposals-loading">{tr("proposals.loading")}</p>
+        {held === null ? <p className="hint" role="status" data-testid="held-proposals-loading">{tr("proposals.loading")}</p>
           : held === undefined ? <p className="error" role="alert" data-testid="held-proposals-error">{tr("proposals.failed")}</p>
           : held.length === 0 ? <p className="hint" data-testid="held-proposals-empty">{tr("proposals.empty")}</p>
           : (
             <ul className="self-edit-list" data-testid="held-proposal-list">
-              {held.map((p) => (
+              {held.map((p, i) => (
                 <li key={p.id} className="self-edit-row" data-testid="held-proposal" data-id={p.id} data-reason={p.reason}>
-                  <div className="self-edit-head">
+                  {/* #224: every row's buttons read "Approve"/"Reject"; the row's head (what, why, when) tells them apart. */}
+                  <div className="self-edit-head" id={`${heldTitle}-${i}`}>
                     <b>{targetLabel(tr, p)}</b>
                     <span className="tag" data-testid="held-proposal-reason">{tr(p.reason === "member_input" ? "proposals.reason.member_input" : "proposals.reason.tainted")}</span>
                     <time dateTime={p.createdAt}>{when(p.createdAt)}</time>
                   </div>
-                  <details className="self-edit-details">
+                  <details className="self-edit-details" onKeyDown={closeOnEscape}>
                     <summary>{tr("profile.history.details")}</summary>
                     <div className="self-edit-diff">
                       <div><span>{tr("profile.history.before")}</span><pre data-testid="held-proposal-from">{p.from === null ? tr("profile.history.none") : p.from}</pre></div>
@@ -139,10 +143,10 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
                     </div>
                   </details>
                   <div className="row self-edit-actions">
-                    <button type="button" data-testid="held-proposal-approve" data-id={p.id} disabled={busy !== undefined} onClick={() => void decide(p, "approve")}>
+                    <button type="button" data-testid="held-proposal-approve" data-id={p.id} aria-describedby={`${heldTitle}-${i}`} disabled={busy !== undefined} onClick={() => void decide(p, "approve")}>
                       {busy === `approve-${p.id}` ? tr("proposals.approving") : tr("proposals.approve")}
                     </button>
-                    <button type="button" className="danger" data-testid="held-proposal-reject" data-id={p.id} disabled={busy !== undefined} onClick={() => void decide(p, "reject")}>
+                    <button type="button" className="danger" data-testid="held-proposal-reject" data-id={p.id} aria-describedby={`${heldTitle}-${i}`} disabled={busy !== undefined} onClick={() => void decide(p, "reject")}>
                       {busy === `reject-${p.id}` ? tr("proposals.rejecting") : tr("proposals.reject")}
                     </button>
                   </div>
@@ -152,9 +156,9 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
           )}
       </section>
 
-      <section className="self-edit-sub" data-testid="profile-versions" aria-labelledby="profile-versions-title">
-        <h3 id="profile-versions-title">{tr("profile.history.versions")}</h3>
-        {versions === null ? <p className="hint" data-testid="profile-history-loading">{tr("profile.history.loading")}</p>
+      <section className="self-edit-sub" data-testid="profile-versions" aria-labelledby={versionsTitle}>
+        <h3 id={versionsTitle}>{tr("profile.history.versions")}</h3>
+        {versions === null ? <p className="hint" role="status" data-testid="profile-history-loading">{tr("profile.history.loading")}</p>
           : versions === undefined ? <p className="error" role="alert" data-testid="profile-history-error">{tr("profile.history.failed")}</p>
           : versions.length === 0 ? <p className="hint" data-testid="profile-history-empty">{tr("profile.history.empty")}</p>
           : (
@@ -168,7 +172,7 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
                     <time dateTime={v.at}>{when(v.at)}</time>
                     {v.revertOf !== undefined ? <span className="hint">{tr("profile.history.revertOf", { v: v.revertOf })}</span> : null}
                   </div>
-                  <details className="self-edit-details">
+                  <details className="self-edit-details" onKeyDown={closeOnEscape}>
                     <summary>{tr("profile.history.details")}</summary>
                     <div className="self-edit-diff">
                       <div><span>{tr("profile.history.before")}</span><pre data-testid="profile-version-from">{v.from === null ? tr("profile.history.none") : v.from}</pre></div>
