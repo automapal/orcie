@@ -582,12 +582,6 @@ describe("the browser's AppArmor profile on a Linux server", () => {
     expect(w.files.get(APPARMOR_FILE)).toBe(real);
     expect(w.ran).toContain(`${PARSER} -r ${APPARMOR_FILE}`);
   });
-  it("uninstall takes the profile file away", async () => {
-    const w = world({ files: { [SERVER_UNIT_FILE]: "x", [SERVER_ENV_FILE]: "x", [APPARMOR_FILE]: real } });
-    expect(await serverUninstall(w.io)).toBe(0);
-    expect(w.files.has(APPARMOR_FILE)).toBe(false);
-    expect(w.out).toContain(`removed ${APPARMOR_FILE}`);
-  });
   it("the unit reloads it at every start, with full privileges and without failing the start", () => {
     expect(serverUnit("/opt/orcie/orcie", "/usr/bin:/bin").split("\n")).toContain(`ExecStartPre=-+/usr/sbin/apparmor_parser -r ${APPARMOR_FILE}`);
   });

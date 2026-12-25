@@ -84,10 +84,10 @@ export function serverEnvFile(port: number, workspace = "default", diskLimit = t
   return `ORCIE_DATA_DIR=${SERVER_DATA}\nORCIE_WORKSPACE=${workspace}\nORCIE_PORT=${port}\nORCIE_SERVER_MODE=1\n${diskLimit ? "" : "ORCIE_DISK_LIMIT=0\n"}`;
 }
 
+/** The system unit: `orcie watch` as the service user from boot, restarted whenever it exits, logging to journald. */
 /** Where the browser's AppArmor profile lives on a Linux server (Ubuntu loads /etc/apparmor.d at boot). */
 export const APPARMOR_FILE = "/etc/apparmor.d/orcie-browser";
 
-/** The system unit: `orcie watch` as the service user from boot, restarted whenever it exits, logging to journald. */
 export function serverUnit(launcher: string, path: string): string {
   return `[Unit]
 Description=Orcie (team server)
@@ -327,9 +327,6 @@ export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}):
     await io.run("systemctl", ["daemon-reload"]);
   }
   if (io.exists(SERVER_ENV_FILE)) { io.remove(SERVER_ENV_FILE); say(`removed ${SERVER_ENV_FILE}`); }
-  // #190 [automapal-orcie-be]: setup put the browser's profile there; take the file away too. It is not unloaded (`-R` would leave a
-  // browser that is still running unconfined); the kernel forgets it at the next boot.
-  if (io.exists(APPARMOR_FILE)) { io.remove(APPARMOR_FILE); say(`removed ${APPARMOR_FILE}`); }
   if (flags.purge === true) {
     io.remove(SERVER_HOME, true); say(`removed ${SERVER_HOME}`);
     if ((await io.run("userdel", [SERVER_USER])).code === 0) say(`removed user ${SERVER_USER}`);
