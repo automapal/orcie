@@ -97,7 +97,7 @@ export function SkillsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
   if (state === "error") {
     return <>{heading}<p className="error" role="alert" data-testid="skills-settings-error">{tr("skills.settings.loadFailed")}{tr("common.sentenceSep")}<button type="button" className="link" data-testid="skills-settings-retry" onClick={() => void load(true)}>{tr("skills.retry")}</button></p></>;
   }
-  if (skills === undefined || mcp === undefined) return <>{heading}<p data-testid="skills-settings-loading">{tr("common.loading")}</p></>;
+  if (skills === undefined || mcp === undefined) return <>{heading}<p role="status" data-testid="skills-settings-loading">{tr("common.loading")}</p></>;
 
   const gone = typeof skills === "object" ? [...new Set(skills.uses.flatMap((u) => u.names))].filter((n) => !skills.found.some((s) => s.name === n)).sort() : [];
   return (
