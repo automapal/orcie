@@ -80,6 +80,24 @@ test("the root vitest.config.mts runs every package on its own vitest.config.ts"
   }
 });
 
+// [automapal-orcie-be-2] lead #327: when the guard stops `vitest list`, tools/test-target.sh shows its error (naming the
+// stale file) instead of dropping it and reporting "has no project". Runs a copy of the script on a fake vitest.
+test("tools/test-target.sh passes the guard's error through when vitest can't load the config", () => {
+  const dir = mkdtempSync(join(tmpdir(), "test-target-"));
+  try {
+    mkdirSync(join(dir, "tools")); mkdirSync(join(dir, "node_modules/.bin"), { recursive: true }); mkdirSync(join(dir, "packages/contract"), { recursive: true });
+    writeFileSync(join(dir, "tools/test-target.sh"), readFileSync(join(root, "tools/test-target.sh")));
+    const fake = join(dir, "node_modules/.bin/vitest");
+    writeFileSync(fake, "#!/bin/sh\necho 'Error: 1 stale compiled file(s) sit next to their .ts source:' >&2\necho '  packages/contract/src/x.js' >&2\nexit 1\n", { mode: 0o755 });
+    for (const target of ["packages/contract", "contract", "--list"]) {
+      const r = spawnSync("bash", [join(dir, "tools/test-target.sh"), target], { encoding: "utf8" });
+      assert.equal(r.status, 2, target);
+      assert.match(r.stderr, /stale compiled file[\s\S]*packages\/contract\/src\/x\.js/, target);
+      assert.doesNotMatch(r.stderr, /no project/, target);
+    }
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
 test("the non-build tsconfig.json of agent, cloud, relay and server can't emit", () => {
   for (const p of PACKAGES.filter((x) => x !== "contract")) {
     const cfg = JSON.parse(readFileSync(join(root, "packages", p, "tsconfig.json"), "utf8"));
