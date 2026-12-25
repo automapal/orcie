@@ -331,6 +331,15 @@ describe("D117 sudo orcie uninstall --server", () => {
     expect(ok.files.has(`${SERVER_DATA}/orcie.db`)).toBe(false);
     expect(ok.ran).toContain("userdel orcie");
   });
+  it("#190: unloads the browser's AppArmor profile and removes its file, so the next boot does not load it again [automapal-orcie-be-4]", async () => {
+    const w = world({ files: { [SERVER_ENV_FILE]: serverEnvFile(8088), [SERVER_UNIT_FILE]: "u", [APPARMOR_FILE]: "profile" } });
+    expect(await serverUninstall(w.io)).toBe(0);
+    expect(w.ran).toContain(`apparmor_parser -R ${APPARMOR_FILE}`);
+    expect(w.files.has(APPARMOR_FILE)).toBe(false);
+    // a box whose setup never wrote it (no AppArmor): nothing is run
+    const n = installed(); expect(await serverUninstall(n.io)).toBe(0);
+    expect(n.ran.some((c) => c.startsWith("apparmor_parser"))).toBe(false);
+  });
   it("is refused without root and where nothing is installed", async () => {
     expect(await serverUninstall(world({ uid: 1000 }).io)).toBe(1);
     expect(await serverUninstall(world().io)).toBe(1);
