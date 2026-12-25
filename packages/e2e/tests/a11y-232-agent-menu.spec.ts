@@ -5,7 +5,8 @@ import { CSRF, signInAsOwner } from "./helpers";
 // and the arrows did nothing; the restart note's status was mounted with its text in it (often not said), and dismissing the
 // banner dropped focus to <body>. Now focus goes to the first item, the arrows / Home / End move, Escape returns to the button,
 // the note comes into an always-mounted status, and dismiss puts focus back on the menu button. Set ORCIE_AXE_JS to an
-// axe.min.js to run the axe scan too (the repo has no axe).
+// axe.min.js to run the axe scan too (the repo has no axe). Focus checks poll: Escape hands focus back on useReturnFocus's
+// 0ms timer, so a plain read right after the key can still see the menu's item or <body>.
 
 const LANGS = [["en", (n: string) => `${n} was restarted.`], ["zh-CN", (n: string) => n]] as const;
 const SIZES = [[1280, 800], [390, 844]] as const;
@@ -48,16 +49,16 @@ for (const [lang, restarted] of LANGS) for (const [w, h] of SIZES) {
     const ids = await menu.locator("[role^=menuitem]").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
     await expect.poll(() => focused(page)).toBe(ids[0]);
     await page.keyboard.press("ArrowDown");
-    expect(await focused(page)).toBe(ids[1]);
+    await expect.poll(() => focused(page)).toBe(ids[1]);
     await page.keyboard.press("End");
-    expect(await focused(page)).toBe(ids.at(-1));
+    await expect.poll(() => focused(page)).toBe(ids.at(-1));
     await page.keyboard.press("ArrowDown");
-    expect(await focused(page)).toBe(ids[0]);
+    await expect.poll(() => focused(page)).toBe(ids[0]);
     expect(await axe(page, "[role=menu]")).toEqual([]);
     expect(await noSideways(page)).toBe(true);
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
-    expect(await focused(page)).toBe("agent-menu");
+    await expect.poll(() => focused(page)).toBe("agent-menu");
 
     await page.keyboard.press("Enter");
     await expect(menu).toHaveAttribute("data-placed", "true");
@@ -70,6 +71,6 @@ for (const [lang, restarted] of LANGS) for (const [w, h] of SIZES) {
     await page.getByTestId("header-banner-close").click();
     await expect(page.getByTestId("header-banner")).toHaveCount(0);
     await expect(page.getByTestId("header-banner-live")).toHaveText("");
-    expect(await focused(page)).toBe("agent-menu");
+    await expect.poll(() => focused(page)).toBe("agent-menu");
   });
 }
