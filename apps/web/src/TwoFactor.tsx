@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useFocusOnOpen } from "./focusOnOpen";
 import { useFocusAfter } from "./focusAfter";
 import { copyText } from "./copyText";
@@ -34,11 +34,15 @@ export function tooManySetupCodes(retryAfter?: number): string {
 
 const digitsOnly = (s: string) => s.replace(/[^0-9]/g, "").slice(0, 6);
 
-function CodeInput({ value, onChange, testId = "twofa-code", autoFocus = true }: { value: string; onChange: (v: string) => void; testId?: string; autoFocus?: boolean }) {
+// [automapal-orcie-fe-3] `errorId` names the error line on screen, if any: the field is then marked invalid and the error is
+// read as its description, so a screen reader that comes back to the field hears why (the alert is read only once).
+const invalid = (errorId: string | undefined) => errorId ? { "aria-invalid": true, "aria-describedby": errorId } as const : {};
+
+function CodeInput({ value, onChange, testId = "twofa-code", autoFocus = true, errorId }: { value: string; onChange: (v: string) => void; testId?: string; autoFocus?: boolean; errorId?: string | undefined }) {
   const tr = useT();
   return (
     <input data-testid={testId} className="code-input" value={value} onChange={(e) => onChange(digitsOnly(e.target.value))}
-      inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" aria-label={tr("twofa.code.label")} autoFocus={autoFocus} />
+      inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" aria-label={tr("twofa.code.label")} autoFocus={autoFocus} {...invalid(errorId)} />
   );
 }
 
@@ -51,6 +55,8 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
   const [error, setError] = useState<string | undefined>(undefined);
   const tr = useT();
   const formRef = useRef<HTMLFormElement>(null);
+  const errId = useId();
+  const errorId = error ? errId : undefined;
   const ready = useRecovery ? cleanRecoveryCode(recovery).length >= 4 : code.length === 6;
 
   async function submit(e?: FormEvent) {
@@ -77,15 +83,15 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
         {useRecovery ? (
           <>
             <p>{tr("twofa.verify.recoveryLead")}</p>
-            <input data-testid="twofa-recovery" value={recovery} onChange={(e) => setRecovery(e.target.value)} autoComplete="off" spellCheck={false} aria-label={tr("twofa.verify.recoveryLabel")} autoFocus />
+            <input data-testid="twofa-recovery" value={recovery} onChange={(e) => setRecovery(e.target.value)} autoComplete="off" spellCheck={false} aria-label={tr("twofa.verify.recoveryLabel")} autoFocus {...invalid(errorId)} />
           </>
         ) : (
           <>
             <p>{tr("twofa.code.lead")}</p>
-            <CodeInput value={code} onChange={setCode} />
+            <CodeInput value={code} onChange={setCode} errorId={errorId} />
           </>
         )}
-        {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
+        {error ? <p className="error" role="alert" id={errId} data-testid="twofa-error">{error}</p> : null}
         <button type="submit" data-testid="twofa-submit" disabled={!ready || busy}>{busy ? tr("twofa.checking") : tr("twofa.continue")}</button>
         <button type="button" className="link" data-testid="twofa-switch" onClick={() => { setUseRecovery((v) => !v); setError(undefined); }}>
           {useRecovery ? tr("twofa.verify.useApp") : tr("twofa.verify.useRecovery")}
@@ -115,6 +121,8 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   const [error, setError] = useState<string | undefined>(undefined);
   const [copied, setCopied] = useState<"yes" | "failed" | undefined>(undefined);
   const focusAfter = useFocusAfter();
+  const errId = useId();
+  const errorId = error ? errId : undefined;
   const [setupCode, setSetupCode] = useState("");
   const needsSetupCode = api.publicAddress; // D85: on the public address first-time setup needs a code from the computer itself
   // QA: the recovery codes are shown once. While they are on screen and the box isn't ticked, closing or reloading the tab asks
@@ -196,10 +204,10 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
             {needsSetupCode ? (
               <>
                 <p>{rich(tr("twofa.enroll.publicSetup"), { cmd: bothNodes(tr, "orcie 2fa setup-code") })}</p>
-                <input data-testid="twofa-setup-code" value={setupCode} onChange={(e) => setSetupCode(e.target.value.replace(/\s+/g, "").slice(0, 20))} autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-label={tr("twofa.enroll.setupCodeLabel")} />
+                <input data-testid="twofa-setup-code" value={setupCode} onChange={(e) => setSetupCode(e.target.value.replace(/\s+/g, "").slice(0, 20))} autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-label={tr("twofa.enroll.setupCodeLabel")} {...invalid(errorId)} />
               </>
             ) : null}
-            {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
+            {error ? <p className="error" role="alert" id={errId} data-testid="twofa-error">{error}</p> : null}
             <button type="button" data-testid="twofa-start" disabled={busy || (needsSetupCode && setupCode.length === 0)} onClick={() => void start()}>{busy ? tr("twofa.enroll.starting") : tr("twofa.enroll.start")}</button>
             {onCancel && !required ? <button type="button" className="link" data-testid="twofa-cancel" onClick={onCancel}>{embedded ? tr("twofa.enroll.cancel") : tr("twofa.enroll.notNow")}</button> : null}
           </>
@@ -213,8 +221,8 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
               <code data-testid="twofa-secret" className="secret-text">{secret.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
             </details>
             <p>{tr("twofa.enroll.scanThen")}</p>
-            <CodeInput value={code} onChange={setCode} autoFocus={false} />
-            {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
+            <CodeInput value={code} onChange={setCode} autoFocus={false} errorId={errorId} />
+            {error ? <p className="error" role="alert" id={errId} data-testid="twofa-error">{error}</p> : null}
             <button type="submit" data-testid="twofa-confirm" disabled={code.length !== 6 || busy}>{busy ? tr("twofa.checking") : tr("twofa.enroll.turnOn")}</button>
           </form>
         ) : null}
