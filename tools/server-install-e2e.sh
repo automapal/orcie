@@ -8,7 +8,7 @@
 #   ORCIE_EXPECT_BINARY=1  the install must be the binary: install.sh said so, no node/ folder, releases/X.Y.Z holds only orcie and
 #                          RELEASE, and after the upgrade every server process runs the new binary
 #   ORCIE_UPGRADE_TO=X.Y.Z `orcie upgrade --version X.Y.Z`, which must then be the version installed and running
-# Either way setup must refuse a program folder (releases/X.Y.Z, the binary's own folder) that others can write.
+# Either way setup must refuse a program folder (releases/X.Y.Z, the binary's own folder) that others can write. So must a folder above it (releases/, /opt/orcie).
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 : "${ORCIE_RELEASES:?set ORCIE_RELEASES to the release host or a folder laid out like it}"
@@ -39,6 +39,15 @@ chmod g-w "$rel"
 grep -q "must be owned by root and not writable by anyone else" /root/orcie-refused.log || { echo "FAIL no program-folder refusal"; cat /root/orcie-refused.log; exit 1; }
 ! systemctl is-enabled --quiet orcie.service 2>/dev/null || { echo "FAIL the refused setup enabled the unit"; exit 1; }
 ok "setup refuses a program folder ($rel) others can write, and changes nothing"
+# [automapal-orcie-be-3] #1106 QA: and a folder above it (releases/, /opt/orcie), which would let someone swap the program folder.
+for up in "$(dirname "$rel")" "$(dirname "$(dirname "$rel")")"; do
+  chmod o+w "$up"
+  if orcie setup --headless --server --yes </dev/null >/root/orcie-refused.log 2>&1; then chmod o-w "$up"; echo "FAIL setup took $up others can write"; exit 1; fi
+  chmod o-w "$up"
+  grep -q "The folder $up, above the program folder $rel, must be owned by root" /root/orcie-refused.log || { echo "FAIL no refusal for $up"; cat /root/orcie-refused.log; exit 1; }
+  ! systemctl is-enabled --quiet orcie.service 2>/dev/null || { echo "FAIL the refused setup enabled the unit"; exit 1; }
+  ok "setup refuses $up (above the program folder) others can write, and changes nothing"
+done
 orcie setup --headless --server --yes </dev/null
 port="$(sed -n 's/^ORCIE_PORT=//p' /etc/orcie/orcie.env)"
 health() { curl -fsS --max-time 3 "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; }
