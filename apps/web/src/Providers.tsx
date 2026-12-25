@@ -57,7 +57,9 @@ export function providerSignInErrorText(e: unknown, name: string, id?: string): 
 const timeOf = (ms: number) => formatDate(ms, { hour: "2-digit", minute: "2-digit" });
 
 /** #304 [automapal-orcie-fe-2]: Escape on a confirm card closes it (the handler itself ignores it while busy). */
-export const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
+// [automapal-orcie-fe] Also on the sign-in cards, so Esc from any control in one (Copy, the link, Cancel) closes it, not only
+// from its field; an Esc the field already handled (default prevented) isn't acted on twice.
+export const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close(); } };
 
 /**
  * #304 [automapal-orcie-fe-2]: a busy flag that keeps the pressed button focusable (`aria-disabled`, not `disabled`, so focus
@@ -163,7 +165,7 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
 
   if (flow && isOpenAISignInUrl(flow.verificationUrl)) {
     return (
-      <div className="provider-signin openai-signin" data-testid={`provider-signin-flow-${provider.id}`}>
+      <div className="provider-signin openai-signin" data-testid={`provider-signin-flow-${provider.id}`} onKeyDown={onEscape(() => void cancel())}>
         <p className="provider-step-lead">{tr("settings.providers.chatgpt.lead", { time: timeOf(flow.expiresAt) })}</p>
         <p className="provider-code-row">
           <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`} aria-label={shown ? undefined : tr("settings.providers.chatgpt.codeHidden")}>{shown ? flow.userCode : "••••-•••••"}</code>
@@ -254,7 +256,7 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
     );
   }
   return (
-    <div className="provider-signin claude-signin" data-testid="claude-signin-card">
+    <div className="provider-signin claude-signin" data-testid="claude-signin-card" onKeyDown={onEscape(close)}>
       {/* #213: a server install has no npm; lead with the CLI, which uses the Claude tool in Orcie's agent image. */}
       <p data-testid="claude-step-server">{rich(tr("settings.providers.claude.server"), { cmd: <CopyCommand cmd={CLAUDE_SERVER_COMMAND} testId="claude-server" /> })}</p>
       <p data-testid="claude-step-elsewhere">{tr("settings.providers.claude.elsewhere")}</p>
@@ -333,7 +335,7 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut, label }: { api: Api
     );
   }
   return (
-    <div className="provider-signin gemini-signin" data-testid="gemini-signin-card">
+    <div className="provider-signin gemini-signin" data-testid="gemini-signin-card" onKeyDown={onEscape(() => void cancel())}>
       <ol>
         <li>{rich(tr("settings.providers.gemini.step1"), { link: <a href={url} target="_blank" rel="noopener noreferrer" data-testid="gemini-signin-open">{tr("settings.providers.gemini.openLink")}</a> })}</li>
         <li>{tr("settings.providers.gemini.step2")}</li>

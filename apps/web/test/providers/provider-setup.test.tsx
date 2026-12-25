@@ -78,7 +78,7 @@ describe("#385 provider setup progress", () => {
     expect(steps[0]).toHaveTextContent("Pulling the base image");
     expect(steps.map((s) => s.getAttribute("data-state"))).toEqual(["active", "pending", "pending", "pending"]);
     expect(steps[0]).toHaveAttribute("aria-current", "step");
-    expect(screen.getByTestId("provider-setup-openai")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByTestId("provider-setup-openai")).not.toHaveAttribute("aria-busy");
 
     await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
     await waitFor(() => expect(api.providers).toHaveBeenCalledTimes(2));
@@ -173,7 +173,7 @@ describe("#385 provider setup progress", () => {
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("provider-setup-bar-openai")).toHaveAttribute("value", "45");
     expect(await screen.findByTestId("provider-state-openai")).toHaveTextContent("Setting up…");
-    expect(screen.getByTestId("provider-setup-openai")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByTestId("provider-setup-openai")).not.toHaveAttribute("aria-busy");
     await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
     const err = await screen.findByTestId("provider-setup-error-openai");
     expect(err).toHaveTextContent("Setup did not finish.");
