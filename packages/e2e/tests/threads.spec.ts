@@ -69,15 +69,23 @@ test("in a narrow window the thread takes the conversation's place, and the side
   await page.getByTestId("composer-input").fill(text);
   await page.getByTestId("composer-send").click();
   const msg = page.getByTestId("message").filter({ hasText: text }).first();
-  await msg.hover();
-  await msg.getByTestId("open-thread").click();
+  await expect(msg).toBeVisible();
   const panel = page.getByTestId("thread-panel");
-  await expect(panel).toBeVisible();
+  // Under load the sent message re-renders as the server's copy and the echo reply lands, so a single hover and click hit
+  // a row that was replaced and the test sat until its 60 s timeout. Hover and click are tried again until the panel opens,
+  // and the layout is read until it holds [automapal-orcie-be-3].
+  await expect(async () => {
+    await msg.hover();
+    await msg.getByTestId("open-thread").click({ timeout: 2_000 });
+    await expect(panel).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
   const side = page.getByTestId("conversation-list");
   await expect(side).toBeVisible();
-  const [s, p] = [await side.boundingBox(), await panel.boundingBox()];
-  expect(p!.x, "the panel starts right of the sidebar").toBeGreaterThanOrEqual(s!.x + s!.width - 1);
-  expect(p!.x + p!.width).toBeGreaterThan(780);
+  await expect(async () => {
+    const [s, p] = [await side.boundingBox(), await panel.boundingBox()];
+    expect(p!.x, "the panel starts right of the sidebar").toBeGreaterThanOrEqual(s!.x + s!.width - 1);
+    expect(p!.x + p!.width).toBeGreaterThan(780);
+  }).toPass({ timeout: 15_000 });
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/thread-800.png` });
   // A phone-width window has no sidebar column: there the thread may take the whole screen.
   await page.setViewportSize({ width: 390, height: 844 });

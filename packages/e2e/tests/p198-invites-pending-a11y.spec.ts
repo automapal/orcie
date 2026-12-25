@@ -111,7 +111,7 @@ for (const width of [320, 1280] as const) {
     await page.setViewportSize({ width, height: 800 });
     const { room, ids } = await seedPending(page);
     await page.goto(`/c/${room}`);
-    await expect(page.getByTestId("room-share")).toBeVisible();
+    await expect(page.getByTestId("room-share")).toBeEnabled();
     // No clicks and no .focus(): Tab reaches Share, Enter opens the dialog.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await tabTo(page, "room-share");
@@ -119,20 +119,25 @@ for (const width of [320, 1280] as const) {
     await page.keyboard.press("Enter");
     const menu = page.getByTestId("room-share-menu");
     await expect(menu).toBeVisible();
-    expect(await focused(page)).toBe("room-share");
+    // Focus is checked with toBeFocused, which waits: one read right after a key raced the re-render under load
+    // [automapal-orcie-be-3].
+    await expect(page.getByTestId("room-share")).toBeFocused();
     await expect(menu.getByRole("listitem")).toHaveCount(2);
     for (const id of ids) await expect(menu.getByRole("listitem").filter({ hasText: id })).toBeVisible();
     // The static pending rows are skipped in the Tab order; the next stop is the identifier field.
     await page.keyboard.press("Tab");
-    expect(await focused(page)).toBe("share-invite-identifier");
+    await expect(page.getByTestId("share-invite-identifier")).toBeFocused();
     await page.keyboard.press("Shift+Tab");
-    expect(await focused(page)).toBe("room-share");
+    await expect(page.getByTestId("room-share")).toBeFocused();
     await page.keyboard.press("Tab");
+    await expect(page.getByTestId("share-invite-identifier")).toBeFocused();
     await page.keyboard.type(`k${letters()}${suffix}`);
+    // Send is disabled until the field has text; Tab skips it until the typed text has rendered.
+    await expect(page.getByTestId("share-invite-send")).toBeEnabled();
     await page.keyboard.press("Tab");
-    expect(await focused(page)).toBe("share-invite-send");
+    await expect(page.getByTestId("share-invite-send")).toBeFocused();
     await page.keyboard.press("Shift+Tab");
-    expect(await focused(page)).toBe("share-invite-identifier");
+    await expect(page.getByTestId("share-invite-identifier")).toBeFocused();
     // Escape closes the dialog and puts focus back on Share.
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
