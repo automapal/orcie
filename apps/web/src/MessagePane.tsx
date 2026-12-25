@@ -225,7 +225,7 @@ export function MessagePane(props: MessagePaneProps) {
           reply announcer already reads new replies). */}
       {missed > 0 && !atEnd ? (
         <button type="button" className="pane-jump" data-testid="jump-latest" onClick={toEnd}>
-          {tr("pane.jump")} <span className="pane-jump-count">{missed}</span><span className="sr-only"> {tr("pane.jumpNew", { count: missed })}</span>
+          {tr("pane.jump")} <span className="pane-jump-count">{missed}</span>{" "}<span className="sr-only">{tr("pane.jumpNew", { count: missed })}</span>
         </button>
       ) : null}
     </div>
