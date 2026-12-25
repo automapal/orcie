@@ -5,7 +5,7 @@ import { noticeVisibleToMembers, deliveryVisible, OWNER_ONLY_EVENT_TYPES, type D
  * they share one with (spec 01, web-ui design §8 and §9). Members arrive with L2; the filter is in place before them.
  */
 export type Viewer =
-  | { readonly role: "owner"; /** D115: another owner's direct message is not this owner's to see. */ hides?(conversationId: string): boolean; /** D115: an owner line shows the owner's current name, looked up from senderId. */ named?(m: { senderId: string; senderRole: string; senderName: string }): string }
+  | { readonly role: "owner"; /** D115: another owner's direct message is not this owner's to see. */ hides?(conversationId: string): boolean; /** D153: a scoped owner's in-scope agents; when set, only conversation-bound events pass. */ scope?(agentId: string): boolean; /** D115: an owner line shows the owner's current name, looked up from senderId. */ named?(m: { senderId: string; senderRole: string; senderName: string }): string }
   | {
       readonly role: "member";
       named?(m: { senderId: string; senderRole: string; senderName: string }): string;
@@ -61,7 +61,26 @@ function eventConversations(event: Record<string, unknown>): string[] {
 export function canSend(viewer: Viewer, event: Record<string, unknown>): boolean {
   const type = str(event["type"]);
   if (type === undefined) return false;
-  if (viewer.role === "owner") return !viewer.hides || !eventConversations(event).some((c) => viewer.hides!(c));
+  if (viewer.role === "owner") {
+    if (viewer.hides && eventConversations(event).some((c) => viewer.hides!(c))) return false;
+    if (!viewer.scope) return true;
+    // D153: a scoped owner gets only what the in-scope set covers; any other owner event (settings, people, usage, requests) is withheld
+    switch (type) {
+      case "message":
+      case "conversation":
+        return eventConversations(event).length > 0;
+      case "typing":
+      case "agent": {
+        const aid = str(event["agentId"]);
+        return aid !== undefined && viewer.scope(aid);
+      }
+      case "session-revoked":
+      case "resync":
+        return true;
+      default:
+        return false;
+    }
+  }
   if ((OWNER_ONLY_EVENT_TYPES as readonly string[]).includes(type)) return false;
   switch (type) {
     case "message": {
