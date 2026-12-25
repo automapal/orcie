@@ -11,6 +11,18 @@ export function runningAsBinary(): boolean {
   try { return (createRequire(import.meta.url)("node:sea") as { isSea(): boolean }).isSea(); } catch { return false; }
 }
 
+/** #643 step 5 [automapal-orcie-be-4]: a single executable built for tests (tools/release-binaries.sh with ORCIE_TEST_BUILD=1,
+ *  which only tools/linux-install-e2e.sh sets) carries a `test-build` asset, as a test package carries a TEST-BUILD file. It is
+ *  read from the binary itself, never from the environment, so nothing at run time can make a release binary a test build. */
+export function binaryIsTestBuild(getAsset?: (name: string) => unknown): boolean {
+  try {
+    const get = getAsset ?? (runningAsBinary() ? (createRequire(import.meta.url)("node:sea") as { getAsset(n: string): unknown }).getAsset : null);
+    if (!get) return false;
+    get("test-build");
+    return true;
+  } catch { return false; }
+}
+
 /** The bundle name of a script in packages/server/dist: dist/main.js is "main", dist/cli/orcie.js is "cli/orcie". */
 export function entryName(script: string): string {
   const name = basename(script.replace(/\\/g, "/"), ".js");
