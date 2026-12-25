@@ -9,7 +9,7 @@ import { ClaudeTokenSignIn, ProvidersSection } from "../../src/Providers";
 import { DeepSeekKey } from "../../src/DeepSeekKey";
 import { DoctorSection } from "../../src/Doctor";
 import { VmSection } from "../../src/VmSection";
-import { setLocale } from "../../src/i18n";
+import { setLocale, t } from "../../src/i18n";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 
@@ -189,8 +189,9 @@ describe.each(["en", "zh-CN"] as const)("#304 Providers + System by keyboard (%s
     press(screen.getByTestId("vm-resize"));
     const dialog = screen.getByTestId("vm-confirm");
     expect(dialog).toHaveAttribute("role", "alertdialog");
-    expect(dialog.getAttribute("aria-describedby")?.split(" ")).toContain("vm-confirm-text"); // #308: and the list of what else stops
-    expect(document.getElementById("vm-confirm-text")).not.toBeNull();
+    // #308: described by the warning and the list of what else stops (#226: useId ids)
+    const [textId] = dialog.getAttribute("aria-describedby")!.split(" ");
+    expect(document.getElementById(textId!)?.textContent).toBe(t("settings.vm.confirm"));
     expect(focused()).toBe("vm-resize-cancel");
     esc();
     expect(screen.queryByTestId("vm-confirm")).toBeNull();
