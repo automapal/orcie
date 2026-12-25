@@ -3,21 +3,23 @@
 // the watchdog) pass `__entry <name>` to process.execPath when that is the binary. The binary itself is built and run by
 // tools/test-build-sea.sh; this checks the pieces that decide what it runs. Step 3: the server-install part (serverPlan), the web
 // UI it writes to a cache folder (webCacheDir, extractWeb) and host agents' hooks (`__hook`).
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { launcherFrom } from "../../src/cli/autostart.js";
 import { entryName, runningAsBinary, selfArgs } from "../../src/cli/self-spawn.js";
+import { imageContextOf, obtainImage, type Deps } from "../../src/cli/ops.js";
 
 const root = join(__dirname, "../../../..");
 type Facts = { env: Record<string, string | undefined>; uid: number; user: string; platform: string; home: string; exe: string; envFile: string | null; unitFile?: string | null; isExe?: (p: string) => boolean };
 const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
   plan(argv: string[]): { exit: number; version?: true; release?: true; err?: string } | { entry: string; args: string[]; cli: boolean } | { hook: string; args: string[] };
   serverPlan(argv: string[], f: Facts): any;
+  cacheDir(kind: string, env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
   webCacheDir(env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
-  extractWeb(dir: string, files: string[], read: (rel: string) => Buffer): string;
+  extractWeb(dir: string, files: string[], read: (rel: string) => Buffer, exec?: string[]): string;
   envLines(text: string): [string, string][];
   COMMANDS: string[];
   ENTRIES: string[];
@@ -250,5 +252,70 @@ describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, ext
     }
     expect(existsSync(join(base, "x"))).toBe(false);
     expect(readdirSync(base)).toEqual([]);
+  });
+});
+
+// #643 [automapal-orcie-be-4]: a binary install has no checkout, so `docker build -f packages/agent/Dockerfile .` had no packages/
+// to build from (commander's #1128 run). The binary carries the build files (tools/sea-image-context.cjs) and builds there.
+describe("the image build files the binary carries (tools/sea-image-context.cjs)", () => {
+  const ctx = createRequire(__filename)(join(root, "tools/sea-image-context.cjs")) as {
+    DOCKERFILES: string[];
+    copySources(text: string): string[];
+    ignoredBy(text: string): (rel: string) => boolean;
+    imageContextFiles(root: string): { files: string[]; exec: string[] };
+  };
+  const { files, exec } = ctx.imageContextFiles(root);
+  const dirs: string[] = [];
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  const tmp = () => { const d = mkdtempSync(join(process.env["TMPDIR"] || tmpdir(), "p643-img-")); dirs.push(d); return d; };
+
+  it("reads a Dockerfile's context sources, not a stage's", () => {
+    expect(ctx.copySources("FROM x AS b\nCOPY --chown=a:b ./tools/a.sh tools/b.sh /opt/\nCOPY --from=b /x /y\nADD pkg/ \\\n  /p\nRUN cp a b\n")).toEqual(["tools/a.sh", "tools/b.sh", "pkg"]);
+    expect(() => ctx.copySources('COPY ["a", "/b"]\n')).toThrow(/JSON form/);
+    expect(() => ctx.copySources("COPY src/*.ts /b\n")).toThrow(/pattern/);
+  });
+  it("leaves out what .dockerignore does", () => {
+    const ig = ctx.ignoredBy("**/node_modules\n# c\n.git\napps/\n");
+    expect(ig("packages/agent/node_modules/x")).toBe(true);
+    expect(ig(".git/HEAD")).toBe(true);
+    expect(ig("apps/web/x")).toBe(true);
+    expect(ig("packages/agent/src/a.ts")).toBe(false);
+    expect(() => ctx.ignoredBy("!keep\n")).toThrow();
+  });
+  it("carries every file each Dockerfile copies from the context, and the Dockerfiles", () => {
+    for (const f of ctx.DOCKERFILES) {
+      expect(files).toContain(f);
+      for (const s of ctx.copySources(readFileSync(join(root, f), "utf8"))) expect(files.some((x) => x === s || x.startsWith(`${s}/`)), `${f}: ${s}`).toBe(true);
+    }
+    for (const f of ["tsconfig.base.json", "tools/versions.env", "packages/agent/package.json", "packages/agent/bin/watch-video", "packages/browser/chromium-policy.json", ".dockerignore"]) expect(files).toContain(f);
+    expect(files.some((f) => f.includes("node_modules/") || f.startsWith("apps/") || f.includes("/dist/"))).toBe(false);
+    expect(files).toEqual([...files].sort());
+  });
+  it("keeps the exec bits a COPY keeps (watch-video runs as it is copied)", () => {
+    expect(exec).toContain("packages/agent/bin/watch-video");
+    for (const f of exec) expect(statSync(join(root, f)).mode & 0o111, f).not.toBe(0);
+    expect(exec).not.toContain("packages/agent/Dockerfile");
+  });
+  it("is written to its own cache folder, runnable files runnable", () => {
+    expect(sea.cacheDir("image", {}, "linux", "/home/ann", "h")).toBe("/home/ann/.cache/automapal-orcie/image/h");
+    expect(sea.webCacheDir({}, "linux", "/home/ann", "h")).toBe(sea.cacheDir("web", {}, "linux", "/home/ann", "h"));
+    const dir = join(tmp(), "image", "h");
+    sea.extractWeb(dir, files, (rel) => readFileSync(join(root, rel)), exec);
+    expect(statSync(join(dir, "packages/agent/bin/watch-video")).mode & 0o777).toBe(0o755);
+    expect(statSync(join(dir, "packages/agent/Dockerfile")).mode & 0o111).toBe(0);
+    expect(readFileSync(join(dir, "packages/agent/Dockerfile"), "utf8")).toBe(readFileSync(join(root, "packages/agent/Dockerfile"), "utf8"));
+  });
+  it("is where setup and the server build, when the binary names it", () => {
+    const has = (p: string) => p === "/c/packages/agent/Dockerfile";
+    expect(imageContextOf({ ORCIE_IMAGE_CONTEXT: "/c" }, "/r", has)).toBe("/c");
+    expect(imageContextOf({ ORCIE_IMAGE_CONTEXT: "/gone" }, "/r", has)).toBe("/r");
+    expect(imageContextOf({}, "/r", has)).toBe("/r");
+  });
+  it("obtainImage builds in it, and in root without one", async () => {
+    const cwds: (string | undefined)[] = [];
+    const d = (o: Partial<Deps>) => ({ root: "/r", log: () => {}, run: async (_c: string, _a: readonly string[], opt?: { cwd?: string }) => { cwds.push(opt?.cwd); return { code: 0, stdout: "", stderr: "" }; }, ...o }) as unknown as Deps;
+    expect(await obtainImage(d({ imageContext: "/c" }), "packages/agent/Dockerfile", "t", [])).toEqual({ ok: true, how: "built" });
+    await obtainImage(d({}), "packages/agent/Dockerfile", "t", []);
+    expect(cwds).toEqual(["/c", "/r"]);
   });
 });

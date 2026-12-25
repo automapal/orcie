@@ -200,6 +200,15 @@ export async function imageBuild(d: Deps, image: string): Promise<string | undef
 }
 
 /**
+ * #643 [automapal-orcie-be-4]: where the images are built from. The single binary has no checkout beside it: it writes the build
+ * files it carries to a cache folder and names it in ORCIE_IMAGE_CONTEXT (tools/sea-launcher.cjs). Anywhere else, root.
+ */
+export function imageContextOf(env: NodeJS.ProcessEnv, root: string, exists: (p: string) => boolean = existsSync): string {
+  const c = env["ORCIE_IMAGE_CONTEXT"];
+  return c && exists(join(c, "packages/agent/Dockerfile")) ? c : root;
+}
+
+/**
  * Owner #579/#581: one image for this build, the fastest way there is. An image already here with this build's label is kept
  * (a second setup, or `up` after a failed start, builds nothing). Else a release pulls its prebuilt image from `d.imageRegistry`
  * and keeps it only when its label is this build (the server refuses others anyway). Else it builds here, as before.
