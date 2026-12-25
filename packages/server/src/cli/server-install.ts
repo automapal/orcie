@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256 } from "./vm-harden.js";
 import { dirname } from "node:path";
 import { NO_LAN_INTERFACE } from "../domain/lan-net.js";
-import { createDockerRuntime } from "../adapters/docker-runtime.js";
+import { createDockerRuntime, WORKSPACE_LABEL } from "../adapters/docker-runtime.js";
 
 export const SERVER_USER = "orcie";
 /** The service user's home and state root (0700). The data folder and the config folder (the server key) are siblings in it:
@@ -346,7 +346,7 @@ export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}):
   const ns = serverNamespace(io);
   if (ns !== undefined) {
     const r = await createDockerRuntime({ workspaceId: ns, exec: (argv) => io.run("docker", argv) }).removeWorkspace?.({ volumes: flags.purge === true }).catch(() => undefined);
-    say(r ? `removed ${r.containers} agent container(s), ${r.networks} network(s)${flags.purge ? `, ${r.volumes} volume(s)` : "; their volumes are kept with the data"}` : "Docker didn't answer, so the agents' containers are left as they are.");
+    say(r ? `removed ${r.containers} agent container(s), ${r.networks} network(s)${flags.purge ? `, ${r.volumes} volume(s)` : "; their volumes are kept with the data"}` : `Docker didn't answer, so the agents' containers are left as they are. Once it runs, remove them with: docker rm --force $(docker ps --all --quiet --filter label=${WORKSPACE_LABEL}=${ns})`);
   }
   if (io.exists(SERVER_ENV_FILE)) { io.remove(SERVER_ENV_FILE); say(`removed ${SERVER_ENV_FILE}`); }
   // #190 [automapal-orcie-be-4]: setup put the browser's profile in /etc/apparmor.d, which loads it at every boot: unload it and take

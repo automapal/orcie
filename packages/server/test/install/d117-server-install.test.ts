@@ -373,6 +373,22 @@ describe("D117 sudo orcie uninstall --server", () => {
       expect(w.out.join("\n")).toMatch(purge ? /removed 1 agent container\(s\), 1 network\(s\), 1 volume\(s\)/ : /removed 1 agent container\(s\), 1 network\(s\); their volumes are kept/);
     }
   });
+  // Author: automapal-orcie-be-2. #190: with Docker missing or stopped, uninstall said "removed 0 agent container(s)", and
+  // --purge then deleted the namespace with the data, so nothing named the containers left behind.
+  it("#190 says Docker didn't answer when it is missing or stopped, and names the label to remove them by later", async () => {
+    for (const [code, purge] of [[127, false], [1, true]] as const) {
+      const w = world({ files: { [SERVER_ENV_FILE]: serverEnvFile(8088), [SERVER_UNIT_FILE]: "u", [`${SERVER_DATA}/settings.json`]: JSON.stringify({ dockerNamespace: "abc123" }), [`${SERVER_DATA}/orcie.db`]: "x" } });
+      (w.io as { ask: ServerIo["ask"] }).ask = async () => "orcie";
+      const base = w.io.run;
+      (w.io as { run: ServerIo["run"] }).run = async (cmd, args, opts) => (cmd.endsWith("/docker") ? { code, stdout: "", stderr: "" } : base(cmd, args, opts));
+      expect(await serverUninstall(w.io, { purge })).toBe(0);
+      const out = w.out.join("\n");
+      expect(out).not.toMatch(/removed \d+ agent container/);
+      expect(out).toContain("Docker didn't answer, so the agents' containers are left as they are");
+      expect(out).toContain("--filter label=com.automapal.orcie.workspace=abc123");
+      expect(w.files.has(`${SERVER_DATA}/orcie.db`)).toBe(purge === false); // the data stays unless --purge
+    }
+  });
   it("#190 touches no Docker object where the install never recorded a namespace", async () => {
     const w = installed();
     expect(await serverUninstall(w.io)).toBe(0);
