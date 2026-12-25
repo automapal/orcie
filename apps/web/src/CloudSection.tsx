@@ -183,6 +183,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   lan?: boolean }) {
   const tr = useT();
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
+  const [fullAccount, setFullAccount] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; lanPower?: boolean } | undefined>(undefined);
   // Set once the owner started connecting in this page: if the approve address goes away without a connection, say so.
@@ -375,7 +376,9 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
       <h2 tabIndex={-1} data-testid="cloud-heading">{tr("settings.cloud.heading")}</h2>
       {s.registered ? (
         <>
-          {account ? <p data-testid="cloud-linked">{tr("settings.cloud.linked", { account: maskAccount(account) })}</p> : null}
+          {/* D84 step 3 [automapal-orcie-be]: the mask stays (D99); the owner can show the whole address to check for a look-alike. */}
+          {account ? <p data-testid="cloud-linked">{tr("settings.cloud.linked", { account: fullAccount ? account : maskAccount(account) })}{" "}
+            <button type="button" className="gs-link" data-testid="cloud-linked-show" aria-pressed={fullAccount} onClick={() => setFullAccount((v) => !v)}>{tr(fullAccount ? "settings.cloud.linked.hide" : "settings.cloud.linked.show")}</button></p> : null}
           <p data-testid="cloud-connected">{tr(s.signInReady ? "settings.cloud.connected.ready" : "settings.cloud.connected.notReady")}</p>
           <p className="admin-sub" data-testid="cloud-trust">{certCovers(s.cert) ? CLOUD_TEXT.encryptedTrust : CLOUD_TEXT.relayTrust}</p>
           {/* D99 Settings display (lead): the address shows whenever the server sends one. During a rename the old name still

@@ -1955,6 +1955,10 @@ export class Api {
     const r = await this.call<Record<string, unknown>>("PUT", "/api/cloud/access", { on });
     return r?.access === true;
   }
+  /** D84 step 3: the owner has seen the full linked account; the server stops sending cloud.linkNotice. */
+  async cloudLinkNoticeSeen(): Promise<void> {
+    await this.call<Record<string, unknown>>("POST", "/api/cloud/link-notice/seen");
+  }
   /** C1: disconnect from the cloud (owner, two-step). The address stops working at once; `pending` while the cloud hasn't confirmed.
    * Throws ApiError with 2fa_required, not_registered or public_fixed. */
   async cloudDisconnect(): Promise<{ cloud: "deleted" | "pending"; reason?: CloudDisconnectReason }> {

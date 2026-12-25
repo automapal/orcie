@@ -10,7 +10,9 @@ export interface AccountView {
   owner?: { email: string };
   /** D99: `linked` once this Orcie has an approved registration; `account` is that Google account; `nameState` is the claim as the
    * cloud answered it (only `active` has an address). Older servers send none of the three. */
-  cloud?: { name: string | null; email: string | null; linked?: boolean; account?: string; nameState?: "active" | "pending" | "refused" };
+  cloud?: { name: string | null; email: string | null; linked?: boolean; account?: string; nameState?: "active" | "pending" | "refused";
+    /** D84 step 3: a link just finished and the owner hasn't seen the full account yet (the server keeps it until dismissed). */
+    linkNotice?: boolean };
 }
 
 const EMAIL_MAX = 320;
@@ -42,6 +44,7 @@ export function parseAccount(s: unknown): AccountView {
     if (typeof cloud["linked"] === "boolean") c.linked = cloud["linked"];
     const acct = email(cloud["account"]);
     if (acct) c.account = acct;
+    if (cloud["linkNotice"] === true) c.linkNotice = true;
     const st = cloud["nameState"];
     if (st === "active" || st === "pending" || st === "refused") c.nameState = st;
     out.cloud = c;
