@@ -99,7 +99,13 @@ describe.each(["en", "zh-CN"] as const)("#232 focus after pause and drain action
       const status = screen.getByRole("status");
       expect(status).toHaveTextContent("Ada");
       expect(screen.getByTestId("drain-banner-skip").closest("[role=status]")).toBeNull();
-      expect(screen.getByTestId("drain-banner-skip")).toHaveAccessibleDescription(status.textContent!);
+      // jsdom versions differ on spacing between the status's child elements in the computed description, so check the
+      // link to the status and its words, not the exact string.
+      const skip = screen.getByTestId("drain-banner-skip");
+      expect(status.id).not.toBe("");
+      expect((skip.getAttribute("aria-describedby") ?? "").split(/\s+/)).toContain(status.id);
+      expect(skip).toHaveAccessibleDescription(expect.stringContaining(status.querySelector("b")!.textContent!));
+      expect(skip).toHaveAccessibleDescription(expect.stringContaining("Ada"));
     });
   }
 });
