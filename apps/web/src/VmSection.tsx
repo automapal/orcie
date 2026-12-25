@@ -126,18 +126,20 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
   const restarting = s?.state === "restarting" || following;
   useEffect(() => {
     if (!restarting || pollMs <= 0) return;
+    // [automapal-orcie-frontend] The restarting line goes when the restart ends, and focus on it (or on Check again) with it:
+    // focus goes to the line that says how it ended. Check again also hides itself, so focus goes back to the restarting line.
     const timer = setInterval(() => {
       void load().then((v) => {
         if (!following || !v) return;
         if (v.state === "restarting") sawRestart.current = true;
         const reached = sent.current !== undefined && v.detail !== undefined && sameSize(v.detail.vm, sent.current);
-        if (v.state === "ok" && (sawRestart.current || reached)) { setFollowing(false); setSlow(false); setNote({ ok: true, text: t("settings.vm.done") }); }
-        else if (v.state === "failed") { setFollowing(false); setSlow(false); setNote({ ok: false, text: t("settings.vm.failed", { reason: v.reason ?? t("settings.vm.failed.timeout") }) }); }
+        if (v.state === "ok" && (sawRestart.current || reached)) { setFollowing(false); setSlow(false); setNote({ ok: true, text: t("settings.vm.done") }); focusAfter({ testid: "vm-note" }); }
+        else if (v.state === "failed") { setFollowing(false); setSlow(false); setNote({ ok: false, text: t("settings.vm.failed", { reason: v.reason ?? t("settings.vm.failed.timeout") }) }); focusAfter({ testid: "vm-note" }); }
         else if (Date.now() - startedAt.current >= slowMs) setSlow(true);
       });
     }, pollMs);
     return () => clearInterval(timer);
-  }, [restarting, following, pollMs, slowMs, load]);
+  }, [restarting, following, pollMs, slowMs, load, focusAfter]);
 
   async function resize() {
     if (!want || busyRef.current) return;
@@ -171,7 +173,7 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
       <VmWarnings status={s} />
       {restarting ? (
         <p className="admin-ok" role="status" tabIndex={-1} data-testid="vm-restarting">{slow
-          ? <>{tr("settings.vm.stillRestarting")} <button type="button" className="link" data-testid="vm-retry" onClick={() => { startedAt.current = Date.now(); setSlow(false); void load(); }}>{tr("settings.vm.checkAgain")}</button></>
+          ? <>{tr("settings.vm.stillRestarting")} <button type="button" className="link" data-testid="vm-retry" onClick={() => { startedAt.current = Date.now(); setSlow(false); focusAfter({ testid: "vm-restarting" }); void load(); }}>{tr("settings.vm.checkAgain")}</button></>
           : tr("settings.vm.restarting")}</p>
       ) : s.state === "failed" && !note ? <p className="error" role="alert" data-testid="vm-failed">{s.reason ? tr("settings.vm.lastFailedReason", { reason: s.reason }) : tr("settings.vm.lastFailed")}</p> : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="vm-note">{note.text}</p> : null}

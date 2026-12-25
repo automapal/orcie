@@ -158,6 +158,12 @@ export function disconnectWhy(r: CloudDisconnectReason | undefined): string {
   }
 }
 const PENDING_KEY: TKey = "settings.cloud.pending";
+/** Where focus goes when the poll changes the view and focus fell to the page; the heading when none of these is there. */
+const VIEW_FOCUS: Record<string, string[]> = {
+  connect: ["cloud-lan-name", "cloud-connect"], waiting: ["cloud-approve"], "lan-waiting": ["cloud-lan-open"],
+  "lan-confirm": ["cloud-lan-code", "cloud-lan-confirm-yes", "cloud-lan-cancel"], pick: ["cloud-name"], "name-waiting": ["cloud-name-approve"],
+  named: ["cloud-name-approve"],
+};
 
 function tunnelText(s: CloudStatus): string {
   if (s.tunnel === "on") return t("settings.cloud.tunnel.on");
@@ -358,6 +364,22 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     try { await copyText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setCopied(false); }
   }
 
+  // [automapal-orcie-frontend] The poll swaps the view by itself too (the approve done at the cloud, the code typed there, a name
+  // approved, a code run out), and the link or button that had focus goes with it. Where focus fell to the page, it goes to the
+  // new view's first control, or the heading. Focus the owner moved elsewhere is left alone.
+  const section = useRef<HTMLDivElement>(null);
+  const view = !s ? "" : s.registered ? (s.name ? `named:${s.nameState ?? ""}` : s.nameState === "pending" ? "name-waiting" : "pick")
+    : link?.state === "waiting" ? "lan-waiting" : link?.state === "confirm" ? "lan-confirm" : waiting ? "waiting" : "connect";
+  const lastView = useRef(view);
+  useEffect(() => {
+    if (lastView.current === view) return;
+    const was = lastView.current;
+    lastView.current = view;
+    const root = section.current, now = document.activeElement;
+    if (!root || was === "" || (now && now !== document.body && now.isConnected)) return;
+    const first = (VIEW_FOCUS[view.split(":")[0]!] ?? []).map((id) => root.querySelector<HTMLElement>(`[data-testid="${id}"]`)).find((el) => el && !el.matches(":disabled"));
+    (first ?? root.querySelector<HTMLElement>('[data-testid="cloud-heading"]'))?.focus();
+  }, [view]);
   const availability = useAvailability(name, nameCheck);
   // A suggestion the cloud says is taken is swapped for another by itself, a few times at most; a typed name never is.
   useEffect(() => {
@@ -371,7 +393,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   // An older server sends no switch: its address is always open.
   const exposed = s.cloudAccess !== false;
   return (
-    <div className="pair-section" id="cloud-section" data-testid="cloud-section">
+    <div className="pair-section" id="cloud-section" data-testid="cloud-section" ref={section}>
       <h2 tabIndex={-1} data-testid="cloud-heading">{tr("settings.cloud.heading")}</h2>
       {s.registered ? (
         <>
