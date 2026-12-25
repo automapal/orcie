@@ -329,7 +329,7 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     const last = note({ ORCIE_LAST_TARBALL: "1" });
     expect(last).toContain("The package (orcie-1.2.3.tar.gz) is deprecated: this is the last release that makes it; from the next release on, only the single binaries are attached. See INSTALL.md.");
     expect(last).not.toContain("later release");
-    for (const env of [{}, { ORCIE_LAST_TARBALL: "0" }, { ORCIE_LAST_TARBALL: "yes" }]) {
+    for (const env of [{}, { ORCIE_LAST_TARBALL: "0" }, { ORCIE_LAST_TARBALL: "yes" }] as Record<string, string>[]) {
       const n = note(env);
       expect(n).toContain("it stops being made in a later release, which these notes will name. See INSTALL.md.");
       expect(n).not.toContain("last release");
