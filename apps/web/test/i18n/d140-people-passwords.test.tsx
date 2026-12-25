@@ -27,7 +27,7 @@ describe("D140 People page in Chinese", () => {
 
   it("heading, lead, rows, invites, invite links and sign-ins", async () => {
     act(() => setLocale("zh-CN"));
-    render(<PeoplePage api={api} onSignedOut={() => undefined} onBack={() => undefined} rooms={[]} />);
+    render(<PeoplePage api={api} onSignedOut={() => undefined} onBack={() => undefined} onOpenNeeds={() => undefined} rooms={[]} />);
     expect(await screen.findByTestId("people-pending-note")).toHaveTextContent("有 1 位成员在等待你的批准。");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("‹成员");
     expect(screen.getByTestId("back").getAttribute("aria-label")).toBe("返回对话");

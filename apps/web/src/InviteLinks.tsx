@@ -168,7 +168,7 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
             return (
               <li key={l.id} className="admin-row" data-testid="link-row" data-id={l.id} data-state={st}>
                 <div className="admin-main">
-                  <span className="admin-name" data-testid="link-uses-text">{usesLine(l)}</span>
+                  <span className="admin-name" id={`link-${l.id}-uses`} data-testid="link-uses-text">{usesLine(l)}</span>
                   <span className="admin-sub"><span data-testid="link-state">{tr(STATE_KEY[st])}</span>{st === "active" ? ` · ${tr("people.expires", { when: until(l.expiresAt) })}` : ""}
                     {l.role === "owner" ? ` · ${tr("people.links.coOwner")}` : ` · ${tr("people.links.access", { access: tr(l.role === "viewer" ? "people.scope.readOnly" : "people.links.readSend"), rooms: roomsWord(l.rooms.length) })}`}
                     {l.uses > 1 ? ` · ${tr(l.letInWithoutAsking ? "people.links.noAsking" : "people.links.youLetIn")}` : ""}</span>
@@ -178,7 +178,7 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
                     {confirming === l.id
                       ? <InlineConfirm ask={tr("people.links.revokeAsk")} cancelTestid="link-revoke-cancel" busy={busy} onCancel={() => { if (isBusy()) return; setConfirming(undefined); focusAfter(inRow(l.id, "link-revoke")); }}>
                           <button type="button" className="danger" data-testid="link-revoke-confirm" aria-disabled={busy} onClick={() => void revoke(l.id)}>{tr("people.revoke")}</button></InlineConfirm>
-                      : <button type="button" data-testid="link-revoke" aria-disabled={busy} onClick={() => { if (isBusy()) return; setConfirming(l.id); focusAfter(inRow(l.id, "link-revoke-cancel")); }}>{tr("people.revokeDots")}</button>}
+                      : <button type="button" data-testid="link-revoke" aria-describedby={`link-${l.id}-uses`} aria-disabled={busy} onClick={() => { if (isBusy()) return; setConfirming(l.id); focusAfter(inRow(l.id, "link-revoke-cancel")); }}>{tr("people.revokeDots")}</button>}
                   </div>
                 ) : null}
               </li>
