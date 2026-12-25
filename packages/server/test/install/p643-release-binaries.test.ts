@@ -57,6 +57,15 @@ function setup(buildSea = STUB) {
   return { d, src, pkg, nd, out: join(d, "bin"), go };
 }
 
+/** release-brew's lines that build bin_note from bin_files: from `bin_names=""` to the `bin_note=` line. [automapal-orcie-be-2] */
+const noteBlock = (rb: string) => {
+  const lines = rb.split("\n"), to = lines.findIndex((l) => l.startsWith("bin_note="));
+  const from = lines.findIndex((l) => l === 'bin_names=""');
+  expect(from, "bin_names before bin_note").toBeGreaterThanOrEqual(0);
+  expect(to).toBeGreaterThan(from);
+  return lines.slice(from, to + 1).join("\n");
+};
+
 describe("#643 step 4: tools/release-binaries.sh", () => {
   it("makes orcie-<version>-linux-x64 and -linux-arm64, each with a .sha256 as install.sh reads it, from the package with the pinned Node", () => {
     const s = setup();
@@ -185,7 +194,7 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
   // (binaries failed to build) doesn't, since the installer then has nothing else. Runs release-brew's own two lines in bash.
   it("release notes carry the deprecation note exactly when the release has single binaries", () => {
     const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
-    const noteLine = rb.split("\n").find((l) => l.startsWith("bin_note="))!;
+    const noteLine = noteBlock(rb);
     expect(noteLine).toContain("is deprecated");
     const notes = /--notes ("[^"\n]*\$\{bin_files\[@\]\+ \$bin_note\}")/.exec(rb)?.[1];
     expect(notes).toBeDefined();
@@ -194,6 +203,21 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(without.status, String(without.stderr)).toBe(0);
     expect(String(without.stdout)).toBe("Built from a/b abc.");
     expect(withBins.status, String(withBins.stderr)).toBe(0);
-    expect(String(withBins.stdout)).toMatch(/^Built from a\/b abc\. The single Linux binaries .* The package \(orcie-1\.2\.3\.tar\.gz\) is deprecated/);
+    expect(String(withBins.stdout)).toMatch(/^Built from a\/b abc\. The single binaries .* The package \(orcie-1\.2\.3\.tar\.gz\) is deprecated/);
+  });
+
+  // #1107 follow-up [automapal-orcie-be-2]: the note names the binaries actually attached, so a release built on a Mac lists its
+  // darwin ones, and one missing a binary doesn't name it. The old fixed note named the two Linux binaries whatever was attached.
+  it("release notes name exactly the single binaries attached", () => {
+    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const note = (files: string[]) => {
+      const r = run("bash", ["-uc", `ver=1.2.3; bin_files=(${files.map((f) => `"${f}"`).join(" ")}); ${noteBlock(rb)}; printf '%s' "$bin_note"`]);
+      expect(r.status, String(r.stderr)).toBe(0);
+      return /^The single binaries \(([^)]*)\)/.exec(String(r.stdout))?.[1];
+    };
+    const files = (ps: string[]) => ps.flatMap((p) => [`bin/orcie-1.2.3-${p}`, `bin/orcie-1.2.3-${p}.sha256`]);
+    expect(note(files(["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"])))
+      .toBe("orcie-1.2.3-linux-x64, orcie-1.2.3-linux-arm64, orcie-1.2.3-darwin-x64, orcie-1.2.3-darwin-arm64");
+    expect(note(files(["linux-x64", "darwin-arm64"]))).toBe("orcie-1.2.3-linux-x64, orcie-1.2.3-darwin-arm64");
   });
 });

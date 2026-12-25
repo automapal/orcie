@@ -215,7 +215,11 @@ if [ -x "$work/src/tools/release-binaries.sh" ]; then
 fi
 # #643 step 4: a release with the single binaries says in its notes that the package is deprecated (INSTALL.md has the window).
 # [automapal-orcie-be-4]
-bin_note="The single Linux binaries (orcie-$ver-linux-x64, -linux-arm64) are what the installer uses on those machines. The package (orcie-$ver.tar.gz) is deprecated: it stops being made in a later release, which these notes will name. See INSTALL.md."
+# The note names the binaries actually attached (bin_files, less the .sha256 files), so a release built on a Mac lists its
+# darwin ones and a partial set is never overstated. [automapal-orcie-be-2]
+bin_names=""
+for f in ${bin_files[@]+"${bin_files[@]}"}; do case "$f" in *.sha256) ;; *) bin_names="${bin_names:+$bin_names, }${f#bin/}" ;; esac; done
+bin_note="The single binaries ($bin_names) are what the installer uses on those machines. The package (orcie-$ver.tar.gz) is deprecated: it stops being made in a later release, which these notes will name. See INSTALL.md."
 # D86: the Linux installer (install.sh) downloads a release file and its required sha256, and LATEST for the newest version.
 ( cd "$work" && mkdir -p "assets/orcie-$ver" && (cd rel && git archive HEAD) | tar -x -C "assets/orcie-$ver" \
   && COPYFILE_DISABLE=1 tar --no-xattrs -czf "assets/orcie-$ver.tar.gz" -C assets "orcie-$ver" && (cd assets && shasum -a 256 "orcie-$ver.tar.gz" > "orcie-$ver.tar.gz.sha256") \
