@@ -84,10 +84,6 @@ export interface VaultRow extends VaultEntryView { readonly lastUsedAt?: string;
 /** The row's title: the sign-in site's host (what the owner recognises), else the entry's name. */
 export const rowTitle = (e: VaultEntryView): string => (e.kind === "code_host" ? e.host ?? e.service : e.url ? hostOf(e.url) : e.service);
 
-/**
- * Owner request: an agent's name in a grant list stays on one line. When it truly doesn't fit, it ends in an ellipsis and the
- * full name is its title (set only then, measured when the pointer or focus reaches it). Plain text only.
- */
 const startsWithAny = (name: string, prefixes: readonly string[]) => {
   const n = name.toLowerCase();
   return prefixes.some((p) => p.trim() !== "" && n.startsWith(p.trim().toLowerCase()));
@@ -100,6 +96,10 @@ export function codeHostReaches(e: VaultEntryView, agent: Pick<VaultAgent, "id" 
   return e.grantedTo.includes(agent.id) || startsWithAny(agent.name, e.grantPrefixes);
 }
 
+/**
+ * Owner request: an agent's name in a grant list stays on one line. When it truly doesn't fit, it ends in an ellipsis and the
+ * full name is its title (set only then, measured when the pointer or focus reaches it). Plain text only.
+ */
 function FitName({ name }: { name: string }) {
   const check = (el: HTMLElement) => { if (el.scrollWidth > el.clientWidth + 1) el.title = name; else el.removeAttribute("title"); };
   return <span className="vault-agent-name" data-testid="vault-agent-name" onMouseEnter={(e) => check(e.currentTarget)}
