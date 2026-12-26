@@ -7,7 +7,6 @@ the ones each agent may use on that agent's profile. Orcie's server is the MCP c
 
 Some features are not on Orcie's main branch yet, and this guide marks them:
 
-- **once #1404 ships**: OAuth sign-in.
 - **once PR 1428 ships**: the web control for choosing who may use a ticked tool. Until then each tick gets the default
   (§3, "Who may use a tool").
 - **planned (§10.2)**: write approval, and an owner override of read/write labels. OpenAPI imports already show
@@ -53,7 +52,7 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
 - Some headers can't carry a token: `Host`, `Content-Type`, `Content-Length`, `Accept`, `Mcp-Session-Id`, `MCP-Protocol-Version`,
   `Connection`, `Transfer-Encoding` and `Cookie`.
 
-### OAuth 2.1 + PKCE (once #1404 ships)
+### OAuth 2.1 + PKCE (#1404, web #1423 and #1436)
 
 - **Redirect URI.** Register the callback of each Orcie server your customers use. The path is always
   `/api/mcp-oauth/callback`:
@@ -67,9 +66,9 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
   - `authorization_endpoint` and `token_endpoint` must be https.
   - `code_challenge_methods_supported` must include `S256`.
   - Orcie fetches this metadata with no redirects and through the same address check as a call.
-  - The #1404 version doesn't read protected-resource metadata, so the authorization server's metadata has to be served at the
+  - Orcie doesn't read protected-resource metadata, so the authorization server's metadata has to be served at the
     MCP origin.
-- **Client.** The #1404 version doesn't use dynamic client registration. Publish a client id that customers can register.
+- **Client.** Orcie doesn't use dynamic client registration. Publish a client id that customers can register.
   - The owner pastes the client id.
   - If the client has a secret, the owner keeps it in the vault, and Orcie sends it as `client_secret` in the token request.
   - The owner can also request scopes.
@@ -80,8 +79,32 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
   - The token answer must have `token_type: "Bearer"` and an `access_token`. A `refresh_token` and `expires_in` are optional
     but strongly recommended.
 - **Refresh.** Orcie refreshes once, with one refresh per connector at a time, when the token has expired or a call is refused.
-  It then retries the call once. If the refresh fails, the connector shows "sign in again". Orcie never retries in a loop.
+  It then retries the call once. If the refresh fails, the error is `needs_sign_in` (see below). Orcie never retries in a loop.
 - Tokens are stored only in Orcie's vault. They never reach an agent, a turn, a log or an audit line.
+
+#### What the owner sees
+
+- **Sign in.** In **Add endpoint** the owner picks **Sign in with OAuth** under "How Orcie signs in to it". The form asks for
+  the client ID, an optional client secret (a vault entry, never typed) and optional scopes. **Go to sign in** sends the
+  browser to your authorization page. Signing in needs the owner's second sign-in step, and it works only from the three
+  addresses above. From any other address, such as Tailscale or plain http on the home network, Orcie refuses with
+  `bad_endpoint`.
+- **Coming back.** Your redirect lands on `/api/mcp-oauth/callback`, which sends the browser on to Settings → Connectors:
+  - **ok:** Orcie exchanges the code, lists your tools and shows "*name* is signed in. Tools: *n*. Pick them on each agent's
+    profile." The audit records `connector.oauth_signed_in`.
+  - **error:** an `error` parameter, a missing `code`, or an unknown, expired or reused `state` shows "The sign-in didn't
+    finish, so nothing changed. Try again."
+  - If the exchange or the first `tools/list` fails, nothing is saved, and the audit records `connector.oauth_sign_in_failed`
+    when the exchange fails. A sign-in started in another tab, or more than 10 minutes ago, can't be finished and has to be
+    started again.
+- **needs_sign_in.** When the token has expired and a refresh fails, the audit records `connector.oauth_refresh_failed`. An
+  agent's call fails with "this connector needs sign-in again", and the owner sees "*name* needs you to sign in again before
+  agents can use it" with a **Sign in again** button.
+- **Sign in again.** An OAuth connector's row shows **Sign in again** in place of Edit. The new tokens replace the old ones in
+  the same vault entries. If the new sign-in fails, the old tokens are put back.
+- **Sign out.** There is no separate sign-out. **Forget connector** removes the connector, every agent's ticks for it and the
+  token vault entries Orcie made for it. A client-secret entry the owner picked stays in the vault. Orcie doesn't call a
+  revocation endpoint, so revoke the grant on your side if you need to.
 
 ## 3. Tools
 
