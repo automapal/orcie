@@ -2244,7 +2244,7 @@
  "connectors.openapi.err.spec.too_many_operations": "这个规范有超过 500 个操作，Orcie 不会读取。",
  "connectors.openapi.err.spec.too_deep": "这个规范嵌套太深，无法读取。",
  "connectors.openapi.err.fetch": "Orcie 无法获取这个规范。请检查地址，然后重试。",
- "connectors.openapi.err.secondStep": "导入需要先设置并通过两步登录。",
+ "connectors.openapi.err.secondStep": "导入需要先设置并通过双重验证。",
  "connectors.openapi.err.unserved": "这个 Orcie 还不能导入 OpenAPI 规范。",
  "profile.save": "保存",
  "profile.why.long": "请先缩短标红的字段再保存。",
