@@ -645,6 +645,7 @@
  "doctor.fix": "Fix: ",
  "doctor.checking": "Checking…",
  "doctor.checkAgain": "Check again",
+ "banner.provider.none": "Sign in to an AI provider to start.",
  "banner.provider.all": "{provider} isn't signed in, so your agents can't answer.",
  "banner.provider.some": "{provider} isn't signed in, so {names} can't answer.",
  "banner.more": " and {count} more",
