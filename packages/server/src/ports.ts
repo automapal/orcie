@@ -254,8 +254,10 @@ export interface ControlStore {
   clearReport(agentId: string): AgentReport | undefined;
   /** Per-agent pause (spec 06.2): when it was paused, or undefined. Stored, so it survives a restart. */
   agentPausedSince(agentId: string): string | undefined;
-  /** True when it changed. */
-  setAgentPaused(agentId: string, on: boolean, now: Date): boolean;
+  /** #1317: the member (person id) who paused the agent, or undefined when an owner did (or the agent isn't paused). */
+  agentPausedBy?(agentId: string): string | undefined;
+  /** True when it changed. byMember: the person id of a report-to member who paused it; leave it out for an owner. */
+  setAgentPaused(agentId: string, on: boolean, now: Date, byMember?: string): boolean;
   /** The owner's own daily limits; null means the default. */
   agentLimits(agentId: string): { dailyTokens: number | null; dailyActions: number | null };
   setAgentLimits(agentId: string, l: { dailyTokens: number | null; dailyActions: number | null }): void;
