@@ -196,13 +196,40 @@ describe("QA-2 #1704: allow anyway through the server", () => {
     expect((await viewOf(w.owner, w.c.id)).grantedTo).toEqual([w.root.id]);
   });
 
-  it("allow anyway set while no grantee has sudo is accepted; sudo turned on later then gets the classic token with no new confirm (reported as a question)", async () => {
+  it("allow anyway set while no grantee has sudo covers no one: sudo turned on later is refused token_scope, audited, until a full owner confirms again", async () => {
     const w = await world();
     expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id], allowUnscoped: true })).status).toBe(200);
-    expect(await audit(w.owner, "vault.grant_unscoped")).toEqual([`${w.c.id} -> ${w.ann.id}`]);
+    expect(await audit(w.owner, "vault.grant_unscoped")).toEqual([`${w.c.id} -> ${w.ann.id} covers none`]);
     expect((await call(w.owner, "PUT", `/api/agents/${w.ann.id}/sudo`, { on: true })).status).toBe(200);
-    // Today's behaviour: the flag is on the entry, not on the agents granted when it was set.
+    // #1704 follow-up [automapal-orcie-be-2]: on main Ann got the classic token here with no new confirm.
+    expect(await gitCredential(w.owner, w.ann, "github.com")).toMatchObject({ ok: false, out: "no credential: token_scope:not_allowed" });
+    expect(await audit(w.owner, "codehost.use")).toContain("github.com refused token_scope:not_allowed");
+    // The web's grant save (no allowUnscoped) keeps the flag but adds no one to it.
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id] })).status).toBe(200);
+    expect((await viewOf(w.owner, w.c.id)).allowUnscoped).toBe(true);
+    expect(await gitCredential(w.owner, w.ann, "github.com")).toMatchObject({ ok: false, out: "no credential: token_scope:not_allowed" });
+    // A full owner's true again covers Ann now, audited.
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id], allowUnscoped: true })).status).toBe(200);
+    expect(await audit(w.owner, "vault.grant_unscoped")).toContain(`${w.c.id} -> ${w.ann.id} covers ${w.ann.id}`);
     expect(await gitCredential(w.owner, w.ann, "github.com")).toEqual({ name: "git_credential", ok: true, out: "credential for x-access-token" });
-    expect(await audit(w.owner, "codehost.use")).toContain(`${w.c.id} github.com given read (sudo, unscoped)`);
+  });
+
+  it("a new agent with sudo granted later is not covered by the kept allow anyway: refused at grant, and at use if sudo comes after the grant", async () => {
+    const w = await world();
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.root.id], allowUnscoped: true })).status).toBe(200);
+    expect(await gitCredential(w.owner, w.root, "github.com")).toEqual({ name: "git_credential", ok: true, out: "credential for x-access-token" });
+    // Ann has sudo now and is granted without a new confirm: refused, as before.
+    expect((await call(w.owner, "PUT", `/api/agents/${w.ann.id}/sudo`, { on: true })).status).toBe(200);
+    const r = await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.root.id, w.ann.id] });
+    expect([r.status, (await j(r)).code]).toEqual([400, "token_scope"]);
+    // Granted while without sudo (kept flag), then sudo on: still refused at use; Root, confirmed, keeps it.
+    expect((await call(w.owner, "PUT", `/api/agents/${w.ann.id}/sudo`, { on: false })).status).toBe(200);
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.root.id, w.ann.id] })).status).toBe(200);
+    expect((await call(w.owner, "PUT", `/api/agents/${w.ann.id}/sudo`, { on: true })).status).toBe(200);
+    expect(await gitCredential(w.owner, w.ann, "github.com")).toMatchObject({ ok: false, out: "no credential: token_scope:not_allowed" });
+    expect(await gitCredential(w.owner, w.root, "github.com")).toEqual({ name: "git_credential", ok: true, out: "credential for x-access-token" });
+    // A grantee dropped and granted again is not covered either: the confirm was for the grant it had.
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id] })).status).toBe(200);
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id, w.root.id] })).status).toBe(400);
   });
 });
