@@ -181,7 +181,7 @@ What your spec needs:
   can be at most 32 KB.
 - **Read and write.** `GET` and `HEAD` operations are labelled read. Every other method (`POST`, `PUT`, `PATCH`, `DELETE`,
   and so on) is labelled write, whatever the spec says about it. An owner can override the label (§3, "Labels"). If a
-  re-import changes an operation's method or input schema, an operation that is still `GET` or `HEAD` is held
+  re-import changes an operation's method or input schema, an operation that is now `GET` or `HEAD` is held
   at write the same way.
 - **Auth.** None, or a token sent in a header (§2). OAuth isn't supported for imports yet. If your spec asks for an API key in
   the query string, Orcie warns the owner and doesn't send it. Offer a header instead.
