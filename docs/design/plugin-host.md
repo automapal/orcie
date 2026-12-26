@@ -31,7 +31,7 @@ A manifest that fails validation is refused, with the reason shown to the owner.
   "runtime": "node20",
   "ports": {
     "signin": [{ "id": "feishu", "label": "飞书" }],
-    "notify": [{ "id": "feishu-bot", "label": "Feishu bot" }],
+    "notify": [{ "id": "bot", "label": "Feishu bot", "link": true }],
     "hooks": [{ "path": "events", "maxBody": 65536 }]
   },
   "net": ["open.feishu.cn"],
@@ -42,11 +42,11 @@ A manifest that fails validation is refused, with the reason shown to the owner.
 
 | Field | Rule |
 |---|---|
-| `id` | `/^[a-z][a-z0-9-]{1,31}$/`, the same rule as a `NotificationChannel` id. It is unique per workspace and can never be reused by a different author (§8). |
+| `id` | `/^[a-z][a-z0-9-]{1,31}$/`, the same rule as a `NotificationChannel` id, and with no `--` in it (§4 uses `--` to namespace channel ids). It is unique per workspace and can never be reused by a different author (§8). |
 | `version` | Strict semver. Update decisions compare versions (§7). |
 | `orcieApi` | A semver range. The host serves one major version and refuses a plugin that needs another. |
 | `runtime` | One of the base images the host knows (`node20` in v1). Picking the image means the plugin never supplies its own Dockerfile. |
-| `ports` | Which Orcie ports the plugin implements. Each entry becomes one `register` call that the host accepts (§4). A `register` for anything not listed here is refused. `hooks` mounts `POST /plugins/<id>/hook/<path>`. |
+| `ports` | Which Orcie ports the plugin implements. Each entry becomes one `register` call that the host accepts (§4). A `register` for anything not listed here is refused. A `notify` id follows the same rule as the plugin `id`, and `<pluginId>--<id>` must be 32 characters at most (§4); the manifest is refused otherwise. `"link": true` on a `notify` entry asks for the "Link my account" flow (§4). `hooks` mounts `POST /plugins/<id>/hook/<path>`. |
 | `net` | Outbound hosts, as exact lowercase DNS names. There are no wildcards, IPs, ports or schemes: HTTPS on 443 only. An empty list means no outbound HTTP. |
 | `secrets` | Named slots that the owner fills in at install. Each slot lists the hosts it may be sent to, and every one of them must be in `net`. |
 | `people` | `link` lets a sign-in plugin link an identity to a person. Without it, `complete` is refused. |
@@ -85,7 +85,7 @@ at 1 MB.
 1. The host sends `initialize {api: "1.x.y", pluginId, grants: {ports, net, secrets: [names], people}}`. The grants are what the owner
    approved, which may be less than the manifest asks for.
 2. The plugin answers with `register` calls, one per port it implements, for example
-   `{port: "notify", id: "feishu-bot", label: "Feishu bot"}`.
+   `{port: "notify", id: "bot", label: "Feishu bot"}`.
 3. The plugin sends `ready`. If `ready` doesn't arrive within 20 s, the start counts as a crash.
 
 **Registering a NotificationChannel.** For a `register {port: "notify", id, label, defaultOn?}`, the host builds a
@@ -93,10 +93,29 @@ at 1 MB.
 then adds that channel to the notifier from PR #1452, the same way `startServer({notificationChannels})` does. All of PR #1452's rules
 apply unchanged: per-member opt-in, 20 a minute per person and channel, the title cut to 120 and the text to 500 characters, only
 same-site links, the 10 s timeout, never throwing, and an audit line without the words. The only change is that the channel id is
-namespaced as `<pluginId>.<id>`, so it can't collide with `inbox` or another plugin's channel. The plugin never learns a `personId`.
+namespaced as `<pluginId>--<id>` (for example `feishu--bot`). That full id must itself match PR #1452's
+`CHANNEL_ID` (`/^[a-z][a-z0-9-]{1,31}$/`, so 32 characters at most), and neither part may contain `--`, so the split is unambiguous.
+Built-in channels such as `inbox` never contain `--`, so a plugin channel can't collide with them or with another plugin's channel.
+The manifest validator checks the length at install, and a `register` whose full id doesn't match is refused. The plugin never learns a `personId`.
 It gets a `personRef`, which is an HMAC of the plugin id and the person id under a server key, so it is stable for one plugin and
 useless to another (§6). To reach a person, the plugin maps `personRef` to its own address book. It fills that address book through
-sign-in (below) or a hook.
+sign-in (below), the "Link my account" flow (below) or a hook.
+
+**"Link my account" (host-owned).** A notify-only plugin, such as a chat bot with no sign-in, still needs to know which of its users a
+`personRef` is. For a `notify` entry with `"link": true`, the member's Settings → Notifications shows "Link my account" next to the
+channel. Core owns every step that touches the session:
+
+1. The member clicks it. Core makes a one-use `state` (32 random bytes, 10 min) bound to that member's session and person, and calls
+   `link.begin {state, redirect}`, where `redirect` is `/plugins/<id>/link/callback`. The plugin returns `{url}`. The host checks it as
+   for `signin.begin` (`https`, host in `net`) and redirects the browser there.
+2. The vendor sends the browser back to `/plugins/<id>/link/callback`, which core owns. Core requires a signed-in session and checks that
+   `state` is open, unexpired and bound to this same session and person, then spends it. A missing, reused, expired or other-session
+   `state` is refused with no call to the plugin, so a link made in one browser can't be finished in another's.
+3. Core calls `link.complete {personRef, query}`, with `query` being the callback's query string. The plugin turns `query` into its own
+   account (normally with `fetch` calls to the vendor) and keeps `personRef` → address in its `kv`. It returns `{ok}` or an error code,
+   which core shows to the member. The plugin never sees the session, a cookie or the person id.
+4. Core audits `plugin.link <id> ok` or `plugin.link <id> refused <code>`. Unlinking (`link.forget {personRef}`) is a button next to it,
+   and removing the person or the plugin forgets the link too.
 
 **Registering an IdentityProvider.** This applies only once the pilot user's `IdentityProvider` port lands. This note doesn't touch that
 code. For a `register {port: "signin", id, label}`, the host builds an adapter that implements the port by calling the plugin:
@@ -148,8 +167,11 @@ Every outbound request is the host's `fetch`, made by the server on the plugin's
   read them, and a plugin can't name another plugin's slots.
 - **Use.** The plugin writes `{{secret:NAME}}` in a `fetch` header or body. The host replaces it just before sending, and only when the
   request's host is in that slot's `hosts`. Otherwise the request is refused and audited. This is the same idea as `vault-egress.ts`.
-  The host scans the response and replaces any exact copy of a secret with `[secret]` before returning it, so an echoing endpoint can't
-  hand the value back. **The plugin process never holds a raw secret.**
+  The host scans the response and replaces any exact copy of a secret with `[secret]` before returning it, so an endpoint that echoes
+  the request can't hand the value back. **This catches exact copies only.** A granted host that returns the secret encoded (base64,
+  URL- or JSON-escaped, hex, hashed), split across fields, or changed in any way gets through. Redaction stops a careless echo, not a
+  hostile or compromised granted host. That is why each slot names its own `hosts`, and why §8 review exists.
+  **The plugin process never holds a raw secret**, as long as no granted host hands it back in a changed form.
 - **Never in agent containers.** Plugin secrets are never mounted, put in the environment, or handed to an agent container, the agent
   vault, the MCP gateway or a tool result. The plugin container itself gets them only as `{{secret:…}}` placeholders. A test in step 2
   checks that a canary secret is absent from the agent's container environment and mounts, from the vault list, from SSE, from
@@ -173,6 +195,7 @@ counts, never bodies, secrets, notice text or identity claims.
 | `plugin.secret.set` | `<id> <NAME>`, never the value |
 | `plugin.hook` | `<id> <path> <status>` |
 | `plugin.signin` | `<id> ok` or `<id> refused <code>` (not the `sub` or email) |
+| `plugin.link` | `<id> ok` or `<id> refused <code>` (not the `personRef` or the vendor account) |
 | `notify.sent` / `notify.failed` / `notify.limited` | as in PR #1452, with the namespaced channel id |
 
 Settings → Plugins (step 3) shows the last 100 lines for each plugin.
@@ -226,6 +249,8 @@ secrets, the `kv` data and the people links. Audit lines stay.
 
 ## 9. Open choices, each with a recommendation
 
+Lead's ruling on PR 1453: 1–5, 7 and 8 are agreed. 6 waits on the owner.
+
 1. **Must plugins run in Docker?** **Recommend yes, and don't run them at all without Docker.** Without `--network none` the allowlist is
    advisory, and the server already needs Docker for agents. A host without Docker shows "plugins need Docker" instead of running
    plugins as bare processes.
@@ -251,7 +276,8 @@ secrets, the `kv` data and the people links. Audit lines stay.
 
 1. `packages/plugin-sdk` and the contract schemas, the manifest validator, and the package checks (tar, size, signatures checked but not
    required).
-2. The supervisor (Docker flags, restart, stderr cap), JSON-RPC, and `register` for `notify` into PR #1452's notifier.
+2. The supervisor (Docker flags, restart, stderr cap), JSON-RPC, `register` for `notify` into PR #1452's notifier with the
+   `<pluginId>--<id>` ids, and the "Link my account" flow with its session-bound `state`.
 3. `fetch` with the allowlist, pinning, limits and secrets, plus the canary test from §6.
 4. Hooks through `route-registry.ts`, and `signin` against the `IdentityProvider` port once the pilot user's PR lands.
 5. Owner-only routes for install, approve, enable, disable, update and remove, and the audit lines. Step 3 builds Settings → Plugins on
