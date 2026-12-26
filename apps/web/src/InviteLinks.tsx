@@ -7,7 +7,8 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { tryAgainText } from "./notEncrypted";
 import { copyText } from "./copyText";
 import { ApiError, SignedOutError, type Api, type InviteLinkCreated, type InviteLinkRow, type InviteLinkState } from "./api";
-import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
+import { GrantsPicker, scopeIncomplete, useGrants, type GrantAgent } from "./GrantsPicker";
+import { ownerScopeLine } from "./ownerScopeText";
 import { until } from "./relativeTime";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { InlineConfirm } from "./InlineConfirm";
@@ -33,6 +34,7 @@ export const LINK_TEXT = {
 export function linkErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "bad_grants") return t("people.err.badGrants");
+    if (e.code === "bad_scope") return t("people.err.badScope");
     if (e.code === "bad_uses" || e.code === "bad_days") return t("people.links.err.range", { max: LINK_MAX_USES });
     if (e.status === 404) return t("people.links.err.gone");
   }
@@ -157,9 +159,9 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
               {LINK_DAYS.map((d) => <option key={d} value={d}>{tr("people.links.days", { count: d })}</option>)}
             </select>) })}
           </label>
-          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} busy={busy} errorId={errRef} />
+          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy} errorId={errRef} />
           <div className="req-options">
-            <button type="submit" className="primary" data-testid="link-create" aria-describedby={errRef} disabled={!busy && multi && !(uses >= 2 && uses <= LINK_MAX_USES)} aria-disabled={busy}>{tr("people.links.create")}</button>
+            <button type="submit" className="primary" data-testid="link-create" aria-describedby={errRef} disabled={!busy && ((multi && !(uses >= 2 && uses <= LINK_MAX_USES)) || scopeIncomplete(grants.state))} aria-disabled={busy}>{tr("people.links.create")}</button>
             <button type="button" data-testid="link-cancel" aria-disabled={busy} onClick={() => { if (isBusy()) return; setCreating(false); setError(undefined); focusAfter({ testid: "link-new" }); }}>{tr("common.cancel")}</button>
           </div>
         </form>
@@ -173,7 +175,8 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
                 <div className="admin-main">
                   <span className="admin-name" id={`link-${l.id}-uses`} data-testid="link-uses-text">{usesLine(l)}</span>
                   <span className="admin-sub"><span data-testid="link-state">{tr(STATE_KEY[st])}</span>{st === "active" ? ` · ${tr("people.expires", { when: until(l.expiresAt) })}` : ""}
-                    {l.role === "owner" ? ` · ${tr("people.links.coOwner")}` : ` · ${tr("people.links.access", { access: tr(l.role === "viewer" ? "people.scope.readOnly" : "people.links.readSend"), rooms: roomsWord(l.rooms.length) })}`}
+                    {/* D153: a co-owner link says what it makes them owner of. */}
+                    {l.role === "owner" ? <> · <span data-testid="link-owner-scope">{l.ownerScope ? `${tr("people.links.coOwner")}: ${ownerScopeLine(l.ownerScope, agents)}` : tr("people.links.coOwner")}</span></> : ` · ${tr("people.links.access", { access: tr(l.role === "viewer" ? "people.scope.readOnly" : "people.links.readSend"), rooms: roomsWord(l.rooms.length) })}`}
                     {l.uses > 1 ? ` · ${tr(l.letInWithoutAsking ? "people.links.noAsking" : "people.links.youLetIn")}` : ""}</span>
                 </div>
                 {st === "active" ? (
