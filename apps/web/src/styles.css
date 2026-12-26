@@ -1308,6 +1308,7 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .twofa-steps li::before { content: counter(step) ". "; }
 .twofa-steps li.done { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .twofa-steps li.now { border-color: var(--accent); color: var(--fg); font-weight: 600; }
+.twofa-head { display: flex; align-items: center; }
 .twofa-card button.back { background: none; border: 0; color: inherit; padding: 0 6px 0 0; font-size: 22px; }
 
 /* Hire: which AI the agent runs on, as cards, with signed-out providers shown (and how to unlock them). */
