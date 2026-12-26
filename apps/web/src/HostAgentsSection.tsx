@@ -37,6 +37,10 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   // and Escape closes it, giving focus back to the switch as Cancel does.
   const noRef = useRef<HTMLButtonElement>(null);
   const riskId = useId();
+  // #443 [automapal-orcie-fe-4]: the note (what turning it on or off did, or why it was refused) and the first-owner line describe
+  // the switch, and a refusal in the confirm describes its Turn on too, so the reason is read with the control it is about.
+  const noteId = useId();
+  const ownerId = useId();
   useEffect(() => { if (confirming) noRef.current?.focus(); }, [confirming]);
   const cancel = () => { if (!busyRef.current) closeConfirm(); };
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -82,22 +86,23 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
           <input type="checkbox" role="switch" className="switch" data-testid="host-agents-switch" ref={switchRef} checked={on}
             // #858: aria-disabled while saving, so the switch keeps keyboard focus; disabled only for an owner who can't change it.
             disabled={readOnly} aria-disabled={busy}
+            aria-describedby={[readOnly ? ownerId : "", note ? noteId : ""].filter(Boolean).join(" ") || undefined}
             onChange={(e) => { if (busyRef.current) return; setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
         </label>
-        {readOnly ? <p className="admin-sub" data-testid="host-agents-first-owner">{HOST_TEXT.firstOwner}</p> : null}
+        {readOnly ? <p className="admin-sub" id={ownerId} data-testid="host-agents-first-owner">{HOST_TEXT.firstOwner}</p> : null}
         <p className="admin-sub">{tr("settings.host.sub")}</p>
         {confirming ? (
           // #298 [automapal-orcie-fe-3]: the alert is the warning only (a live region read out with its buttons says "Turn on Cancel" too).
           <div className="confirm-card" data-testid="host-agents-confirm" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } }}>
             <p id={riskId} role="alert" data-testid="host-agents-confirm-text">{HOST_TEXT.risk}</p>
             <div className="row">
-              <button type="button" className="danger" data-testid="host-agents-confirm-yes" aria-describedby={riskId} aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.host.confirm")}</button>
+              <button type="button" className="danger" data-testid="host-agents-confirm-yes" aria-describedby={note && !note.ok ? `${riskId} ${noteId}` : riskId} aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.host.confirm")}</button>
               <button type="button" data-testid="host-agents-confirm-no" ref={noRef} aria-describedby={riskId} aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
             </div>
           </div>
         ) : null}
       </>}
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="host-agents-note">{note.text}</p> : null}
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} id={noteId} data-testid="host-agents-note">{note.text}</p> : null}
     </div>
   );
 }

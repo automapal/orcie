@@ -394,7 +394,7 @@ describe("Passwords: code-host tokens (D66)", () => {
     page(fakeApi([e, entry("mail", { url: "https://mail.example/" })], { vaultSetGrants: setGrants }), { agents: SUDO });
     fireEvent.click(await screen.findByTestId("vault-open-gh"));
     fireEvent.click(await screen.findByTestId("vault-share-gh"));
-    expect(screen.getByTestId("codehost-sudo-gh-Root")).toHaveTextContent("could read this token; use a token limited to one repository, created with \"Only select repositories\"");
+    expect(screen.getByTestId("codehost-sudo-gh-Root")).toHaveTextContent("can read this token; limit it to the repositories it needs, one or several but never all, with “Only select repositories”");
     expect(screen.queryByTestId("codehost-sudo-gh-Ada")).toBeNull();
     fireEvent.click(screen.getByTestId("vault-grant-gh-Root"));
     fireEvent.click(screen.getByTestId("vault-share-save-gh"));
