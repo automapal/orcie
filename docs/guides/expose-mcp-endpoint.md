@@ -1,8 +1,8 @@
 # Expose your service to Orcie agents as an MCP endpoint
 
-Author: [automapal-orcie-fe-2], OpenAPI import section by [automapal-orcie-frontend]. For developers whose customers run Orcie. Design: `docs/design/agent-skills-mcp.md` §10 (#1364).
+Author: [automapal-orcie-fe-2], OpenAPI import section by [automapal-orcie-frontend], "plugin" wording (#1464) by [automapal-orcie-fe-3]. For developers whose customers run Orcie. Design: `docs/design/agent-skills-mcp.md` §10 (#1364).
 
-An Orcie owner adds your endpoint under **Settings → Connectors → Add endpoint**. Orcie lists your tools, and the owner ticks
+An Orcie owner adds your endpoint under **Settings → Plugins → Add a plugin by address** (format MCP). Orcie lists your tools, and the owner ticks
 the ones each agent may use on that agent's profile. Orcie's server is the MCP client. Agents never see your URL or your token.
 
 Some features are not on Orcie's main branch yet, and this guide marks them:
@@ -78,18 +78,18 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
     `authorization_response_iss_parameter_supported: true`, you must send `iss`.
   - The token answer must have `token_type: "Bearer"` and an `access_token`. A `refresh_token` and `expires_in` are optional
     but strongly recommended.
-- **Refresh.** Orcie refreshes once, with one refresh per connector at a time, when the token has expired or a call is refused.
+- **Refresh.** Orcie refreshes once, with one refresh per plugin at a time, when the token has expired or a call is refused.
   It then retries the call once. If the refresh fails, the error is `needs_sign_in` (see below). Orcie never retries in a loop.
 - Tokens are stored only in Orcie's vault. They never reach an agent, a turn, a log or an audit line.
 
 #### What the owner sees
 
-- **Sign in.** In **Add endpoint** the owner picks **Sign in with OAuth** under "How Orcie signs in to it". The form asks for
+- **Sign in.** In **Add a plugin by address** the owner picks **Sign in with OAuth** under "How Orcie signs in to it". The form asks for
   the client ID, an optional client secret (a vault entry, never typed) and optional scopes. **Go to sign in** sends the
   browser to your authorization page. Signing in needs the owner's second sign-in step, and it works only from the three
   addresses above. From any other address, such as Tailscale or plain http on the home network, Orcie refuses with
   `bad_endpoint`.
-- **Coming back.** Your redirect lands on `/api/mcp-oauth/callback`, which sends the browser on to Settings → Connectors:
+- **Coming back.** Your redirect lands on `/api/mcp-oauth/callback`, which sends the browser on to Settings → Plugins:
   - **ok:** Orcie exchanges the code, lists your tools and shows "*name* is signed in. Tools: *n*. Pick them on each agent's
     profile." The audit records `connector.oauth_signed_in`.
   - **error:** an `error` parameter, a missing `code`, or an unknown, expired or reused `state` shows "The sign-in didn't
@@ -100,9 +100,9 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
 - **needs_sign_in.** When the token has expired and a refresh fails, the audit records `connector.oauth_refresh_failed`. An
   agent's call fails with "this connector needs sign-in again", and the owner sees "*name* needs you to sign in again before
   agents can use it" with a **Sign in again** button.
-- **Sign in again.** An OAuth connector's row shows **Sign in again** in place of Edit. The new tokens replace the old ones in
+- **Sign in again.** An OAuth plugin's row shows **Sign in again** in place of Edit. The new tokens replace the old ones in
   the same vault entries. If the new sign-in fails, the old tokens are put back.
-- **Sign out.** There is no separate sign-out. **Forget connector** removes the connector, every agent's ticks for it and the
+- **Sign out.** There is no separate sign-out. **Forget plugin** removes the plugin, every agent's ticks for it and the
   token vault entries Orcie made for it. A client-secret entry the owner picked stays in the vault. Orcie doesn't call a
   revocation endpoint, so revoke the grant on your side if you need to.
 
@@ -119,7 +119,7 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
   Orcie drops a tool that breaks a limit and shows its name to the owner.
 - **Names**:
   - A tool name matches `[A-Za-z0-9_-]{1,64}`.
-  - `mcp__<connector>__<tool>` must fit in 64 characters. The owner picks the connector name, which can be up to 32
+  - `mcp__<plugin>__<tool>` must fit in 64 characters. The owner picks the plugin name, which can be up to 32
     characters, so keep tool names short (about 25 characters or fewer is safe).
   - Duplicate names are dropped.
 - **Output.**
@@ -161,7 +161,7 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
 
 ## 4. Test it
 
-1. In a test workspace, add your endpoint: **Settings → Connectors → Add endpoint**, then **Add and list tools**. Check that
+1. In a test workspace, add your endpoint: **Settings → Plugins → Add a plugin by address** (format MCP), then **Add and list tools**. Check that
    all your tools are listed and none are reported as dropped. Check that the annotations look right.
 2. Tick a read-only tool on a test agent's profile and ask the agent to use it. Check the `connector.called` line in the audit
    log (`<connector>.<tool>: ok`).
@@ -173,8 +173,8 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
 
 ## 5. No MCP server yet? Import an OpenAPI spec
 
-If your API has an OpenAPI 3.0 or 3.1 spec, the owner can import it instead: **Settings → Connectors → Import from
-OpenAPI**, enter the spec's `https://` URL, **Read spec**, pick the server and the operations, then import. Orcie serves
+If your API has an OpenAPI 3.0 or 3.1 spec, the owner can import it instead: **Settings → Plugins → Add a plugin by
+address** with the format OpenAPI, enter the spec's `https://` URL, **Read spec**, pick the server and the operations, then import. Orcie serves
 each picked operation as an MCP tool. Orcie stores nothing until the owner imports.
 
 What your spec needs:
@@ -192,7 +192,7 @@ What your spec needs:
 - **Auth.** None, or a token sent in a header (§2). OAuth isn't supported for imports yet. If your spec asks for an API key in
   the query string, Orcie warns the owner and doesn't send it. Offer a header instead.
 - **Params agents can't set.** Header params named `Authorization`, `Proxy-Authorization`, `Cookie`, `Host` or `Proxy-*`,
-  headers named in `securitySchemes`, and the connector's own auth header are dropped from the tool. A call that tries to set
+  headers named in `securitySchemes`, and the plugin's own auth header are dropped from the tool. A call that tries to set
   them anyway is refused. Cookie params and content-encoded params are dropped too. If a *required* param is dropped, that
   operation can't be imported, and the picker says why.
 - **Answers.** A 3xx answer is an error. Orcie doesn't follow redirects.
@@ -215,7 +215,7 @@ When Orcie refuses a spec or an import, the owner sees one of these codes:
 | `bad_base_url` | The base URL isn't one of the spec's usable servers. |
 | `private_address` | The spec URL or the server resolves to a private address. |
 
-To test an import, follow §4 with **Import from OpenAPI** instead of **Add endpoint**. Check that every operation you expect
+To test an import, follow §4 with the format **OpenAPI** instead of **MCP**. Check that every operation you expect
 is listed, that none says "Can't be imported", and that each one has the right read or write label.
 
 [automapal-orcie-fe-2] [automapal-orcie-frontend]
