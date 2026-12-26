@@ -1156,6 +1156,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     setLocation({ kind: "conversation", id, seq: undefined });
   }
   async function loadAgents() {
+    if (!isOwner) return; // #492 [automapal-orcie-fe-4]: GET /api/agents is an owner route, a member gets 404
     try { setAllAgents(await api.agents()); setAgentsLoaded(true); }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
   }
