@@ -13,6 +13,7 @@ import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
+import type { AddMcpConnectorBody, McpConnectorAuth, PatchMcpConnectorBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -592,9 +593,23 @@ function mcpToolOf(x: unknown): McpToolView | undefined {
     ? Object.fromEntries(Object.entries(t.annotations as Record<string, unknown>).filter((e): e is [string, boolean] => typeof e[1] === "boolean")) : undefined;
   return { name: t.name, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}), ...(a && Object.keys(a).length ? { annotations: a } : {}) };
 }
-/** A connected connector as the page may show it: its host only, header names mapped to vault entry ids, never a value. */
-export function mcpConnectorOf(x: unknown): McpConnectorView | undefined {
-  const c = x as { name?: unknown; host?: unknown; headers?: unknown; tools?: unknown; refreshedAt?: unknown; transport?: unknown; command?: unknown; args?: unknown; env?: unknown; changed?: unknown } | null;
+/**
+ * A connected connector as the page may show it: its host only, header names mapped to vault entry ids, never a value.
+ * #1364 slice 6a [automapal-orcie-frontend] (docs/design/agent-skills-mcp.md §10.1): `source: "workspace"` marks an endpoint added
+ * in the UI, the only kind Edit is offered on; any other row is from the owner's config. `url` is read if a server sends it
+ * (slice 3 sends the host only), so Edit can show the full address then.
+ */
+export type McpConnectorRow = McpConnectorView & { readonly url?: string };
+export type LocalMcpRows = Omit<LocalMcpView, "connectors"> & { readonly connectors: readonly McpConnectorRow[] };
+/** §10.1 / be-2's slice 3: none, or one header (usually Authorization) whose value is read from a vault entry at call time. */
+export type McpEndpointAuth = McpConnectorAuth;
+export type AddMcpEndpointBody = AddMcpConnectorBody;
+/** Only what changed. A URL at a new origin drops the stored token unless `auth` is sent with it. */
+export type EditMcpEndpointBody = PatchMcpConnectorBody;
+export const MCP_NAME_RE = /^[a-z0-9_-]{1,32}$/;
+
+export function mcpConnectorOf(x: unknown): McpConnectorRow | undefined {
+  const c = x as { name?: unknown; host?: unknown; headers?: unknown; tools?: unknown; refreshedAt?: unknown; transport?: unknown; command?: unknown; args?: unknown; env?: unknown; changed?: unknown; source?: unknown; auth?: unknown; url?: unknown } | null;
   if (!c || typeof c.name !== "string" || c.name === "" || typeof c.host !== "string") return undefined;
   const headers: Record<string, { entry: string; bearer?: boolean }> = {};
   if (c.headers && typeof c.headers === "object" && !Array.isArray(c.headers)) {
@@ -616,7 +631,10 @@ export function mcpConnectorOf(x: unknown): McpConnectorView | undefined {
   return { name: c.name, host: c.host, headers, tools, refreshedAt: typeof c.refreshedAt === "string" ? c.refreshedAt : "",
     ...(stdio ? { transport: "stdio" as const } : c.transport === "http" ? { transport: "http" as const } : {}),
     ...(stdio && typeof c.command === "string" ? { command: c.command, args: strList(c.args) } : {}),
-    ...(stdio ? { env } : {}), ...(c.changed === true ? { changed: true } : {}) };
+    ...(stdio ? { env } : {}), ...(c.changed === true ? { changed: true } : {}),
+    ...(c.source === "workspace" ? { source: "workspace" as const } : {}),
+    ...(c.auth && typeof c.auth === "object" && ((c.auth as { kind?: unknown }).kind === "none" || (c.auth as { kind?: unknown }).kind === "header") ? { auth: { kind: (c.auth as { kind: "none" | "header" }).kind } } : {}),
+    ...(typeof c.url === "string" && /^https:\/\//.test(c.url) ? { url: c.url } : {}) };
 }
 function mcpServerOf(x: unknown): McpServerView | undefined {
   const s = x as { name?: unknown; transport?: unknown; host?: unknown; envNames?: unknown; headerNames?: unknown; source?: unknown; refused?: unknown; refusedCode?: unknown; command?: unknown; args?: unknown } | null;
@@ -628,11 +646,11 @@ function mcpServerOf(x: unknown): McpServerView | undefined {
     ...(s.transport === "stdio" && typeof s.command === "string" ? { command: s.command, args: strList(s.args) } : {}) };
 }
 /** #642 slice 2: the connectors view; a malformed server or connector is dropped, never shown half-read. */
-export function localMcpOf(v: unknown): LocalMcpView {
+export function localMcpOf(v: unknown): LocalMcpRows {
   const o = v as { servers?: unknown; connectors?: unknown; picked?: unknown } | null;
   if (!o || !Array.isArray(o.servers) || !Array.isArray(o.connectors)) throw new Error("invalid connectors view");
   return { servers: o.servers.map(mcpServerOf).filter((s): s is McpServerView => s !== undefined),
-    connectors: o.connectors.map(mcpConnectorOf).filter((c): c is McpConnectorView => c !== undefined),
+    connectors: o.connectors.map(mcpConnectorOf).filter((c): c is McpConnectorRow => c !== undefined),
     ...(o.picked !== undefined ? { picked: mcpPicksOf(o.picked) } : {}) };
 }
 
@@ -2219,7 +2237,7 @@ export class Api {
    * #642 slice 2: the owner's MCP servers as the server finds them (read-only), the connectors they connected, and with `agentId`
    * that agent's ticked tools. Never a URL or a header value. Needs a passed two-step (403 2fa_setup_required).
    */
-  async localMcp(agentId?: string): Promise<LocalMcpView> {
+  async localMcp(agentId?: string): Promise<LocalMcpRows> {
     const q = agentId !== undefined ? `?${new URLSearchParams({ agentId: Api.id(agentId) }).toString()}` : "";
     return localMcpOf(await this.call<unknown>("GET", `/api/local/mcp${q}`));
   }
@@ -2234,6 +2252,20 @@ export class Api {
     const c = mcpConnectorOf(r);
     if (!c) throw new Error("bad connector answer");
     return { ...c, dropped: strList((r as { dropped?: unknown } | null)?.dropped) };
+  }
+  /** #1364 slice 6a: add a workspace MCP endpoint (owner, second step, CSRF); the answer is the connector with its tools. */
+  async addMcpEndpoint(body: AddMcpEndpointBody): Promise<McpConnectorRow> {
+    if (!MCP_NAME_RE.test(body.name)) throw new ApiError(400, "bad_name");
+    const c = mcpConnectorOf(await this.call<unknown>("POST", "/api/mcp-connectors", body));
+    if (!c) throw new Error("bad connector answer");
+    return c;
+  }
+  /** #1364 slice 6a: change a workspace endpoint's URL or token (200). A config connector is 409 not_workspace; a missing one 404. */
+  async editMcpEndpoint(name: string, body: EditMcpEndpointBody): Promise<McpConnectorRow> {
+    if (!MCP_NAME_RE.test(name)) throw new ApiError(400, "bad_name");
+    const c = mcpConnectorOf(await this.call<unknown>("PATCH", `/api/mcp-connectors/${encodeURIComponent(name)}`, body));
+    if (!c) throw new Error("bad connector answer");
+    return c;
   }
   /**
    * #642: forget a connector: the server drops it and every agent's ticks for it (204). A 404 means no such connector (it is
