@@ -53,8 +53,11 @@ describe("over the home network (lan_owner_power, needs_encrypted_connection)", 
   it("on the LAN listener the button is off before any click, with the reason", async () => {
     const a = api(async () => "https://orcie.automapal.com/approve/r1");
     render(<CloudSection api={a} onSignedOut={() => undefined} pollMs={0} lan />);
-    expect(await screen.findByTestId("cloud-connect")).toBeDisabled();
+    // #239 [automapal-orcie-fe]: blocked but focusable (aria-disabled); a press does nothing.
+    const link = await screen.findByTestId("cloud-connect");
+    expect(link).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("cloud-connect-lan")).toHaveTextContent(LAN_REFUSAL_TEXT.lan_owner_power);
+    fireEvent.click(link);
     expect(a.cloudRegister).not.toHaveBeenCalled();
   });
 });

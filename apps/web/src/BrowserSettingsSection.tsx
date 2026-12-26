@@ -68,12 +68,16 @@ export function BrowserSettingsSection({ api, onSignedOut }: { api: Pick<Api, "b
               ref={inputRef} aria-invalid={invalid || undefined} aria-describedby={invalid && note ? "browser-cap-hint browser-cap-note" : "browser-cap-hint"}
               // read-only, not disabled, while saving: Enter in the field keeps focus there
               value={value} onChange={(e) => { setValue(e.target.value); setNote(undefined); setInvalid(false); }} readOnly={busy} />
-            <button type="submit" data-testid="browser-cap-save" aria-disabled={busy || undefined} disabled={!busy && value.trim() === String(maxMb)}>{tr("settings.browser.capSave")}</button>
+            <button type="submit" data-testid="browser-cap-save" aria-disabled={busy || undefined}
+              // #245 [automapal-orcie-fe]: a failed save is named on Save itself, not only announced once
+              aria-describedby={note && !note.ok && !invalid ? "browser-cap-note" : undefined} disabled={!busy && value.trim() === String(maxMb)}>{tr("settings.browser.capSave")}</button>
           </div>
           <p className="admin-sub" id="browser-cap-hint" data-testid="browser-cap-hint">{tr("settings.browser.capHint", { max: limitMb })}</p>
         </form>
       )}
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} id="browser-cap-note" data-testid="browser-cap-note">{note.text}</p> : null}
+      {/* #245 [automapal-orcie-fe]: the "saved" status is mounted once the cap is read, so its text is announced when it fills. */}
+      {typeof maxMb === "number" ? <p className={note?.ok ? "admin-ok" : "sr-only"} role="status" {...(note?.ok ? { id: "browser-cap-note", "data-testid": "browser-cap-note" } : {})}>{note?.ok ? note.text : null}</p> : null}
+      {note && !note.ok ? <p className="error" role="alert" id="browser-cap-note" data-testid="browser-cap-note">{note.text}</p> : null}
     </div>
   );
 }
