@@ -2,7 +2,7 @@
 // at Orcie, the funnel and status-unknown warnings, and a sign-in lock with its end. Turning it on or off is
 // `orcie public tailscale on|off` on this computer. Everything from GET /api/tailscale is normalized (api.ts) and shown as
 // plain text, never as a link. Shown only with `features.tailscale`. Author: automapal-frontend-dev.
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Api, ApiError, SignedOutError } from "./api";
 import type { TailscaleStatus } from "./api";
 import { forbiddenText } from "./notEncrypted";
@@ -31,6 +31,7 @@ export function TailscaleSection({ api, onSignedOut }: { api: Api; onSignedOut: 
   useT(); // re-render in the new language (TAILSCALE_TEXT reads it)
   const [ts, setTs] = useState<TailscaleStatus | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const onId = useId();
   useEffect(() => {
     let live = true;
     api.tailscale().then((t) => { if (live) setTs(t); }).catch((e) => {
@@ -50,7 +51,8 @@ export function TailscaleSection({ api, onSignedOut }: { api: Api; onSignedOut: 
         {ts.funnel ? <p className="error" role="alert" data-testid="tailscale-funnel">{TAILSCALE_TEXT.funnel}</p> : null}
         {ts.statusUnknown ? <p className="error" role="alert" data-testid="tailscale-status-unknown">{TAILSCALE_TEXT.statusUnknown}</p> : null}
         {ts.pointsHere === false ? <p className="error" role="alert" data-testid="tailscale-not-here">{TAILSCALE_TEXT.notHere}</p> : null}
-        {ts.name ? <><p>{TAILSCALE_TEXT.on}</p><ul className="lan-list"><li><code data-testid="tailscale-name">{`https://${ts.name}`}</code></li></ul></> : null}
+        {/* #435 [automapal-orcie-fe-4]: the address list is named by the line that introduces it, as on Home network. */}
+        {ts.name ? <><p id={onId}>{TAILSCALE_TEXT.on}</p><ul className="lan-list" data-testid="tailscale-names" aria-labelledby={onId}><li><code data-testid="tailscale-name">{`https://${ts.name}`}</code></li></ul></> : null}
         {ts.lockedUntil ? <p className="error" role="alert" data-testid="tailscale-locked">{TAILSCALE_TEXT.locked(ts.lockedUntil)}</p> : null}
         <p className="admin-sub" data-testid="tailscale-how">{TAILSCALE_TEXT.how}</p>
       </div>}

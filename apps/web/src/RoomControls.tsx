@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useFocusAfter } from "./focusAfter";
 import { notShareableText } from "./NoSharedRooms";
 import { AgentPicker } from "./AgentPicker";
@@ -103,26 +103,46 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
   // #276 [automapal-orcie-fe-3]: what a screen reader hears about the note without leaving the box: a problem as it
   // appears while typing, and that a save went through (the hint's running count is left out, so it isn't read per key).
   const [noteSaved, setNoteSaved] = useState<"saved" | "cleared" | undefined>(undefined);
+  // RoomControls a11y [automapal-orcie-fe-3]: ids are per instance, and a busy menu button stays focusable (aria-disabled, not
+  // `disabled`, so focus doesn't fall to the page) while busyRef ignores a second click or Enter until the change settles.
+  const uid = useId();
+  const ids = { name: `${uid}-name`, purpose: `${uid}-purpose`, purposeHint: `${uid}-purpose-hint`, noteHint: `${uid}-note-hint`, trustAsk: `${uid}-trust-ask` };
+  const busyRef = useRef(false);
+  const isBusy = busy !== undefined;
+  // #448 [automapal-orcie-fe-4]: a change that lands is said in a status line that is always in the page (a closed list keeps
+  // it), and a refusal is the description of the control it came from (`failed` is that control's key).
+  const [said, setSaid] = useState("");
+  const [failed, setFailed] = useState<string | undefined>(undefined);
+  const errorIds = { agents: `${uid}-agents-error`, menu: `${uid}-menu-error` };
+  const describe = (key: string, where: "agents" | "menu", ...also: (string | undefined)[]) =>
+    [...also, error !== undefined && failed === key ? errorIds[where] : undefined].filter(Boolean).join(" ") || undefined;
+  const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? "";
 
-  async function run(key: string, f: () => Promise<void>) {
-    setBusy(key); setError(undefined);
-    try { await f(); } catch (e) { setError(notShareableText(e, agents.find((a) => a.id === key)?.name) ?? roomErrorText(e)); } finally { setBusy(undefined); }
+  async function run(key: string, f: () => Promise<void>, done?: () => string) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(key); setError(undefined); setFailed(undefined); setSaid("");
+    try { await f(); if (done) setSaid(done()); }
+    catch (e) { setError(notShareableText(e, agents.find((a) => a.id === key)?.name) ?? roomErrorText(e)); setFailed(key); }
+    finally { busyRef.current = false; setBusy(undefined); }
   }
   function rename(e: FormEvent) {
     e.preventDefault();
     const t = name.trim();
-    if (!t || t === title || t.length > ROOM_TITLE_MAX) return;
-    void run("rename", () => onUpdate({ title: t }));
+    if (busyRef.current || !t || t === title || t.length > ROOM_TITLE_MAX) return;
+    // Rename turns itself off once the new name lands, so focus goes back to the box.
+    void run("rename", () => onUpdate({ title: t }), () => tr("room.done.renamed", { title: t })).finally(() => focusAfter({ testid: "room-rename" }));
   }
 
   function savePurpose(e: FormEvent) {
     e.preventDefault();
-    if (aimProblem || !aimChanged) return;
-    void run("purpose", () => onUpdate({ purpose: aim.trim() }));
+    if (busyRef.current || aimProblem || !aimChanged) return;
+    const next = aim.trim();
+    void run("purpose", () => onUpdate({ purpose: next }), () => tr(next === "" ? "room.done.purposeCleared" : "room.done.purposeSaved")).finally(() => focusAfter({ testid: "room-purpose" }));
   }
   function saveNote(e: FormEvent) {
     e.preventDefault();
-    if (memoProblem || !memoChanged) return;
+    if (busyRef.current || memoProblem || !memoChanged) return;
     // Save disables itself while busy and after it, so once the save settles focus goes back to the box.
     const next = cleanNote(memo);
     setNoteSaved(undefined);
@@ -134,61 +154,65 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
       {!archived && (SEQUENTIAL_ROOMS || replyMode === "sequential") ? (
         <div className="seg" role="radiogroup" aria-label={tr("room.replyHow")} title={tr("room.replyHowTitle")}>
           {(["parallel", "sequential"] as const).map((m) => (
-            <button key={m} type="button" role="radio" aria-checked={replyMode === m} data-testid={`reply-seg-${m}`} disabled={busy !== undefined}
+            <button key={m} type="button" role="radio" aria-checked={replyMode === m} data-testid={`reply-seg-${m}`} aria-disabled={isBusy || undefined} aria-describedby={describe("mode", "menu")}
               title={tr(m === "parallel" ? "room.parallelTitle" : "room.sequentialTitle")}
-              onClick={() => { if (m !== replyMode) void run("mode", () => onUpdate({ replyMode: m })); }}>{tr(m === "parallel" ? "room.parallel" : "room.sequential")}</button>
+              onClick={() => { if (!busyRef.current && m !== replyMode) void run("mode", () => onUpdate({ replyMode: m })); }}>{tr(m === "parallel" ? "room.parallel" : "room.sequential")}</button>
           ))}
         </div>
       ) : null}
       <div className="hdr-pop" ref={people.box}>
-        <button type="button" className="hdr-btn" data-testid="room-agents" aria-label={tr("room.agents.button")} title={tr("room.agents.title")} aria-expanded={people.open} onClick={() => { setError(undefined); people.setOpen((o) => !o); }}>
+        <button type="button" className="hdr-btn" data-testid="room-agents" aria-label={tr("room.agents.buttonFor", { title })} title={tr("room.agents.title")} aria-expanded={people.open} onClick={() => { setError(undefined); people.setOpen((o) => !o); }}>
           <span aria-hidden="true" className="hdr-plus">+</span><span aria-hidden="true" className="hdr-word"> {tr("room.agents.add")}<span className="wide-only">{tr("room.agents.addWide")}</span></span>
         </button>
         {people.open ? (
-          <div className="pop" role="dialog" aria-label={tr("room.agents.dialog")} data-testid="room-agents-menu">
+          <div className="pop" role="dialog" aria-label={tr("room.agents.dialogFor", { title })} data-testid="room-agents-menu">
             <p className="pop-hint">{tr("room.agents.hint")}</p>
             {agents.length === 0 ? <p className="pop-hint">{tr("room.agents.none")}</p> : null}
             {hiddenNote ? <p className="pop-hint" data-testid="room-agents-hidden">{hiddenNote}</p> : null}
-            <AgentPicker agents={agents} checked={(id) => intent[id] ?? memberIds.includes(id)} disabled={busy !== undefined} testId="room-agent-toggle" idPrefix="room-agents"
+            <AgentPicker agents={agents} checked={(id) => intent[id] ?? memberIds.includes(id)} disabled={busy !== undefined} testId="room-agent-toggle" idPrefix="room-agents" describedBy={(id) => describe(id, "agents")}
               onToggle={(id) => {
                 const on = memberIds.includes(id);
                 const service = on ? undefined : connectorService?.(id);
                 if (service) { setError(undefined); setAsking({ id, service }); return; }
                 setIntent((m) => ({ ...m, [id]: !on }));
-                void run(id, () => (on ? onRemove(id) : onAdd(id))).finally(() => setIntent((m) => { const n = { ...m }; delete n[id]; return n; }));
+                void run(id, () => (on ? onRemove(id) : onAdd(id)), () => tr(on ? "room.done.removed" : "room.done.added", { name: agentName(id) })).finally(() => setIntent((m) => { const n = { ...m }; delete n[id]; return n; }));
               }} />
-            {error ? <p className="error" role="alert" data-testid="room-controls-error">{error}</p> : null}
+            {error ? <p className="error" role="alert" id={errorIds.agents} data-testid="room-controls-error">{error}</p> : null}
           </div>
         ) : null}
         {/* Inside the popover's box, so a click in the dialog doesn't close the list behind it. */}
         {people.open && asking ? <ConnectorConsent agentName={agents.find((a) => a.id === asking.id)?.name ?? ""} service={asking.service} where={{ kind: "room", name: title }}
           onCancel={() => setAsking(undefined)}
-          onConfirm={async () => { await onAdd(asking.id, { consent: true }); setAsking(undefined); }} /> : null}
+          onConfirm={async () => { setSaid(""); await onAdd(asking.id, { consent: true }); setSaid(tr("room.done.added", { name: agentName(asking.id) })); setAsking(undefined); }} /> : null}
       </div>
       {!archived && sharing ? sharing : null}
       <div className="hdr-pop" ref={menu.box}>
-        <button type="button" className="hdr-btn" data-testid="room-menu" aria-label={tr("room.menu.button")} title={tr("room.menu.title")} aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}><Icon name="more" /></button>
+        <button type="button" className="hdr-btn" data-testid="room-menu" aria-label={tr("room.menu.buttonFor", { title })} title={tr("room.menu.title")} aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}><Icon name="more" /></button>
         {menu.open ? (
-          <div className="pop" role="dialog" aria-label={tr("room.menu.button")} data-testid="room-menu-panel">
+          <div className="pop" role="dialog" aria-label={tr("room.menu.buttonFor", { title })} data-testid="room-menu-panel">
             <form className="pop-form" onSubmit={rename}>
-              <label className="pop-label">{tr("room.menu.name")}
+              {/* The label holds only its word: wrapped round the row, the box's name took the button's word too ("Name Rename"). */}
+              <div className="pop-label">
+                <label htmlFor={ids.name}>{tr("room.menu.name")}</label>
                 <span className="pop-inline">
-                  <input data-testid="room-rename" value={name} maxLength={ROOM_TITLE_MAX + 20} onChange={(e) => setName(e.target.value)} />
-                  <button type="submit" disabled={busy !== undefined || !name.trim() || name.trim() === title || name.trim().length > ROOM_TITLE_MAX}>{tr("room.menu.rename")}</button>
+                  <input id={ids.name} data-testid="room-rename" aria-describedby={describe("rename", "menu")} value={name} maxLength={ROOM_TITLE_MAX + 20} onChange={(e) => setName(e.target.value)} />
+                  <button type="submit" data-testid="room-rename-save" aria-disabled={isBusy || undefined} aria-describedby={describe("rename", "menu")}
+                    disabled={!name.trim() || name.trim() === title || name.trim().length > ROOM_TITLE_MAX}>{tr("room.menu.rename")}</button>
                 </span>
-              </label>
+              </div>
             </form>
             {!archived ? (
               <form className="pop-form" onSubmit={savePurpose}>
-                <label className="pop-label">{tr("room.menu.purpose")}
+                <div className="pop-label">
+                  <label htmlFor={ids.purpose}>{tr("room.menu.purpose")}</label>
                   <span className="pop-inline">
-                    <input data-testid="room-purpose" value={aim} maxLength={ROOM_PURPOSE_MAX * 2 + 20} placeholder={tr("room.menu.purposePlaceholder")} autoComplete="off"
-                      aria-invalid={aimProblem ? true : undefined} aria-describedby="room-purpose-hint" onChange={(e) => setAim(e.target.value)} />
-                    <button type="submit" data-testid="room-purpose-save" disabled={busy !== undefined || !!aimProblem || !aimChanged}
+                    <input id={ids.purpose} data-testid="room-purpose" value={aim} maxLength={ROOM_PURPOSE_MAX * 2 + 20} placeholder={tr("room.menu.purposePlaceholder")} autoComplete="off"
+                      aria-invalid={aimProblem ? true : undefined} aria-describedby={describe("purpose", "menu", ids.purposeHint)} onChange={(e) => setAim(e.target.value)} />
+                    <button type="submit" data-testid="room-purpose-save" aria-disabled={isBusy || undefined} aria-describedby={describe("purpose", "menu")} disabled={!!aimProblem || !aimChanged}
                       aria-label={tr(aim.trim() === "" && purpose ? "room.menu.clearPurpose" : "room.menu.savePurpose")}>{tr(aim.trim() === "" && purpose ? "room.menu.clear" : "room.menu.save")}</button>
                   </span>
-                </label>
-                <p className="pop-hint" id="room-purpose-hint" data-testid="room-purpose-hint">{aimProblem
+                </div>
+                <p className="pop-hint" id={ids.purposeHint} data-testid="room-purpose-hint">{aimProblem
                   ? <span className="error">{aimProblem}</span>
                   : tr("room.menu.purposeHint", { count: purposeLength(aim), max: ROOM_PURPOSE_MAX })}</p>
               </form>
@@ -197,14 +221,14 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
               <form className="pop-form" onSubmit={saveNote} data-testid="room-note-form">
                 <label className="pop-label">{tr("room.menu.note")}
                   <textarea className="pop-note" data-testid="room-note" value={memo} rows={4} maxLength={ROOM_NOTE_MAX * 2 + 20}
-                    placeholder={tr("room.menu.notePlaceholder")} aria-invalid={memoProblem ? true : undefined} aria-describedby="room-note-hint"
+                    placeholder={tr("room.menu.notePlaceholder")} aria-invalid={memoProblem ? true : undefined} aria-describedby={describe("note", "menu", ids.noteHint)}
                     onChange={(e) => { setMemo(e.target.value); setNoteSaved(undefined); }} />
                 </label>
                 <span className="pop-inline pop-note-actions">
-                  <button type="submit" data-testid="room-note-save" disabled={busy !== undefined || !!memoProblem || !memoChanged}
+                  <button type="submit" data-testid="room-note-save" aria-disabled={isBusy || undefined} aria-describedby={describe("note", "menu")} disabled={!!memoProblem || !memoChanged}
                     aria-label={tr(cleanNote(memo) === "" && note ? "room.menu.clearNote" : "room.menu.saveNote")}>{tr(cleanNote(memo) === "" && note ? "room.menu.clear" : "room.menu.save")}</button>
                 </span>
-                <p className="pop-hint" id="room-note-hint" data-testid="room-note-hint">{memoProblem
+                <p className="pop-hint" id={ids.noteHint} data-testid="room-note-hint">{memoProblem
                   ? <span className="error">{memoProblem}</span>
                   : tr("room.menu.noteHint", { count: noteLength(memo), max: ROOM_NOTE_MAX })}</p>
                 <p className="sr-only" role="status" data-testid="room-note-status">{memoProblem
@@ -215,36 +239,39 @@ export function RoomControls({ title, purpose, note, memberIds, agents, replyMod
               <legend>{tr("room.menu.replies")}</legend>
               {(["parallel", "sequential"] as const).map((m) => (
                 <label key={m} className="pop-row">
-                  <input type="radio" name="reply-mode" data-testid={`reply-${m}`} checked={replyMode === m} disabled={busy !== undefined}
-                    onChange={() => { if (m !== replyMode) void run("mode", () => onUpdate({ replyMode: m })); }} />
+                  <input type="radio" name="reply-mode" data-testid={`reply-${m}`} checked={replyMode === m} aria-disabled={isBusy || undefined} aria-describedby={describe("mode", "menu")}
+                    onChange={() => { if (!busyRef.current && m !== replyMode) void run("mode", () => onUpdate({ replyMode: m })); }} />
                   <span>{tr(m === "parallel" ? "room.menu.parallel" : "room.menu.sequential")}</span>
                 </label>
               ))}
             </fieldset> : null}
             {onTrust && !archived ? (trusted ? (
-              <button type="button" className="pop-action" data-testid="room-untrust" disabled={busy !== undefined}
-                onClick={() => void run("trust", () => onTrust(false))}>{TRUST_TEXT.untrust}</button>
+              <button type="button" className="pop-action" data-testid="room-untrust" aria-disabled={isBusy || undefined} aria-describedby={describe("trust", "menu")}
+                onClick={() => void run("trust", () => onTrust(false), () => tr("room.done.untrusted")).finally(() => focusAfter({ testid: "room-trust" }))}>{TRUST_TEXT.untrust}</button>
             ) : askTrust ? (
               <div className="pop-label" data-testid="room-trust-ask">
-                <p className="pop-hint">{TRUST_TEXT.ask}</p>
+                <p className="pop-hint" id={ids.trustAsk}>{TRUST_TEXT.ask}</p>
                 <span className="pop-inline">
-                  <button type="button" className="primary" data-testid="room-trust-confirm" disabled={busy !== undefined}
-                    onClick={() => void run("trust", async () => { await onTrust(true); setAskTrust(false); })}>{TRUST_TEXT.confirm}</button>
-                  <button type="button" data-testid="room-trust-cancel" onClick={() => setAskTrust(false)}>{tr("common.cancel")}</button>
+                  <button type="button" className="primary" data-testid="room-trust-confirm" aria-disabled={isBusy || undefined} aria-describedby={describe("trust", "menu", ids.trustAsk)}
+                    onClick={() => void run("trust", async () => { await onTrust(true); setAskTrust(false); }, () => tr("room.done.trusted")).finally(() => focusAfter({ testid: "room-untrust" }))}>{TRUST_TEXT.confirm}</button>
+                  <button type="button" data-testid="room-trust-cancel" aria-disabled={isBusy || undefined}
+                    onClick={() => { if (busyRef.current) return; setAskTrust(false); focusAfter({ testid: "room-trust" }); }}>{tr("common.cancel")}</button>
                 </span>
               </div>
             ) : (
-              <button type="button" className="pop-action" data-testid="room-trust" disabled={busy !== undefined} onClick={() => setAskTrust(true)}>{TRUST_TEXT.trust}</button>
+              <button type="button" className="pop-action" data-testid="room-trust" aria-disabled={isBusy || undefined}
+                onClick={() => { if (busyRef.current) return; setAskTrust(true); focusAfter({ testid: "room-trust-confirm" }); }}>{TRUST_TEXT.trust}</button>
             )) : null}
-            <button type="button" className={archived ? "pop-action" : "pop-action danger"} data-testid="room-archive" disabled={busy !== undefined}
-              onClick={() => void run("archive", () => onUpdate({ archived: !archived }))}>
+            <button type="button" className={archived ? "pop-action" : "pop-action danger"} data-testid="room-archive" aria-disabled={isBusy || undefined} aria-describedby={describe("archive", "menu")}
+              onClick={() => void run("archive", () => onUpdate({ archived: !archived }), () => tr(archived ? "room.done.unarchived" : "room.done.archived"))}>
               {tr(archived ? "room.menu.unarchive" : "room.menu.archive")}
             </button>
             {!archived ? <p className="pop-hint">{tr("room.menu.archiveHint")}</p> : null}
-            {error ? <p className="error" role="alert" data-testid="room-controls-error">{error}</p> : null}
+            {error ? <p className="error" role="alert" id={errorIds.menu} data-testid="room-controls-error">{error}</p> : null}
           </div>
         ) : null}
       </div>
+      <p className="sr-only" role="status" data-testid="room-controls-status">{said}</p>
     </div>
   );
 }

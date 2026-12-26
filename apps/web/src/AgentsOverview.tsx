@@ -2,11 +2,12 @@
 // provider and model with an inline switch (the same PUT /resources, confirmation and errors as the agent's settings), paused or
 // running, token use for today / 7 days / 30 days with a per-day sparkline, and a "Work done" column that waits for the
 // activity endpoint. Counts only. Author: automapal-orcie-frontend.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { SignedOutError, type Api, type ProviderModels, type UsageLine, type UsageReport } from "./api";
 import { USAGE_RANGES, type AgentActivityRow, type UsageRange } from "./contract";
 import { endpointOptions, pickEndpoint } from "./localModels";
 import { useFocusAfter } from "./focusAfter";
+import { useBusy } from "./busy";
 import { modelLabel, ownThenSignedIn, resourcesErrorText, type SizeChange } from "./ResourcesDialog";
 import { compact, RanModel, totalTokensText, USAGE_TEXT } from "./UsageSection";
 import { t, useT } from "./i18n";
@@ -57,8 +58,11 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
   const ownEndpoint = ownBy !== undefined ? pickEndpoint(ownBy, agent.providerAccountId) : undefined;
   const current = valueOf(own, agent.model ?? "", ownBy !== undefined && agent.providerAccountId !== undefined && ownBy[agent.providerAccountId] !== undefined ? agent.providerAccountId : undefined);
   const [pick, setPick] = useState(current);
-  const [busy, setBusy] = useState(false);
+  // [automapal-orcie-fe-3] Lead #373: Save and Cancel are aria-disabled while saving (focus stays on Save); a second press does nothing.
+  const { busy, start, end } = useBusy();
   const [error, setError] = useState<string | undefined>(undefined);
+  const [said, setSaid] = useState("");
+  const errorId = useId();
   useEffect(() => { setPick(current); }, [current]);
   // #558 a11y [automapal-orcie-fe]: Save and Cancel hide themselves; focus goes back to this agent's model picker, not the page.
   const focusAfter = useFocusAfter();
@@ -70,18 +74,20 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
   const target = providers.find((p) => p.id === pp);
   const to = pe !== undefined && target?.byAccount?.[pe] ? `${target.name} · ${target.byAccount[pe]!.label}` : target?.name ?? pp;
   async function save() {
-    setBusy(true); setError(undefined);
+    if (!start()) return;
+    setError(undefined); setSaid("");
     const account = pe !== undefined ? { providerAccountId: pe } : {};
-    try { await onSet(agent.id, moving ? { providerId: pp, model: pm, ...account } : endpointMoving ? { model: pm, ...account } : { model: pm }); back(); }
+    try { await onSet(agent.id, moving ? { providerId: pp, model: pm, ...account } : endpointMoving ? { model: pm, ...account } : { model: pm }); setSaid(tr("overview.saved", { name: agent.name, model: modelLabel(pm) })); back(); }
     catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(resourcesErrorText(e)); setPick(current); back(); }
-    finally { setBusy(false); }
+    finally { end(); }
   }
+  const cancel = () => { if (busy) return; back(); setPick(current); };
   const known = list.some((p) => p.id === own && (p.byAccount !== undefined
     ? Object.entries(p.byAccount).some(([id, e]) => e.models.includes(agent.model ?? "") && current === valueOf(own, agent.model ?? "", id))
     : p.models.includes(agent.model ?? "")));
   return (
     <div className="ov-model">
-      <select data-testid={`overview-model-${agent.id}`} aria-label={tr("overview.modelFor", { name: agent.name })} value={pick} disabled={busy || list.length === 0} onChange={(e) => { setPick(e.target.value); setError(undefined); }}>
+      <select data-testid={`overview-model-${agent.id}`} aria-label={tr("overview.modelFor", { name: agent.name })} aria-describedby={error ? errorId : undefined} value={pick} disabled={busy || list.length === 0} onChange={(e) => { setPick(e.target.value); setError(undefined); setSaid(""); }}>
         {!known && agent.model ? <option value={current}>{modelLabel(agent.model)}</option> : null}
         {list.flatMap((p) => {
           const off = !p.signedIn && p.id !== own;
@@ -102,16 +108,21 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
         })}
       </select>
       {pick !== current ? (
-        <div className="ov-confirm" data-testid={`overview-confirm-${agent.id}`}>
+        // [automapal-orcie-fe-3] Lead #373: the ask is a group named for its agent (every row has a Save), Save is described by the
+        // restart note, and Escape cancels like Cancel.
+        <div className="ov-confirm" role="group" aria-label={tr("overview.changeFor", { name: agent.name })} data-testid={`overview-confirm-${agent.id}`}
+          onKeyDown={(ev) => { if (ev.key === "Escape" && !ev.defaultPrevented) { ev.preventDefault(); cancel(); } }}>
           {/* #558 [automapal-orcie-fe]: another endpoint of the same local provider restarts the agent too (the server's switchProvider). */}
-          {moving || endpointMoving ? <p className="res-note" data-testid={`overview-move-${agent.id}`}>{tr("res.move", { name: agent.name, to })}</p> : null}
+          {moving || endpointMoving ? <p className="res-note" id={`overview-move-${agent.id}`} data-testid={`overview-move-${agent.id}`}>{tr("res.move", { name: agent.name, to })}</p> : null}
           <div className="row">
-            <button type="button" className="primary" data-testid={`overview-save-${agent.id}`} disabled={busy} onClick={() => void save()}>{busy ? tr("res.saving") : tr("res.save")}</button>
-            <button type="button" disabled={busy} onClick={() => { back(); setPick(current); }}>{tr("common.cancel")}</button>
+            <button type="button" className="primary" data-testid={`overview-save-${agent.id}`} aria-disabled={busy || undefined} aria-describedby={moving || endpointMoving ? `overview-move-${agent.id}` : undefined} onClick={() => void save()}>{busy ? tr("res.saving") : tr("res.save")}</button>
+            <button type="button" aria-disabled={busy || undefined} data-testid={`overview-cancel-${agent.id}`} onClick={cancel}>{tr("common.cancel")}</button>
           </div>
         </div>
       ) : null}
-      {error ? <p className="error" role="alert" data-testid={`overview-error-${agent.id}`}>{error}</p> : null}
+      {/* #453 [automapal-orcie-fe-4]: focus comes back to the picker after a failed save; the picker is described by why. */}
+      {error ? <p className="error" role="alert" id={errorId} data-testid={`overview-error-${agent.id}`}>{error}</p> : null}
+      <p className="sr-only" role="status" data-testid={`overview-status-${agent.id}`}>{busy ? tr("res.saving") : said}</p>
     </div>
   );
 }
@@ -119,7 +130,8 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
 type Tr = ReturnType<typeof useT>;
 /** The 7-day counts for one agent: "12 messages · 4 turns · 9 actions · 3 tasks · PRs —"; zero everywhere when it did nothing; unavailable when the server has no activity. */
 function workText(work: ReadonlyMap<string, AgentActivityRow> | null | undefined, key: string, tr: Tr) {
-  if (work === null) return <span className="muted">…</span>;
+  // #453 [automapal-orcie-fe-4]: a screen reader heard "…" (or nothing) while the counts load; it now hears "Loading…".
+  if (work === null) return <span className="muted" data-testid={`overview-work-loading-${key}`}><span aria-hidden="true">…</span><span className="sr-only">{tr("common.loading")}</span></span>;
   if (work === undefined) return <span className="muted">{tr("overview.work.soon")}</span>;
   const a = work.get(key);
   const n = (x: number) => String(x);
@@ -171,7 +183,8 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
         {tr("side.agents")}
       </h1>
       <p className="admin-sub page-lead">{tr("overview.lead")}</p>
-      {reports === null ? <p className="admin-sub" role="status">{tr("settings.usage.loading")}</p> : null}
+      {/* [automapal-orcie-fe-3] Lead #373: always in the page, so a screen reader is listening before "Loading…" is put in it. */}
+      <p className={reports === null ? "admin-sub" : "sr-only"} role="status" data-testid="overview-loading">{reports === null ? tr("settings.usage.loading") : ""}</p>
       {reports === undefined ? <p className="error" role="alert" data-testid="overview-failed">{USAGE_TEXT.failed}</p> : null}
       {reports ? (
         <ul className="ov-list" data-testid="overview-list">

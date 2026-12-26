@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CSRF, raw, serviceToken, signInAsOwner } from "./helpers";
+import { CSRF, raw, serviceToken, signInAsOwner, unreadRows } from "./helpers";
 
 // Agent profile editor in the browser (spec 02.3; web 3f49f68), and Hire through HR: counters in characters, limits block
 // Save, text stays text, the editor sends only what changed, and a server refusal points at the named field.
@@ -8,6 +8,8 @@ const control = (method: string, route: string, body?: unknown) => raw(method, r
 const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
 type Agent = { id: string; name: string; dmId: string; role: string; profile: { role: string; description: string; instructions: string } };
 const agents = async (page: Page) => ((await (await page.request.get("/api/agents")).json()) as { agents: Agent[] }).agents;
+type Turn = { seq: number; agentId: string; prompt: string; toolResults: Array<{ name: string; ok: boolean; out: string }> };
+const hrTurns = async (agentId: string): Promise<Turn[]> => (JSON.parse((await control("GET", "/api/test/turns")).body) as { turns: Turn[] }).turns.filter((t) => t.agentId === agentId);
 const MARKUP = `<img src=x onerror="window.__pwned=1"><b>bold</b>`;
 
 /** This run's own agent, so data left in .data/e2e by an earlier run never stands in for it. */
@@ -55,16 +57,24 @@ test("Hire opens the onboarding window: HR's chat beside the agent plan; Send po
 });
 
 for (const [width, height] of [[1280, 800], [390, 844]] as const) test(`HR's proposed plan opens the window beside its chat, filled in (${width})`, async ({ page }) => {
+  test.setTimeout(120_000); // HR's turn may wait behind its earlier one under release load
   await page.setViewportSize({ width, height });
   const session = await signInAsOwner(page.request);
   const hr = (await agents(page)).find((x) => x.role === "hr")!;
   await page.goto(`/c/${hr.dmId}`);
   await expect(page.getByTestId("composer-input")).toBeVisible();
+  await unreadRows(page, 160); // a full run's long, unread sidebar list must not scroll the page (#5429: plan-back out of view)
   await expect(page.getByTestId("hire-plan")).toHaveCount(0);
   const name = `Plan${letters()}`;
-  expect((await control("POST", "/api/test/script", { replies: [{ text: "Here is a plan.", tools: [{ name: "propose_plan", args: {
+  // [automapal-orcie-be-2] Load-tolerant (commander's flake, 890/892): the script is HR's own, so a turn another worker's spec
+  // starts on the same server can't take it, and the test waits on the state it needs (HR's turn ran propose_plan) with room
+  // for HR's earlier turn still queued under load, before it reads the window.
+  const seen = Math.max(0, ...(await hrTurns(hr.id)).map((t) => t.seq));
+  expect((await control("POST", "/api/test/script", { agentId: hr.id, replies: [{ text: "Here is a plan.", tools: [{ name: "propose_plan", args: {
     name, role: "Docs writer", purpose: "Keep the docs current.", size: "small", skills: "docs, editing", startingMemory: "The owner likes short answers.", notes: "Not hired yet: please check it." } }] }] })).status).toBe(200);
   expect((await page.request.post(`/api/conversations/${hr.dmId}/messages`, { data: { text: "I need someone for the docs", clientMessageId: `hp-${name}` }, headers: { [CSRF]: session.csrfToken } })).status()).toBeLessThan(300);
+  await expect.poll(async () => (await hrTurns(hr.id)).some((t) => t.seq > seen && t.toolResults.some((r) => r.name === "propose_plan" && r.ok)),
+    { message: "HR's scripted turn ran propose_plan", timeout: 45_000 }).toBe(true);
   await expect(page.getByTestId("hire-plan")).toBeVisible();
   await expect(page.getByTestId("hire-name")).toHaveValue(name);
   await expect(page.getByTestId("hire-role")).toHaveValue("Docs writer");
@@ -77,6 +87,8 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) test(`HR's pro
   // The way back to HR's chat is at the top of the plan, and the plan comes back with its draft.
   const back = page.getByTestId("plan-back");
   await expect(back).toBeInViewport();
+  // The page itself never scrolls: focus moving into the plan would scroll the window and take plan-back out of view (#5429).
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight), { message: "the page doesn't scroll" }).toBe(true);
   expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await page.getByTestId("hire-team").fill("Docs");
   await back.click();
@@ -85,7 +97,7 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) test(`HR's pro
   await expect(page.locator(".post", { hasText: "Here is a plan." }).first()).toBeVisible();
   await page.getByTestId("plan-open").click();
   await expect(page.getByTestId("hire-team")).toHaveValue("Docs");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath(`hire-plan-filled-${page.viewportSize()!.width}.png`) });
   // After a reload the window reads the same plan from the server.
   await page.goto("/"); // a fresh load; on a phone + Hire is in the sidebar, which is the home page there

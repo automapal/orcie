@@ -92,7 +92,7 @@ function serverPlan(argv, f) {
   // PATH, then the unit's, then those two (f.isExe, when given, says whether a path is an executable); else the bare name.
   const runuser = (f.isExe && [...(env.PATH ?? "").split(":"), ...(unitPath ?? "").split(":"), "/usr/sbin", "/sbin"]
     .filter((d) => d.startsWith("/")).map((d) => `${d}/runuser`).find((p) => f.isExe(p))) || "runuser";
-  const asService = (args) => [runuser, "-u", svc, "--", "env", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", ...(path ? [`PATH=${path}`] : []), `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
+  const asService = (args) => [runuser, "-u", svc, "--", "env", "-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "-u", "XDG_CACHE_HOME", "-u", "XDG_DATA_HOME", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", ...(path ? [`PATH=${path}`] : []), `ORCIE_LAUNCHER=${launcher}`, launcher, ...args];
   const refuse = { exit: 1, err: `This Orcie runs as a system service; use sudo orcie ${cmd}.\n` };
   if (f.envFile !== null && ["down", "up", "restart", "upgrade"].includes(cmd) && (f.user !== svc || cmd === "upgrade")) {
     if (f.uid !== 0) return refuse;
@@ -135,6 +135,34 @@ function cacheDir(kind, env, platform, home, hash) {
 }
 function webCacheDir(env, platform, home, hash) { return cacheDir("web", env, platform, home, hash); }
 
+/** [automapal-orcie-be-3] #191 QA-1 part 2: whether a folder belongs to a user other than this one and root (never without uids). */
+function ownedByOther(st, uid) { return uid !== -1 && st.uid !== uid && st.uid !== 0; }
+
+/**
+ * [automapal-orcie-be-3] #191 QA-1 part 2: why extractWeb refuses dir, given the folder p on its path that openToOthers flagged (its
+ * stat st), and what to do. chmod can't fix another user's folder (sudo on macOS keeps HOME=/Users/ann): run as that user, or point
+ * the cache elsewhere, XDG_CACHE_HOME on Linux, sudo -H on macOS (whose cache folder is always under HOME).
+ */
+function unsafeFolder(p, dir, st, uid, platform) {
+  if (!ownedByOther(st, uid)) return `${p} is writable by other users, so ${dir} can't be trusted; run chmod go-w ${p}`;
+  const elsewhere = platform === "darwin" ? "with sudo -H" : "with XDG_CACHE_HOME set to a folder of your own";
+  return `${p} belongs to another user, so ${dir} can't be trusted; run Orcie as that user, or ${elsewhere}`;
+}
+
+/**
+ * #191 QA-1 [automapal-orcie-be]: whether a folder (its stat) lets another user rename or remove what is in it: writable by others,
+ * or by its group when it isn't this user's own folder and group (a umask 002 home makes ~/.cache 775, which is fine), unless sticky.
+ * privateGroup: whether the user's group is theirs alone. Not on a Mac, where it is staff, every user's, so group-write is open (#5279).
+ */
+function openToOthers(st, uid, gid, privateGroup = true) {
+  // [automapal-orcie-be-3] #191 QA-1 part 2: a folder another (non-root) user owns is theirs to rename or chmod, whatever its mode
+  // bits, and sticky only guards entries from users other than the folder's owner: neither is safe above this user's cache.
+  if (ownedByOther(st, uid)) return true;
+  if ((st.mode & 0o1000) !== 0) return false;
+  if ((st.mode & 0o002) !== 0) return true;
+  return (st.mode & 0o020) !== 0 && !(privateGroup && st.uid === uid && st.gid === gid);
+}
+
 /**
  * Writes the files (relative paths; read(rel) gives a file's bytes) to dir once and returns dir. A folder that is there and
  * complete (its .complete mark) is used as is, if it is this user's; it is written whole in a temporary folder beside it and
@@ -142,12 +170,36 @@ function webCacheDir(env, platform, home, hash) { return cacheDir("web", env, pl
  * exec: the files written runnable (0755), as the image build context's scripts are in the checkout.
  * intact(dir): [automapal-orcie-be-3] #1188 QA note 1: when given, a complete folder is used only if this says it is still what
  * this build writes; otherwise it is written again (the image build files: imageIntact, against image-index.json's hash).
+ * platform: process.platform unless given; it picks the advice when a folder above belongs to another user.
  */
-function extractWeb(dir, files, read, exec = [], intact) {
+function extractWeb(dir, files, read, exec = [], intact, platform = process.platform) {
   const fs = require("node:fs");
   const { dirname, join, isAbsolute, normalize, sep } = require("node:path");
   const mark = join(dir, ".complete");
   const mine = (p) => typeof process.getuid !== "function" || fs.statSync(p).uid === process.getuid();
+  // #191 QA-1 [automapal-orcie-be]: the folder itself must not be a link (to someone else's files), and no folder on its path may
+  // be writable by others unless sticky (as /tmp is), or another user could swap the folder for theirs (as #1165 checks above
+  // the program folder). Folders not made yet are skipped; this runs again once the folder is in place. A link above it (~/.cache
+  // into a shared folder) is followed: the folders its real path goes through are checked too (#5279).
+  const uid = typeof process.getuid === "function" ? process.getuid() : -1, gid = typeof process.getgid === "function" ? process.getgid() : -1;
+  const open = (st) => openToOthers(st, uid, gid, platform !== "darwin");
+  const walk = (from) => {
+    for (let p = from; ; p = dirname(p)) {
+      const st = fs.statSync(p, { throwIfNoEntry: false });
+      if (st && open(st)) throw new Error(unsafeFolder(p, dir, st, uid, platform));
+      if (dirname(p) === p) break;
+    }
+  };
+  const safe = () => {
+    const own = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (own?.isSymbolicLink()) throw new Error(`${dir} is a link; remove it and start Orcie again`);
+    walk(dir);
+    let there = dir;
+    while (!fs.existsSync(there) && dirname(there) !== there) there = dirname(there);
+    const real = fs.realpathSync(there);
+    if (real !== there) walk(real);
+  };
+  safe();
   if (fs.existsSync(mark)) {
     if (!mine(dir)) throw new Error(`${dir} is not this user's`);
     if (!intact || intact(dir)) return dir;
@@ -172,6 +224,7 @@ function extractWeb(dir, files, read, exec = [], intact) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+  safe();
   if (!mine(dir)) throw new Error(`${dir} is not this user's`);
   return dir;
 }
@@ -346,7 +399,7 @@ function main() {
   });
 }
 
-module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, imageHash, imageIntact, envLines, COMMANDS, ENTRIES };
+module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, openToOthers, unsafeFolder, imageHash, imageIntact, envLines, COMMANDS, ENTRIES };
 let inSea = false;
 try { inSea = require("node:sea").isSea(); } catch { /* Node without node:sea */ }
 if (inSea) main();

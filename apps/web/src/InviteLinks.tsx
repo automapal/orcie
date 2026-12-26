@@ -7,7 +7,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { tryAgainText } from "./notEncrypted";
 import { copyText } from "./copyText";
 import { ApiError, SignedOutError, type Api, type InviteLinkCreated, type InviteLinkRow, type InviteLinkState } from "./api";
-import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
+import { GrantsPicker, scopeIncomplete, useGrants, type GrantAgent } from "./GrantsPicker";
+import { ownerScopeLine } from "./ownerScopeText";
 import { until } from "./relativeTime";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { InlineConfirm } from "./InlineConfirm";
@@ -33,6 +34,7 @@ export const LINK_TEXT = {
 export function linkErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "bad_grants") return t("people.err.badGrants");
+    if (e.code === "bad_scope") return t("people.err.badScope");
     if (e.code === "bad_uses" || e.code === "bad_days") return t("people.links.err.range", { max: LINK_MAX_USES });
     if (e.status === 404) return t("people.links.err.gone");
   }
@@ -69,6 +71,8 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
   const [made, setMade] = useState<InviteLinkCreated | undefined>(undefined);
   const [copy, setCopy] = useState<"" | "ok" | "failed">("");
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
+  // [automapal-orcie-fe-3] Lead #370: what the last revoke did, in a live region that is always there (the row it came from goes).
+  const [said, setSaid] = useState("");
   // #305 [automapal-orcie-fe-2]: busy buttons keep focus (aria-disabled) and act once.
   const { busy, start, end, isBusy } = useBusy();
   const grants = useGrants("member", undefined, { agents: agents !== undefined });
@@ -102,14 +106,18 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
   }
   async function revoke(id: string) {
     if (!start()) return;
-    setError(undefined); setConfirming(undefined);
-    try { await api.revokeInviteLink(id); await load(); focusAfter({ testid: "link-new" }); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(linkErrorText(e)); await load(); focusAfter(inRow(id, "link-revoke")); } }
+    // [automapal-orcie-fe-3] Lead #370: the confirm strip stays (its Cancel aria-disabled) until the answer, so focus stays on Revoke.
+    setError(undefined); setSaid("");
+    try { await api.revokeInviteLink(id); await load(); setConfirming(undefined); setSaid(tr("people.links.done.revoked")); focusAfter({ testid: "link-new" }); }
+    catch (e) { setConfirming(undefined); if (e instanceof SignedOutError) onSignedOut(); else { setError(linkErrorText(e)); await load(); focusAfter(inRow(id, "link-revoke")); } }
     finally { end(); }
   }
   function copyLink() {
     if (!made) return;
-    const fallback = () => { linkField.current?.select(); setCopy("failed"); };
+    // [automapal-orcie-fe-3] Lead #370: cleared first, so a second Copy is read out again; a failed copy puts focus in the
+    // link, selected, as its message asks.
+    const fallback = () => { linkField.current?.focus(); linkField.current?.select(); setCopy("failed"); };
+    setCopy("");
     copyText(made.url).then(() => setCopy("ok"), fallback);
   }
 
@@ -118,6 +126,7 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
       <h2>{LINK_TEXT.title}</h2>
       <p className="admin-sub">{LINK_TEXT.lead}</p>
       {error ? <p className="error" role="alert" data-testid="link-error">{error}</p> : null}
+      <p className="sr-only" role="status" data-testid="link-status">{said}</p>
       {made ? (
         <div className="link-made" data-testid="link-made">
           <label htmlFor="link-url"><strong>{tr("people.links.yours")}</strong></label>
@@ -147,9 +156,9 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
               {LINK_DAYS.map((d) => <option key={d} value={d}>{tr("people.links.days", { count: d })}</option>)}
             </select>) })}
           </label>
-          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} busy={busy} />
+          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy} />
           <div className="req-options">
-            <button type="submit" className="primary" data-testid="link-create" disabled={!busy && multi && !(uses >= 2 && uses <= LINK_MAX_USES)} aria-disabled={busy}>{tr("people.links.create")}</button>
+            <button type="submit" className="primary" data-testid="link-create" disabled={!busy && ((multi && !(uses >= 2 && uses <= LINK_MAX_USES)) || scopeIncomplete(grants.state))} aria-disabled={busy}>{tr("people.links.create")}</button>
             <button type="button" data-testid="link-cancel" aria-disabled={busy} onClick={() => { if (isBusy()) return; setCreating(false); setError(undefined); focusAfter({ testid: "link-new" }); }}>{tr("common.cancel")}</button>
           </div>
         </form>
@@ -161,17 +170,18 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
             return (
               <li key={l.id} className="admin-row" data-testid="link-row" data-id={l.id} data-state={st}>
                 <div className="admin-main">
-                  <span className="admin-name" data-testid="link-uses-text">{usesLine(l)}</span>
+                  <span className="admin-name" id={`link-${l.id}-uses`} data-testid="link-uses-text">{usesLine(l)}</span>
                   <span className="admin-sub"><span data-testid="link-state">{tr(STATE_KEY[st])}</span>{st === "active" ? ` · ${tr("people.expires", { when: until(l.expiresAt) })}` : ""}
-                    {l.role === "owner" ? ` · ${tr("people.links.coOwner")}` : ` · ${tr("people.links.access", { access: tr(l.role === "viewer" ? "people.scope.readOnly" : "people.links.readSend"), rooms: roomsWord(l.rooms.length) })}`}
+                    {/* D153: a co-owner link says what it makes them owner of. */}
+                    {l.role === "owner" ? <> · <span data-testid="link-owner-scope">{l.ownerScope ? `${tr("people.links.coOwner")}: ${ownerScopeLine(l.ownerScope, agents)}` : tr("people.links.coOwner")}</span></> : ` · ${tr("people.links.access", { access: tr(l.role === "viewer" ? "people.scope.readOnly" : "people.links.readSend"), rooms: roomsWord(l.rooms.length) })}`}
                     {l.uses > 1 ? ` · ${tr(l.letInWithoutAsking ? "people.links.noAsking" : "people.links.youLetIn")}` : ""}</span>
                 </div>
                 {st === "active" ? (
                   <div className="admin-actions">
                     {confirming === l.id
-                      ? <InlineConfirm ask={tr("people.links.revokeAsk")} cancelTestid="link-revoke-cancel" onCancel={() => { setConfirming(undefined); focusAfter(inRow(l.id, "link-revoke")); }}>
+                      ? <InlineConfirm ask={tr("people.links.revokeAsk")} cancelTestid="link-revoke-cancel" busy={busy} onCancel={() => { if (isBusy()) return; setConfirming(undefined); focusAfter(inRow(l.id, "link-revoke")); }}>
                           <button type="button" className="danger" data-testid="link-revoke-confirm" aria-disabled={busy} onClick={() => void revoke(l.id)}>{tr("people.revoke")}</button></InlineConfirm>
-                      : <button type="button" data-testid="link-revoke" aria-disabled={busy} onClick={() => { if (isBusy()) return; setConfirming(l.id); focusAfter(inRow(l.id, "link-revoke-cancel")); }}>{tr("people.revokeDots")}</button>}
+                      : <button type="button" data-testid="link-revoke" aria-describedby={`link-${l.id}-uses`} aria-disabled={busy} onClick={() => { if (isBusy()) return; setConfirming(l.id); focusAfter(inRow(l.id, "link-revoke-cancel")); }}>{tr("people.revokeDots")}</button>}
                   </div>
                 ) : null}
               </li>
