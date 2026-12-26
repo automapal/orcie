@@ -1343,6 +1343,7 @@
  "passwords.unscoped.label": "Allow anyway for agents with sudo",
  "passwords.unscoped.warn": "Only if you trust them with it: an agent with sudo is root in its container and can read the token, whatever it reaches. With this ticked, Orcie doesn't check that the token is limited to one repository. Saving a new token turns this off.",
  "passwords.unscoped.line": "You allowed this token for agents with sudo, whatever it reaches.",
+ "passwords.unscoped.reconfirm": "Allow anyway doesn't cover {names} yet: they have sudo now or were given the token later, so they don't get it. Open Agents and confirm Allow anyway again.",
  "passwords.sudoCheck.label": "Check with GitLab for agents with sudo:",
  "passwords.sudoCheck.ok": "passed: a project or group token with only the allowed scopes.",
  "passwords.sudoCheck.pending": "not checked yet. Orcie checks it when you give it to an agent with sudo.",

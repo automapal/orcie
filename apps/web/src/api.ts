@@ -1138,7 +1138,7 @@ export function isVaultUrl(s: string): boolean { return s.length <= 2048 && VAUL
 export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
   const e = raw as { id?: unknown; service?: unknown; account?: unknown; url?: unknown; grantedTo?: unknown; short?: unknown; createdAt?: unknown; updatedAt?: unknown;
     kind?: unknown; host?: unknown; access?: unknown; allowApi?: unknown; sudoCheck?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown; lastUsedAt?: unknown; lastUsedBy?: unknown;
-    repoScope?: unknown; checkedPath?: unknown; allowUnscoped?: unknown } | null;
+    repoScope?: unknown; checkedPath?: unknown; allowUnscoped?: unknown; unscopedAgents?: unknown } | null;
   if (!e || typeof e !== "object") return undefined;
   if (typeof e.id !== "string" || !VAULT_ID.test(e.id) || typeof e.service !== "string" || !VAULT_SERVICE.test(e.service)) return undefined;
   if (typeof e.account !== "string") return undefined;
@@ -1157,6 +1157,8 @@ export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
     ...(code && codeHostRepoPath(e.repoScope) !== undefined ? { repoScope: e.repoScope as string } : {}),
     ...(code && codeHostRepoPath(e.checkedPath) !== undefined ? { checkedPath: e.checkedPath as string } : {}),
     ...(code && e.allowUnscoped === true ? { allowUnscoped: true } : {}),
+    // #1704 [automapal-orcie-fe-2]: the agents with sudo that allow-anyway covers; always present, empty when it is off or covers none.
+    unscopedAgents: code && e.allowUnscoped === true && Array.isArray(e.unscopedAgents) ? e.unscopedAgents.filter((a): a is string => typeof a === "string" && isValidId(a)) : [],
     grantPrefixes: prefixes(e.grantPrefixes), excludePrefixes: prefixes(e.excludePrefixes),
     // D122: last used, both or neither: a time the page can read and an agent id.
     ...(typeof e.lastUsedAt === "string" && !Number.isNaN(Date.parse(e.lastUsedAt)) && typeof e.lastUsedBy === "string" && isValidId(e.lastUsedBy) ? { lastUsedAt: e.lastUsedAt, lastUsedBy: e.lastUsedBy } : {}) } as VaultEntryView;

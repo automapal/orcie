@@ -12,7 +12,7 @@ afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const AT = "2026-12-05T10:00:00.000Z";
 const gh = (over: Partial<VaultEntryView> = {}): VaultEntryView => ({
   id: "v_gh00000000", service: "gh", account: "x-access-token", grantedTo: [], short: false, createdAt: AT, updatedAt: AT, kind: "code_host",
-  host: "github.com", access: "read", grantPrefixes: [], excludePrefixes: [], ...over,
+  host: "github.com", access: "read", grantPrefixes: [], excludePrefixes: [], unscopedAgents: [], ...over,
 }) as VaultEntryView;
 const gl = (over: Partial<VaultEntryView> = {}): VaultEntryView => gh({ id: "v_gl00000000", service: "gl", account: "oauth2", host: "10.0.0.5:8443", sudoCheck: "ok", ...over });
 const AGENTS: VaultAgent[] = [{ id: "a_ada", name: "Ada", external: false }, { id: "a_root", name: "Root", external: false, sudo: true }];
@@ -178,5 +178,48 @@ describe.each(["en", "zh-CN"] as const)("#1704 Passwords page (%s)", (lang) => {
     await view(e, "share");
     expect(screen.queryByTestId("codehost-unscoped-gh")).toBeNull();
     expect(screen.queryByTestId("codehost-unscoped-warn-gh")).toBeNull();
+  });
+});
+
+describe("#1704 re-confirm needed: allow anyway is on but a granted agent with sudo isn't covered", () => {
+  const setup = () => act(() => setLocale("en"));
+  it("the entry keeps unscopedAgents as valid ids, and [] when allow anyway is off or on a login entry", () => {
+    expect(normalizeVaultEntry({ ...gl(), allowUnscoped: true, unscopedAgents: ["a_root", 5, "../x"] })?.unscopedAgents).toEqual(["a_root"]);
+    expect(normalizeVaultEntry({ ...gl(), unscopedAgents: ["a_root"] })?.unscopedAgents).toEqual([]);
+    expect(normalizeVaultEntry({ ...gl(), allowUnscoped: true, unscopedAgents: "a_root" })?.unscopedAgents).toEqual([]);
+    const { unscopedAgents: _u, ...noField } = gl({ allowUnscoped: true });
+    expect(normalizeVaultEntry(noField)?.unscopedAgents).toEqual([]);
+    const login = { id: "v_portal0000", service: "portal", account: "me", grantedTo: [], short: false, createdAt: AT, updatedAt: AT, allowUnscoped: true, unscopedAgents: ["a_root"] };
+    expect(normalizeVaultEntry(login)?.unscopedAgents).toEqual([]);
+  });
+
+  it("names the granted sudo agent that isn't covered, and says to confirm again (en and zh-CN)", async () => {
+    setup();
+    const e = gh({ allowUnscoped: true, grantedTo: ["a_ada", "a_root"], unscopedAgents: [] });
+    open(e);
+    await view(e, "details");
+    const line = screen.getByTestId("vault-unscoped-reconfirm-gh");
+    expect(line.textContent).toBe(t("passwords.unscoped.reconfirm", { names: "Root" }));
+    expect(line.textContent).not.toContain("Ada"); // no sudo: allow anyway isn't about it
+    act(() => setLocale("zh-CN"));
+    expect(screen.getByTestId("vault-unscoped-reconfirm-gh").textContent).toBe(t("passwords.unscoped.reconfirm", { names: "Root" }));
+    expect(screen.getByTestId("vault-unscoped-reconfirm-gh").textContent).toContain("仍然允许");
+  });
+
+  it("says nothing when every granted sudo agent is covered, or allow anyway is off", async () => {
+    setup();
+    const covered = gh({ allowUnscoped: true, grantedTo: ["a_root"], unscopedAgents: ["a_root"] });
+    open(covered);
+    await view(covered, "details");
+    expect(screen.getByTestId("vault-unscoped-gh")).toBeTruthy();
+    expect(screen.queryByTestId("vault-unscoped-reconfirm-gh")).toBeNull();
+  });
+
+  it("says nothing when allow anyway is off, even with a sudo grantee", async () => {
+    setup();
+    const off = gh({ grantedTo: ["a_root"] });
+    open(off);
+    await view(off, "details");
+    expect(screen.queryByTestId("vault-unscoped-reconfirm-gh")).toBeNull();
   });
 });

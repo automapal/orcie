@@ -202,6 +202,8 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
   const open = (m: Mode) => { setNote(undefined); setMode(m); };
   const toggleOpen = (id: string) => open(mode.kind === "open" && mode.id === id ? { kind: "list" } : { kind: "open", id, view: "details" });
   const list = entries ?? [];
+  /** #1704: the granted agents with sudo that the entry's allow-anyway doesn't cover. */
+  const uncovered = (e: VaultEntryView) => agents.filter((a) => a.sudo && e.grantedTo.includes(a.id) && !e.unscopedAgents.includes(a.id));
   const whoOf = (e: VaultEntryView) => e.grantedTo.map((id) => nameOf(id) ?? tr("passwords.formerAgent"));
   const shown = list.filter((e) => matchesSearch(e, query, whoOf(e)));
   const adding = mode.kind === "add" || mode.kind === "addCode";
@@ -310,6 +312,8 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                     {code ? <p className="admin-sub" data-testid={`vault-repo-${e.service}`}>{e.repoScope ? tr("passwords.repoScope.line", { path: e.repoScope }) : tr("passwords.repoScope.any")}</p> : null}
                     {code && e.checkedPath ? <p className="admin-sub" data-testid={`vault-checked-path-${e.service}`}>{tr("passwords.checkedPath.line", { path: e.checkedPath })}</p> : null}
                     {code && e.allowUnscoped ? <p className="admin-sub" data-testid={`vault-unscoped-${e.service}`}>{tr("passwords.unscoped.line")}</p> : null}
+                    {/* #1704 [automapal-orcie-fe-2]: a granted agent with sudo that allow-anyway doesn't cover (it got sudo or the grant later, or the row predates the upgrade) is refused the token until the owner confirms again. */}
+                    {code && e.allowUnscoped && uncovered(e).length > 0 ? <p className="admin-sub" data-testid={`vault-unscoped-reconfirm-${e.service}`}>{tr("passwords.unscoped.reconfirm", { names: uncovered(e).map((a) => a.name).join(tr("people.listSep")) })}</p> : null}
                     {!code && e.url && hostOf(e.url).toLowerCase() === "github.com" ? (
                       <p className="admin-sub" data-testid={`vault-git-hint-${e.service}`}>{tr("passwords.gitHint")}</p>
                     ) : null}

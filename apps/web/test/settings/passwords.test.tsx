@@ -11,7 +11,7 @@ import zh from "../../src/i18n/zh-CN.json";
 const CANARY = "unitVaultCanary9";
 const AT = "2026-12-05T10:00:00.000Z";
 const entry = (service: string, over: Partial<VaultEntryView> = {}): VaultEntryView =>
-  ({ id: `v_${service.replace(/[^A-Za-z0-9]/g, "")}00000000`, service, account: `${service}@example.com`, grantedTo: [], short: false, createdAt: AT, updatedAt: AT, kind: "login", grantPrefixes: [], excludePrefixes: [], ...over }) as VaultEntryView;
+  ({ id: `v_${service.replace(/[^A-Za-z0-9]/g, "")}00000000`, service, account: `${service}@example.com`, grantedTo: [], short: false, createdAt: AT, updatedAt: AT, kind: "login", grantPrefixes: [], excludePrefixes: [], unscopedAgents: [], ...over }) as VaultEntryView;
 const AGENTS: VaultAgent[] = [{ id: "a_ada", name: "Ada", external: false }, { id: "a_bob", name: "Bob", external: false }, { id: "a_ext", name: "Remote", external: true }];
 
 type Fake = Api & { [K in "vaultList" | "vaultCreate" | "vaultCreateCodeHost" | "vaultUpdate" | "vaultRemove" | "vaultSetGrants"]: ReturnType<typeof vi.fn> };
