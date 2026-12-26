@@ -3,7 +3,8 @@ import { useFocusOnOpen } from "./focusOnOpen";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { InlineConfirm } from "./InlineConfirm";
 import { copyText } from "./copyText";
-import { ApiError, DM_CAP_DEFAULT, DM_CAP_MAX, SignedOutError, dmCapOf, type Api } from "./api";
+import { ApiError, DM_CAP_DEFAULT, DM_CAP_MAX, SignedOutError, dmCapOf, ownerScopeOf, type Api } from "./api";
+import { ownerScopeLine } from "./ownerScopeText";
 import type { PersonView, SessionView } from "./contract";
 import { ago, until } from "./relativeTime";
 import { Invites } from "./Invites";
@@ -212,6 +213,8 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                   <span className="admin-name" id={`${rowId}-p${i}`}>{p.displayName}{p.role === "owner" ? <span className="admin-tag" data-testid="person-owner-tag">{tr(p.id === "owner" ? "people.tag.owner" : "people.tag.coOwner")}</span> : null}</span>
                   <span className="admin-sub">{p.email || tr("people.localOnly")} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">{tr("people.denied", { when: until(p.deniedUntil) })}</span> : STATE_WORD[p.state]}{p.lastSeenAt ? ` · ${tr("people.seen", { when: ago(p.lastSeenAt) })}` : ""}</span>
                   {p.role !== "owner" && p.state === "approved" ? <span className="admin-sub" data-testid="person-scope">{scopeLine(p, rooms ?? [])}</span> : null}
+                  {/* D153: a co-owner says what they own; GET /api/people sends ownerScope only for a scoped one. */}
+                  {p.role === "owner" && p.id !== "owner" ? <span className="admin-sub" data-testid="person-owner-scope">{ownerScopeLine(ownerScopeOf((p as { ownerScope?: unknown }).ownerScope), agents)}</span> : null}
                   {p.role !== "owner" && p.manages && p.manages.agents.length > 0 ? <span className="admin-sub" data-testid="person-manages">{managesLine(p.manages.agents, agents)}</span> : null}
                   {/* The live region stays mounted so "Saved" is read out; the test id is on it only while it says so. */}
                   <span className={saved === p.id ? "admin-sub" : undefined} role="status" data-testid={saved === p.id ? "person-saved" : undefined}>{saved === p.id ? tr("people.saved") : ""}</span>
@@ -236,7 +239,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                 ) : null}
                 {p.role !== "owner" && editing !== p.id ? (
                   <div className="admin-actions">
-                    {p.state === "pending" && !p.deniedUntil ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>{tr("people.answer")}</button> : null}
+                    {p.state === "pending" && !p.deniedUntil && onOpenNeeds ? <button type="button" data-testid="person-answer" aria-describedby={`${rowId}-p${i}`} onClick={onOpenNeeds}>{tr("people.answer")}</button> : null}
                     {p.state === "approved" ? <button type="button" data-testid="person-edit-access" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => openEdit(p)}>{tr("people.editAccess")}</button> : null}
                     {p.state === "disabled" ? <button type="button" data-testid="person-approve" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button> : null}
                     {p.state !== "pending" && p.email && !p.googleLinked ? <button type="button" data-testid="person-reset" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void makeReset(p.id)}>{tr("people.reset.title")}</button> : null}

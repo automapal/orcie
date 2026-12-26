@@ -75,6 +75,7 @@ ExecStart="${a.launcher}" watch
 ${Object.entries(env).map(([k, v]) => `Environment="${k}=${v}"`).join("\n")}
 Restart=always
 RestartSec=30
+TimeoutStopSec=45
 UMask=0077
 StandardOutput=append:${watchLog(d)}
 StandardError=append:${watchLog(d)}
