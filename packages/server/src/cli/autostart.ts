@@ -1,7 +1,7 @@
 // Autostart at login and the watchdog (docs/GAPS.md, Setup rows; the old Orcie's scripts/watchdog.sh, which had to be started
 // by hand in tmux). `orcie watch` keeps this install's server up; `orcie autostart on` has macOS run it at login, and again if
 // it ever exits (launchd KeepAlive). Side effects go through `Deps` and `AutostartDeps`, so the flows are tested with fakes.
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { down, imagesBuilding, namespaceFor, readPid, readSettings, stoppedMark, up, type Deps } from "./ops.js";
 import { runningAsBinary } from "./self-spawn.js";
@@ -324,9 +324,16 @@ export function launcherFrom(env: NodeJS.ProcessEnv, root: string, os: NodeJS.Pl
   binary: string | undefined = runningAsBinary() ? process.execPath : undefined): string {
   const l = env["ORCIE_LAUNCHER"];
   if (binary) {
+    // install.sh writes $dest unresolved, while process.execPath is resolved: compare real paths,
+    // so a symlink anywhere in the install path still finds the wrapper.
+    const real = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
     let text = "";
     try { if (l && l !== binary) text = readFileSync(l, "utf8"); } catch { /* no wrapper: the binary */ }
-    return text.startsWith("#!") && text.split("\n").includes(`exec "${binary}" "$@"`) ? l! : binary;
+    const runs = text.startsWith("#!") && text.split("\n").some((line) => {
+      const m = /^exec "(.+)" "\$@"$/.exec(line);
+      return m !== null && (m[1] === binary || real(m[1]!) === real(binary));
+    });
+    return runs ? l! : binary;
   }
   if (l && existsSync(l)) { try { if (readFileSync(l, "utf8").startsWith("#!")) return l; } catch { /* fall through */ } }
   // Windows has no bash: its launcher is the Node entry point (D121), run by launcherSpawn.
