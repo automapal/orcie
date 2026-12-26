@@ -44,6 +44,16 @@ export function toolsToHold(before: readonly ListedTool[] | undefined, after: re
   }).map((t) => t.name);
 }
 
+/**
+ * [automapal-orcie-be-3] §10.2: the tools to hold at write because a Refresh dropped them: listed before, annotated read, no label
+ * row. Ticks outlive a tool leaving the list, so without this a tool could come back changed at the next Refresh as a "new" tool
+ * and keep its read (and its members' default who) with no owner look.
+ */
+export function toolsGone(before: readonly ListedTool[] | undefined, after: readonly ListedTool[], rows: Readonly<Record<string, unknown>>): string[] {
+  const now = new Set(after.map((t) => t.name));
+  return (before ?? []).filter((t) => !now.has(t.name) && !Object.hasOwn(rows, t.name) && annotationLabel(t.annotations) === "read").map((t) => t.name);
+}
+
 /** A tick's default `who`: anyone who may talk to the agent for a read tool, owners only for a write tool. */
 export const defaultWho = (label: McpToolLabel): McpToolWho => (label === "read" ? "owners_and_members" : "owners");
 
