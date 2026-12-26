@@ -46,11 +46,15 @@ export function isForbiddenIp(ip: string): boolean {
   return g.every((x) => x === 0) || (g[0]! & 0xffc0) === 0xfe80 || (g[0]! & 0xff00) === 0xff00 || (g[0] === 0xfd00 && g[1] === 0x0ec2)
     || (g[0] === 0x2001 && g[1] === 0) || (g[0]! & 0xffc0) === 0xfec0;
 }
-/** Loopback or private (RFC 1918, CGNAT, ULA): where plain http is allowed. */
+/**
+ * Loopback or private (RFC 1918, CGNAT, ULA): where plain http is allowed. All of NAT64 local-use 64:ff9b:1::/48 is private:
+ * RFC 8215 lets an operator put the IPv4 at /48 or /56 too, where embedded() does not look. [automapal-orcie-fe-3]
+ */
 export function isPrivateIp(ip: string): boolean {
   const a = v4(ip);
   if (a) return a[0] === 127 || a[0] === 10 || a[0] === 172 && a[1]! >= 16 && a[1]! <= 31 || a[0] === 192 && a[1] === 168 || a[0] === 100 && a[1]! >= 64 && a[1]! <= 127;
   const g = groups(ip); if (!g) return false;
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true;
   const e = embedded(g); if (e) return isPrivateIp(e);
   return g.slice(0, 7).every((x) => x === 0) && g[7] === 1 || (g[0]! & 0xfe00) === 0xfc00;
 }
