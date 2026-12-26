@@ -3293,6 +3293,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           try { reconcileScopes(scopesBefore); } catch (e) { console.error("scope audit failed:", e instanceof Error ? e.message : "unknown error"); }
         });
       }
+      // D153 (QA-2 of 1305) [automapal-orcie-be-2]: a member's write can change a scoped owner's set too (a manager's hire under an
+      // agent that is a scoped owner's org node): audited the same way. Only read when someone is scoped.
+      if (hit && session && session.person.role !== "owner" && method !== "GET") {
+        const scopesBefore = scopedMap();
+        if (scopesBefore.size) res.once("finish", () => { try { reconcileScopes(scopesBefore); } catch (e) { console.error("scope audit failed:", e instanceof Error ? e.message : "unknown error"); } });
+      }
       // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
       // D136 (QA on 4d9fa55f): the home network sees the same route list, so a local-only, host-agent or hook route is a 404 there too.
       if ((pub || lan || ts) && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
@@ -6689,7 +6695,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const next = store.agents().map((a) => (a.id === id ? { ...a, org: { ...a.org, manager: m, managerPerson: "" } } : a));
             const after = scopeSet(psc, next), now = managedMap(), then = managedMap(next);
             const widens = [...then].some(([pid, ids]) => ids.some((x) => !(now.get(pid) ?? []).includes(x)));
-            if (widens || (m !== "" && !set.has(m)) || after.size !== set.size || [...set].some((x) => !after.has(x))) {
+            // QA-2 of 1305 [automapal-orcie-be-2]: nor may it put an agent into another scoped owner's group, which only a full owner's
+            // scope_confirm allows (a move under an agent that is someone else's org node keeps this owner's own set the same).
+            const sNow = scopedMap(), sThen = scopedMap(next);
+            const intoOther = [...sThen].some(([pid, ids]) => pid !== session!.person.id && ids.some((x) => !(sNow.get(pid) ?? []).includes(x)));
+            if (widens || intoOther || (m !== "" && !set.has(m)) || after.size !== set.size || [...set].some((x) => !after.has(x))) {
               audit.record({ kind: "owner.refused", agentId: id!, detail: `${key} (out of scope)` }, clock.now());
               return send(res, 403, { error: "that move takes an agent out of your part of the org, or into someone else's", code: "out_of_scope" });
             }
@@ -6739,7 +6749,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
           }
           // D153: a full owner's move that puts agents into a scoped owner's group needs the confirm of what each one gains, the same
-          // way (scope_confirm, with `confirmScope`). A scoped owner's own move was checked above: it never changes their set.
+          // way (scope_confirm, with `confirmScope`). A scoped owner's own move was checked above: it changes no scoped owner's set but
+          // to narrow another's.
           if (!psc && org?.manager !== undefined) {
             const next = store.agents().map((a) => (a.id === id ? { ...a, org: { ...a.org, ...org } } : a));
             const now = scopedMap(), then = scopedMap(next);
