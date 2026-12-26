@@ -18,6 +18,14 @@ const call = (who: Who | undefined, method: string, path: string, body?: unknown
 });
 const j = async (r: Response) => (await r.json()) as any;
 const sidOf = (r: Response) => (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+/** D153 slice 2: a change that widens a scope answers 409 scope_confirm first; this repeats it with the confirm it asks for. */
+const confirmed = async (who: Who, method: string, path: string, body: Record<string, unknown>) => {
+  const r = await call(who, method, path, body);
+  if (r.status !== 409) return r;
+  const b = await j(r);
+  expect(b.code).toBe("scope_confirm");
+  return call(who, method, path, { ...body, confirmScope: (b.agents as Array<{ id: string }>).map((a) => a.id) });
+};
 const whoOf = async (cookie: string): Promise<Who> => ({ cookie, csrf: (await j(await fetch(`${srv!.url}/api/session`, { headers: { cookie } }))).csrfToken });
 
 /**
@@ -40,7 +48,7 @@ async function world(scope?: (ids: Record<string, string>) => unknown) {
   const outV = await j(await call(owner, "POST", "/api/vault", { service: "svc-out", account: "b@example.com", secret: "s3cret-out-value", url: "https://out.example/signin" }));
   const ids = { lead: lead.id, ann: ann.id, bo: bo.id, out: out.id, inV: inV.id, outV: outV.id };
   const ownerScope = scope ? scope(ids) : { agents: [], orgNodes: [lead.id], vault: [inV.id] };
-  const made = await call(owner, "POST", "/api/invite-links", { role: "owner", ownerScope });
+  const made = await confirmed(owner, "POST", "/api/invite-links", { role: "owner", ownerScope });
   expect(made.status).toBe(201);
   const t = String((await j(made)).url).split("/join/")[1]!;
   const joined = await call(undefined, "POST", `/api/join/${t}/password`, { email: "max@example.com", password: PW });
@@ -73,7 +81,7 @@ describe("D153 a scoped owner's routes", () => {
 
   it("routes not on the allowlist are 403 full_owner_only for a scoped owner and still work for a full owner", async () => {
     const w = await world();
-    for (const [m, p] of [["GET", "/api/people"], ["GET", "/api/audit"], ["GET", "/api/usage"], ["POST", "/api/invite-links"], ["POST", "/api/vault"], ["DELETE", `/api/vault/${w.ids.inV}`]] as const) {
+    for (const [m, p] of [["GET", "/api/people"], ["GET", "/api/audit"], ["GET", "/api/exports"], ["POST", "/api/invite-links"], ["POST", "/api/vault"], ["DELETE", `/api/vault/${w.ids.inV}`]] as const) {
       const r = await call(w.max, m, p, m === "GET" || m === "DELETE" ? undefined : {});
       expect([m, p, r.status, (await j(r)).code]).toEqual([m, p, 403, "full_owner_only"]);
     }
@@ -154,7 +162,7 @@ describe("D153 a scoped owner's routes", () => {
     expect((await j(await call(w.owner, "POST", "/api/invite-links", { role: "owner", ownerScope: { agents: ["nope"], orgNodes: [], vault: [] } }))).code).toBe("bad_scope");
     expect((await j(await call(w.owner, "POST", "/api/invite-links", { role: "owner", ownerScope: { agents: [], orgNodes: [], vault: ["nope"] } }))).code).toBe("bad_scope");
     expect((await j(await call(w.owner, "POST", "/api/invite-links", { role: "member", ownerScope: { agents: [], orgNodes: [], vault: [] } }))).code).toMatch(/bad_scope|bad_link|bad_grants/);
-    const set = await call(w.owner, "PATCH", `/api/people/${w.maxId}`, { ownerScope: { agents: [w.ids.out], orgNodes: [], vault: [] } });
+    const set = await confirmed(w.owner, "PATCH", `/api/people/${w.maxId}`, { ownerScope: { agents: [w.ids.out], orgNodes: [], vault: [] } });
     expect(set.status).toBe(200);
     expect((await j(set)).ownerScope).toEqual({ agents: [w.ids.out], orgNodes: [], vault: [] });
     // D153 UI [automapal-orcie-fe-2]: People lists a scoped co-owner's scope, and nothing for a full owner.
@@ -164,7 +172,7 @@ describe("D153 a scoped owner's routes", () => {
     expect((await call(w.max, "GET", `/api/agents/${w.ids.out}/limits`)).status).toBe(200);
     expect((await call(w.max, "GET", `/api/agents/${w.ids.ann}/limits`)).status).toBe(404);
     expect((await call(w.max, "PATCH", `/api/people/${w.maxId}`, { ownerScope: null })).status).toBe(403);
-    const cleared = await call(w.owner, "PATCH", `/api/people/${w.maxId}`, { ownerScope: null });
+    const cleared = await confirmed(w.owner, "PATCH", `/api/people/${w.maxId}`, { ownerScope: null });
     expect((await j(cleared)).ownerScope).toBeNull();
     expect((await listed()).find((p) => p.id === w.maxId).ownerScope).toBeUndefined();
     expect((await call(w.max, "GET", "/api/people")).status).toBe(200);
@@ -173,17 +181,17 @@ describe("D153 a scoped owner's routes", () => {
   it("editing a scoped owner invite keeps its scope unless the edit sends a new one or null", async () => {
     const w = await world();
     const scope = { agents: [], orgNodes: [w.ids.lead], vault: [w.ids.inV] };
-    const made = await call(w.owner, "POST", "/api/invites", { email: "zoe@example.com", role: "owner", ownerScope: scope });
+    const made = await confirmed(w.owner, "POST", "/api/invites", { email: "zoe@example.com", role: "owner", ownerScope: scope });
     expect(made.status).toBe(201);
     const iid = (await j(made)).id as string;
     const stored = async () => ((await j(await call(w.owner, "GET", "/api/invites"))).invites as any[]).find((i) => i.id === iid).grants.ownerScope ?? null;
     expect((await call(w.owner, "PUT", `/api/invites/${iid}`, { role: "owner" })).status).toBe(200);
     expect(await stored()).toEqual(scope);
     const other = { agents: [w.ids.out], orgNodes: [], vault: [] };
-    expect((await call(w.owner, "PUT", `/api/invites/${iid}`, { role: "owner", ownerScope: other })).status).toBe(200);
+    expect((await confirmed(w.owner, "PUT", `/api/invites/${iid}`, { role: "owner", ownerScope: other })).status).toBe(200);
     expect(await stored()).toEqual(other);
     expect((await j(await call(w.owner, "PUT", `/api/invites/${iid}`, { role: "owner", ownerScope: { agents: ["nope"] } }))).code).toBe("bad_scope");
-    expect((await call(w.owner, "PUT", `/api/invites/${iid}`, { role: "owner", ownerScope: null })).status).toBe(200);
+    expect((await confirmed(w.owner, "PUT", `/api/invites/${iid}`, { role: "owner", ownerScope: null })).status).toBe(200);
     expect(await stored()).toBeNull();
   });
 

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SUDO_CAPS, SUDO_LABEL } from "./sudo-policy.js";
 import { isValidId } from "@orcie/contract";
-import type { BrowserOff, BrowserLiveStream, ConnectorStartSpec, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
+import { ContainersLeftRunning, type BrowserOff, type BrowserLiveStream, type ConnectorStartSpec, type ContainerInfo, type ContainerRuntime, type ContainerSpec } from "../ports.js";
 import { createDisks, type DiskEvent } from "./agent-disks.js";
 import { runProbe } from "./docker-probe.js";
 import { dockerMountKey, hostPathOk, hostPlatform, type Platform } from "./platform.js";
@@ -1109,32 +1109,62 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     async stopAll() {
       // Selected by our label only (D34). Each is acted on by id, and the label is checked again on the id.
       const r = await exec(["ps", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
-      if (r.code !== 0) return 0;
+      // #351 QA [automapal-orcie-be-4]: a failed listing or stop is reported (ContainersLeftRunning), never returned as 0.
+      if (r.code !== 0) throw new ContainersLeftRunning(0, undefined);
       // #351 [automapal-orcie-be-2]: all at once, so shutdown takes one stop grace (10 s), not one per agent.
       const ids = [...new Set(r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x)))];
-      const done = await Promise.all(ids.map(async (id) => {
+      // #1297 [automapal-orcie-be-4]: one that is gone by the time it is checked or stopped (exited with --rm) is not running, so not left.
+      const gone = (x: { stderr: string }) => /no such container/i.test(x.stderr);
+      const done = await Promise.all(ids.map(async (id): Promise<"stopped" | "left" | "foreign" | "gone"> => {
         const l = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}`, id]);
-        if (l.code !== 0 || l.stdout.trim() !== opts.workspaceId) return false;
-        return (await exec(["stop", id])).code === 0;
+        if (l.code !== 0) return gone(l) ? "gone" : "left"; // listed by our label but not checked: not stopped, so counted as left running
+        if (l.stdout.trim() !== opts.workspaceId) return "foreign";
+        const st = await exec(["stop", id]);
+        return st.code === 0 ? "stopped" : gone(st) ? "gone" : "left";
       }));
-      return done.filter(Boolean).length;
+      const stopped = done.filter((x) => x === "stopped").length, left = done.filter((x) => x === "left").length;
+      if (left > 0) throw new ContainersLeftRunning(stopped, left);
+      return stopped;
     },
     async removeWorkspace(o) {
       // By our label only (D34), each object checked again by id before it is removed; never --force on volumes or networks.
-      const out = { containers: 0, networks: 0, volumes: 0 };
+      const out: { containers: number; networks: number; volumes: number; left?: string[] } = { containers: 0, networks: 0, volumes: 0 };
+      const left: string[] = [];
       const ids = async (kind: "ps" | "network" | "volume") => {
         const args = kind === "ps" ? ["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}}"] : [kind, "ls", "--filter", `label=${label}`, "--format", kind === "volume" ? "{{.Name}}" : "{{.ID}}"];
         const r = await exec(args);
         // #190 [automapal-orcie-be-2]: Docker missing or stopped must not read as "none of ours": the container list failing
         // throws, so a caller says Docker didn't answer instead of "removed 0" (and uninstall --purge names what is left).
         if (r.code !== 0 && kind === "ps") throw new Error("docker didn't answer");
-        return r.code === 0 ? r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(x)) : [];
+        // 1290 follow-up [automapal-orcie-be-4]: a network or volume list that fails is "not listed", not "none of ours".
+        if (r.code !== 0) { left.push(`the ${kind}s (Docker didn't list them)`); return []; }
+        return r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(x));
       };
-      const labelOf = async (kind: "container" | "network" | "volume", id: string) =>
-        (await exec([kind, "inspect", "--format", `{{index ${kind === "container" ? ".Config.Labels" : ".Labels"} "${WORKSPACE_LABEL}"}}`, id])).stdout.trim();
-      for (const id of await ids("ps")) if (await labelOf("container", id) === opts.workspaceId && (await exec(["rm", "--force", id])).code === 0) out.containers++;
-      for (const id of await ids("network")) if (await labelOf("network", id) === opts.workspaceId && (await exec(["network", "rm", id])).code === 0) out.networks++;
-      if (o?.volumes !== false) for (const id of await ids("volume")) if (await labelOf("volume", id) === opts.workspaceId && (await exec(["volume", "rm", id])).code === 0) out.volumes++;
+      // 1312 nit [automapal-orcie-be-4]: "No such …" means it went away between the list and this call: gone, not left.
+      const gone = (x: { stderr?: string }) => /no such/i.test(x.stderr ?? "");
+      // undefined: inspect failed, so it is listed under our label but unchecked; it stays and is counted as left.
+      // null: Docker says it no longer exists.
+      const labelOf = async (kind: "container" | "network" | "volume", id: string) => {
+        const r = await exec([kind, "inspect", "--format", `{{index ${kind === "container" ? ".Config.Labels" : ".Labels"} "${WORKSPACE_LABEL}"}}`, id]);
+        return r.code === 0 ? r.stdout.trim() : gone(r) ? null : undefined;
+      };
+      const sweep = async (kind: "container" | "network" | "volume", list: "ps" | "network" | "volume", rm: (id: string) => string[]) => {
+        let removed = 0; let kept = 0;
+        for (const id of await ids(list)) {
+          const l = await labelOf(kind, id);
+          if (l === null) continue; // gone already
+          if (l !== undefined && l !== opts.workspaceId) continue; // another namespace's, or no label: not ours
+          if (l === undefined) { kept++; continue; }
+          const r = await exec(rm(id));
+          if (r.code === 0) removed++; else if (!gone(r)) kept++;
+        }
+        if (kept) left.push(`${kept} ${kind}${kept === 1 ? "" : "s"}`);
+        return removed;
+      };
+      out.containers = await sweep("container", "ps", (id) => ["rm", "--force", id]);
+      out.networks = await sweep("network", "network", (id) => ["network", "rm", id]);
+      if (o?.volumes !== false) out.volumes = await sweep("volume", "volume", (id) => ["volume", "rm", id]);
+      if (left.length) out.left = left;
       return out;
     },
     async remove(agentId) {

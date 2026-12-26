@@ -280,6 +280,8 @@ describe("D125 a manager's DM turn", () => {
 
 describe("D125 the member walk, run as a manager", () => {
   const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents",
+    // #1317: limits and autonomy for a managed agent, lower only (d125-manager-limits.test.ts).
+    "GET /api/agents/:id/limits", "PUT /api/agents/:id/limits", "PUT /api/agents/:id/autonomy",
     // #1317: the self-edit reads and reject for a managed agent (d125-manager-self-edit.test.ts).
     "GET /api/agents/:id/profile/history", "GET /api/agents/:id/runbooks", "GET /api/agents/:id/runbooks/:name", "GET /api/agents/:id/proposals", "POST /api/agents/:id/proposals/:pid/reject"]);
   const OPEN = new Set(["public", "health", "session"]);
