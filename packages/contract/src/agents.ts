@@ -508,7 +508,26 @@ export type ConnectorFailedCode = (typeof CONNECTOR_FAILED_CODES)[number];
 export const MCP_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "bad_name", "not_found", "connector_unknown", "tool_unknown"] as const;
 export type McpErrorCode = (typeof MCP_ERROR_CODES)[number];
 /** A tool from a connector's last Refresh. The annotations are the connector's hints: shown, never used for gating. */
-export interface McpToolView { readonly name: string; readonly description?: string; readonly annotations?: Readonly<Record<string, boolean>> }
+export interface McpToolView {
+  readonly name: string; readonly description?: string; readonly annotations?: Readonly<Record<string, boolean>>;
+  /**
+   * #1364 §10.2: the effective label (an owner's override, else the default from the annotations or the OpenAPI method; unknown is
+   * write) and where it came from. Absent from a server without labels. [automapal-orcie-fe-2]
+   */
+  readonly label?: McpToolLabel; readonly labelSource?: McpToolLabelSource;
+}
+/** #1364 §10.2: a connector tool's label. Annotations only pick the default; doubt is `write`. */
+export const MCP_TOOL_LABELS = ["read", "write"] as const;
+export type McpToolLabel = (typeof MCP_TOOL_LABELS)[number];
+export const MCP_TOOL_LABEL_SOURCES = ["annotation", "owner", "openapi"] as const;
+export type McpToolLabelSource = (typeof MCP_TOOL_LABEL_SOURCES)[number];
+/** #1364 §10.2: PUT /api/mcp-connectors/:name/tools/:tool/label, owner only, CSRF, audited connector.label_changed. */
+export interface SetToolLabelBody { readonly label: McpToolLabel }
+/** #1364 §10.2: who may trigger a ticked tool: owners only, or owners and members. Default: everyone for read, owners for write. */
+export const MCP_TOOL_WHO = ["owners", "owners_and_members"] as const;
+export type McpToolWho = (typeof MCP_TOOL_WHO)[number];
+/** #1364 §10.2: one ticked tool in the new shape. `approval` is slice 2; a tick without it gets the server's default. */
+export interface AgentMcpTick { readonly name: string; readonly who: McpToolWho; readonly approval?: "never" | "always" }
 /** A connector the owner connected (Refresh): its host, which header takes which vault entry, and its tools. */
 export interface McpConnectorView {
   readonly name: string; readonly host: string; readonly headers: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly tools: readonly McpToolView[]; readonly refreshedAt: string;
@@ -678,8 +697,8 @@ export function argSecretValues(args: readonly string[], opts: HideArgSecretsOpt
   });
   return [...new Set(out.filter((v) => v.length >= ARG_VALUE_MIN && v !== ARG_HIDDEN))].sort((x, y) => y.length - x.length);
 }
-/** One server and the tools ticked on it for an agent. */
-export interface AgentMcpPick { readonly server: string; readonly tools: readonly string[] }
+/** One server and the tools ticked on it for an agent. #1364 §10.2: a tick is a name (old shape) or `{name, who, approval}`. */
+export interface AgentMcpPick { readonly server: string; readonly tools: readonly (string | AgentMcpTick)[] }
 /** GET /api/local/mcp?agentId=…&folder=… (owner, second step): what was found, what is connected, and the agent's ticks (with agentId). */
 export interface LocalMcpView { readonly servers: readonly McpServerView[]; readonly connectors: readonly McpConnectorView[]; readonly picked?: readonly AgentMcpPick[] }
 /** PUT /api/agents/:id/mcp-connectors, owner, second step, CSRF. Closed body: the agent's whole pick (empty removes it). Every tool starts unticked. */

@@ -11,8 +11,8 @@ import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normal
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
-import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
-import type { AgentMcpPick, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
+import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, MCP_TOOL_LABEL_SOURCES, MCP_TOOL_WHO, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
+import type { AgentMcpPick, AgentMcpTick, McpToolLabel, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, McpConnectorAuth, PatchMcpConnectorBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
@@ -583,15 +583,30 @@ function mcpPicksOf(v: unknown): AgentMcpPick[] {
     const c = x as { server?: unknown; tools?: unknown } | null;
     if (!c || typeof c.server !== "string" || c.server === "" || seen.has(c.server)) return [];
     seen.add(c.server);
-    return [{ server: c.server, tools: [...new Set(strList(c.tools))] }];
+    return [{ server: c.server, tools: mcpTicksOf(c.tools) }];
+  });
+}
+/** #1364 §10.2 [automapal-orcie-fe-2]: ticks in either shape (a name, or `{name, who, approval}`), each name once. */
+function mcpTicksOf(v: unknown): (string | AgentMcpTick)[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  return v.flatMap((x): (string | AgentMcpTick)[] => {
+    if (typeof x === "string") { if (seen.has(x)) return []; seen.add(x); return [x]; }
+    const t = x as { name?: unknown; who?: unknown; approval?: unknown } | null;
+    const who = codeIn(MCP_TOOL_WHO, t?.who);
+    if (!t || typeof t.name !== "string" || t.name === "" || seen.has(t.name) || !who) return [];
+    seen.add(t.name);
+    return [{ name: t.name, who, ...(t.approval === "never" || t.approval === "always" ? { approval: t.approval } : {}) }];
   });
 }
 function mcpToolOf(x: unknown): McpToolView | undefined {
-  const t = x as { name?: unknown; description?: unknown; annotations?: unknown } | null;
+  const t = x as { name?: unknown; description?: unknown; annotations?: unknown; label?: unknown; labelSource?: unknown } | null;
   if (!t || typeof t.name !== "string" || t.name === "") return undefined;
   const a = t.annotations && typeof t.annotations === "object" && !Array.isArray(t.annotations)
     ? Object.fromEntries(Object.entries(t.annotations as Record<string, unknown>).filter((e): e is [string, boolean] => typeof e[1] === "boolean")) : undefined;
-  return { name: t.name, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}), ...(a && Object.keys(a).length ? { annotations: a } : {}) };
+  const label = codeIn(MCP_TOOL_LABELS, t.label), labelSource = codeIn(MCP_TOOL_LABEL_SOURCES, t.labelSource);
+  return { name: t.name, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}), ...(a && Object.keys(a).length ? { annotations: a } : {}),
+    ...(label ? { label } : {}), ...(label && labelSource ? { labelSource } : {}) };
 }
 /**
  * A connected connector as the page may show it: its host only, header names mapped to vault entry ids, never a value.
@@ -2284,6 +2299,18 @@ export class Api {
     const body: SetAgentMcpBody = { connectors: connectors.map((c) => ({ server: c.server, tools: [...c.tools] })) };
     const r = await this.call<{ connectors?: unknown } | null>("PUT", `/api/agents/${Api.id(agentId)}/mcp-connectors`, body);
     return mcpPicksOf(r?.connectors);
+  }
+  /**
+   * #1364 §10.2 [automapal-orcie-fe-2]: an owner sets a connector tool's label for every agent; it wins over later annotations.
+   * The answer is the tool as now labelled; a server that answers 204 (or anything unreadable) gets the label as sent, by an owner.
+   */
+  async setToolLabel(server: string, tool: string, label: McpToolLabel): Promise<McpToolView> {
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(server) || tool === "" || tool.length > 128) throw new ApiError(400, "bad_name");
+    if (!MCP_TOOL_LABELS.includes(label)) throw new ApiError(400, "bad_body");
+    const body: SetToolLabelBody = { label };
+    const r = await this.call<unknown>("PUT", `/api/mcp-connectors/${encodeURIComponent(server)}/tools/${encodeURIComponent(tool)}/label`, body);
+    const got = r === null || r === undefined ? undefined : mcpToolOf(r);
+    return got?.name === tool && got.label ? got : { name: tool, label, labelSource: "owner" };
   }
   /**
    * D71: the owner's sudo switch for one agent. An agent with sudo keeps its password grants (#455).
