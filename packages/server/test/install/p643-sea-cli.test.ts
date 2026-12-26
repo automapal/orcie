@@ -52,9 +52,26 @@ describe("self-spawn: how Orcie starts its own scripts", () => {
 });
 
 describe("autostart's launcher in the binary", () => {
-  it("is the binary itself (its units run `<binary> watch`), whatever ORCIE_LAUNCHER says", () => {
+  it("is the binary itself (its units run `<binary> watch`) when no wrapper of install.sh runs it", () => {
     expect(launcherFrom({}, "/r", "linux", "/opt/orcie/orcie-server-linux-x64")).toBe("/opt/orcie/orcie-server-linux-x64");
     expect(launcherFrom({ ORCIE_LAUNCHER: "/x/orcie" }, "/r", "darwin", "/opt/orcie/orcie")).toBe("/opt/orcie/orcie");
+  });
+  // Commander's --server run on dbd276b0: the unit ran `<releases/9.9.9/orcie> watch`, so after `orcie upgrade --version 9.9.10`
+  // its restart started 9.9.9 again. The wrapper (/usr/local/bin/orcie) is what an upgrade repoints. [automapal-orcie-be-4]
+  it("is install.sh's wrapper when it runs this binary, so a restart after an upgrade runs the new release", () => {
+    const d = mkdtempSync(join(tmpdir(), "orcie-launcher-"));
+    try {
+      const bin = join(d, "releases/9.9.9/orcie"), wrapper = join(d, "orcie");
+      const write = (target: string) => writeFileSync(wrapper, `#!/bin/sh\nORCIE_LAUNCHER="${wrapper}"; export ORCIE_LAUNCHER\nexec "${target}" "$@"\n`);
+      write(bin);
+      expect(launcherFrom({ ORCIE_LAUNCHER: wrapper }, "/r", "linux", bin)).toBe(wrapper);
+      // A wrapper of another install, or one that is not a script, is not this binary's: the binary.
+      write(join(d, "releases/1.0.0/orcie"));
+      expect(launcherFrom({ ORCIE_LAUNCHER: wrapper }, "/r", "linux", bin)).toBe(bin);
+      writeFileSync(wrapper, `exec "${bin}" "$@"\n`);
+      expect(launcherFrom({ ORCIE_LAUNCHER: wrapper }, "/r", "linux", bin)).toBe(bin);
+      expect(launcherFrom({ ORCIE_LAUNCHER: join(d, "missing") }, "/r", "linux", bin)).toBe(bin);
+    } finally { rmSync(d, { recursive: true, force: true }); }
   });
   it("is unchanged out of the binary", () => {
     expect(launcherFrom({}, "/r", "linux", undefined)).toBe(join("/r", "orcie"));
