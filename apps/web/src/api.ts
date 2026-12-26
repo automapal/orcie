@@ -516,6 +516,8 @@ export const OPENAPI_OPS_REASONS = ["too_many_picked", "unknown_operation", "uns
 export type OpenApiOpsReason = (typeof OPENAPI_OPS_REASONS)[number];
 /** At most this many operations are imported into one connector (the server's OPENAPI_LIMITS.picked). */
 export const OPENAPI_PICK_MAX = 100;
+/** #1364 [automapal-orcie-fe-3]: the server reads a spec of at most 2 MB (OPENAPI_LIMITS.specBytes); a bigger file isn't sent. */
+export const OPENAPI_SPEC_MAX_BYTES = 2 * 1024 * 1024;
 
 /** #1017: the reasons a code-host grant to an agent with sudo is refused (proto vault.proto, token_scope). */
 export const TOKEN_SCOPE_REASONS = [...GITLAB_SUDO_CHECKS.filter((c) => c !== "ok"), "not_allowed"] as const;
