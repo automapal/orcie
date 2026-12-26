@@ -253,18 +253,21 @@ export function JoinPage({ api, token, outcome, onSignedIn }: { api: Pick<Api, "
   return (
     <main className="signed-out join-page" data-testid="join-page">
       <p className="so-brand"><Logo />Orcie</p>
-      {info === null ? <p className="so-lead" data-testid="join-loading">{tr("join.loading")}</p>
-        : info === undefined ? <>
-          <h1>{tr("join.unknown.title")}</h1>
-          <p className="so-lead" data-testid="join-unknown">{tr("join.unknown.lead")}</p>
-        </> : <>
+      {info === undefined ? <h1>{tr("join.unknown.title")}</h1> : null}
+      {/* #413 [automapal-orcie-fe-4]: one status region that stays in the page from the first render, so a screen reader hears
+          the link turn out not to work (the loading line used to be swapped for the answer without a word). */}
+      <div role="status" data-testid="join-status">
+        {info === null ? <p className="so-lead" data-testid="join-loading">{tr("join.loading")}</p>
+          : info === undefined ? <p className="so-lead" data-testid="join-unknown">{tr("join.unknown.lead")}</p> : null}
+      </div>
+      {info ? <>
           <h1 data-testid="join-title">{name ? rich(tr("join.title.named"), { name: <span className="join-name">{name}</span> }) : tr("join.title")}</h1>
           {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{tr(OUTCOME_KEY[outcome])}</p> : null}
           <p className="so-lead">{tr("join.lead")}</p>
           <p><a className="google-signin" data-testid="join-google" rel="noreferrer" href={`/api/auth/google/start?join=${encodeURIComponent(token)}`}>{tr("signin.google")}</a></p>
           <p className="admin-sub" data-testid="join-note">{tr("join.note")}</p>
           {onSignedIn ? <PasswordJoinForm api={api} token={token} kind={info.kind} onSignedIn={onSignedIn} /> : null}
-        </>}
+        </> : null}
     </main>
   );
 }

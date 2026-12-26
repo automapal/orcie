@@ -26,6 +26,8 @@ export interface AgentContainers {
   token(agentId: string): string | undefined;
   /** Where an agent's CPU and memory come from, asked at every start so a recreated container keeps its limits (D33). */
   useLimits(limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined): void;
+  /** #190 [automapal-orcie-be-4]: stops every agent container of this install when the server stops; storage stays. */
+  stopAll?(): Promise<number>;
   /** Whether an agent of this provider can be started here at all: Claude always, any other only with its image (P1). */
   canRun?(providerId: string): boolean;
   /** The agent's provider (fixed at the hire), asked at every start: it picks the image (P1). */
@@ -174,6 +176,7 @@ export function createAgentContainers(opts: {
     return img;
   };
   const api: AgentContainers = {
+    stopAll: () => opts.runtime.stopAll(),
     token,
     useLimits(fn) { limitsFor = fn; },
     useSudo(fn) { sudoFor = fn; },

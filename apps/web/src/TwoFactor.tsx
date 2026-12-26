@@ -92,7 +92,7 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
           </>
         )}
         {error ? <p className="error" role="alert" id={errId} data-testid="twofa-error">{error}</p> : null}
-        <button type="submit" data-testid="twofa-submit" disabled={!ready || busy}>{busy ? tr("twofa.checking") : tr("twofa.continue")}</button>
+        <button type="submit" data-testid="twofa-submit" disabled={!ready} aria-disabled={busy || undefined}>{busy ? tr("twofa.checking") : tr("twofa.continue")}</button>
         <button type="button" className="link" data-testid="twofa-switch" onClick={() => { setUseRecovery((v) => !v); setError(undefined); }}>
           {useRecovery ? tr("twofa.verify.useApp") : tr("twofa.verify.useRecovery")}
         </button>
@@ -154,7 +154,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
     finally { setBusy(false); }
   }
   async function start() {
-    if (needsSetupCode && setupCode.trim().length === 0) return;
+    if (busy || (needsSetupCode && setupCode.trim().length === 0)) return;
     const s = await run(() => api.twoFactorEnroll(setupCode), (err) =>
       err instanceof ApiError && err.status === 429 ? tooManySetupCodes(err.retryAfter) : twoFactorErrorText(err));
     setSetupCode("");
@@ -209,7 +209,10 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
               </>
             ) : null}
             {error ? <p className="error" role="alert" id={errId} data-testid="twofa-error">{error}</p> : null}
-            <button type="button" data-testid="twofa-start" disabled={busy || (needsSetupCode && setupCode.length === 0)} onClick={() => void start()}>{busy ? tr("twofa.enroll.starting") : tr("twofa.enroll.start")}</button>
+            {/* #413 [automapal-orcie-fe-4]: busy buttons are aria-disabled, not disabled, so focus stays on them (a disabled
+                button drops it to the page); without a setup-code field, Start is where focus comes back and the error describes it. */}
+            <button type="button" data-testid="twofa-start" disabled={needsSetupCode && setupCode.length === 0} aria-disabled={busy || undefined}
+              aria-describedby={!needsSetupCode ? errorId : undefined} onClick={() => void start()}>{busy ? tr("twofa.enroll.starting") : tr("twofa.enroll.start")}</button>
             {onCancel && !required ? <button type="button" className="link" data-testid="twofa-cancel" onClick={onCancel}>{embedded ? tr("twofa.enroll.cancel") : tr("twofa.enroll.notNow")}</button> : null}
           </>
         ) : null}
@@ -224,7 +227,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
             <p>{tr("twofa.enroll.scanThen")}</p>
             <CodeInput value={code} onChange={setCode} autoFocus={false} errorId={errorId} />
             {error ? <p className="error" role="alert" id={errId} data-testid="twofa-error">{error}</p> : null}
-            <button type="submit" data-testid="twofa-confirm" disabled={code.length !== 6 || busy}>{busy ? tr("twofa.checking") : tr("twofa.enroll.turnOn")}</button>
+            <button type="submit" data-testid="twofa-confirm" disabled={code.length !== 6} aria-disabled={busy || undefined}>{busy ? tr("twofa.checking") : tr("twofa.enroll.turnOn")}</button>
           </form>
         ) : null}
         {step === "codes" ? (

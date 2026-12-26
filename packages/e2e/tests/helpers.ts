@@ -1,7 +1,7 @@
 import http from "node:http";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import type { SessionBody } from "@orcie/contract";
 
 export const PORT = process.env.ORCIE_PORT ?? "8088";
@@ -65,3 +65,20 @@ export function raw(method: string, path: string, headers: Record<string, string
 
 export const isHtml = (r: Raw) => String(r.headers["content-type"] ?? "").toLowerCase().includes("text/html");
 export const DENIED = [401, 403, 404];
+
+/** Rooms left unread carry a hidden "N unread" text in their row; the test API can't make a room unread for the owner, so the
+ *  last row is cloned n times with that text [automapal-orcie-be-3] (#5429: a full run left 4952 px of page below the window). */
+export async function unreadRows(page: Page, n: number): Promise<void> {
+  await expect(page.getByTestId("conversation-item").first()).toBeAttached(); // hidden on a phone while a chat is open
+  await page.evaluate((n) => {
+    const li = [...document.querySelectorAll('.sidebar [data-testid="conversation-item"]')].at(-1)!.closest("li")!;
+    for (let i = 0; i < n; i++) {
+      const copy = li.cloneNode(true) as HTMLElement;
+      const row = copy.querySelector("button")!;
+      row.dataset.unread = "true";
+      row.querySelectorAll(".badge, .sr-only").forEach((e) => e.remove());
+      row.insertAdjacentHTML("beforeend", '<span class="badge" aria-hidden="true">3</span><span class="sr-only" data-testid="row-unread-sr">, 3 unread</span>');
+      li.parentElement!.appendChild(copy);
+    }
+  }, n);
+}

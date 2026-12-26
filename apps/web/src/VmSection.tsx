@@ -166,17 +166,24 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
   if (!s) return loaded ? null : <p className="admin-sub" role="status" data-testid="vm-loading">{tr("common.loading")}</p>;
   const d = s.detail;
   const changed = d !== undefined && want !== undefined && !sameSize(want, startSize(d.vm));
+  // #257 [automapal-orcie-frontend]: a refusal (or the last failed resize) describes the button it is about, and a status line
+  // says "Resizing…" while the request is out (Restart and resize keeps focus, aria-disabled).
+  const failed = !restarting && s.state === "failed" && !note;
+  const noteErr = note && !note.ok ? `${id}-note` : "";
+  const nowWhy = noteErr || undefined;
+  const resizeWhy = [!changed || restarting ? `${id}-why` : "", noteErr, failed ? `${id}-failed` : ""].filter(Boolean).join(" ") || undefined;
   return (
     <section className="pair-section" data-testid="vm-section" aria-labelledby={`${id}-heading`}>
       <h2 id={`${id}-heading`}>{tr("settings.vm.heading")}</h2>
       <p className="admin-sub">{tr("settings.vm.lead", { free: gib(s.diskFreeGiB) })}</p>
       <VmWarnings status={s} />
+      <p className="sr-only" role="status" data-testid="vm-status">{busy ? tr("settings.vm.resizing") : ""}</p>
       {restarting ? (
         <p className="admin-ok" role="status" tabIndex={-1} data-testid="vm-restarting">{slow
           ? <>{tr("settings.vm.stillRestarting")} <button type="button" className="link" data-testid="vm-retry" onClick={() => { startedAt.current = Date.now(); setSlow(false); focusAfter({ testid: "vm-restarting" }); void load(); }}>{tr("settings.vm.checkAgain")}</button></>
           : tr("settings.vm.restarting")}</p>
-      ) : s.state === "failed" && !note ? <p className="error" role="alert" data-testid="vm-failed">{s.reason ? tr("settings.vm.lastFailedReason", { reason: s.reason }) : tr("settings.vm.lastFailed")}</p> : null}
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="vm-note">{note.text}</p> : null}
+      ) : s.state === "failed" && !note ? <p className="error" role="alert" id={`${id}-failed`} data-testid="vm-failed">{s.reason ? tr("settings.vm.lastFailedReason", { reason: s.reason }) : tr("settings.vm.lastFailed")}</p> : null}
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} id={`${id}-note`} data-testid="vm-note">{note.text}</p> : null}
       {!d ? null : (
         <>
           <dl className="vm-facts" data-testid="vm-facts">
@@ -199,13 +206,13 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
                     ? <ul id={`${id}-stops`} data-testid="vm-also-stops">{d.alsoStops.map((x) => <li key={`${x.kind}:${x.name}`}>{alsoStopsText(x)}</li>)}</ul>
                     : <p id={`${id}-stops`} data-testid="vm-also-stops-none">{tr("settings.vm.nothingElse")}</p>}
                   <div className="row">
-                    <button type="button" className="primary" data-testid="vm-resize-now" aria-disabled={busy} onClick={() => void resize()}>{tr(busy ? "settings.vm.resizing" : "settings.vm.restartResize")}</button>
+                    <button type="button" className="primary" data-testid="vm-resize-now" aria-disabled={busy} aria-describedby={nowWhy} onClick={() => void resize()}>{tr(busy ? "settings.vm.resizing" : "settings.vm.restartResize")}</button>
                     <button type="button" data-testid="vm-resize-cancel" aria-disabled={busy} onClick={keep}>{tr("common.cancel")}</button>
                   </div>
                 </div>
               ) : (
                 <div className="row">
-                  <button type="button" data-testid="vm-resize" aria-disabled={!changed || restarting} aria-describedby={!changed || restarting ? `${id}-why` : undefined} onClick={() => { if (changed && !restarting) ask(); }}>{tr("settings.vm.resize")}</button>
+                  <button type="button" data-testid="vm-resize" aria-disabled={!changed || restarting} aria-describedby={resizeWhy} onClick={() => { if (changed && !restarting) ask(); }}>{tr("settings.vm.resize")}</button>
                   {!changed || restarting ? <span className="admin-sub" id={`${id}-why`} data-testid="vm-resize-why">{tr(restarting ? "settings.vm.resizeWhy.restarting" : "settings.vm.resizeWhy.same")}</span> : null}
                 </div>
               )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useFocusOnOpen } from "./focusOnOpen";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { InlineConfirm } from "./InlineConfirm";
@@ -18,14 +18,21 @@ type RoomOpt = { id: string; title: string };
 function ResetLink({ url, onDone }: { url: string; onDone: () => void }) {
   const tr = useT();
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
+  // [automapal-orcie-fe-3] Lead #370: cleared first, so a second Copy is read out again; a failed copy puts focus in the link,
+  // selected, as its message asks.
+  const field = useRef<HTMLInputElement>(null);
+  function copy() {
+    setCopied("");
+    copyText(url).then(() => setCopied("ok"), () => { field.current?.focus(); field.current?.select(); setCopied("fail"); });
+  }
   return (
     <div className="link-made person-reset-made" data-testid="person-reset-made">
       <label><strong>{tr("people.reset.title")}</strong>
-        <input className="person-reset-url" data-testid="person-reset-url" type="text" readOnly value={url} spellCheck={false} autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
+        <input ref={field} className="person-reset-url" data-testid="person-reset-url" type="text" readOnly value={url} spellCheck={false} autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
       </label>
       <p className="admin-sub" data-testid="person-reset-once">{tr("people.reset.once")}</p>
       <div className="req-options">
-        <button type="button" className="primary" data-testid="person-reset-copy" onClick={() => { void Promise.resolve().then(() => copyText(url)).then(() => setCopied("ok"), () => setCopied("fail")); }}>{tr("common.copy")}</button>
+        <button type="button" className="primary" data-testid="person-reset-copy" onClick={copy}>{tr("common.copy")}</button>
         <button type="button" data-testid="person-reset-done" onClick={onDone}>{tr("people.done")}</button>
       </div>
       {/* Board #232 [automapal-orcie-fe-4]: the live region is there before its text, so "Copied" is read out. */}
@@ -60,6 +67,8 @@ function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: P
   const capN = cap.trim() === "" ? null : Number(cap.trim());
   const capBad = capN !== null && (!Number.isInteger(capN) || capN < 1 || capN > DM_CAP_MAX);
   const showCap = agents !== undefined && grants.state.agents.size > 0 && grants.state.choice !== "owner";
+  // [automapal-orcie-fe-3] Lead #370: the field is named by its label text only; the note (or why the number is refused) describes it.
+  const capId = useId();
   async function save() {
     if (held() || (showCap && capBad)) return;
     going.current = true;
@@ -77,10 +86,10 @@ function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: P
       {p.role === "owner" ? <p className="req-meta warn" data-testid="edit-access-demote-note">{tr("people.edit.demoteNote", { name: p.displayName })}</p> : null}
       <GrantsPicker name={`edit-${p.id}`} rooms={rooms} state={grants.state} onChange={grants.set} agents={agents} />
       {showCap ? (
-        <label className="access-cap">{tr("people.edit.cap")}
-          <input type="number" inputMode="numeric" min={1} max={DM_CAP_MAX} step={1} data-testid="edit-access-dm-cap" value={cap} placeholder={String(DM_CAP_DEFAULT)}
+        <label className="access-cap"><span id={`${capId}-label`}>{tr("people.edit.cap")}</span>
+          <input type="number" aria-labelledby={`${capId}-label`} aria-describedby={`${capId}-note`} inputMode="numeric" min={1} max={DM_CAP_MAX} step={1} data-testid="edit-access-dm-cap" value={cap} placeholder={String(DM_CAP_DEFAULT)}
             aria-invalid={capBad} onChange={(e) => setCap(e.target.value)} />
-          <span className="hint" data-testid="edit-access-dm-cap-note">{capBad ? tr("people.edit.capBad", { max: DM_CAP_MAX, def: DM_CAP_DEFAULT })
+          <span className="hint" id={`${capId}-note`} data-testid="edit-access-dm-cap-note">{capBad ? tr("people.edit.capBad", { max: DM_CAP_MAX, def: DM_CAP_DEFAULT })
             : tr("people.edit.capNote", { def: DM_CAP_DEFAULT })}</span>
         </label>
       ) : null}
@@ -122,6 +131,8 @@ export function managesLine(ids: readonly string[], agents: readonly { id: strin
 export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agents }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined; rooms?: readonly RoomOpt[]; /** D116: agents a member may be let DM (workers, not HR). */ agents?: readonly GrantAgent[] | undefined }) {
   const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
+  // [automapal-orcie-fe-3] Lead #370: each row's buttons are described by the row's name, so "Turn off" says whose it is.
+  const rowId = useId();
   const [people, setPeople] = useState<readonly PersonView[] | undefined>(undefined);
   const [sessions, setSessions] = useState<readonly SessionView[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -195,10 +206,10 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
         <>
           {pending.length > 0 ? <p className="admin-note" data-testid="people-pending-note">{tr("people.pending", { count: pending.length })}</p> : null}
           <ul className="admin-list">
-            {people.map((p) => (
+            {people.map((p, i) => (
               <li key={p.id} className="admin-row" data-testid="person-row" data-id={p.id} data-state={p.state}>
                 <div className={editing === p.id ? "admin-main editing" : "admin-main"}>
-                  <span className="admin-name">{p.displayName}{p.role === "owner" ? <span className="admin-tag" data-testid="person-owner-tag">{tr(p.id === "owner" ? "people.tag.owner" : "people.tag.coOwner")}</span> : null}</span>
+                  <span className="admin-name" id={`${rowId}-p${i}`}>{p.displayName}{p.role === "owner" ? <span className="admin-tag" data-testid="person-owner-tag">{tr(p.id === "owner" ? "people.tag.owner" : "people.tag.coOwner")}</span> : null}</span>
                   <span className="admin-sub">{p.email || tr("people.localOnly")} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">{tr("people.denied", { when: until(p.deniedUntil) })}</span> : STATE_WORD[p.state]}{p.lastSeenAt ? ` · ${tr("people.seen", { when: ago(p.lastSeenAt) })}` : ""}</span>
                   {p.role !== "owner" && p.state === "approved" ? <span className="admin-sub" data-testid="person-scope">{scopeLine(p, rooms ?? [])}</span> : null}
                   {p.role !== "owner" && p.manages && p.manages.agents.length > 0 ? <span className="admin-sub" data-testid="person-manages">{managesLine(p.manages.agents, agents)}</span> : null}
@@ -211,28 +222,28 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                 {p.role === "owner" && p.id !== "owner" && api.firstOwner && editing !== p.id ? (
                   // D115: only the first owner manages a co-owner: make them a member (Edit access), clear their authenticator, or turn them off.
                   <div className="admin-actions">
-                    <button type="button" data-testid="person-demote" aria-disabled={off} onClick={() => openEdit(p)}>{tr("people.demote")}</button>
+                    <button type="button" data-testid="person-demote" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => openEdit(p)}>{tr("people.demote")}</button>
                     {confirming === `2fa:${p.id}`
                       ? <InlineConfirm ask={tr("people.2fa.ask", { name: p.displayName })} cancelTestid="person-2fa-reset-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-2fa-reset"))}>
                           <button type="button" className="danger" data-testid="person-2fa-reset-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.resetOwnerTwoFactor(p.id), inRow(p.id, "person-2fa-reset"), inRow(p.id, "person-2fa-reset"), tr("people.done.2fa", { name: p.displayName }))}>{tr("people.2fa.clear")}</button></InlineConfirm>
-                      : <button type="button" data-testid="person-2fa-reset" aria-disabled={off} onClick={ask(`2fa:${p.id}`, inRow(p.id, "person-2fa-reset-cancel"))}>{tr("people.2fa.reset")}</button>}
+                      : <button type="button" data-testid="person-2fa-reset" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(`2fa:${p.id}`, inRow(p.id, "person-2fa-reset-cancel"))}>{tr("people.2fa.reset")}</button>}
                     {p.state !== "disabled" ? (confirming === p.id
                       ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-disable"))}>
                           <button type="button" className="danger" data-testid="person-disable-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"), tr("people.done.off", { name: p.displayName }))}>{tr("people.off")}</button></InlineConfirm>
-                      : <button type="button" data-testid="person-disable" aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>)
-                      : <button type="button" data-testid="person-approve" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button>}
+                      : <button type="button" data-testid="person-disable" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>)
+                      : <button type="button" data-testid="person-approve" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button>}
                   </div>
                 ) : null}
                 {p.role !== "owner" && editing !== p.id ? (
                   <div className="admin-actions">
-                    {p.state === "pending" && !p.deniedUntil ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>{tr("people.answer")}</button> : null}
-                    {p.state === "approved" ? <button type="button" data-testid="person-edit-access" aria-disabled={off} onClick={() => openEdit(p)}>{tr("people.editAccess")}</button> : null}
-                    {p.state === "disabled" ? <button type="button" data-testid="person-approve" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button> : null}
-                    {p.state !== "pending" && p.email && !p.googleLinked ? <button type="button" data-testid="person-reset" aria-disabled={off} onClick={() => void makeReset(p.id)}>{tr("people.reset.title")}</button> : null}
+                    {p.state === "pending" && !p.deniedUntil && onOpenNeeds ? <button type="button" data-testid="person-answer" aria-describedby={`${rowId}-p${i}`} onClick={onOpenNeeds}>{tr("people.answer")}</button> : null}
+                    {p.state === "approved" ? <button type="button" data-testid="person-edit-access" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => openEdit(p)}>{tr("people.editAccess")}</button> : null}
+                    {p.state === "disabled" ? <button type="button" data-testid="person-approve" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"), inRow(p.id, "person-disable"), inRow(p.id, "person-approve"), tr("people.done.on", { name: p.displayName }))}>{tr("people.on")}</button> : null}
+                    {p.state !== "pending" && p.email && !p.googleLinked ? <button type="button" data-testid="person-reset" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={() => void makeReset(p.id)}>{tr("people.reset.title")}</button> : null}
                     {p.state !== "disabled" ? (confirming === p.id
                       ? <InlineConfirm ask={tr("people.off.ask", { name: p.displayName })} cancelTestid="person-disable-cancel" busy={off} onCancel={unconfirm(inRow(p.id, "person-disable"))}>
                           <button type="button" className="danger" data-testid="person-disable-confirm" aria-disabled={off} onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"), inRow(p.id, "person-approve"), inRow(p.id, "person-disable"), tr("people.done.off", { name: p.displayName }))}>{tr("people.off")}</button></InlineConfirm>
-                      : <button type="button" data-testid="person-disable" aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>) : null}
+                      : <button type="button" data-testid="person-disable" aria-describedby={`${rowId}-p${i}`} aria-disabled={off} onClick={ask(p.id, inRow(p.id, "person-disable-cancel"))}>{tr("people.off")}</button>) : null}
                   </div>
                 ) : null}
                 {reset?.id === p.id ? <ResetLink url={reset.url} onDone={() => { setReset(undefined); focusAfter(inRow(p.id, "person-reset")); }} /> : null}
@@ -244,17 +255,17 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
           <h2 tabIndex={-1} data-testid="signins-title">{tr("people.signins")}</h2>
           <p className="admin-sub page-lead">{tr("people.signins.lead")}</p>
           <ul className="admin-list">
-            {sessions.map((s) => (
+            {sessions.map((s, i) => (
               <li key={s.id} className="admin-row" data-testid="session-row" data-id={s.id}>
                 <div className="admin-main">
-                  <span className="admin-name">{nameOf(s.personId)}{s.current ? <span className="admin-tag">{tr("people.thisBrowser")}</span> : null}</span>
+                  <span className="admin-name" id={`${rowId}-s${i}`}>{nameOf(s.personId)}{s.current ? <span className="admin-tag">{tr("people.thisBrowser")}</span> : null}</span>
                   <span className="admin-sub">{tr("people.session.line", { created: ago(s.createdAt), used: ago(s.lastUsedAt) })}{s.secondFactorPassed ? ` · ${tr("people.session.2fa")}` : ""}</span>
                 </div>
                 <div className="admin-actions">
                   {confirming === s.id
                     ? <InlineConfirm ask={tr(s.current ? "people.session.endSelf" : "people.session.endAsk")} cancelTestid="session-revoke-cancel" busy={off} onCancel={unconfirm(inSession(s.id, "session-revoke"))}>
                         <button type="button" className="danger" data-testid="session-revoke-confirm" aria-disabled={off} onClick={() => void act(s.id, () => api.revokeSession(s.id), afterSession(s.id), inSession(s.id, "session-revoke"), tr("people.done.ended", { name: nameOf(s.personId) }))}>{tr("people.session.end")}</button></InlineConfirm>
-                    : <button type="button" data-testid="session-revoke" aria-disabled={off} onClick={ask(s.id, inSession(s.id, "session-revoke-cancel"))}>{tr("people.session.endButton")}</button>}
+                    : <button type="button" data-testid="session-revoke" aria-describedby={`${rowId}-s${i}`} aria-disabled={off} onClick={ask(s.id, inSession(s.id, "session-revoke-cancel"))}>{tr("people.session.endButton")}</button>}
                 </div>
               </li>
             ))}

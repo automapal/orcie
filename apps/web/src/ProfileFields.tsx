@@ -1,5 +1,6 @@
 import { PROFILE_LIMITS, type AgentProfile } from "./contract";
 import { profileLength } from "./api";
+import { useEffect, useRef } from "react";
 import { useT } from "./i18n";
 import { closeOnEscape } from "./detailsEscape";
 
@@ -26,8 +27,9 @@ function Field({ field, value, onChange, error, errorId }: { field: keyof AgentP
   return (
     <label className="profile-field">
       <span className="label-row"><span id={`${id}-label`}>{tr(`profile.field.${field}.label`)}</span>
-        {/* The count shows only near the limit: an empty form shouldn't look like a quota to fill. */}
-        {n >= max * 0.8 ? <span className={`counter${over ? " over" : ""}`} id={`${id}-count`} data-testid={`${id}-count`} aria-live="polite">{n}/{max}</span> : null}</span>
+        {/* The count shows only near the limit: an empty form shouldn't look like a quota to fill. #235 [automapal-orcie-fe]: the
+            live region is always mounted (one inserted with its text already in it is often not read), and the count fills it. */}
+        <span className="counter-live" aria-live="polite" data-testid={`${id}-count-live`}>{n >= max * 0.8 ? <span className={`counter${over ? " over" : ""}`} id={`${id}-count`} data-testid={`${id}-count`}>{n}/{max}</span> : null}</span></span>
       {field === "role" || field === "skills"
         ? <input data-testid={id} value={value} placeholder={tr(`profile.field.${field}.ph`)} onChange={(e) => onChange(e.target.value)} autoComplete="off" {...aria} />
         : <textarea data-testid={id} value={value} placeholder={tr(`profile.field.${field}.ph`)} rows={field === "instructions" || field === "startingMemory" ? 4 : 2} onChange={(e) => onChange(e.target.value)} {...aria} />}
@@ -44,6 +46,14 @@ export function ProfileFields({ value, onChange, errorField, errorId, collapseIn
 }) {
   const tr = useT();
   const set = (f: keyof AgentProfile) => (v: string) => onChange({ ...value, [f]: v });
+  // #235 [automapal-orcie-fe]: `open` only reaches the DOM when it changes, so a section someone closed by hand stayed shut
+  // when the server then refused its field: the error pointed at a field nobody could see or focus. It opens again here.
+  const memorySection = useRef<HTMLDetailsElement>(null);
+  const instructionsSection = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const section = errorField === "startingMemory" ? memorySection.current : errorField === "instructions" ? instructionsSection.current : null;
+    if (section && !section.open) section.open = true;
+  }, [errorField, errorId]);
   const instructions = <Field field="instructions" value={value.instructions} onChange={set("instructions")} error={errorField === "instructions"} errorId={errorId} />;
   const memory = <Field field="startingMemory" value={value.startingMemory} onChange={set("startingMemory")} error={errorField === "startingMemory"} errorId={errorId} />;
   return (
@@ -52,10 +62,10 @@ export function ProfileFields({ value, onChange, errorField, errorId, collapseIn
       <Field field="description" value={value.description} onChange={set("description")} error={errorField === "description"} errorId={errorId} />
       <Field field="skills" value={value.skills} onChange={set("skills")} error={errorField === "skills"} errorId={errorId} />
       {collapseInstructions
-        ? <details className="instructions" data-testid="profile-memory-section" onKeyDown={closeOnEscape} open={value.startingMemory !== "" || errorField === "startingMemory"}><summary>{tr("profile.field.startingMemory.label")} <span className="req">{tr("profile.optional")}</span></summary>{memory}</details>
+        ? <details className="instructions" data-testid="profile-memory-section" ref={memorySection} onKeyDown={closeOnEscape} open={value.startingMemory !== "" || errorField === "startingMemory"}><summary>{tr("profile.field.startingMemory.label")} <span className="req">{tr("profile.optional")}</span></summary>{memory}</details>
         : memory}
       {collapseInstructions
-        ? <details className="instructions" data-testid="profile-instructions-section" onKeyDown={closeOnEscape} open={value.instructions !== "" || errorField === "instructions"}><summary>{tr("profile.field.instructions.label")} <span className="req">{tr("profile.optionalRare")}</span></summary>{instructions}</details>
+        ? <details className="instructions" data-testid="profile-instructions-section" ref={instructionsSection} onKeyDown={closeOnEscape} open={value.instructions !== "" || errorField === "instructions"}><summary>{tr("profile.field.instructions.label")} <span className="req">{tr("profile.optionalRare")}</span></summary>{instructions}</details>
         : instructions}
     </>
   );
