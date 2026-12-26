@@ -85,6 +85,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "DELETE /api/rooms/:id/trust",
   "DELETE /api/vault/:id",
   "GET /api/auth/google/link",
+  "GET /api/mcp-oauth/callback", // #1364 slice 4: carries the authorization code [automapal-orcie-be]
   "GET /api/local/drain",
   "POST /api/drain/skip",
   "PATCH /api/people/:id",
@@ -141,6 +142,8 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "POST /api/mcp-connectors/openapi/parse",
   "PUT /api/settings/mcp-allow-private",
   "DELETE /api/local/mcp/:server",
+  "POST /api/mcp-oauth/start",
+  "POST /api/mcp-oauth/complete",
   "PUT /api/conversations/:id/relaxed",
   "PUT /api/invites/:id",
   "PUT /api/people/:id/access",
