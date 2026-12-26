@@ -2,7 +2,7 @@
 // provider and model with an inline switch (the same PUT /resources, confirmation and errors as the agent's settings), paused or
 // running, token use for today / 7 days / 30 days with a per-day sparkline, and a "Work done" column that waits for the
 // activity endpoint. Counts only. Author: automapal-orcie-frontend.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { SignedOutError, type Api, type ProviderModels, type UsageLine, type UsageReport } from "./api";
 import { USAGE_RANGES, type AgentActivityRow, type UsageRange } from "./contract";
 import { endpointOptions, pickEndpoint } from "./localModels";
@@ -62,6 +62,7 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
   const { busy, start, end } = useBusy();
   const [error, setError] = useState<string | undefined>(undefined);
   const [said, setSaid] = useState("");
+  const errorId = useId();
   useEffect(() => { setPick(current); }, [current]);
   // #558 a11y [automapal-orcie-fe]: Save and Cancel hide themselves; focus goes back to this agent's model picker, not the page.
   const focusAfter = useFocusAfter();
@@ -86,7 +87,7 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
     : p.models.includes(agent.model ?? "")));
   return (
     <div className="ov-model">
-      <select data-testid={`overview-model-${agent.id}`} aria-label={tr("overview.modelFor", { name: agent.name })} value={pick} disabled={busy || list.length === 0} onChange={(e) => { setPick(e.target.value); setError(undefined); setSaid(""); }}>
+      <select data-testid={`overview-model-${agent.id}`} aria-label={tr("overview.modelFor", { name: agent.name })} aria-describedby={error ? errorId : undefined} value={pick} disabled={busy || list.length === 0} onChange={(e) => { setPick(e.target.value); setError(undefined); setSaid(""); }}>
         {!known && agent.model ? <option value={current}>{modelLabel(agent.model)}</option> : null}
         {list.flatMap((p) => {
           const off = !p.signedIn && p.id !== own;
@@ -119,7 +120,8 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
           </div>
         </div>
       ) : null}
-      {error ? <p className="error" role="alert" data-testid={`overview-error-${agent.id}`}>{error}</p> : null}
+      {/* #453 [automapal-orcie-fe-4]: focus comes back to the picker after a failed save; the picker is described by why. */}
+      {error ? <p className="error" role="alert" id={errorId} data-testid={`overview-error-${agent.id}`}>{error}</p> : null}
       <p className="sr-only" role="status" data-testid={`overview-status-${agent.id}`}>{busy ? tr("res.saving") : said}</p>
     </div>
   );
@@ -128,7 +130,8 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
 type Tr = ReturnType<typeof useT>;
 /** The 7-day counts for one agent: "12 messages · 4 turns · 9 actions · 3 tasks · PRs —"; zero everywhere when it did nothing; unavailable when the server has no activity. */
 function workText(work: ReadonlyMap<string, AgentActivityRow> | null | undefined, key: string, tr: Tr) {
-  if (work === null) return <span className="muted">…</span>;
+  // #453 [automapal-orcie-fe-4]: a screen reader heard "…" (or nothing) while the counts load; it now hears "Loading…".
+  if (work === null) return <span className="muted" data-testid={`overview-work-loading-${key}`}><span aria-hidden="true">…</span><span className="sr-only">{tr("common.loading")}</span></span>;
   if (work === undefined) return <span className="muted">{tr("overview.work.soon")}</span>;
   const a = work.get(key);
   const n = (x: number) => String(x);
