@@ -3,6 +3,7 @@ import { ApiError, MCP_NAME_RE, OPENAPI_PICK_MAX, OPENAPI_SPEC_MAX_BYTES, Signed
 import type { McpConnectorAuth, OpenApiParseView, VaultEntryView } from "./contract";
 import { httpsUrlOk } from "./McpEndpointForm";
 import { useT } from "./i18n";
+import { PluginFormatChoice, type PluginFormatProps } from "./PluginFormatChoice";
 
 type Field = "name" | "url" | "file" | "server" | "ops" | "header";
 const FIELDS: readonly Field[] = ["name", "url", "file", "server", "ops", "header"];
@@ -27,11 +28,13 @@ const HEADER_RE = /^[A-Za-z0-9-]{1,64}$/;
  * on what they are about; a server's or an operation's own reason comes from the server as it wrote it, after a localized lead.
  * The label override, who may use it and approval come with slices 1-2.
  */
-export function McpOpenApiForm({ api, onDone, onCancel, onSignedOut }: {
+export function McpOpenApiForm({ api, onDone, onCancel, onSignedOut, format }: {
   api: Api;
   onDone: (row: McpConnectorRow) => void;
   onCancel: () => void;
   onSignedOut: () => void;
+  /** #1464 [automapal-orcie-fe-3]: the format choice of "Add a plugin by address" (this form is its OpenAPI side). */
+  format?: PluginFormatProps | undefined;
 }) {
   const tr = useT();
   const id = useId();
@@ -57,11 +60,12 @@ export function McpOpenApiForm({ api, onDone, onCancel, onSignedOut }: {
   const errorRef = useRef<HTMLParagraphElement>(null);
   const pickRef = useRef<HTMLHeadingElement>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
+  const formatRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let live = true;
     api.vaultList().then((v) => { if (live) setVault(v); }, (e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else if (live) setVault([]); });
-    refs.name.current?.focus();
+    (format?.focus ? formatRef : refs.name).current?.focus();
     return () => { live = false; };
     // Once, when the form opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -201,6 +205,8 @@ export function McpOpenApiForm({ api, onDone, onCancel, onSignedOut }: {
     <form className="mcp-endpoint-form mcp-openapi-form" data-testid="mcp-openapi-form" data-step={view ? "pick" : "read"} noValidate
       aria-labelledby={`${id}-title`} onSubmit={(e) => void submit(e)} onKeyDown={onKeyDown}>
       <h3 id={`${id}-title`}>{tr("connectors.openapi.heading")}</h3>
+      {/* Once the spec is read the format is settled: switching would drop the picked operations. */}
+      {format && !view ? <PluginFormatChoice {...format} inputRef={formatRef} /> : null}
       <label className="vault-field">
         {tr("connectors.endpoint.name")}
         <input ref={refs.name} data-testid="mcp-openapi-name" value={name} autoComplete="off" spellCheck={false} maxLength={32}

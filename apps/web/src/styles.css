@@ -1464,6 +1464,12 @@ a.vault-site { color: var(--accent); }
 .vault-field select, .vault-field textarea { font: inherit; font-weight: 400; font-size: 15px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); min-width: 0; width: 100%; box-sizing: border-box; }
 .vault-field textarea { resize: vertical; min-height: 88px; }
 .vault-field .field-hint { font-weight: 400; font-size: 12px; color: var(--muted); }
+/* #1464 [automapal-orcie-fe-3]: a radio group inside a .vault-field (the plugin's format, how Orcie signs in to it). The rule above
+ * makes every input full width, which pushed each radio away from its label; here the radio sits before its words, and the
+ * choice's hint lines up under them. */
+.vault-field label.check { display: flex; flex-direction: row; align-items: center; gap: 8px; font-weight: 400; font-size: 15px; }
+.vault-field label.check input[type="radio"] { width: auto; padding: 0; margin: 0; flex: none; }
+.plugin-format .field-hint { display: block; margin: 0 0 6px 21px; }
 /* #229: Connected agents' connect and sign-in forms stack their fields, with the button under them. */
 .connect-form { display: grid; gap: 12px; max-width: 480px; margin: 12px 0; }
 .connect-form > button { justify-self: start; min-height: 44px; }
@@ -1591,6 +1597,8 @@ a.vault-site { color: var(--accent); }
 @media (max-width: 640px) {
   label.check { min-height: 44px; display: flex; align-items: center; }
   label.check input[type="checkbox"] { width: 20px; height: 20px; flex: none; }
+  /* #1464 [automapal-orcie-fe-3]: a radio in a check row is just as big a target. */
+  label.check input[type="radio"] { width: 20px; height: 20px; flex: none; }
 }
 /* A link inside a sentence stays a link: the 44px rule above would stretch its line and open a gap in the paragraph. */
 /* It still gets a 44px hit area (QA's "tap" rule): padding grows the box, and the same negative margin keeps the line's height. */

@@ -36,7 +36,7 @@ describe("#1364 remove from all agents with a who naming a removed person", () =
     fireEvent.click(within(row).getByTestId("connectors-settings-remove"));
     fireEvent.click(within(row).getByTestId("connectors-settings-confirm-yes"));
     const note = (await screen.findByTestId("connectors-settings-note")).textContent!;
-    expect(note).toBe("gh couldn't be removed from: Bo. Try again. gh couldn't be removed from: Ada. Another tool there names someone no longer in this workspace; choose another who on that agent's Connectors, then remove again.");
+    expect(note).toBe("gh couldn't be removed from: Bo. Try again. gh couldn't be removed from: Ada. Another tool there names someone no longer in this workspace; choose another who on that agent's Plugins, then remove again.");
     // The kept tick's who goes back as saved: the web doesn't drop it on the owner's behalf.
     expect(JSON.parse(puts[0]!)).toEqual({ connectors: [{ server: "linear", tools: [{ name: "list_issues", who: { people: ["p_gone"] } }] }] });
   });
