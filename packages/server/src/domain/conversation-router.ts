@@ -44,8 +44,9 @@ export interface RouterConnectors {
   call(agentId: string, server: string, tool: string, args: unknown): Promise<string>;
   /**
    * #1364 slice 1 [automapal-orcie-be-2]: whether the tick's `who` lets every person behind this turn trigger the tool, read again
-   * at call time. `senders` are the people's ids ("owner" for the first owner's lines, or a payer key when no person wrote:
-   * `guest:<org>` or "system", which count as members). Undefined when allowed, else the words for the refusal.
+   * at call time. `senders` are the person behind every line of the batch: a writer's id ("owner" for the first owner's lines),
+   * `guest:<org>` for a linked Orcie's line, the chain payer for another agent's line, or "system" (the last two count as
+   * members when not a person). Undefined when allowed, else the words for the refusal.
    */
   allowed?(agentId: string, server: string, tool: string, senders: readonly string[]): string | undefined;
   /**
