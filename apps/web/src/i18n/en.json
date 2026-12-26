@@ -3215,5 +3215,34 @@
  "dot.browsing": "Browsing",
  "dot.queued": "Queued",
  "dot.stopped": "Stopped",
- "dot.unhealthy": "Not responding"
+ "dot.unhealthy": "Not responding",
+ "grants.ownerScopedNote": "A scoped co-owner runs only the agents you pick here: their DMs, settings, approvals, and the rooms where every agent is theirs. People, invites, server settings and your vault stay with you. They must set up an authenticator before they get in. Only invite someone you trust with these agents.",
+ "grants.legend.ownerScope": "What they own",
+ "grants.ownerKind.full": "All of this Orcie",
+ "grants.ownerKind.agents": "Only the agents I choose",
+ "grants.ownerKind.group": "An org group: an agent and everyone under it",
+ "grants.legend.ownerAgents": "Agents they own",
+ "grants.legend.ownerGroups": "Groups they own",
+ "grants.ownerGroupOf": "{name} and everyone under them",
+ "grants.scopeEmpty.agents": "Tick at least one agent.",
+ "grants.scopeEmpty.group": "Tick at least one group.",
+ "people.err.badScope": "Some of those agents no longer exist. Check the choice and try again.",
+ "people.scope.full": "Owns all of this Orcie",
+ "people.scope.agents.named": {
+  "one": "Owns {count} agent: {names}",
+  "other": "Owns {count} agents: {names}"
+ },
+ "people.scope.agents.unnamed": {
+  "one": "Owns {count} agent",
+  "other": "Owns {count} agents"
+ },
+ "people.scope.groups.named": {
+  "one": "Owns {count} group, under {names}",
+  "other": "Owns {count} groups, under {names}"
+ },
+ "people.scope.groups.unnamed": {
+  "one": "Owns {count} group",
+  "other": "Owns {count} groups"
+ },
+ "people.scope.both": "{groups}; {agents}"
 }
