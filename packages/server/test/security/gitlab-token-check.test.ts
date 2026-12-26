@@ -90,6 +90,16 @@ describe("checkGitlabToken (D73 amendment)", () => {
     expect(await one(self({ expires_at: "soon" }))).toBe("unverified");
     expect(await one({}, 401)).toBe("rejected");
   });
+  // Author: automapal-orcie-be-2
+  it("names an expired or revoked token from GitLab's own 401 (#190), and keeps an unknown one rejected", async () => {
+    const at401 = (body: unknown) => run(gitlab({ "/api/v4/personal_access_tokens/self": { status: 401, body } }));
+    expect(await at401({ error: "invalid_token", error_description: "Token has expired." })).toBe("inactive");
+    expect(await at401({ error: "invalid_token", error_description: "Token has been revoked." })).toBe("inactive");
+    expect(await at401({ error: "invalid_token", error_description: "Token was revoked. You have to re-authorize from the user." })).toBe("inactive");
+    expect(await at401({ error: "invalid_token", error_description: "Token is invalid." })).toBe("rejected");
+    expect(await at401({ message: "401 Unauthorized" })).toBe("rejected");
+    expect(await at401({ message: "Token has expired." })).toBe("rejected"); // only GitLab's invalid_token answer says so
+  });
   it("fails closed on an unreachable host, a timeout or a server error", async () => {
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { throws: true } }))).toBe("unreachable");
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { throws: { code: "ENOTFOUND" } } }))).toBe("unreachable");

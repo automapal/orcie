@@ -40,7 +40,13 @@ const ANSI = String.raw`(?:\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1
  * whole line of token characters only, so prose on the next line ("Store this token…") is never taken for part of the token.
  */
 const WRAP = String.raw`(?:${ANSI}*[ \t]*\r*\n[ \t]*${ANSI}*[A-Za-z0-9_-]+(?=${ANSI}*[ \t]*(?:\r|\n|$)))*`;
-const REDACT = new RegExp(String.raw`sk-ant-[A-Za-z0-9_-]{20,}${WRAP}`, "g");
+/**
+ * #191 QA-1 [automapal-orcie-be-3]: what is shown or logged still has its styling, so the redaction lets an escape sequence sit
+ * anywhere in the token, its "sk-ant-" included; extractToken drops styling first, so a token it takes is never shown in the clear.
+ */
+const STYLED = (chars: string) => [...chars].map((c, i) => `${i ? `${ANSI}*` : ""}${c}`).join("");
+const STYLED_WRAP = String.raw`(?:${ANSI}*[ \t]*\r*\n[ \t]*(?:${ANSI}*[A-Za-z0-9_-])+(?=${ANSI}*[ \t]*(?:\r|\n|$)))*`;
+const REDACT = new RegExp(String.raw`${STYLED("sk-ant-")}(?:${ANSI}*[A-Za-z0-9_-]){20,}${STYLED_WRAP}`, "g");
 
 /** Output with every token-shaped string hidden, a wrapped one with all its lines, for anything that is shown or logged. */
 export const redactTokens = (text: string): string => text.replace(REDACT, "sk-ant-…(hidden)");
@@ -141,11 +147,15 @@ export function locateBin(name: string, o: { env: NodeJS.ProcessEnv; nodeDir: st
 
 const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args: ["setup-token"] }) => new Promise<string>((resolve, reject) => {
   const child = spawn(c.cmd, c.args, { stdio: ["inherit", "pipe", "inherit"] });
-  let out = ""; let pending = "";
+  let out = ""; let pending = ""; let cut = "";
   // #191: the owner sees the tool's output, but never the token itself: it goes to the provider store, not the terminal or a service log.
   const echo = (text: string) => { process.stdout.write(redactTokens(text)); };
   child.stdout.on("data", (d: Buffer) => {
-    const s = d.toString(); out += s; pending += s;
+    const raw = d.toString(); out += raw;
+    // #191 QA-1 [automapal-orcie-be-3]: styling is dropped before the hold below looks for "sk-ant", so an escape sequence inside the
+    // token (or its "sk-ant") can't slip it past the hold; one cut off at the end of a chunk waits for the rest of it.
+    let s = cut + raw; const c = ANSI_CUT.exec(s); cut = c ? c[0] : ""; if (cut) s = s.slice(0, -cut.length);
+    pending += s.replace(ANSI_ALL, "");
     // Show text at once (a prompt has no newline), but hold back anything that may be, or become, a token.
     const at = pending.lastIndexOf("sk-ant");
     let keep = "";
@@ -155,7 +165,7 @@ const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args
     pending = keep;
   });
   child.on("error", reject);
-  child.on("close", (code) => { if (pending) echo(pending); pending = ""; return code === 0 ? resolve(out) : reject(new Error(`claude sign-in exited with code ${code}`)); });
+  child.on("close", (code) => { pending += cut.replace(ANSI_ALL, ""); cut = ""; if (pending) echo(pending); pending = ""; return code === 0 ? resolve(out) : reject(new Error(`claude sign-in exited with code ${code}`)); });
 });
 
 export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {

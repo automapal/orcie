@@ -56,6 +56,16 @@ async function getJson(f: Fetch, url: string, token: string | undefined, timeout
 
 const ok = (a: Answer | NoAnswer): a is Answer => typeof a !== "string";
 
+/**
+ * [automapal-orcie-be-2] #190: GitLab refuses an expired or revoked token before any endpoint runs, with a 401 that says so
+ * (API::APIGuard: {"error":"invalid_token","error_description":"Token has expired."}, or "Token has been revoked.", older
+ * GitLab "Token was revoked. ..."). That is "inactive" (create a new one), not "rejected" (check you pasted it whole).
+ */
+function expiredOrRevoked(body: unknown): boolean {
+  const b = rec(body), d = b?.["error_description"];
+  return b?.["error"] === "invalid_token" && typeof d === "string" && /\b(expired|revoked)\b/i.test(d);
+}
+
 /** Whether this user is a project or group token's bot: GitLab says bot, and the user name is GitLab's for such a bot. */
 function botVerdict(user: Record<string, unknown> | undefined, userId: number): "bot" | "person" | undefined {
   if (!user || user["id"] !== userId) return undefined;
@@ -68,7 +78,7 @@ function botVerdict(user: Record<string, unknown> | undefined, userId: number): 
 /**
  * One check of a GitLab token against https://<host><path>/api/v4 (path: GitLab under a sub-path, ORCIE_GITLAB_PATHS). "ok", or
  * why not: "personal" (not a project or group token), "scopes" (wider than allowed, or fine-grained ones we can't judge),
- * "inactive" (revoked, or expired), "rejected" (GitLab answered 401: the token is unknown or revoked), "unverified" (an answer
+ * "inactive" (revoked, or expired: GitLab's answer, or its 401 saying so), "rejected" (GitLab answered 401: the token is unknown), "unverified" (an answer
  * that doesn't show what we need, or a token not allowed to ask about itself). For a self-hosted GitLab (owner #1674), why there
  * was no usable answer: "certificate" (its certificate isn't trusted: a private CA or self-signed), "no_https" (the port speaks
  * plain http; the token is never sent over it), "proxy" (the proxy refused the tunnel), "redirect" (never followed: a sign-in
@@ -115,7 +125,7 @@ async function checkBot(o: GitlabCheckInput): Promise<{ outcome: GitlabCheckOutc
   if (self.status >= 300 && self.status < 400) return fail("redirect");
   if (self.status >= 500) return fail("unreachable");
   if (!self.json) return fail("not_gitlab");
-  if (self.status === 401) return fail("rejected");
+  if (self.status === 401) return fail(expiredOrRevoked(self.body) ? "inactive" : "rejected");
   if (self.status === 403 || self.status === 404) return fail("unverified");
   if (self.status !== 200) return fail("unreachable");
   const s = rec(self.body);
