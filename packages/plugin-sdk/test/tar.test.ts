@@ -68,6 +68,21 @@ describe("readTar", () => {
     expect(code(tar([{ name: "a/b", data: "2" }, { name: "a", data: "1" }]))).toBe("path_conflict");
   });
 
+  it("refuses paths that one case- or normalisation-insensitive disk would unpack into one (PR 1462 review)", () => {
+    expect(code(tar([{ name: "lib/a.js", data: "1" }, { name: "lib/A.js", data: "2" }]))).toBe("path_case_conflict");
+    // A parent folder that differs only in case, whether the folder is implied or has its own entry.
+    expect(code(tar([{ name: "lib/a.js", data: "1" }, { name: "Lib/b.js", data: "2" }]))).toBe("path_case_conflict");
+    expect(code(tar([{ name: "LIB/", type: "5" }, { name: "lib/b.js", data: "2" }]))).toBe("path_case_conflict");
+    // A file and a folder that differ only in case.
+    expect(code(tar([{ name: "Main", data: "1" }, { name: "main/x.js", data: "2" }]))).toBe("path_case_conflict");
+    // NFC é vs NFD e + U+0301, and ß vs SS.
+    expect(code(tar([{ name: "caf\u00e9.js", data: "1" }, { name: "cafe\u0301.js", data: "2" }]))).toBe("path_case_conflict");
+    expect(code(tar([{ name: "stra\u00dfe.js", data: "1" }, { name: "STRASSE.js", data: "2" }]))).toBe("path_case_conflict");
+    // The same folder written twice, or as an entry and as a parent, is still fine.
+    const ok = readTar(tar([{ name: "lib/", type: "5" }, { name: "lib/", type: "5" }, { name: "lib/a.js", data: "1" }, { name: "lib/b.js", data: "2" }]));
+    expect(ok.ok).toBe(true);
+  });
+
   it("refuses broken framing", () => {
     expect(code(tar([{ name: "a", data: "1", badSum: true }]))).toBe("tar_checksum");
     expect(code(tar([{ name: "a", data: "1" }], { end: false }))).toBe("tar_truncated");

@@ -13,7 +13,8 @@ export type ManifestCheck = { ok: true; manifest: PluginManifest } | { ok: false
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 // Control characters, and the bidi overrides and isolates that can make a label read as something else on the approval screen.
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
+// Controls, bidi marks, embeddings and isolates (incl. U+061C, U+200E/F) and the zero-width characters (U+200B-D, U+FEFF).
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
 /** One DNS label: a-z, 0-9 and inner `-`. */
 const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 

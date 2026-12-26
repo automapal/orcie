@@ -73,6 +73,9 @@ describe("validateManifest", () => {
     expect(codes(goodManifest({ people: ["read"] }))).toContain("people[0]:people_invalid");
     for (const entry of ["/main.js", "../main.js", "./main.js", "main.ts", "a//b.js"]) expect(codes(goodManifest({ entry })), entry).toContain("entry:entry_invalid");
     expect(codes(goodManifest({ name: "x\u202egpj.exe" }))).toContain("name:unsafe_text");
+    for (const ch of ["\u200e", "\u200f", "\u061c", "\u200b", "\u200c", "\u200d", "\ufeff"]) {
+      expect(codes(goodManifest({ name: `Fei${ch}shu` }))).toContain("name:unsafe_text");
+    }
     expect(codes(goodManifest({ name: " " }))).toContain("name:required");
     expect(codes(goodManifest({ name: "n".repeat(65) }))).toContain("name:too_long");
   });

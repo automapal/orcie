@@ -76,12 +76,26 @@ export function readTar(input: Uint8Array): TarRead {
   const dirSet = new Set<string>();
   let total = 0, entries = 0, pax: Map<string, string> | undefined;
   let off = 0;
+  // Folded form -> the exact path that first used it, for files, directories and every parent folder.
+  const folded = new Map<string, string>();
+
+  // A case-insensitive or normalisation-insensitive disk (the Mac's default) would unpack two paths that differ only in case or
+  // Unicode form into one, so the code that runs wouldn't be the code that was reviewed. Refuse the second one.
+  const claim = (p: string): TarRefusal | undefined => {
+    const k = foldPath(p);
+    const prev = folded.get(k);
+    if (prev === undefined) folded.set(k, p);
+    else if (prev !== p) return no("path_case_conflict", `"${p}" and "${prev}" are the same path on a case-insensitive disk`);
+    return undefined;
+  };
 
   const addParents = (p: string): TarRefusal | undefined => {
     const segs = p.split("/");
     for (let i = 1; i < segs.length; i++) {
       const parent = segs.slice(0, i).join("/");
       if (fileSet.has(parent)) return no("path_conflict", `"${p}" is inside "${parent}", which is a file`);
+      const c = claim(parent);
+      if (c) return c;
       dirSet.add(parent);
     }
     return undefined;
@@ -150,7 +164,7 @@ export function readTar(input: Uint8Array): TarRead {
     if (isDir) {
       if (size !== 0) return no("tar_invalid", `the directory "${path}" has a size`);
       if (fileSet.has(path)) return no("path_conflict", `"${path}" is both a file and a directory`);
-      const r = addParents(path);
+      const r = addParents(path) ?? claim(path);
       if (r) return r;
       dirSet.add(path);
       off = next(0);
@@ -158,7 +172,7 @@ export function readTar(input: Uint8Array): TarRead {
     }
     if (fileSet.has(path)) return no("duplicate_path", `"${path}" appears twice`);
     if (dirSet.has(path)) return no("path_conflict", `"${path}" is both a file and a directory`);
-    const r = addParents(path);
+    const r = addParents(path) ?? claim(path);
     if (r) return r;
     if (files.length >= PLUGIN_LIMITS.entries) return no("too_many_entries", `the package has over ${PLUGIN_LIMITS.entries} files`);
     total += size;
@@ -169,4 +183,9 @@ export function readTar(input: Uint8Array): TarRead {
     off = next(size);
   }
   return { ok: true, files, dirs: [...dirSet].sort() };
+}
+
+/** A path as a case- and normalisation-insensitive disk sees it: NFC, then case-folded (upper then lower, so `ß` and `SS` meet). */
+export function foldPath(p: string): string {
+  return p.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
 }
