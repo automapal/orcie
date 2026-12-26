@@ -543,6 +543,9 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 /* Get started (U12) */
 .get-started { max-width: 720px; padding: 32px 28px; overflow-y: auto; }
 .get-started h1 { font-size: 22px; margin: 0 0 6px; }
+/* #473 [automapal-orcie-fe-4]: Back beside the title, not in it; the row keeps the title's 6px below it. */
+.gs-head { display: flex; align-items: center; gap: 2px; margin: 0 0 6px; }
+.get-started .gs-head > h1 { margin: 0; }
 .gs-lead { color: var(--muted); margin: 0 0 20px; }
 .gs-steps { list-style: none; margin: 0 0 24px; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
 .gs-step { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
@@ -1331,6 +1334,8 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 /* Profile form aligned with Hire and Settings: same width, field, button and card styling. */
 .profile-form { max-width: 560px; gap: 14px; }
 .profile-form h1 { display: flex; align-items: center; font-size: 17px; }
+/* #473 [automapal-orcie-fe-4]: Back beside the title, not in it (the form's gap spaces the row as it did the title). */
+.profile-head { display: flex; align-items: center; gap: 2px; }
 .profile-form > .hint { font-size: 13px; }
 .profile-form .profile-field { gap: 6px; }
 .profile-form .profile-field .label-row { font-weight: 600; }
