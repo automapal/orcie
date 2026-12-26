@@ -50,15 +50,19 @@ describe.each(LOCALES)("ProviderAccounts a11y (#394), %s", (loc) => {
   it("fe3-394-acct-add: a refused new name joins the hint in the box's description, and focus goes back to the box", async () => {
     act(() => setLocale(loc));
     providers();
-    hit(await screen.findByTestId("account-add-claude"));
-    const box = screen.getByTestId("account-add-input-claude");
+    // Wait for the account list itself, not only the Add button: the name check compares against loaded accounts, and
+    // under load the button can render before they arrive (commander #6002, flaky ~1 in 3). [automapal-orcie-fe-3]
+    await screen.findByTestId(`account-rename-${B}`);
+    hit(screen.getByTestId("account-add-claude"));
+    const box = await screen.findByTestId("account-add-input-claude");
     expect(box).toHaveAccessibleDescription(t("settings.providers.accounts.addHint"));
     type("account-add-input-claude", "Work");
     hit(screen.getByTestId("account-add-next-claude"));
+    const both = `${t("settings.providers.accounts.addHint")} ${t("settings.providers.accounts.labelTaken")}`;
+    await waitFor(() => expect(box).toHaveAccessibleDescription(both));
     expect(text("account-add-error-claude")).toBe(t("settings.providers.accounts.labelTaken"));
     expect(box).toHaveAttribute("aria-invalid", "true");
-    expect(box).toHaveAccessibleDescription(`${t("settings.providers.accounts.addHint")} ${t("settings.providers.accounts.labelTaken")}`);
-    expect(box).toHaveFocus();
+    await waitFor(() => expect(box).toHaveFocus());
   });
 });
 
