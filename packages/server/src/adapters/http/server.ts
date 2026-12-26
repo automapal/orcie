@@ -3300,6 +3300,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const browserRoute = !!hit && BROWSER_AGENT_ROUTES.has(`${method} ${pat}`);
           const browserOk = browserRoute && browserAllowed(session.person, hit!.params["id"] ?? "");
           if (browserRoute && !browserOk) audit.record({ kind: "owner.refused", detail: `${method} ${pat} (out of scope)` }, clock.now());
+          // Lead on PR 1328 (as 1320): a read-only member watches (GET browser, screenshot, downloads, live) but takes no action on it.
+          if (browserOk && method === "POST" && !canPost(session.person)) {
+            req.resume(); audit.record({ kind: "owner.refused", agentId: hit!.params["id"] ?? "", detail: `${method} ${pat} (cannot send)` }, clock.now());
+            return send(res, 403, { error: "cannot_send", code: "cannot_send" });
+          }
           if (!(memberRoute && (memberOk || browserOk))) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
@@ -7579,7 +7584,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       liveViews.get(viewKey)?.ws.close(BROWSER_LIVE_REPLACED);
       // D136: taking control is a secret route on the home network (the owner types site passwords there), so a LAN view never
       // sends input, even while the owner holds control from this computer: its keys, pointer and clipboard are always dropped.
-      const filter = new RfbClientFilter(() => (!lan || isLanTls(req)) && browserHolder.get(a.id) === "owner");
+      // Lead on PR 1328: the holder is per agent, not per viewer, so a read-only member watching while the owner holds control
+      // would type too. A member's input passes only while they may post (read fresh: canSend can be taken away mid-view).
+      const mayInput = () => { if (owner) return true; const p = people.get(session.person.id); return !!p && canPost(p); };
+      const filter = new RfbClientFilter(() => (!lan || isLanTls(req)) && browserHolder.get(a.id) === "owner" && mayInput());
       let checking = false;
       const check = setInterval(() => {
         if (checking) return;
