@@ -286,6 +286,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // QA-1 [automapal-orcie-frontend]: whether that People check has answered (either way). Audit waits for it, so a scoped
   // owner never sees the full owner's page while it is out.
   const [ownerKnown, setOwnerKnown] = useState(false);
+  // Whether the scope came from the session's own scopedOwner (newer server), so a later session saying otherwise is followed.
+  const scopedBySession = useRef(false);
   // D125: the approved members, for the org chart's "Reports to" and its person cards (owner only, read when the chart opens).
   const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire" | "managed">("none");
   const [orgPeople, setOrgPeople] = useState<readonly OrgPerson[]>([]);
@@ -458,6 +460,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const outbox = useRef(new Outbox());
   const onSessionRef = useRef(onSession);
   onSessionRef.current = onSession;
+  const followScopeRef = useRef((_s: SessionBody): void => undefined);
   const [goneSeen, setGoneSeen] = useState(""); // the room whose 'owner no longer shares it' notice a member dismissed
   const refusedToPost = useRef(false); // the server said this member may not post; cleared by Try again or when the session says canSend again
   useEffect(() => { if (canSend === true || isOwner) refusedToPost.current = false; }, [canSend, isOwner]);
@@ -553,15 +556,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
-        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan); setTailscaleOk(features.tailscale); setSharedAgentsOk(features.sharedAgents); drainOk.current = features.drain;
+        takeFeatures(features);
         // D153 (#484 follow-up): a session that says it is a scoped owner's needs no People probe, and skips the full-owner reads
         // below (providers, pause, drain) that the server would refuse with 403. An older server doesn't say: the probe decides.
-        const fullOwner = isOwner && !api.scopedOwner;
+        scopedBySession.current = isOwner && api.scopedOwner;
         if (isOwner && api.scopedOwner) { setScopedOwner(true); setOwnerKnown(true); }
-        if (fullOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch((e: unknown) => { if (live && e instanceof ApiError && e.status === 403 && e.code === "full_owner_only") setScopedOwner(true); }).finally(() => { if (live) setOwnerKnown(true); }); }
-        if (fullOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) takeProviders(ps); }).catch(() => undefined); }
-        if (fullOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
-        if (fullOwner && features.drain) { Promise.resolve().then(() => api.drainStatus()).then((d) => { if (live && !drainEventSeen.current) setDrain(d); }).catch(() => undefined); }
+        if (isOwner && !api.scopedOwner) fullOwnerReads(features.drain, () => live);
         setSignedOut(false); noteSignedIn();
         setReady(true);
       } catch (e) {
@@ -575,6 +575,29 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     return () => { live = false; };
   }, [api, goSignedOut, loadTry]);
 
+
+  // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
+  function takeFeatures(features: ReturnType<typeof Api.features>): void {
+    setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan); setTailscaleOk(features.tailscale); setSharedAgentsOk(features.sharedAgents); drainOk.current = features.drain;
+  }
+  // The People probe (an older server doesn't say scopedOwner: its 403 decides) and the full-owner reads a scoped owner skips.
+  function fullOwnerReads(drainOn: boolean, live: () => boolean): void {
+    Promise.resolve().then(() => api.people()).then(() => { if (live()) setOwnerPages(true); }).catch((e: unknown) => { if (live() && e instanceof ApiError && e.status === 403 && e.code === "full_owner_only") setScopedOwner(true); }).finally(() => { if (live()) setOwnerKnown(true); });
+    Promise.resolve().then(() => api.providers()).then((ps) => { if (live()) takeProviders(ps); }).catch(() => undefined);
+    Promise.resolve().then(() => api.pauseState()).then((p) => { if (live() && !pauseEventSeen.current) setPause(p); }).catch(() => undefined);
+    if (drainOn) Promise.resolve().then(() => api.drainStatus()).then((d) => { if (live() && !drainEventSeen.current) setDrain(d); }).catch(() => undefined);
+  }
+  // #484 nit [automapal-orcie-fe-2]: a later session that changes the owner's scope is followed. Only a session's own word is
+  // followed: on an older server (no scopedOwner field) the People probe decided, and polls change nothing.
+  function followScope(s: SessionBody): void {
+    if (!isOwner) return;
+    if (api.scopedOwner && !scopedBySession.current) {
+      scopedBySession.current = true; takeFeatures(Api.features(s)); setOwnerPages(false); setScopedOwner(true); setOwnerKnown(true);
+    } else if (!api.scopedOwner && scopedBySession.current) {
+      scopedBySession.current = false; const features = Api.features(s); takeFeatures(features); setScopedOwner(false); setOwnerKnown(false); fullOwnerReads(features.drain, () => true);
+    }
+  }
+  followScopeRef.current = followScope;
 
   // An event is newer than any GET still in flight, so once one has arrived a slower GET answer is ignored (QA on 0ee6c9b).
   const pauseEventSeen = useRef(false);
@@ -648,7 +671,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   useEffect(() => {
     if (!ready || pollMs <= 0) return;
     const t = setInterval(() => {
-      api.session().then((s) => { followAccount(s); onSessionRef.current?.(s); }).catch((e) => { if (e instanceof SignedOutError) goSignedOut(); });
+      api.session().then((s) => { followAccount(s); onSessionRef.current?.(s); followScopeRef.current(s); }).catch((e) => { if (e instanceof SignedOutError) goSignedOut(); });
       // A member is told nothing when a room is taken away (its events just stop), so look at the list again.
       if (!isOwner) {
         api.conversations().then((list) => { setConversations((cur) => (JSON.stringify(cur) === JSON.stringify(list) ? cur : list)); })
@@ -1695,6 +1718,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && location.kind === "reminders" && isOwner && !scopedOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && agentsOpen && isOwner ? <AgentsOverview api={api} agents={allAgents} onSet={setResources} onSignedOut={goSignedOut} onBack={goHome} /> : null}
+        {/* #484 nit [automapal-orcie-fe-2]: a scoped owner at /tasks or /reminders got an empty pane; say it is a full owner's page. */}
+        {panel === "none" && (tasksOpen || location.kind === "reminders") && isOwner && scopedOwner ? (
+          <section className="admin unknown-page" aria-label={tr("app.fullOwnerOnly.label")}>
+            <div className="admin-note unknown-card">
+              <h1 data-testid="full-owner-page-only">{tr("app.fullOwnerPage.title")}</h1>
+              <p className="admin-sub">{tr("app.fullOwnerPage.why")}</p>
+              <button type="button" data-testid="full-owner-page-home" onClick={goHome}>{tr("app.fullOwnerOnly.home")}</button>
+            </div>
+          </section>
+        ) : null}
         {panel === "none" && tasksOpen && isOwner && !scopedOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {/* #484 [automapal-orcie-fe-4]: a scoped owner has no Needs you in the sidebar, and the full page lists People requests
             they can't read (403). Wait for the owner check; then a scoped owner reads that Needs you is a full owner's page. */}

@@ -3033,6 +3033,8 @@
  "app.fullOwnerOnly.title": "只有完整所有者可以管理人员。",
  "app.fullOwnerOnly.why": "你的所有者权限只覆盖部分智能体，不包括这个 Orcie 上的人员。如需邀请或更改某人，请联系完整所有者。",
  "app.fullOwnerOnly.home": "回到首页",
+ "app.fullOwnerPage.title": "只有完整所有者可以打开这个页面。",
+ "app.fullOwnerPage.why": "你的所有者权限只覆盖部分智能体，不包括整个 Orcie。如需在这里处理什么，请联系完整所有者。",
  "app.ownerOnly.label": "所有者的页面",
  "app.ownerOnly.title": "只有所有者可以打开这个页面。",
  "app.ownerOnly.why": "如果需要在这里更改什么，请联系所有者。",
