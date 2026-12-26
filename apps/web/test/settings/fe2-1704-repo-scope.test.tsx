@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api, ApiError, normalizeVaultEntry } from "../../src/api";
 import type { VaultEntryView } from "../../src/contract";
-import { PasswordsPage, type VaultAgent } from "../../src/PasswordsPage";
+import { PasswordsPage, codeHostReaches, type VaultAgent } from "../../src/PasswordsPage";
 import { setLocale, t } from "../../src/i18n";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
@@ -213,6 +213,25 @@ describe("#1704 re-confirm needed: allow anyway is on but a granted agent with s
     await view(covered, "details");
     expect(screen.getByTestId("vault-unscoped-gh")).toBeTruthy();
     expect(screen.queryByTestId("vault-unscoped-reconfirm-gh")).toBeNull();
+  });
+
+  it("follows the server's reach rule: a sudo agent reached by a grant prefix is named, one excluded by prefix is not", async () => {
+    setup();
+    const agents: VaultAgent[] = [...AGENTS, { id: "a_dev1", name: "dev-one", external: false, sudo: true }, { id: "a_intern", name: "Intern-Root", external: false, sudo: true }];
+    const e = gh({ allowUnscoped: true, grantedTo: ["a_intern"], grantPrefixes: ["dev-"], excludePrefixes: [" intern-"], unscopedAgents: [] });
+    open(e, {}, agents);
+    await view(e, "details");
+    expect(screen.getByTestId("vault-unscoped-reconfirm-gh").textContent).toBe(t("passwords.unscoped.reconfirm", { names: "dev-one" }));
+  });
+
+  it("codeHostReaches matches codeHostGrant: exclusion first, then id, then prefix; a short or login entry reaches no one", () => {
+    const root = { id: "a_root", name: "Root" };
+    expect(codeHostReaches(gh({ grantedTo: ["a_root"] }), root)).toBe(true);
+    expect(codeHostReaches(gh({ grantPrefixes: ["ro"] }), root)).toBe(true);
+    expect(codeHostReaches(gh({ grantedTo: ["a_root"], excludePrefixes: ["RO"] }), root)).toBe(false);
+    expect(codeHostReaches(gh({ grantPrefixes: [" "] }), root)).toBe(false);
+    expect(codeHostReaches(gh({ grantedTo: ["a_root"], short: true }), root)).toBe(false);
+    expect(codeHostReaches({ ...gh({ grantedTo: ["a_root"] }), kind: "login" } as VaultEntryView, root)).toBe(false);
   });
 
   it("says nothing when allow anyway is off, even with a sudo grantee", async () => {

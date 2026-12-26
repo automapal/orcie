@@ -88,6 +88,18 @@ export const rowTitle = (e: VaultEntryView): string => (e.kind === "code_host" ?
  * Owner request: an agent's name in a grant list stays on one line. When it truly doesn't fit, it ends in an ellipsis and the
  * full name is its title (set only then, measured when the pointer or focus reaches it). Plain text only.
  */
+const startsWithAny = (name: string, prefixes: readonly string[]) => {
+  const n = name.toLowerCase();
+  return prefixes.some((p) => p.trim() !== "" && n.startsWith(p.trim().toLowerCase()));
+};
+/** Whether a code-host entry's grants reach this agent; the server's rule (codeHostGrant in packages/server/src/domain/code-host.ts):
+ *  a short entry reaches no one, an exclusion prefix beats every grant, then a grant by id, then a grant prefix. */
+export function codeHostReaches(e: VaultEntryView, agent: Pick<VaultAgent, "id" | "name">): boolean {
+  if (e.kind !== "code_host" || e.short) return false;
+  if (startsWithAny(agent.name, e.excludePrefixes)) return false;
+  return e.grantedTo.includes(agent.id) || startsWithAny(agent.name, e.grantPrefixes);
+}
+
 function FitName({ name }: { name: string }) {
   const check = (el: HTMLElement) => { if (el.scrollWidth > el.clientWidth + 1) el.title = name; else el.removeAttribute("title"); };
   return <span className="vault-agent-name" data-testid="vault-agent-name" onMouseEnter={(e) => check(e.currentTarget)}
@@ -202,8 +214,8 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
   const open = (m: Mode) => { setNote(undefined); setMode(m); };
   const toggleOpen = (id: string) => open(mode.kind === "open" && mode.id === id ? { kind: "list" } : { kind: "open", id, view: "details" });
   const list = entries ?? [];
-  /** #1704: the granted agents with sudo that the entry's allow-anyway doesn't cover. */
-  const uncovered = (e: VaultEntryView) => agents.filter((a) => a.sudo && e.grantedTo.includes(a.id) && !e.unscopedAgents.includes(a.id));
+  /** #1704: the agents with sudo the entry reaches (codeHostReaches) that its allow-anyway doesn't cover. */
+  const uncovered = (e: VaultEntryView) => agents.filter((a) => a.sudo && codeHostReaches(e, a) && !e.unscopedAgents.includes(a.id));
   const whoOf = (e: VaultEntryView) => e.grantedTo.map((id) => nameOf(id) ?? tr("passwords.formerAgent"));
   const shown = list.filter((e) => matchesSearch(e, query, whoOf(e)));
   const adding = mode.kind === "add" || mode.kind === "addCode";
