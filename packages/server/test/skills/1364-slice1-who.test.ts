@@ -1,5 +1,5 @@
-// #1364 slice 1 (docs/design/agent-skills-mcp.md §10.2, §10.5 item 1): a connector tool's read/write label (annotations, the
-// owner's override) and who may trigger a ticked tool. A member's turn that calls a write tool ticked for owners is refused.
+// #1364 slice 1 (docs/design/agent-skills-mcp.md §10.2, §10.5 item 1): the new tick shape and who may trigger a ticked tool.
+// A member's turn that calls a write tool ticked for owners is refused. The label override and its route are be-4's part.
 // Author: [automapal-orcie-be-2].
 import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -58,10 +58,6 @@ describe("#1364 slice 1: labels and who (pure)", () => {
       expect(s.agent("a1")).toEqual([{ server: "notes", tools: ["search", "write"], who: { write: { people: ["p1"] } } }]);
       s.setAgent("a2", [{ server: "notes", tools: ["search"] }]);
       expect(s.agent("a2")).toEqual([{ server: "notes", tools: ["search"] }]);
-      s.setLabel("notes", "search", "write", "owner", "2026-12-26T00:00:00.000Z");
-      expect(s.labels("notes")).toEqual({ search: { label: "write", setBy: "owner", setAt: "2026-12-26T00:00:00.000Z" } });
-      s.setLabel("notes", "search", null, "owner", "x");
-      expect(s.labels("notes")).toEqual({});
     } finally { s.close(); }
     // A row written by hand with a who that doesn't parse.
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -165,20 +161,15 @@ describe("#1364 slice 1: routes and turns", () => {
     expect((await s.callAsMember("write")).ok).toBe(false);
   });
 
-  it("a read tool is open to members by default; the owner's label flips it; who can name a person", async () => {
+  it("a read tool is open to members by default; who owners closes it; who can name a person", async () => {
     const s = await setup();
     expect((await s.tick(["search", "write"])).status).toBe(200);
     expect((await s.callAsMember("search")).ok).toBe(true);
-    // The owner labels search as write: its default who becomes owners at the next call.
-    const put = (tool: string, body: unknown) => s.call("PUT", `/api/mcp-connectors/notes/tools/${tool}/label`, body);
-    const lab = await put("search", { label: "write" });
-    expect(lab.status).toBe(200);
-    expect(lab.body).toMatchObject({ name: "search", label: "write", labelSource: "owner" });
-    expect((await s.callAsMember("search")).ok).toBe(false);
-    expect((await s.call("GET", "/api/local/mcp")).body.connectors[0].tools.map((t: { name: string; label: string; labelSource: string }) => [t.name, t.label, t.labelSource]))
-      .toEqual([["search", "write", "owner"], ["write", "write", "annotation"]]);
-    expect(await s.audits("connector.label_changed")).toEqual(["notes.search: write"]);
-    expect((await put("search", { label: null })).body).toMatchObject({ label: "read", labelSource: "annotation" });
+    // The owner sets who: owners on the read tool: members are refused, and the change is audited.
+    expect((await s.tick([{ name: "search", who: "owners" }, "write"])).status).toBe(200);
+    expect((await s.callAsMember("search")).out).toMatch(/not allowed for member/);
+    expect(await s.audits("connector.tools_changed")).toEqual(["notes: search, write"]);
+    expect((await s.tick(["search", "write"])).status).toBe(200);
     expect((await s.callAsMember("search")).ok).toBe(true);
     // who names people exactly: with Mia and the owner (both are behind the turn) she may call write; with Mia alone the owner's
     // own line in the batch is refused, as is an owner-only turn.
@@ -193,7 +184,7 @@ describe("#1364 slice 1: routes and turns", () => {
     try { expect(db.agent(s.ada.id)).toEqual([{ server: "notes", tools: ["search", "write"], who: { write: "owners" } }]); } finally { db.close(); }
   });
 
-  it("refuses bad ticks, unknown people, bad labels, unknown tools, and a member setting a label", async () => {
+  it("refuses bad ticks and unknown people", async () => {
     const s = await setup();
     expect((await s.tick([{ name: "write", who: "everyone" }])).body.code).toBe("bad_body");
     expect((await s.tick([{ name: "write", extra: 1 }])).body.code).toBe("bad_body");
@@ -201,11 +192,6 @@ describe("#1364 slice 1: routes and turns", () => {
     const unknown = await s.tick([{ name: "write", who: { people: ["nobody"] } }]);
     expect([unknown.status, unknown.body.code]).toEqual([409, "person_unknown"]);
     expect(MCP_ERROR_CODES).toContain("person_unknown");
-    const put = (path: string, body: unknown) => s.call("PUT", `/api/mcp-connectors/${path}/label`, body);
-    expect((await put("notes/tools/search", { label: "admin" })).status).toBe(400);
-    expect((await put("notes/tools/search", { label: "read", x: 1 })).status).toBe(400);
-    expect((await put("notes/tools/nope", { label: "read" })).status).toBe(404);
-    expect((await put("gone/tools/search", { label: "read" })).status).toBe(404);
-    expect((await s.mia("PUT", "/api/mcp-connectors/notes/tools/search/label", { label: "read" })).status).toBe(404); // owner routes are 404 to a member
+    expect((await s.tick([{ name: "nope" }])).body.code).toBe("tool_unknown");
   });
 });
