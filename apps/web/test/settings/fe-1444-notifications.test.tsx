@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type Api } from "../../src/api";
 import { NotificationsSection } from "../../src/NotificationsSection";
+import { SettingsPage } from "../../src/SettingsPage";
 
 const channels = [{ id: "inbox", label: "In Orcie", on: true }, { id: "pager", label: "Pager", on: false }];
 
@@ -38,5 +39,17 @@ describe("#1444 NotificationsSection", () => {
     expect(alert).toHaveTextContent("In Orcie couldn't be turned off, so it is still on.");
     expect(inbox).toHaveAttribute("aria-describedby", alert.id);
     expect(inbox).not.toHaveAttribute("aria-disabled");
+  });
+});
+
+describe("#1444 a scoped owner reaches Notifications", () => {
+  it("lists Usage and Notifications only, and opens Notifications", async () => {
+    const api = { authMethods: vi.fn(async () => ({ google: false })), people: vi.fn(async () => []), usage: vi.fn(async () => ({ people: [], agents: [] })), notificationChannels: vi.fn(async () => channels), setNotificationChannel: vi.fn(async (_id: string, on: boolean) => on) } as unknown as Api;
+    render(<SettingsPage scoped section="notifications" api={api} onSignedOut={() => undefined} linkPending={false} onSection={() => undefined} />);
+    const nav = screen.getByTestId("settings-nav");
+    expect([...nav.querySelectorAll("button")].map((b) => b.getAttribute("data-testid"))).toEqual(["settings-nav-usage", "settings-nav-notifications"]);
+    expect(screen.getByTestId("settings-nav-notifications")).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("switch", { name: /In Orcie/ })).toBeChecked();
+    expect(screen.queryByTestId("settings-nav-account")).toBeNull();
   });
 });
