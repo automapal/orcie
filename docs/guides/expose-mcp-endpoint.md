@@ -8,7 +8,7 @@ the ones each agent may use on that agent's profile. Orcie's server is the MCP c
 Some features are not on Orcie's main branch yet, and this guide marks them:
 
 - **once #1404 ships**: OAuth sign-in.
-- **once PR 1418 ships**: the web control for choosing who may use a ticked tool. Until then each tick gets the default
+- **once PR 1428 ships**: the web control for choosing who may use a ticked tool. Until then each tick gets the default
   (§3, "Who may use a tool").
 - **planned (§10.2)**: write approval, and an owner override of read/write labels. OpenAPI imports already show
   each tool's label (§5).
