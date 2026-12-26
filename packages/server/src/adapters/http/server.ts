@@ -16,7 +16,7 @@ import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEq
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, RefreshMcpView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
+import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, OpenApiImportView, OpenApiParseView, RefreshMcpView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
@@ -156,9 +156,10 @@ import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
 import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteDownloads } from "../sqlite-downloads.js";
 import { openSqliteSkills } from "../sqlite-skills.js";
-import { openSqliteMcpConnectors, type ConnectorRow, type HeaderSecret, type StdioDef } from "../sqlite-mcp-connectors.js";
+import { openSqliteMcpConnectors, type ConnectorRow, type ConnectorTool, type HeaderSecret, type OpenApiImport, type StdioDef } from "../sqlite-mcp-connectors.js";
 import { callMcpTool, callToolOn, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, listToolsOn, McpError, MCP_LIMITS, openStdioMcp, stdioPin, stdioRefusal, type Fetch, type McpSession } from "../../domain/mcp-connectors.js";
 import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
+import { buildOpenApiCall, diffOpenApiImport, OpenApiCallError, OpenApiError, OPENAPI_LIMITS, parseOpenApi, pickOperations, readOpenApiResponse, type OpenApiParsed, type OpenApiStoredOp } from "../../domain/mcp-openapi.js";
 import { checkMcpAddress, pinnedMcpFetch, type EgressTls } from "../mcp-egress.js";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS } from "../../domain/activity.js";
 import { CONNECTOR_TIMEOUT_MS } from "../../domain/tool-gate.js";
@@ -478,6 +479,8 @@ const MIME: Record<string, string> = {
   ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json",
 };
 const BODY_LIMIT = 64 * 1024;
+/** #1364 slice 5 [automapal-orcie-be-4]: a body that may carry an OpenAPI spec inline (its JSON string escapes included). */
+const OPENAPI_BODY_LIMIT = OPENAPI_LIMITS.specBytes * 2 + 64 * 1024;
 const REPLAY_WINDOW = 1000;
 // `browser` shows what the agent really has: false while the browser is held (browser-flag.ts), whatever is stored.
 /** An agent with no container of its own: an external agent (its own process) or a connected one (a commercial service). */
@@ -861,6 +864,71 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** The connector's own secret never comes back in its output (it may not be in the agent's redaction list). */
   const hideSecrets = (text: string, secrets: readonly string[]) => secrets.filter((x) => x.length >= 4).reduce((t, x) => t.split(x).join("[hidden]"), text);
+  /**
+   * #1364 slice 5 [automapal-orcie-be-4]: a body read up to `max` bytes (the rest is not read). A cut never ends inside a UTF-8
+   * sequence, so a text body cut short still decodes. `over` says whether there was more.
+   */
+  const readUpTo = async (res: Response, max: number): Promise<{ bytes: Uint8Array; over: boolean }> => {
+    if (!res.body) return { bytes: new Uint8Array(0), over: false };
+    const reader = res.body.getReader();
+    const parts: Uint8Array[] = [];
+    let size = 0, over = false;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.length > max) { parts.push(value.subarray(0, max - size)); size = max; over = true; void reader.cancel().catch(() => {}); break; }
+      parts.push(value); size += value.length;
+    }
+    let bytes = Buffer.concat(parts);
+    if (over) {
+      // Back off a lead byte whose sequence the cut left incomplete.
+      let i = bytes.length - 1, back = 0;
+      while (i >= 0 && back < 3 && (bytes[i]! & 0xc0) === 0x80) { i--; back++; }
+      if (i >= 0 && bytes[i]! >= 0xc0) {
+        const need = bytes[i]! >= 0xf0 ? 4 : bytes[i]! >= 0xe0 ? 3 : 2;
+        if (bytes.length - i < need) bytes = bytes.subarray(0, i);
+      }
+    }
+    return { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length), over };
+  };
+  const readAnswer = async (res: Response, max: number): Promise<Uint8Array> => (await readUpTo(res, max)).bytes;
+  /**
+   * #1364 slice 5: an OpenAPI spec from the body: `spec` inline, or `url` fetched under the workspace rules (https, the
+   * private-address check, no redirects, OPENAPI_LIMITS.specBytes), then parsed. Nothing is stored.
+   */
+  type SpecLoad = { ok: true; parsed: OpenApiParsed } | { ok: false; status: number; body: Record<string, unknown> };
+  const loadSpec = async (b: Record<string, unknown>, authHeader: string | undefined, who: string): Promise<SpecLoad> => {
+    const spec = b["spec"], rawUrl = b["url"];
+    if ((spec === undefined) === (rawUrl === undefined)) return { ok: false, status: 400, body: { error: "send exactly one of spec or url", code: "bad_body" } };
+    let text: string, specUrl: string | undefined;
+    if (spec !== undefined) {
+      if (typeof spec !== "string") return { ok: false, status: 400, body: { error: "spec is the spec's text", code: "bad_body" } };
+      text = spec;
+    } else {
+      specUrl = connectorUrl(rawUrl)?.toString();
+      if (!specUrl) return { ok: false, status: 400, body: { error: "the URL must be https, without a user name or password", code: "bad_url" } };
+      const host = new URL(specUrl).hostname;
+      let f: Fetch;
+      try { f = await workspaceFetch(specUrl, mcpStore.allowPrivate()); } catch (e) {
+        if (!(e instanceof McpError)) throw e;
+        audit.record({ kind: "connector.refused", detail: `${who} spec (${host}): ${e.code}` }, clock.now());
+        return e.code === "private_address" ? { ok: false, status: 400, body: { error: e.message, code: "private_address" } } : { ok: false, status: 502, body: { error: e.message, code: "connector_failed", reason: e.code } };
+      }
+      let res: Response;
+      try { res = await f(specUrl, { method: "GET", headers: { accept: "application/json, application/yaml;q=0.5" }, redirect: "error", signal: AbortSignal.timeout(CONNECTOR_TIMEOUT_MS) }); } catch (e) {
+        const m = e instanceof McpError ? e : undefined;
+        return { ok: false, status: 502, body: { error: m?.message ?? "the spec's server did not answer (redirects aren't followed)", code: "connector_failed", reason: m?.code ?? "unreachable" } };
+      }
+      if (res.status < 200 || res.status > 299) { void res.body?.cancel().catch(() => {}); return { ok: false, status: 502, body: { error: `the spec's server answered ${res.status}${res.status >= 300 && res.status < 400 ? " (redirects aren't followed)" : ""}`, code: "connector_failed", reason: "http_error" } }; }
+      const got = await readUpTo(res, OPENAPI_LIMITS.specBytes);
+      if (got.over) return { ok: false, status: 400, body: { error: `the spec is over ${OPENAPI_LIMITS.specBytes} bytes`, code: "bad_spec", reason: "too_large" } };
+      text = Buffer.from(got.bytes).toString("utf8");
+    }
+    try { return { ok: true, parsed: parseOpenApi(text, { ...(authHeader ? { authHeader } : {}), ...(specUrl ? { specUrl } : {}) }) }; } catch (e) {
+      if (!(e instanceof OpenApiError)) throw e;
+      return { ok: false, status: 400, body: { error: e.message, code: "bad_spec", reason: e.code } };
+    }
+  };
   // #642 slice 3 [automapal-orcie-be-2]: local (stdio) connectors run in the agent's connector sidecar. The env values come from
   // the vault at each start and travel on the exec's stdin (never argv, the container's env or a label); output is cleaned of them.
   const stdioEnv = (env: StdioDef["env"]): { env: Record<string, string>; secrets: string[] } => {
@@ -911,14 +979,39 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       try { return hideSecrets(await stdioRun(agentId, row.stdio, env, (s) => callToolOn(s, tool, args)), env.secrets); }
       catch (e) { throw new Error(e instanceof McpError ? e.message : "the connector did not answer"); }
     }
+    if (row.source === "openapi") return openApiCall(row, tool, args);
     const h = mcpHeaders(row.headers);
     try { return hideSecrets(await callMcpTool(await callFetch(row), row.url, h.headers, tool, args, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS)), h.secrets); }
     catch (e) { throw new Error(hideSecrets(e instanceof McpError ? e.message : "the connector did not answer", h.secrets)); }
   };
+  /**
+   * #1364 slice 5 [automapal-orcie-be-4] (docs/design/agent-skills-mcp.md §10.3): one call to an operation imported from a spec.
+   * The request is built from the stored op (no path escape, no auth or reserved header from the agent), sent to the pinned base
+   * URL's checked address with the vault header, redirects never followed, and the answer read capped.
+   */
+  const openApiCall = async (row: ConnectorRow, tool: string, args: unknown): Promise<string> => {
+    const op = row.openapi?.ops.find((o) => o.tool === tool);
+    if (!row.openapi || !op) throw new Error("this connector tool is not turned on for this agent");
+    let secrets: string[] = [];
+    try {
+      const call = buildOpenApiCall(op, row.openapi.baseUrl, args, { ...(Object.keys(row.headers)[0] ? { authHeader: Object.keys(row.headers)[0]! } : {}) });
+      const h = mcpHeaders(row.headers); secrets = h.secrets;
+      const f = await workspaceFetch(call.url, rowAllowsPrivate(row));
+      let res: Response;
+      try {
+        res = await f(call.url, { method: call.method, headers: { ...call.headers, ...h.headers }, ...(call.body !== undefined ? { body: call.body } : {}), redirect: "error", signal: AbortSignal.timeout(CONNECTOR_TIMEOUT_MS) });
+      } catch (e) { if (e instanceof McpError) throw e; throw new McpError("the connector did not answer", "unreachable"); }
+      const bytes = await readAnswer(res, MCP_LIMITS.outputChars * 4 + 4);
+      const out = readOpenApiResponse(res.status, res.headers.get("content-type"), bytes);
+      return hideSecrets(JSON.stringify({ status: out.status, ...(out.kind === "json" && out.json !== undefined ? { body: out.json } : { text: out.text }), ...(out.truncated ? { truncated: true } : {}) }), secrets);
+    } catch (e) {
+      throw new Error(hideSecrets(e instanceof OpenApiCallError || e instanceof McpError ? e.message : "the connector did not answer", secrets));
+    }
+  };
   const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => ({
     name: r.name, host: r.stdio ? "" : new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
     ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: hideArgSecrets(r.stdio.args), env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
-    ...(r.source === "workspace" ? { source: "workspace" as const, url: hideArgSecrets([r.url])[0]!, auth: { kind: r.auth?.kind ?? (Object.keys(r.headers).length ? "header" as const : "none" as const) } } : {}),
+    ...(r.source === "workspace" || r.source === "openapi" ? { source: r.source, ...(r.source === "workspace" ? { url: hideArgSecrets([r.url])[0]! } : {}), auth: { kind: r.auth?.kind ?? (Object.keys(r.headers).length ? "header" as const : "none" as const) } } : {}),
     tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}) })),
   });
   opts.containers?.useSkills?.((id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; });
@@ -2600,6 +2693,73 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(data) });
     res.end(data);
   };
+  /**
+   * #1364 slice 5 [automapal-orcie-be-4] (docs/design/agent-skills-mcp.md §10.3): POST /api/mcp-connectors with `openapi`, or a
+   * PATCH of a connector imported from a spec. The spec is loaded and parsed, the base URL must be one of its usable servers, and
+   * only {specHash, baseUrl, ops} are stored. A re-import keeps an agent's tick only on an unchanged operation. A PATCH with only
+   * `auth` keeps the stored import.
+   */
+  const openApiConnector = async (res: ServerResponse, personId: string, adding: boolean, name: string, before: ConnectorRow | undefined, raw: unknown, authGiven: Record<string, HeaderSecret> | undefined): Promise<void> => {
+    let o: Record<string, unknown> | undefined;
+    if (raw !== undefined) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some((k) => !["spec", "url", "baseUrl", "ops"].includes(k))) return send(res, 400, { error: "openapi is {spec or url, baseUrl, ops}", code: "bad_body" });
+      o = raw as Record<string, unknown>;
+      if (typeof o["baseUrl"] !== "string" || !Array.isArray(o["ops"]) || o["ops"].some((t) => typeof t !== "string")) return send(res, 400, { error: "openapi is {spec or url, baseUrl, ops}", code: "bad_body" });
+    }
+    const norm = (u: URL) => u.origin + u.pathname.replace(/\/+$/, "");
+    const newBase = o ? connectorUrl(o["baseUrl"]) : undefined;
+    // The stored header goes only to the base URL's origin it was given for (as for a connector added by URL).
+    const sameOrigin = !before || !o || (newBase !== undefined && newBase.origin === new URL(before.url).origin);
+    const mapped: Record<string, HeaderSecret> = authGiven ?? (before && sameOrigin ? { ...before.headers } : {});
+    const hasHeader = Object.keys(mapped).length > 0;
+    if (hasHeader && !vault) return send(res, 503, { error: vaultDown ?? "the vault is not open", code: "vault_unavailable" });
+    if (Object.values(mapped).some((m) => !vault!.get(m.entry))) return send(res, 409, { error: "a vault entry was not found", code: "entry_not_found" });
+    let imp: OpenApiImport, tools: ConnectorTool[];
+    if (!o) {
+      if (!before?.openapi) return send(res, 409, { error: "this connector's import is missing: send openapi again", code: "bad_spec" });
+      imp = before.openapi; tools = [...before.tools];
+    } else {
+      if (!newBase) return send(res, 400, { error: "the base URL must be https, without a user name or password", code: "bad_base_url" });
+      const loaded = await loadSpec(o, Object.keys(mapped)[0], name);
+      if (!loaded.ok) return send(res, loaded.status, loaded.body);
+      const p = loaded.parsed;
+      const server = p.servers.find((s) => { if (!s.usable) return false; const u = connectorUrl(s.url); return u !== undefined && norm(u) === norm(newBase); });
+      if (!server) return send(res, 400, { error: "the base URL must be one of the spec's usable servers", code: "bad_base_url" });
+      let ops: OpenApiStoredOp[];
+      try { ops = pickOperations(p, o["ops"] as string[]); } catch (e) {
+        if (!(e instanceof OpenApiError)) throw e;
+        return send(res, 400, { error: e.message, code: "bad_ops", reason: e.code });
+      }
+      const byTool = new Map(p.operations.map((x) => [x.tool, x]));
+      tools = ops.map((x) => { const full = byTool.get(x.tool)!; return { name: x.tool, ...(full.description ? { description: full.description } : {}), inputSchema: full.inputSchema }; });
+      imp = { specHash: p.specHash, baseUrl: norm(newBase), ops };
+    }
+    // The base URL's host is checked now as it will be at every call (private address refused unless the switch is on).
+    const allowPrivate = mcpStore.allowPrivate();
+    const host = new URL(imp.baseUrl).hostname;
+    try { await workspaceFetch(imp.baseUrl, allowPrivate); } catch (e) {
+      if (!(e instanceof McpError)) throw e;
+      audit.record({ kind: "connector.refused", detail: `${name} (${host}): ${e.code}` }, clock.now());
+      return e.code === "private_address" ? send(res, 400, { error: e.message, code: "private_address" }) : send(res, 502, { error: e.message, code: "connector_failed", reason: e.code });
+    }
+    let diff: OpenApiImportView["diff"];
+    let keep: string[] | undefined;
+    if (!adding && o) {
+      const ticked = new Set<string>();
+      for (const ag of store.agents()) for (const c of mcpStore.agent(ag.id)) if (c.server === name) for (const t of c.tools) ticked.add(t);
+      const d = diffOpenApiImport(before?.openapi?.ops ?? [], imp.ops, ticked);
+      keep = [...d.unchanged];
+      diff = { added: d.added.length, removed: d.removed.length, changed: d.changed.length, unchanged: d.unchanged.length, ops: d.ops.map((x) => ({ tool: x.tool, change: x.change, label: x.label, ticked: x.ticked, ...(x.fields ? { fields: x.fields } : {}) })) };
+    }
+    const kind = hasHeader ? "header" as const : "none" as const;
+    const row: ConnectorRow = { name, url: imp.baseUrl, headers: mapped, tools, refreshedAt: clock.now().toISOString(), source: "openapi", auth: { kind },
+      addedBy: before?.addedBy ?? personId, ...(allowPrivate ? { allowPrivate: true } : {}), openapi: imp };
+    mcpStore.put(row);
+    if (keep) for (const agentId of mcpStore.keepTicks(name, keep)) audit.record({ kind: "connector.removed", agentId, detail: `${name}: ticks on changed or removed operations dropped` }, clock.now());
+    audit.record({ kind: adding ? "connector.added" : "connector.changed", detail: `${name} (${host}): openapi, auth ${kind}, ${imp.ops.length} ops` }, clock.now());
+    const view: OpenApiImportView = { ...mcpConnectorView(row), dropped: [], ...(diff ? { diff } : {}) };
+    return send(res, adding ? 201 : 200, view);
+  };
   const sidOf = (req: IncomingMessage) => (isTs(req) ? TS_COOKIE : isLanTls(req) ? LAN_TLS_COOKIE : isLan(req) ? LAN_COOKIE : sessionCookieName(isPub(req)));
   /** The session host a request's sessions bind to: one per listener (and per name), so a cookie works only where it was made. */
   const sessionHostOf = (req: IncomingMessage) => (isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? lanTlsSessionHost(lanPort) : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "\u0000" : "");
@@ -2685,14 +2845,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       req.on("error", () => { if (!settled) { settled = true; done({ ok: false, tooLarge: false }); } });
     });
   const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-  const readJson = (req: IncomingMessage): Promise<{ ok: true; value: unknown } | { ok: false; status: number }> =>
+  // #1364 slice 5 [automapal-orcie-be-4]: `limit` lets the OpenAPI routes take an inline spec (up to OPENAPI_LIMITS.specBytes).
+  const readJson = (req: IncomingMessage, limit = BODY_LIMIT): Promise<{ ok: true; value: unknown } | { ok: false; status: number }> =>
     new Promise((done) => {
       if (!/^application\/json(\s*;|$)/i.test(req.headers["content-type"] ?? "")) { req.resume(); return done({ ok: false, status: 415 }); }
       const chunks: Buffer[] = [];
       let size = 0;
       req.on("data", (c: Buffer) => {
         size += c.length;
-        if (size > BODY_LIMIT) { req.destroy(); done({ ok: false, status: 413 }); } else chunks.push(c);
+        if (size > limit) { req.destroy(); done({ ok: false, status: 413 }); } else chunks.push(c);
       });
       req.on("end", () => {
         try { done({ ok: true, value: JSON.parse(Buffer.concat(chunks).toString("utf8")) }); } catch { done({ ok: false, status: 400 }); }
@@ -6082,6 +6243,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const rawSecrets = b["secrets"];
           if (rawSecrets !== undefined && (typeof rawSecrets !== "object" || rawSecrets === null || Array.isArray(rawSecrets))) return send(res, 400, { error: "secrets maps a header to {entry, bearer?}", code: "bad_body" });
           const before = mcpStore.get(name);
+          // #1364 slice 5 [automapal-orcie-be-4]: a connector imported from a spec has no tools/list to refresh: the owner re-imports.
+          if (before?.source === "openapi") return send(res, 409, { error: "re-import this connector's spec with PATCH /api/mcp-connectors/:name", code: "is_openapi" });
           // #1364 slice 3 [automapal-orcie-be-2]: a connector added in Orcie by URL keeps its own URL (PATCH changes it), whatever
           // the owner's config says under the same name.
           const workspace = before?.source === "workspace";
@@ -6178,22 +6341,54 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // #1364 slice 3 [automapal-orcie-be-2] (docs/design/agent-skills-mcp.md §10): the owner adds a remote connector by URL in
         // Orcie (source "workspace"). Header-token auth only: one header whose value comes from a vault entry. Before any contact the
         // host must pass the private-address check (§10.1), and the tools are listed at the checked address. Owner, second step.
+        // #1364 slice 5 [automapal-orcie-be-4] (§10.3): the owner's first look at a spec, before adding it. Owner, second step.
+        // A url is fetched under the workspace rules; the answer lists the operations, the servers and the dropped params. Stores nothing.
+        case "POST /api/mcp-connectors/openapi/parse": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const body = await readJson(req, OPENAPI_BODY_LIMIT);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => k !== "spec" && k !== "url")) return send(res, 400, { error: "send {spec} or {url}", code: "bad_body" });
+          const loaded = await loadSpec(b, undefined, "parse");
+          if (!loaded.ok) return send(res, loaded.status, loaded.body);
+          const p = loaded.parsed;
+          const view: OpenApiParseView = {
+            title: p.title, version: p.version, specHash: p.specHash, servers: p.servers, queryApiKeys: p.queryApiKeys,
+            operations: p.operations.map((o) => ({ tool: o.tool, method: o.method, path: o.pathTemplate, label: o.label, ...(o.description ? { description: o.description } : {}), dropped: o.dropped, ...(o.unsupported ? { unsupported: o.unsupported } : {}) })),
+          };
+          return send(res, 200, view);
+        }
         case "POST /api/mcp-connectors":
         case "PATCH /api/mcp-connectors/:name": {
           if (!secondStepPassed(session!)) return exportNeeds2fa(res);
           const adding = method === "POST";
-          const body = await readJson(req);
+          // #1364 slice 5 [automapal-orcie-be-4]: a spec may travel inline, so this body may be as large as one.
+          const body = await readJson(req, OPENAPI_BODY_LIMIT);
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
           const b = body.value as Record<string, unknown> | null;
-          const keys = adding ? ["name", "url", "auth"] : ["url", "auth"];
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !keys.includes(k)) || (adding && (b["url"] === undefined || b["auth"] === undefined)) || (!adding && Object.keys(b).length === 0))
-            return send(res, 400, { error: adding ? "send {name, url, auth}" : "send {url?, auth?}", code: "bad_body" });
+          const keys = adding ? ["name", "url", "openapi", "auth"] : ["url", "auth", "openapi"];
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !keys.includes(k)) || (adding && ((b["url"] === undefined) === (b["openapi"] === undefined) || b["auth"] === undefined)) || (!adding && Object.keys(b).length === 0))
+            return send(res, 400, { error: adding ? "send {name, url or openapi, auth}" : "send {url?, auth?} (or {openapi?, auth?} for one imported from a spec)", code: "bad_body" });
           const name = adding ? (typeof b["name"] === "string" ? b["name"] : "") : (hit.params["name"] ?? "");
           if (!CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") || RESERVED_CONNECTORS.has(name)) return send(res, 400, { error: "a connector name must be lower-case letters, digits, - or _ (at most 32), and not Orcie's own", code: "bad_name" });
           const before = mcpStore.get(name);
           if (adding && (before || mcpFound([]).some((f) => f.name === name))) return send(res, 409, { error: "a connector already has this name", code: "name_taken" });
           if (!adding && !before) return send(res, 404, { error: "not_found", code: "not_found" });
-          if (!adding && before!.source !== "workspace") return send(res, 409, { error: "this connector comes from your config: change it there and press Refresh", code: "not_workspace" });
+          if (!adding && before!.source !== "workspace" && before!.source !== "openapi") return send(res, 409, { error: "this connector comes from your config: change it there and press Refresh", code: "not_workspace" });
+          const isOpenApi = adding ? b["openapi"] !== undefined : before!.source === "openapi";
+          if (!adding && !isOpenApi && b["openapi"] !== undefined) return send(res, 409, { error: "this connector was added by URL, not from a spec", code: "not_openapi" });
+          if (!adding && isOpenApi && b["url"] !== undefined) return send(res, 409, { error: "this connector was imported from a spec: send openapi with its baseUrl", code: "not_openapi" });
+          const a = b["auth"] as Record<string, unknown> | null | undefined;
+          let authGiven: Record<string, HeaderSecret> | undefined;
+          if (a !== undefined) {
+            if (!a || typeof a !== "object" || Array.isArray(a)) return send(res, 400, { error: "auth is {kind: \"none\"} or {kind: \"header\", header, entry, bearer?}", code: "bad_body" });
+            if (a["kind"] === "none" && Object.keys(a).length === 1) authGiven = {};
+            else if (a["kind"] === "header" && Object.keys(a).every((k) => ["kind", "header", "entry", "bearer"].includes(k)) && typeof a["entry"] === "string" && typeof a["header"] === "string" && (a["bearer"] === undefined || typeof a["bearer"] === "boolean")) {
+              if (!headerNameOk(a["header"])) return send(res, 400, { error: `the ${a["header"].slice(0, 64)} header can't take a secret`, code: "bad_header" });
+              authGiven = { [a["header"]]: { entry: a["entry"], ...(a["bearer"] === true ? { bearer: true } : {}) } };
+            } else return send(res, 400, { error: "auth is {kind: \"none\"} or {kind: \"header\", header, entry, bearer?}", code: "bad_body" });
+          }
+          if (isOpenApi) return openApiConnector(res, session!.person.id, adding, name, before, b["openapi"], authGiven);
           let target = before?.url;
           if (b["url"] !== undefined) {
             target = connectorUrl(b["url"])?.toString();
@@ -6204,16 +6399,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           // The stored header hands a vault secret to the origin it was given for only: a URL at a new origin drops it unless
           // the request maps it again.
-          let mapped: Record<string, HeaderSecret> = before && new URL(target!).origin === new URL(before.url).origin ? { ...before.headers } : {};
-          const a = b["auth"] as Record<string, unknown> | null | undefined;
-          if (a !== undefined) {
-            if (!a || typeof a !== "object" || Array.isArray(a)) return send(res, 400, { error: "auth is {kind: \"none\"} or {kind: \"header\", header, entry, bearer?}", code: "bad_body" });
-            if (a["kind"] === "none" && Object.keys(a).length === 1) mapped = {};
-            else if (a["kind"] === "header" && Object.keys(a).every((k) => ["kind", "header", "entry", "bearer"].includes(k)) && typeof a["entry"] === "string" && typeof a["header"] === "string" && (a["bearer"] === undefined || typeof a["bearer"] === "boolean")) {
-              if (!headerNameOk(a["header"])) return send(res, 400, { error: `the ${a["header"].slice(0, 64)} header can't take a secret`, code: "bad_header" });
-              mapped = { [a["header"]]: { entry: a["entry"], ...(a["bearer"] === true ? { bearer: true } : {}) } };
-            } else return send(res, 400, { error: "auth is {kind: \"none\"} or {kind: \"header\", header, entry, bearer?}", code: "bad_body" });
-          }
+          const mapped: Record<string, HeaderSecret> = authGiven ?? (before && new URL(target!).origin === new URL(before.url).origin ? { ...before.headers } : {});
           const hasHeader = Object.keys(mapped).length > 0;
           if (hasHeader && !vault) return send(res, 503, { error: vaultDown ?? "the vault is not open", code: "vault_unavailable" });
           if (Object.values(mapped).some((m) => !vault!.get(m.entry))) return send(res, 409, { error: "a vault entry was not found", code: "entry_not_found" });
