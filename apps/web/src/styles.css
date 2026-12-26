@@ -543,6 +543,9 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 /* Get started (U12) */
 .get-started { max-width: 720px; padding: 32px 28px; overflow-y: auto; }
 .get-started h1 { font-size: 22px; margin: 0 0 6px; }
+/* #473 [automapal-orcie-fe-4]: Back beside the title, not in it; the row keeps the title's 6px below it. */
+.gs-head { display: flex; align-items: center; gap: 2px; margin: 0 0 6px; }
+.get-started .gs-head > h1 { margin: 0; }
 .gs-lead { color: var(--muted); margin: 0 0 20px; }
 .gs-steps { list-style: none; margin: 0 0 24px; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
 .gs-step { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
@@ -1308,6 +1311,7 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .twofa-steps li::before { content: counter(step) ". "; }
 .twofa-steps li.done { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .twofa-steps li.now { border-color: var(--accent); color: var(--fg); font-weight: 600; }
+.twofa-head { display: flex; align-items: center; }
 .twofa-card button.back { background: none; border: 0; color: inherit; padding: 0 6px 0 0; font-size: 22px; }
 
 /* Hire: which AI the agent runs on, as cards, with signed-out providers shown (and how to unlock them). */
@@ -1331,6 +1335,8 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 /* Profile form aligned with Hire and Settings: same width, field, button and card styling. */
 .profile-form { max-width: 560px; gap: 14px; }
 .profile-form h1 { display: flex; align-items: center; font-size: 17px; }
+/* #473 [automapal-orcie-fe-4]: Back beside the title, not in it (the form's gap spaces the row as it did the title). */
+.profile-head { display: flex; align-items: center; gap: 2px; }
 .profile-form > .hint { font-size: 13px; }
 .profile-form .profile-field { gap: 6px; }
 .profile-form .profile-field .label-row { font-weight: 600; }
@@ -2365,4 +2371,10 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 /* #633: Settings > Browser, the download cap. The row wraps on a phone so the field and Save never overflow 390 px. */
 .browser-cap-form { display: flex; flex-direction: column; gap: 6px; max-width: 28rem; }
 .browser-cap-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.browser-cap-row input { width: 9rem; max-width: 100%; }
+/* #257 [automapal-orcie-fe]: the field had no app style (the browser's black or grey box, digits against its edge). */
+.browser-cap-row input { width: 9rem; max-width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--bg); color: var(--fg); }
+.browser-cap-row input[aria-invalid="true"] { border-color: var(--bad); }
+/* #470 [automapal-orcie-fe-4]: a page's Back beside its heading, not in it (Passwords, People, Needs). The row keeps the heading's
+   space below it, so the lead under it doesn't move. */
+.page-head { display: flex; align-items: center; gap: 2px; margin: 0 0 12px; }
+.admin .page-head > h1 { margin: 0; }

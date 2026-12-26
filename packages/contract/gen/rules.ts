@@ -787,6 +787,16 @@ export const RULES = {
         "redirect",
         "not_gitlab"
       ]
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
+    },
+    "checkedPath": {
+      "kind": "string"
+    },
+    "allowUnscoped": {
+      "kind": "bool"
     }
   },
   "orcie.v1.VaultList": {
@@ -834,6 +844,10 @@ export const RULES = {
     },
     "allowApi": {
       "kind": "bool"
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
     }
   },
   "orcie.v1.VaultEntryUpdate": {
@@ -856,6 +870,10 @@ export const RULES = {
     },
     "allowApi": {
       "kind": "bool"
+    },
+    "repoScope": {
+      "kind": "string",
+      "pattern": "^$|^[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,100}){0,19}$"
     }
   },
   "orcie.v1.VaultGrants": {
@@ -870,6 +888,9 @@ export const RULES = {
     "excludePrefixes": {
       "kind": "string",
       "repeated": true
+    },
+    "allowUnscoped": {
+      "kind": "bool"
     }
   },
   "orcie.v1.VaultRefusal": {
