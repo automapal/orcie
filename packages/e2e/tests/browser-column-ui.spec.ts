@@ -47,7 +47,7 @@ test.describe("browser takeover column", () => {
         await page.getByTestId("browser-open").click();
         const panel = page.getByTestId("browser-panel");
         await expect(page.getByTestId("browser-release")).toBeVisible();
-        const expand = page.getByTestId("browser-head").locator("button[aria-pressed]");
+        const expand = page.getByTestId("browser-expand");
         await expand.click();
         await expect(panel).toHaveClass(/max/);
         await expect(page.getByTestId("browser-shot")).toBeVisible();
