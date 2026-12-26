@@ -84,7 +84,8 @@ export function getStartedProgress(s: GetStartedState): { done: number; total: n
   return { done: steps.filter((x) => x.done).length, total: steps.length };
 }
 
-export function GetStarted({ state, actions, onBack, health }: { state: GetStartedState; actions: GetStartedActions; onBack?: (() => void) | undefined; health?: ReactNode }) {
+// #484 [automapal-orcie-fe-4]: `tips` says which sidebar items this person has, so a scoped owner isn't told about Needs you or Pause all.
+export function GetStarted({ state, actions, onBack, health, tips = { needs: true, pause: true } }: { state: GetStartedState; actions: GetStartedActions; onBack?: (() => void) | undefined; health?: ReactNode; tips?: { needs: boolean; pause: boolean } }) {
   const tr = useT();
   const steps = stepsFor(state, actions, tr);
   const done = steps.filter((s) => s.done).length;
@@ -121,8 +122,8 @@ export function GetStarted({ state, actions, onBack, health }: { state: GetStart
       <ul className="gs-tips" aria-label={tr("gs.tips")}>
         <li>{rich(tr("gs.tip.search"), { ctrl: <kbd>{"Ctrl"}</kbd>, k: <kbd>{"K"}</kbd> })}</li>
         {actions.onOpenOrg ? <li>{rich(tr("gs.tip.org"), { link: <button type="button" className="gs-link" data-testid="gs-org" onClick={actions.onOpenOrg}>{tr("gs.tip.org.link")}</button> })}</li> : null}
-        <li>{rich(tr("gs.tip.needs"), { name: <b>{tr("gs.tip.needs.name")}</b> })}</li>
-        <li>{rich(tr("gs.tip.pause"), { name: <b>{tr("gs.tip.pause.name")}</b> })}</li>
+        {tips.needs ? <li data-testid="gs-tip-needs">{rich(tr("gs.tip.needs"), { name: <b>{tr("gs.tip.needs.name")}</b> })}</li> : null}
+        {tips.pause ? <li data-testid="gs-tip-pause">{rich(tr("gs.tip.pause"), { name: <b>{tr("gs.tip.pause.name")}</b> })}</li> : null}
         <li>{rich(tr("gs.tip.colours"), { name: <b>{tr("gs.tip.colours.name")}</b> })}</li>
       </ul>
     </section>
