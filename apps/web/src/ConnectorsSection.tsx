@@ -319,7 +319,10 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                                   onChange={(e) => toggle(row, t.name, e.target.checked)} />
                                 <code id={toolId}>{t.name}</code>
                               </label>
-                              {/* #1364 §10.2 [automapal-orcie-fe-2]: "default" sends the plain name, and the tool's read/write label decides (labels: a later PR). */}
+                              {/* #793 [automapal-orcie-fe-3]: its own line, indented under the tool name like the description (a span wrapped to the item's left edge). */}
+                              {hints.length > 0 ? <p className="hint" data-testid="connector-tool-hints">{hints.join(" · ")}</p> : null}
+                              {t.description ? <ClipText text={t.description} labelId={`${nameId}-tool-${ti}`} testid="connector-tool-desc" className="hint connector-tool-desc" more="connectors.descMore" less="connectors.descLess" /> : null}
+                              {/* #1364 §10.2 [automapal-orcie-fe-2]: after the hints and description, at their left edge (QA-1 of 1428). "default" sends the plain name, and the tool's read/write label decides (labels: a later PR). */}
                               {ticks ? <label className="profile-field connector-tool-who">
                                 <span className="label-row">{tr("connectors.whoLabel", { name, tool: t.name })}</span>
                                 <select data-testid="connector-tool-who" value={who === undefined ? "default" : typeof who === "string" ? who : "people"} disabled={busy !== undefined}
@@ -331,9 +334,6 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                                   {people ? <option value="people">{tr("connectors.who.people", { n: people.people.length })}</option> : null}
                                 </select>
                               </label> : null}
-                              {/* #793 [automapal-orcie-fe-3]: its own line, indented under the tool name like the description (a span wrapped to the item's left edge). */}
-                              {hints.length > 0 ? <p className="hint" data-testid="connector-tool-hints">{hints.join(" · ")}</p> : null}
-                              {t.description ? <ClipText text={t.description} labelId={`${nameId}-tool-${ti}`} testid="connector-tool-desc" className="hint connector-tool-desc" more="connectors.descMore" less="connectors.descLess" /> : null}
                             </li>
                           );
                         })}

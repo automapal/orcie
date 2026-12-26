@@ -44,6 +44,18 @@ afterEach(() => { act(() => setLocale("en")); });
 const tools = [{ name: "list_issues", annotations: { readOnlyHint: true } }, { name: "create_issue" }, { name: "get_team" }];
 
 describe("#1364 connectors: who per ticked tool", () => {
+  // QA-1 of 1428 (fe-4) [automapal-orcie-fe-2]: the select comes after the tool's hints and description, so they read as the tool's.
+  it("the who select comes after the tool's hints and description", async () => {
+    const { api } = fakeApi([{ name: "list_issues", description: "List the issues", annotations: { readOnlyHint: true } }]);
+    await mount(api);
+    fireEvent.click(within(row("list_issues")).getByTestId("connector-tool-pick"));
+    const li = row("list_issues"), kids = [...li.children];
+    const at = (testid: string) => kids.findIndex((k) => k.querySelector(`[data-testid="${testid}"]`) !== null || (k as HTMLElement).dataset["testid"] === testid);
+    expect(at("connector-tool-hints")).toBeGreaterThan(0);
+    expect(at("connector-tool-desc")).toBeGreaterThan(at("connector-tool-hints"));
+    expect(at("connector-tool-who")).toBe(kids.length - 1);
+    expect(at("connector-tool-who")).toBeGreaterThan(at("connector-tool-desc"));
+  });
   it("a ticked tool gets who may use it, at its label's default; a changed who is sent as {name, who}", async () => {
     const { api, calls } = fakeApi(tools);
     await mount(api);
