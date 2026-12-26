@@ -1,7 +1,7 @@
 // #2779 (owner): "Sign in to link this Orcie" was greyed out on a plain-http address the server serves on its local or
 // Tailscale listener. Settings decided "home network" from the URL alone; the server's `via` now decides when it says one,
 // and the URL check is only the fallback for an older server. Author: [automapal-orcie-fe-2]
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CloudSection } from "../../src/CloudSection";
 import type { CloudStatus } from "../../src/api";
@@ -37,9 +37,13 @@ describe("the link button stays enabled whenever linking is possible (#2779)", (
     expect(await screen.findByTestId("cloud-connect")).toBeEnabled();
     expect(screen.queryByTestId("cloud-connect-lan")).toBeNull();
   });
-  it("via lan: disabled, with the reason", async () => {
-    render(<CloudSection api={api()} onSignedOut={() => undefined} pollMs={0} lan={onLanListener("lan", plain)} />);
-    expect(await screen.findByTestId("cloud-connect")).toBeDisabled();
+  it("via lan: blocked (aria-disabled, still focusable), with the reason, and a press does nothing", async () => {
+    const a = api();
+    render(<CloudSection api={a} onSignedOut={() => undefined} pollMs={0} lan={onLanListener("lan", plain)} />);
+    const link = await screen.findByTestId("cloud-connect");
+    expect(link).toHaveAttribute("aria-disabled", "true"); // #239 [automapal-orcie-fe]
     expect(screen.getByTestId("cloud-connect-lan")).toBeInTheDocument();
+    fireEvent.click(link);
+    expect(a.cloudRegister).not.toHaveBeenCalled();
   });
 });

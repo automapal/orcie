@@ -8,7 +8,7 @@ import { uptime } from "node:os";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, isAbsolute, resolve } from "node:path";
-import type { ContainerRuntime, CredentialStore } from "../ports.js";
+import { ContainersLeftRunning, type ContainerRuntime, type CredentialStore } from "../ports.js";
 import { ensureEngine, findCommand, offer, type EngineEnv, type EngineIo } from "./engine.js";
 import { consentQuestion, currentVm, hardenVm, readConsent, readVmHardening, unloadShared, writeConsent } from "./vm-harden.js";
 import { findTailscale } from "../adapters/tailscale-cli.js";
@@ -530,13 +530,13 @@ export async function up(d: Deps, o: { fromSetup?: boolean; drainTimeoutMs?: num
       if (m.added.length === 0) { d.log(`Already running at ${url(s0.port)}`); return 0; }
       d.log(`Restarting Orcie so it offers ${m.added.join(" and ")} agents. Running turns finish first; the agents and their storage are kept.`);
       await drainServer(d, o.drainTimeoutMs);
-      const stopped0 = await down(d).catch(async (e) => { await endDrain(d); throw e; });
+      const stopped0 = await down(d, undefined, { restart: true }).catch(async (e) => { await endDrain(d); throw e; });
       if (stopped0 !== 0) { await endDrain(d); return stopped0; }
       return up(d);
     }
     d.log(`Restarting Orcie because this is a new build (${d.buildId}; running ${st.build ?? "an unknown build"}). Running turns finish first; the agents and their storage are kept.`);
     await drainServer(d, o.drainTimeoutMs);
-    const stopped = await down(d).catch(async (e) => { await endDrain(d); throw e; });
+    const stopped = await down(d, undefined, { restart: true }).catch(async (e) => { await endDrain(d); throw e; });
     if (stopped !== 0) { await endDrain(d); return stopped; }
   }
   // D59: Orcie starts without a provider; its agents show "not signed in" and the owner's page asks for the sign-in.
@@ -682,7 +682,7 @@ export async function endDrain(d: Deps): Promise<void> {
  * Says which data folder and port it acted on, and exits 1 when nothing was running there (D34), so a `down`
  * aimed at the wrong folder never looks like success.
  */
-export async function down(d: Deps, graceMs = 15_000): Promise<number> {
+export async function down(d: Deps, graceMs = 15_000, o: { restart?: boolean } = {}): Promise<number> {
   const s = readSettings(d);
   const where = `${d.dataDir}${s ? `, port ${s.port}` : ""}`;
   const pid = readPid(d);
@@ -697,8 +697,17 @@ export async function down(d: Deps, graceMs = 15_000): Promise<number> {
   }
   rmSync(pidFile(d), { force: true });
   if (s) { try { writeFileSync(stoppedMark(d), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch { /* no data folder: nothing to keep down */ } }
-  let stopped = 0;
-  if (s?.mode === "docker") stopped = await d.runtime.stopAll().catch(() => 0);
+  // #351 QA [automapal-orcie-be-4]: containers left running are said, never reported as a clean stop.
+  const r = s?.mode === "docker" ? await d.runtime.stopAll().catch((e: unknown) => (e instanceof ContainersLeftRunning ? e : new ContainersLeftRunning(0, undefined))) : 0;
+  const left = r instanceof ContainersLeftRunning ? r : undefined;
+  const stopped = left ? left.stopped : (r as number);
+  if (left) {
+    const part = `Stopped (${where}) only in part: ${left.message}.${stopped ? ` ${stopped} agent container${stopped === 1 ? "" : "s"} stopped.` : ""}`;
+    // 1297 review: a restart goes on to up() anyway, or one failed docker call during an auto-update leaves Orcie offline.
+    if (o.restart) { d.log(`${part} Starting Orcie again anyway; if agents misbehave, check that Docker is running, then run \`orcie restart\`.`); return 0; }
+    d.log(`${part} Check that Docker is running, then run \`orcie down\` again.`);
+    return 1;
+  }
   if (!serverRan && stopped === 0) { d.log(`Nothing was running for ${where}.`); return 1; }
   d.log(`Stopped (${where}).${stopped ? ` ${stopped} agent container${stopped === 1 ? "" : "s"} stopped; their storage is kept.` : ""}`);
   return 0;
@@ -788,7 +797,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
       next.mode !== prior?.mode ? `the mode changes to ${next.mode}` : "",
     ].filter(Boolean).join("; ") || "the settings changed";
     d.log(`\nRestarting Orcie because ${why}. Any agent turn running now is stopped; the agents and their storage are kept.`);
-    const stopped = await down(d);
+    const stopped = await down(d, undefined, { restart: true });
     if (stopped !== 0) return stopped;
   }
   writeSettings(d, next);
@@ -930,7 +939,7 @@ export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<
     for (const l of legacy?.left ?? []) d.log(`  left ${l.name} in place: ${l.reason}`);
     // The lead: uninstall unloads the browser's profile from a shared Colima VM the owner allowed it in (only that profile).
     if ((await unloadShared(engineIo(d, false), d.dataDir)) === "unloaded") done.push("the browser's profile removed from your Colima VM");
-    done.push(`${r ? `server stopped; ${r.containers} container(s), ${r.networks} network(s), ${r.volumes} volume(s) removed` : "server stopped"}${legacy?.removed.length ? `; ${legacy.removed.length} older container(s) removed` : ""}`);
+    done.push(`${r ? `server stopped; ${r.containers} container(s), ${r.networks} network(s), ${r.volumes} volume(s) removed${r.left ? ` (${r.left.join(", ")} left: Docker didn't remove them)` : ""}` : "server stopped"}${legacy?.removed.length ? `; ${legacy.removed.length} older container(s) removed` : ""}`);
   } else kept.push("the server and its containers");
   const pid = readPid(d);
   // A server started by hand has no pid file: anything answering on the saved port counts as running (backend).
@@ -1055,7 +1064,7 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
   const ws = await d.runtime.removeWorkspace?.().catch(() => undefined);
   await unloadShared(engineIo(d, false), d.dataDir).catch(() => "failed"); // before the data folder (and its consent record) goes
   await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
-  done.unshift(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed` : "server stopped");
+  done.unshift(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed${ws.left ? ` (${ws.left.join(", ")} left: Docker didn't remove them)` : ""}` : "server stopped");
   const ls = own ? { code: 1, stdout: "", stderr: "" } : await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
   const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim()).filter((n) => /^orcie-(agent|agent-codex|agent-gemini|browser|connectors)[^\s]*:/.test(n)) : [];
   let removed = 0;

@@ -42,6 +42,8 @@ export function ModelSelect({ testId, value, options, onChange, selectRef, disab
     if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); own.current?.focus(); return; }
     if (e.key === "Escape" && filter !== "") { e.preventDefault(); e.stopPropagation(); setFilter(""); }
   }
+  // #250 [automapal-orcie-fe]: while words are typed, the select is described by the match count too, so Enter from the filter
+  // lands on a select that says how many models it shows.
   return (
     <div className={`${className} model-field`}>
       <label htmlFor={`${id}-s`}>{caption}</label>
@@ -50,7 +52,7 @@ export function ModelSelect({ testId, value, options, onChange, selectRef, disab
           placeholder={tr("modelSelect.filter", { count: options.length })} aria-label={tr("modelSelect.filterLabel", { count: options.length })} aria-controls={`${id}-s`} aria-describedby={`${id}-m`}
           autoComplete="off" spellCheck={false} onChange={(e) => setFilter(e.target.value)} onKeyDown={onFilterKey} />
       ) : null}
-      <select ref={setSelect} id={`${id}-s`} data-testid={testId} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+      <select ref={setSelect} id={`${id}-s`} data-testid={testId} aria-describedby={q ? `${id}-m` : undefined} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
         {shown.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
       </select>
       {/* The count is a live region that is there from the start (empty until something is typed), so the first count is read. */}

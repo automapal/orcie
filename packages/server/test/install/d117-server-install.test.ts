@@ -170,10 +170,11 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(w.modes.get(SERVER_ENV_FILE)).toBe(0o600);
     expect(w.files.get(SERVER_UNIT_FILE)).toBe(serverUnit("/opt/orcie/orcie", "/usr/local/bin:/usr/bin:/bin"));
     expect(w.ran.some((c) => c.startsWith("runuser -u orcie -- env ") && c.endsWith("setup --docker --port=8088 --yes"))).toBe(true);
-    // #191 QA-1 [automapal-orcie-be]: root's unpacked UI and image folders aren't passed on to the orcie user (each runuser, lan link too)
+    // #191 QA-1 [automapal-orcie-be]: root's unpacked UI and image folders aren't passed on to the orcie user (each runuser, lan link too);
+    // [automapal-orcie-be-3] part 2: nor root's XDG cache and data folders
     const asOrcie = w.ran.filter((c) => c.startsWith("runuser"));
     expect(asOrcie.length).toBeGreaterThan(3);
-    for (const c of asOrcie) expect(c).toMatch(/^runuser -u orcie -- env -u ORCIE_IMAGE_CONTEXT -u ORCIE_WEB_DIR HOME=/);
+    for (const c of asOrcie) expect(c).toMatch(/^runuser -u orcie -- env -u ORCIE_IMAGE_CONTEXT -u ORCIE_WEB_DIR -u XDG_CACHE_HOME -u XDG_DATA_HOME HOME=/);
     expect(asOrcie.some((c) => c.endsWith("lan link --url"))).toBe(true);
     expect(w.ran.filter((c) => !c.startsWith("runuser")).at(-1)).toBe("systemctl enable --now orcie.service"); // then wait and signin as orcie (#187)
     expect(w.out.join("\n")).toMatch(/docker group is root-equivalent/);
@@ -371,6 +372,38 @@ describe("D117 sudo orcie uninstall --server", () => {
       expect(at("docker network rm n0ffee")).toBeGreaterThan(at("docker rm --force c0ffee"));
       expect(at("docker volume rm orcie-abc123-v") > -1).toBe(purge);
       expect(w.out.join("\n")).toMatch(purge ? /removed 1 agent container\(s\), 1 network\(s\), 1 volume\(s\)/ : /removed 1 agent container\(s\), 1 network\(s\); their volumes are kept/);
+    }
+  });
+  // Author: automapal-orcie-be-2. #190: with Docker missing or stopped, uninstall said "removed 0 agent container(s)", and
+  // --purge then deleted the namespace with the data, so nothing named the containers left behind.
+  it("#190 says Docker didn't answer when it is missing or stopped, and names the label to remove them by later", async () => {
+    for (const [code, purge] of [[127, false], [1, true]] as const) {
+      const w = world({ files: { [SERVER_ENV_FILE]: serverEnvFile(8088), [SERVER_UNIT_FILE]: "u", [`${SERVER_DATA}/settings.json`]: JSON.stringify({ dockerNamespace: "abc123" }), [`${SERVER_DATA}/orcie.db`]: "x" } });
+      (w.io as { ask: ServerIo["ask"] }).ask = async () => "orcie";
+      const base = w.io.run;
+      (w.io as { run: ServerIo["run"] }).run = async (cmd, args, opts) => (cmd.endsWith("/docker") ? { code, stdout: "", stderr: "" } : base(cmd, args, opts));
+      expect(await serverUninstall(w.io, { purge })).toBe(0);
+      const out = w.out.join("\n");
+      expect(out).not.toMatch(/removed \d+ agent container/);
+      expect(out).toContain("Docker didn't answer, so the agents' containers are left as they are");
+      expect(out).toContain("--filter label=com.automapal.orcie.workspace=abc123");
+      expect(w.files.has(`${SERVER_DATA}/orcie.db`)).toBe(purge === false); // the data stays unless --purge
+    }
+  });
+  // 1290 follow-up [automapal-orcie-be-4]: an rm that failed read as removed-or-nothing; uninstall now names what is left,
+  // with commands for the containers, networks and (with --purge) volumes.
+  it("names the agent containers Docker didn't remove, and how to remove them", async () => {
+    for (const purge of [false, true]) {
+      const w = withAgents(); (w.io as { ask: ServerIo["ask"] }).ask = async () => "orcie";
+      const base = w.io.run;
+      (w.io as { run: ServerIo["run"] }).run = async (cmd, args, opts) => (cmd.endsWith("/docker") && args[0] === "rm" ? { code: 1, stdout: "", stderr: "busy" } : base(cmd, args, opts));
+      expect(await serverUninstall(w.io, { purge })).toBe(0);
+      const out = w.out.join("\n");
+      expect(out).toMatch(/removed 0 agent container\(s\), 1 network\(s\)/);
+      expect(out).toContain("Docker didn't remove everything: 1 container left");
+      expect(out).toContain("docker rm --force $(docker ps --all --quiet --filter label=com.automapal.orcie.workspace=abc123)");
+      expect(out).toContain("docker network rm $(docker network ls --quiet --filter label=com.automapal.orcie.workspace=abc123)");
+      expect(out.includes("docker volume rm $(docker volume ls --quiet --filter label=com.automapal.orcie.workspace=abc123)")).toBe(purge);
     }
   });
   it("#190 touches no Docker object where the install never recorded a namespace", async () => {

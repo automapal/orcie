@@ -71,9 +71,13 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   const titleId = (id: string) => `${ids}-title-${id}`;
   const errorId = `${ids}-error`;
   const [did, setDid] = useState("");
+  // Lead #385 [automapal-orcie-fe-3]: after a refused Approve, Cancel or Retry, focus is back on that button and the refusal
+  // describes it too (as on Reminders), so the reason is linked to the control and still said when the owner comes back to it.
+  const [refused, setRefused] = useState<{ id: string; a: TaskAction } | undefined>(undefined);
+  const rowDesc = (id: string, a: TaskAction) => (error && refused?.id === id && refused.a === a ? `${titleId(id)} ${errorId}` : titleId(id));
 
   const load = useCallback(async (): Promise<TaskView[] | undefined> => {
-    setLoading(true); setError(undefined);
+    setLoading(true); setError(undefined); setRefused(undefined);
     try { const list = await api.tasks({ ...(agentId ? { agentId } : {}), ...(state ? { state } : {}) }); setTasks(list); return list; }
     catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return undefined; } setError(t("tasks.err.load")); return undefined; }
     finally { setLoading(false); }
@@ -87,7 +91,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   const button = (id: string, a: TaskAction): FocusTo => ({ testid: `task-${a}`, row: id, rowTestid: "task-row", rowAttr: "id" });
   async function act(id: string, a: TaskAction) {
     if (busyRef.current) return;
-    busyRef.current = true; setBusy(true); setError(undefined); setDid("");
+    busyRef.current = true; setBusy(true); setError(undefined); setDid(""); setRefused(undefined);
     const taskTitle = tasks.find((x) => x.id === id)?.title ?? "";
     try {
       await api.taskAction(id, a);
@@ -98,7 +102,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
       focusAfter(next ? button(id, next) : { testid: "tasks-heading" });
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
-      setError(errorText(e));
+      setError(errorText(e)); setRefused({ id, a });
       focusAfter(button(id, a));
     } finally { busyRef.current = false; setBusy(false); }
   }
@@ -106,7 +110,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   // and focus stays where it was (Add, or the field Enter was pressed in).
   async function add() {
     if (busyRef.current || newAgent === "" || title.trim() === "") return;
-    busyRef.current = true; setBusy(true); setError(undefined); setDid("");
+    busyRef.current = true; setBusy(true); setError(undefined); setDid(""); setRefused(undefined);
     try { await api.addTask({ agentId: newAgent, title, text }); setDid(t("tasks.added", { title: title.trim() })); setTitle(""); setText(""); setAdding(false); await load(); }
     catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(errorText(e)); }
     finally { busyRef.current = false; setBusy(false); }
@@ -175,9 +179,9 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
               {t.result ? <small className="task-result" data-testid="task-result">{tr("tasks.result", { text: t.result })}</small> : null}
             </span>
             <span className="plans-actions">
-              {t.held && !t.cancelled ? <button type="button" data-testid="task-approve" aria-disabled={busy} aria-describedby={titleId(t.id)} onClick={() => void act(t.id, "approve")}>{tr("tasks.approve")}</button> : null}
-              {!t.cancelled && (t.state === "queued" || t.state === "running" || t.state === "blocked") ? <button type="button" className="danger" data-testid="task-cancel" aria-disabled={busy} aria-describedby={titleId(t.id)} onClick={() => void act(t.id, "cancel")}>{tr("common.cancel")}</button> : null}
-              {t.cancelled || t.state === "failed" || t.state === "blocked" ? <button type="button" data-testid="task-retry" aria-disabled={busy} aria-describedby={titleId(t.id)} onClick={() => void act(t.id, "retry")}>{tr("common.retry")}</button> : null}
+              {t.held && !t.cancelled ? <button type="button" data-testid="task-approve" aria-disabled={busy} aria-describedby={rowDesc(t.id, "approve")} onClick={() => void act(t.id, "approve")}>{tr("tasks.approve")}</button> : null}
+              {!t.cancelled && (t.state === "queued" || t.state === "running" || t.state === "blocked") ? <button type="button" className="danger" data-testid="task-cancel" aria-disabled={busy} aria-describedby={rowDesc(t.id, "cancel")} onClick={() => void act(t.id, "cancel")}>{tr("common.cancel")}</button> : null}
+              {t.cancelled || t.state === "failed" || t.state === "blocked" ? <button type="button" data-testid="task-retry" aria-disabled={busy} aria-describedby={rowDesc(t.id, "retry")} onClick={() => void act(t.id, "retry")}>{tr("common.retry")}</button> : null}
             </span>
           </li>
         ))}

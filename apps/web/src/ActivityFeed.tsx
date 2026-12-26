@@ -1,7 +1,7 @@
 // The owner's tool-call feed (web-ui-parity U11, activity half), from GET /api/activity: what each agent ran, where, how
 // long it took, and how it ended. Only what the live activity view shows is stored (tool label, summary, times), so this
 // page shows nothing more. Adapted under D38 from the earlier Orcie activity view: plain JSX and CSS classes only.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useFocusAfter } from "./focusAfter";
 import { callDetailText } from "./toolText";
 import { SignedOutError, type Api } from "./api";
@@ -78,8 +78,12 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  // #465 [automapal-orcie-fe-4]: after the agent filter changes, a polite status says how many calls the list now shows.
+  const [countNote, setCountNote] = useState("");
+  const filtered = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   const focusAfter = useFocusAfter(root);
+  const errorId = useId();
 
   // [automapal-orcie-frontend] #216: Load older is disabled while it loads, so focus would fall to the page. After the page
   // arrives focus goes back to it, or to the list when there is nothing older left and the button is gone.
@@ -89,6 +93,9 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
       const page = await api.activity({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(agent ? { agentId: agent } : {}) });
       setEntries((old) => (before === undefined ? page : [...old, ...page.filter((e) => !old.some((o) => o.id === e.id))]));
       setMore(page.length === PAGE);
+      if (before === undefined && filtered.current) {
+        setCountNote(page.length === 0 ? "" : t(page.length === PAGE ? "activity.countMore" : "activity.count", { count: page.length }));
+      }
       if (refocus) focusAfter({ testid: page.length === PAGE ? "activity-more" : "activity-list" });
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
@@ -99,19 +106,23 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
 
   useEffect(() => { void load(agentId, undefined); }, [agentId, load]);
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
+  const empty = !loading && !error && entries.length === 0;
 
   return (
     <div className="activity-feed" data-testid="activity-feed" ref={root}>
       <p className="admin-note">{tr("activity.lead")}</p>
       <label className="plans-pick">{tr("activity.agent")}{" "}
-        <select data-testid="activity-agent" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+        <select data-testid="activity-agent" value={agentId} onChange={(e) => { filtered.current = true; setCountNote(""); setAgentId(e.target.value); }}>
           <option value="">{tr("activity.allAgents")}</option>
           {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
         </select>
       </label>
-      {error ? <p className="error" role="alert" data-testid="activity-error">{error}</p> : null}
-      {!loading && !error && entries.length === 0 ? <p className="admin-note" role="status" data-testid="activity-empty">{tr("activity.empty")}</p> : null}
-      <ol className="audit-list" data-testid="activity-list" aria-label={tr("activity.listLabel")} tabIndex={-1}>
+      {error ? <p className="error" role="alert" id={errorId} data-testid="activity-error">{error}</p> : null}
+      {/* #453 [automapal-orcie-fe-4]: the empty and loading statuses are always in the page, so a screen reader is listening before
+          their words come (a status put in with its words is often not read); the list says it is busy while a page loads. */}
+      <p className={empty ? "admin-note" : "sr-only"} role="status" data-testid="activity-empty">{empty ? tr("activity.empty") : ""}</p>
+      <p className="sr-only" role="status" data-testid="activity-count">{countNote}</p>
+      <ol className="audit-list" data-testid="activity-list" aria-label={tr("activity.listLabel")} aria-busy={loading || undefined} tabIndex={-1}>
         {entries.map((e) => {
           const st = callState(e, isWorking(e.agentId, e.conversationId));
           const conv = conversationTitle(e.conversationId);
@@ -119,11 +130,11 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
           const detail = callDetailText(e, st === "failed");
           return (
             <li key={e.id} className={st === "failed" || st === "interrupted" ? "audit-row warn" : "audit-row"} data-testid="activity-row" data-state={st} data-tool={e.tool}>
-              <time dateTime={e.startedAt} title={formatDate(e.startedAt, FULL)}>{ago(e.startedAt)}</time>
+              <time dateTime={e.startedAt} title={formatDate(e.startedAt, FULL)}>{ago(e.startedAt)}<span className="sr-only" data-testid="activity-full-date"> ({formatDate(e.startedAt, FULL)})</span></time>
               <span className="audit-what">
                 <b>{e.tool}</b>
                 <span className="audit-agent"> · {name(e.agentId)}</span>
-                {conv ? <> · <button type="button" className="gs-link" data-testid="activity-conversation" onClick={() => onOpenConversation(e.conversationId)}>{conv}</button></> : null}
+                {conv ? <> · <button type="button" className="gs-link" data-testid="activity-conversation" aria-label={tr("activity.openConversation", { title: conv })} onClick={() => onOpenConversation(e.conversationId)}>{conv}</button></> : null}
                 {detail ? <small>{detail}</small> : null}
               </span>
               <span className={`activity-state ${st}`} data-testid="activity-state">{outcomeWords(st, e.reason, e.exitCode, e.signal)}{took ? ` · ${took}` : ""}</span>
@@ -133,11 +144,12 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
         })}
       </ol>
       {more ? (
-        <button type="button" className="audit-more" data-testid="activity-more" disabled={loading} onClick={() => void load(agentId, entries[entries.length - 1]?.id, true)}>
+        <button type="button" className="audit-more" data-testid="activity-more" disabled={loading} aria-describedby={error ? errorId : undefined} onClick={() => void load(agentId, entries[entries.length - 1]?.id, true)}>
           {loading ? tr("common.loading") : tr("audit.loadOlder")}
         </button>
       ) : null}
-      {loading && entries.length === 0 ? <p className="admin-note" role="status" data-testid="activity-loading">{tr("common.loading")}</p> : null}
+      {/* #453: also says "Loading…" for Load older, whose own words change while it is disabled. */}
+      <p className={loading && entries.length === 0 ? "admin-note" : "sr-only"} role="status" data-testid="activity-loading">{loading ? tr("common.loading") : ""}</p>
     </div>
   );
 }

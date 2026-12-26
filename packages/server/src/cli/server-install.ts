@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256 } from "./vm-harden.js";
 import { dirname } from "node:path";
 import { NO_LAN_INTERFACE } from "../domain/lan-net.js";
-import { createDockerRuntime } from "../adapters/docker-runtime.js";
+import { createDockerRuntime, WORKSPACE_LABEL } from "../adapters/docker-runtime.js";
 
 export const SERVER_USER = "orcie";
 /** The service user's home and state root (0700). The data folder and the config folder (the server key) are siblings in it:
@@ -109,6 +109,7 @@ ExecStartPre=-+/usr/sbin/apparmor_parser -r ${APPARMOR_FILE}
 ExecStart="${launcher}" watch
 Restart=always
 RestartSec=10
+TimeoutStopSec=45
 UMask=0077
 ${HARDENING.join("\n")}
 StandardOutput=journal
@@ -158,8 +159,9 @@ const onSystemPath = (io: ServerIo): ServerIo => ({ ...io, run: (cmd, args, opts
 export const REINSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh";
 
 /** #191 QA-1 [automapal-orcie-be]: the folders the root binary unpacked for itself (root's cache) aren't the service user's: runuser
- * drops them, so the orcie user's launcher unpacks its own. */
-const DROP_ENV = ["-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR"];
+ * drops them, so the orcie user's launcher unpacks its own. [automapal-orcie-be-3] part 2: and root's XDG cache and data folders
+ * (runuser keeps them; `sudo -E` or a root shell has them), or the orcie user's launcher unpacks into root's cache and can't. */
+const DROP_ENV = ["-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "-u", "XDG_CACHE_HOME", "-u", "XDG_DATA_HOME"];
 
 /** The first folder above `root`, from `/` down, that isn't root's or that group or others can write (or that can't be read), else undefined. */
 export function unsafeParent(root: string, stat: ServerIo["stat"]): string | undefined {
@@ -346,7 +348,12 @@ export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}):
   const ns = serverNamespace(io);
   if (ns !== undefined) {
     const r = await createDockerRuntime({ workspaceId: ns, exec: (argv) => io.run("docker", argv) }).removeWorkspace?.({ volumes: flags.purge === true }).catch(() => undefined);
-    say(r ? `removed ${r.containers} agent container(s), ${r.networks} network(s)${flags.purge ? `, ${r.volumes} volume(s)` : "; their volumes are kept with the data"}` : "Docker didn't answer, so the agents' containers are left as they are.");
+    // 1290 follow-up [automapal-orcie-be-4]: an rm, inspect or list that failed is named, with the commands that remove the rest
+    // (the namespace is [a-z0-9] only, so the hint needs no quoting).
+    const f = `--filter label=${WORKSPACE_LABEL}=${ns}`;
+    const hint = `docker rm --force $(docker ps --all --quiet ${f}); docker network rm $(docker network ls --quiet ${f})${flags.purge ? `; docker volume rm $(docker volume ls --quiet ${f})` : ""}`;
+    say(r ? `removed ${r.containers} agent container(s), ${r.networks} network(s)${flags.purge ? `, ${r.volumes} volume(s)` : "; their volumes are kept with the data"}` : `Docker didn't answer, so the agents' containers are left as they are. Once it runs, remove them with: ${hint}`);
+    if (r?.left) say(`Docker didn't remove everything: ${r.left.join(", ")} left. Check that Docker is running, then remove them with: ${hint}`);
   }
   if (io.exists(SERVER_ENV_FILE)) { io.remove(SERVER_ENV_FILE); say(`removed ${SERVER_ENV_FILE}`); }
   // #190 [automapal-orcie-be-4]: setup put the browser's profile in /etc/apparmor.d, which loads it at every boot: unload it and take

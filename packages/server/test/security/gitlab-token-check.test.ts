@@ -7,7 +7,7 @@ import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { isCodeHost } from "@orcie/contract";
-import { checkGitlabToken, createGitlabChecks, noAnswerOf, parseGitlabPaths } from "../../src/domain/gitlab-token-check.js";
+import { checkGitlabToken, checkGitlabTokenDetail, createGitlabChecks, noAnswerOf, parseGitlabPaths } from "../../src/domain/gitlab-token-check.js";
 import { selfSignedCert } from "../../src/adapters/peer-identity.js";
 
 const TOKEN = "glpat-CanaryGitlabToken_0123456789";
@@ -52,7 +52,7 @@ describe("checkGitlabToken (D73 amendment)", () => {
   it("asks the public user page without the token when the token may not read users", async () => {
     const g = gitlab({ "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/user": { status: 403 }, "/api/v4/users/42": (t) => (t ? { status: 403 } : { body: bot }) });
     expect(await run(g)).toBe("ok");
-    expect(g.seen.at(-1)).toMatchObject({ url: "https://gitlab.example.com/api/v4/users/42", token: undefined });
+    expect(g.seen.filter((s) => s.url.endsWith("/users/42")).at(-1)).toMatchObject({ url: "https://gitlab.example.com/api/v4/users/42", token: undefined });
   });
   it("passes a repository token with read_api, which GitLab needs for /user and /users/:id (lead #4530), without api allowed", async () => {
     // Like GitLab: /personal_access_tokens/self takes any scope; /user and /users/:id need read_api (or api), and this server
@@ -90,6 +90,16 @@ describe("checkGitlabToken (D73 amendment)", () => {
     expect(await one(self({ expires_at: "soon" }))).toBe("unverified");
     expect(await one({}, 401)).toBe("rejected");
   });
+  // Author: automapal-orcie-be-2
+  it("names an expired or revoked token from GitLab's own 401 (#190), and keeps an unknown one rejected", async () => {
+    const at401 = (body: unknown) => run(gitlab({ "/api/v4/personal_access_tokens/self": { status: 401, body } }));
+    expect(await at401({ error: "invalid_token", error_description: "Token has expired." })).toBe("inactive");
+    expect(await at401({ error: "invalid_token", error_description: "Token has been revoked." })).toBe("inactive");
+    expect(await at401({ error: "invalid_token", error_description: "Token was revoked. You have to re-authorize from the user." })).toBe("inactive");
+    expect(await at401({ error: "invalid_token", error_description: "Token is invalid." })).toBe("rejected");
+    expect(await at401({ message: "401 Unauthorized" })).toBe("rejected");
+    expect(await at401({ message: "Token has expired." })).toBe("rejected"); // only GitLab's invalid_token answer says so
+  });
   it("fails closed on an unreachable host, a timeout or a server error", async () => {
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { throws: true } }))).toBe("unreachable");
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { throws: { code: "ENOTFOUND" } } }))).toBe("unreachable");
@@ -105,6 +115,46 @@ describe("checkGitlabToken (D73 amendment)", () => {
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { body: self() } }))).toBe("unverified");
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/users/42": { body: { ...bot, id: 43 } } }))).toBe("unverified");
     expect(await run(gitlab({ "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/users/42": { body: { id: 42, username: "x" } } }))).toBe("unverified");
+  });
+});
+
+describe("checkGitlabTokenDetail: the token's project or group path (#1704)", () => {
+  const detail = (g: ReturnType<typeof gitlab>) => checkGitlabTokenDetail({ host: "gitlab.example.com", token: TOKEN, allowApi: false, fetch: g.fetch, now: () => NOW, timeoutMs: 200 });
+  it("a project token: /projects/:id's path_with_namespace, lower case, asked with the token", async () => {
+    const g = gitlab({ "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/users/42": { body: bot }, "/api/v4/projects/123": { body: { id: 123, path_with_namespace: "Team/Sub/App" } } });
+    expect(await detail(g)).toEqual({ outcome: "ok", path: "team/sub/app" });
+    expect(g.seen.find((s) => s.url.endsWith("/projects/123"))).toMatchObject({ token: TOKEN, redirect: "manual" });
+  });
+  it("a group token: /groups/:id's full_path, asked without the token when the token can't read it", async () => {
+    const g = gitlab({ "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/users/42": { body: { id: 42, username: "group_9_bot_abc", bot: true } },
+      "/api/v4/groups/9": (t) => (t ? { status: 403 } : { body: { id: 9, full_path: "team/sub" } }) });
+    expect(await detail(g)).toEqual({ outcome: "ok", path: "team/sub" });
+  });
+  it("no path, still ok, when GitLab doesn't show one: not found, another id, not a plain path; never for a refused token", async () => {
+    const base = { "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/users/42": { body: bot } };
+    expect(await detail(gitlab(base))).toEqual({ outcome: "ok" });
+    expect(await detail(gitlab({ ...base, "/api/v4/projects/123": { body: { id: 124, path_with_namespace: "team/app" } } }))).toEqual({ outcome: "ok" });
+    expect(await detail(gitlab({ ...base, "/api/v4/projects/123": { body: { id: 123, path_with_namespace: "../etc" } } }))).toEqual({ outcome: "ok" });
+    expect(await detail(gitlab({ ...base, "/api/v4/users/42": { body: person }, "/api/v4/projects/123": { body: { id: 123, path_with_namespace: "team/app" } } }))).toEqual({ outcome: "personal" });
+  });
+  it("#1264: a bot token refused only for its scopes keeps its path; still \"scopes\" for a person or an unknown user", async () => {
+    const wide = { "/api/v4/personal_access_tokens/self": { body: self({ scopes: ["api"] }) }, "/api/v4/projects/123": { body: { id: 123, path_with_namespace: "Team/App" } } };
+    expect(await detail(gitlab({ ...wide, "/api/v4/users/42": { body: bot } }))).toEqual({ outcome: "scopes", path: "team/app" });
+    expect(await detail(gitlab({ ...wide, "/api/v4/personal_access_tokens/self": { body: self({ granular_scopes: [{ project: 1 }] }) }, "/api/v4/users/42": { body: bot } }))).toEqual({ outcome: "scopes", path: "team/app" });
+    expect(await detail(gitlab({ ...wide, "/api/v4/users/42": { body: person } }))).toEqual({ outcome: "scopes" });
+    expect(await detail(gitlab(wide))).toEqual({ outcome: "scopes" });
+    expect(await detail(gitlab({ ...wide, "/api/v4/personal_access_tokens/self": { body: self({ scopes: ["api"], user_id: undefined }) } }))).toEqual({ outcome: "scopes" });
+    const c = createGitlabChecks({ fetch: gitlab({ ...wide, "/api/v4/users/42": { body: bot } }).fetch, now: () => NOW });
+    expect(await c.check("v_1", "gitlab.com", TOKEN, false)).toBe("scopes");
+    expect(c.path("v_1", "gitlab.com", TOKEN, false)).toBe("team/app");
+  });
+  it("createGitlabChecks keeps the path with the result, for that token only", async () => {
+    const g = gitlab({ "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/users/42": { body: bot }, "/api/v4/projects/123": { body: { id: 123, path_with_namespace: "team/app" } } });
+    const c = createGitlabChecks({ fetch: g.fetch, now: () => NOW });
+    expect(c.path("v_1", "gitlab.com", TOKEN, false)).toBeUndefined();
+    await c.check("v_1", "gitlab.com", TOKEN, false);
+    expect(c.path("v_1", "gitlab.com", TOKEN, false)).toBe("team/app");
+    expect(c.path("v_1", "gitlab.com", TOKEN + "x", false)).toBeUndefined();
   });
 });
 

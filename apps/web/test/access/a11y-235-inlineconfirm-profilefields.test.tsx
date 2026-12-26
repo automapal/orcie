@@ -12,7 +12,7 @@ import { InlineConfirm } from "../../src/InlineConfirm";
 import { Invites } from "../../src/Invites";
 import { EMPTY_PROFILE, ProfileFields, type ProfileDraft } from "../../src/ProfileFields";
 import type { AgentProfile } from "../../src/contract";
-import { setLocale } from "../../src/i18n";
+import { setLocale, t } from "../../src/i18n";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const text = (ids: string | null) => (ids ?? "").split(" ").filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
@@ -125,7 +125,7 @@ describe.each(["en", "zh-CN"] as const)("#235 InlineConfirm and ProfileFields a1
     const role = screen.getByTestId("profile-role");
     expect(role).toHaveAttribute("aria-invalid", "true");
     expect(within(screen.getByTestId("profile-role-count-live")).getByTestId("profile-role-count")).toHaveTextContent("61/60");
-    expect(text(role.getAttribute("aria-describedby"))).toContain("61/60");
+    expect(text(role.getAttribute("aria-describedby"))).toContain(t("profile.countOver", { n: 61, max: 60, extra: 1 })); // #463 [automapal-orcie-fe-4]: the count in words
     const skills = screen.getByTestId("profile-skills");
     expect(skills).toHaveAttribute("aria-invalid", "true");
     expect(text(skills.getAttribute("aria-describedby"))).toContain("Too many skills.");
