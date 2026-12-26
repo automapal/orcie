@@ -315,12 +315,19 @@ export async function watch(d: Deps, o: WatchOptions = {}): Promise<number> {
 
 /**
  * The launcher's own path as given in ORCIE_LAUNCHER, when it is a file that exists. In the single executable (#643) the
- * launcher is the binary itself (`binary`, its path): it takes the same commands, and there is no wrapper next to it.
+ * launcher is the binary itself (`binary`, its path): it takes the same commands. But install.sh's wrapper (ORCIE_LAUNCHER,
+ * `exec "DIR/releases/X.Y.Z/orcie" "$@"`) is kept when it runs this very binary: an upgrade points it at the next release, so
+ * the units run it. With the binary in the unit, `orcie upgrade`'s restart started the old release again (commander's
+ * --server run on dbd276b0: the server still ran releases/9.9.9/orcie after upgrading to 9.9.10). [automapal-orcie-be-4]
  */
 export function launcherFrom(env: NodeJS.ProcessEnv, root: string, os: NodeJS.Platform | string = process.platform,
   binary: string | undefined = runningAsBinary() ? process.execPath : undefined): string {
-  if (binary) return binary;
   const l = env["ORCIE_LAUNCHER"];
+  if (binary) {
+    let text = "";
+    try { if (l && l !== binary) text = readFileSync(l, "utf8"); } catch { /* no wrapper: the binary */ }
+    return text.startsWith("#!") && text.split("\n").includes(`exec "${binary}" "$@"`) ? l! : binary;
+  }
   if (l && existsSync(l)) { try { if (readFileSync(l, "utf8").startsWith("#!")) return l; } catch { /* fall through */ } }
   // Windows has no bash: its launcher is the Node entry point (D121), run by launcherSpawn.
   return os === "win32" ? join(root, "bin", "orcie.cjs") : join(root, "orcie");
