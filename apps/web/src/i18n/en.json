@@ -2626,6 +2626,18 @@
  "audit.field.web=false": "web access off",
  "audit.field.browser=true": "browser on",
  "audit.field.browser=false": "browser off",
+ "audit.field.skills": "skills",
+ "audit.field.startingMemory": "starting memory",
+ "audit.field.org.managerPerson": "person it reports to",
+ "audit.field.sharedRooms=true": "may join shared rooms",
+ "audit.field.sharedRooms=false": "kept out of shared rooms",
+ "audit.field.leftRooms": {
+  "one": "left {count} shared room",
+  "other": "left {count} shared rooms"
+ },
+ "audit.field.other": "another setting",
+ "audit.byHr": " (by HR)",
+ "audit.byDefault": " (default setting)",
  "audit.nothingChanged": "Nothing changed",
  "audit.changed": "Changed: {fields}",
  "audit.listSep": ", ",
