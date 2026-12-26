@@ -2338,15 +2338,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (codeHostSudoTokenKind(e.host, secret) !== "gitlab") return undefined;
     return start ? gitlabChecks.ensure(e.id, e.host, secret, e.allowApi === true) : gitlabChecks.status(e.id, e.host, secret, e.allowApi === true);
   };
-  /** #1704: the GitLab project's or group's path from the entry's last passed check, for choosing among several tokens for one host. */
+  /** #1704: the GitLab project's or group's path from the entry's last check that passed or failed only on scopes (#1264), for choosing among several tokens for one host. */
   const gitlabPathOf = (e: VaultEntryView): string | undefined => {
     if (e.kind !== "code_host" || !e.host || !vault) return undefined;
     let secret: string;
     try { secret = vault.secretFor(e.id); } catch { return undefined; }
     return codeHostSudoTokenKind(e.host, secret) === "gitlab" ? gitlabChecks.path(e.id, e.host, secret, e.allowApi === true) : undefined;
   };
+  // D153: what a scoped owner sees of an entry in their scope: only the agents in it, among those granted or covered by "allow anyway".
+  const inScope = (e: VaultEntryView, set: ReadonlySet<string>): VaultEntryView => {
+    return { ...e, grantedTo: e.grantedTo.filter((a) => set.has(a)), unscopedAgents: e.unscopedAgents.filter((a) => set.has(a)) };
+  };
   const withGitlabCheck = (e: VaultEntryView): VaultEntryView => {
-    const c = gitlabCheckOf(e, false), path = c === "ok" ? gitlabPathOf(e) : undefined;
+    const c = gitlabCheckOf(e, false), path = c === "ok" || c === "scopes" ? gitlabPathOf(e) : undefined;
     return c ? { ...e, sudoCheck: c, ...(path !== undefined ? { checkedPath: path } : {}) } : e;
   };
   const recheckGitlab = () => { if (vault) for (const e of vault.list()) gitlabCheckOf(e, true); };
@@ -2796,7 +2800,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   ]);
   /** D153: routes whose handler filters or checks for a scoped owner itself. */
   /** #1317 decision 6: audit kinds a scoped owner never reads, even about an in-scope agent: people, invites, sign-in, secrets, the vault. */
-  const SCOPED_AUDIT_HIDDEN = ["vault.", "secret", "2fa.", "person.", "invite.", "member.", "member_dm.", "access.", "grant.", "password.", "signin.", "session.", "owner.", "external.token_", "external.link_code"];
+  const SCOPED_AUDIT_HIDDEN = ["vault.", "codehost.", "secret", "2fa.", "person.", "invite.", "member.", "member_dm.", "access.", "grant.", "password.", "signin.", "session.", "owner.", "external.token_", "external.link_code"];
   const SCOPED_OPEN_ROUTES = new Set([
     "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
@@ -6643,7 +6647,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #1317 decision 6: a scoped owner reads only rows about their in-scope agents. Rows with no agent (install-wide, people,
           // invites) drop out, and so do rows about people, secrets and the vault even when they name an agent.
           const only = ownSc ? { agentIds: [...scopeSet(ownSc)], hidePrefixes: SCOPED_AUDIT_HIDDEN } : {};
-          return send(res, 200, { entries: audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}), ...(exclude !== undefined ? { exclude } : {}), ...only }) });
+          const entries = audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}), ...(exclude !== undefined ? { exclude } : {}), ...only });
+          // [automapal-orcie-be] #1351 QA-1: a scoped owner sees that a password request was answered, never which vault entry
+          // answered it (old rows too, so this is done on read; full owners keep the id).
+          return send(res, 200, { entries: ownSc ? entries.map((e) => (e.kind === "request.answered" ? { ...e, detail: e.detail.replace(/( password saved) \S+$/, "$1") } : e)) : entries });
         }
         case "GET /api/activity/:id/detail": {
           // D77: owner only (members never reach an owner route: they get this same 404 above), on demand, never on the stream.
@@ -7411,7 +7418,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const bad = (code?: "site_required") => send(res, 400, { error: code ?? "bad_request" });
           try {
             switch (key) {
-              case "GET /api/vault": { const vsc = scopeOf(session!.person); return send(res, 200, { entries: v.list().filter((e) => !vsc || vsc.vault.includes(e.id)).map((e) => { if (!vsc) return withGitlabCheck(e); const set = scopeSet(vsc); return withGitlabCheck({ ...e, grantedTo: e.grantedTo.filter((a) => set.has(a)) }); }) }); } // D153: a scoped owner sees the entries in their scope only
+              case "GET /api/vault": { const vsc = scopeOf(session!.person); return send(res, 200, { entries: v.list().filter((e) => !vsc || vsc.vault.includes(e.id)).map((e) => { if (!vsc) return withGitlabCheck(e); const set = scopeSet(vsc); return withGitlabCheck(inScope(e, set)); }) }); } // D153: a scoped owner sees the entries in their scope only
               case "POST /api/vault": {
                 const body = await readJson(req);
                 if (!body.ok) return send(res, body.status, { error: "bad_request" });
@@ -7500,7 +7507,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 recordSensitive(session!, "vault_used");
                 settlePasswordRequests(e, session!.person); // D122
-                return send(res, 200, withGitlabCheck(gset ? { ...e, grantedTo: e.grantedTo.filter((a) => gset.has(a)) } : e));
+                return send(res, 200, withGitlabCheck(gset ? inScope(e, gset) : e));
               }
             }
           } catch (e) { return refused(e); }

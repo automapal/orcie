@@ -18,7 +18,7 @@ const FINE2 = "github_pat_CanaryPathsOtherToken_0123456789";
 const CLASSIC = "ghp_CanaryPathsClassicToken_0123456789";
 const j = (r: Response) => r.json() as Promise<any>;
 const AT = "2026-12-25T10:00:00.000Z";
-const view = (over: Partial<VaultEntryView>): VaultEntryView => ({ id: "v_aaaaaaaaaaaa", service: "gh", account: "x-access-token", grantedTo: ["dev-ada"], short: false, createdAt: AT, updatedAt: AT,
+const view = (over: Partial<VaultEntryView>): VaultEntryView => ({ id: "v_aaaaaaaaaaaa", service: "gh", account: "x-access-token", grantedTo: ["dev-ada"], short: false, createdAt: AT, updatedAt: AT, unscopedAgents: [],
   kind: "code_host", host: "github.com", access: "read", grantPrefixes: [], excludePrefixes: [], ...over });
 const agent = (over: Partial<AgentRow>): AgentRow => ({ id: "dev-ada", name: "dev-ada", providerId: "claude", model: "m", dmId: "dm-dev-ada", role: "worker", cpus: 1, memoryMb: 512,
   profile: {} as AgentRow["profile"], web: false, browser: false, org: {} as AgentRow["org"], ...over }) as AgentRow;
@@ -265,17 +265,22 @@ describe("several GitHub tokens for one agent, by owner (#1704, through the serv
 const HOST = "git.corp.internal:8443";
 const APP = "glpat-CanaryPathsAppBotToken_0123456789";
 const LIB = "glpat-CanaryPathsLibBotToken_0123456789";
+/** #1264: two project tokens whose scopes are wider than allowed (api), for projects 9 (team/wide) and 10 (team/other). */
+const WIDE = "glpat-CanaryPathsWideBotToken_0123456789";
+const WIDE2 = "glpat-CanaryPathsWide2BotToken_012345678";
 /** A fake GitLab knowing two project tokens, for projects 7 (Team/App) and 8 (team/lib). */
 async function fakeGitlab(url: string, init: RequestInit): Promise<Response> {
   const u = new URL(url);
   if (u.host !== HOST) throw new TypeError("fetch failed");
-  const tokens: Record<string, number> = { [APP]: 7, [LIB]: 8 };
+  const tokens: Record<string, number> = { [APP]: 7, [LIB]: 8, [WIDE]: 9, [WIDE2]: 10 };
   const id = tokens[new Headers(init.headers).get("private-token") ?? ""];
   if (id === undefined) return new Response("{}", { status: 401 });
-  if (u.pathname === "/api/v4/personal_access_tokens/self") return Response.json({ id: 1, active: true, revoked: false, scopes: ["read_repository", "read_api"], user_id: 40 + id, expires_at: null });
+  if (u.pathname === "/api/v4/personal_access_tokens/self") return Response.json({ id: 1, active: true, revoked: false, scopes: id >= 9 ? ["api"] : ["read_repository", "read_api"], user_id: 40 + id, expires_at: null });
   if (u.pathname === "/api/v4/user") return Response.json({ id: 40 + id, username: `project_${id}_bot_a1b2c3`, bot: true });
   if (u.pathname === "/api/v4/projects/7") return Response.json({ id: 7, path_with_namespace: "Team/App" });
   if (u.pathname === "/api/v4/projects/8") return Response.json({ id: 8, path_with_namespace: "team/lib" });
+  if (u.pathname === "/api/v4/projects/9") return Response.json({ id: 9, path_with_namespace: "team/wide" });
+  if (u.pathname === "/api/v4/projects/10") return Response.json({ id: 10, path_with_namespace: "team/other" });
   return new Response("{}", { status: 404 });
 }
 
@@ -295,6 +300,23 @@ describe("several GitLab project tokens for one agent, by the project the check 
     expect(await t.gitCredential(s, root, HOST, "team/other")).toEqual({ name: "git_credential", ok: false, out: "no credential: no_match" });
     const uses = await t.audit(s, "codehost.use");
     expect(uses).toEqual(expect.arrayContaining([`${app.id} ${HOST}/team/app given write (sudo)`, `${lib.id} ${HOST}/team/lib given write (sudo)`]));
+    expect(JSON.stringify(uses)).not.toContain("glpat-");
+  });  it("#1264: a token refused only for its scopes still shows its project path, so two such tokens aren't ambiguous", async () => {
+    const s = await t.session();
+    const create = async (service: string, secret: string) => j(await t.call(s, "POST", "/api/vault", { kind: "code_host", service, host: HOST, secret }));
+    const wide = await create("gl-wide", WIDE), other = await create("gl-other", WIDE2);
+    const dev = await t.hire(s, "dev-plain", false), root = await t.hire(s, "dev-root2", true);
+    for (const e of [wide, other]) expect((await t.call(s, "PUT", `/api/vault/${e.id}/grants`, { agentIds: [dev.id] })).status).toBe(200);
+    // With sudo it is still refused for its scopes (D73, #1017).
+    const sudoGrant = await t.call(s, "PUT", `/api/vault/${wide.id}/grants`, { agentIds: [dev.id, root.id] });
+    expect([sudoGrant.status, (await j(sudoGrant)).reason]).toEqual([400, "scopes"]);
+    expect(await t.viewOf(s, wide.id)).toMatchObject({ sudoCheck: "scopes", checkedPath: "team/wide" });
+    expect(await t.viewOf(s, other.id)).toMatchObject({ sudoCheck: "scopes", checkedPath: "team/other" });
+    // Without sudo the scopes don't matter (D73): the path picks the token; on main both had no path, so this was "ambiguous".
+    expect(await t.gitCredential(s, dev, HOST, "team/wide.git")).toMatchObject({ ok: true });
+    expect(await t.gitCredential(s, dev, HOST, "team/other")).toMatchObject({ ok: true });
+    const uses = await t.audit(s, "codehost.use");
+    expect(uses).toEqual(expect.arrayContaining([`${wide.id} ${HOST}/team/wide given read`, `${other.id} ${HOST}/team/other given read`]));
     expect(JSON.stringify(uses)).not.toContain("glpat-");
   });
 });

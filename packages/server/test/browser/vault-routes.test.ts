@@ -33,7 +33,7 @@ describe("vault owner routes (V 1b)", () => {
     const s = await login();
     const c = await create(s, { service: "GitHub", account: "qa@example.com", secret: CANARY, url: "https://github.com/login" });
     expect(c.status).toBe(201);
-    expect(Object.keys(c.body).sort()).toEqual(["account", "createdAt", "excludePrefixes", "grantPrefixes", "grantedTo", "id", "kind", "service", "short", "updatedAt", "url"]);
+    expect(Object.keys(c.body).sort()).toEqual(["account", "createdAt", "excludePrefixes", "grantPrefixes", "grantedTo", "id", "kind", "service", "short", "unscopedAgents", "updatedAt", "url"]);
     expect(c.body).toMatchObject({ service: "GitHub", account: "qa@example.com", url: "https://github.com/login", grantedTo: [], short: false });
     const list = await j(await call(s, "GET", "/api/vault"));
     expect(list.entries.map((e: any) => e.id)).toEqual([c.body.id]);

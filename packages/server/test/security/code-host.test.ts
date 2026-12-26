@@ -17,7 +17,7 @@ const TOKEN = "github_pat_CanaryCodeHostToken_0123456789";
 const j = (r: Response) => r.json() as Promise<any>;
 
 const AT = "2026-12-06T10:00:00.000Z";
-const view = (over: Partial<VaultEntryView>): VaultEntryView => ({ id: "v_aaaaaaaaaaaa", service: "gh", account: "x-access-token", grantedTo: [], short: false, createdAt: AT, updatedAt: AT,
+const view = (over: Partial<VaultEntryView>): VaultEntryView => ({ id: "v_aaaaaaaaaaaa", service: "gh", account: "x-access-token", grantedTo: [], short: false, createdAt: AT, updatedAt: AT, unscopedAgents: [],
   kind: "code_host", host: "github.com", access: "read", grantPrefixes: [], excludePrefixes: [], ...over });
 const agent = (over: Partial<AgentRow>): AgentRow => ({ id: "dev-ada", name: "dev-ada", providerId: "claude", model: "m", dmId: "dm-dev-ada", role: "worker", cpus: 1, memoryMb: 512,
   profile: {} as AgentRow["profile"], web: false, browser: false, org: {} as AgentRow["org"], ...over }) as AgentRow;
