@@ -1419,10 +1419,10 @@ export class Api {
     await this.session();
   }
   /** Open, also when signed out: which sign-in methods this instance offers. */
-  async authMethods(): Promise<AuthMethods> {
-    const r = await this.call<AuthMethods>("GET", "/api/auth/methods");
+  async authMethods(): Promise<AuthMethods & { memberLogin?: { port: number; label: string } }> {
+    const r = await this.call<AuthMethods & { memberLogin?: { port: number; label: string } }>("GET", "/api/auth/methods");
     // The home-network listener (lan: true): the server says google only on its https listener through the cloud (#184).
-    return { google: r?.google === true, lan: r?.lan === true, automapal: r?.automapal === true, memberPassword: r?.automapal === true && r.memberPassword === true }; // D149 PR 2
+    return { ...(r?.memberLogin ? { memberLogin: r.memberLogin } : {}), google: r?.google === true, lan: r?.lan === true, automapal: r?.automapal === true, memberPassword: r?.automapal === true && r.memberPassword === true }; // D149 PR 2
   }
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));

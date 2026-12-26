@@ -2831,6 +2831,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Cookies a browser keeps only over https: the public and Tailscale listeners. */
   const secureReq = (req: IncomingMessage) => isPub(req) || isTs(req);
   const cookieToken = (req: IncomingMessage) => readCookie(req.headers.cookie, sidOf(req));
+  // Gateway sessions are process-local leases. A restart or an ACL expansion invalidates them.
+  const issuer = opts.memberGateways?.find(g => g.login);
+  type Lease = { subject: string; personId: string; rooms: string[]; until: number };
+  const offers = new Map<string, Lease>(), leases = new Map<string, Lease>();
+  const eligible = (lease: Lease) => {
+    const p = people.get(lease.personId);
+    if (!issuer?.login || lease.until <= clock.now().getTime() || !p || p.role !== "member" ||
+        p.state !== "approved" || p.googleSub || passwords.has(p.id) || memberTwofa(p.id, p.id).enrolled()) return false;
+    const grants = people.grants(p.id);
+    return !grants.agents.length && grants.rooms.length > 0 &&
+      grants.rooms.every(r => issuer.rooms.includes(r) && lease.rooms.includes(r));
+  };
   const sessionOf = (req: IncomingMessage) => {
     const t = cookieToken(req);
     if (!t) return undefined;
@@ -2850,6 +2862,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // A disabled or removed person has no session (spec 04 section 1).
     const person = people.get(s.personId);
     if (!person || person.state === "disabled") { sessions.delete(key); return undefined; }
+    if (t.startsWith("gw.")) {
+      const lease = leases.get(key);
+      if (!lease || lease.personId !== s.personId || !eligible(lease)) {
+        leases.delete(key); sessions.delete(key); cutStreams([key]); return undefined;
+      }
+    }
     const touched = now - s.last >= touchEvery;
     if (touched) { sessions.touch(key, now); people.seen(person.id, clock.now()); }
     return { ...s, key, person, touched };
@@ -3581,6 +3599,46 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const origin = req.headers.origin;
       if (origin !== undefined && origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${hostHeader}`)) return send(res, 403, { error: "bad_origin" });
 
+      const localGateway = issuer?.login && !pub && !ts && !lan && isLocalRequest({
+        remoteAddress: req.socket.remoteAddress, host: hostHeader, headers: req.headers,
+        rawHeaders: req.rawHeaders, requestTarget: target });
+      if (localGateway && issuer && path.startsWith("/api/member-gateway/")) {
+        res.setHeader("Cache-Control", "no-store");
+        const now = clock.now().getTime();
+        for (const [k, v] of offers) if (v.until <= now) offers.delete(k);
+        for (const [k, v] of leases) if (v.until <= now) { leases.delete(k); sessions.delete(k); cutStreams([k]); }
+        if (method === "GET" && path === "/api/member-gateway/enter") {
+          const key = hash(readCookie(req.headers.cookie, "orcie_handoff") ?? "");
+          const lease = offers.get(key);
+          offers.delete(key);
+          if (!lease || !eligible(lease)) return send(res, 403, { error: "expired_or_denied" });
+          const sid = "gw." + randomBytes(32).toString("base64url");
+          const device = addSession(req, sid, randomBytes(24).toString("base64url"), false, lease.personId);
+          leases.set(hash(sid), { ...lease, until: now + 8 * 3600000 });
+          res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`,
+            "orcie_handoff=; Path=/api/member-gateway/enter; HttpOnly; SameSite=Strict; Max-Age=0", ...(device ? [device] : [])]);
+          audit.record({ kind: "person.signed_in", detail: `${lease.personId} via ${issuer.id}` }, clock.now());
+          res.writeHead(303, { Location: "/" }); res.end(); return;
+        }
+        if (method !== "POST" || !["/api/member-gateway/offer", "/api/member-gateway/revoke"].includes(path)) return notFound(res);
+        const gateway = gatewayIdentity([issuer], req.headers, method, "/api/conversations/:id/messages", issuer.rooms[0]);
+        if (!gateway) return send(res, 403);
+        const subject = gateway.subject;
+        req.resume();
+        if (path.endsWith("/revoke")) {
+          for (const [k, v] of offers) if (v.subject === subject) offers.delete(k);
+          for (const [k, v] of leases) if (v.subject === subject) { leases.delete(k); sessions.delete(k); cutStreams([k]); }
+          return send(res, 200, { revoked: true });
+        }
+        const rooms = String(req.headers["x-orcie-rooms"] ?? "").split(",");
+        if (!rooms.every(r => issuer.rooms.includes(r)) || offers.size >= 1024) return send(res, 403);
+        const p = people.gatewayMember({ ...gateway, rooms }, clock.now());
+        const lease = { subject, personId: p?.id ?? "", rooms, until: now + 60000 };
+        if (!eligible(lease)) return send(res, 403, { error: "member_scope_mismatch" });
+        const ticket = randomBytes(32).toString("base64url");
+        offers.set(hash(ticket), lease);
+        return send(res, 200, { ticket });
+      }
       const hit = registry.lookup(method, path);
       let session = sessionOf(req);
       let delegated = false;
@@ -4302,7 +4360,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // D149 PR 2 (lead #37): on the https home-network address with the cloud, one "Sign in with your Automapal account" button (the
           // same start as Google: the cloud's hosted page has Google and email/password) and the member form behind a toggle.
           const automapal = lan && isLanTls(req) && viaCloud();
-          return send(res, 200, { google: !ts && (lan ? automapal : googleConfigured()), ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}) });
+          return send(res, 200, { google: !ts && (lan ? automapal : googleConfigured()), ...(localGateway && issuer?.login ? { memberLogin: issuer.login } : {}), ...(lan ? { lan: true } : {}), ...(automapal ? { automapal: true, memberPassword: true } : {}) });
         }
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {

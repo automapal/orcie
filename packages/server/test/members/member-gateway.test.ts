@@ -7,10 +7,11 @@ import { expect, it } from "vitest";
 import { parseGateways } from "../../src/adapters/http/member-gateway.js";
 import { startServer } from "../../src/adapters/http/server.js";
 
-it("keeps gateway grants, roles and the original member posting checks", async () => {
+it.each([false,true])("preserves member checks with optional sign in %s", async (enable) => {
   const dir = mkdtempSync(join(tmpdir(), "gateway-"));
   const token = randomBytes(32).toString("base64url");
   const gateways = parseGateways(JSON.stringify([{ id: "test", tokenHash: createHash("sha256").update(token).digest("hex"), rooms: ["setup"], post: true }]));
+  if (enable) gateways[0]!.login = { port: 8787, label: "Organization" };
   const srv = await startServer({ port: 0, dataDir: dir, memberGateways: gateways });
   try {
     const login = await fetch(srv.newSignInLink(), { redirect: "manual" });
@@ -35,6 +36,23 @@ it("keeps gateway grants, roles and the original member posting checks", async (
     expect(result.headers.has("set-cookie")).toBe(false);
     const msg = (await result.json() as any).message;
     expect(msg.senderRole).toBe("member");
+    const offer = (action = "offer") => fetch(srv.url + "/api/member-gateway/" + action,
+      { method: "POST", headers: { ...headers, "x-orcie-rooms": room.id } });
+    if (!enable) expect((await offer()).ok).toBe(false);
+    else {
+      const enter = (ticket: string) => fetch(srv.url + "/api/member-gateway/enter",
+        { headers: { cookie: "orcie_handoff=" + ticket }, redirect: "manual" });
+      const ticket = (await (await offer()).json() as any).ticket;
+      const accepted = await enter(ticket);
+      expect(accepted.status).toBe(303);
+      expect((await enter(ticket)).status).toBe(403);
+      const headers = { cookie: accepted.headers.getSetCookie().map(x=>x.split(";")[0]).join("; ") };
+      const read = () => fetch(path, { headers });
+      expect((await read()).status).toBe(200);
+      expect((await fetch(srv.url + "/api/people", { headers })).ok).toBe(false);
+      expect((await offer("revoke")).ok).toBe(true);
+      expect((await read()).ok).toBe(false);
+    }
     expect((await (await post()).json() as any).message.seq).toBe(msg.seq);
     expect((await (await post({ "x-orcie-subject": "subject2" })).json() as any).message.senderId).not.toBe(msg.senderId);
     expect((await owner("/api/people/" + msg.senderId + "/access", { role: "viewer", canSend: false, rooms: [room.id] }, "PUT")).ok).toBe(true);

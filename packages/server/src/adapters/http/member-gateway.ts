@@ -1,18 +1,20 @@
 // [Codex] A local operator can delegate scoped member messaging to an identity gateway.
-// No browser session, owner impersonation, user-selected person id or email matching.
+// No automatic browser access, owner impersonation, user-selected person id or email matching.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { isValidId } from "@orcie/contract";
 import type { IncomingHttpHeaders } from "node:http";
 
-export type Gateway = { id: string; tokenHash: string; rooms: string[]; post: boolean };
+export type Gateway = { id: string; tokenHash: string; rooms: string[]; post: boolean; login?: { port: number; label: string } };
 export function parseGateways(value: string): Gateway[] {
   const rows = JSON.parse(value);
   if (!Array.isArray(rows) || rows.some(g => !g || !isValidId(g.id)
     || typeof g.tokenHash !== "string" || !/^[a-f0-9]{64}$/.test(g.tokenHash)
     || !Array.isArray(g.rooms) || !g.rooms.length || !g.rooms.every(isValidId)
-    || typeof g.post !== "boolean")
+    || typeof g.post !== "boolean" || (g.login !== undefined && (!g.login || !g.post || !Number.isInteger(g.login.port)
+      || g.login.port < 1 || g.login.port > 65535 || typeof g.login.label !== "string" || !g.login.label.trim() || g.login.label.length > 64)))
     || new Set(rows.map(g => g.id)).size !== rows.length
     || new Set(rows.map(g => g.tokenHash)).size !== rows.length) throw Error("Invalid member gateway configuration");
+  if (rows.filter(g => g.login).length > 1) throw Error("Only one local sign-in gateway is supported");
   return rows;
 }
 

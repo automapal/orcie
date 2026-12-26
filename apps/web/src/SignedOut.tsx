@@ -57,6 +57,7 @@ const COPY_TEXT: Readonly<Record<CopyWhich, string>> = { brew: SIGNIN_COMMAND, f
 
 /** Signed out: what Orcie is (first visit) or what happened, then how to get in, step by step (spec 04 section 1). */
 export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Outcome | undefined; onSignedIn?: () => void }) {
+  const [gateway, setGateway] = useState<{ port: number; label: string }>();
   const [google, setGoogle] = useState(false);
   const [lan, setLan] = useState(false);
   const [automapal, setAutomapal] = useState(false);
@@ -65,7 +66,7 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
   const kind = signedOutKind();
   const tr = useT();
   const outcomeId = useId();
-  useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); setAutomapal(m.automapal === true); }).catch(() => undefined); }, [api]);
+  useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGateway(m.memberLogin); setGoogle(m.google); setLan(m.lan === true); setAutomapal(m.automapal === true); }).catch(() => undefined); }, [api]);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(copyTimer.current), []);
   // [automapal-orcie-fe-3] Empty the status first and fill it on the next tick, so a second copy (or a second failure)
@@ -102,6 +103,7 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
     <main className="signed-out" data-testid="signed-out">
       <div className="so-top"><p className="so-brand"><Logo />Orcie</p><LanguagePicker /></div>
       <h1>{tr(kind === "first" ? "signin.title.first" : kind === "by-hand" ? "signin.title.byHand" : "signin.title.ended")}</h1>
+      {gateway && Number.isInteger(gateway.port) ? <p><a className="google-signin" href={`http://127.0.0.1:${gateway.port}/native`}>{gateway.label}</a></p> : null}
       {/* #450 [automapal-orcie-fe-4]: the failed sign-in is the description of the button that tries it again. */}
       {outcome ? <p className="error" role="alert" data-testid="signin-outcome" id={outcomeId}>{tr(OUTCOME_KEY[outcome])}</p>
         : <p className="so-lead">{tr(kind === "first" ? "signin.lead.first" : kind === "by-hand" ? "signin.lead.byHand" : "signin.lead.ended")}</p>}
