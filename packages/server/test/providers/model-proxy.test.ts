@@ -1,8 +1,7 @@
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeProvider } from "../../src/adapters/claude-provider.js";
@@ -11,6 +10,7 @@ import { allowedAnthropic, anthropicRules, allowedClaudeModel, betaRefusal, body
 import type { ContainerRuntime } from "../../src/ports.js";
 import { toolAllowed, withDecide, type TurnFn } from "@orcie/agent/claude";
 import { createAgentService } from "@orcie/agent/service";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 
 // D46 end to end: the real agent service (its CLI played by a runner that calls the tunnel with the key it was given), the real
 // Claude provider, and a fake Anthropic API that records what reached it.
@@ -59,7 +59,7 @@ async function agentWith(calls: Array<Call | Call[]>, opts: { onFirstChunk?: (i:
 }
 
 async function turnThrough(agentPort: number, upstream: string, audit: string[] = [], signal?: AbortSignal, web = false, webNow?: () => boolean) {
-  const credentials = openFileCredentials(mkdtempSync(join(tmpdir(), "orcie-d46-")), "default");
+  const credentials = openFileCredentials(tempDir("orcie-d46-"), "default");
   credentials.put("provider", "claude", OAUTH);
   const runtime = { inspect: async () => ({ state: "running", hostPort: agentPort }) } as unknown as ContainerRuntime;
   const provider = createClaudeProvider({ runtime, credentials, agentToken: () => AGENT_TOKEN, modelUpstream: upstream, modelAudit: (a, d) => audit.push(`${a}: ${d}`) });

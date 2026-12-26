@@ -8,11 +8,12 @@ import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
-import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
+import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
-import type { AgentMcpPick, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
+import type { AgentMcpPick, McpToolWho, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
+import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -137,6 +138,9 @@ export interface OwnerScope { readonly agents: readonly string[]; readonly orgNo
 /** The picker's body: the contract's grants, plus D153's `ownerScope` with role "owner" (null on an edit makes a full co-owner). */
 export type GrantsBody = ApproveBody & { readonly ownerScope?: OwnerScope | null };
 /** A new invite or link has no scope to clear: a null one (a full co-owner) is left out. */
+/** D153: the agent ids the owner confirmed from a 409 `scope_confirm`, sent with the same request. */
+export interface ScopeConfirmed { readonly confirmScope?: readonly string[] }
+const scopeConfirmed = <T extends ScopeConfirmed>(b: T): T => (b.confirmScope === undefined ? b : { ...b, confirmScope: b.confirmScope.filter((id) => isValidId(id)) });
 const noNullScope = <T extends { readonly ownerScope?: OwnerScope | null }>(b: T): T => {
   if (b.ownerScope !== null) return b;
   const { ownerScope: _drop, ...rest } = b; void _drop; return rest as T;
@@ -302,6 +306,12 @@ function skillRefusalsOf(v: unknown): SkillRefusal[] {
 /** #633: the cap's upper bound when the server does not say (it sends `limitMb` since #633 part 2). */
 export const DOWNLOAD_CAP_FALLBACK_MB = 10240;
 
+/** #279 [automapal-orcie-frontend]: one agent a member manages, as GET /api/org gives it. */
+export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string }
+
+/** #1444: one notification channel as GET /api/me/notifications lists it. */
+export interface NotificationChannel { id: string; label: string; on: boolean }
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
@@ -309,6 +319,8 @@ export class ApiError extends Error {
     readonly rooms?: readonly SharedRoomRef[],
     /** D125: with 409 `manager_confirm`, what the owner confirms; with 403 `room_members_not_granted`, who would gain the agent. */
     readonly extra?: { readonly confirm?: ManagerConfirmView; readonly members?: readonly string[];
+      /** D153: with 409 `scope_confirm`, the agents a scoped owner would gain (and, for an edit, who gains them). */
+      readonly scopeConfirm?: ScopeConfirmView;
       /** #642: with 409 `skills_refused`, which picked skills can't be copied and why (the server's words, shown as plain text). */
       readonly refused?: readonly SkillRefusal[];
       /** #642 slice 2: with 409 `header_unmapped`, the headers still without a vault entry; with 409 `tool_unknown`, the tools gone. */
@@ -317,6 +329,8 @@ export class ApiError extends Error {
       readonly env?: readonly string[];
       /** #150: why, as a contract code (the server's `reason`; anything else is dropped): with 409 `connector_refused`, and with 502 `connector_failed`. */
       readonly refusedReason?: McpServerRefusedCode; readonly failedReason?: ConnectorFailedCode;
+      /** #1364 slice 6: with 400 `bad_spec`, why the spec can't be read; with 400 `bad_ops`, why the picked operations can't be imported. */
+      readonly specReason?: OpenApiSpecReason; readonly opsReason?: OpenApiOpsReason;
       /** #1017: with 400 `token_scope`, why the token can't go to an agent with sudo: the entry's GitLab check, or "not_allowed". */
       readonly tokenScope?: TokenScopeReason }) { super(`request failed (${status})`); }
 }
@@ -443,6 +457,15 @@ export function managerConfirmOf(b: Record<string, unknown>): ManagerConfirmView
     moves: rows(b["moves"]).flatMap((r) => (isValidId(r["id"]) && isValidId(r["from"]) ? [{ id: r["id"] as string, from: r["from"] as string }] : [])),
   };
 }
+/** D153: a checked 409 `scope_confirm` body, checked like `manager_confirm`'s. `gains` is empty for an invite. */
+export interface ScopeConfirmView {
+  readonly agents: readonly { readonly id: string; readonly name: string }[];
+  readonly gains: readonly { readonly personId: string; readonly agents: readonly string[] }[];
+}
+export function scopeConfirmOf(b: Record<string, unknown>): ScopeConfirmView {
+  const { agents, gains } = managerConfirmOf(b);
+  return { agents, gains };
+}
 const namesOf = (v: unknown): string[] => (Array.isArray(v) ? v.slice(0, 200).filter((x): x is string => typeof x === "string" && x.length > 0).map((x) => x.slice(0, 80)) : []);
 
 /** A whole percent from 1 to `max`. */
@@ -489,11 +512,21 @@ function peerBudgetOf(v: unknown): PeerBudgetView | undefined {
   return pctOk(n, SHARED_AGENT_LIMITS.peerBudgetTotalPctMax) ? { totalPct: n } : undefined;
 }
 
+/** #1364 slice 6 [automapal-orcie-frontend]: the `reason` codes of 400 `bad_spec` and 400 `bad_ops` (server domain/mcp-openapi.ts). */
+export const OPENAPI_SPEC_REASONS = ["too_large", "bad_syntax", "yaml_unsupported", "not_openapi", "external_ref", "bad_ref", "too_many_operations", "too_deep"] as const;
+export type OpenApiSpecReason = (typeof OPENAPI_SPEC_REASONS)[number];
+export const OPENAPI_OPS_REASONS = ["too_many_picked", "unknown_operation", "unsupported_operation"] as const;
+export type OpenApiOpsReason = (typeof OPENAPI_OPS_REASONS)[number];
+/** At most this many operations are imported into one connector (the server's OPENAPI_LIMITS.picked). */
+export const OPENAPI_PICK_MAX = 100;
+/** #1364 [automapal-orcie-fe-3]: the server reads a spec of at most 2 MB (OPENAPI_LIMITS.specBytes); a bigger file isn't sent. */
+export const OPENAPI_SPEC_MAX_BYTES = 2 * 1024 * 1024;
+
 /** #1017: the reasons a code-host grant to an agent with sudo is refused (proto vault.proto, token_scope). */
 export const TOKEN_SCOPE_REASONS = [...GITLAB_SUDO_CHECKS.filter((c) => c !== "ok"), "not_allowed"] as const;
 export type TokenScopeReason = Exclude<GitlabSudoCheck, "ok"> | "not_allowed";
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; tokenScope?: TokenScopeReason } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -507,6 +540,7 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     const retryAfter = typeof body?.retryAfter === "number" && Number.isFinite(body.retryAfter) && body.retryAfter > 0 ? Math.min(body.retryAfter, 86_400) : undefined;
     const rooms = code === "agent_in_shared_rooms" ? sharedRoomsOf(body?.rooms) : undefined;
     const extra = code === "manager_confirm" ? { confirm: managerConfirmOf(body as Record<string, unknown>) }
+      : code === "scope_confirm" ? { scopeConfirm: scopeConfirmOf(body as Record<string, unknown>) }
       : code === "room_members_not_granted" ? { members: namesOf(body?.members) }
       : code === "skills_refused" ? { refused: skillRefusalsOf((body as { refused?: unknown }).refused) }
       : code === "header_unmapped" ? { headers: wordsOf((body as { headers?: unknown }).headers) }
@@ -514,6 +548,8 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
       : code === "env_unmapped" ? { env: wordsOf((body as { env?: unknown }).env) }
       : code === "connector_refused" ? reasonOf("refusedReason", MCP_SERVER_REFUSED_CODES, (body as { reason?: unknown }).reason)
       : code === "connector_failed" ? reasonOf("failedReason", CONNECTOR_FAILED_CODES, (body as { reason?: unknown }).reason)
+      : code === "bad_spec" ? reasonOf("specReason", OPENAPI_SPEC_REASONS, (body as { reason?: unknown }).reason)
+      : code === "bad_ops" ? reasonOf("opsReason", OPENAPI_OPS_REASONS, (body as { reason?: unknown }).reason)
       : code === "token_scope" ? reasonOf("tokenScope", TOKEN_SCOPE_REASONS, (body as { reason?: unknown }).reason)
       : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
@@ -556,16 +592,32 @@ export function localSkillsOf(v: unknown): LocalSkillsView {
     ...(d && typeof d === "object" ? { diff: { added: strList(d.added), changed: strList(d.changed), removed: strList(d.removed) } } : {}) };
 }
 
-/** #642 slice 2: a connector tool pick, servers named once; anything malformed is dropped. */
+/**
+ * #642 slice 2: a connector tool pick, servers named once; anything malformed is dropped.
+ * #1364 §10.2 [automapal-orcie-fe-2]: `who` keeps the trigger setting of each ticked tool that has one; a value it can't read is dropped.
+ */
 function mcpPicksOf(v: unknown): AgentMcpPick[] {
   if (!Array.isArray(v)) return [];
   const seen = new Set<string>();
   return v.flatMap((x): AgentMcpPick[] => {
-    const c = x as { server?: unknown; tools?: unknown } | null;
+    const c = x as { server?: unknown; tools?: unknown; who?: unknown } | null;
     if (!c || typeof c.server !== "string" || c.server === "" || seen.has(c.server)) return [];
     seen.add(c.server);
-    return [{ server: c.server, tools: [...new Set(strList(c.tools))] }];
+    const tools = [...new Set(strList(c.tools))];
+    const raw = c.who && typeof c.who === "object" && !Array.isArray(c.who) ? (c.who as Record<string, unknown>) : {};
+    const who = Object.fromEntries(tools.flatMap((t): [string, McpToolWho][] => { const w = Object.hasOwn(raw, t) ? mcpWhoOf(raw[t]) : undefined; return w ? [[t, w]] : []; }));
+    return [{ server: c.server, tools, ...(Object.keys(who).length ? { who } : {}) }];
   });
+}
+/** #1364 §10.2: `owners`, `owners_and_members`, or `{people}` (person ids, each once). */
+function mcpWhoOf(v: unknown): McpToolWho | undefined {
+  if (v === "owners" || v === "owners_and_members") return v;
+  const p = (v as { people?: unknown } | null)?.people;
+  return v && typeof v === "object" && Array.isArray(p) ? { people: [...new Set(strList(p))] } : undefined;
+}
+/** #1364 §10.2 [automapal-orcie-fe-2]: picks as read, in the body's shape: a tool with a who is `{name, who}`, any other its name. */
+export function mcpTicksBody(picks: readonly AgentMcpPick[]): SetAgentMcpBody["connectors"] {
+  return picks.map((c) => ({ server: c.server, tools: c.tools.map((n) => { const who = c.who?.[n]; return who === undefined ? n : { name: n, who }; }) }));
 }
 function mcpToolOf(x: unknown): McpToolView | undefined {
   const t = x as { name?: unknown; description?: unknown; annotations?: unknown } | null;
@@ -574,9 +626,23 @@ function mcpToolOf(x: unknown): McpToolView | undefined {
     ? Object.fromEntries(Object.entries(t.annotations as Record<string, unknown>).filter((e): e is [string, boolean] => typeof e[1] === "boolean")) : undefined;
   return { name: t.name, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}), ...(a && Object.keys(a).length ? { annotations: a } : {}) };
 }
-/** A connected connector as the page may show it: its host only, header names mapped to vault entry ids, never a value. */
-export function mcpConnectorOf(x: unknown): McpConnectorView | undefined {
-  const c = x as { name?: unknown; host?: unknown; headers?: unknown; tools?: unknown; refreshedAt?: unknown; transport?: unknown; command?: unknown; args?: unknown; env?: unknown; changed?: unknown } | null;
+/**
+ * A connected connector as the page may show it: its host only, header names mapped to vault entry ids, never a value.
+ * #1364 slice 6a [automapal-orcie-frontend] (docs/design/agent-skills-mcp.md §10.1): `source: "workspace"` marks an endpoint added
+ * in the UI, the only kind Edit is offered on; any other row is from the owner's config. `url` is read if a server sends it
+ * (slice 3 sends the host only), so Edit can show the full address then.
+ */
+export type McpConnectorRow = McpConnectorView & { readonly url?: string };
+export type LocalMcpRows = Omit<LocalMcpView, "connectors"> & { readonly connectors: readonly McpConnectorRow[] };
+/** §10.1 / be-2's slice 3: none, or one header (usually Authorization) whose value is read from a vault entry at call time. */
+export type McpEndpointAuth = McpConnectorAuth;
+export type AddMcpEndpointBody = AddMcpConnectorBody;
+/** Only what changed. A URL at a new origin drops the stored token unless `auth` is sent with it. */
+export type EditMcpEndpointBody = PatchMcpConnectorBody;
+export const MCP_NAME_RE = /^[a-z0-9_-]{1,32}$/;
+
+export function mcpConnectorOf(x: unknown): McpConnectorRow | undefined {
+  const c = x as { name?: unknown; host?: unknown; headers?: unknown; tools?: unknown; refreshedAt?: unknown; transport?: unknown; command?: unknown; args?: unknown; env?: unknown; changed?: unknown; source?: unknown; auth?: unknown; url?: unknown } | null;
   if (!c || typeof c.name !== "string" || c.name === "" || typeof c.host !== "string") return undefined;
   const headers: Record<string, { entry: string; bearer?: boolean }> = {};
   if (c.headers && typeof c.headers === "object" && !Array.isArray(c.headers)) {
@@ -598,7 +664,36 @@ export function mcpConnectorOf(x: unknown): McpConnectorView | undefined {
   return { name: c.name, host: c.host, headers, tools, refreshedAt: typeof c.refreshedAt === "string" ? c.refreshedAt : "",
     ...(stdio ? { transport: "stdio" as const } : c.transport === "http" ? { transport: "http" as const } : {}),
     ...(stdio && typeof c.command === "string" ? { command: c.command, args: strList(c.args) } : {}),
-    ...(stdio ? { env } : {}), ...(c.changed === true ? { changed: true } : {}) };
+    ...(stdio ? { env } : {}), ...(c.changed === true ? { changed: true } : {}),
+    ...(c.source === "workspace" || c.source === "openapi" ? { source: c.source } : {}),
+    ...(c.auth && typeof c.auth === "object" && ["none", "header", "oauth"].includes((c.auth as { kind?: unknown }).kind as string) ? { auth: { kind: (c.auth as { kind: "none" | "header" | "oauth" }).kind } } : {}),
+    ...(typeof c.url === "string" && /^https:\/\//.test(c.url) ? { url: c.url } : {}) };
+}
+/**
+ * #1364 slice 6 [automapal-orcie-frontend]: POST /api/mcp-connectors/openapi/parse as the page may trust it. An operation or a
+ * server that isn't well formed is dropped; the label is "read" or "write" (anything else reads as "write", the safer word).
+ */
+export function openApiParseOf(x: unknown): OpenApiParseView {
+  const o = x as { title?: unknown; version?: unknown; specHash?: unknown; servers?: unknown; operations?: unknown; queryApiKeys?: unknown } | null;
+  if (!o || !Array.isArray(o.operations) || !Array.isArray(o.servers)) throw new Error("bad parse answer");
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+  const servers = o.servers.flatMap((s) => {
+    const v = s as { url?: unknown; usable?: unknown; reason?: unknown } | null;
+    if (!v || typeof v.url !== "string") return [];
+    return [{ url: v.url.slice(0, 2048), usable: v.usable === true && /^https:\/\//.test(v.url), ...(typeof v.reason === "string" ? { reason: v.reason.slice(0, 300) } : {}) }];
+  });
+  const operations = o.operations.flatMap((p): OpenApiOperationView[] => {
+    const v = p as { tool?: unknown; method?: unknown; path?: unknown; label?: unknown; description?: unknown; dropped?: unknown; unsupported?: unknown } | null;
+    if (!v || typeof v.tool !== "string" || v.tool === "" || typeof v.method !== "string" || typeof v.path !== "string") return [];
+    const dropped = Array.isArray(v.dropped) ? v.dropped.flatMap((d) => {
+      const w = d as { name?: unknown; in?: unknown; reason?: unknown } | null;
+      return w && typeof w.name === "string" ? [{ name: w.name.slice(0, 128), in: str(w.in, 16), reason: str(w.reason, 300) }] : [];
+    }).slice(0, 64) : [];
+    return [{ tool: v.tool.slice(0, 128), method: v.method.slice(0, 16).toUpperCase(), path: v.path.slice(0, 2048), label: v.label === "read" ? "read" : "write",
+      ...(typeof v.description === "string" && v.description !== "" ? { description: v.description.slice(0, 500) } : {}), dropped,
+      ...(typeof v.unsupported === "string" ? { unsupported: v.unsupported.slice(0, 300) || "unsupported" } : {}) }];
+  });
+  return { title: str(o.title, 200), version: str(o.version, 64), specHash: str(o.specHash, 128), servers, operations, queryApiKeys: wordsOf(o.queryApiKeys) };
 }
 function mcpServerOf(x: unknown): McpServerView | undefined {
   const s = x as { name?: unknown; transport?: unknown; host?: unknown; envNames?: unknown; headerNames?: unknown; source?: unknown; refused?: unknown; refusedCode?: unknown; command?: unknown; args?: unknown } | null;
@@ -610,11 +705,11 @@ function mcpServerOf(x: unknown): McpServerView | undefined {
     ...(s.transport === "stdio" && typeof s.command === "string" ? { command: s.command, args: strList(s.args) } : {}) };
 }
 /** #642 slice 2: the connectors view; a malformed server or connector is dropped, never shown half-read. */
-export function localMcpOf(v: unknown): LocalMcpView {
+export function localMcpOf(v: unknown): LocalMcpRows {
   const o = v as { servers?: unknown; connectors?: unknown; picked?: unknown } | null;
   if (!o || !Array.isArray(o.servers) || !Array.isArray(o.connectors)) throw new Error("invalid connectors view");
   return { servers: o.servers.map(mcpServerOf).filter((s): s is McpServerView => s !== undefined),
-    connectors: o.connectors.map(mcpConnectorOf).filter((c): c is McpConnectorView => c !== undefined),
+    connectors: o.connectors.map(mcpConnectorOf).filter((c): c is McpConnectorRow => c !== undefined),
     ...(o.picked !== undefined ? { picked: mcpPicksOf(o.picked) } : {}) };
 }
 
@@ -907,6 +1002,8 @@ export function normalizeRequests(v: unknown): RequestView[] {
       ...(ISO(r["snoozedUntil"]) ? { snoozedUntil: r["snoozedUntil"] as string } : {}),
       ...(answer ? { answer } : {}),
       ...(ISO(r["answeredAt"]) ? { answeredAt: r["answeredAt"] as string } : {}),
+      // #1317 [automapal-orcie-fe-3]: the manager (a person id) who answered; absent when the owner did.
+      ...(typeof r["answeredByMember"] === "string" && isValidId(r["answeredByMember"]) ? { answeredByMember: r["answeredByMember"] } : {}),
       ...(g && typeof g === "object" && typeof g["used"] === "boolean" && ISO(g["expiresAt"]) ? { grant: { used: g["used"], expiresAt: g["expiresAt"] as string } } : {}),
     });
   }
@@ -1119,7 +1216,8 @@ export function isVaultUrl(s: string): boolean { return s.length <= 2048 && VAUL
 /** A vault entry from the server, or undefined if it isn't one. Anything extra (never a secret, but still) is dropped. */
 export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
   const e = raw as { id?: unknown; service?: unknown; account?: unknown; url?: unknown; grantedTo?: unknown; short?: unknown; createdAt?: unknown; updatedAt?: unknown;
-    kind?: unknown; host?: unknown; access?: unknown; allowApi?: unknown; sudoCheck?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown; lastUsedAt?: unknown; lastUsedBy?: unknown } | null;
+    kind?: unknown; host?: unknown; access?: unknown; allowApi?: unknown; sudoCheck?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown; lastUsedAt?: unknown; lastUsedBy?: unknown;
+    repoScope?: unknown; checkedPath?: unknown; allowUnscoped?: unknown; unscopedAgents?: unknown } | null;
   if (!e || typeof e !== "object") return undefined;
   if (typeof e.id !== "string" || !VAULT_ID.test(e.id) || typeof e.service !== "string" || !VAULT_SERVICE.test(e.service)) return undefined;
   if (typeof e.account !== "string") return undefined;
@@ -1134,6 +1232,12 @@ export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
     // #1017: the api choice and the server's last check of a GitLab token, when it is one the contract lists.
     ...(code && e.allowApi === true ? { allowApi: true } : {}),
     ...(code && (GITLAB_SUDO_CHECKS as readonly unknown[]).includes(e.sudoCheck) ? { sudoCheck: e.sudoCheck as GitlabSudoCheck } : {}),
+    // #1704: the repository path the owner gave, the one the server's check saw, and the owner's "allow anyway" for sudo.
+    ...(code && codeHostRepoPath(e.repoScope) !== undefined ? { repoScope: e.repoScope as string } : {}),
+    ...(code && codeHostRepoPath(e.checkedPath) !== undefined ? { checkedPath: e.checkedPath as string } : {}),
+    ...(code && e.allowUnscoped === true ? { allowUnscoped: true } : {}),
+    // #1704 [automapal-orcie-fe-2]: the agents with sudo that allow-anyway covers; always present, empty when it is off or covers none.
+    unscopedAgents: code && e.allowUnscoped === true && Array.isArray(e.unscopedAgents) ? e.unscopedAgents.filter((a): a is string => typeof a === "string" && isValidId(a)) : [],
     grantPrefixes: prefixes(e.grantPrefixes), excludePrefixes: prefixes(e.excludePrefixes),
     // D122: last used, both or neither: a time the page can read and an agent id.
     ...(typeof e.lastUsedAt === "string" && !Number.isNaN(Date.parse(e.lastUsedAt)) && typeof e.lastUsedBy === "string" && isValidId(e.lastUsedBy) ? { lastUsedAt: e.lastUsedAt, lastUsedBy: e.lastUsedBy } : {}) } as VaultEntryView;
@@ -1280,6 +1384,11 @@ export class Api {
   }
   /** D115: the last GET /api/session was the first owner's (only they make co-owners). A co-owner's session reads false. */
   firstOwner = false;
+  /** D153 (#484 follow-up) [automapal-orcie-fe-2]: the last GET /api/session was a scoped owner's (`scopedOwner: true`). The page then
+   * calls none of the full-owner routes; false on a full owner's session and on an older server that doesn't say. */
+  scopedOwner = false;
+  /** #1317 [automapal-orcie-fe-3]: the signed-in person's id from the last GET /api/session, so a manager's own answer reads as theirs. */
+  personId: string | undefined = undefined;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
   /** D136: the listener the last GET /api/session came in on (`via`); undefined when the server doesn't say (older servers). */
@@ -1302,6 +1411,8 @@ export class Api {
     const via = (s as { via?: unknown }).via;
     this.listener = via === "local" || via === "public" || via === "lan" || via === "tailscale" ? via : undefined; // D107: tailscale
     this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
+    this.scopedOwner = s.role === "owner" && (s as { scopedOwner?: unknown }).scopedOwner === true;
+    this.personId = typeof s.personId === "string" && isValidId(s.personId) ? s.personId : undefined;
     return s;
   }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
@@ -1375,12 +1486,12 @@ export class Api {
     });
   }
   /** GAPS 148: replace an open invite's grants as a whole (owner, two-step). 409 `invite_not_open` once it's used or expired. */
-  async editInvite(id: string, body: InviteEdit & { readonly ownerScope?: OwnerScope | null }): Promise<void> {
-    await this.call<unknown>("PUT", `/api/invites/${Api.id(id)}`, body);
+  async editInvite(id: string, body: InviteEdit & { readonly ownerScope?: OwnerScope | null } & ScopeConfirmed): Promise<void> {
+    await this.call<unknown>("PUT", `/api/invites/${Api.id(id)}`, scopeConfirmed(body));
   }
   /** D109: the answer also carries the invite's own join link (`joinUrl`), shown once; a malformed one is dropped, never shown. */
-  async createInvite(body: InviteCreate & { readonly ownerScope?: OwnerScope | null }): Promise<Invite & { joinUrl?: string }> {
-    const r = await this.call<Invite & { joinUrl?: unknown }>("POST", "/api/invites", noNullScope(body));
+  async createInvite(body: InviteCreate & { readonly ownerScope?: OwnerScope | null } & ScopeConfirmed): Promise<Invite & { joinUrl?: string }> {
+    const r = await this.call<Invite & { joinUrl?: unknown }>("POST", "/api/invites", scopeConfirmed(noNullScope(body)));
     const { joinUrl, ...rest } = r;
     return typeof joinUrl === "string" && isJoinUrl(joinUrl) ? { ...rest, joinUrl } : rest;
   }
@@ -1393,8 +1504,8 @@ export class Api {
     catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
   }
   /** D113: make a link. Only this answer ever holds the token (in `url`); it isn't kept anywhere on this side. */
-  async createInviteLink(body: InviteLinkCreate): Promise<InviteLinkCreated> {
-    const r = await this.call<Record<string, unknown>>("POST", "/api/invite-links", noNullScope(body));
+  async createInviteLink(body: InviteLinkCreate & ScopeConfirmed): Promise<InviteLinkCreated> {
+    const r = await this.call<Record<string, unknown>>("POST", "/api/invite-links", scopeConfirmed(noNullScope(body)));
     const row = parseInviteLinks([r])[0];
     const url = typeof r?.["url"] === "string" ? r["url"] : "";
     if (!row || !isJoinUrl(url)) throw new ApiError(500, "bad_answer");
@@ -1431,6 +1542,17 @@ export class Api {
   async saveLocale(locale: "en" | "zh-CN"): Promise<void> {
     if (locale !== "en" && locale !== "zh-CN") throw new Error("invalid locale");
     await this.call("PATCH", "/api/me", { locale });
+  }
+  /** #1444 [automapal-orcie-frontend]: this person's notification channels (GET /api/me/notifications), each on or off. */
+  async notificationChannels(): Promise<NotificationChannel[]> {
+    const r = await this.call<{ channels?: unknown }>("GET", "/api/me/notifications");
+    return (Array.isArray(r.channels) ? r.channels : []).filter((c): c is NotificationChannel =>
+      typeof c === "object" && c !== null && typeof (c as NotificationChannel).id === "string" && typeof (c as NotificationChannel).label === "string" && typeof (c as NotificationChannel).on === "boolean");
+  }
+  /** #1444: turn one channel on or off (PUT /api/me/notifications/:id {on}); the server's answer is what is kept. */
+  async setNotificationChannel(id: string, on: boolean): Promise<boolean> {
+    const r = await this.call<{ on?: unknown }>("PUT", `/api/me/notifications/${encodeURIComponent(id)}`, { on });
+    return typeof r.on === "boolean" ? r.on : on;
   }
   async signInWithPassword(email: string, password: string): Promise<void> {
     await this.publicPost("/api/auth/password", { email, password });
@@ -1543,10 +1665,20 @@ export class Api {
 
   /** D125, an approved member: the agents they manage (none for anyone else; never a 404). Names cut to 80 characters. */
   async managedAgents(): Promise<readonly { id: string; name: string }[]> {
+    return (await this.managedOrg()).map(({ id, name }) => ({ id, name }));
+  }
+  /**
+   * #279 [automapal-orcie-frontend]: the same GET /api/org with the chart fields kept, for a member's org page. `manager` is the id of
+   * another agent they manage, or "" when the agent reports to them. Role and team are cut to 80 characters.
+   */
+  async managedOrg(): Promise<readonly ManagedOrgAgent[]> {
     const b = await this.call<{ agents?: unknown }>("GET", "/api/org");
+    const s80 = (v: unknown) => (typeof v === "string" ? v.slice(0, 80) : "");
     return (Array.isArray(b.agents) ? b.agents : []).slice(0, 500).flatMap((a: unknown) => {
-      const r = a as { id?: unknown; name?: unknown };
-      return isValidId(r?.id) && typeof r.name === "string" ? [{ id: r.id, name: r.name.slice(0, 80) }] : [];
+      const r = a as { id?: unknown; name?: unknown; role?: unknown; team?: unknown; manager?: unknown };
+      return isValidId(r?.id) && typeof r.name === "string"
+        ? [{ id: r.id, name: r.name.slice(0, 80), role: s80(r.role), team: s80(r.team), manager: isValidId(r.manager) && r.manager !== r.id ? r.manager : "" }]
+        : [];
     });
   }
   /** D125: a manager adds one of their agents to a room they may post in (POST /api/rooms/:id/agents). */
@@ -1669,23 +1801,26 @@ export class Api {
     return this.vaultEntry(await this.call("POST", "/api/vault", { service: entry.service, account: entry.account, secret: entry.secret, ...(entry.url ? { url: entry.url } : {}) }));
   }
   /** D66: a code-host token for git; the account may be empty (the server then uses its default). */
-  async vaultCreateCodeHost(entry: { service: string; host: string; account: string; secret: string; access: CodeHostAccess; allowApi?: boolean }): Promise<VaultEntryView> {
+  async vaultCreateCodeHost(entry: { service: string; host: string; account: string; secret: string; access: CodeHostAccess; allowApi?: boolean; repoScope?: string }): Promise<VaultEntryView> {
     if (!isVaultService(entry.service) || !isCodeHost(entry.host)) throw new ApiError(400, "bad_request");
+    if (entry.repoScope !== undefined && entry.repoScope !== "" && codeHostRepoPath(entry.repoScope) === undefined) throw new ApiError(400, "bad_request");
     if (entry.secret.length < 1 || entry.secret.length > VAULT_SECRET_MAX) throw new ApiError(400, "bad_request");
     return this.vaultEntry(await this.call("POST", "/api/vault", { kind: "code_host", service: entry.service, host: entry.host, secret: entry.secret, access: entry.access,
-      ...(entry.account !== "" ? { account: entry.account } : {}), ...(entry.allowApi ? { allowApi: true } : {}) }));
+      ...(entry.account !== "" ? { account: entry.account } : {}), ...(entry.allowApi ? { allowApi: true } : {}),
+      ...(entry.repoScope ? { repoScope: entry.repoScope } : {}) }));
   }
-  /** Changes only the fields given; an empty `url` clears it; `access` and `allowApi` (#1017) are for code-host entries. */
-  async vaultUpdate(id: string, change: { account?: string; secret?: string; url?: string; access?: CodeHostAccess; allowApi?: boolean }): Promise<VaultEntryView> {
+  /** Changes only the fields given; an empty `url` clears it; `access`, `allowApi` (#1017) and `repoScope` (#1704, "" clears it) are for code-host entries. */
+  async vaultUpdate(id: string, change: { account?: string; secret?: string; url?: string; access?: CodeHostAccess; allowApi?: boolean; repoScope?: string }): Promise<VaultEntryView> {
+    if (change.repoScope !== undefined && change.repoScope !== "" && codeHostRepoPath(change.repoScope) === undefined) throw new ApiError(400, "bad_request");
     if (change.secret !== undefined && (change.secret.length < 1 || change.secret.length > VAULT_SECRET_MAX)) throw new ApiError(400, "bad_request");
     if (change.url !== undefined && change.url !== "" && !isVaultUrl(change.url)) throw new ApiError(400, "bad_request");
     return this.vaultEntry(await this.call("PATCH", `/api/vault/${Api.vaultId(id)}`, change));
   }
   async vaultRemove(id: string): Promise<void> { await this.call("DELETE", `/api/vault/${Api.vaultId(id)}`); }
-  /** The full lists; the prefixes only for a code-host entry (D66). */
-  async vaultSetGrants(id: string, agentIds: readonly string[], prefixes?: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[] }): Promise<VaultEntryView> {
+  /** The full lists; the prefixes, and the owner's "allow anyway" for sudo (#1704, full state: left out is false), only for a code-host entry (D66). */
+  async vaultSetGrants(id: string, agentIds: readonly string[], prefixes?: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[]; allowUnscoped?: boolean }): Promise<VaultEntryView> {
     if (prefixes && ![...prefixes.grantPrefixes, ...prefixes.excludePrefixes].every(isAgentPrefix)) throw new ApiError(400, "bad_request");
-    return this.vaultEntry(await this.call("PUT", `/api/vault/${Api.vaultId(id)}/grants`, { agentIds: agentIds.map((a) => Api.id(a)), ...(prefixes ? { grantPrefixes: prefixes.grantPrefixes, excludePrefixes: prefixes.excludePrefixes } : {}) }));
+    return this.vaultEntry(await this.call("PUT", `/api/vault/${Api.vaultId(id)}/grants`, { agentIds: agentIds.map((a) => Api.id(a)), ...(prefixes ? { grantPrefixes: prefixes.grantPrefixes, excludePrefixes: prefixes.excludePrefixes, ...(prefixes.allowUnscoped !== undefined ? { allowUnscoped: prefixes.allowUnscoped } : {}) } : {}) }));
   }
   private vaultEntry(raw: unknown): VaultEntryView {
     const e = normalizeVaultEntry(raw);
@@ -1761,9 +1896,13 @@ export class Api {
     const t = await this.call<ThreadView>("GET", `/api/conversations/${Api.id(conversationId)}/threads/${seq}`);
     return { parent: normalizeMessage(t.parent), replies: (t.replies ?? []).map(normalizeMessage) };
   }
-  /** Stop an agent: cancels its running turn and clears its queue (spec 01.9). Owner only. */
-  async stopAgent(agentId: string): Promise<void> {
-    await this.call("POST", `/api/agents/${Api.id(agentId)}/stop`, {});
+  /**
+   * Stop an agent: cancels its running turn and clears its queue (spec 01.9). The owner, or (#1320) a manager for an agent they
+   * manage. Resolves to whether a turn was running, when the server says so.
+   */
+  async stopAgent(agentId: string): Promise<boolean | undefined> {
+    const r = await this.call<{ stopped?: unknown } | undefined>("POST", `/api/agents/${Api.id(agentId)}/stop`, {});
+    return typeof r?.stopped === "boolean" ? r.stopped : undefined;
   }
   async agents(): Promise<readonly AgentView[]> {
     return (await this.call<{ agents: AgentView[] }>("GET", "/api/agents")).agents.map(normalizeAgent);
@@ -1802,7 +1941,7 @@ export class Api {
     return this.updateAgent(agentId, { profile });
   }
   /** Owner only: change the profile, org, web access and/or the browser. At least one must be given. */
-  async updateAgent(agentId: string, change: { profile?: Partial<AgentProfile>; org?: Partial<AgentOrg>; web?: boolean; browser?: boolean; confirmAgents?: readonly string[] }): Promise<AgentView> {
+  async updateAgent(agentId: string, change: { profile?: Partial<AgentProfile>; org?: Partial<AgentOrg>; web?: boolean; browser?: boolean; confirmAgents?: readonly string[]; confirmScope?: readonly string[] }): Promise<AgentView> {
     const body: Record<string, unknown> = {};
     if (change.profile !== undefined) { const p = closedProfile(change.profile); if (Object.keys(p).length > 0) body["profile"] = p; }
     if (change.org !== undefined) { const o = closedOrg(change.org); if (Object.keys(o).length > 0) body["org"] = o; }
@@ -1811,6 +1950,8 @@ export class Api {
     if (Object.keys(body).length === 0) throw new Error("nothing to change");
     // D125: the ids the owner confirmed from a 409 manager_confirm, sent with the same change.
     if (change.confirmAgents !== undefined) body["confirmAgents"] = change.confirmAgents.filter((id) => isValidId(id));
+    // D153: the ids the owner confirmed from a 409 scope_confirm.
+    if (change.confirmScope !== undefined) body["confirmScope"] = change.confirmScope.filter((id) => isValidId(id));
     return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, body));
   }
   /**
@@ -1821,7 +1962,7 @@ export class Api {
     if (typeof on !== "boolean" || (leave && on)) throw new Error("invalid sharedRooms");
     return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, { sharedRooms: on, ...(leave ? { confirmLeave: true } : {}) }));
   }
-  /** D120, owners only: who used which agent for a range. Anything malformed is dropped; numbers are whole and not negative. */
+  /** D120, owners and (#1317) managers, whose report holds only the agents they manage: who used which agent for a range. Anything malformed is dropped; numbers are whole and not negative. */
   async usage(range: UsageRange): Promise<UsageReport> {
     if (!(USAGE_RANGES as readonly string[]).includes(range)) throw new Error("invalid range");
     return usageReportOf(await this.call<unknown>("GET", `/api/usage?range=${range}`), range);
@@ -1901,7 +2042,7 @@ export class Api {
     const r = await this.call<{ entries?: unknown }>("GET", `/api/audit${qs ? `?${qs}` : ""}`);
     return normalizeAudit(r?.entries);
   }
-  /** Owner only (U6): requests in one view, and the open count for the bell. */
+  /** U6: requests in one view, and the open count for the bell. #1317: a manager gets their managed agents' rows (404 if they manage none). */
   async requests(q: { state?: "open" | "snoozed" | "history" | "fyi" | "all"; agentId?: string } = {}): Promise<{ requests: RequestView[]; openCount: number }> {
     const p = new URLSearchParams();
     if (q.state !== undefined) { if (!["open", "snoozed", "history", "fyi", "all"].includes(q.state)) throw new Error("invalid state"); p.set("state", q.state); }
@@ -1911,7 +2052,7 @@ export class Api {
     return { requests: normalizeRequests(r?.requests), openCount: normalizeOpenCount(r?.openCount) };
   }
   private static reqId(id: number): number { if (!Number.isSafeInteger(id) || id < 1) throw new Error("invalid request id"); return id; }
-  /** Owner only (U6): one option by position, or free text. */
+  /** U6: one option by position, or free text. #1317: a manager may answer their agents' decision and input (403 owner_only_request for approval and password). */
   async answerRequest(id: number, answer: RequestAnswer): Promise<RequestView | undefined> {
     let body: RequestAnswer;
     if ("option" in answer) { if (!Number.isInteger(answer.option) || answer.option < 0 || answer.option >= REQUEST_LIMITS.optionsMax) throw new Error("invalid option"); body = { option: answer.option }; }
@@ -1925,7 +2066,7 @@ export class Api {
   async dismissRequest(id: number): Promise<RequestView | undefined> {
     return normalizeRequests([await this.call("POST", `/api/requests/${Api.reqId(id)}/dismiss`, {})])[0];
   }
-  /** Owner only (U11): tool calls, newest first. */
+  /** Owner only (U11): tool calls, newest first. #1317: a manager gets only the agents they manage (404 when they manage none or name another). */
   async activity(q: { limit?: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number } = {}): Promise<ActivityEntry[]> {
     const p = new URLSearchParams();
     if (q.limit !== undefined) { if (!Number.isInteger(q.limit) || q.limit < 1 || q.limit > 500) throw new Error("invalid limit"); p.set("limit", String(q.limit)); }
@@ -2083,7 +2224,7 @@ export class Api {
   async pauseAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/pause", {})); }
   /** Owner only (U8): resume; agents with unseen messages are woken once. */
   async resumeAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/resume", {})); }
-  /** Owner only (U8): an agent's autonomy level (off, supervised or autonomous; #576). */
+  /** The owner (U8), or a member who manages the agent (D125, #1329), who may only lower it (else 403 only_lower): an agent's autonomy level (off, supervised or autonomous; #576). */
   async setAutonomy(agentId: string, level: AutonomyLevel): Promise<void> {
     if (level !== "off" && level !== "supervised" && level !== "autonomous") throw new Error("invalid level");
     await this.call("PUT", `/api/agents/${Api.id(agentId)}/autonomy`, { level });
@@ -2170,7 +2311,7 @@ export class Api {
    * #642 slice 2: the owner's MCP servers as the server finds them (read-only), the connectors they connected, and with `agentId`
    * that agent's ticked tools. Never a URL or a header value. Needs a passed two-step (403 2fa_setup_required).
    */
-  async localMcp(agentId?: string): Promise<LocalMcpView> {
+  async localMcp(agentId?: string): Promise<LocalMcpRows> {
     const q = agentId !== undefined ? `?${new URLSearchParams({ agentId: Api.id(agentId) }).toString()}` : "";
     return localMcpOf(await this.call<unknown>("GET", `/api/local/mcp${q}`));
   }
@@ -2186,6 +2327,48 @@ export class Api {
     if (!c) throw new Error("bad connector answer");
     return { ...c, dropped: strList((r as { dropped?: unknown } | null)?.dropped) };
   }
+  /** #1364 slice 6a: add a workspace MCP endpoint (owner, second step, CSRF); the answer is the connector with its tools. */
+  async addMcpEndpoint(body: AddMcpEndpointBody): Promise<McpConnectorRow> {
+    if (!MCP_NAME_RE.test(body.name)) throw new ApiError(400, "bad_name");
+    const c = mcpConnectorOf(await this.call<unknown>("POST", "/api/mcp-connectors", body));
+    if (!c) throw new Error("bad connector answer");
+    return c;
+  }
+  /** #1364 slice 6: read an OpenAPI spec from an https URL (owner, second step, CSRF); the server stores nothing. */
+  async parseOpenApi(body: OpenApiParseBody): Promise<OpenApiParseView> {
+    return openApiParseOf(await this.call<unknown>("POST", "/api/mcp-connectors/openapi/parse", body));
+  }
+  /** #1364 slice 6: add a connector imported from an OpenAPI spec: one usable server and the picked operations (tool names). */
+  async addMcpOpenApi(body: AddMcpOpenApiConnectorBody): Promise<McpConnectorRow> {
+    if (!MCP_NAME_RE.test(body.name)) throw new ApiError(400, "bad_name");
+    const c = mcpConnectorOf(await this.call<unknown>("POST", "/api/mcp-connectors", body));
+    if (!c) throw new Error("bad connector answer");
+    return c;
+  }
+  /** #1364 slice 6a: change a workspace endpoint's URL or token (200). A config connector is 409 not_workspace; a missing one 404. */
+  async editMcpEndpoint(name: string, body: EditMcpEndpointBody): Promise<McpConnectorRow> {
+    if (!MCP_NAME_RE.test(name)) throw new ApiError(400, "bad_name");
+    const c = mcpConnectorOf(await this.call<unknown>("PATCH", `/api/mcp-connectors/${encodeURIComponent(name)}`, body));
+    if (!c) throw new Error("bad connector answer");
+    return c;
+  }
+  /**
+   * #1364 slice 6 [automapal-orcie-fe-3]: start an OAuth sign-in for a workspace endpoint (a new one, or one signed in before).
+   * The answer is the authorization server's https address to send the browser to; its `state` comes back with the callback.
+   */
+  async startMcpOAuth(body: StartMcpOAuthBody): Promise<string> {
+    if (!MCP_NAME_RE.test(body.name)) throw new ApiError(400, "bad_name");
+    const r = await this.call<{ authorizeUrl?: unknown } | null>("POST", "/api/mcp-oauth/start", body);
+    const u = typeof r?.authorizeUrl === "string" ? r.authorizeUrl : "";
+    if (!/^https:\/\//.test(u)) throw new Error("bad sign-in answer");
+    return u;
+  }
+  /** #1364 slice 6 [automapal-orcie-fe-3]: after the callback (?mcp_oauth=back), finish the sign-in: the connector with its tools. */
+  async completeMcpOAuth(state: string): Promise<McpConnectorRow> {
+    const c = mcpConnectorOf(await this.call<unknown>("POST", "/api/mcp-oauth/complete", { state }));
+    if (!c) throw new Error("bad connector answer");
+    return c;
+  }
   /**
    * #642: forget a connector: the server drops it and every agent's ticks for it (204). A 404 means no such connector (it is
    * already gone); the caller decides. A bad name never leaves.
@@ -2194,8 +2377,11 @@ export class Api {
     if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "bad_name");
     await this.call<unknown>("DELETE", `/api/local/mcp/${encodeURIComponent(name)}`);
   }
-  /** #642 slice 2: which connector tools the agent may use, all of them (a server left out is taken away). Next turn, no restart. */
-  async setAgentMcp(agentId: string, connectors: readonly AgentMcpPick[]): Promise<readonly AgentMcpPick[]> {
+  /**
+   * #642 slice 2: which connector tools the agent may use, all of them (a server left out is taken away). Next turn, no restart.
+   * #1364 §10.2: a tick is a tool name, or `{name, who}` for who may trigger it (see mcpTicksBody for picks as read).
+   */
+  async setAgentMcp(agentId: string, connectors: SetAgentMcpBody["connectors"]): Promise<readonly AgentMcpPick[]> {
     const body: SetAgentMcpBody = { connectors: connectors.map((c) => ({ server: c.server, tools: [...c.tools] })) };
     const r = await this.call<{ connectors?: unknown } | null>("PUT", `/api/agents/${Api.id(agentId)}/mcp-connectors`, body);
     return mcpPicksOf(r?.connectors);
@@ -2283,12 +2469,13 @@ export class Api {
     const v = await this.call<{ name?: unknown }>("PUT", "/api/settings/room-name", { name: String(name) });
     return typeof v?.name === "string" ? v.name : "";
   }
-  /** Owner only (spec 06.2): the agent's pause, daily limits and today's usage. */
+  /** The owner (spec 06.2), or a member who manages the agent (D125, #1329): the agent's pause, daily limits and today's usage. */
   async agentLimits(agentId: string): Promise<AgentLimitsView> {
     const v = normalizeLimits(await this.call("GET", `/api/agents/${Api.id(agentId)}/limits`));
     if (!v) throw new Error("bad response");
     return v;
   }
+  /** A manager (D125) may only lower a limit; a raise (a blank box whose default is higher counts) gets 403 only_lower. */
   async setAgentLimits(agentId: string, l: { dailyTokens?: number | null; dailyActions?: number | null }): Promise<AgentLimitsView> {
     const body: Record<string, number | null> = {};
     for (const k of ["dailyTokens", "dailyActions"] as const) {
@@ -2378,7 +2565,7 @@ export class Api {
     if (!res?.agent) throw new Error("bad response");
     return { agent: normalizeAgent(res.agent), ...(typeof res.warning === "string" && res.warning !== "" ? { warning: res.warning.slice(0, 300) } : {}) };
   }
-  /** Owner only (U7): reminders, pending (soonest first) or all (newest first), for one agent or everyone. */
+  /** Owner only (U7): reminders, pending (soonest first) or all (newest first), for one agent or everyone. #1317: a manager gets only the agents they manage (404 when they manage none or name another). */
   async reminders(q: { agentId?: string; all?: boolean } = {}): Promise<ReminderView[]> {
     const p = new URLSearchParams();
     if (q.agentId !== undefined) p.set("agentId", Api.id(q.agentId));
@@ -2386,7 +2573,7 @@ export class Api {
     const qs = p.toString();
     return normalizeReminders((await this.call<{ reminders?: unknown }>("GET", `/api/reminders${qs ? `?${qs}` : ""}`))?.reminders);
   }
-  /** Owner only: the task queue, newest first. */
+  /** Owner only: the task queue, newest first. #1317: a manager gets only the agents they manage (404 when they manage none or name another). */
   async tasks(q: { agentId?: string; state?: TaskView["state"] } = {}): Promise<TaskView[]> {
     const p = new URLSearchParams();
     if (q.agentId !== undefined) p.set("agentId", Api.id(q.agentId));
@@ -2401,7 +2588,7 @@ export class Api {
     const body = { agentId: Api.id(b.agentId), title, text, ...(b.dueAt !== undefined ? { dueAt: b.dueAt } : {}) };
     return normalizeTasks([await this.call("POST", "/api/tasks", body)])[0];
   }
-  /** Owner only: cancel, approve (clears the hold) or retry a task. */
+  /** Owner only: cancel, approve (clears the hold) or retry a task. #1317: a manager may cancel a managed agent's task (403 cannot_send when they cannot post); approve and retry stay the owner's. */
   async taskAction(id: string, action: "cancel" | "approve" | "retry"): Promise<TaskView | undefined> {
     return normalizeTasks([await this.call("POST", `/api/tasks/${Api.id(id)}/${action}`)])[0];
   }
@@ -2409,7 +2596,7 @@ export class Api {
   async cancelReminder(id: string): Promise<void> {
     await this.call("DELETE", `/api/reminders/${Api.id(id)}`);
   }
-  /** Owner only (U7): promises, open (overdue and soonest first) or all (newest first). */
+  /** Owner only (U7): promises, open (overdue and soonest first) or all (newest first). #1317: a manager gets only the agents they manage (404 when they manage none or name another). */
   async promises(q: { agentId?: string; all?: boolean } = {}): Promise<PromiseView[]> {
     const p = new URLSearchParams();
     if (q.agentId !== undefined) p.set("agentId", Api.id(q.agentId));

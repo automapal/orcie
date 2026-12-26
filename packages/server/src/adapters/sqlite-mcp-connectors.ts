@@ -4,6 +4,10 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { McpToolWho } from "@orcie/contract";
+import { parseWho } from "../domain/mcp-permissions.js";
+import type { OAuthAuth } from "../domain/mcp-oauth.js";
+import type { OpenApiStoredOp } from "../domain/mcp-openapi.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -15,8 +19,36 @@ export interface ConnectorTool { readonly name: string; readonly description?: s
  * value) and the pin of {command, args, env names}. A stdio row has url "". Author: [automapal-orcie-be-2].
  */
 export interface StdioDef { readonly command: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, { readonly entry: string }>>; readonly pin: string }
-export interface ConnectorRow { readonly name: string; readonly url: string; readonly headers: Readonly<Record<string, HeaderSecret>>; readonly tools: readonly ConnectorTool[]; readonly refreshedAt: string; readonly stdio?: StdioDef }
-export interface AgentConnector { readonly server: string; readonly tools: readonly string[] }
+/**
+ * #1364 slice 3 [automapal-orcie-be-2]: where a connector came from. `config` (the default, and every row from before) is one
+ * found in the owner's ~/.claude.json or a folder; `workspace` is one the owner added by URL in Orcie (the private-address guard
+ * applies to it); `openapi` is one imported from an OpenAPI spec (#1364 slice 5 [automapal-orcie-be-4]: same guard, its `url` is
+ * the pinned base URL and `openapi` holds what a call needs; the spec itself is not kept).
+ */
+export type ConnectorSource = "config" | "workspace" | "openapi";
+/** How a connector signs in: `none`, or `header` (a token from the vault in the row's `headers` mapping). No OAuth yet. */
+/** #1364 slice 4: an oauth row keeps entry ids and the server's endpoints, never a token. */
+export type ConnectorAuth = { readonly kind: "none" } | { readonly kind: "header" } | OAuthAuth;
+export interface ConnectorRow {
+  readonly name: string; readonly url: string; readonly headers: Readonly<Record<string, HeaderSecret>>; readonly tools: readonly ConnectorTool[]; readonly refreshedAt: string; readonly stdio?: StdioDef;
+  /** #1364: absent reads as `config`. `addedBy` is the person id; `allowPrivate` was set when the workspace switch was on (re-checked at call time). */
+  readonly source?: ConnectorSource; readonly auth?: ConnectorAuth; readonly addedBy?: string; readonly allowPrivate?: boolean;
+  /**
+   * [automapal-orcie-be-2] the URL was the one in the owner's config (~/.claude.json or a folder) when last refreshed. A row
+   * without it (a body url, or one from before this flag) gets the private-address check at call time, as a workspace row does.
+   */
+  readonly fromConfig?: boolean;
+  /** #1364 slice 5: an `openapi` row's import (the `mcp_connectors.openapi` column). */
+  readonly openapi?: OpenApiImport;
+}
+/**
+ * #1364 slice 1 [automapal-orcie-be-2]: `who` holds the ticks the owner set a who for; a tool without one is an old-shape tick
+ * and its who is the default for its label at call time. A stored who that no longer parses reads as `owners`.
+ */
+export interface AgentConnector { readonly server: string; readonly tools: readonly string[]; readonly who?: Readonly<Record<string, McpToolWho>> }
+/** The spec's hash at import, the base URL picked from its `servers[]`, and the picked operations. */
+export interface OpenApiImport { readonly specHash: string; readonly baseUrl: string; readonly ops: readonly OpenApiStoredOp[] }
+/** #1364 slice 1: the owner's read/write override for one tool. */
 
 export interface McpConnectorStore {
   get(name: string): ConnectorRow | undefined;
@@ -30,11 +62,46 @@ export interface McpConnectorStore {
   removeAgent(agentId: string): void;
   /** #642 [automapal-orcie-be-3]: forgets a connector and every agent's ticks for it. The agents that had ticks, or undefined if unknown. */
   remove(name: string): string[] | undefined;
+  /**
+   * #1364 slice 5 [automapal-orcie-be-4]: after a re-import, each agent keeps only the ticks for this connector that are in
+   * `keep` (a changed or removed operation goes unticked). The agents whose ticks changed.
+   */
+  keepTicks(server: string, keep: readonly string[]): string[];
+  /** #1364 slice 3: the workspace's `mcp.allowPrivate` switch (off by default). */
+  allowPrivate(): boolean;
+  setAllowPrivate(on: boolean): void;
   close(): void;
 }
 
 const json = <T>(t: string, fallback: T): T => { try { return JSON.parse(t) as T; } catch { return fallback; } }; // a bad row: nothing
-type Raw = { name: string; url: string; headers: string; tools: string; refreshed_at: string; stdio: string | null };
+type Raw = { name: string; url: string; headers: string; tools: string; refreshed_at: string; stdio: string | null; source: string | null; auth: string | null; added_by: string | null; allow_private: number | null; from_config: number | null; openapi: string | null };
+const SOURCES: ReadonlySet<string> = new Set(["config", "workspace", "openapi"]);
+const toAuth = (t: string | null): ConnectorAuth | undefined => {
+  const v = t ? json<unknown>(t, undefined) : undefined;
+  const k = typeof v === "object" && v !== null ? (v as Record<string, unknown>)["kind"] : undefined;
+  if (k === "none" || k === "header") return { kind: k };
+  return k === "oauth" ? toOAuth(v as Record<string, unknown>) : undefined;
+};
+const toOAuth = (d: Record<string, unknown>): OAuthAuth | undefined => {
+  const str = (x: unknown): x is string => typeof x === "string" && x !== "";
+  const { issuer, tokenEndpoint, resource, scopes, accessEntry, refreshEntry, expiresAt, clientId, clientSecretEntry } = d;
+  if (!str(issuer) || !str(tokenEndpoint) || !str(resource) || !str(accessEntry) || !str(clientId)) return undefined;
+  if (!Array.isArray(scopes) || !scopes.every((x) => typeof x === "string")) return undefined;
+  if ((refreshEntry !== undefined && !str(refreshEntry)) || (clientSecretEntry !== undefined && !str(clientSecretEntry))) return undefined;
+  if (expiresAt !== undefined && (typeof expiresAt !== "number" || !Number.isFinite(expiresAt))) return undefined;
+  return { kind: "oauth", issuer, tokenEndpoint, resource, scopes: scopes as string[], accessEntry, clientId,
+    ...(refreshEntry !== undefined ? { refreshEntry } : {}), ...(expiresAt !== undefined ? { expiresAt } : {}), ...(clientSecretEntry !== undefined ? { clientSecretEntry } : {}) };
+};
+const toOpenApi = (t: string | null): OpenApiImport | undefined => {
+  const v = t ? json<unknown>(t, undefined) : undefined;
+  if (typeof v !== "object" || v === null) return undefined;
+  const d = v as Record<string, unknown>;
+  if (typeof d["specHash"] !== "string" || typeof d["baseUrl"] !== "string" || !Array.isArray(d["ops"])) return undefined;
+  const ops = (d["ops"] as unknown[]).filter((o): o is OpenApiStoredOp => typeof o === "object" && o !== null && typeof (o as Record<string, unknown>)["tool"] === "string"
+    && typeof (o as Record<string, unknown>)["method"] === "string" && typeof (o as Record<string, unknown>)["pathTemplate"] === "string"
+    && Array.isArray((o as Record<string, unknown>)["params"]) && typeof (o as Record<string, unknown>)["blocked"] === "object");
+  return { specHash: d["specHash"], baseUrl: d["baseUrl"], ops };
+};
 const toStdio = (t: string | null): StdioDef | undefined => {
   const v = t ? json<unknown>(t, undefined) : undefined;
   if (typeof v !== "object" || v === null) return undefined;
@@ -51,6 +118,12 @@ const toRow = (r: Raw): ConnectorRow => {
     tools: Array.isArray(tools) ? (tools as ConnectorTool[]).filter((t) => typeof t?.name === "string") : [],
     headers: typeof headers === "object" && headers !== null && !Array.isArray(headers) ? (headers as Record<string, HeaderSecret>) : {},
     ...(toStdio(r.stdio) ? { stdio: toStdio(r.stdio)! } : {}),
+    ...(r.source && r.source !== "config" && SOURCES.has(r.source) ? { source: r.source as ConnectorSource } : {}),
+    ...(toAuth(r.auth) ? { auth: toAuth(r.auth)! } : {}),
+    ...(r.added_by ? { addedBy: r.added_by } : {}),
+    ...(r.allow_private === 1 ? { allowPrivate: true } : {}),
+    ...(r.from_config === 1 ? { fromConfig: true } : {}),
+    ...(toOpenApi(r.openapi) ? { openapi: toOpenApi(r.openapi)! } : {}),
   };
 };
 
@@ -65,27 +138,48 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
     CREATE TABLE IF NOT EXISTS agent_mcp (agent_id TEXT NOT NULL, server TEXT NOT NULL, tools TEXT NOT NULL, PRIMARY KEY (agent_id, server));
   `);
   // #642 slice 3: the stdio definition, added to a slice 2 table in place.
-  if (!(db.prepare("PRAGMA table_info(mcp_connectors)").all() as { name: string }[]).some((c) => c.name === "stdio")) db.exec("ALTER TABLE mcp_connectors ADD COLUMN stdio TEXT");
-  const getQ = db.prepare("SELECT name, url, headers, tools, refreshed_at, stdio FROM mcp_connectors WHERE name=?");
-  const listQ = db.prepare("SELECT name, url, headers, tools, refreshed_at, stdio FROM mcp_connectors ORDER BY name");
+  // #1364 slice 3 [automapal-orcie-be-2]: source, auth, added_by and allow_private, with defaults so an older row reads as before.
+  const cols = () => new Set((db.prepare("PRAGMA table_info(mcp_connectors)").all() as { name: string }[]).map((c) => c.name));
+  for (const [c, def] of [["stdio", "TEXT"], ["source", "TEXT NOT NULL DEFAULT 'config'"], ["auth", "TEXT"], ["added_by", "TEXT"], ["allow_private", "INTEGER NOT NULL DEFAULT 0"], ["from_config", "INTEGER NOT NULL DEFAULT 0"], ["openapi", "TEXT"]] as const) {
+    if (!cols().has(c)) db.exec(`ALTER TABLE mcp_connectors ADD COLUMN ${c} ${def}`);
+  }
+  db.exec("CREATE TABLE IF NOT EXISTS mcp_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  // #1364 slice 5 [automapal-orcie-be-4]: openapi, null for every other source.
+  const COLS = "name, url, headers, tools, refreshed_at, stdio, source, auth, added_by, allow_private, from_config, openapi";
+  const getQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors WHERE name=?`);
+  const listQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors ORDER BY name`);
   const agentQ = db.prepare("SELECT server, tools FROM agent_mcp WHERE agent_id=? ORDER BY server");
   return {
     get: (n) => { const r = getQ.get(n) as Raw | undefined; return r ? toRow(r) : undefined; },
     list: () => (listQ.all() as Raw[]).map(toRow),
     put: (row) => {
-      db.prepare("INSERT OR REPLACE INTO mcp_connectors (name, url, headers, tools, refreshed_at, stdio) VALUES (?,?,?,?,?,?)")
-        .run(row.name, row.url, JSON.stringify(row.headers), JSON.stringify(row.tools), row.refreshedAt, row.stdio ? JSON.stringify(row.stdio) : null);
+      db.prepare(`INSERT OR REPLACE INTO mcp_connectors (${COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(row.name, row.url, JSON.stringify(row.headers), JSON.stringify(row.tools), row.refreshedAt, row.stdio ? JSON.stringify(row.stdio) : null,
+          row.source ?? "config", row.auth ? JSON.stringify(row.auth) : null, row.addedBy ?? null, row.allowPrivate ? 1 : 0, row.fromConfig ? 1 : 0, row.openapi ? JSON.stringify(row.openapi) : null);
     },
-    agent: (a) => (agentQ.all(a) as { server: string; tools: string }[]).map((r) => {
+    agent: (a) => (agentQ.all(a) as { server: string; tools: string }[]).map((r): AgentConnector => {
       const t = json<unknown>(r.tools, []);
-      return { server: r.server, tools: Array.isArray(t) ? t.filter((x): x is string => typeof x === "string").sort() : [] };
+      const names = new Set<string>(); const who: Record<string, McpToolWho> = {};
+      for (const x of Array.isArray(t) ? t : []) {
+        if (typeof x === "string") { names.add(x); continue; }
+        // #1364 slice 1: a new-shape tick, `{ name, who }`.
+        const n = typeof x === "object" && x !== null ? (x as Record<string, unknown>)["name"] : undefined;
+        if (typeof n !== "string") continue;
+        names.add(n); who[n] = parseWho((x as Record<string, unknown>)["who"]) ?? "owners";
+      }
+      return { server: r.server, tools: [...names].sort(), ...(Object.keys(who).length > 0 ? { who } : {}) };
     }).filter((c) => c.tools.length > 0),
     setAgent: (a, pick) => {
       db.exec("BEGIN");
       try {
         db.prepare("DELETE FROM agent_mcp WHERE agent_id=?").run(a);
         const ins = db.prepare("INSERT INTO agent_mcp (agent_id, server, tools) VALUES (?,?,?)");
-        for (const c of pick) if (c.tools.length > 0) ins.run(a, c.server, JSON.stringify([...new Set(c.tools)].sort()));
+        for (const c of pick) {
+          if (c.tools.length === 0) continue;
+          // An old-shape tick stays a bare name; one with a who is `{ name, who }`.
+          const ticks = [...new Set(c.tools)].sort().map((n) => (c.who?.[n] !== undefined ? { name: n, who: c.who[n] } : n));
+          ins.run(a, c.server, JSON.stringify(ticks));
+        }
         db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
@@ -102,6 +196,27 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
         return had;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
+    keepTicks: (n, keep) => {
+      const k = new Set(keep), changed: string[] = [];
+      db.exec("BEGIN");
+      try {
+        for (const r of db.prepare("SELECT agent_id, tools FROM agent_mcp WHERE server=? ORDER BY agent_id").all(n) as { agent_id: string; tools: string }[]) {
+          const t = json<unknown>(r.tools, []);
+          // #1364 slice 1 [automapal-orcie-be-2]: a `{ name, who }` tick is kept by its name, with its who.
+          const tickName = (x: unknown): string | undefined => typeof x === "string" ? x : typeof x === "object" && x !== null && typeof (x as Record<string, unknown>)["name"] === "string" ? (x as Record<string, string>)["name"] : undefined;
+          const was = Array.isArray(t) ? t.filter((x) => tickName(x) !== undefined) : [];
+          const now = was.filter((x) => k.has(tickName(x)!));
+          if (now.length === was.length) continue;
+          if (now.length) db.prepare("UPDATE agent_mcp SET tools=? WHERE agent_id=? AND server=?").run(JSON.stringify(now.sort((a, b) => tickName(a)!.localeCompare(tickName(b)!))), r.agent_id, n);
+          else db.prepare("DELETE FROM agent_mcp WHERE agent_id=? AND server=?").run(r.agent_id, n);
+          changed.push(r.agent_id);
+        }
+        db.exec("COMMIT");
+        return changed;
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
+    allowPrivate: () => (db.prepare("SELECT value FROM mcp_settings WHERE key='allowPrivate'").get() as { value: string } | undefined)?.value === "1",
+    setAllowPrivate: (on) => { db.prepare("INSERT OR REPLACE INTO mcp_settings (key, value) VALUES ('allowPrivate', ?)").run(on ? "1" : "0"); },
     close: () => db.close(),
   };
 }

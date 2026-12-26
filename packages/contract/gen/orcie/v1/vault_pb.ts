@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/vault.proto.
  */
 export const file_orcie_v1_vault: GenFile = /*@__PURE__*/
-  fileDesc("ChRvcmNpZS92MS92YXVsdC5wcm90bxIIb3JjaWUudjEi6gUKDlZhdWx0RW50cnlWaWV3EisKAmlkGAEgASgJQh+KtRgbEhdedl9bQS1aYS16MC05Xy1dezgsMzJ9JCABEj0KB3NlcnZpY2UYAiABKAlCLIq1GCgSJF5bQS1aYS16MC05XVtBLVphLXowLTkgLl9AKy1dezAsNjN9JCABEhcKB2FjY291bnQYAyABKAlCBoq1GAIgARIQCgN1cmwYBCABKAlIAIgBARISCgpncmFudGVkX3RvGAUgAygJEhUKBXNob3J0GAYgASgIQgaKtRgCIAESGgoKY3JlYXRlZF9hdBgHIAEoCUIGirUYAiABEhoKCnVwZGF0ZWRfYXQYCCABKAlCBoq1GAIgARImCgRraW5kGAkgASgJQhiKtRgUCgVsb2dpbgoJY29kZV9ob3N0IAESEQoEaG9zdBgKIAEoCUgBiAEBEiYKBmFjY2VzcxgLIAEoCUIRirUYDQoEcmVhZAoFd3JpdGVIAogBARIWCg5ncmFudF9wcmVmaXhlcxgMIAMoCRIYChBleGNsdWRlX3ByZWZpeGVzGA0gAygJEhkKDGxhc3RfdXNlZF9hdBgOIAEoCUgDiAEBEhkKDGxhc3RfdXNlZF9ieRgPIAEoCUgEiAEBEhYKCWFsbG93X2FwaRgQIAEoCEgFiAEBEp8BCgpzdWRvX2NoZWNrGBEgASgJQoUBirUYgAEKAm9rCgdwZW5kaW5nCghwZXJzb25hbAoGc2NvcGVzCghpbmFjdGl2ZQoIcmVqZWN0ZWQKC3VucmVhY2hhYmxlCgp1bnZlcmlmaWVkCgtjZXJ0aWZpY2F0ZQoIbm9faHR0cHMKBXByb3h5CghyZWRpcmVjdAoKbm90X2dpdGxhYkgGiAEBQgYKBF91cmxCBwoFX2hvc3RCCQoHX2FjY2Vzc0IPCg1fbGFzdF91c2VkX2F0Qg8KDV9sYXN0X3VzZWRfYnlCDAoKX2FsbG93X2FwaUINCgtfc3Vkb19jaGVjayI2CglWYXVsdExpc3QSKQoHZW50cmllcxgBIAMoCzIYLm9yY2llLnYxLlZhdWx0RW50cnlWaWV3IosFChBWYXVsdEVudHJ5Q3JlYXRlEj0KB3NlcnZpY2UYASABKAlCLIq1GCgSJF5bQS1aYS16MC05XVtBLVphLXowLTkgLl9AKy1dezAsNjN9JCABEhcKB2FjY291bnQYAiABKAlCBoq1GAIgARIWCgZzZWNyZXQYAyABKAlCBoq1GAIgARI1CgN1cmwYBCABKAlCI4q1GB8SHV5odHRwczovL1teXHMvXXsxLDI1M30oLy4qKT8kSACIAQESKQoEa2luZBgFIAEoCUIWirUYEgoFbG9naW4KCWNvZGVfaG9zdEgBiAEBErECCgRob3N0GAYgASgJQp0CirUYmAISlQJeKCg/IVswLTkuXSsoOnwkKSlbYS16MC05XShbYS16MC05LV17MCw2Mn1bYS16MC05XSk/KFwuW2EtejAtOV0oW2EtejAtOS1dezAsNjJ9W2EtejAtOV0pPykrfCgoMjVbMC01XXwyWzAtNF1bMC05XXwxWzAtOV17Mn18WzEtOV0/WzAtOV0pXC4pezN9KDI1WzAtNV18MlswLTRdWzAtOV18MVswLTldezJ9fFsxLTldP1swLTldKSkoOihbMS05XVswLTldezAsM318WzEtNV1bMC05XXs0fXw2WzAtNF1bMC05XXszfXw2NVswLTRdWzAtOV17Mn18NjU1WzAtMl1bMC05XXw2NTUzWzAtNV0pKT8kSAKIAQESJgoGYWNjZXNzGAcgASgJQhGKtRgNCgRyZWFkCgV3cml0ZUgDiAEBEhYKCWFsbG93X2FwaRgIIAEoCEgEiAEBQgYKBF91cmxCBwoFX2tpbmRCBwoFX2hvc3RCCQoHX2FjY2Vzc0IMCgpfYWxsb3dfYXBpIuwBChBWYXVsdEVudHJ5VXBkYXRlEhQKB2FjY291bnQYASABKAlIAIgBARITCgZzZWNyZXQYAiABKAlIAYgBARI1CgN1cmwYAyABKAlCI4q1GB8SHV5odHRwczovL1teXHMvXXsxLDI1M30oLy4qKT8kSAKIAQESJgoGYWNjZXNzGAQgASgJQhGKtRgNCgRyZWFkCgV3cml0ZUgDiAEBEhYKCWFsbG93X2FwaRgFIAEoCEgEiAEBQgoKCF9hY2NvdW50QgkKB19zZWNyZXRCBgoEX3VybEIJCgdfYWNjZXNzQgwKCl9hbGxvd19hcGkiUgoLVmF1bHRHcmFudHMSEQoJYWdlbnRfaWRzGAEgAygJEhYKDmdyYW50X3ByZWZpeGVzGAIgAygJEhgKEGV4Y2x1ZGVfcHJlZml4ZXMYAyADKAkitAEKDFZhdWx0UmVmdXNhbBKBAQoFZXJyb3IYASABKAlCcoq1GG4KEHNlY3JldF90b29fc2hvcnQKEWR1cGxpY2F0ZV9zZXJ2aWNlCg1zaXRlX3JlcXVpcmVkCglub3RfZm91bmQKC2JhZF9yZXF1ZXN0ChF2YXVsdF91bmF2YWlsYWJsZQoLbm90X2FfdG9rZW4gARIUCgdtZXNzYWdlGAIgASgJSACIAQFCCgoIX21lc3NhZ2UiRQoMVG9vbERlY2lzaW9uEhUKBWFsbG93GAEgASgIQgaKtRgCIAESEwoGcmVhc29uGAIgASgJSACIAQFCCQoHX3JlYXNvbiJcCg5WYXVsdFRvb2xFbnRyeRIXCgdzZXJ2aWNlGAEgASgJQgaKtRgCIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhAKA3VybBgDIAEoCUgAiAEBQgYKBF91cmwiOgoNVmF1bHRUb29sTGlzdBIpCgdlbnRyaWVzGAEgAygLMhgub3JjaWUudjEuVmF1bHRUb29sRW50cnkicgoMVmF1bHRUb29sR2V0EhcKB3NlcnZpY2UYASABKAlCBoq1GAIgARIXCgdhY2NvdW50GAIgASgJQgaKtRgCIAESFgoGc2VjcmV0GAMgASgJQgaKtRgCIAESEAoDdXJsGAQgASgJSACIAQFCBgoEX3VybGIGcHJvdG8z", [file_orcie_v1_options]);
+  fileDesc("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cmVwb19zY29wZSLUAgoQVmF1bHRFbnRyeVVwZGF0ZRIUCgdhY2NvdW50GAEgASgJSACIAQESEwoGc2VjcmV0GAIgASgJSAGIAQESNQoDdXJsGAMgASgJQiOKtRgfEh1eaHR0cHM6Ly9bXlxzL117MSwyNTN9KC8uKik/JEgCiAEBEiYKBmFjY2VzcxgEIAEoCUIRirUYDQoEcmVhZAoFd3JpdGVIA4gBARIWCglhbGxvd19hcGkYBSABKAhIBIgBARJXCgpyZXBvX3Njb3BlGAYgASgJQj6KtRg6EjheJHxeW0EtWmEtejAtOS5fLV17MSwxMDB9KC9bQS1aYS16MC05Ll8tXXsxLDEwMH0pezAsMTl9JEgFiAEBQgoKCF9hY2NvdW50QgkKB19zZWNyZXRCBgoEX3VybEIJCgdfYWNjZXNzQgwKCl9hbGxvd19hcGlCDQoLX3JlcG9fc2NvcGUiggEKC1ZhdWx0R3JhbnRzEhEKCWFnZW50X2lkcxgBIAMoCRIWCg5ncmFudF9wcmVmaXhlcxgCIAMoCRIYChBleGNsdWRlX3ByZWZpeGVzGAMgAygJEhsKDmFsbG93X3Vuc2NvcGVkGAQgASgISACIAQFCEQoPX2FsbG93X3Vuc2NvcGVkIrQBCgxWYXVsdFJlZnVzYWwSgQEKBWVycm9yGAEgASgJQnKKtRhuChBzZWNyZXRfdG9vX3Nob3J0ChFkdXBsaWNhdGVfc2VydmljZQoNc2l0ZV9yZXF1aXJlZAoJbm90X2ZvdW5kCgtiYWRfcmVxdWVzdAoRdmF1bHRfdW5hdmFpbGFibGUKC25vdF9hX3Rva2VuIAESFAoHbWVzc2FnZRgCIAEoCUgAiAEBQgoKCF9tZXNzYWdlIkUKDFRvb2xEZWNpc2lvbhIVCgVhbGxvdxgBIAEoCEIGirUYAiABEhMKBnJlYXNvbhgCIAEoCUgAiAEBQgkKB19yZWFzb24iXAoOVmF1bHRUb29sRW50cnkSFwoHc2VydmljZRgBIAEoCUIGirUYAiABEhcKB2FjY291bnQYAiABKAlCBoq1GAIgARIQCgN1cmwYAyABKAlIAIgBAUIGCgRfdXJsIjoKDVZhdWx0VG9vbExpc3QSKQoHZW50cmllcxgBIAMoCzIYLm9yY2llLnYxLlZhdWx0VG9vbEVudHJ5InIKDFZhdWx0VG9vbEdldBIXCgdzZXJ2aWNlGAEgASgJQgaKtRgCIAESFwoHYWNjb3VudBgCIAEoCUIGirUYAiABEhYKBnNlY3JldBgDIAEoCUIGirUYAiABEhAKA3VybBgEIAEoCUgAiAEBQgYKBF91cmxiBnByb3RvMw", [file_orcie_v1_options]);
 
 /**
  * One entry as the owner sees it. No secret, no secret length.
@@ -143,6 +143,42 @@ export type VaultEntryView = Message<"orcie.v1.VaultEntryView"> & {
    * @generated from field: optional string sudo_check = 17;
    */
   sudoCheck?: string | undefined;
+
+  /**
+   * code_host only (#1704): the repository path the owner says the token reaches, set on create or update: for a GitHub
+   * fine-grained token its resource owner ("acme"), or any path prefix ("group/sub"). Used only to pick between several
+   * tokens for one host granted to one agent (see "Several tokens for one host" below). Left out: none.
+   *
+   * @generated from field: optional string repo_scope = 18;
+   */
+  repoScope?: string | undefined;
+
+  /**
+   * code_host with a GitLab project or group token only (#1704): the project's or group's full path as the server's last check
+   * of the token saw it (GitLab's path_with_namespace or full_path, e.g. "group/sub/repo"). Read-only; left out when not known.
+   * Picking uses it before repo_scope.
+   *
+   * @generated from field: optional string checked_path = 19;
+   */
+  checkedPath?: string | undefined;
+
+  /**
+   * code_host only (#1704, owner-only): "allow anyway". The owner lets this token go to an agent with sudo although it is
+   * not one D73 allows (a GitHub classic or a GitLab personal token, or one whose check did not pass). Set with
+   * PUT /api/vault/:id/grants and audited vault.grant_unscoped; left out: false, and today's rule (token_scope) holds.
+   *
+   * @generated from field: optional bool allow_unscoped = 20;
+   */
+  allowUnscoped?: boolean | undefined;
+
+  /**
+   * code_host only (#1704, owner-only): the agents with sudo that allow_unscoped covers: those the token was granted to with sudo
+   * when a full owner set it (sorted). A grantee that gets sudo later, or a new one, is not covered (refused token_scope) until
+   * the owner sets allow_unscoped again. Empty when allow_unscoped is off or covers none.
+   *
+   * @generated from field: repeated string unscoped_agents = 21;
+   */
+  unscopedAgents: string[];
 };
 
 /**
@@ -275,6 +311,42 @@ export type VaultEntryViewJson = {
    * @generated from field: optional string sudo_check = 17;
    */
   sudoCheck?: string;
+
+  /**
+   * code_host only (#1704): the repository path the owner says the token reaches, set on create or update: for a GitHub
+   * fine-grained token its resource owner ("acme"), or any path prefix ("group/sub"). Used only to pick between several
+   * tokens for one host granted to one agent (see "Several tokens for one host" below). Left out: none.
+   *
+   * @generated from field: optional string repo_scope = 18;
+   */
+  repoScope?: string;
+
+  /**
+   * code_host with a GitLab project or group token only (#1704): the project's or group's full path as the server's last check
+   * of the token saw it (GitLab's path_with_namespace or full_path, e.g. "group/sub/repo"). Read-only; left out when not known.
+   * Picking uses it before repo_scope.
+   *
+   * @generated from field: optional string checked_path = 19;
+   */
+  checkedPath?: string;
+
+  /**
+   * code_host only (#1704, owner-only): "allow anyway". The owner lets this token go to an agent with sudo although it is
+   * not one D73 allows (a GitHub classic or a GitLab personal token, or one whose check did not pass). Set with
+   * PUT /api/vault/:id/grants and audited vault.grant_unscoped; left out: false, and today's rule (token_scope) holds.
+   *
+   * @generated from field: optional bool allow_unscoped = 20;
+   */
+  allowUnscoped?: boolean;
+
+  /**
+   * code_host only (#1704, owner-only): the agents with sudo that allow_unscoped covers: those the token was granted to with sudo
+   * when a full owner set it (sorted). A grantee that gets sudo later, or a new one, is not covered (refused token_scope) until
+   * the owner sets allow_unscoped again. Empty when allow_unscoped is off or covers none.
+   *
+   * @generated from field: repeated string unscoped_agents = 21;
+   */
+  unscopedAgents?: string[];
 };
 
 /**
@@ -367,6 +439,13 @@ export type VaultEntryCreate = Message<"orcie.v1.VaultEntryCreate"> & {
    * @generated from field: optional bool allow_api = 8;
    */
   allowApi?: boolean | undefined;
+
+  /**
+   * code_host only (#1704): see VaultEntryView.repo_scope.
+   *
+   * @generated from field: optional string repo_scope = 9;
+   */
+  repoScope?: string | undefined;
 };
 
 /**
@@ -425,6 +504,13 @@ export type VaultEntryCreateJson = {
    * @generated from field: optional bool allow_api = 8;
    */
   allowApi?: boolean;
+
+  /**
+   * code_host only (#1704): see VaultEntryView.repo_scope.
+   *
+   * @generated from field: optional string repo_scope = 9;
+   */
+  repoScope?: string;
 };
 
 /**
@@ -470,6 +556,13 @@ export type VaultEntryUpdate = Message<"orcie.v1.VaultEntryUpdate"> & {
    * @generated from field: optional bool allow_api = 5;
    */
   allowApi?: boolean | undefined;
+
+  /**
+   * code_host only (#1704): see VaultEntryView.repo_scope. "" clears it.
+   *
+   * @generated from field: optional string repo_scope = 6;
+   */
+  repoScope?: string | undefined;
 };
 
 /**
@@ -508,6 +601,13 @@ export type VaultEntryUpdateJson = {
    * @generated from field: optional bool allow_api = 5;
    */
   allowApi?: boolean;
+
+  /**
+   * code_host only (#1704): see VaultEntryView.repo_scope. "" clears it.
+   *
+   * @generated from field: optional string repo_scope = 6;
+   */
+  repoScope?: string;
 };
 
 /**
@@ -539,6 +639,14 @@ export type VaultGrants = Message<"orcie.v1.VaultGrants"> & {
    * @generated from field: repeated string exclude_prefixes = 3;
    */
   excludePrefixes: string[];
+
+  /**
+   * code_host only (#1704): VaultEntryView.allow_unscoped, the owner's "allow anyway" for agents with sudo. Left out: false
+   * (the full state, like the lists). true on a login entry is bad_request.
+   *
+   * @generated from field: optional bool allow_unscoped = 4;
+   */
+  allowUnscoped?: boolean | undefined;
 };
 
 /**
@@ -563,6 +671,14 @@ export type VaultGrantsJson = {
    * @generated from field: repeated string exclude_prefixes = 3;
    */
   excludePrefixes?: string[];
+
+  /**
+   * code_host only (#1704): VaultEntryView.allow_unscoped, the owner's "allow anyway" for agents with sudo. Left out: false
+   * (the full state, like the lists). true on a login entry is bad_request.
+   *
+   * @generated from field: optional bool allow_unscoped = 4;
+   */
+  allowUnscoped?: boolean;
 };
 
 /**
@@ -583,6 +699,7 @@ export const VaultGrantsSchema: GenMessage<VaultGrants, {jsonType: VaultGrantsJs
  * - token_scope (400, as {error: "bad_request", code: "token_scope", reason}): a new code-host grant to an agent
  *   with sudo whose token isn't one D73 allows: a GitHub fine-grained token for github.com, or a GitLab project or
  *   group token that passed the check (reason is the entry's sudo_check, or "not_allowed" for any other token).
+ *   Not refused when the same PUT sets allow_unscoped (#1704).
  * - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
  *   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the
  *   rest of the server keeps running.
@@ -615,6 +732,7 @@ export type VaultRefusal = Message<"orcie.v1.VaultRefusal"> & {
  * - token_scope (400, as {error: "bad_request", code: "token_scope", reason}): a new code-host grant to an agent
  *   with sudo whose token isn't one D73 allows: a GitHub fine-grained token for github.com, or a GitLab project or
  *   group token that passed the check (reason is the entry's sudo_check, or "not_allowed" for any other token).
+ *   Not refused when the same PUT sets allow_unscoped (#1704).
  * - vault_unavailable (503): the vault cannot be opened (the server key was replaced, or the vault id or key
  *   fingerprint is missing under existing entries). Every vault route answers this, never an empty list; the
  *   rest of the server keeps running.

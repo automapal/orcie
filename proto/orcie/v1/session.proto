@@ -35,6 +35,9 @@ message SessionBody {
   // D140: the language this person chose ("en" or "zh-CN"), set with PATCH /api/me { locale }. Absent until they pick one; the page then
   // keeps its own choice (the browser's language).
   optional string locale = 12 [(rules) = {allowed: ["en", "zh-CN"]}];
+  // D153 (#484 follow-up): true on a scoped owner's session (an owner invited with an ownerScope), never on a full owner's or a
+  // member's. The page then calls none of the full-owner routes the server would refuse with 403 full_owner_only. Absent means false.
+  optional bool scoped_owner = 13;
 }
 
 // Route groups that land after the first release. Each flag turns true in the change that serves it.
