@@ -521,6 +521,11 @@ export interface McpConnectorView {
   readonly env?: Readonly<Record<string, { readonly entry: string }>>; readonly changed?: boolean;
   /** #1364 slice 3 [automapal-orcie-be-2]: set on a connector added in Orcie by URL (absent: found in the owner's config). */
   readonly source?: "workspace"; readonly auth?: { readonly kind: "none" | "header" | "oauth" };
+  /**
+   * #1364 slice 6a [automapal-orcie-be-2]: a workspace connector's URL as shown, so Edit can prefill it. Its query, fragment and
+   * token-like path segments read ARG_HIDDEN (hideArgSecrets), so send `url` in PATCH only when the owner changed it.
+   */
+  readonly url?: string;
 }
 /**
  * #191 [automapal-orcie-be-3]: a stdio server's args as shown (GET /api/local/mcp, Refresh, the web's command line): a URL's
