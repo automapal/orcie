@@ -137,6 +137,17 @@ describe("checkGitlabTokenDetail: the token's project or group path (#1704)", ()
     expect(await detail(gitlab({ ...base, "/api/v4/projects/123": { body: { id: 123, path_with_namespace: "../etc" } } }))).toEqual({ outcome: "ok" });
     expect(await detail(gitlab({ ...base, "/api/v4/users/42": { body: person }, "/api/v4/projects/123": { body: { id: 123, path_with_namespace: "team/app" } } }))).toEqual({ outcome: "personal" });
   });
+  it("#1264: a bot token refused only for its scopes keeps its path; still \"scopes\" for a person or an unknown user", async () => {
+    const wide = { "/api/v4/personal_access_tokens/self": { body: self({ scopes: ["api"] }) }, "/api/v4/projects/123": { body: { id: 123, path_with_namespace: "Team/App" } } };
+    expect(await detail(gitlab({ ...wide, "/api/v4/users/42": { body: bot } }))).toEqual({ outcome: "scopes", path: "team/app" });
+    expect(await detail(gitlab({ ...wide, "/api/v4/personal_access_tokens/self": { body: self({ granular_scopes: [{ project: 1 }] }) }, "/api/v4/users/42": { body: bot } }))).toEqual({ outcome: "scopes", path: "team/app" });
+    expect(await detail(gitlab({ ...wide, "/api/v4/users/42": { body: person } }))).toEqual({ outcome: "scopes" });
+    expect(await detail(gitlab(wide))).toEqual({ outcome: "scopes" });
+    expect(await detail(gitlab({ ...wide, "/api/v4/personal_access_tokens/self": { body: self({ scopes: ["api"], user_id: undefined }) } }))).toEqual({ outcome: "scopes" });
+    const c = createGitlabChecks({ fetch: gitlab({ ...wide, "/api/v4/users/42": { body: bot } }).fetch, now: () => NOW });
+    expect(await c.check("v_1", "gitlab.com", TOKEN, false)).toBe("scopes");
+    expect(c.path("v_1", "gitlab.com", TOKEN, false)).toBe("team/app");
+  });
   it("createGitlabChecks keeps the path with the result, for that token only", async () => {
     const g = gitlab({ "/api/v4/personal_access_tokens/self": { body: self() }, "/api/v4/users/42": { body: bot }, "/api/v4/projects/123": { body: { id: 123, path_with_namespace: "team/app" } } });
     const c = createGitlabChecks({ fetch: g.fetch, now: () => NOW });

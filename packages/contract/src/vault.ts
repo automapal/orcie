@@ -3,7 +3,7 @@ import type { ToolDecisionJson, VaultEntryCreateJson, VaultEntryUpdateJson, Vaul
 import type { VaultRefusalError } from "../gen/rules.js";
 import type { Wire } from "./wire.js";
 
-export type VaultEntryView = Omit<Wire<VaultEntryViewJson>, "url" | "host" | "access" | "allowApi" | "sudoCheck" | "kind" | "grantPrefixes" | "excludePrefixes" | "lastUsedAt" | "lastUsedBy" | "repoScope" | "checkedPath" | "allowUnscoped"> & {
+export type VaultEntryView = Omit<Wire<VaultEntryViewJson>, "url" | "host" | "access" | "allowApi" | "sudoCheck" | "kind" | "grantPrefixes" | "excludePrefixes" | "lastUsedAt" | "lastUsedBy" | "repoScope" | "checkedPath" | "allowUnscoped" | "unscopedAgents"> & {
   readonly url?: string;
   /** D122: when an agent last got (vault_get) or had filled (vault_fill) this entry's secret; left out when never used. */
   readonly lastUsedAt?: string;
@@ -25,6 +25,8 @@ export type VaultEntryView = Omit<Wire<VaultEntryViewJson>, "url" | "host" | "ac
   readonly checkedPath?: string;
   /** code_host only (#1704): the owner's "allow anyway": the token may go to an agent with sudo whatever its kind. Left out: false. */
   readonly allowUnscoped?: boolean;
+  /** code_host only (#1704): the agents with sudo that allowUnscoped covers (granted with sudo when a full owner set it). Empty: none. */
+  readonly unscopedAgents: readonly string[];
   readonly grantPrefixes: readonly string[];
   readonly excludePrefixes: readonly string[];
 };

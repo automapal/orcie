@@ -215,6 +215,10 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
   lockDown(dataDir);
 
   const grantsOf = (id: string) => (q("SELECT agent_id FROM vault_grants WHERE entry_id=? ORDER BY agent_id").all(id) as Array<{ agent_id: string }>).map((r) => r.agent_id);
+  const coveredOf = (r: Row): string[] => {
+    if (r.kind !== "code_host" || Number(r.allow_unscoped) !== 1) return [];
+    try { const l: unknown = JSON.parse(r.unscoped_agents); return Array.isArray(l) ? l.filter((a): a is string => typeof a === "string") : []; } catch { return []; }
+  };
   const view = (r: Row): VaultEntryView => {
     const code = r.kind === "code_host";
     return {
@@ -223,6 +227,7 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
       kind: code ? "code_host" : "login",
       ...(code && r.host ? { host: r.host } : {}), ...(code ? { access: r.access === "write" ? "write" as const : "read" as const, allowApi: Number(r.allow_api) === 1 } : {}),
       ...(code && r.repo_scope ? { repoScope: r.repo_scope } : {}), ...(code && Number(r.allow_unscoped) === 1 ? { allowUnscoped: true } : {}),
+      unscopedAgents: coveredOf(r),
       grantPrefixes: code ? prefixList(r.grant_prefixes) : [], excludePrefixes: code ? prefixList(r.exclude_prefixes) : [],
       ...(r.last_used_at && r.last_used_by ? { lastUsedAt: r.last_used_at, lastUsedBy: r.last_used_by } : {}),
     };
@@ -328,8 +333,7 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
     },
     unscopedAgents(id) {
       const r = row(id);
-      if (!r || r.kind !== "code_host" || Number(r.allow_unscoped) !== 1) return [];
-      try { const l: unknown = JSON.parse(r.unscoped_agents); return Array.isArray(l) ? l.filter((a): a is string => typeof a === "string") : []; } catch { return []; }
+      return r ? coveredOf(r) : [];
     },
     codeHostEntries(host) {
       if (!isCodeHost(host)) return [];

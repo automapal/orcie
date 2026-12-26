@@ -2,7 +2,7 @@
 // Adapted under D38 from the earlier Orcie audit view: plain JSX and CSS classes only. `detail` is shown as text, never markup.
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useFocusOnOpen } from "./focusOnOpen";
-import { SignedOutError, type Api } from "./api";
+import { ApiError, SignedOutError, type Api } from "./api";
 import type { AuditEntry } from "./contract";
 import { ago } from "./relativeTime";
 import { rowTitle } from "./PasswordsPage";
@@ -28,6 +28,16 @@ export const AUDIT_AREAS: readonly { id: string; label: TKey }[] = [
   { id: "browser.", label: "audit.area.browser" },
   { id: "model.", label: "audit.area.model" },
 ];
+/**
+ * 1317 decision 6 [automapal-orcie-frontend]: a scoped owner reads only rows about agents in their scope. People, invites,
+ * secrets, the vault and install-wide events stay hidden, so their filters are not offered and such a row is never shown.
+ */
+export const SCOPED_HIDDEN_AREAS: ReadonlySet<string> = new Set(["person.", "session.", "2fa.", "google."]);
+// The same prefixes the server leaves out for a scoped owner (#1351's SCOPED_AUDIT_HIDDEN, with #1359's codehost.), plus Google sign-in and install-wide kinds.
+const SCOPED_HIDDEN_KINDS = /^(?:(?:person|session|2fa|google|signin|vault|invite|access|password|owner|settings|pause|member_dm|grant|member|codehost)\.|secret|external\.(?:token_|link_code))/;
+/** A row a scoped owner may read: about an agent (install-wide rows name none), and not about people, sign-in, secrets or the vault. */
+export function scopedRow(e: { kind: string; agentId?: string | null }): boolean { return !!e.agentId && !SCOPED_HIDDEN_KINDS.test(e.kind); }
+
 /** #1007: model calls are many and are not changes; "Everything" leaves them out, and they have their own area. */
 export const AUDIT_ALL_EXCLUDES = "model.";
 
@@ -109,7 +119,7 @@ export function isWarning(kind: string): boolean {
   return /(refused|failed|locked|unavailable)/.test(kind);
 }
 
-export function AuditPage({ api, agentName, conversationTitle, onOpenConversation, onSignedOut, onBack, toolCalls }: {
+export function AuditPage({ api, agentName, conversationTitle, onOpenConversation, onSignedOut, onBack, toolCalls, scoped = false }: {
   api: Api;
   agentName: (id: string) => string | undefined;
   conversationTitle: (id: string) => string | undefined;
@@ -118,6 +128,8 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   onBack?: (() => void) | undefined;
   /** The tool-call feed (U11), shown on its own tab. */
   toolCalls?: ReactNode;
+  /** 1317 decision 6: an owner with a scope sees only their agents' rows, and no people, vault or install-wide filters. */
+  scoped?: boolean;
 }) {
   const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
@@ -127,6 +139,9 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  /** The server refused the log (403/404): a read-only notice, not an error to retry. */
+  const [closed, setClosed] = useState(false);
+  const areas = scoped ? AUDIT_AREAS.filter((a) => !SCOPED_HIDDEN_AREAS.has(a.id)) : AUDIT_AREAS;
   const [extra, setExtra] = useState<ExtraNames>({ vault: new Map(), requests: new Map(), people: new Map(), retired: new Map() });
 
   // Names for ids the audit details mention: vault entries, requests, people and laid-off agents. Best effort: a route that
@@ -137,16 +152,17 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       if (typeof call !== "function") return;
       Promise.resolve().then(call).then((value) => { if (live) apply(value); }).catch(() => undefined);
     };
-    load(typeof api.vaultList === "function" ? () => api.vaultList() : undefined,
+    // A scoped owner may not read the vault or People, and their rows are hidden anyway: no names to fetch.
+    load(!scoped && typeof api.vaultList === "function" ? () => api.vaultList() : undefined,
       (list) => setExtra((old) => ({ ...old, vault: new Map(list.filter((e) => typeof e.id === "string").map((e) => [e.id, rowTitle(e)])) })));
     load(typeof api.requests === "function" ? () => api.requests({ state: "all" }) : undefined,
       (r) => setExtra((old) => ({ ...old, requests: new Map(r.requests.filter((q) => typeof q.id === "number" && typeof q.title === "string").map((q) => [q.id, q.title])) })));
-    load(typeof api.people === "function" ? () => api.people() : undefined,
+    load(!scoped && typeof api.people === "function" ? () => api.people() : undefined,
       (list) => setExtra((old) => ({ ...old, people: new Map(list.flatMap((p) => p && typeof p.id === "string" ? (() => { const n = (p.displayName || p.email || "").trim(); return n ? [[p.id, n] as const] : []; })() : [])) })));
     load(typeof api.retiredAgents === "function" ? () => api.retiredAgents() : undefined,
       (list) => setExtra((old) => ({ ...old, retired: new Map(list.filter((a) => typeof a.id === "string" && typeof a.name === "string").map((a) => [a.id, a.name])) })));
     return () => { live = false; };
-  }, [api]);
+  }, [api, scoped]);
   const names: DetailNames = {
     agent: (id) => agentName(id) ?? extra.retired.get(id),
     room: (id) => conversationTitle(id),
@@ -164,15 +180,19 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
     try {
       const page = await api.audit({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(kind ? { kind } : { exclude: AUDIT_ALL_EXCLUDES }) });
       if (mine !== seq.current) return undefined;
-      setEntries((old) => (before === undefined ? page : [...old, ...page.filter((e) => !old.some((o) => o.id === e.id))]));
+      setClosed(false);
+      const rows = scoped ? page.filter(scopedRow) : page;
+      setEntries((old) => (before === undefined ? rows : [...old, ...rows.filter((e) => !old.some((o) => o.id === e.id))]));
       setMore(page.length === PAGE);
       return page;
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return undefined; }
-      if (mine === seq.current) setError(t("audit.loadError"));
+      if (mine !== seq.current) return undefined;
+      if (e instanceof ApiError && (e.status === 403 || e.status === 404)) { setClosed(true); setEntries([]); setMore(false); return undefined; }
+      setError(t("audit.loadError"));
       return undefined;
     } finally { if (mine === seq.current) setLoading(false); }
-  }, [api, onSignedOut]);
+  }, [api, onSignedOut, scoped]);
 
   useEffect(() => { void load(area, undefined); }, [area, load]);
 
@@ -220,9 +240,10 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
           link reads the same in many rows, so it is described by what happened. */}
       <div {...(toolCalls ? { role: "tabpanel", id: `${ids}-panel`, "aria-labelledby": `${ids}-tab-${tab}` } : {})} className="audit-panel" data-testid="audit-panel" aria-busy={loading || undefined}>
       {tab === "calls" && toolCalls ? toolCalls : <>
-      <p className="admin-sub page-lead">{tr("audit.lead")}</p>
+      <p className="admin-sub page-lead">{tr(scoped ? "audit.leadScoped" : "audit.lead")}</p>
+      {closed ? <p className="admin-note" role="status" data-testid="audit-closed">{tr("audit.closed")}</p> : <>
       <div className="audit-filters" role="group" aria-label={tr("audit.show")}>
-        {AUDIT_AREAS.map((a) => (
+        {areas.map((a) => (
           <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => { setFirstNew(undefined); setArea(a.id); }}>{tr(a.label)}</button>
         ))}
       </div>
@@ -254,6 +275,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
         </button>
       ) : null}
       {loading && entries.length === 0 ? <p className="admin-note">{tr("common.loading")}</p> : null}
+      </>}
       </>}
       </div>
     </section>

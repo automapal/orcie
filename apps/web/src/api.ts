@@ -8,7 +8,7 @@ import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange, type ProviderAccount } from "./contract";
 import { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS, isClaudeToken, normalizeClaudeToken, parseRelayAddress, type ProviderSetupErrorCode, type ProviderSetupState, type ProviderSetupStatus, type ProviderSetupStepId } from "./contract";
-import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
+import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, isAgentPrefix, isCodeHost, type CodeHostAccess, type GitlabSudoCheck, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
@@ -925,6 +925,8 @@ export function normalizeRequests(v: unknown): RequestView[] {
       ...(ISO(r["snoozedUntil"]) ? { snoozedUntil: r["snoozedUntil"] as string } : {}),
       ...(answer ? { answer } : {}),
       ...(ISO(r["answeredAt"]) ? { answeredAt: r["answeredAt"] as string } : {}),
+      // #1317 [automapal-orcie-fe-3]: the manager (a person id) who answered; absent when the owner did.
+      ...(typeof r["answeredByMember"] === "string" && isValidId(r["answeredByMember"]) ? { answeredByMember: r["answeredByMember"] } : {}),
       ...(g && typeof g === "object" && typeof g["used"] === "boolean" && ISO(g["expiresAt"]) ? { grant: { used: g["used"], expiresAt: g["expiresAt"] as string } } : {}),
     });
   }
@@ -1137,7 +1139,8 @@ export function isVaultUrl(s: string): boolean { return s.length <= 2048 && VAUL
 /** A vault entry from the server, or undefined if it isn't one. Anything extra (never a secret, but still) is dropped. */
 export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
   const e = raw as { id?: unknown; service?: unknown; account?: unknown; url?: unknown; grantedTo?: unknown; short?: unknown; createdAt?: unknown; updatedAt?: unknown;
-    kind?: unknown; host?: unknown; access?: unknown; allowApi?: unknown; sudoCheck?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown; lastUsedAt?: unknown; lastUsedBy?: unknown } | null;
+    kind?: unknown; host?: unknown; access?: unknown; allowApi?: unknown; sudoCheck?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown; lastUsedAt?: unknown; lastUsedBy?: unknown;
+    repoScope?: unknown; checkedPath?: unknown; allowUnscoped?: unknown; unscopedAgents?: unknown } | null;
   if (!e || typeof e !== "object") return undefined;
   if (typeof e.id !== "string" || !VAULT_ID.test(e.id) || typeof e.service !== "string" || !VAULT_SERVICE.test(e.service)) return undefined;
   if (typeof e.account !== "string") return undefined;
@@ -1152,6 +1155,12 @@ export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
     // #1017: the api choice and the server's last check of a GitLab token, when it is one the contract lists.
     ...(code && e.allowApi === true ? { allowApi: true } : {}),
     ...(code && (GITLAB_SUDO_CHECKS as readonly unknown[]).includes(e.sudoCheck) ? { sudoCheck: e.sudoCheck as GitlabSudoCheck } : {}),
+    // #1704: the repository path the owner gave, the one the server's check saw, and the owner's "allow anyway" for sudo.
+    ...(code && codeHostRepoPath(e.repoScope) !== undefined ? { repoScope: e.repoScope as string } : {}),
+    ...(code && codeHostRepoPath(e.checkedPath) !== undefined ? { checkedPath: e.checkedPath as string } : {}),
+    ...(code && e.allowUnscoped === true ? { allowUnscoped: true } : {}),
+    // #1704 [automapal-orcie-fe-2]: the agents with sudo that allow-anyway covers; always present, empty when it is off or covers none.
+    unscopedAgents: code && e.allowUnscoped === true && Array.isArray(e.unscopedAgents) ? e.unscopedAgents.filter((a): a is string => typeof a === "string" && isValidId(a)) : [],
     grantPrefixes: prefixes(e.grantPrefixes), excludePrefixes: prefixes(e.excludePrefixes),
     // D122: last used, both or neither: a time the page can read and an agent id.
     ...(typeof e.lastUsedAt === "string" && !Number.isNaN(Date.parse(e.lastUsedAt)) && typeof e.lastUsedBy === "string" && isValidId(e.lastUsedBy) ? { lastUsedAt: e.lastUsedAt, lastUsedBy: e.lastUsedBy } : {}) } as VaultEntryView;
@@ -1298,6 +1307,8 @@ export class Api {
   }
   /** D115: the last GET /api/session was the first owner's (only they make co-owners). A co-owner's session reads false. */
   firstOwner = false;
+  /** #1317 [automapal-orcie-fe-3]: the signed-in person's id from the last GET /api/session, so a manager's own answer reads as theirs. */
+  personId: string | undefined = undefined;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
   /** D136: the listener the last GET /api/session came in on (`via`); undefined when the server doesn't say (older servers). */
@@ -1320,6 +1331,7 @@ export class Api {
     const via = (s as { via?: unknown }).via;
     this.listener = via === "local" || via === "public" || via === "lan" || via === "tailscale" ? via : undefined; // D107: tailscale
     this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
+    this.personId = typeof s.personId === "string" && isValidId(s.personId) ? s.personId : undefined;
     return s;
   }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
@@ -1697,23 +1709,26 @@ export class Api {
     return this.vaultEntry(await this.call("POST", "/api/vault", { service: entry.service, account: entry.account, secret: entry.secret, ...(entry.url ? { url: entry.url } : {}) }));
   }
   /** D66: a code-host token for git; the account may be empty (the server then uses its default). */
-  async vaultCreateCodeHost(entry: { service: string; host: string; account: string; secret: string; access: CodeHostAccess; allowApi?: boolean }): Promise<VaultEntryView> {
+  async vaultCreateCodeHost(entry: { service: string; host: string; account: string; secret: string; access: CodeHostAccess; allowApi?: boolean; repoScope?: string }): Promise<VaultEntryView> {
     if (!isVaultService(entry.service) || !isCodeHost(entry.host)) throw new ApiError(400, "bad_request");
+    if (entry.repoScope !== undefined && entry.repoScope !== "" && codeHostRepoPath(entry.repoScope) === undefined) throw new ApiError(400, "bad_request");
     if (entry.secret.length < 1 || entry.secret.length > VAULT_SECRET_MAX) throw new ApiError(400, "bad_request");
     return this.vaultEntry(await this.call("POST", "/api/vault", { kind: "code_host", service: entry.service, host: entry.host, secret: entry.secret, access: entry.access,
-      ...(entry.account !== "" ? { account: entry.account } : {}), ...(entry.allowApi ? { allowApi: true } : {}) }));
+      ...(entry.account !== "" ? { account: entry.account } : {}), ...(entry.allowApi ? { allowApi: true } : {}),
+      ...(entry.repoScope ? { repoScope: entry.repoScope } : {}) }));
   }
-  /** Changes only the fields given; an empty `url` clears it; `access` and `allowApi` (#1017) are for code-host entries. */
-  async vaultUpdate(id: string, change: { account?: string; secret?: string; url?: string; access?: CodeHostAccess; allowApi?: boolean }): Promise<VaultEntryView> {
+  /** Changes only the fields given; an empty `url` clears it; `access`, `allowApi` (#1017) and `repoScope` (#1704, "" clears it) are for code-host entries. */
+  async vaultUpdate(id: string, change: { account?: string; secret?: string; url?: string; access?: CodeHostAccess; allowApi?: boolean; repoScope?: string }): Promise<VaultEntryView> {
+    if (change.repoScope !== undefined && change.repoScope !== "" && codeHostRepoPath(change.repoScope) === undefined) throw new ApiError(400, "bad_request");
     if (change.secret !== undefined && (change.secret.length < 1 || change.secret.length > VAULT_SECRET_MAX)) throw new ApiError(400, "bad_request");
     if (change.url !== undefined && change.url !== "" && !isVaultUrl(change.url)) throw new ApiError(400, "bad_request");
     return this.vaultEntry(await this.call("PATCH", `/api/vault/${Api.vaultId(id)}`, change));
   }
   async vaultRemove(id: string): Promise<void> { await this.call("DELETE", `/api/vault/${Api.vaultId(id)}`); }
-  /** The full lists; the prefixes only for a code-host entry (D66). */
-  async vaultSetGrants(id: string, agentIds: readonly string[], prefixes?: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[] }): Promise<VaultEntryView> {
+  /** The full lists; the prefixes, and the owner's "allow anyway" for sudo (#1704, full state: left out is false), only for a code-host entry (D66). */
+  async vaultSetGrants(id: string, agentIds: readonly string[], prefixes?: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[]; allowUnscoped?: boolean }): Promise<VaultEntryView> {
     if (prefixes && ![...prefixes.grantPrefixes, ...prefixes.excludePrefixes].every(isAgentPrefix)) throw new ApiError(400, "bad_request");
-    return this.vaultEntry(await this.call("PUT", `/api/vault/${Api.vaultId(id)}/grants`, { agentIds: agentIds.map((a) => Api.id(a)), ...(prefixes ? { grantPrefixes: prefixes.grantPrefixes, excludePrefixes: prefixes.excludePrefixes } : {}) }));
+    return this.vaultEntry(await this.call("PUT", `/api/vault/${Api.vaultId(id)}/grants`, { agentIds: agentIds.map((a) => Api.id(a)), ...(prefixes ? { grantPrefixes: prefixes.grantPrefixes, excludePrefixes: prefixes.excludePrefixes, ...(prefixes.allowUnscoped !== undefined ? { allowUnscoped: prefixes.allowUnscoped } : {}) } : {}) }));
   }
   private vaultEntry(raw: unknown): VaultEntryView {
     const e = normalizeVaultEntry(raw);
@@ -1789,9 +1804,13 @@ export class Api {
     const t = await this.call<ThreadView>("GET", `/api/conversations/${Api.id(conversationId)}/threads/${seq}`);
     return { parent: normalizeMessage(t.parent), replies: (t.replies ?? []).map(normalizeMessage) };
   }
-  /** Stop an agent: cancels its running turn and clears its queue (spec 01.9). Owner only. */
-  async stopAgent(agentId: string): Promise<void> {
-    await this.call("POST", `/api/agents/${Api.id(agentId)}/stop`, {});
+  /**
+   * Stop an agent: cancels its running turn and clears its queue (spec 01.9). The owner, or (#1320) a manager for an agent they
+   * manage. Resolves to whether a turn was running, when the server says so.
+   */
+  async stopAgent(agentId: string): Promise<boolean | undefined> {
+    const r = await this.call<{ stopped?: unknown } | undefined>("POST", `/api/agents/${Api.id(agentId)}/stop`, {});
+    return typeof r?.stopped === "boolean" ? r.stopped : undefined;
   }
   async agents(): Promise<readonly AgentView[]> {
     return (await this.call<{ agents: AgentView[] }>("GET", "/api/agents")).agents.map(normalizeAgent);
@@ -1931,7 +1950,7 @@ export class Api {
     const r = await this.call<{ entries?: unknown }>("GET", `/api/audit${qs ? `?${qs}` : ""}`);
     return normalizeAudit(r?.entries);
   }
-  /** Owner only (U6): requests in one view, and the open count for the bell. */
+  /** U6: requests in one view, and the open count for the bell. #1317: a manager gets their managed agents' rows (404 if they manage none). */
   async requests(q: { state?: "open" | "snoozed" | "history" | "fyi" | "all"; agentId?: string } = {}): Promise<{ requests: RequestView[]; openCount: number }> {
     const p = new URLSearchParams();
     if (q.state !== undefined) { if (!["open", "snoozed", "history", "fyi", "all"].includes(q.state)) throw new Error("invalid state"); p.set("state", q.state); }
@@ -1941,7 +1960,7 @@ export class Api {
     return { requests: normalizeRequests(r?.requests), openCount: normalizeOpenCount(r?.openCount) };
   }
   private static reqId(id: number): number { if (!Number.isSafeInteger(id) || id < 1) throw new Error("invalid request id"); return id; }
-  /** Owner only (U6): one option by position, or free text. */
+  /** U6: one option by position, or free text. #1317: a manager may answer their agents' decision and input (403 owner_only_request for approval and password). */
   async answerRequest(id: number, answer: RequestAnswer): Promise<RequestView | undefined> {
     let body: RequestAnswer;
     if ("option" in answer) { if (!Number.isInteger(answer.option) || answer.option < 0 || answer.option >= REQUEST_LIMITS.optionsMax) throw new Error("invalid option"); body = { option: answer.option }; }
