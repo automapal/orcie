@@ -42,6 +42,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/auth/password", access: "public" },
   { method: "POST", pattern: "/api/members/:id/password-reset", access: "owner" },
   { method: "PATCH", pattern: "/api/me", access: "session" },
+  /** #1444: the person's own notification channels and whether each is on; PUT turns one on or off ({on: boolean}). */
+  { method: "GET", pattern: "/api/me/notifications", access: "session" },
+  { method: "PUT", pattern: "/api/me/notifications/:id", access: "session" },
   { method: "PUT", pattern: "/api/me/password", access: "session" },
   { method: "PUT", pattern: "/api/owner/password", access: "owner" },
   { method: "POST", pattern: "/api/owner/password/reset", access: "local" },

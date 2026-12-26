@@ -174,6 +174,8 @@ import { createTaskTools } from "../../domain/task-tools.js";
 import { openSqliteSelfEdit } from "../sqlite-self-edit.js";
 import { createSelfEdit } from "../../domain/self-edit.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
+import { openSqliteNotificationPrefs } from "../sqlite-notification-prefs.js";
+import { createNotifier } from "../../domain/notifications.js";
 import { agentRequestView, answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
 import type { RequestTools } from "../../domain/agent-tools.js";
 import { openSqliteControl } from "../sqlite-control.js";
@@ -212,6 +214,11 @@ export interface ProviderKeys {
 
 export interface ServerOptions {
   readonly port: number;
+  /**
+   * #1444: more ways to tell a member something, after the built-in in-app one ("inbox"). Each keeps its own secrets in its
+   * constructor, here on the server; none is passed to an agent or a container. Ids must be unique (domain/notifications.ts).
+   */
+  readonly notificationChannels?: readonly import("../../ports.js").NotificationChannel[];
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
   /** Windows audit B3: `POST /api/local/stop` (service token, local) calls this after answering; main.ts stops the process. */
@@ -1278,7 +1285,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!("request" in r) || !r.request) return false;
       if (!r.existing) downloads.addAsk(r.request.id, agentId, { url: f.url, name: clean, size: f.size });
       else if (!downloads.ask(r.request.id)) return false; // same title, but not a download ask of ours
-      if (!r.existing || r.marked) publishRequest(r.request);
+      if (!r.existing) newRequest(r.request); else if (r.marked) publishRequest(r.request);
       if (!r.existing) audit.record({ kind: "browser.download_asked", agentId, detail: `#${r.request.id} ${f.size} bytes from ${host}` }, clock.now());
       return true;
     },
@@ -1530,6 +1537,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    */
   const holdsVaultSecret = (text: string) => (vault?.redactionSecrets("") ?? []).some((v) => text.includes(v.secret));
   const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
+  // #1444: how members are told something (domain/notifications.ts). The built-in in-app channel writes a "notify" event that
+  // only that person's own streams carry (stream-filter.ts); the channels given in opts come after it.
+  const notifyPrefs = openSqliteNotificationPrefs(opts.dataDir, workspaceId);
+  const notifier = createNotifier({ prefs: notifyPrefs, audit, now: () => clock.now() });
+  notifier.register({ id: "inbox", label: "In Orcie", defaultOn: true,
+    send: (to, n) => { store.publishEvent({ type: "notify", personId: to.personId, title: n.title, text: n.text, ...(n.link ? { link: n.link } : {}) }); } });
+  for (const ch of opts.notificationChannels ?? []) notifier.register(ch);
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
   const passwords = openSqlitePasswords(opts.dataDir, workspaceId);
@@ -2210,6 +2224,32 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // or change, so a late timer never lets an expired approval be answered (05.7).
   const publishRequest = (r: RequestView) => store.publishEvent({ type: "request", request: r, openCount: requests.openCount() });
   /**
+   * #1444: who is told about a new request: the approved people who see it in Needs you (GET /api/requests): every full
+   * owner, a scoped owner for an in-scope agent (D153), a member for an agent they manage (#1317). A server notice ("platform")
+   * goes to full owners only, as the list shows it.
+   */
+  const PLATFORM_AGENT = "platform"; // sqlite-requests.ts: the server's own notices
+  const requestAudience = (r: RequestView): string[] => {
+    const agents = store.agents();
+    return people.list().filter((p) => {
+      if (p.state !== "approved") return false;
+      if (p.role === "owner") { const sc = scopeOf(p); return sc === undefined || (r.agentId !== PLATFORM_AGENT && scopeSet(sc, agents).has(r.agentId)); }
+      return r.agentId !== PLATFORM_AGENT && managedBy(p.id).includes(r.agentId);
+    }).map((p) => p.id);
+  };
+  /**
+   * #1444: a request was just made: the card as before, then the notice on each channel its people have on. The notice names
+   * the agent and the kind of ask, never the agent's title or body, so a channel outside Orcie carries no room content.
+   */
+  const newRequest = (r: RequestView) => {
+    publishRequest(r);
+    const who = r.agentId === PLATFORM_AGENT ? "Orcie" : store.agent(r.agentId)?.name ?? "An agent";
+    const what = r.kind === "approval" ? "approval" : r.kind === "password" ? "login" : r.kind === "decision" ? "decision" : "answer";
+    const n = r.kind === "fyi" ? { title: `${who} has a notice for you`, text: `Request #${r.id} is in Needs you.` }
+      : { title: `${who} needs your ${what}`, text: `Request #${r.id} is waiting in Needs you.` };
+    void notifier.notify(requestAudience(r), { ...n, link: "/needs" });
+  };
+  /**
    * D122: the owner saved or granted a login (Passwords): every open password request (vault_request) for its site from an agent
    * it is now granted to is answered by the server, and that agent is told in the request's conversation, as the owner. Only a
    * login entry with a site and a secret long enough to grant; the answer names the host, never the secret or the account.
@@ -2279,7 +2319,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         if (!r.existing) {
           audit.record({ kind: "request.asked", agentId: ctx.agentId, detail: `#${r.request.id} ${r.request.kind}${r.request.tainted ? " tainted" : ""}` }, now);
-          publishRequest(r.request);
+          newRequest(r.request);
         } else if (r.marked) {
           audit.record({ kind: "request.tainted", agentId: ctx.agentId, detail: `#${r.request.id} asked again from a tainted turn` }, now);
           publishRequest(r.request);
@@ -2304,7 +2344,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         if (!r.existing) {
           audit.record({ kind: "request.asked", agentId: ctx.agentId, detail: `#${r.request.id} password${r.request.tainted ? " tainted" : ""}` }, now);
-          publishRequest(r.request);
+          newRequest(r.request);
         } else if (r.marked) publishRequest(r.request);
         return JSON.stringify({ id: r.request.id, state: r.request.state, site: r.request.site, note: "the owner sees it in Needs you; you are told here once a login for this site is in your vault (vault_list). Never ask anyone to paste a password into a message." });
       }
@@ -3122,7 +3162,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** #1317 decision 6: audit kinds a scoped owner never reads, even about an in-scope agent: people, invites, sign-in, secrets, the vault. */
   const SCOPED_AUDIT_HIDDEN = ["vault.", "codehost.", "secret", "2fa.", "person.", "invite.", "member.", "member_dm.", "access.", "grant.", "password.", "signin.", "session.", "owner.", "external.token_", "external.link_code"];
   const SCOPED_OPEN_ROUTES = new Set([
-    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
+    "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/me/notifications", "PUT /api/me/notifications/:id", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
     "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
   ]);
@@ -3337,13 +3377,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const viewerFor = (p: Person | undefined): Viewer => {
     if (!p) return NOBODY;
     if (p.role === "owner") {
-      if (!scopeOf(p)) return { role: "owner", hides: (cid) => dmHiddenFrom(p, cid), named: ownerNamed };
+      if (!scopeOf(p)) return { role: "owner", personId: p.id, hides: (cid) => dmHiddenFrom(p, cid), named: ownerNamed };
       // D153: a scoped owner's stream shows only what is in scope, read fresh for every event, as the lists do
-      return { role: "owner", named: ownerNamed, hides: (cid) => { const sc = scopeOf(p); return sc === undefined ? dmHiddenFrom(p, cid) : !scopedSees(p, scopeSet(sc), cid); }, scope: (aid) => { const sc = scopeOf(p); return sc === undefined || scopeSet(sc).has(aid); } };
+      return { role: "owner", personId: p.id, named: ownerNamed, hides: (cid) => { const sc = scopeOf(p); return sc === undefined ? dmHiddenFrom(p, cid) : !scopedSees(p, scopeSet(sc), cid); }, scope: (aid) => { const sc = scopeOf(p); return sc === undefined || scopeSet(sc).has(aid); } };
     }
     if (p.state !== "approved") return NOBODY;
     return {
-      role: "member", canSeeConversation: (cid) => canSee(p, cid), named: ownerNamed,
+      role: "member", personId: p.id, canSeeConversation: (cid) => canSee(p, cid), named: ownerNamed,
       sharesAgent: (aid) => people.grants(p.id).rooms.some((r) => { const c = store.conversation(r); return c?.kind === "room" && c.memberIds.includes(aid); }),
     };
   };
@@ -4257,6 +4297,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "locale" || typeof b["locale"] !== "string" || !(LOCALES as readonly string[]).includes(b["locale"])) return send(res, 400, { error: "bad_request", code: "bad_request" });
           people.setLocale(session!.person.id, b["locale"] as Locale);
           return send(res, 200, { locale: b["locale"] });
+        }
+        case "GET /api/me/notifications": {
+          // #1444: the channels and this person's on/off for each. Ids and labels only, never a channel's address or secret.
+          req.resume();
+          if (session!.person.state !== "approved") return send(res, 404, { error: "not_found", code: "not_found" });
+          return send(res, 200, { channels: notifier.list(session!.person.id) });
+        }
+        case "PUT /api/me/notifications/:id": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (session!.person.state !== "approved") return send(res, 404, { error: "not_found", code: "not_found" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "on" || typeof b["on"] !== "boolean") return send(res, 400, { error: "bad_request", code: "bad_request" });
+          if (!notifier.setOn(session!.person.id, id!, b["on"])) return send(res, 404, { error: "not_found", code: "not_found" });
+          audit.record({ kind: "notify.pref", detail: `${id} ${session!.person.id} ${b["on"] ? "on" : "off"}` }, clock.now());
+          return send(res, 200, { id, on: b["on"] });
         }
         case "PUT /api/me/password": {
           const body = await readJson(req);
@@ -9131,7 +9186,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         delivery.close();
         audit.close();
         reminders.close(); tasks.close(); selfEditStore.close(); notices.close(); skillStore.close(); mcpStore.close();
-        requests.close();
+        requests.close(); notifyPrefs.close();
         control.close();
         activity.close();
         turns.close();
