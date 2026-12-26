@@ -2811,6 +2811,7 @@
  "qs.where": "在 {where}",
  "qs.sep": "，",
  "qs.searching": "正在搜索消息…",
+ "qs.results": "结果",
  "qs.none": "没有与“{query}”匹配的结果。",
  "qs.count": {
   "other": "{count} 个结果"
@@ -2853,6 +2854,7 @@
  "activityRow.showCalls": "显示每次工具调用",
  "activityRow.failed": "{count} 次失败",
  "activityRow.done": "完成",
+ "activityRow.stopAgent": "{verb} {name}",
  "activityRow.calls": {
   "other": "{count} 次工具调用"
  },
@@ -3165,5 +3167,30 @@
  "dot.browsing": "正在浏览",
  "dot.queued": "排队中",
  "dot.stopped": "已停止",
- "dot.unhealthy": "无响应"
+ "dot.unhealthy": "无响应",
+ "grants.ownerScopedNote": "限定范围的共同所有者只管理你在这里选的智能体：与它们的私信、它们的设置和审批，以及所有智能体都归他们管的房间。成员、邀请、服务器设置和你的密码库仍由你掌管。他们必须先设置身份验证器才能进入。只邀请你信得过、可以托付这些智能体的人。",
+ "grants.legend.ownerScope": "他们拥有什么",
+ "grants.ownerKind.full": "整个 Orcie",
+ "grants.ownerKind.agents": "只有我选的智能体",
+ "grants.ownerKind.group": "一个组织分组：某个智能体及其下属全部",
+ "grants.legend.ownerAgents": "他们拥有的智能体",
+ "grants.legend.ownerGroups": "他们拥有的分组",
+ "grants.ownerGroupOf": "{name} 及其下属全部",
+ "grants.scopeEmpty.agents": "请至少勾选一个智能体。",
+ "grants.scopeEmpty.group": "请至少勾选一个分组。",
+ "people.err.badScope": "其中一些智能体已不存在。请检查所选内容后重试。",
+ "people.scope.full": "拥有整个 Orcie",
+ "people.scope.agents.named": {
+  "other": "拥有 {count} 个智能体：{names}"
+ },
+ "people.scope.agents.unnamed": {
+  "other": "拥有 {count} 个智能体"
+ },
+ "people.scope.groups.named": {
+  "other": "拥有 {count} 个分组：{names} 之下"
+ },
+ "people.scope.groups.unnamed": {
+  "other": "拥有 {count} 个分组"
+ },
+ "people.scope.both": "{groups}；{agents}"
 }
