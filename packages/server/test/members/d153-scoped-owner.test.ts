@@ -157,11 +157,16 @@ describe("D153 a scoped owner's routes", () => {
     const set = await call(w.owner, "PATCH", `/api/people/${w.maxId}`, { ownerScope: { agents: [w.ids.out], orgNodes: [], vault: [] } });
     expect(set.status).toBe(200);
     expect((await j(set)).ownerScope).toEqual({ agents: [w.ids.out], orgNodes: [], vault: [] });
+    // D153 UI [automapal-orcie-fe-2]: People lists a scoped co-owner's scope, and nothing for a full owner.
+    const listed = async () => ((await j(await call(w.owner, "GET", "/api/people"))).people as any[]);
+    expect((await listed()).find((p) => p.id === w.maxId).ownerScope).toEqual({ agents: [w.ids.out], orgNodes: [], vault: [] });
+    expect((await listed()).find((p) => p.id === "owner").ownerScope).toBeUndefined();
     expect((await call(w.max, "GET", `/api/agents/${w.ids.out}/limits`)).status).toBe(200);
     expect((await call(w.max, "GET", `/api/agents/${w.ids.ann}/limits`)).status).toBe(404);
     expect((await call(w.max, "PATCH", `/api/people/${w.maxId}`, { ownerScope: null })).status).toBe(403);
     const cleared = await call(w.owner, "PATCH", `/api/people/${w.maxId}`, { ownerScope: null });
     expect((await j(cleared)).ownerScope).toBeNull();
+    expect((await listed()).find((p) => p.id === w.maxId).ownerScope).toBeUndefined();
     expect((await call(w.max, "GET", "/api/people")).status).toBe(200);
   });
 
