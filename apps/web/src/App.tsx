@@ -1193,6 +1193,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       setConversations(await api.conversations());
       setPanel("none");
       openById(r.id);
+      // #276 [automapal-orcie-frontend]: the form goes with its Create button, so focus goes on to the new room's message box.
+      focusAfterHire("#message-box");
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
   function open(c: ConversationView) {

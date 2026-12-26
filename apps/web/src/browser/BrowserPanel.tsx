@@ -1,7 +1,7 @@
 // The owner's live view of an agent's browser (spec 07.1, agent-browser B3): watch, take control, hand back with a note, type
 // into the focused field (phones have no keyboard on the live view), restart. Live view first; screenshots when it fails.
 // Owner only; the server checks everything again. Page title, host and help reason are untrusted text, shown as plain text.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
 import { Api, ApiError, SignedOutError } from "../api";
 import { BROWSER_LIMITS, type BrowserState, type BrowserView } from "../contract";
 import { Icon } from "../Icons";
@@ -122,6 +122,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
   // (aria-disabled) and this ref refuses a second press while one is under way.
   const focusAfter = useFocusAfter(box);
   const busyNow = useRef(false);
+  const askId = useId();
 
   // The stream's state wins over an older fetched view (it is sent on every change).
   const state: BrowserState | undefined = streamState && view && streamState.since >= view.since ? streamState : view ?? streamState;
@@ -335,7 +336,8 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
         <div className="bp-meta" data-testid="browser-meta">
           <span className={`bp-holder${down ? " down" : owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
           <span className="bp-page" data-testid="browser-page" title={page}>{page || (running ? "" : tr("browser.starting"))}</span>
-          <span className={`bp-mode mode-${!down ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
+          {/* #392 [automapal-orcie-fe-3]: the mode is a status too, so a fall back to screenshots (or a pause) is announced. */}
+          <span className={`bp-mode mode-${!down ? live.kind : "off"}`} data-testid="browser-mode" title={mode} role="status">{mode}</span>
         </div>
         {down === "down" ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} aria-disabled={busy || undefined}>{tr("browser.restart")}</button> : null}
         <button type="button" className="bp-icon" data-testid="browser-expand" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={tr(expanded ? "browser.shrink" : "browser.expand")} title={tr(expanded ? "browser.shrinkTitle" : "browser.expandTitle")}>
@@ -393,8 +395,9 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
               <div className="bp-row">
                 <button type="button" className="primary" data-testid="browser-take" onClick={() => void take()} disabled={!running} aria-disabled={busy || undefined}>{tr("browser.take")}</button>
                 {confirmRestart ? (
-                  <span className="bp-confirm bp-restart-confirm">
-                    <span>{tr("browser.restartAsk")}</span>
+                  <span className="bp-confirm bp-restart-confirm" role="group" aria-labelledby={askId} data-testid="browser-restart-confirm">
+                    {/* #392 [automapal-orcie-fe-3]: the question names the group, so Restart and Cancel are heard with what they answer. */}
+                    <span id={askId}>{tr("browser.restartAsk")}</span>
                     <button type="button" data-testid="browser-restart-now" onClick={() => void restart()} aria-disabled={busy || undefined}>{tr("browser.restart")}</button>
                     <button type="button" data-testid="browser-restart-cancel" onClick={() => { if (!busyNow.current) cancelRestart(); }} aria-disabled={busy || undefined}>{tr("common.cancel")}</button>
                   </span>

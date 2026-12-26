@@ -55,7 +55,7 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
   // loading, or Cancel / New while one loads, never shows A's text (or brings the closed editor back).
   const listSeq = useRef(0), openSeq = useRef(0);
   const id = useId();
-  const ids = { title: `${id}-title`, editor: `${id}-editor`, name: `${id}-name`, nameHint: `${id}-name-hint`, text: `${id}-text`, bytes: `${id}-bytes`, tooBig: `${id}-too-big`, why: `${id}-why`, error: `${id}-error` };
+  const ids = { title: `${id}-title`, editor: `${id}-editor`, ask: `${id}-ask`, name: `${id}-name`, nameHint: `${id}-name-hint`, text: `${id}-text`, bytes: `${id}-bytes`, tooBig: `${id}-too-big`, why: `${id}-why`, error: `${id}-error` };
 
   const loadList = useCallback(async () => {
     const mine = ++listSeq.current;
@@ -150,11 +150,12 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
         : list.length === 0 && !draft ? <p className="hint" data-testid="runbooks-empty">{tr("runbooks.empty", { name })}</p>
         : (
           <ul className="self-edit-list" aria-label={tr("runbooks.listLabel", { name })} data-testid="runbooks-list">
-            {list.map((r) => (
+            {list.map((r, i) => (
               <li key={r.name} className="self-edit-row runbook-row" data-testid="runbook-row" data-name={r.name}>
                 <span className="runbook-row-main">
-                  <button type="button" className="link" data-testid="runbook-open" onClick={() => void openRunbook(r.name)}>{r.name}</button>
-                  <span className="hint">{tr("runbooks.bytes", { bytes: r.bytes })} · {tr("runbooks.updated", { when: when(r.updatedAt) })}</span>
+                  {/* #455 [automapal-orcie-fe-4]: the size and the update time describe the open button, so tabbing through the list says them. */}
+                  <button type="button" className="link" data-testid="runbook-open" aria-describedby={`${id}-row-${i}`} onClick={() => void openRunbook(r.name)}>{r.name}</button>
+                  <span className="hint" id={`${id}-row-${i}`}>{tr("runbooks.bytes", { bytes: r.bytes })} · {tr("runbooks.updated", { when: when(r.updatedAt) })}</span>
                 </span>
               </li>
             ))}
@@ -166,7 +167,7 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
         </div>
       ) : null}
       {draft ? (
-        <section className="self-edit-editor" data-testid="runbook-editor" aria-labelledby={ids.editor} onKeyDown={onEditorKey}>
+        <section className="self-edit-editor" data-testid="runbook-editor" aria-labelledby={ids.editor} aria-busy={opening || busy || undefined} onKeyDown={onEditorKey}>
           <h3 id={ids.editor}>{draft.existing ? draft.name : tr("runbooks.newTitle")}</h3>
           {opening ? <p className="hint" data-testid="runbook-loading">{tr("runbooks.loading")}</p> : (
             <>
@@ -175,7 +176,7 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
                 <div className="profile-field">
                   <span className="label-row"><label htmlFor={ids.name}>{tr("runbooks.name")}</label></span>
                   <input ref={nameInput} id={ids.name} data-testid="runbook-name" value={draft.name} maxLength={RUNBOOK_LIMITS.nameMax} placeholder={tr("runbooks.namePh")}
-                    autoComplete="off" spellCheck={false} aria-invalid={!badName || undefined}
+                    autoComplete="off" spellCheck={false} aria-required="true" aria-invalid={!badName || undefined}
                     aria-describedby={ids.nameHint} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
                   <span className="hint" id={ids.nameHint} data-testid="runbook-name-hint">{tr("runbooks.nameHint")}</span>
                 </div>
@@ -196,9 +197,9 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
               </div>
               {why ? <p className="hint" id={ids.why} data-testid="runbook-save-why">{why}</p> : null}
               {draft.existing && confirmDelete ? (
-                <div className="provider-confirm" role="alertdialog" aria-label={tr("runbooks.deleteAsk", { name: draft.name })} data-testid="runbook-delete-ask"
+                <div className="provider-confirm" role="alertdialog" aria-labelledby={ids.ask} data-testid="runbook-delete-ask"
                   onKeyDown={(e) => { if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); askDelete(false); } }}>
-                  <p>{tr("runbooks.deleteAsk", { name: draft.name })}</p>
+                  <p id={ids.ask}>{tr("runbooks.deleteAsk", { name: draft.name })}</p>
                   <div className="row">
                     <button type="button" ref={askCancel} data-testid="runbook-delete-cancel" aria-disabled={busy} onClick={() => askDelete(false)}>{tr("common.cancel")}</button>
                     <button type="button" className="danger" data-testid="runbook-delete-confirm" aria-disabled={busy} aria-describedby={error ? ids.error : undefined} onClick={() => void remove()}>{busy ? tr("runbooks.deleting") : tr("runbooks.deleteConfirm")}</button>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { focusLost, useFocusOnOpen } from "./focusOnOpen";
 import { useFocusAfter } from "./focusAfter";
 import { reducedMotion } from "./motion";
@@ -193,27 +193,42 @@ export function SettingsPage({ scoped = false, account = {}, api, invites = fals
   const titleRef = useFocusOnOpen();
   const prevSection = useRef(section);
   useEffect(() => {
-    const picked = prevSection.current !== section && section !== undefined;
+    const left = prevSection.current;
+    const picked = left !== section && section !== undefined;
     prevSection.current = section;
+    // [automapal-orcie-fe-3] Back to the list on a phone: focus stayed on Back, which now reads "Back to conversations", so a
+    // second Enter left Settings. Focus goes to the row of the section just left instead (the title if that row isn't shown).
+    if (section === undefined && left !== undefined && phoneSettings()) {
+      const row = document.querySelector<HTMLElement & { checkVisibility?: () => boolean }>(`[data-testid="settings-nav-${left}"]`);
+      if (row && row.checkVisibility?.() !== false) { row.focus(); return; }
+      titleRef.current?.focus();
+      return;
+    }
     if (focusLost() || (picked && phoneSettings())) titleRef.current?.focus();
   }, [section, titleRef]);
   // On a phone the list is one screen and each section another, so Back from a section goes to the list.
   const back = section !== undefined && onSection ? () => onSection(undefined) : onBack;
+  const hintId = useId();
 
   return (
     <section className={listOnPhone ? "admin settings-page settings-list-only" : "admin settings-page"} data-testid="settings-page" aria-label={tr("side.settings")}>
       <h1 ref={titleRef} tabIndex={-1} data-testid="settings-title">{back ? <button type="button" className="back" data-testid="back" onClick={back} aria-label={section !== undefined && onSection ? tr("settings.back") : tr("gs.back")}>‹</button> : null}
         <span className="settings-title">{tr("side.settings")}</span>
         {section !== undefined && listed.includes(section) ? <span className="settings-title-section" data-testid="settings-title-section">{SECTION_TEXT[section].label}</span> : null}</h1>
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="settings-note">{note.text}</p> : null}
+      {/* [automapal-orcie-fe-3] The polite region is always there, so a saved note put into it is read out (a status that
+          arrives already holding its words often isn't); an error is an alert, which is read when it appears. */}
+      <div role="status">{note?.ok ? <p className="admin-ok" data-testid="settings-note">{note.text}</p> : null}</div>
+      {note && !note.ok ? <p className="error" role="alert" data-testid="settings-note">{note.text}</p> : null}
       <div className="settings-layout">
         <nav className="settings-nav" aria-label={tr("settings.nav")} data-testid="settings-nav">
           <ul>
             {listed.map((id) => (
               <li key={id}>
-                <button type="button" className="settings-nav-item" data-testid={`settings-nav-${id}`} aria-current={shown === id ? "page" : undefined} onClick={() => onSection?.(id)}>
+                {/* [automapal-orcie-fe-3] The row is named by its label alone and described by its hint: inside the name they ran
+                    together ("Account & sign-inWho is signed in"). */}
+                <button type="button" className="settings-nav-item" data-testid={`settings-nav-${id}`} aria-current={shown === id ? "page" : undefined} aria-describedby={`${hintId}-${id}`} onClick={() => onSection?.(id)}>
                   <span className="settings-nav-label">{SECTION_TEXT[id].label}</span>
-                  <span className="settings-nav-hint">{SECTION_TEXT[id].hint}</span>
+                  <span className="settings-nav-hint" id={`${hintId}-${id}`} aria-hidden="true">{SECTION_TEXT[id].hint}</span>
                 </button>
               </li>
             ))}
