@@ -6,7 +6,7 @@ import { type ConnectorTools, connectorListing, connectorToolNames, validConnect
 import { GEMINI_SKILL_TOOL, geminiSkillCallAllowed } from "./gemini.js";
 import { createModelTunnel } from "./model-tunnel.js";
 import type { ProcId } from "./sweep.js";
-import { HOST, REFUSAL } from "./git-credential.js";
+import { HOST, REFUSAL, plainRepoPath } from "./git-credential.js";
 
 /** The server's id for this container's start (docker-runtime's readiness wait); only shapes like a hex id are echoed. */
 const RUN_ID = /^[a-f0-9]{16,64}$/.test(process.env["ORCIE_RUN_ID"] ?? "") ? process.env["ORCIE_RUN_ID"] : undefined;
@@ -123,7 +123,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
   // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
   // ask: set when the server decides this turn's calls (D37): the question goes out on the turn's own stream and the answer
   // comes back on /decideresult. Unset (an older caller, or the D39 hook test driving /turn itself): the local rule alone.
-  const hookTurns = new Map<string, { web: boolean; browser: boolean; relaxed: boolean; limited: boolean; skills: readonly string[]; connectors: ReadonlySet<string>; inFlight: Set<string>; decide: Runner["decide"]; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string) => Promise<{ username: string; password: string } | { refused: string } | undefined> }>();
+  const hookTurns = new Map<string, { web: boolean; browser: boolean; relaxed: boolean; limited: boolean; skills: readonly string[]; connectors: ReadonlySet<string>; inFlight: Set<string>; decide: Runner["decide"]; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string, path?: string) => Promise<{ username: string; password: string } | { refused: string } | undefined> }>();
   // D66: code-host credentials asked by git's credential helper, by request id, until /credentialresult or the turn ends.
   const credentials = new Map<string, (c: { username: string; password: string } | { refused: string } | undefined) => void>();
   const decisions = new Map<string, (d: { allow: boolean; reason?: string }) => void>();
@@ -205,7 +205,10 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       try { b = JSON.parse(raw ?? "") as Record<string, unknown>; } catch { return json(400, { error: "bad json" }); }
       const host = typeof b["host"] === "string" ? b["host"].toLowerCase() : "";
       if (host.length > 253 || !CODE_HOST.test(host)) return json(400, { error: "bad request" });
-      const c = await ht.credential(host);
+      // #1704: the repository path, when git sent one (credential.useHttpPath), so the server can choose among several tokens.
+      const p = b["path"];
+      if (p !== undefined && !plainRepoPath(p)) return json(400, { error: "bad request" });
+      const c = await ht.credential(host, p);
       // #1017: a refusal's code (never a secret) goes to the helper, which tells git why, so the turn can say it.
       if (c && "password" in c) return json(200, c);
       return json(404, { error: "no credential for this host", ...(c ? { reason: c.refused } : {}) });
@@ -367,12 +370,12 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       mine.emit({ type: "decide", id: rid, tool, input });
     });
     const askedCredentials = new Set<string>();
-    const credential = (host: string) => new Promise<{ username: string; password: string } | { refused: string } | undefined>((resolve) => {
+    const credential = (host: string, path?: string) => new Promise<{ username: string; password: string } | { refused: string } | undefined>((resolve) => {
       const rid = randomBytes(12).toString("hex");
       const timer = setTimeout(() => { credentials.delete(rid); askedCredentials.delete(rid); resolve(undefined); }, CREDENTIAL_TIMEOUT_MS);
       credentials.set(rid, (c) => { clearTimeout(timer); credentials.delete(rid); askedCredentials.delete(rid); resolve(c); });
       askedCredentials.add(rid);
-      mine.emit({ type: "credential", id: rid, host });
+      mine.emit({ type: "credential", id: rid, host, ...(path === undefined ? {} : { path }) });
     });
     const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, relaxed: b["relaxed"] === true, limited: b["limited"] === true, skills: (b["skills"] as readonly string[] | undefined) ?? [], connectors: mine.connectorNames, inFlight: new Set<string>(), decide: runner.decide, ...(b["serverDecides"] === true ? { ask, credential } : {}) };
     hookTurns.set(hookToken, ht);

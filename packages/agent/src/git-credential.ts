@@ -13,10 +13,18 @@ const TIMEOUT_MS = 12_000;
 export const HOST = /^((?![0-9.]+(:|$))[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+|((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9]))(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$/;
 /** #1017: a server refusal's code, e.g. "not_granted" or "token_scope:personal". Never holds a secret or the agent's text. */
 export const REFUSAL = /^[a-z_]{1,32}(:[a-z_]{1,32})?$/;
+/** #1704: a repository path as git sends it with credential.useHttpPath (e.g. "group/repo.git"); checked again by the server. */
+export const REPO_PATH = /^[A-Za-z0-9._-]{1,100}(\/[A-Za-z0-9._-]{1,100}){0,19}\/?$/;
+/** #1704: a path git may send: REPO_PATH, at most 1024 characters, and no "." or ".." segment. */
+export function plainRepoPath(p: unknown): p is string {
+  return typeof p === "string" && p.length <= 1024 && REPO_PATH.test(p) && !p.split("/").some((s) => s === "." || s === "..");
+}
 
 const REASONS: Record<string, string> = {
   not_granted: "the owner has not granted this agent a code-host credential for this host (Passwords page)",
-  ambiguous: "two code-host entries for this host are granted to this agent at the same level; the owner must remove one",
+  ambiguous: "several code-host entries for this host are granted to this agent and none fits this repository better than the others; the owner must give each a repository path (Passwords page) or remove one",
+  no_match: "the code-host entries for this host granted to this agent are for other repositories",
+  bad_path: "the repository path git sent is not a plain repository path",
   tainted: "this turn read untrusted content, so no credential is given in it",
   vault_off: "the vault is not switched on", vault_closed: "the vault can't be opened", unreadable: "the entry can't be read",
   hr: "the HR agent never gets a code-host credential", not_container: "this agent doesn't run in an agent container",
@@ -55,6 +63,12 @@ export function parseCredentialInput(text: string): Record<string, string> {
   return out;
 }
 
+/** #1704: the repository path git sent (credential.useHttpPath), or undefined when it sent none or one the server would refuse. */
+export function credentialPath(input: Record<string, string>): string | undefined {
+  const p = input["path"];
+  return plainRepoPath(p) ? p : undefined;
+}
+
 /** The host to ask for, or undefined: https only, a host name or IPv4 address with an optional :port (#1017), no user-info. */
 export function credentialHost(input: Record<string, string>): string | undefined {
   if (input["protocol"] !== "https") return undefined;
@@ -70,7 +84,9 @@ async function readStdin(): Promise<string> {
 
 async function main(): Promise<void> {
   if (process.argv[2] !== "get") return;
-  const host = credentialHost(parseCredentialInput(await readStdin()));
+  const input = parseCredentialInput(await readStdin());
+  const host = credentialHost(input);
+  const path = credentialPath(input);
   // DSH's subprocess scrub drops any name matching KEY|PASSWORD|SECRET|TOKEN from children, its terminal bash included; the
   // dsh runner sets the same turn token under this alias so the helper still finds it there.
   const port = process.env["AGENT_PORT"] ?? "";
@@ -82,7 +98,7 @@ async function main(): Promise<void> {
     const r = await fetch(`http://127.0.0.1:${port}/credential`, {
       method: "POST", signal: ac.signal,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ host }),
+      body: JSON.stringify(path === undefined ? { host } : { host, path }),
     });
     if (r.status === 404) {
       const b = (await r.json().catch(() => ({}))) as { reason?: unknown };

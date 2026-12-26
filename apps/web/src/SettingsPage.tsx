@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { focusLost, useFocusOnOpen } from "./focusOnOpen";
 import { useFocusAfter } from "./focusAfter";
 import { reducedMotion } from "./motion";
@@ -53,7 +53,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms, providerSetup, setModels }: { /** #454: each agent's set model by id (Usage flags a turn that ran on another). */ setModels?: ReadonlyMap<string, string> | undefined; account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
+export function SettingsPage({ scoped = false, account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms, providerSetup, setModels }: { /** D153: a scoped owner sees Usage only (the other sections read full-owner routes). */ scoped?: boolean; /** #454: each agent's set model by id (Usage flags a turn that ran on another). */ setModels?: ReadonlyMap<string, string> | undefined; account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
   /** D122: the section in the address (/settings/<id>); none: the list on a phone, Account on a wider screen. */
   section?: SettingsSection | undefined; onSection?: ((s: SettingsSection | undefined) => void) | undefined;
   /** D131: whether this session has two-step (export and import need it); undefined when not known. */
@@ -87,7 +87,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       setLinked(people.find((p) => p.id === "owner")?.googleLinked === true); // D115: the first owner's own record
     } catch (e) { fail(e); }
   }, [api, fail]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (!scoped) void load(); }, [load, scoped]);
 
   useEffect(() => {
     if (!linkFailed) return;
@@ -135,8 +135,8 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   // The Claude card opening (banner, Home step, back from two-step set-up) shows AI providers; a Google link return shows Account.
   // An older /settings?open=claude address: move to the AI providers section, so the card stays in view once it has opened.
   useEffect(() => { if (claudeOpen && section === undefined) onSection?.("providers"); }, [claudeOpen, section, onSection]);
-  const listed = SETTINGS_SECTIONS.filter((id) => id !== "export" || exports);
-  const shown: SettingsSection = section !== undefined && listed.includes(section) ? section : claudeOpen ? "providers" : "account";
+  const listed: readonly SettingsSection[] = scoped ? ["usage"] : SETTINGS_SECTIONS.filter((id) => id !== "export" || exports);
+  const shown: SettingsSection = section !== undefined && listed.includes(section) ? section : scoped ? "usage" : claudeOpen ? "providers" : "account";
   const listOnPhone = section === undefined && !claudeOpen;
   const sections: Readonly<Record<SettingsSection, () => ReactNode>> = {
     account: () => <>
@@ -193,27 +193,42 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   const titleRef = useFocusOnOpen();
   const prevSection = useRef(section);
   useEffect(() => {
-    const picked = prevSection.current !== section && section !== undefined;
+    const left = prevSection.current;
+    const picked = left !== section && section !== undefined;
     prevSection.current = section;
+    // [automapal-orcie-fe-3] Back to the list on a phone: focus stayed on Back, which now reads "Back to conversations", so a
+    // second Enter left Settings. Focus goes to the row of the section just left instead (the title if that row isn't shown).
+    if (section === undefined && left !== undefined && phoneSettings()) {
+      const row = document.querySelector<HTMLElement & { checkVisibility?: () => boolean }>(`[data-testid="settings-nav-${left}"]`);
+      if (row && row.checkVisibility?.() !== false) { row.focus(); return; }
+      titleRef.current?.focus();
+      return;
+    }
     if (focusLost() || (picked && phoneSettings())) titleRef.current?.focus();
   }, [section, titleRef]);
   // On a phone the list is one screen and each section another, so Back from a section goes to the list.
   const back = section !== undefined && onSection ? () => onSection(undefined) : onBack;
+  const hintId = useId();
 
   return (
     <section className={listOnPhone ? "admin settings-page settings-list-only" : "admin settings-page"} data-testid="settings-page" aria-label={tr("side.settings")}>
       <h1 ref={titleRef} tabIndex={-1} data-testid="settings-title">{back ? <button type="button" className="back" data-testid="back" onClick={back} aria-label={section !== undefined && onSection ? tr("settings.back") : tr("gs.back")}>‹</button> : null}
         <span className="settings-title">{tr("side.settings")}</span>
         {section !== undefined && listed.includes(section) ? <span className="settings-title-section" data-testid="settings-title-section">{SECTION_TEXT[section].label}</span> : null}</h1>
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="settings-note">{note.text}</p> : null}
+      {/* [automapal-orcie-fe-3] The polite region is always there, so a saved note put into it is read out (a status that
+          arrives already holding its words often isn't); an error is an alert, which is read when it appears. */}
+      <div role="status">{note?.ok ? <p className="admin-ok" data-testid="settings-note">{note.text}</p> : null}</div>
+      {note && !note.ok ? <p className="error" role="alert" data-testid="settings-note">{note.text}</p> : null}
       <div className="settings-layout">
         <nav className="settings-nav" aria-label={tr("settings.nav")} data-testid="settings-nav">
           <ul>
             {listed.map((id) => (
               <li key={id}>
-                <button type="button" className="settings-nav-item" data-testid={`settings-nav-${id}`} aria-current={shown === id ? "page" : undefined} onClick={() => onSection?.(id)}>
+                {/* [automapal-orcie-fe-3] The row is named by its label alone and described by its hint: inside the name they ran
+                    together ("Account & sign-inWho is signed in"). */}
+                <button type="button" className="settings-nav-item" data-testid={`settings-nav-${id}`} aria-current={shown === id ? "page" : undefined} aria-describedby={`${hintId}-${id}`} onClick={() => onSection?.(id)}>
                   <span className="settings-nav-label">{SECTION_TEXT[id].label}</span>
-                  <span className="settings-nav-hint">{SECTION_TEXT[id].hint}</span>
+                  <span className="settings-nav-hint" id={`${hintId}-${id}`} aria-hidden="true">{SECTION_TEXT[id].hint}</span>
                 </button>
               </li>
             ))}

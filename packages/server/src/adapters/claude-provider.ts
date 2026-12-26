@@ -340,9 +340,9 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
       // D66: git's credential helper in the container asks for a code-host credential. Answered only for this turn's agent, on
       // its own container's port with the agent token; a refusal (no codeHost, not granted, excluded) is an empty answer, with the
       // refusal's code when there is one (#1017), which git's helper shows so the turn can say why.
-      const answerCredential = (id: string, host: string) => {
+      const answerCredential = (id: string, host: string, path: string | undefined) => {
         let c: CodeHostAnswer;
-        try { c = input.codeHost?.(host); } catch { c = undefined; }
+        try { c = input.codeHost?.(host, path); } catch { c = undefined; }
         const body = c && "password" in c ? { id, username: c.username, password: c.password } : c ? { id, refused: c.refused } : { id };
         void t.fetch(`${base}/credentialresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
       };
@@ -391,7 +391,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);
         else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();
         else if (l.type === "decide" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["tool"] === "string" && l["tool"].length <= 200) answerDecision(l["id"], l["tool"], l["input"]);
-        else if (l.type === "credential" && typeof l["id"] === "string" && /^[a-f0-9]{24}$/.test(l["id"]) && typeof l["host"] === "string" && l["host"].length <= 253) answerCredential(l["id"], l["host"]);
+        else if (l.type === "credential" && typeof l["id"] === "string" && /^[a-f0-9]{24}$/.test(l["id"]) && typeof l["host"] === "string" && l["host"].length <= 253) answerCredential(l["id"], l["host"], typeof l["path"] === "string" && l["path"].length <= 1024 ? l["path"] : undefined); // #1704: path when git sent one
         else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 64) runCall(l["id"], l["name"], l["args"]);
         else if (l.type === "error") {
           const msg = typeof l["message"] === "string" ? l["message"] : "turn failed";
