@@ -278,8 +278,72 @@ describe("D125 a manager's DM turn", () => {
   });
 });
 
+describe("#1317 item 1: a manager stops, pauses and resumes a managed agent", () => {
+  // [automapal-orcie-be-3] Lead's decision on #1317: members get the safe brakes for the agents they manage, and nothing more.
+  it("on a managed agent: pause, resume and stop work and are audited with the manager", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas"), b = await agent("Bo", a);
+    await setManager(a, p.id);
+    const paused = await call(p, "POST", `/api/agents/${b}/pause`, {});
+    expect(paused.status).toBe(200);
+    expect(((await paused.json()) as { paused: boolean }).paused).toBe(true);
+    expect(((await (await call(owner, "GET", `/api/agents/${b}/limits`)).json()) as { paused: boolean }).paused).toBe(true);
+    expect(await audit("agent.pause")).toEqual([`cancelled 0 running turn(s) (manager ${p.id})`]);
+    const resumed = await call(p, "POST", `/api/agents/${b}/resume`, {});
+    expect([resumed.status, ((await resumed.json()) as { paused: boolean }).paused]).toEqual([200, false]);
+    expect(await audit("agent.resume")).toEqual([`resumed (manager ${p.id})`]);
+    const stopped = await call(p, "POST", `/api/agents/${a}/stop`, {});
+    expect([stopped.status, await stopped.json()]).toEqual([200, { stopped: false }]);
+    expect(await audit("agent.stop")).toEqual([`nothing running (manager ${p.id})`]);
+    // The owner's own pause keeps its old audit line.
+    expect((await call(owner, "POST", `/api/agents/${a}/pause`, {})).status).toBe(200);
+    expect((await audit("agent.pause")).at(-1)).toBe("cancelled 0 running turn(s)");
+    expect((await call(p, "POST", `/api/agents/${a}/stop`, { force: true })).status).toBe(400); // the body is still checked
+  });
+
+  it("another agent answers like an unknown route; a read-only member gets 403; both are owner.refused", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test"), q = await person("quinn@example.test");
+    const a = await agent("Atlas"), other = await agent("Odin");
+    await setManager(a, p.id); await setManager(other, q.id);
+    const bad: string[] = [];
+    for (const target of [other, "x_unknown", "not an id!"]) for (const verb of ["stop", "pause", "resume"]) {
+      const r = await call(p, "POST", `/api/agents/${encodeURIComponent(target)}/${verb}`, {});
+      const got = `${r.status} ${await r.text()}`;
+      if (got !== '404 {"error":"not_found"}') bad.push(`${target} ${verb}: ${got}`);
+    }
+    expect(bad).toEqual([]);
+    expect(((await (await call(owner, "GET", `/api/agents/${other}/limits`)).json()) as { paused: boolean }).paused).toBe(false);
+    const refused = await audit("owner.refused");
+    expect(refused.filter((d) => d.endsWith("(not managed)")).length).toBeGreaterThanOrEqual(6); // the bad id may stop at the router
+    expect(refused).toContain("POST /api/agents/:id/pause (not managed)");
+    // A member who isn't anyone's manager reaches nothing either.
+    expect((await call(q, "POST", `/api/agents/${a}/pause`, {})).status).toBe(404);
+    // Read-only: 403 cannot_send, and the agent isn't paused.
+    expect((await call(owner, "PUT", `/api/people/${p.id}/access`, { role: "member", canSend: false, rooms: [] })).status).toBe(200);
+    for (const verb of ["stop", "pause", "resume"]) {
+      const r = await call(p, "POST", `/api/agents/${a}/${verb}`, {});
+      expect([verb, r.status, ((await r.json()) as { code: string }).code]).toEqual([verb, 403, "cannot_send"]);
+    }
+    expect(((await (await call(owner, "GET", `/api/agents/${a}/limits`)).json()) as { paused: boolean }).paused).toBe(false);
+    expect((await audit("owner.refused")).slice(-3)).toEqual(["stop", "pause", "resume"].map((v) => `POST /api/agents/:id/${v} (cannot send)`));
+  });
+
+  it("restart, layoff, limits and autonomy stay out of reach on a managed agent", async () => {
+    const { call, person, agent, setManager } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    for (const [m, path, body] of [["POST", "restart", {}], ["POST", "layoff", { confirm: "Atlas" }], ["PUT", "limits", { dailyTokens: 1 }], ["PUT", "autonomy", { level: "ask" }]] as const) {
+      const r = await call(p, m, `/api/agents/${a}/${path}`, body);
+      expect([path, r.status]).toEqual([path, 404]);
+    }
+  });
+});
+
 describe("D125 the member walk, run as a manager", () => {
-  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents"]);
+  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents", "POST /api/agents/:id/stop", "POST /api/agents/:id/pause", "POST /api/agents/:id/resume"]);
   const OPEN = new Set(["public", "health", "session"]);
   it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
     const { person, agent, setManager, call } = await boot();

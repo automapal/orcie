@@ -528,6 +528,8 @@ export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/ap
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 /** D109: public POSTs that take a secret in the body (a token or a password) and have no session yet, so no CSRF token to send. The public listener still requires the exact Origin. */
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
+/** Agent routes a report-to member (D125) may call on an agent they manage (lead on #1317, item 1). */
+const MEMBER_AGENT_CONTROLS = new Set(["/api/agents/:id/stop", "/api/agents/:id/pause", "/api/agents/:id/resume"]);
 /** D115 (owner's decision, 2026-12-13): a co-owner has the full owner's permissions, so the only routes left to the first owner alone are the Google account the first owner is bound to. Making, demoting and removing owners are checked in their own handlers. */
 const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
   pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink";
@@ -3286,7 +3288,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
             || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
             || (method === "PATCH" && pat === "/api/org/agents/:id") || (method === "POST" && pat === "/api/org/agents"));
-          if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          // Lead decision on #1317 item 1: a manager may stop, pause and resume an agent they manage, and nothing else's.
+          // Another agent answers like an unknown route; a read-only member gets 403. Both refusals are audited.
+          if (memberRoute && method === "POST" && MEMBER_AGENT_CONTROLS.has(pat!)) {
+            const aid = hit!.params["id"] ?? "";
+            if (!isValidId(aid) || !managedBy(session.person.id).includes(aid)) {
+              req.resume(); audit.record({ kind: "owner.refused", detail: `${method} ${pat} (not managed)` }, clock.now());
+              return send(res, 404, { error: "not_found" });
+            }
+            if (!canPost(session.person)) {
+              req.resume(); audit.record({ kind: "owner.refused", agentId: aid, detail: `${method} ${pat} (cannot send)` }, clock.now());
+              return send(res, 403, { error: "cannot_send", code: "cannot_send" });
+            }
+          } else if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
       // Public listener and home network: two-step sign-in is required, and enrolling happens only on this computer's own page.
@@ -5980,13 +5994,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
           const on = key.endsWith("/pause");
+          const byManager = session && session.person.role !== "owner" ? ` (manager ${session.person.id})` : "";
           if (control.setAgentPaused(a.id, on, clock.now())) {
             if (on) {
               const n = router.pauseAgent(a.id);
-              audit.record({ kind: "agent.pause", agentId: a.id, detail: `cancelled ${n} running turn(s)` }, clock.now());
+              audit.record({ kind: "agent.pause", agentId: a.id, detail: `cancelled ${n} running turn(s)${byManager}` }, clock.now());
               if (a.browser && opts.containers) void sidecars.remove(a.id);
             } else {
-              audit.record({ kind: "agent.resume", agentId: a.id, detail: "resumed" }, clock.now());
+              audit.record({ kind: "agent.resume", agentId: a.id, detail: `resumed${byManager}` }, clock.now());
               router.wakeAgent(a.id);
             }
           }
@@ -7017,7 +7032,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.value;
           if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).length > 0) return send(res, 400, { error: "the body must be {}" });
           if (!store.agent(id!)) return notFound(res);
-          return send(res, 200, { stopped: router.stop(id!) });
+          const stopped = router.stop(id!);
+          // A manager's stop is audited, so the owner sees who ended the turn (lead on #1317).
+          if (session && session.person.role !== "owner") audit.record({ kind: "agent.stop", agentId: id!, detail: `${stopped ? "stopped" : "nothing running"} (manager ${session.person.id})` }, clock.now());
+          return send(res, 200, { stopped });
         }
         case "POST /api/rooms": {
           const body = await readJson(req);
