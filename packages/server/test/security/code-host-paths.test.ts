@@ -1,7 +1,7 @@
 // [automapal-orcie-be-4] #1704: several code-host tokens for one host, chosen by the repository path git sends
 // (credential.useHttpPath): an entry's path is its GitLab project or group from the server's check, else the owner's repo
-// scope (e.g. a GitHub owner); the longest whole-segment prefix wins, a tie or no path to choose by is ambiguous, and none
-// matching is no_match. And the owner's per-grant "allow anyway" (allowUnscoped): a personal or classic token for an agent
+// scope (e.g. a GitHub owner); the longest whole-segment prefix wins. Among prefix grants left tied there, or all of them
+// with no path, the most specific grant prefix wins (#1264); a tie left is ambiguous, and none matching is no_match. And the owner's per-grant "allow anyway" (allowUnscoped): a personal or classic token for an agent
 // with sudo, audited vault.grant_unscoped and "(sudo, unscoped)" at each use; without it D73 stays.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,7 +56,7 @@ describe("pickCodeHostEntry by repository path (#1704)", () => {
   });
 });
 
-describe("#1264: several tokens granted by prefix: the most specific grant prefix breaks a tie on the path [automapal-orcie-be-4]", () => {
+describe("#1264: several tokens granted by prefix: the most specific grant prefix breaks a tie, with a path or without [automapal-orcie-be-4]", () => {
   const wide = view({ id: "v_wide00000000", service: "gh-team", grantedTo: [], grantPrefixes: ["dev-"] });
   const narrow = view({ id: "v_narrow000000", service: "gh-ada", grantedTo: [], grantPrefixes: ["other-", " DEV-ADA "] });
   it("with a repository path, the entry whose grant prefix fits the agent's name longest wins", () => {
@@ -68,8 +68,17 @@ describe("#1264: several tokens granted by prefix: the most specific grant prefi
     const near = view({ ...wide, id: "v_near00000000", repoScope: "acme" });
     expect(pickCodeHostEntry([near, narrow], ADA, "acme/app")).toBe(near);
   });
-  it("with no path (gh asks for the host only) it stays ambiguous, and names the tied entries", () => {
-    expect(pickCodeHost([wide, narrow], ADA)).toEqual({ ambiguous: [wide, narrow] });
+  it("with no path (gh asks for the host only) the most specific grant prefix wins too; a tie left is ambiguous and named", () => {
+    expect(pickCodeHost([wide, narrow], ADA)).toEqual({ entry: narrow });
+    expect(pickCodeHost([narrow, wide], ADA)).toEqual({ entry: narrow });
+    expect(pickCodeHost([wide, narrow], { id: "dev-bo", name: "dev-bo" })).toEqual({ entry: wide });
+    // A repo scope doesn't count without a path: the narrow prefix still wins over a scoped wide entry.
+    expect(pickCodeHost([view({ ...wide, id: "v_near00000000", repoScope: "acme" }), narrow], ADA)).toEqual({ entry: narrow });
+    const same = view({ id: "v_same00000000", service: "gh-same", grantedTo: [], grantPrefixes: ["dev-ada"] });
+    expect(pickCodeHost([wide, narrow, same], ADA)).toEqual({ ambiguous: [narrow, same] });
+    // Granted by id: the prefixes don't pick, with no path either.
+    const idWide = view({ ...wide, grantedTo: ["dev-ada"] }), idNarrow = view({ ...narrow, grantedTo: ["dev-ada"] });
+    expect(pickCodeHost([idWide, idNarrow], ADA)).toEqual({ ambiguous: [idWide, idNarrow] });
   });
   it("prefixes of the same length, and id grants, stay ambiguous", () => {
     const same = view({ id: "v_same00000000", service: "gh-same", grantedTo: [], grantPrefixes: ["dev-ada"] });
@@ -191,7 +200,7 @@ describe("several GitHub tokens for one agent, by owner (#1704, through the serv
       "github.com refused ambiguous", "github.com/other/site refused no_match"]));
   });
 
-  it("#1264: two tokens granted by prefix, no repo scopes: git's path picks the more specific grant; gh's host-only ask names both [automapal-orcie-be-4]", async () => {
+  it("#1264: two tokens granted by prefix, no repo scopes: the more specific grant wins with git's path and with gh's host-only ask; a tie left names the entries [automapal-orcie-be-4]", async () => {
     const s = await t.session();
     const team = await j(await create(s, { service: "gh-team", account: "bot-team" }));
     const mine = await j(await create(s, { service: "gh-web", account: "bot-web", secret: FINE2 }));
@@ -200,8 +209,14 @@ describe("several GitHub tokens for one agent, by owner (#1704, through the serv
     const web = await t.hire(s, "dev-web-1", false), api = await t.hire(s, "dev-api-1", false);
     expect(await t.gitCredential(s, web, "github.com", "acme/app.git")).toEqual({ name: "git_credential", ok: true, out: "credential for bot-web" });
     expect(await t.gitCredential(s, api, "github.com", "acme/app.git")).toEqual({ name: "git_credential", ok: true, out: "credential for bot-team" });
-    expect(await t.gitCredential(s, web, "github.com")).toEqual({ name: "git_credential", ok: false, out: "no credential: ambiguous (gh-team, gh-web)" });
-    expect(await t.audit(s, "codehost.use")).toEqual(expect.arrayContaining([`${mine.id} github.com/acme/app given read`, `${team.id} github.com/acme/app given read`, "github.com refused ambiguous"]));
+    expect(await t.gitCredential(s, web, "github.com")).toEqual({ name: "git_credential", ok: true, out: "credential for bot-web" });
+    expect(await t.gitCredential(s, api, "github.com")).toEqual({ name: "git_credential", ok: true, out: "credential for bot-team" });
+    // A second entry granted by a prefix as specific ("DEV-WEB-") ties with gh-web: refused, both named, gh-team not.
+    const web2 = await j(await create(s, { service: "gh-web2", account: "bot-web2" }));
+    expect((await t.call(s, "PUT", `/api/vault/${web2.id}/grants`, { agentIds: [], grantPrefixes: ["DEV-WEB-"] })).status).toBe(200);
+    expect(await t.gitCredential(s, web, "github.com")).toEqual({ name: "git_credential", ok: false, out: "no credential: ambiguous (gh-web, gh-web2)" });
+    expect(await t.audit(s, "codehost.use")).toEqual(expect.arrayContaining([`${mine.id} github.com/acme/app given read`, `${team.id} github.com/acme/app given read`,
+      `${mine.id} github.com given read`, `${team.id} github.com given read`, "github.com refused ambiguous"]));
   });
 
   it("the repo scope is checked, only for a code-host entry, and cleared with an empty string", async () => {

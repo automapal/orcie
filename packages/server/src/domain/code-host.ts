@@ -57,8 +57,8 @@ export type CodeHostPick = { readonly entry: VaultEntryView } | { readonly ambig
  * The one entry for this agent among one host's entries (contract vault.proto "Several tokens for one host", #1704). Only the
  * entries granted at the best level count: by id, else by prefix. With a repository path (normalised, codeHostRepoPath), an
  * entry counts when the path is its path or under it, whole segments; an entry with no path counts for any path; the longest
- * wins, and among prefix grants tied there the most specific grant (the longest grant prefix the agent's name starts with,
- * #1264). Ambiguous, with the tied entries: a tie that is left, or several entries and no path to choose by. "no_match": none
+ * wins. Among prefix grants tied there, or all of them when no path was sent (gh), the most specific grant wins: the longest
+ * grant prefix the agent's name starts with (#1264). Ambiguous, with the tied entries: a tie that is left. "no_match": none
  * counts for the path. `pathOf` is an entry's path: its GitLab project or group from the last check, else the owner's repo scope.
  */
 export function pickCodeHost(entries: readonly VaultEntryView[], agent: Pick<AgentRow, "id" | "name">, path?: string,
@@ -66,15 +66,19 @@ export function pickCodeHost(entries: readonly VaultEntryView[], agent: Pick<Age
   const byId = entries.filter((e) => codeHostGrant(e, agent) === "id");
   const at = byId.length > 0 ? byId : entries.filter((e) => codeHostGrant(e, agent) === "prefix");
   if (at.length === 0) return undefined;
-  if (path === undefined) return at.length === 1 ? { entry: at[0]! } : { ambiguous: at };
-  let best = -1, picked: VaultEntryView[] = [];
-  for (const e of at) {
-    const n = codeHostPathMatch(pathOf(e), path);
-    if (n > best) { best = n; picked = [e]; } else if (n === best && n >= 0) picked.push(e);
+  let picked: VaultEntryView[] = at;
+  if (path !== undefined) {
+    let best = -1;
+    picked = [];
+    for (const e of at) {
+      const n = codeHostPathMatch(pathOf(e), path);
+      if (n > best) { best = n; picked = [e]; } else if (n === best && n >= 0) picked.push(e);
+    }
+    if (best < 0) return "no_match";
   }
-  if (best < 0) return "no_match";
   if (picked.length > 1 && byId.length === 0) {
-    // #1264: several tokens equally near the path, all granted by prefix: the most specific grant wins ("dev-web-" over "dev-").
+    // #1264: several tokens equally near the path (or no path, gh), all granted by prefix: the most specific grant wins
+    // ("dev-web-" over "dev-").
     const most = Math.max(...picked.map((e) => grantSpecificity(e, agent.name)));
     picked = picked.filter((e) => grantSpecificity(e, agent.name) === most);
   }
