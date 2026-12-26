@@ -116,6 +116,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
         case "not_found": return w("connectors.err.notFound");
         case "tool_unknown": return w("connectors.err.toolGone", { tools: (e.extra?.tools ?? []).join(w("common.listSep")) });
         case "connector_unknown": return w("connectors.err.serverGone");
+        // 1414 keeps a saved {people} who as is, so a retry fails the same way: say what to change. [automapal-orcie-fe-2]
+        case "person_unknown": return w("connectors.err.personGone");
         default: break;
       }
     }
