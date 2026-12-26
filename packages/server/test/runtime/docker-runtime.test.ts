@@ -330,6 +330,14 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
     expect(await createDockerRuntime({ workspaceId: "default", exec: withNets(k.exec) }).removeWorkspace!({ volumes: false })).toEqual({ containers: 1, networks: 0, volumes: 0 });
     expect(k.calls.some((c) => c[0] === "volume")).toBe(false);
   });
+  // Author: automapal-orcie-be-2. #190: Docker missing (127) or stopped (1) is not "none of ours": removeWorkspace throws, and removes nothing.
+  it("removeWorkspace throws when Docker doesn't answer the container list, instead of reporting nothing removed", async () => {
+    for (const code of [1, 127]) {
+      const s = script([() => ({ code, stdout: "", stderr: "Cannot connect to the Docker daemon" })]);
+      await expect(createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec) }).removeWorkspace!({ volumes: false })).rejects.toThrow(/didn't answer/);
+      expect(s.calls.some((c) => c[0] === "rm" || c[1] === "rm")).toBe(false);
+    }
+  });
   it("no docker call in the runtime selects containers by name prefix", () => {
     const src = readFileSync(new URL("../../src/adapters/docker-runtime.ts", import.meta.url), "utf8");
     expect(src).not.toMatch(/name=\^/);
