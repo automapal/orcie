@@ -92,7 +92,8 @@ describe.each(["en", "zh-CN"] as const)("#443 host agents and limits a11y (%s)",
     for (const f of screen.getAllByTestId("limits-actions")) fireEvent.change(f, { target: { value: "x" } });
     const [i1, i2] = screen.getAllByTestId("limits-actions");
     expect(i1!.getAttribute("aria-describedby")).not.toBe(i2!.getAttribute("aria-describedby"));
-    expect(describedBy(i1!)).toEqual([screen.getAllByTestId("limits-invalid")[0]]);
+    // #455: the field's range describes it too; the invalid line comes first.
+    expect(describedBy(i1!)[0]).toBe(screen.getAllByTestId("limits-invalid")[0]);
   });
 
   it("limits: a refused Pause describes Pause, a refused Save describes Save; a double Enter sends once", async () => {
