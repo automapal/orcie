@@ -284,9 +284,6 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [orgPeople, setOrgPeople] = useState<readonly OrgPerson[]>([]);
   // D153: every person's name by id, so a scope confirm can say who gains the agents (an owner is not in orgPeople).
   const [ownerNames, setOwnerNames] = useState<ReadonlyMap<string, string>>(new Map());
-  // D125: the profile panel names the manager who wrote a field. #1317 [automapal-orcie-fe-3]: so does an answer on Needs you.
-  const orgPeopleWanted = (location.kind === "org" || panel === "profile" || location.kind === "needs") && isOwner;
-  useEffect(() => { if (orgPeopleWanted) void loadOrgPeople(); }, [orgPeopleWanted]); // eslint-disable-line react-hooks/exhaustive-deps
   const [, bump] = useState(0);
   // The plan window can step aside for HR's chat (on a phone it covers the screen) and come back with its draft intact.
   const [planHidden, setPlanHidden] = useState(false);
@@ -342,9 +339,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [ownerPages, setOwnerPages] = useState(false);
   // D153: an owner with a scope gets 403 full_owner_only from People; Usage (Settings) and Activity (Agents) still open for them.
   const [scopedOwner, setScopedOwner] = useState(false);
+  const scopedRef = useRef(false); // #487: the same, for the load, resync and reconnect reads that run outside a render
   // QA-1 [automapal-orcie-frontend]: whether that People check has answered (either way). Audit waits for it, so a scoped
   // owner never sees the full owner's page while it is out.
   const [ownerKnown, setOwnerKnown] = useState(false);
+  // D125: the profile panel names the manager who wrote a field. #1317 [automapal-orcie-fe-3]: so does an answer on Needs you.
+  const orgPeopleWanted = (location.kind === "org" || panel === "profile" || location.kind === "needs") && isOwner && ownerPages; // #487 [automapal-orcie-fe-4]: after the owner check, and full owners only (GET /api/people)
+  useEffect(() => { if (orgPeopleWanted) void loadOrgPeople(); }, [orgPeopleWanted]); // eslint-disable-line react-hooks/exhaustive-deps
   // U10: Attach shows once this server stores files (the route answers 501 until then).
   const [filesOk, setFilesOk] = useState(false);
   const [requestsOk, setRequestsOk] = useState(false); // GET /api/session features.requests
@@ -554,10 +555,20 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         void loadAgents();
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
         setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan); setTailscaleOk(features.tailscale); setSharedAgentsOk(features.sharedAgents); drainOk.current = features.drain;
-        if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch((e: unknown) => { if (live && e instanceof ApiError && e.status === 403 && e.code === "full_owner_only") setScopedOwner(true); }).finally(() => { if (live) setOwnerKnown(true); }); }
-        if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) takeProviders(ps); }).catch(() => undefined); }
-        if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
-        if (isOwner && features.drain) { Promise.resolve().then(() => api.drainStatus()).then((d) => { if (live && !drainEventSeen.current) setDrain(d); }).catch(() => undefined); }
+        // #487 [automapal-orcie-fe-4]: the full owner's reads (providers, Pause all, drain) wait for the owner check and are
+        // skipped for a scoped owner, whose server refuses them (403 full_owner_only in the console).
+        const fullOwnerReads = () => {
+          if (!live) return;
+          Promise.resolve().then(() => api.providers()).then((ps) => { if (live) takeProviders(ps); }).catch(() => undefined);
+          Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined);
+          if (features.drain) Promise.resolve().then(() => api.drainStatus()).then((d) => { if (live && !drainEventSeen.current) setDrain(d); }).catch(() => undefined);
+        };
+        if (isOwner) {
+          Promise.resolve().then(() => api.people())
+            .then(() => { if (live) setOwnerPages(true); fullOwnerReads(); },
+              (e: unknown) => { if (e instanceof ApiError && e.status === 403 && e.code === "full_owner_only") { scopedRef.current = true; if (live) setScopedOwner(true); } else fullOwnerReads(); })
+            .finally(() => { if (live) setOwnerKnown(true); });
+        }
         setSignedOut(false); noteSignedIn();
         setReady(true);
       } catch (e) {
@@ -575,10 +586,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // An event is newer than any GET still in flight, so once one has arrived a slower GET answer is ignored (QA on 0ee6c9b).
   const pauseEventSeen = useRef(false);
   useEffect(() => { if (state.pause) { pauseEventSeen.current = true; setPause(state.pause); } }, [state.pause]);
-  useEffect(() => { if (state.needsResync && isOwner) { pauseEventSeen.current = false; Promise.resolve().then(() => api.pauseState()).then((p) => { if (!pauseEventSeen.current) setPause(p); }).catch(() => undefined); } }, [state.needsResync]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (state.needsResync && isOwner && !scopedRef.current) { pauseEventSeen.current = false; Promise.resolve().then(() => api.pauseState()).then((p) => { if (!pauseEventSeen.current) setPause(p); }).catch(() => undefined); } }, [state.needsResync]); // eslint-disable-line react-hooks/exhaustive-deps
   const drainEventSeen = useRef(false);
   useEffect(() => { if (state.serverDrain) { drainEventSeen.current = true; drainKnown.current = true; setDrain(state.serverDrain); } }, [state.serverDrain]);
-  useEffect(() => { if (state.needsResync && isOwner && (drainOk.current || drainKnown.current)) { drainEventSeen.current = false; Promise.resolve().then(() => api.drainStatus()).then((d) => { if (!drainEventSeen.current) setDrain(d); }).catch(() => undefined); } }, [state.needsResync]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (state.needsResync && isOwner && !scopedRef.current && (drainOk.current || drainKnown.current)) { drainEventSeen.current = false; Promise.resolve().then(() => api.drainStatus()).then((d) => { if (!drainEventSeen.current) setDrain(d); }).catch(() => undefined); } }, [state.needsResync]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live stream. A revoke ends everything; a resync means refetch.
   useEffect(() => {
@@ -590,7 +601,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       if (wasDown.current) {
         wasDown.current = false; dispatch({ type: "clear-live" }); void loadAgentsRef.current();
         // #453: the drain banner is current state, not replayed; read it again after a reconnect when the server serves the route.
-        if (drainOk.current || drainKnown.current) {
+        if ((drainOk.current || drainKnown.current) && !scopedRef.current) {
           drainEventSeen.current = false;
           void Promise.resolve().then(() => api.drainStatus()).then((d) => { if (!drainEventSeen.current) setDrain(d); }).catch(() => undefined);
         }
@@ -1129,6 +1140,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     setLocation({ kind: "conversation", id, seq: undefined });
   }
   async function loadAgents() {
+    if (!isOwner) return; // #487 [automapal-orcie-fe-4]: GET /api/agents is an owner route, a member gets 404
     try { setAllAgents(await api.agents()); setAgentsLoaded(true); }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
   }
@@ -1423,7 +1435,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     setLocation({ kind: "org" });
   }
   async function loadOrgPeople() {
-    if (!isOwner) return;
+    if (!isOwner || scopedRef.current) return; // #487: a scoped owner's server refuses GET /api/people
     try {
       const all = await api.people();
       setOrgPeople(all.filter((p) => p.role === "member" && p.state === "approved").map((p) => ({ id: p.id, name: p.displayName || "A member" })));
@@ -1687,7 +1699,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <h1>{tr(conversations.length > 0 ? "app.member.pick" : "app.member.none")}</h1>
           </section>
         ) : null}
-        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? closeGsPhone : undefined} tips={{ needs: (isOwner && ownerPages && requestsOk) || memberNeeds, pause: ownerPages }} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? openFromGs(() => openDm(firstChat.dm!.id)) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFromGs(openFirstRoom), onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={ownerPages ? <DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={openProviders} /> : undefined /* #487: GET /api/doctor is a full owner route */} onBack={homeOnPhone ? closeGsPhone : undefined} tips={{ needs: (isOwner && ownerPages && requestsOk) || memberNeeds, pause: ownerPages }} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? openFromGs(() => openDm(firstChat.dm!.id)) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFromGs(openFirstRoom), onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && agentsOpen && isOwner ? <AgentsOverview api={api} agents={allAgents} onSet={setResources} onSignedOut={goSignedOut} onBack={goHome} /> : null}
