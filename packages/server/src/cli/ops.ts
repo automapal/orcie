@@ -938,7 +938,7 @@ export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<
     for (const l of legacy?.left ?? []) d.log(`  left ${l.name} in place: ${l.reason}`);
     // The lead: uninstall unloads the browser's profile from a shared Colima VM the owner allowed it in (only that profile).
     if ((await unloadShared(engineIo(d, false), d.dataDir)) === "unloaded") done.push("the browser's profile removed from your Colima VM");
-    done.push(`${r ? `server stopped; ${r.containers} container(s), ${r.networks} network(s), ${r.volumes} volume(s) removed` : "server stopped"}${legacy?.removed.length ? `; ${legacy.removed.length} older container(s) removed` : ""}`);
+    done.push(`${r ? `server stopped; ${r.containers} container(s), ${r.networks} network(s), ${r.volumes} volume(s) removed${r.left ? ` (${r.left.join(", ")} left: Docker didn't remove them)` : ""}` : "server stopped"}${legacy?.removed.length ? `; ${legacy.removed.length} older container(s) removed` : ""}`);
   } else kept.push("the server and its containers");
   const pid = readPid(d);
   // A server started by hand has no pid file: anything answering on the saved port counts as running (backend).
@@ -1063,7 +1063,7 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
   const ws = await d.runtime.removeWorkspace?.().catch(() => undefined);
   await unloadShared(engineIo(d, false), d.dataDir).catch(() => "failed"); // before the data folder (and its consent record) goes
   await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
-  done.unshift(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed` : "server stopped");
+  done.unshift(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed${ws.left ? ` (${ws.left.join(", ")} left: Docker didn't remove them)` : ""}` : "server stopped");
   const ls = own ? { code: 1, stdout: "", stderr: "" } : await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
   const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim()).filter((n) => /^orcie-(agent|agent-codex|agent-gemini|browser|connectors)[^\s]*:/.test(n)) : [];
   let removed = 0;
