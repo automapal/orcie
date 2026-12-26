@@ -33,8 +33,10 @@ export const AUDIT_AREAS: readonly { id: string; label: TKey }[] = [
  * secrets, the vault and install-wide events stay hidden, so their filters are not offered and such a row is never shown.
  */
 export const SCOPED_HIDDEN_AREAS: ReadonlySet<string> = new Set(["person.", "session.", "2fa.", "google."]);
-const SCOPED_HIDDEN_KINDS = /^(person|session|2fa|google|vault|invite|access|password|owner|settings|pause|member_dm|grant|member)\./;
-export function scopedRow(kind: string): boolean { return !SCOPED_HIDDEN_KINDS.test(kind); }
+// The same prefixes the server leaves out for a scoped owner (#1351's SCOPED_AUDIT_HIDDEN), plus Google sign-in and install-wide kinds.
+const SCOPED_HIDDEN_KINDS = /^(?:(?:person|session|2fa|google|signin|vault|invite|access|password|owner|settings|pause|member_dm|grant|member)\.|secret|external\.(?:token_|link_code))/;
+/** A row a scoped owner may read: about an agent (install-wide rows name none), and not about people, sign-in, secrets or the vault. */
+export function scopedRow(e: { kind: string; agentId?: string | null }): boolean { return !!e.agentId && !SCOPED_HIDDEN_KINDS.test(e.kind); }
 
 /** #1007: model calls are many and are not changes; "Everything" leaves them out, and they have their own area. */
 export const AUDIT_ALL_EXCLUDES = "model.";
@@ -179,7 +181,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       const page = await api.audit({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(kind ? { kind } : { exclude: AUDIT_ALL_EXCLUDES }) });
       if (mine !== seq.current) return undefined;
       setClosed(false);
-      const rows = scoped ? page.filter((e) => scopedRow(e.kind)) : page;
+      const rows = scoped ? page.filter(scopedRow) : page;
       setEntries((old) => (before === undefined ? rows : [...old, ...rows.filter((e) => !old.some((o) => o.id === e.id))]));
       setMore(page.length === PAGE);
       return page;
