@@ -129,7 +129,26 @@ const OUT_STATES = new Set<string>(["waiting", "code", "paired", "not_accepted",
 const IN_STATES = new Set<string>(["code", "confirming", "paired", "failed", "declined"]);
 /** "123456" or "123 456" becomes "123 456"; anything else is dropped. */
 /** GAPS 148: an invite as the Invites page holds it. `grants` only when the server sent the open invite's current choices. */
-export type InviteRow = Omit<Invite, "grants"> & { readonly grants?: { readonly choice: "member" | "viewer"; readonly rooms: readonly string[] } };
+export type InviteRow = Omit<Invite, "grants"> & { readonly grants?: { readonly choice: "member" | "viewer" | "owner"; readonly rooms: readonly string[] }; readonly coOwner?: true; readonly ownerScope?: OwnerScope | undefined };
+
+/** D153 (be's #1273): a scoped co-owner's reach. Chosen agents, and/or org groups (an agent and everyone under it through
+ *  `org.manager`; workers only). At least one agent or group; vault ids are kept as sent. Absent means a full co-owner. */
+export interface OwnerScope { readonly agents: readonly string[]; readonly orgNodes: readonly string[]; readonly vault: readonly string[] }
+/** The picker's body: the contract's grants, plus D153's `ownerScope` with role "owner" (null on an edit makes a full co-owner). */
+export type GrantsBody = ApproveBody & { readonly ownerScope?: OwnerScope | null };
+/** A new invite or link has no scope to clear: a null one (a full co-owner) is left out. */
+const noNullScope = <T extends { readonly ownerScope?: OwnerScope | null }>(b: T): T => {
+  if (b.ownerScope !== null) return b;
+  const { ownerScope: _drop, ...rest } = b; void _drop; return rest as T;
+};
+/** A scope from the server, kept only when well formed (ids valid, at least one agent or group). */
+export function ownerScopeOf(v: unknown): OwnerScope | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  const ids = (x: unknown): string[] | undefined => x === undefined ? [] : Array.isArray(x) && x.every((y) => typeof y === "string" && isValidId(y)) ? [...(x as string[])] : undefined;
+  const agents = ids(o["agents"]), orgNodes = ids(o["orgNodes"]), vault = ids(o["vault"]);
+  return agents && orgNodes && vault && agents.length + orgNodes.length > 0 ? { agents, orgNodes, vault } : undefined;
+}
 
 export function inviteCode(v: unknown): string | undefined {
   if (typeof v !== "string") return undefined;
@@ -651,9 +670,11 @@ export interface InviteLinkRow {
   readonly revoked?: boolean | undefined; readonly role?: "member" | "viewer" | "owner" | undefined; readonly rooms: readonly string[];
   /** D113 (lead's 402f09b5): the server's word for the link; ended links stay listed 30 days. */
   readonly state?: InviteLinkState | undefined;
+  /** D153: a co-owner link's scope; absent for a full co-owner. */
+  readonly ownerScope?: OwnerScope | undefined;
 }
 export type InviteLinkState = "active" | "used_up" | "expired" | "revoked";
-export interface InviteLinkCreate { readonly uses: number; readonly days: number; readonly letInWithoutAsking?: boolean; readonly role?: "member" | "viewer" | "owner"; readonly canSend?: boolean; readonly rooms?: readonly string[] }
+export interface InviteLinkCreate { readonly uses: number; readonly days: number; readonly letInWithoutAsking?: boolean; readonly role?: "member" | "viewer" | "owner"; readonly canSend?: boolean; readonly rooms?: readonly string[]; readonly agents?: readonly string[]; readonly ownerScope?: OwnerScope | null }
 export interface InviteLinkCreated extends InviteLinkRow { readonly url: string }
 /** The token in a join link: one path segment of URL-safe characters. */
 export function isJoinToken(t: string): boolean { return /^[A-Za-z0-9_-]{16,128}$/.test(t); }
@@ -688,7 +709,8 @@ export function parseInviteLinks(raw: unknown): InviteLinkRow[] {
     const rooms = Array.isArray(r["rooms"]) ? (r["rooms"] as unknown[]).filter((x): x is string => typeof x === "string" && isValidId(x)) : [];
     const st = r["state"];
     const state = st === "active" || st === "used_up" || st === "expired" || st === "revoked" ? st : undefined;
-    out.push({ id: r["id"], uses, used, expiresAt: exp, letInWithoutAsking: r["letInWithoutAsking"] === true, revoked: r["revoked"] === true ? true : undefined, role, rooms, state });
+    const ownerScope = role === "owner" ? ownerScopeOf(r["ownerScope"]) : undefined;
+    out.push({ id: r["id"], uses, used, expiresAt: exp, letInWithoutAsking: r["letInWithoutAsking"] === true, revoked: r["revoked"] === true ? true : undefined, role, rooms, state, ...(ownerScope ? { ownerScope } : {}) });
   }
   return out;
 }
@@ -1336,21 +1358,29 @@ export class Api {
         && statuses.includes(v.status) && typeof v.createdAt === "string" && typeof v.expiresAt === "string";
     }).map((v) => {
       const { id, email, status, createdAt, expiresAt } = v;
-      const g = (v as { grants?: unknown }).grants as { role?: unknown; rooms?: unknown; canSend?: unknown; agents?: unknown } | undefined;
+      const g = (v as { grants?: unknown }).grants as { role?: unknown; rooms?: unknown; canSend?: unknown; agents?: unknown; ownerScope?: unknown } | undefined;
       // The edit picker only knows the role and the rooms, and saving replaces the grants whole. So an invite that also grants
       // agents, or a member who can't post, gets no Edit: saving it would silently widen or wipe those (QA on e2f4989a).
       const ok = g && typeof g === "object" && (g.role === "member" || g.role === "viewer") && Array.isArray(g.rooms) && g.rooms.every((x) => typeof x === "string" && isValidId(x))
         && (g.agents === undefined || (Array.isArray(g.agents) && g.agents.length === 0)) && !(g.role === "member" && g.canSend !== undefined && g.canSend !== true);
-      return { id, email, status, createdAt, expiresAt, ...(ok ? { grants: { choice: g.role as "member" | "viewer", rooms: g.rooms as string[] } } : {}) };
+      // D153: a co-owner invite carries no rooms or agents, only its scope (none for a full co-owner). Only the first owner may
+      // edit one, so others get no Edit; a scope we can't read gets none either, as saving could drop it.
+      const scope = g && typeof g === "object" && g.role === "owner" && g.ownerScope !== undefined ? ownerScopeOf(g.ownerScope) : undefined;
+      const owner = g && typeof g === "object" && g.role === "owner" && this.firstOwner && (g.ownerScope === undefined || scope !== undefined)
+        && (g.agents === undefined || (Array.isArray(g.agents) && g.agents.length === 0)) && (g.rooms === undefined || (Array.isArray(g.rooms) && g.rooms.length === 0));
+      const grants = ok ? { grants: { choice: g.role as "member" | "viewer", rooms: g.rooms as string[] } } : owner ? { grants: { choice: "owner" as const, rooms: [] } } : {};
+      // The row says co-owner, and the scope, even when it can't be edited here.
+      const co = g && typeof g === "object" && g.role === "owner" ? { coOwner: true as const, ...(scope ? { ownerScope: scope } : {}) } : {};
+      return { id, email, status, createdAt, expiresAt, ...grants, ...co };
     });
   }
   /** GAPS 148: replace an open invite's grants as a whole (owner, two-step). 409 `invite_not_open` once it's used or expired. */
-  async editInvite(id: string, body: InviteEdit): Promise<void> {
+  async editInvite(id: string, body: InviteEdit & { readonly ownerScope?: OwnerScope | null }): Promise<void> {
     await this.call<unknown>("PUT", `/api/invites/${Api.id(id)}`, body);
   }
   /** D109: the answer also carries the invite's own join link (`joinUrl`), shown once; a malformed one is dropped, never shown. */
-  async createInvite(body: InviteCreate): Promise<Invite & { joinUrl?: string }> {
-    const r = await this.call<Invite & { joinUrl?: unknown }>("POST", "/api/invites", body);
+  async createInvite(body: InviteCreate & { readonly ownerScope?: OwnerScope | null }): Promise<Invite & { joinUrl?: string }> {
+    const r = await this.call<Invite & { joinUrl?: unknown }>("POST", "/api/invites", noNullScope(body));
     const { joinUrl, ...rest } = r;
     return typeof joinUrl === "string" && isJoinUrl(joinUrl) ? { ...rest, joinUrl } : rest;
   }
@@ -1364,7 +1394,7 @@ export class Api {
   }
   /** D113: make a link. Only this answer ever holds the token (in `url`); it isn't kept anywhere on this side. */
   async createInviteLink(body: InviteLinkCreate): Promise<InviteLinkCreated> {
-    const r = await this.call<Record<string, unknown>>("POST", "/api/invite-links", body);
+    const r = await this.call<Record<string, unknown>>("POST", "/api/invite-links", noNullScope(body));
     const row = parseInviteLinks([r])[0];
     const url = typeof r?.["url"] === "string" ? r["url"] : "";
     if (!row || !isJoinUrl(url)) throw new ApiError(500, "bad_answer");
