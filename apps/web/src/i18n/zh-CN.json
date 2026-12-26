@@ -709,6 +709,18 @@
  "room.menu.sequential": "逐个回复，每个都能看到之前的回复",
  "room.menu.archive": "归档这个房间",
  "room.menu.unarchive": "取消归档这个房间",
+ "room.menu.buttonFor": "{title} 的房间设置",
+ "room.agents.buttonFor": "向 {title} 添加智能体",
+ "room.agents.dialogFor": "{title} 中的智能体",
+ "room.done.renamed": "房间已重命名为 {title}。",
+ "room.done.purposeSaved": "用途已保存。",
+ "room.done.purposeCleared": "用途已清除。",
+ "room.done.trusted": "已信任这个房间。",
+ "room.done.untrusted": "已不再信任这个房间。",
+ "room.done.archived": "房间已归档。",
+ "room.done.unarchived": "房间已取消归档。",
+ "room.done.added": "已将 {name} 添加到这个房间。",
+ "room.done.removed": "已将 {name} 从这个房间移除。",
  "room.menu.archiveHint": "归档的房间会保留历史记录，且不会唤醒任何智能体。",
  "room.purpose.oneLine": "请使用一行纯文本，不要包含制表符或隐藏符号。",
  "room.purpose.tooLong": "最多 {max} 个字符。",
@@ -1254,7 +1266,7 @@
  "passwords.err.paste": "请粘贴令牌。",
  "passwords.err.tokenLong": "这个令牌超过了 {max} 个字符。",
  "passwords.err.tokenShort": "短于 {min} 个字符的令牌不能交给智能体。",
- "passwords.codehost.guide": "请在这里粘贴令牌，而不是账户密码：GitHub 的 git 需要细粒度个人访问令牌（以 github_pat_ 开头）。在 GitHub 的 Settings、Developer settings、Fine-grained tokens 下创建，仅限这些智能体需要的仓库；“读”选择 Contents 只读，“写”选择读写。Orcie 无法缩小令牌的权限，以它在 GitHub 上的权限为准。你选择的智能体会在自己的容器里通过 https 使用它进行 git 操作；它不会出现在聊天、工具或文件中。HR 智能体和其他电脑上的智能体永远不会获得它。有 sudo 的智能体会获得它，但以 root 身份可以读取令牌：请使用仅限一个仓库的令牌。有 sudo 的智能体只会获得细粒度（github_pat_）令牌；在 GitHub 上创建时请选择“Only select repositories”，因为这种令牌也可以被设为访问所有仓库。",
+ "passwords.codehost.guide": "请在这里粘贴令牌，而不是账户密码：GitHub 的 git 需要细粒度个人访问令牌（以 github_pat_ 开头）。在 GitHub 的 Settings、Developer settings、Fine-grained tokens 下创建，仅限这些智能体需要的仓库；“读”选择 Contents 只读，“写”选择读写。Orcie 无法缩小令牌的权限，以它在 GitHub 上的权限为准。你选择的智能体会在自己的容器里通过 https 使用它进行 git 操作；它不会出现在聊天、工具或文件中。HR 智能体和其他电脑上的智能体永远不会获得它。有 sudo 的智能体也会获得它，但它以 root 身份可以读取令牌，所以只会获得仅限于它所需仓库的细粒度（github_pat_）令牌：在 Repository access 下选择“Only select repositories”，选出它需要的仓库，一个或多个都可以，但不要选全部。",
  "passwords.field.host": "主机",
  "passwords.optional": "（可选）",
  "passwords.field.userName": "用户名",
@@ -1269,7 +1281,7 @@
  "passwords.shortToken": "这个令牌短于 {min} 个字符，因此不能交给任何智能体。",
  "passwords.share.legend": "获得 {service} 的智能体",
  "passwords.excluded": "（已排除）",
- "passwords.codehostSudo": "（有 sudo：它可以读取这个令牌；请使用仅限一个仓库、以“Only select repositories”创建的令牌）",
+ "passwords.codehostSudo": "（有 sudo：它可以读取这个令牌；请只限于它需要的仓库，一个或多个都可以，但不要选全部，以“Only select repositories”创建）",
  "passwords.codehostSudoGitlab": "（有 sudo：它可以读取这个令牌；Orcie 会先向 GitLab 核验这是只有仓库范围的项目或群组令牌）",
  "passwords.codehostSudoBlocked": "（有 sudo：上方的 GitLab 核验未通过前，不会获得这个令牌）",
  "passwords.codehost.kind": "代码所在位置",
@@ -1297,7 +1309,7 @@
  "passwords.sudoCheck.unverified": "GitLab 的回答没有表明它是项目或群组令牌。请给令牌加上 read_api 范围，或重试。",
  "passwords.alsoPrefix": "另外，所有名称以此开头的智能体",
  "passwords.neverPrefix": "绝不给名称以此开头的智能体",
- "passwords.share.hint": "多个之间用逗号分隔，不区分大小写。排除优先于以上所有设置。HR 智能体和其他电脑上的智能体永远不会获得它。有 sudo 的智能体只会获得细粒度令牌，并且可以读取它：请使用仅限一个仓库的令牌。",
+ "passwords.share.hint": "多个之间用逗号分隔，不区分大小写。排除优先于以上所有设置。HR 智能体和其他电脑上的智能体永远不会获得它。有 sudo 的智能体可以读取令牌，所以只会获得仅限于它所需仓库的细粒度令牌（一个或多个都可以，但不要选全部），以“Only select repositories”创建。",
  "passwords.share.hintGitlab": "多个之间用逗号分隔，不区分大小写。排除优先于以上所有设置。HR 智能体和其他电脑上的智能体永远不会获得它。有 sudo 的智能体可以读取它，所以只有在你的 GitLab 服务器确认这是只有仓库范围的项目或群组令牌后，才会获得它。",
  "passwords.formerAgent": "一位已离职的智能体",
  "settings.agents.heading": "智能体",
@@ -1311,7 +1323,7 @@
  "settings.agents.token": "{service}（{host}，{access}）",
  "settings.agents.token.write": "读写",
  "settings.agents.token.read": "只读",
- "settings.agents.token.warn": "有了 sudo 它可以读取这个令牌，所以请让它只限一个仓库（在 GitHub 上选择 \"Only select repositories\"）",
+ "settings.agents.token.warn": "有了 sudo 它可以读取这个令牌，所以请只限于它需要的仓库，一个或多个都可以，但不要选全部（在 GitHub 上选择“Only select repositories”；在 GitLab 上使用项目或群组访问令牌）",
  "settings.safety.label": "宽松模式（更少防护）",
  "settings.safety.risk": "你的智能体读到的网页和文件可能促使它们使用你的密码或记忆。智能体取出的密码可能被发送到任何网站。",
  "settings.safety.on": "宽松模式已开启。你的智能体在更少的防护下工作。",
@@ -2737,6 +2749,9 @@
  "invite.accept": "接受",
  "invite.decline": "拒绝",
  "invite.incomingLabel": "来自其他 Orcie 的邀请",
+ "invite.acceptFrom": "接受 {name} 的邀请",
+ "invite.declineFrom": "拒绝 {name} 的邀请",
+ "invite.cancelTo": "取消发给 {name} 的邀请",
  "invite.err.alreadyOpen": "你与这个 Orcie 之间已有一个未完成的邀请。",
  "invite.err.nameInvalid": "请使用另一个 Orcie 的名称：3 到 32 个字符，只含 a-z、0-9 和 -，且不能以 - 开头或结尾。",
  "invite.err.unknown": "没有 Orcie 使用这个名称。",
@@ -2807,6 +2822,7 @@
  "qs.where": "在 {where}",
  "qs.sep": "，",
  "qs.searching": "正在搜索消息…",
+ "qs.results": "结果",
  "qs.none": "没有与“{query}”匹配的结果。",
  "qs.count": {
   "other": "{count} 个结果"
@@ -2849,6 +2865,7 @@
  "activityRow.showCalls": "显示每次工具调用",
  "activityRow.failed": "{count} 次失败",
  "activityRow.done": "完成",
+ "activityRow.stopAgent": "{verb} {name}",
  "activityRow.calls": {
   "other": "{count} 次工具调用"
  },
@@ -2916,6 +2933,10 @@
  "app.unknown.title": "找不到这个对话。",
  "app.unknown.why": "它可能已被归档或删除，或者链接有误。",
  "app.unknown.home": "前往首页",
+ "app.ownerOnly.label": "所有者的页面",
+ "app.ownerOnly.title": "只有所有者可以打开这个页面。",
+ "app.ownerOnly.why": "如果需要在这里更改什么，请联系所有者。",
+ "app.unknown.page": "找不到这个页面。",
  "app.openRoom": "打开 #{title}",
  "app.memberDm": "成员与 {title} 的对话。每位所有者都可以阅读。",
  "app.memberDm.named": "成员与 {title} 的对话（{member}）。每位所有者都可以阅读。",
@@ -3160,5 +3181,30 @@
  "dot.browsing": "正在浏览",
  "dot.queued": "排队中",
  "dot.stopped": "已停止",
- "dot.unhealthy": "无响应"
+ "dot.unhealthy": "无响应",
+ "grants.ownerScopedNote": "限定范围的共同所有者只管理你在这里选的智能体：与它们的私信、它们的设置和审批，以及所有智能体都归他们管的房间。成员、邀请、服务器设置和你的密码库仍由你掌管。他们必须先设置身份验证器才能进入。只邀请你信得过、可以托付这些智能体的人。",
+ "grants.legend.ownerScope": "他们拥有什么",
+ "grants.ownerKind.full": "整个 Orcie",
+ "grants.ownerKind.agents": "只有我选的智能体",
+ "grants.ownerKind.group": "一个组织分组：某个智能体及其下属全部",
+ "grants.legend.ownerAgents": "他们拥有的智能体",
+ "grants.legend.ownerGroups": "他们拥有的分组",
+ "grants.ownerGroupOf": "{name} 及其下属全部",
+ "grants.scopeEmpty.agents": "请至少勾选一个智能体。",
+ "grants.scopeEmpty.group": "请至少勾选一个分组。",
+ "people.err.badScope": "其中一些智能体已不存在。请检查所选内容后重试。",
+ "people.scope.full": "拥有整个 Orcie",
+ "people.scope.agents.named": {
+  "other": "拥有 {count} 个智能体：{names}"
+ },
+ "people.scope.agents.unnamed": {
+  "other": "拥有 {count} 个智能体"
+ },
+ "people.scope.groups.named": {
+  "other": "拥有 {count} 个分组：{names} 之下"
+ },
+ "people.scope.groups.unnamed": {
+  "other": "拥有 {count} 个分组"
+ },
+ "people.scope.both": "{groups}；{agents}"
 }

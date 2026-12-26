@@ -195,6 +195,8 @@ function memberNameOf(c: ConversationView): string | undefined {
 }
 
 /** D125: whether a room's member list offers "Agents you manage": a member's room view, agents they manage, and not read-only. */
+/** The pages only the owner has (#265): a member who lands on one is told so, not shown a blank pane. */
+const OWNER_PAGES: ReadonlySet<string> = new Set(["people", "settings", "passwords", "org", "audit", "needs", "tasks", "agents", "reminders"]);
 export function managerAddOffered(memberRoom: boolean, managed: readonly unknown[], canSend: boolean | undefined): boolean {
   return memberRoom && managed.length > 0 && canSend !== false;
 }
@@ -1272,6 +1274,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const firstMemberRoom = !isOwner ? unarchived(conversations).find((c) => c.kind === "room") : undefined;
   const memberGone = !isOwner && ready && location.kind === "conversation" && !selected && goneSeen !== location.id;
   const page = location.kind === "people" || location.kind === "settings" ? location.kind : undefined;
+  // #265 [automapal-orcie-frontend]: a member at an owner's page (People, Settings, Passwords, the org chart...) got a blank pane,
+  // or an empty org chart; say it is the owner's page and offer the first room they have.
+  const memberOwnerPage = !isOwner && OWNER_PAGES.has(location.kind);
   const linkParam = page === "settings" ? new URLSearchParams(window.location.search).get("link") : null;
   const linkPending = linkParam === "pending";
   const linkFailed = linkParam === "failed";
@@ -1590,7 +1595,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
-        {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} people={isOwner ? orgPeople : undefined} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
+        {panel === "none" && orgOpen && isOwner ? <OrgChart agents={agentsLive} people={isOwner ? orgPeople : undefined} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerAccountId: (a as { providerAccountId?: string }).providerAccountId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser, noSharedRooms: (a as { sharedRooms?: boolean }).sharedRooms === false }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
           agents={grantableAgents(allAgents)} /> : null}
@@ -1600,6 +1605,15 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           exports={exportsOk} lan={lanOk} tailscale={tailscaleOk} sharedAgents={sharedAgentsOk} remoteDms={state.remoteDms} providerSetup={state.providerSetup} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} setModels={new Map(allAgents.flatMap((a) => (a.model ? [[a.id, a.model] as const] : [])))} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
+        {panel === "none" && memberOwnerPage ? (
+          <section className="admin unknown-page" aria-label={tr("app.ownerOnly.label")}>
+            <div className="admin-note unknown-card">
+              <h1 data-testid="owner-only-page">{tr("app.ownerOnly.title")}</h1>
+              <p className="admin-sub">{tr("app.ownerOnly.why")}</p>
+              {firstMemberRoom ? <button type="button" className="primary" data-testid="owner-only-first-room" onClick={() => open(firstMemberRoom)}>{tr("app.openRoom", { title: firstMemberRoom.title })}</button> : null}
+            </div>
+          </section>
+        ) : null}
         {panel === "none" && unknown ? (
           <section className="admin unknown-page" aria-label={tr("app.unknown.label")}>
             <div className="admin-note unknown-card">
@@ -1608,7 +1622,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 <p className="admin-sub">{tr("app.unknown.why")}</p>
                 <button type="button" className="primary" data-testid="unknown-home" onClick={goHome}>{tr("app.unknown.home")}</button>
               </>) : (<>
-                <h1 data-testid="unknown-conversation">{tr("app.memberGone")}</h1>
+                <h1 data-testid="unknown-conversation">{tr(location.kind === "conversation" ? "app.memberGone" : "app.unknown.page")}</h1>
                 {firstMemberRoom ? <button type="button" className="primary" data-testid="unknown-first-room" onClick={() => open(firstMemberRoom)}>{tr("app.openRoom", { title: firstMemberRoom.title })}</button> : null}
               </>)}
             </div>
