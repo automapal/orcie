@@ -118,8 +118,8 @@ describe("server test groups", () => {
     expect(groups.http).toHaveLength(7);
     expect(groups.http).toEqual(expect.arrayContaining(["test/http/route-registry.test.ts", "test/http/static-files.test.ts", "test/http/keep-alive.test.ts"]));
     expect(groups.units.some((f) => /^test\/(contract|keep-alive|keepalive-drain|release-check-routes|route-registry|static-files|test-switches)\./.test(f))).toBe(false);
-    // Slice 23 [automapal-orcie-be-4]: hiring (5), files (3), usage (4) and support (3) are in their own folders.
-    expect(groups.hiring).toHaveLength(5);
+    // Slice 23 [automapal-orcie-be-4]: hiring (5, now 7), files (3), usage (4) and support (3) are in their own folders.
+    expect(groups.hiring).toHaveLength(7); // #1317 [automapal-orcie-be-2]: + d125-manager-self-edit (1324) and d1317-qa2
     expect(groups.hiring).toEqual(expect.arrayContaining(["test/hiring/hiring.test.ts", "test/hiring/hire-plan.test.ts", "test/hiring/d206-hr-org.test.ts"]));
     expect(groups.files).toHaveLength(3);
     expect(groups.files).toEqual(expect.arrayContaining(["test/files/files.test.ts", "test/files/file-tools.test.ts", "test/files/d85-orphan-file-bytes.test.ts"]));
