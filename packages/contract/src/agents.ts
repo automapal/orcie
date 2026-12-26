@@ -515,6 +515,18 @@ export interface McpToolView {
    * `destructiveHint` reads; anything else, or none, writes) unless the owner set it (`labelSource: "owner"`, which wins).
    */
   readonly label?: McpToolLabel; readonly labelSource?: "annotation" | "owner" | "openapi";
+  /**
+   * [automapal-orcie-be-4] §10.2: true when the annotations say read but a Refresh changed the tool's annotations or input
+   * schema, so it is write until the owner sets its label (PUT .../label; null takes the annotations again).
+   */
+  readonly labelHeld?: true;
+}
+/**
+ * GET /api/mcp-connectors/:name/labels, owner, second step [automapal-orcie-be-4]: every tool's effective label, with who set an
+ * owner's label and when (`setBy` is a person id). `heldAt` is when a held tool (`labelHeld`) was held. 404 for an unknown connector.
+ */
+export interface McpToolLabelsView {
+  readonly tools: readonly { readonly name: string; readonly label: McpToolLabel; readonly labelSource: "annotation" | "owner" | "openapi"; readonly labelHeld?: true; readonly setBy?: string; readonly setAt?: string; readonly heldAt?: string }[];
 }
 /** #1364 slice 1 [automapal-orcie-be-2]: a connector tool's label. */
 export type McpToolLabel = "read" | "write";

@@ -5,6 +5,8 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { OpenApiStoredOp } from "../domain/mcp-openapi.js";
+import type { McpToolLabel, McpToolWho } from "@orcie/contract";
+import { parseWho } from "../domain/mcp-permissions.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -39,7 +41,13 @@ export interface ConnectorRow {
 }
 /** The spec's hash at import, the base URL picked from its `servers[]`, and the picked operations. */
 export interface OpenApiImport { readonly specHash: string; readonly baseUrl: string; readonly ops: readonly OpenApiStoredOp[] }
-export interface AgentConnector { readonly server: string; readonly tools: readonly string[] }
+/**
+ * #1364 slice 1 [automapal-orcie-be-2]: `who` holds the ticks the owner set a who for; a tool without one is an old-shape tick
+ * and its who is the default for its label at call time. A stored who that no longer parses reads as `owners`.
+ */
+export interface AgentConnector { readonly server: string; readonly tools: readonly string[]; readonly who?: Readonly<Record<string, McpToolWho>> }
+/** #1364 slice 1: the owner's read/write override for one tool. */
+export interface ToolLabelRow { readonly label: McpToolLabel; readonly setBy: string; readonly setAt: string }
 
 export interface McpConnectorStore {
   get(name: string): ConnectorRow | undefined;
@@ -61,6 +69,10 @@ export interface McpConnectorStore {
   /** #1364 slice 3: the workspace's `mcp.allowPrivate` switch (off by default). */
   allowPrivate(): boolean;
   setAllowPrivate(on: boolean): void;
+  /** #1364 slice 1: the owner's label overrides for a connector's tools, by tool name. */
+  labels(server: string): Record<string, ToolLabelRow>;
+  /** Sets (or, with null, drops) the override for one tool. */
+  setLabel(server: string, tool: string, label: McpToolLabel | null, by: string, at: string): void;
   close(): void;
 }
 
@@ -126,6 +138,8 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
   db.exec("CREATE TABLE IF NOT EXISTS mcp_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   // #1364 slice 5 [automapal-orcie-be-4]: openapi, null for every other source.
   const COLS = "name, url, headers, tools, refreshed_at, stdio, source, auth, added_by, allow_private, from_config, openapi";
+  // #1364 slice 1 [automapal-orcie-be-2]: the owner's read/write label per tool, when it differs from the annotations.
+  db.exec("CREATE TABLE IF NOT EXISTS mcp_tool_labels (server TEXT NOT NULL, tool TEXT NOT NULL, label TEXT NOT NULL, set_by TEXT NOT NULL, set_at TEXT NOT NULL, PRIMARY KEY (server, tool))");
   const getQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors WHERE name=?`);
   const listQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors ORDER BY name`);
   const agentQ = db.prepare("SELECT server, tools FROM agent_mcp WHERE agent_id=? ORDER BY server");
@@ -137,16 +151,29 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
         .run(row.name, row.url, JSON.stringify(row.headers), JSON.stringify(row.tools), row.refreshedAt, row.stdio ? JSON.stringify(row.stdio) : null,
           row.source ?? "config", row.auth ? JSON.stringify(row.auth) : null, row.addedBy ?? null, row.allowPrivate ? 1 : 0, row.fromConfig ? 1 : 0, row.openapi ? JSON.stringify(row.openapi) : null);
     },
-    agent: (a) => (agentQ.all(a) as { server: string; tools: string }[]).map((r) => {
+    agent: (a) => (agentQ.all(a) as { server: string; tools: string }[]).map((r): AgentConnector => {
       const t = json<unknown>(r.tools, []);
-      return { server: r.server, tools: Array.isArray(t) ? t.filter((x): x is string => typeof x === "string").sort() : [] };
+      const names = new Set<string>(); const who: Record<string, McpToolWho> = {};
+      for (const x of Array.isArray(t) ? t : []) {
+        if (typeof x === "string") { names.add(x); continue; }
+        // #1364 slice 1: a new-shape tick, `{ name, who }`.
+        const n = typeof x === "object" && x !== null ? (x as Record<string, unknown>)["name"] : undefined;
+        if (typeof n !== "string") continue;
+        names.add(n); who[n] = parseWho((x as Record<string, unknown>)["who"]) ?? "owners";
+      }
+      return { server: r.server, tools: [...names].sort(), ...(Object.keys(who).length > 0 ? { who } : {}) };
     }).filter((c) => c.tools.length > 0),
     setAgent: (a, pick) => {
       db.exec("BEGIN");
       try {
         db.prepare("DELETE FROM agent_mcp WHERE agent_id=?").run(a);
         const ins = db.prepare("INSERT INTO agent_mcp (agent_id, server, tools) VALUES (?,?,?)");
-        for (const c of pick) if (c.tools.length > 0) ins.run(a, c.server, JSON.stringify([...new Set(c.tools)].sort()));
+        for (const c of pick) {
+          if (c.tools.length === 0) continue;
+          // An old-shape tick stays a bare name; one with a who is `{ name, who }`.
+          const ticks = [...new Set(c.tools)].sort().map((n) => (c.who?.[n] !== undefined ? { name: n, who: c.who[n] } : n));
+          ins.run(a, c.server, JSON.stringify(ticks));
+        }
         db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
@@ -158,6 +185,7 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
         const had = (db.prepare("SELECT agent_id, tools FROM agent_mcp WHERE server=? ORDER BY agent_id").all(n) as { agent_id: string; tools: string }[])
           .filter((r) => { const t = json<unknown>(r.tools, []); return Array.isArray(t) && t.length > 0; }).map((r) => r.agent_id);
         db.prepare("DELETE FROM agent_mcp WHERE server=?").run(n);
+        db.prepare("DELETE FROM mcp_tool_labels WHERE server=?").run(n);
         db.prepare("DELETE FROM mcp_connectors WHERE name=?").run(n);
         db.exec("COMMIT");
         return had;
@@ -169,10 +197,12 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
       try {
         for (const r of db.prepare("SELECT agent_id, tools FROM agent_mcp WHERE server=? ORDER BY agent_id").all(n) as { agent_id: string; tools: string }[]) {
           const t = json<unknown>(r.tools, []);
-          const was = Array.isArray(t) ? t.filter((x): x is string => typeof x === "string") : [];
-          const now = was.filter((x) => k.has(x));
+          // [automapal-orcie-fe-2] merge of slice 5 with slice 1: a `{ name, who }` tick is kept by its name, who and all.
+          const nameOf = (x: unknown) => typeof x === "string" ? x : typeof x === "object" && x !== null && typeof (x as Record<string, unknown>)["name"] === "string" ? (x as Record<string, string>)["name"]! : undefined;
+          const was = Array.isArray(t) ? t.filter((x) => nameOf(x) !== undefined) : [];
+          const now = was.filter((x) => k.has(nameOf(x)!));
           if (now.length === was.length) continue;
-          if (now.length) db.prepare("UPDATE agent_mcp SET tools=? WHERE agent_id=? AND server=?").run(JSON.stringify(now.sort()), r.agent_id, n);
+          if (now.length) db.prepare("UPDATE agent_mcp SET tools=? WHERE agent_id=? AND server=?").run(JSON.stringify(now.sort((a, b) => nameOf(a)! < nameOf(b)! ? -1 : 1)), r.agent_id, n);
           else db.prepare("DELETE FROM agent_mcp WHERE agent_id=? AND server=?").run(r.agent_id, n);
           changed.push(r.agent_id);
         }
@@ -182,6 +212,12 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
     },
     allowPrivate: () => (db.prepare("SELECT value FROM mcp_settings WHERE key='allowPrivate'").get() as { value: string } | undefined)?.value === "1",
     setAllowPrivate: (on) => { db.prepare("INSERT OR REPLACE INTO mcp_settings (key, value) VALUES ('allowPrivate', ?)").run(on ? "1" : "0"); },
+    labels: (server) => Object.fromEntries((db.prepare("SELECT tool, label, set_by, set_at FROM mcp_tool_labels WHERE server=? ORDER BY tool").all(server) as { tool: string; label: string; set_by: string; set_at: string }[])
+      .filter((r) => r.label === "read" || r.label === "write").map((r) => [r.tool, { label: r.label as McpToolLabel, setBy: r.set_by, setAt: r.set_at }])),
+    setLabel: (server, tool, label, by, at) => {
+      if (label === null) db.prepare("DELETE FROM mcp_tool_labels WHERE server=? AND tool=?").run(server, tool);
+      else db.prepare("INSERT OR REPLACE INTO mcp_tool_labels (server, tool, label, set_by, set_at) VALUES (?,?,?,?,?)").run(server, tool, label, by, at);
+    },
     close: () => db.close(),
   };
 }
