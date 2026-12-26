@@ -110,9 +110,12 @@ person (their `managerPerson` subtrees), and the owner still saves through `scop
 ## Changes in reach
 
 - **Confirm before widening, as D125 does.** Under D93 every agent carries the owner's full context, so each in-scope agent
-  lets the scoped owner ask about what that agent knows. Setting or widening `ownerScope`, and any full-owner org change that
-  moves an agent into someone's group, answers 409 `scope_confirm` first. That answer carries `gains` (person → agent ids)
-  and `agents`. The second request repeats the change with `confirmAgents` set to exactly that list. Narrowing is not asked.
+  lets the scoped owner ask about what that agent knows. Setting or widening `ownerScope` (invites, invite links,
+  `PUT /api/invites/:id`, People edit), and any full-owner org change that moves an agent into someone's group, answers 409
+  first with `{ error, code: "scope_confirm", agents: [{ id, name }], gains?: [{ personId, agents }] }` (`ScopeConfirm` in
+  the contract; `gains` is present for existing people). The second request repeats the change with `confirmScope` set to
+  exactly the `agents` ids, in any order; a stale list is asked again. Narrowing is not asked. Making a scoped owner full
+  is asked, since it gains every agent a scope can hold. A new full-owner invite is D115's rule and is not asked.
 - **Audit.** Every change in a scoped owner's derived set is audited as `grant.scope_derived` with
   `+[gained] -[lost]`, from the same before/after diff `reconcileManagers` does.
 
@@ -128,4 +131,5 @@ person (their `managerPerson` subtrees), and the owner still saves through `scop
 5. **Report-to.** Being the report-to person never grants scope automatically. People edit pre-ticks those agents, and
    the owner confirms (see the report-to section).
 
-Next: slice 1 (data and enforcement) in a separate code PR.
+Code: slice 1 (data and enforcement), then slice 2 (scope_confirm, the `grant.scope_derived` audit, scoped usage), each in
+its own PR. [automapal-orcie-be]
