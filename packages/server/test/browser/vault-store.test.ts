@@ -194,7 +194,7 @@ describe("vault store at rest (V 1a)", () => {
       expect(s).not.toContain(SECRET);
       expect(s).not.toMatch(/secret|length/i);
     }
-    expect(Object.keys(v.get(a.id)!).sort()).toEqual(["account", "createdAt", "excludePrefixes", "grantPrefixes", "grantedTo", "id", "kind", "service", "short", "updatedAt", "url"]);
+    expect(Object.keys(v.get(a.id)!).sort()).toEqual(["account", "createdAt", "excludePrefixes", "grantPrefixes", "grantedTo", "id", "kind", "service", "short", "unscopedAgents", "updatedAt", "url"]);
     expect(v.list().find((e) => e.service === "pin")!.short).toBe(true);
   });
 

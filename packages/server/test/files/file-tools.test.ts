@@ -1,22 +1,21 @@
 // D63: fetch_file and share_file on the server. QA's cases: membership on every call, the turn tainted by a file the owner
 // didn't upload, the rolling 2 GB per 24 h fetch cap, share_file refused in a tainted turn, at most 10 a minute, and never a
 // file or caption that holds a vault password or a live token.
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { openFileDisk } from "../../src/adapters/file-disk.js";
 import { createFileTools, FETCH_BYTES_PER_24H, platformSecretCheck } from "../../src/domain/file-tools.js";
 import { uploadBudget } from "../../src/domain/files.js";
 import type { AuditEvent, FileIO, StoredFile, ToolContext } from "../../src/ports.js";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 
 const A = "f_aaaaaaaaaaaaaaaaaaaaaa", B = "f_bbbbbbbbbbbbbbbbbbbbbb";
 let dir = "";
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
 
 function world(o: { origin?: Record<string, { senderRole: string; tainted: boolean }>; members?: string[] } = {}) {
-  dir = mkdtempSync(join(tmpdir(), "orcie-ft-"));
+  dir = tempDir("orcie-ft-");
   const disk = openFileDisk(dir);
   let now = new Date("2026-12-06T10:00:00Z");
   const clock = { now: () => now };

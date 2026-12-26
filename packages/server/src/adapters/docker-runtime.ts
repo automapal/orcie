@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SUDO_CAPS, SUDO_LABEL } from "./sudo-policy.js";
 import { isValidId } from "@orcie/contract";
-import type { BrowserOff, BrowserLiveStream, ConnectorStartSpec, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
+import { ContainersLeftRunning, type BrowserOff, type BrowserLiveStream, type ConnectorStartSpec, type ContainerInfo, type ContainerRuntime, type ContainerSpec } from "../ports.js";
 import { createDisks, type DiskEvent } from "./agent-disks.js";
 import { runProbe } from "./docker-probe.js";
 import { dockerMountKey, hostPathOk, hostPlatform, type Platform } from "./platform.js";
@@ -517,7 +517,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       if (r.stdout.trim() !== opts.workspaceId) throw new Error("container runtime refused: a volume with this name is not ours (D34)");
       if (!fresh) return vol;
       await clearHostBlockHelpers(agentId, vol);
-      await must(["volume", "rm", vol]);
+      // Still in use (a holder came back between the listing and here): clear once more and retry, then fail this start only.
+      if ((await exec(["volume", "rm", vol])).code !== 0) { await clearHostBlockHelpers(agentId, vol); await must(["volume", "rm", vol]); }
     }
     await must(["volume", "create", "--label", label, vol]);
     return vol;
@@ -528,16 +529,21 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * every later `volume rm`. Only helpers of ours: our workspace label (D34, re-read per container, not only the filter) and
    * either the helper label naming this agent or, for one made before helpers had that label, this agent's marker volume at
    * the helper's own mount point (/out; the agent mounts it elsewhere). Anything else using the volume is left alone.
+   * Also this agent's own stale containers (lead, 2026-12-26): one made from an older agent image and never started (Created),
+   * or one that ended, still mounts the volume at the agent's mount point (HOST_BLOCK_DIR) and fails `volume rm` on every turn.
+   * Ours by workspace label, holding exactly this agent's volume there, and not running; a running container is never removed.
    */
   async function clearHostBlockHelpers(agentId: string, vol: string): Promise<void> {
     const r = await exec(["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
     if (r.code !== 0) return;
     for (const id of r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x))) {
-      const i = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}|{{index .Config.Labels "${HOST_BLOCK_HELPER_LABEL}"}}|{{range .Mounts}}{{.Name}}={{.Destination}}\t{{end}}`, id]);
+      const i = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}|{{index .Config.Labels "${HOST_BLOCK_HELPER_LABEL}"}}|{{range .Mounts}}{{.Name}}={{.Destination}}\t{{end}}|{{.State.Status}}`, id]);
       if (i.code !== 0) continue;
-      const [ws, helper, mounts = ""] = i.stdout.trim().split("|");
+      const [ws, helper, mounts = "", state = ""] = i.stdout.trim().split("|");
       if (ws !== opts.workspaceId) continue;
-      if (helper === agentId || mounts.split("\t").includes(`${vol}=/out`)) await exec(["rm", "--force", id]);
+      const held = mounts.split("\t");
+      const staleAgent = held.includes(`${vol}=${HOST_BLOCK_DIR}`) && ["created", "exited", "dead"].includes(state.trim());
+      if (helper === agentId || held.includes(`${vol}=/out`) || staleAgent) await exec(["rm", "--force", id]);
     }
   }
   /**
@@ -545,13 +551,51 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * ours by label, filled once by a short root run of the image itself (no network), marked when done. Returns [volume, dir] pairs.
    */
   const roVolumes = new Map<string, Promise<Array<[string, string]>>>();
-  async function ensureRoVolumes(image: string): Promise<Array<[string, string]>> {
+  /** D152 (#405): image ids a start is using right now (from its fill to its `docker run`); the sweep leaves their volumes alone. */
+  const roStarting = new Map<string, number>();
+  /** Fills and the sweep take turns, so a volume is never removed while a start is about to (re)fill or mount it. */
+  let roLock: Promise<unknown> = Promise.resolve();
+  const roLocked = <T>(f: () => Promise<T>): Promise<T> => { const r = roLock.then(f, f); roLock = r.catch(() => undefined); return r; };
+  /**
+   * D152 (#405): runs `f` with this image's read-only volumes ready, after removing ours (by label, re-read per volume: D34) for
+   * other image ids that no container uses. `docker volume rm` without --force refuses a volume a container still has (running or
+   * stopped): that one stays, not an error. Unlabelled volumes and another workspace's are never listed or touched. Best effort: a
+   * failed sweep never fails the start.
+   */
+  async function withRoVolumes<T>(image: string, f: (vols: Array<[string, string]>) => Promise<T>): Promise<T> {
     const idr = await must(["image", "inspect", "--format", "{{.Id}}", image]);
     const id = idr.stdout.trim().replace(/^sha256:/, "").slice(0, 12);
     if (!/^[a-f0-9]{3,12}$/.test(id)) throw new Error("container runtime refused: unexpected image id");
+    roStarting.set(id, (roStarting.get(id) ?? 0) + 1);
+    try {
+      const vols = await ensureRoVolumes(id, image);
+      try { await sweepRoVolumes(id); } catch { /* best effort */ }
+      return await f(vols);
+    } finally {
+      const n = (roStarting.get(id) ?? 1) - 1;
+      if (n > 0) roStarting.set(id, n); else roStarting.delete(id);
+    }
+  }
+  async function sweepRoVolumes(current: string): Promise<void> {
+    const ls = await exec(["volume", "ls", "--filter", `label=${label}`, "--format", "{{.Name}}"]);
+    if (ls.code !== 0) return;
+    for (const v of ls.stdout.split("\n").map((x) => x.trim())) {
+      const m = /^orcie-ro-([a-f0-9]{3,12})-\d+$/.exec(v);
+      if (!m || m[1] === current) continue;
+      const id = m[1]!;
+      await roLocked(async () => {
+        if (roStarting.has(id)) return;
+        const r = await exec(["volume", "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, v]);
+        if (r.code !== 0 || r.stdout.trim() !== opts.workspaceId) return; // D34: not ours, never touched
+        roVolumes.delete(id); // the next start with that image fills again
+        await exec(["volume", "rm", v]); // in use: refused, stays
+      });
+    }
+  }
+  async function ensureRoVolumes(id: string, image: string): Promise<Array<[string, string]>> {
     let p = roVolumes.get(id);
     if (!p) {
-      p = (async () => {
+      p = roLocked(async () => {
         const vols = SUDO_RO_DIRS.map((d, i) => [`orcie-ro-${id}-${i}`, d] as [string, string]);
         for (const [v] of vols) {
           const r = await exec(["volume", "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, v]);
@@ -566,7 +610,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         if (run.code !== 0) throw new Error(`container runtime failed: run (${run.stderr.trim().split("\n")[0] ?? ""})`);
         const present = new Set(run.stdout.split("\n").map((x) => x.trim()).filter((x) => /^\d+$/.test(x)).map(Number));
         return vols.filter((_, i) => present.has(i));
-      })();
+      });
       roVolumes.set(id, p);
       p.catch(() => roVolumes.delete(id));
     }
@@ -1053,7 +1097,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         // ORCIE_RUN_ID: this start's id, for the readiness wait; outside the env label, so it never forces a recreate.
         writeFileSync(envFile, Object.entries({ ...spec.env, ORCIE_RUN_ID: runId }).map(([k, v]) => `${k}=${v}\n`).join(""), { mode: 0o600 });
         chmodSync(envFile, 0o600);
-        await must([
+        const hostBlockMount = block ? ["--env", "ORCIE_HOST_BLOCK=1", "--mount", `type=volume,src=${await ensureHostBlockVolume(spec.agentId, true)},dst=${HOST_BLOCK_DIR},readonly`] : [];
+        const run = (ro: Array<[string, string]> | undefined) => must([
           // --init (D39 rule 3): the agent service is the main process under Docker's init; if it dies the container ends, and the
           // service's end-of-turn sweep only runs under that init.
           "run", "--detach", "--init", ...LOG_LIMIT, "--name", name, "--label", label, "--label", `${ENV_LABEL}=${envHmac}`, "--label", `${DISK_LABEL}=${diskWant(spec.disk)}`, "--label", `${SUDO_LABEL}=${sudoWant}`, "--env-file", envFile,
@@ -1072,12 +1117,14 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
           // (no SYS_ADMIN, D152).
           "--label", `${SKILLS_LABEL}=${skillsWant}`,
           ...(spec.skills ? ["--mount", `type=bind,src=${spec.skills.dir},dst=${SKILLS_MOUNT},readonly`] : []),
-          ...(block ? ["--env", "ORCIE_HOST_BLOCK=1", "--mount", `type=volume,src=${await ensureHostBlockVolume(spec.agentId, true)},dst=${HOST_BLOCK_DIR},readonly`] : []),
+          ...hostBlockMount,
           // D152: a sudo container's Orcie files are read-only (root can't remount: no SYS_ADMIN), and git reads its system config from there.
-          ...(spec.sudo === true ? [...(await ensureRoVolumes(spec.image)).flatMap(([v, d]) => ["--mount", `type=volume,src=${v},dst=${d},readonly`]), "--env", `GIT_CONFIG_SYSTEM=${SUDO_GITCONFIG}`] : []),
+          ...(ro ? [...ro.flatMap(([v, d]) => ["--mount", `type=volume,src=${v},dst=${d},readonly`]), "--env", `GIT_CONFIG_SYSTEM=${SUDO_GITCONFIG}`] : []),
           ...restartFor(spec.disk, restartNo),
           "--", spec.image,
         ]);
+        // #405: the image's ro volumes stay marked in use until this run has mounted them.
+        await (spec.sudo === true ? withRoVolumes(spec.image, run) : run(undefined));
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -1109,32 +1156,62 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     async stopAll() {
       // Selected by our label only (D34). Each is acted on by id, and the label is checked again on the id.
       const r = await exec(["ps", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
-      if (r.code !== 0) return 0;
+      // #351 QA [automapal-orcie-be-4]: a failed listing or stop is reported (ContainersLeftRunning), never returned as 0.
+      if (r.code !== 0) throw new ContainersLeftRunning(0, undefined);
       // #351 [automapal-orcie-be-2]: all at once, so shutdown takes one stop grace (10 s), not one per agent.
       const ids = [...new Set(r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x)))];
-      const done = await Promise.all(ids.map(async (id) => {
+      // #1297 [automapal-orcie-be-4]: one that is gone by the time it is checked or stopped (exited with --rm) is not running, so not left.
+      const gone = (x: { stderr: string }) => /no such container/i.test(x.stderr);
+      const done = await Promise.all(ids.map(async (id): Promise<"stopped" | "left" | "foreign" | "gone"> => {
         const l = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}`, id]);
-        if (l.code !== 0 || l.stdout.trim() !== opts.workspaceId) return false;
-        return (await exec(["stop", id])).code === 0;
+        if (l.code !== 0) return gone(l) ? "gone" : "left"; // listed by our label but not checked: not stopped, so counted as left running
+        if (l.stdout.trim() !== opts.workspaceId) return "foreign";
+        const st = await exec(["stop", id]);
+        return st.code === 0 ? "stopped" : gone(st) ? "gone" : "left";
       }));
-      return done.filter(Boolean).length;
+      const stopped = done.filter((x) => x === "stopped").length, left = done.filter((x) => x === "left").length;
+      if (left > 0) throw new ContainersLeftRunning(stopped, left);
+      return stopped;
     },
     async removeWorkspace(o) {
       // By our label only (D34), each object checked again by id before it is removed; never --force on volumes or networks.
-      const out = { containers: 0, networks: 0, volumes: 0 };
+      const out: { containers: number; networks: number; volumes: number; left?: string[] } = { containers: 0, networks: 0, volumes: 0 };
+      const left: string[] = [];
       const ids = async (kind: "ps" | "network" | "volume") => {
         const args = kind === "ps" ? ["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}}"] : [kind, "ls", "--filter", `label=${label}`, "--format", kind === "volume" ? "{{.Name}}" : "{{.ID}}"];
         const r = await exec(args);
         // #190 [automapal-orcie-be-2]: Docker missing or stopped must not read as "none of ours": the container list failing
         // throws, so a caller says Docker didn't answer instead of "removed 0" (and uninstall --purge names what is left).
         if (r.code !== 0 && kind === "ps") throw new Error("docker didn't answer");
-        return r.code === 0 ? r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(x)) : [];
+        // 1290 follow-up [automapal-orcie-be-4]: a network or volume list that fails is "not listed", not "none of ours".
+        if (r.code !== 0) { left.push(`the ${kind}s (Docker didn't list them)`); return []; }
+        return r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(x));
       };
-      const labelOf = async (kind: "container" | "network" | "volume", id: string) =>
-        (await exec([kind, "inspect", "--format", `{{index ${kind === "container" ? ".Config.Labels" : ".Labels"} "${WORKSPACE_LABEL}"}}`, id])).stdout.trim();
-      for (const id of await ids("ps")) if (await labelOf("container", id) === opts.workspaceId && (await exec(["rm", "--force", id])).code === 0) out.containers++;
-      for (const id of await ids("network")) if (await labelOf("network", id) === opts.workspaceId && (await exec(["network", "rm", id])).code === 0) out.networks++;
-      if (o?.volumes !== false) for (const id of await ids("volume")) if (await labelOf("volume", id) === opts.workspaceId && (await exec(["volume", "rm", id])).code === 0) out.volumes++;
+      // 1312 nit [automapal-orcie-be-4]: "No such …" means it went away between the list and this call: gone, not left.
+      const gone = (x: { stderr?: string }) => /no such/i.test(x.stderr ?? "");
+      // undefined: inspect failed, so it is listed under our label but unchecked; it stays and is counted as left.
+      // null: Docker says it no longer exists.
+      const labelOf = async (kind: "container" | "network" | "volume", id: string) => {
+        const r = await exec([kind, "inspect", "--format", `{{index ${kind === "container" ? ".Config.Labels" : ".Labels"} "${WORKSPACE_LABEL}"}}`, id]);
+        return r.code === 0 ? r.stdout.trim() : gone(r) ? null : undefined;
+      };
+      const sweep = async (kind: "container" | "network" | "volume", list: "ps" | "network" | "volume", rm: (id: string) => string[]) => {
+        let removed = 0; let kept = 0;
+        for (const id of await ids(list)) {
+          const l = await labelOf(kind, id);
+          if (l === null) continue; // gone already
+          if (l !== undefined && l !== opts.workspaceId) continue; // another namespace's, or no label: not ours
+          if (l === undefined) { kept++; continue; }
+          const r = await exec(rm(id));
+          if (r.code === 0) removed++; else if (!gone(r)) kept++;
+        }
+        if (kept) left.push(`${kept} ${kind}${kept === 1 ? "" : "s"}`);
+        return removed;
+      };
+      out.containers = await sweep("container", "ps", (id) => ["rm", "--force", id]);
+      out.networks = await sweep("network", "network", (id) => ["network", "rm", id]);
+      if (o?.volumes !== false) out.volumes = await sweep("volume", "volume", (id) => ["volume", "rm", id]);
+      if (left.length) out.left = left;
       return out;
     },
     async remove(agentId) {

@@ -267,3 +267,209 @@ Each slice is on the hook list (`packages/agent`, vault code), so the lead does 
   connector.
 - **Gemini skills: workspace skill folders are not cleared** (Codex's are) (open question 4, gaps (a) to (c)). They hold only
   text the agent wrote itself, and every tool call still goes through the gate.
+
+## 10. #1364: workspace MCP endpoints, per-tool read/write permissions, OpenAPI adapter
+
+Author: [automapal-orcie-be-2]. Status: proposed (lead #400 and #401, issue #1364, owner #1862, approved in #1866). Design only:
+no code lands until the owner reviews this. After that it splits into be and fe PRs, each with a test that fails on main.
+It extends §1 to §9 and replaces two §9 decisions: "no OAuth connectors" (now 10.1) and "ticks are the only permission" (now 10.2).
+
+### 10.0 What changes, in one paragraph
+
+Today a connector comes from the owner's `~/.claude.json` (§1) or a URL passed to the refresh route, and an agent either has a
+tool ticked or not. After #1364: (1) an owner adds an MCP endpoint in the UI with a URL plus a vault token or an OAuth sign-in,
+with no `~/.claude.json`; (2) every tool has a `read` or `write` label, ticks can be limited to who may trigger them, and write
+tools can need the owner's approval for each call; (3) an owner can import an OpenAPI spec, pick operations, and Orcie serves
+them as an MCP connector. A guide tells customers' developers how to expose their own MCP endpoint. Everything in §8 still holds:
+default deny, no connector tools after `vault_get` (D37), connector output taints the turn (D30), restricted turns stay empty.
+
+### 10.1 Workspace endpoints (URL + vault token or OAuth)
+
+**UI.** Settings → Connectors → "Add endpoint": name, `https` URL, auth = none | header token | OAuth. A header token is a header
+name plus a vault entry the owner picks or creates in the same form (the value never travels back to the browser). Saving
+lists the tools (the same `tools/list` paging as refresh) and shows each tool's label (10.2) before the owner ticks anything.
+Connectors from `~/.claude.json` keep working and show `source: config`.
+
+**Server client rules (same as #642, plus one).** No redirects (`redirect: "error"`, also on every OAuth endpoint),
+`MCP_LIMITS` on everything, secrets only in the vault and read at call time (`mcpHeaders`), output taints the turn and goes
+through `redactor.quiet`. New: **private-address guard.** A URL added in the UI (or imported from OpenAPI) is resolved before
+each call and refused if any address is unspecified or "this network" (`0.0.0.0/8`, `::`), loopback (`127.0.0.0/8`, `::1`), link-local
+(`169.254.0.0/16` incl. 169.254.169.254, `fe80::/10`), private (RFC 1918, ULA `fc00::/7`), CGNAT `100.64/10`, multicast
+(`224.0.0.0/4`, `ff00::/8`), broadcast `255.255.255.255`, or the Orcie host's own addresses. IPv4-mapped and -compatible IPv6
+(`::ffff:a.b.c.d`, also written in hex) and NAT64 `64:ff9b::/96` are unwrapped and checked as the IPv4 address; the socket connects to the address that was checked (no second lookup),
+so DNS rebinding can't swap it. Config-sourced connectors keep today's behaviour (the owner wrote that file on their machine);
+a workspace setting `mcp.allowPrivate` (owner only, default off, audited) lets an on-prem endpoint through.
+
+**OAuth (MCP authorization spec: OAuth 2.1 + PKCE).**
+1. The owner clicks "Sign in". The server fetches the protected-resource metadata (`/.well-known/oauth-protected-resource`,
+   or the `WWW-Authenticate` hint from a 401), then the authorization-server metadata. Every fetch: https, no redirects,
+   size-limited, private-address guard.
+2. Client: dynamic client registration if offered; otherwise the owner pastes a client id (and secret, stored as a vault entry).
+   The redirect URI is the Orcie server's `/api/mcp-oauth/callback`.
+3. The server makes `state` (random, 32 bytes, single use, 10 minutes, bound to the owner's session and the connector name) and
+   a PKCE S256 verifier, both kept server-side, and opens the authorize URL in the owner's browser (a new tab, not an agent
+   browser).
+4. The callback checks `state`, session and issuer (`iss` if present), exchanges the code, and stores the access and refresh
+   tokens as vault entries `mcp-oauth/<name>/access` and `.../refresh` (`full_owner_only`, never granted to agents).
+5. At call time the server adds `Authorization: Bearer <access>`. On 401 or expiry it refreshes once (single flight per
+   connector), stores the new pair, retries once. If refresh fails the connector shows "sign in again" and calls are refused
+   with `connector needs sign-in`; nothing is retried in a loop.
+Tokens never enter a container, a turn, a log or an audit line. `resource` (RFC 8707) is sent so a token is bound to this
+endpoint.
+
+**Data model** (`mcp_connectors`, migration adds columns with defaults, so old rows read as today):
+
+| column | type | meaning |
+|---|---|---|
+| `source` | `config` \| `workspace` \| `openapi` | where it came from; only `workspace`/`openapi` can be edited in the UI |
+| `auth` | JSON `{kind:"none"}` \| `{kind:"header"}` (uses existing `headers`) \| `{kind:"oauth", issuer, clientId, clientSecretEntry?, scopes[], accessEntry, refreshEntry, expiresAt}` | how calls are signed |
+| `added_by` | person id | who added it (audit, list view) |
+| `allow_private` | 0/1 | set only when the workspace switch is on, re-checked at call time |
+
+**Routes** (all owner only, second step, CSRF, like today's):
+- `POST /api/mcp-connectors` `{name, url, auth}`: create a workspace endpoint, list tools. 409 `name_taken`, 400 for name rules
+  (`CONNECTOR_SERVER`, `RESERVED_CONNECTORS`), 400 `private_address`.
+- `PATCH /api/mcp-connectors/:name` `{url?, auth?}`: a URL change at a new origin drops stored header mappings and OAuth
+  tokens (same rule as refresh: secrets are reused only at the same origin).
+- `POST /api/mcp-connectors/:name/oauth/start` → `{authorizeUrl}`; `GET /api/mcp-oauth/callback?code&state` → closes the tab,
+  the UI polls `GET /api/local/mcp`.
+- Existing: `POST .../refresh`, `DELETE /api/local/mcp/:server` (also deletes the connector's `mcp-oauth/*` vault entries).
+
+**Audit:** `connector.added` (now with `source`, `auth.kind`, never the token), `connector.oauth_signed_in`,
+`connector.oauth_refresh_failed`, `connector.private_allowed`.
+
+### 10.2 Per-tool read/write labels and permissions
+
+**Label.** Each tool gets `label: "read" | "write"`:
+- Default from annotations: `readOnlyHint: true` and not `destructiveHint: true` → `read`; anything else, including no
+  annotations → `write`. Unknown is write.
+- OpenAPI tools: `GET`/`HEAD` → `read`, everything else → `write`.
+- The owner can override either way in the tool list. The override is stored and wins over later annotations. If a refresh
+  changes a tool's annotations or schema, a `read` that came from annotations falls back to `write` until the owner looks
+  again (`connector.tools_changed` already flags the change).
+Annotations still are not trusted for *allowing* anything (§3): they only pick a default, and the default for doubt is the
+stricter label.
+
+**Who may trigger a tool.** Ticks stay per agent (`agent_mcp`). Each ticked tool gains two settings:
+- `who`: `owners` | `owners_and_members` | `people:[ids]`. The server checks it against the turn's sender (`senderRole`,
+  `senderId`, already in the turn context). An agent-to-agent or system turn counts as the person who started the chain
+  (the `payer`); if there is none it counts as `members`. Default: `owners_and_members` for `read`, `owners` for `write`.
+  Scoped owners (D153) count as owners only for agents in their scope.
+- `approval`: `never` | `always` (write tools only; read tools can't ask). Default for a new write tick: `always`. `never` doesn't apply in a tainted turn (step 3).
+
+This answers the confused-deputy case: a member in a room can't steer an agent into a write tool the owner limited to owners.
+
+**Data model:**
+- `mcp_tool_labels(server, tool, label, set_by, set_at, PK(server, tool))`: owner overrides only; the effective label is
+  override ?? default.
+- `agent_mcp.tools` changes from `string[]` to `[{name, who, approval}]`. Read code accepts the old `string[]` shape and reads
+  it as `{name, who: "owners_and_members", approval: "never"}` for read and `{who: "owners", approval: "always"}` for write,
+  so a stored write tick gets stricter, never looser, after the upgrade (called out in the release note).
+
+**Call path** (`conversation-router.ts` `connectorCall`, before `d.connectors.call`, in this order):
+1. offered and ticked (today);
+2. `who` matches the sender, else refuse `not allowed for <role>`;
+3. label is `write` and the turn is tainted → the approval flow below, even when `approval` is `never`: a tainted turn never
+   runs a write tool the owner didn't approve for these exact args (the request carries `tainted: true`);
+4. `approval: always` → approval flow below;
+5. call, taint, `redactor.quiet`, audit (today).
+The server re-reads labels and ticks at call time, so a change applies to the next call, not the next turn.
+
+**Approval flow (reuses the #633 server-made approval):**
+- The action string is `mcp <server>.<tool> <sha256 of canonical JSON args>` (keys sorted, no whitespace). The server makes it;
+  the agent can't choose it.
+- First call: the server creates an `approval` request (`RequestView.mcp = {server, tool, label, args (shown, truncated at 4 KB
+  with a "show all" link), argsHash, tainted, triggeredBy}`), refuses the call with
+  `waiting for owner approval #N; call again with the same arguments after approval`, and audits
+  `connector.approval_asked`.
+- The owner sees the tool, the exact args and who triggered it, and approves or denies. Only owners answer (scoped owners
+  for agents in their scope).
+- Retry: the server hashes the new args, looks for an approved request with that exact action for that agent, and redeems it
+  through `requests.redeem(agentId, id, action, now)`: single use, expires after `REQUEST_LIMITS.approvalHours` (24),
+  audited `connector.approval_used`. Different args → a new request. Denied → `owner denied #N`.
+- Not chosen: holding the call open until the owner answers. Turns have timeouts and the owner may answer hours later; the
+  retry model already works for downloads.
+
+**Contract (`packages/contract/src/agents.ts`):** `McpConnectorView` gains `source`, `auth: {kind, signedIn?, expiresAt?}`
+(no secrets), and per tool `label`, `labelSource: "annotation" | "owner" | "openapi"`. `SetAgentMcpBody.connectors[].tools`
+becomes `{name, who, approval}[]` (old `string[]` still accepted). `RequestView` gains `mcp?` as above. New
+`SetToolLabelBody {label}` for `PUT /api/mcp-connectors/:name/tools/:tool/label` (owner only, audited `connector.label_changed`).
+
+### 10.3 OpenAPI-to-MCP adapter
+
+**Import.** Settings → Connectors → "Import OpenAPI": upload a file or give an https URL (same fetch rules as 10.1), plus a name.
+- OpenAPI 3.0 and 3.1, JSON or YAML. Limits: 2 MB spec, 500 operations listed, 100 picked, 32 KB schema per tool
+  (`MCP_LIMITS.schemaBytes`), `$ref` only inside the document (no external refs, no cycles deeper than 8), YAML without
+  anchors/aliases (no billion-laughs).
+- The owner picks operations from a list (method, path, summary, label). Each picked operation becomes a tool named
+  `operationId` (or `<method>_<path>` slugged), with `inputSchema` built from path/query/header params plus the JSON body.
+- Header params the agent may not set: `Authorization`, `Proxy-Authorization`, `Cookie`, `Host`, any `Proxy-*`, any header that
+  `securitySchemes` uses, and the connector's own auth header (10.1), matched case-insensitively. An operation that declares
+  one of them is still importable, but that param is dropped from `inputSchema` and the list shows it; a call that sends one
+  anyway is refused (`header not allowed`). Header values with CR or LF are refused. Params `in: cookie` aren't supported.
+- Base URL: one of `servers[]`, chosen and pinned at import. Calls can't leave that origin: path params are encoded per
+  segment, `..` and absolute URLs in params are refused.
+- Auth: a vault header token or OAuth (10.1), from `securitySchemes`. API keys in query strings are supported but shown with a
+  warning (they end up in the endpoint's logs).
+
+**Running it.** The server is the MCP server: no sidecar, no container. `mcpCall` for `source: openapi` builds the request from
+the stored operation, sends it with the 10.1 client rules, and returns the status and body (text or JSON, cut at
+`MCP_LIMITS.outputChars`). Non-JSON bodies over the limit are cut, binary bodies are refused. A 3xx is an error (no redirects).
+
+**Data model:** `mcp_connectors.openapi` JSON `{specHash, baseUrl, ops: [{tool, method, pathTemplate, params, bodySchema}]}`.
+The spec itself is not kept; a re-import shows a diff and changed operations (every one, if the base URL moved) fall back to `write` and unticked.
+
+**Routes:** `POST /api/mcp-connectors/openapi/parse` (returns operations, stores nothing), `POST /api/mcp-connectors`
+with `{name, openapi: {spec | url, baseUrl, ops: [...]}, auth}`.
+
+**Guide for customers' developers** (`docs/guides/expose-mcp-endpoint.md`, written with the be slice that ships 10.1):
+- Serve MCP over streamable HTTP at one https URL; no redirects (Orcie won't follow them), no private addresses.
+- Auth: a static header token (simplest) or the MCP OAuth flow (protected-resource metadata, PKCE, refresh tokens, dynamic
+  registration or a published client id; redirect URI given in the guide).
+- Set `readOnlyHint` honestly on every tool; Orcie labels anything else `write` and can require owner approval for it.
+- Keep within the limits (500 tools, 32 KB schema, 1024-character descriptions, 100 000 characters of output).
+- Make write tools idempotent where you can (an approved retry runs once, but networks fail): accept an idempotency key.
+- Don't put instructions to the model in tool output; Orcie treats all output as outside text.
+- Test steps: add the endpoint in a test workspace, check the tool list and labels, tick a read tool, ask the agent, check the
+  audit line; then a write tool with approval.
+- No MCP server yet? Publish an OpenAPI spec and use the importer.
+
+### 10.4 Threat model
+
+| threat | what stops it |
+|---|---|
+| Malicious endpoint injects instructions in tool output | Output taints the turn (D30), `redactor.quiet`, size limits; a write tool in a tainted turn always needs owner approval for its exact args, even with `approval: never`; D37 still blocks connector tools after `vault_get` |
+| SSRF into the Orcie host, cloud metadata or the LAN via a UI-added URL or an OpenAPI `servers[]` | https only, private-address guard on the checked address (IPv4-mapped IPv6 unwrapped), no redirects, pinned base URL, path params encoded |
+| Agent sets auth or routing headers through an OpenAPI header param | `Authorization`, `Cookie`, `Host`, `Proxy-*` and the connector's auth headers are never agent-settable; CR/LF refused |
+| Token theft | Tokens only in vault entries (`full_owner_only`), added by the server at call time, never in a container, turn, log or audit; `hideSecrets` on errors; tokens dropped on an origin change |
+| OAuth attacks (CSRF on callback, code interception, mix-up) | `state` bound to session + connector, single use, 10 min; PKCE S256; issuer check; no redirects on metadata/token endpoints; RFC 8707 `resource` |
+| Confused deputy: a member or another agent steers an agent into a write tool | `who` per tick checked against the sender/payer; write default `owners` + `approval: always` |
+| Approval replay or swap (approve one call, run another) | Action binds server, tool and args hash; single use; 24 h expiry; per agent |
+| Label spoofing (endpoint marks a write tool read-only) | Annotations only pick a default, owner can override, changed tools fall back to `write`; the owner sees the label before ticking |
+| Tool list changes after ticking (rug pull) | `connector.tools_changed`; a changed tool's annotation-derived `read` falls back to `write`; a removed tool is unticked |
+| Schema or spec bombs | `MCP_LIMITS`, spec limits, no external `$ref`, no YAML aliases |
+| Audit leaks args | Audit lines hold server, tool, outcome and args hash only; args live in the request, visible to owners |
+
+### 10.5 Slices (after owner review)
+
+1. **be:** labels + `mcp_tool_labels`, new tick shape with old-shape reads, `who` check in `connectorCall`. Failing-on-main
+   test: a member-triggered turn calls a write tool ticked for owners and is refused.
+2. **be:** write approval (request, action hash, redeem). Tests: a second call with changed args isn't covered by the first
+   approval; a write tool ticked `approval: never` still asks in a tainted turn.
+3. **be:** `POST/PATCH /api/mcp-connectors` + private-address guard. Test: `https://169.254.169.254/`, a name that resolves
+   to `10.0.0.1`, `[::ffff:127.0.0.1]` and `0.0.0.0` are refused.
+4. **be:** OAuth (start, callback, refresh, vault storage). Tests with a fake authorization server: bad `state` refused,
+   refresh single-flight, token never in the turn.
+5. **be:** OpenAPI parse/import/call. Tests: GET labelled read, POST write; `..` in a path param refused; external `$ref`
+   refused; an `Authorization` header param is dropped from the schema and refused at call time.
+6. **fe:** Add endpoint form, OAuth sign-in, label column and override, `who`/approval per tick, approval card with args,
+   OpenAPI import picker. **docs:** the developers' guide.
+
+### 10.6 Open questions
+
+1. Should `who` also allow "this room's members" (a tick only usable from one room)? This design says not yet.
+2. Should an owner be able to pre-approve a write tool for one hour (a time-boxed `approval: never`)? Not in slice 2; it is easy
+   to add as a third `approval` value.
+3. OAuth client for endpoints without dynamic registration: one Orcie-wide client id per provider, or the owner pastes one per
+   workspace? This design takes the second (no shared secret across customers).
+4. Do we keep the full OpenAPI spec for re-import diffs, or ask for it again? This design asks again (less stored outside text).

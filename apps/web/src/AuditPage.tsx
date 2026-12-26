@@ -2,7 +2,7 @@
 // Adapted under D38 from the earlier Orcie audit view: plain JSX and CSS classes only. `detail` is shown as text, never markup.
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useFocusOnOpen } from "./focusOnOpen";
-import { SignedOutError, type Api } from "./api";
+import { ApiError, SignedOutError, type Api } from "./api";
 import type { AuditEntry } from "./contract";
 import { ago } from "./relativeTime";
 import { rowTitle } from "./PasswordsPage";
@@ -28,6 +28,16 @@ export const AUDIT_AREAS: readonly { id: string; label: TKey }[] = [
   { id: "browser.", label: "audit.area.browser" },
   { id: "model.", label: "audit.area.model" },
 ];
+/**
+ * 1317 decision 6 [automapal-orcie-frontend]: a scoped owner reads only rows about agents in their scope. People, invites,
+ * secrets, the vault and install-wide events stay hidden, so their filters are not offered and such a row is never shown.
+ */
+export const SCOPED_HIDDEN_AREAS: ReadonlySet<string> = new Set(["person.", "session.", "2fa.", "google."]);
+// The same prefixes the server leaves out for a scoped owner (#1351's SCOPED_AUDIT_HIDDEN, with #1359's codehost.), plus Google sign-in and install-wide kinds.
+const SCOPED_HIDDEN_KINDS = /^(?:(?:person|session|2fa|google|signin|vault|invite|access|password|owner|settings|pause|member_dm|grant|member|codehost)\.|secret|external\.(?:token_|link_code))/;
+/** A row a scoped owner may read: about an agent (install-wide rows name none), and not about people, sign-in, secrets or the vault. */
+export function scopedRow(e: { kind: string; agentId?: string | null }): boolean { return !!e.agentId && !SCOPED_HIDDEN_KINDS.test(e.kind); }
+
 /** #1007: model calls are many and are not changes; "Everything" leaves them out, and they have their own area. */
 export const AUDIT_ALL_EXCLUDES = "model.";
 
@@ -109,7 +119,7 @@ export function isWarning(kind: string): boolean {
   return /(refused|failed|locked|unavailable)/.test(kind);
 }
 
-export function AuditPage({ api, agentName, conversationTitle, onOpenConversation, onSignedOut, onBack, toolCalls }: {
+export function AuditPage({ api, agentName, conversationTitle, onOpenConversation, onSignedOut, onBack, toolCalls, scoped = false }: {
   api: Api;
   agentName: (id: string) => string | undefined;
   conversationTitle: (id: string) => string | undefined;
@@ -118,6 +128,8 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   onBack?: (() => void) | undefined;
   /** The tool-call feed (U11), shown on its own tab. */
   toolCalls?: ReactNode;
+  /** 1317 decision 6: an owner with a scope sees only their agents' rows, and no people, vault or install-wide filters. */
+  scoped?: boolean;
 }) {
   const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
@@ -127,6 +139,9 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  /** The server refused the log (403/404): a read-only notice, not an error to retry. */
+  const [closed, setClosed] = useState(false);
+  const areas = scoped ? AUDIT_AREAS.filter((a) => !SCOPED_HIDDEN_AREAS.has(a.id)) : AUDIT_AREAS;
   const [extra, setExtra] = useState<ExtraNames>({ vault: new Map(), requests: new Map(), people: new Map(), retired: new Map() });
 
   // Names for ids the audit details mention: vault entries, requests, people and laid-off agents. Best effort: a route that
@@ -137,16 +152,17 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       if (typeof call !== "function") return;
       Promise.resolve().then(call).then((value) => { if (live) apply(value); }).catch(() => undefined);
     };
-    load(typeof api.vaultList === "function" ? () => api.vaultList() : undefined,
+    // A scoped owner may not read the vault or People, and their rows are hidden anyway: no names to fetch.
+    load(!scoped && typeof api.vaultList === "function" ? () => api.vaultList() : undefined,
       (list) => setExtra((old) => ({ ...old, vault: new Map(list.filter((e) => typeof e.id === "string").map((e) => [e.id, rowTitle(e)])) })));
     load(typeof api.requests === "function" ? () => api.requests({ state: "all" }) : undefined,
       (r) => setExtra((old) => ({ ...old, requests: new Map(r.requests.filter((q) => typeof q.id === "number" && typeof q.title === "string").map((q) => [q.id, q.title])) })));
-    load(typeof api.people === "function" ? () => api.people() : undefined,
+    load(!scoped && typeof api.people === "function" ? () => api.people() : undefined,
       (list) => setExtra((old) => ({ ...old, people: new Map(list.flatMap((p) => p && typeof p.id === "string" ? (() => { const n = (p.displayName || p.email || "").trim(); return n ? [[p.id, n] as const] : []; })() : [])) })));
     load(typeof api.retiredAgents === "function" ? () => api.retiredAgents() : undefined,
       (list) => setExtra((old) => ({ ...old, retired: new Map(list.filter((a) => typeof a.id === "string" && typeof a.name === "string").map((a) => [a.id, a.name])) })));
     return () => { live = false; };
-  }, [api]);
+  }, [api, scoped]);
   const names: DetailNames = {
     agent: (id) => agentName(id) ?? extra.retired.get(id),
     room: (id) => conversationTitle(id),
@@ -158,21 +174,30 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   // #196: only the newest read may fill the list, so a filter picked while another area (or an older page) is still loading
   // never shows that other area's rows under the filter that is on.
   const seq = useRef(0);
+  // QA-1: Load older reads before the last row the server sent, not the last one shown, so a page whose rows are all
+  // hidden from a scoped owner still moves the list back.
+  const cursor = useRef<number | undefined>(undefined);
   const load = useCallback(async (kind: string, before: number | undefined): Promise<readonly AuditEntry[] | undefined> => {
     const mine = ++seq.current;
     setLoading(true); setError(undefined);
     try {
       const page = await api.audit({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(kind ? { kind } : { exclude: AUDIT_ALL_EXCLUDES }) });
       if (mine !== seq.current) return undefined;
-      setEntries((old) => (before === undefined ? page : [...old, ...page.filter((e) => !old.some((o) => o.id === e.id))]));
+      setClosed(false);
+      if (page.length > 0) cursor.current = page[page.length - 1]!.id;
+      else if (before === undefined) cursor.current = undefined;
+      const rows = scoped ? page.filter(scopedRow) : page;
+      setEntries((old) => (before === undefined ? rows : [...old, ...rows.filter((e) => !old.some((o) => o.id === e.id))]));
       setMore(page.length === PAGE);
       return page;
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return undefined; }
-      if (mine === seq.current) setError(t("audit.loadError"));
+      if (mine !== seq.current) return undefined;
+      if (e instanceof ApiError && (e.status === 403 || e.status === 404)) { setClosed(true); setEntries([]); setMore(false); return undefined; }
+      setError(t("audit.loadError"));
       return undefined;
     } finally { if (mine === seq.current) setLoading(false); }
-  }, [api, onSignedOut]);
+  }, [api, onSignedOut, scoped]);
 
   useEffect(() => { void load(area, undefined); }, [area, load]);
 
@@ -193,11 +218,19 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   const moreRef = useRef<HTMLButtonElement>(null);
   const firstNewRef = useRef<HTMLLIElement>(null);
   const [firstNew, setFirstNew] = useState<number | undefined>(undefined);
+  // #331 [automapal-orcie-fe-2]: a second press before `loading` re-renders asks for nothing (it would also drop the
+  // first read as stale). A last page with no new rows still takes the button away, so focus goes to the last row then.
+  const olderNow = useRef(false);
   const loadOlder = () => {
-    if (loading) return;
+    if (loading || olderNow.current) return;
+    olderNow.current = true;
     const seen = new Set(entries.map((e) => e.id));
+    const last = entries[entries.length - 1]?.id;
     setFirstNew(undefined);
-    void load(area, entries[entries.length - 1]?.id).then((page) => setFirstNew(page?.find((e) => !seen.has(e.id))?.id));
+    void load(area, cursor.current ?? last).then((page) => {
+      olderNow.current = false;
+      if (page) setFirstNew(page.find((e) => !seen.has(e.id))?.id ?? last);
+    });
   };
   useEffect(() => {
     if (firstNew !== undefined && !moreRef.current) firstNewRef.current?.focus();
@@ -220,16 +253,17 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
           link reads the same in many rows, so it is described by what happened. */}
       <div {...(toolCalls ? { role: "tabpanel", id: `${ids}-panel`, "aria-labelledby": `${ids}-tab-${tab}` } : {})} className="audit-panel" data-testid="audit-panel" aria-busy={loading || undefined}>
       {tab === "calls" && toolCalls ? toolCalls : <>
-      <p className="admin-sub page-lead">{tr("audit.lead")}</p>
+      <p className="admin-sub page-lead">{tr(scoped ? "audit.leadScoped" : "audit.lead")}</p>
+      {closed ? <p className="admin-note" role="status" data-testid="audit-closed">{tr("audit.closed")}</p> : <>
       <div className="audit-filters" role="group" aria-label={tr("audit.show")}>
-        {AUDIT_AREAS.map((a) => (
+        {areas.map((a) => (
           <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => { setFirstNew(undefined); setArea(a.id); }}>{tr(a.label)}</button>
         ))}
       </div>
       {/* #196: what the list now shows, said once after a filter or Load older (the error has its own alert). */}
-      <p className="sr-only" role="status" data-testid="audit-status">{loading || error ? "" : entries.length === 0 ? tr("audit.empty") : tr("audit.shown", { count: entries.length })}</p>
+      <p className="sr-only" role="status" data-testid="audit-status">{loading || error ? "" : entries.length === 0 ? tr(more ? "audit.emptyMore" : "audit.empty") : tr("audit.shown", { count: entries.length })}</p>
       {error ? <p className="error" role="alert" id={`${ids}-error`} data-testid="audit-error">{error}</p> : null}
-      {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="audit-empty">{tr("audit.empty")}</p> : null}
+      {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="audit-empty">{tr(more ? "audit.emptyMore" : "audit.empty")}</p> : null}
       <ol className="audit-list">
         {entries.map((e) => {
           const agent = e.agentId ? names.agent(e.agentId) ?? tr("audit.deleted") : undefined;
@@ -255,29 +289,51 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       ) : null}
       {loading && entries.length === 0 ? <p className="admin-note">{tr("common.loading")}</p> : null}
       </>}
+      </>}
       </div>
     </section>
   );
 }
 
 // Profile changes arrive as "fields: role, org.team, …" (server field names); the page says them the way the forms do.
+// [automapal-orcie-fe-3] #402: every token the server's writers can put there has words (PATCH /api/agents/:id, HR's org
+// change with its " (by HR)" tail, the D62 default); an unknown one reads "another setting", never a raw or dotted key.
 const FIELD_WORDS: Readonly<Record<string, TKey>> = {
   "role": "audit.field.role",
   "description": "audit.field.description",
   "instructions": "audit.field.instructions",
+  "skills": "audit.field.skills",
+  "startingMemory": "audit.field.startingMemory",
   "org.team": "audit.field.org.team",
   "org.manager": "audit.field.org.manager",
+  "org.managerPerson": "audit.field.org.managerPerson",
   "org.responsibilities": "audit.field.org.responsibilities",
   "web=true": "audit.field.web=true",
   "web=false": "audit.field.web=false",
   "browser=true": "audit.field.browser=true",
   "browser=false": "audit.field.browser=false",
+  "sharedRooms=true": "audit.field.sharedRooms=true",
+  "sharedRooms=false": "audit.field.sharedRooms=false",
 };
+const BY_HR = " (by HR)";
+const D62_DEFAULT = " (D62 default)";
+function fieldWord(f: string): string {
+  // "left r_1 r_2": the shared rooms the agent left when it was kept out of them.
+  if (f.startsWith("left ")) return t("audit.field.leftRooms", { count: f.slice(5).split(" ").filter(Boolean).length });
+  const key = Object.prototype.hasOwnProperty.call(FIELD_WORDS, f) ? FIELD_WORDS[f] : undefined;
+  return key ? t(key) : t("audit.field.other");
+}
 export function detailWords(kind: string, detail: string): string {
-  if (kind !== "agent.profile_changed" || !detail.startsWith("fields: ")) return detail;
-  const names = detail.slice("fields: ".length).split(",").map((f) => f.trim()).filter((f) => f && f !== "none");
-  const word = (f: string) => { const key = Object.prototype.hasOwnProperty.call(FIELD_WORDS, f) ? FIELD_WORDS[f] : undefined; return key ? t(key) : f; };
-  return names.length === 0 ? t("audit.nothingChanged") : t("audit.changed", { fields: names.map(word).join(t("audit.listSep")) });
+  if (kind !== "agent.profile_changed") return detail;
+  let list: string;
+  let tail = "";
+  if (detail.startsWith("fields: ")) list = detail.slice("fields: ".length);
+  else if (detail.endsWith(D62_DEFAULT)) { list = detail.slice(0, -D62_DEFAULT.length); tail = t("audit.byDefault"); }
+  else return detail;
+  if (list.endsWith(BY_HR)) { list = list.slice(0, -BY_HR.length); tail = t("audit.byHr"); }
+  const names = list.split(",").map((f) => f.trim()).filter((f) => f && f !== "none");
+  if (names.length === 0) return t("audit.nothingChanged") + tail;
+  return t("audit.changed", { fields: [...new Set(names.map(fieldWord))].join(t("audit.listSep")) }) + tail;
 }
 
 
@@ -517,7 +573,7 @@ function applyVault(parts: readonly DetailPart[], names: DetailNames): DetailPar
  */
 export function detailParts(kind: string, detail: string, names: DetailNames = NO_NAMES): DetailPart[] {
   if (kind.startsWith("browser.download_")) detail = downloadSizes(kind, detail);
-  if (kind === "agent.profile_changed" && detail.startsWith("fields: ")) return plain(detailWords(kind, detail));
+  if (kind === "agent.profile_changed") { const words = detailWords(kind, detail); if (words !== detail) return plain(words); }
   let parts: DetailPart[] = structuredParts(kind, detail, names) ?? plain(detail);
   if (kind === "vault.refused") {
     parts = applyPattern(parts, /\b(member|co-owner) (p_[A-Za-z0-9_-]+)\b/, (m) => [{ text: `${m[1]} ` }, named(m[2]!, names.person(m[2]!))]);

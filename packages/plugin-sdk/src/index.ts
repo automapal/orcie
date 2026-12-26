@@ -1,0 +1,20 @@
+// @orcie/plugin-sdk (#1440, docs/design/plugin-host.md §10.1): what a plugin author and the Orcie host share. The types and
+// limits come from @orcie/contract; the checks live here so `orcie-plugin check` and the server's upload run the same code.
+// [automapal-orcie-be]
+export {
+  PLUGIN_MANIFEST_FILE, PLUGIN_SIGNATURE_SUFFIX, PLUGIN_ID, PLUGIN_ID_MIN, PLUGIN_ID_MAX, PLUGIN_PORT_ID, PLUGIN_CHANNEL_ID,
+  PLUGIN_CHANNEL_SEPARATOR, pluginChannelId, PLUGIN_API_VERSION, PLUGIN_RUNTIMES, PLUGIN_PEOPLE_GRANTS, PLUGIN_LIMITS,
+  PLUGIN_SECRET_NAME, PLUGIN_HOOK_PATH, PLUGIN_KEY_LIST_TYP, pluginAuthorMessage, pluginOrcieMessage,
+  type PluginRuntime, type PluginPeopleGrant, type PluginPortEntry, type PluginNotifyEntry, type PluginHookEntry, type PluginPorts,
+  type PluginSecretSlot, type PluginManifest, type PluginSignatureFile, type PluginBadge, type PluginGrants, type PluginNotice,
+  type PluginHostCalls, type PluginPluginCalls, type PluginHostMethod, type PluginPluginMethod,
+} from "@orcie/contract";
+export { validateManifest, manifestPorts, isNetHost, type ManifestCheck, type ManifestProblem } from "./manifest.js";
+export { isSemver, parseApiRange, apiSatisfies, type ApiRange } from "./semver.js";
+export { safePath } from "./paths.js";
+export { readTar, type PackageFile, type TarRead, type TarRefusal } from "./tar.js";
+export {
+  verifyPackageSignatures, signPackage, countersignPackage, parseSignatureFile, encodeSignatureFile, sha256Hex,
+  ed25519PublicKey, ed25519Raw, type OrciePluginKey, type SignatureCheck,
+} from "./signature.js";
+export { checkPackage, type CheckOptions, type CheckedPackage, type PackageCheck, type RefusedPackage } from "./package.js";

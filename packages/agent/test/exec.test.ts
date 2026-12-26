@@ -1,10 +1,11 @@
-import { mkdtempSync, existsSync } from "node:fs";
+import { mkdtempSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { execEnv, runExec } from "../src/exec.js";
 
 const ws = mkdtempSync(join(tmpdir(), "exec-"));
+afterAll(() => rmSync(ws, { recursive: true, force: true })); // lead #428 [automapal-orcie-be-4]
 const run = (command: string, extra: Record<string, unknown> = {}, maxOut?: number) => runExec({ command, ...extra }, { cwd: ws, env: execEnv({ PATH: process.env["PATH"], CLAUDE_CODE_OAUTH_TOKEN: "secret", OPENAI_API_KEY: "secret" }, ws), ...(maxOut ? { maxOut } : {}) });
 
 describe("exec, the one-shot command tool (row P, ruling (c))", () => {

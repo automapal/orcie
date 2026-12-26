@@ -1,7 +1,7 @@
 // Autostart at login and the watchdog (docs/GAPS.md, Setup rows; the old Orcie's scripts/watchdog.sh, which had to be started
 // by hand in tmux). `orcie watch` keeps this install's server up; `orcie autostart on` has macOS run it at login, and again if
 // it ever exits (launchd KeepAlive). Side effects go through `Deps` and `AutostartDeps`, so the flows are tested with fakes.
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { down, imagesBuilding, namespaceFor, readPid, readSettings, stoppedMark, up, type Deps } from "./ops.js";
 import { runningAsBinary } from "./self-spawn.js";
@@ -315,12 +315,26 @@ export async function watch(d: Deps, o: WatchOptions = {}): Promise<number> {
 
 /**
  * The launcher's own path as given in ORCIE_LAUNCHER, when it is a file that exists. In the single executable (#643) the
- * launcher is the binary itself (`binary`, its path): it takes the same commands, and there is no wrapper next to it.
+ * launcher is the binary itself (`binary`, its path): it takes the same commands. But install.sh's wrapper (ORCIE_LAUNCHER,
+ * `exec "DIR/releases/X.Y.Z/orcie" "$@"`) is kept when it runs this very binary: an upgrade points it at the next release, so
+ * the units run it. With the binary in the unit, `orcie upgrade`'s restart started the old release again (commander's
+ * --server run on dbd276b0: the server still ran releases/9.9.9/orcie after upgrading to 9.9.10). [automapal-orcie-be-4]
  */
 export function launcherFrom(env: NodeJS.ProcessEnv, root: string, os: NodeJS.Platform | string = process.platform,
   binary: string | undefined = runningAsBinary() ? process.execPath : undefined): string {
-  if (binary) return binary;
   const l = env["ORCIE_LAUNCHER"];
+  if (binary) {
+    // install.sh writes $dest unresolved, while process.execPath is resolved: compare real paths,
+    // so a symlink anywhere in the install path still finds the wrapper.
+    const real = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
+    let text = "";
+    try { if (l && l !== binary) text = readFileSync(l, "utf8"); } catch { /* no wrapper: the binary */ }
+    const runs = text.startsWith("#!") && text.split("\n").some((line) => {
+      const m = /^exec "(.+)" "\$@"$/.exec(line);
+      return m !== null && (m[1] === binary || real(m[1]!) === real(binary));
+    });
+    return runs ? l! : binary;
+  }
   if (l && existsSync(l)) { try { if (readFileSync(l, "utf8").startsWith("#!")) return l; } catch { /* fall through */ } }
   // Windows has no bash: its launcher is the Node entry point (D121), run by launcherSpawn.
   return os === "win32" ? join(root, "bin", "orcie.cjs") : join(root, "orcie");

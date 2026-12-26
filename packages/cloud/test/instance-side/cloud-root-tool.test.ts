@@ -2,11 +2,11 @@
 // list per day. Checked end to end against the real cloud: the upload body goes into packages/cloud's KeyStore.importRun,
 // and every list passes the instance's own verifyKeyList. Seeds never reach stdout, stderr or the Mac's files.
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createPrivateKey, createPublicKey } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { verifyKeyList } from "../public.js";
 import { KeyStore } from "../../src/keystore.js";
 import { newWrappingKey } from "../../src/seal.js";
@@ -22,8 +22,23 @@ let dirs: string[] = [];
 afterEach(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); dirs = []; });
 // The tool refuses any folder under /data (an agent's storage), and the dev container's TMPDIR is /data/tmp (its /tmp is noexec);
 // the key folders only hold files, so they go to /tmp there. Otherwise every case failed on `init` in local CI [automapal-orcie-be-2].
-const tmpBase = /^\/data(\/|$)/.test(tmpdir()) ? "/tmp" : tmpdir();
-const fresh = () => { const d = realpathSync(mkdtempSync(join(tmpBase, "orcie-root-"))); dirs.push(d); return d; };
+// A small /tmp fills up, so ORCIE_TEST_KEY_TMP picks another base (outside /data and outside a git work tree) [automapal-orcie-be].
+const underData = (p: string) => /^\/data(\/|$)/.test(p);
+const override = process.env.ORCIE_TEST_KEY_TMP?.trim();
+const tmpBase = override ? resolve(override) : underData(tmpdir()) ? "/tmp" : tmpdir();
+const MIN_FREE_MB = 8;
+let runDir = "";
+beforeAll(() => {
+  if (underData(tmpBase)) throw new Error(`ORCIE_TEST_KEY_TMP=${tmpBase} is under /data, which tools/cloud-root.mjs refuses; pick a folder outside /data`);
+  mkdirSync(tmpBase, { recursive: true });
+  const f = statfsSync(tmpBase);
+  const freeMb = Math.floor((Number(f.bavail) * Number(f.bsize)) / 2 ** 20);
+  if (freeMb < MIN_FREE_MB) throw new Error(`cloud-root-tool needs ${MIN_FREE_MB} MB in ${tmpBase} for its key folders but it has ${freeMb} MB free; free space there or set ORCIE_TEST_KEY_TMP to a folder outside /data`);
+  runDir = realpathSync(mkdtempSync(join(tmpBase, "orcie-root-")));
+});
+// Every key folder lives under one per-run folder, so afterAll removes everything this file made, even after a crash in a case.
+afterAll(() => { if (runDir) rmSync(runDir, { recursive: true, force: true }); });
+const fresh = () => { const d = mkdtempSync(join(runDir, "k-")); dirs.push(d); return d; };
 const tool = (d: string, ...args: string[]) => spawnSync(process.execPath, [TOOL, ...args], { env: { ...process.env, ORCIE_CLOUD_ROOT_DIR: join(d, "mac") }, encoding: "utf8" });
 const now = () => Math.floor(Date.now() / 1000);
 

@@ -38,8 +38,18 @@ export function proposalErrorText(e: unknown): string {
   return tKey("proposals.err.generic");
 }
 
-export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut, onApplied }: {
+/** The server refused a manager's reject because the member cannot post (D125 `cannot_send`): the page turns read-only. */
+export function isCannotSend(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 403 && e.code === "cannot_send";
+}
+
+export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut, onApplied, manager = false, readOnly = false }: {
   api: Api; agentId: string; onSignedOut: () => void;
+  /** #1324 [automapal-orcie-fe-2]: a member who manages this agent (D125). They read history and proposals and may reject a
+   *  held proposal; approve and revert stay the owner's, so those buttons are not shown. */
+  manager?: boolean;
+  /** The member cannot post (canSend false): nothing here is offered, the page says why. */
+  readOnly?: boolean;
   /** Bumps on every `proposal` stream event for this agent; the held list refetches without a reload. */
   proposalChanges?: number;
   /** A revert or approval changed the profile text (field set) or only history; the owner page reloads and clears stale copies. */
@@ -57,6 +67,9 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
   const busyNow = useRef(false);
   const [errorFor, setErrorFor] = useState<string | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
+  // A reject refused with 403 cannot_send turns the page read-only too, the same as a member who arrived without send rights.
+  const [refusedSend, setRefusedSend] = useState(false);
+  const viewOnly = manager && (readOnly || refusedSend);
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
   const applied = useRef(onApplied); applied.current = onApplied;
   // [automapal-orcie-fe] An approve or reject removes its row (and a revert re-renders the list), so focus could fall to <body>;
@@ -114,6 +127,7 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
       }
     } catch (e) {
       if (e instanceof SignedOutError) { signedOut.current(); return; }
+      if (manager && isCannotSend(e)) { setRefusedSend(true); focusNext.current = "note"; return; }
       setError(proposalErrorText(e)); setErrorFor(`${action}-${p.id}`); focusNext.current = "error";
     } finally { busyNow.current = false; setBusy(undefined); }
   }
@@ -127,14 +141,15 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
   return (
     <section className="self-edit-panel" data-testid="profile-history" aria-labelledby={`${panelId}-title`}>
       <h2 className="form-section" id={`${panelId}-title`}>{tr("profile.history.title")}</h2>
-      <p className="hint">{tr("profile.history.lead")}</p>
+      <p className="hint">{tr(manager ? "profile.history.managerLead" : "profile.history.lead")}</p>
       <p className="sr-only" role="status" data-testid="profile-history-status">{working}</p>
-      {notice ? <p className="notice" role="status" data-testid="profile-history-note" ref={noteEl} tabIndex={-1}>{notice}</p> : null}
+      {viewOnly ? <p className="notice" role="status" data-testid="profile-history-readonly" ref={noteEl} tabIndex={-1}>{tr("profile.history.readOnly")}</p> : null}
+      {notice && !viewOnly ? <p className="notice" role="status" data-testid="profile-history-note" ref={noteEl} tabIndex={-1}>{notice}</p> : null}
       {error ? <p className="error" role="alert" id={errorId} data-testid="profile-history-action-error" ref={errorEl} tabIndex={-1}>{error}</p> : null}
 
       <section className="self-edit-sub" data-testid="held-proposals" aria-labelledby={heldTitle}>
         <h3 id={heldTitle}>{tr("proposals.title")}</h3>
-        <p className="hint">{tr("proposals.lead")}</p>
+        <p className="hint">{tr(manager ? "proposals.managerLead" : "proposals.lead")}</p>
         {held === null ? <p className="hint" role="status" data-testid="held-proposals-loading">{tr("proposals.loading")}</p>
           : held === undefined ? <p className="error" role="alert" data-testid="held-proposals-error"><span id={`${heldTitle}-failed`}>{tr("proposals.failed")}</span>{" "}
             <button type="button" className="link" data-testid="held-proposals-retry" aria-describedby={`${heldTitle}-failed`} onClick={() => void loadProposals(true)}>{tr("common.retry")}</button></p>
@@ -157,14 +172,14 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
                       <div><span>{tr("profile.history.after")}</span><pre data-testid="held-proposal-to">{p.to === null ? tr("profile.history.none") : p.to}</pre></div>
                     </div>
                   </details>
-                  <div className="row self-edit-actions">
-                    <button type="button" data-testid="held-proposal-approve" data-id={p.id} aria-describedby={why(`approve-${p.id}`, `${heldTitle}-${i}`)} aria-disabled={busy !== undefined || undefined} onClick={() => void decide(p, "approve")}>
+                  {viewOnly ? null : <div className="row self-edit-actions">
+                    {manager ? null : <button type="button" data-testid="held-proposal-approve" data-id={p.id} aria-describedby={why(`approve-${p.id}`, `${heldTitle}-${i}`)} aria-disabled={busy !== undefined || undefined} onClick={() => void decide(p, "approve")}>
                       {busy === `approve-${p.id}` ? tr("proposals.approving") : tr("proposals.approve")}
-                    </button>
+                    </button>}
                     <button type="button" className="danger" data-testid="held-proposal-reject" data-id={p.id} aria-describedby={why(`reject-${p.id}`, `${heldTitle}-${i}`)} aria-disabled={busy !== undefined || undefined} onClick={() => void decide(p, "reject")}>
                       {busy === `reject-${p.id}` ? tr("proposals.rejecting") : tr("proposals.reject")}
                     </button>
-                  </div>
+                  </div>}
                 </li>
               ))}
             </ul>
@@ -195,12 +210,12 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
                       <div><span>{tr("profile.history.after")}</span><pre data-testid="profile-version-to">{v.to === null ? tr("profile.history.none") : v.to}</pre></div>
                     </div>
                   </details>
-                  <div className="row self-edit-actions">
+                  {manager ? null : <div className="row self-edit-actions">
                     <button type="button" data-testid="profile-revert" data-v={v.v} aria-disabled={busy !== undefined || undefined} aria-describedby={why(`revert-${v.v}`)}
                       aria-label={tr("profile.history.revertAria", { v: v.v })} onClick={() => void revert(v.v)}>
                       {busy === `revert-${v.v}` ? tr("profile.history.reverting") : tr("profile.history.revert")}
                     </button>
-                  </div>
+                  </div>}
                 </li>
               ))}
             </ul>

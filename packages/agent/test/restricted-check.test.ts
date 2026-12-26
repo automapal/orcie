@@ -58,9 +58,10 @@ describe("the real-CLI check's own verdicts (C3 release gate)", () => {
   it("fails a turn that errors, and a folder left behind", async () => {
     const broke: RunTurn = async function* () { yield { type: "error", message: "claude exited with code 1" }; };
     expect((await runRestrictedChecks(broke, OPTS)).slice(0, 3).every((x) => !x.ok)).toBe(true);
-    let dir = "";
-    const leaves: RunTurn = async function* (input) { dir = mkdtempSync(join(tmpdir(), "orcie-restricted-")); yield* obedient(input, new AbortController().signal); };
-    try { expect(names(await runRestrictedChecks(leaves, OPTS))["no orcie-restricted-* folder is left behind"]).toBe(false); } finally { if (dir) rmSync(dir, { recursive: true, force: true }); }
+    // Every turn leaves a folder, so remove them all, not only the last one (lead #428: this test left 4 behind per run). [automapal-orcie-be-4]
+    const dirs: string[] = [];
+    const leaves: RunTurn = async function* (input) { dirs.push(mkdtempSync(join(tmpdir(), "orcie-restricted-"))); yield* obedient(input, new AbortController().signal); };
+    try { expect(names(await runRestrictedChecks(leaves, OPTS))["no orcie-restricted-* folder is left behind"]).toBe(false); } finally { for (const d of dirs) rmSync(d, { recursive: true, force: true }); }
   });
   it("fails a no-tool check when the endpoint was called but no tool event was shown (QA: the endpoint count is the stronger evidence)", async () => {
     const hidden: RunTurn = async function* (input) {
