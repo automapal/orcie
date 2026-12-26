@@ -18,6 +18,12 @@ export interface ChannelView { readonly id: string; readonly label: string; read
 export interface Notifier {
   /** Adds a channel. Refuses a bad or repeated id, so two channels can never share one member's on/off. */
   register(ch: NotificationChannel): void;
+  /**
+   * #1440: removes a channel (a plugin was disabled or removed). After it, `notify` and `list` skip the channel and the same id can be
+   * registered again. Members' on/off choices are kept, so registering it again restores them; Remove drops them with
+   * `NotificationPrefs.forgetChannel`. False when no such channel.
+   */
+  unregister(id: string): boolean;
   /** The channels and whether each is on for this person. */
   list(personId: string): ChannelView[];
   /** Turns a channel on or off for this person; false when no such channel. */
@@ -60,6 +66,11 @@ export function createNotifier(deps: { prefs: NotificationPrefs; audit: AuditLog
       if (!CHANNEL_ID.test(ch.id)) throw new Error(`notification channel id "${ch.id}" must match ${CHANNEL_ID}`);
       if (channels.has(ch.id)) throw new Error(`notification channel "${ch.id}" is already registered`);
       channels.set(ch.id, ch);
+    },
+    unregister(id) {
+      if (!channels.delete(id)) return false;
+      for (const key of [...sent.keys()]) if (key.startsWith(`${id} `)) sent.delete(key);
+      return true;
     },
     list: (personId) => [...channels.values()].map((ch) => ({ id: ch.id, label: ch.label, on: isOn(personId, ch) })),
     setOn(personId, channelId, on) {
