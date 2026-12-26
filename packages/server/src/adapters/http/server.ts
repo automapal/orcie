@@ -7321,7 +7321,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                   if (reason) return send(res, 400, { error: "bad_request", code: "token_scope", reason });
                 }
                 const wasUnscoped = ce?.allowUnscoped === true;
-                const e = v.setGrants(vid, ids, { ...prefixes, ...(p.value.allowUnscoped !== undefined ? { allowUnscoped: p.value.allowUnscoped } : {}) });
+                // A scoped owner's PUT keeps the entry's "allow anyway"; a missing field would clear it. [automapal-orcie-be-2, QA-2 of 1264]
+                const unscoped = gset ? { allowUnscoped: wasUnscoped } : p.value.allowUnscoped !== undefined ? { allowUnscoped: p.value.allowUnscoped } : {};
+                const e = v.setGrants(vid, ids, { ...prefixes, ...unscoped });
                 if ((e.allowUnscoped === true) !== wasUnscoped) audit.record({ kind: e.allowUnscoped ? "vault.grant_unscoped" : "vault.grant_scoped", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}` }, clock.now());
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 recordSensitive(session!, "vault_used");
