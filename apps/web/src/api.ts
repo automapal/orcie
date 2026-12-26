@@ -13,7 +13,7 @@ import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, MCP_TOOL_LABEL_SOURCES, MCP_TOOL_WHO, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, AgentMcpTick, McpToolLabel, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
-import type { AddMcpConnectorBody, McpConnectorAuth, PatchMcpConnectorBody } from "./contract";
+import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -326,6 +326,8 @@ export class ApiError extends Error {
       readonly env?: readonly string[];
       /** #150: why, as a contract code (the server's `reason`; anything else is dropped): with 409 `connector_refused`, and with 502 `connector_failed`. */
       readonly refusedReason?: McpServerRefusedCode; readonly failedReason?: ConnectorFailedCode;
+      /** #1364 slice 6: with 400 `bad_spec`, why the spec can't be read; with 400 `bad_ops`, why the picked operations can't be imported. */
+      readonly specReason?: OpenApiSpecReason; readonly opsReason?: OpenApiOpsReason;
       /** #1017: with 400 `token_scope`, why the token can't go to an agent with sudo: the entry's GitLab check, or "not_allowed". */
       readonly tokenScope?: TokenScopeReason }) { super(`request failed (${status})`); }
 }
@@ -507,11 +509,19 @@ function peerBudgetOf(v: unknown): PeerBudgetView | undefined {
   return pctOk(n, SHARED_AGENT_LIMITS.peerBudgetTotalPctMax) ? { totalPct: n } : undefined;
 }
 
+/** #1364 slice 6 [automapal-orcie-frontend]: the `reason` codes of 400 `bad_spec` and 400 `bad_ops` (server domain/mcp-openapi.ts). */
+export const OPENAPI_SPEC_REASONS = ["too_large", "bad_syntax", "yaml_unsupported", "not_openapi", "external_ref", "bad_ref", "too_many_operations", "too_deep"] as const;
+export type OpenApiSpecReason = (typeof OPENAPI_SPEC_REASONS)[number];
+export const OPENAPI_OPS_REASONS = ["too_many_picked", "unknown_operation", "unsupported_operation"] as const;
+export type OpenApiOpsReason = (typeof OPENAPI_OPS_REASONS)[number];
+/** At most this many operations are imported into one connector (the server's OPENAPI_LIMITS.picked). */
+export const OPENAPI_PICK_MAX = 100;
+
 /** #1017: the reasons a code-host grant to an agent with sudo is refused (proto vault.proto, token_scope). */
 export const TOKEN_SCOPE_REASONS = [...GITLAB_SUDO_CHECKS.filter((c) => c !== "ok"), "not_allowed"] as const;
 export type TokenScopeReason = Exclude<GitlabSudoCheck, "ok"> | "not_allowed";
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; tokenScope?: TokenScopeReason } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; specReason?: OpenApiSpecReason; opsReason?: OpenApiOpsReason; tokenScope?: TokenScopeReason } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -533,6 +543,8 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
       : code === "env_unmapped" ? { env: wordsOf((body as { env?: unknown }).env) }
       : code === "connector_refused" ? reasonOf("refusedReason", MCP_SERVER_REFUSED_CODES, (body as { reason?: unknown }).reason)
       : code === "connector_failed" ? reasonOf("failedReason", CONNECTOR_FAILED_CODES, (body as { reason?: unknown }).reason)
+      : code === "bad_spec" ? reasonOf("specReason", OPENAPI_SPEC_REASONS, (body as { reason?: unknown }).reason)
+      : code === "bad_ops" ? reasonOf("opsReason", OPENAPI_OPS_REASONS, (body as { reason?: unknown }).reason)
       : code === "token_scope" ? reasonOf("tokenScope", TOKEN_SCOPE_REASONS, (body as { reason?: unknown }).reason)
       : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
@@ -647,9 +659,35 @@ export function mcpConnectorOf(x: unknown): McpConnectorRow | undefined {
     ...(stdio ? { transport: "stdio" as const } : c.transport === "http" ? { transport: "http" as const } : {}),
     ...(stdio && typeof c.command === "string" ? { command: c.command, args: strList(c.args) } : {}),
     ...(stdio ? { env } : {}), ...(c.changed === true ? { changed: true } : {}),
-    ...(c.source === "workspace" ? { source: "workspace" as const } : {}),
+    ...(c.source === "workspace" || c.source === "openapi" ? { source: c.source } : {}),
     ...(c.auth && typeof c.auth === "object" && ((c.auth as { kind?: unknown }).kind === "none" || (c.auth as { kind?: unknown }).kind === "header") ? { auth: { kind: (c.auth as { kind: "none" | "header" }).kind } } : {}),
     ...(typeof c.url === "string" && /^https:\/\//.test(c.url) ? { url: c.url } : {}) };
+}
+/**
+ * #1364 slice 6 [automapal-orcie-frontend]: POST /api/mcp-connectors/openapi/parse as the page may trust it. An operation or a
+ * server that isn't well formed is dropped; the label is "read" or "write" (anything else reads as "write", the safer word).
+ */
+export function openApiParseOf(x: unknown): OpenApiParseView {
+  const o = x as { title?: unknown; version?: unknown; specHash?: unknown; servers?: unknown; operations?: unknown; queryApiKeys?: unknown } | null;
+  if (!o || !Array.isArray(o.operations) || !Array.isArray(o.servers)) throw new Error("bad parse answer");
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+  const servers = o.servers.flatMap((s) => {
+    const v = s as { url?: unknown; usable?: unknown; reason?: unknown } | null;
+    if (!v || typeof v.url !== "string") return [];
+    return [{ url: v.url.slice(0, 2048), usable: v.usable === true && /^https:\/\//.test(v.url), ...(typeof v.reason === "string" ? { reason: v.reason.slice(0, 300) } : {}) }];
+  });
+  const operations = o.operations.flatMap((p): OpenApiOperationView[] => {
+    const v = p as { tool?: unknown; method?: unknown; path?: unknown; label?: unknown; description?: unknown; dropped?: unknown; unsupported?: unknown } | null;
+    if (!v || typeof v.tool !== "string" || v.tool === "" || typeof v.method !== "string" || typeof v.path !== "string") return [];
+    const dropped = Array.isArray(v.dropped) ? v.dropped.flatMap((d) => {
+      const w = d as { name?: unknown; in?: unknown; reason?: unknown } | null;
+      return w && typeof w.name === "string" ? [{ name: w.name.slice(0, 128), in: str(w.in, 16), reason: str(w.reason, 300) }] : [];
+    }).slice(0, 64) : [];
+    return [{ tool: v.tool.slice(0, 128), method: v.method.slice(0, 16).toUpperCase(), path: v.path.slice(0, 2048), label: v.label === "read" ? "read" : "write",
+      ...(typeof v.description === "string" && v.description !== "" ? { description: v.description.slice(0, 500) } : {}), dropped,
+      ...(typeof v.unsupported === "string" ? { unsupported: v.unsupported.slice(0, 300) || "unsupported" } : {}) }];
+  });
+  return { title: str(o.title, 200), version: str(o.version, 64), specHash: str(o.specHash, 128), servers, operations, queryApiKeys: wordsOf(o.queryApiKeys) };
 }
 function mcpServerOf(x: unknown): McpServerView | undefined {
   const s = x as { name?: unknown; transport?: unknown; host?: unknown; envNames?: unknown; headerNames?: unknown; source?: unknown; refused?: unknown; refusedCode?: unknown; command?: unknown; args?: unknown } | null;
@@ -2274,6 +2312,17 @@ export class Api {
   }
   /** #1364 slice 6a: add a workspace MCP endpoint (owner, second step, CSRF); the answer is the connector with its tools. */
   async addMcpEndpoint(body: AddMcpEndpointBody): Promise<McpConnectorRow> {
+    if (!MCP_NAME_RE.test(body.name)) throw new ApiError(400, "bad_name");
+    const c = mcpConnectorOf(await this.call<unknown>("POST", "/api/mcp-connectors", body));
+    if (!c) throw new Error("bad connector answer");
+    return c;
+  }
+  /** #1364 slice 6: read an OpenAPI spec from an https URL (owner, second step, CSRF); the server stores nothing. */
+  async parseOpenApi(body: OpenApiParseBody): Promise<OpenApiParseView> {
+    return openApiParseOf(await this.call<unknown>("POST", "/api/mcp-connectors/openapi/parse", body));
+  }
+  /** #1364 slice 6: add a connector imported from an OpenAPI spec: one usable server and the picked operations (tool names). */
+  async addMcpOpenApi(body: AddMcpOpenApiConnectorBody): Promise<McpConnectorRow> {
     if (!MCP_NAME_RE.test(body.name)) throw new ApiError(400, "bad_name");
     const c = mcpConnectorOf(await this.call<unknown>("POST", "/api/mcp-connectors", body));
     if (!c) throw new Error("bad connector answer");

@@ -5,6 +5,7 @@ import type { AgentMcpPick } from "./contract";
 import { connectorsLoadFor } from "./ConnectorsSection";
 import { useFocusAfter } from "./focusAfter";
 import { McpEndpointForm } from "./McpEndpointForm";
+import { McpOpenApiForm } from "./McpOpenApiForm";
 import { useT } from "./i18n";
 import { ago } from "./relativeTime";
 
@@ -40,6 +41,8 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   const [forgetting, setForgetting] = useState<string | undefined>(undefined);
   /** #1364 slice 6a [automapal-orcie-frontend]: the "Add endpoint" form is open (true), or Edit for this endpoint's name. */
   const [endpointForm, setEndpointForm] = useState<true | string | undefined>(undefined);
+  /** #1364 slice 6 [automapal-orcie-frontend]: the "Import from OpenAPI" form is open. */
+  const [importing, setImporting] = useState(false);
   /** #748: focus moves to the first safe new control (Cancel) or back to the trigger; after Remove or Forget, to the note. */
   const focusAfter = useFocusAfter();
   const inRow = (row: string, testid: string) => focusAfter({ row, rowTestid: "connectors-settings-row", testid });
@@ -122,8 +125,15 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   // no further, so it closes only the confirm, not whatever holds the page.
   const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 
-  const openAdd = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setEndpointForm(true); };
-  const openEdit = (server: string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setEndpointForm(server); };
+  const openAdd = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setImporting(false); setEndpointForm(true); };
+  const openEdit = (server: string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setImporting(false); setEndpointForm(server); };
+  const openImport = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setEndpointForm(undefined); setImporting(true); };
+  const closeImport = () => { setImporting(false); focusAfter({ testid: "connectors-settings-import" }); };
+  const importDone = async (row: McpConnectorRow) => {
+    setImporting(false);
+    await load();
+    setNote({ ok: true, text: tr("connectors.openapi.added", { name: row.name, n: row.tools.length }) }); toNote();
+  };
   const closeEndpoint = () => {
     const was = endpointForm; setEndpointForm(undefined);
     if (was === true) focusAfter({ testid: "connectors-settings-add" }); else if (was !== undefined) inRow(was, "connectors-settings-edit");
@@ -154,6 +164,8 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
       {heading}
       {endpointForm === true ? <McpEndpointForm {...endpointProps} />
         : <button type="button" data-testid="connectors-settings-add" aria-disabled={busy} onClick={openAdd}>{tr("connectors.endpoint.add")}</button>}
+      {importing ? <McpOpenApiForm api={api} onSignedOut={onSignedOut} onDone={(row) => void importDone(row)} onCancel={closeImport} />
+        : <button type="button" data-testid="connectors-settings-import" aria-disabled={busy} onClick={openImport}>{tr("connectors.openapi.open")}</button>}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} id={noteId} data-testid="connectors-settings-note">{note.text}</p> : null}
       {connectors === undefined ? (note ? null : <p role="status">{tr("common.loading")}</p>) : connectors.length === 0 ? <p className="admin-sub" data-testid="connectors-settings-none">{tr("connectors.settings.none")}</p> : (
         <ul className="provider-list connectors-settings" data-testid="connectors-settings-list">
