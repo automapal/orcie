@@ -8,6 +8,8 @@ the ones each agent may use on that agent's profile. Orcie's server is the MCP c
 Some features are not on Orcie's main branch yet, and this guide marks them:
 
 - **once #1404 ships**: OAuth sign-in.
+- **once PR 1418 ships**: the web control for choosing who may use a ticked tool. Until then each tick gets the default
+  (§3, "Who may use a tool").
 - **planned (§10.2)**: write approval, and an owner override of read/write labels. OpenAPI imports already show
   each tool's label (§5).
 
@@ -102,13 +104,31 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
   - Images and other part types reach the agent only as a placeholder like `[image not shown]`.
   - With no text, Orcie uses `structuredContent` as JSON.
   - `isError: true` becomes a failed call.
-- **Annotations.** Set `readOnlyHint` honestly on every tool, and set `destructiveHint` where it applies. Today Orcie shows
-  them to the owner next to each tool but doesn't use them for any permission decision.
-  - **Planned (§10.2):** a tool is labelled `read` only if `readOnlyHint: true` and not `destructiveHint: true`. Anything
-    else, including a tool with no annotations, is labelled `write`.
-  - Write tools will by default be limited to owners and need the owner's approval for each call's exact arguments.
-  - If you change a tool's annotations or schema, a `read` label goes back to `write` until the owner checks it again.
-  - Owners can override a label either way.
+- **Annotations.** Set `readOnlyHint` honestly on every tool, and set `destructiveHint` where it applies. Orcie shows them
+  to the owner next to each tool, and uses them to label each tool:
+  - A tool is labelled `read` only if `readOnlyHint: true` and not `destructiveHint: true`. Anything else, including a tool
+    with no annotations, is labelled `write`.
+  - The label sets who may use the tool by default (see "Who may use a tool" below). Orcie reads the annotations from the
+    last **Refresh**, so a changed hint takes effect after the owner refreshes.
+  - **Planned (§10.2):** write tools will also need the owner's approval for each call's exact arguments. If you change a
+    tool's annotations or schema, a `read` label will go back to `write` until the owner checks it again. Owners will be
+    able to override a label either way.
+- **Who may use a tool.** Each tool an owner ticks for an agent has a *who*: the people whose messages may lead the agent
+  to call it. Orcie checks it on every call, at call time.
+  - `owners`: only owners. This is the default for a `write` tool. An owner whose access is limited to some agents counts as
+    an owner only for those agents.
+  - `owners_and_members`: anyone who may talk to the agent. This is the default for a `read` tool.
+  - Named people: only the people chosen, by person (at most 50). An owner not on the list is refused too. Saving a who that
+    names someone no longer in the workspace fails with `person_unknown`, so the owner must choose another who.
+  - Every person behind the turn must be allowed: each person who wrote in the batch the agent is answering, and, for an
+    agent's message, the person whose chain it started from. A linked Orcie's guest, or a turn with no person behind it,
+    counts as a member.
+  - A refused call never reaches your server. The agent is told `this connector tool is not allowed for member` (or `for
+    owner`), and the audit log has `connector.called` with `<connector>.<tool>: refused (not allowed for member)`.
+  - Ticks saved before this existed have no stored who: they use the default for the tool's label at each call, so a tool
+    that gains `readOnlyHint` opens to members after a Refresh. A who the owner chose is kept as chosen. A stored who that
+    can't be read counts as `owners`.
+  - *This part by [automapal-orcie-frontend].*
 - **Idempotency.** Make write tools idempotent where you can, for example with an optional idempotency-key argument. An agent
   may call a tool again after a network error, and under the planned approval flow it calls again with the same arguments
   after approval.
@@ -123,7 +143,9 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
 2. Tick a read-only tool on a test agent's profile and ask the agent to use it. Check the `connector.called` line in the audit
    log (`<connector>.<tool>: ok`).
 3. Change the URL to one that redirects, or one with a private address. Saving should fail with a clear error.
-4. Once write approval ships: tick a write tool and call it. Check that the owner is asked to approve the exact arguments
+4. Ask the same agent, as a member, to use a tool without annotations (a `write` tool). The call should be refused,
+   and the audit log should show `refused (not allowed for member)`.
+5. Once write approval ships: tick a write tool and call it. Check that the owner is asked to approve the exact arguments
    and that a call with different arguments asks again.
 
 ## 5. No MCP server yet? Import an OpenAPI spec
