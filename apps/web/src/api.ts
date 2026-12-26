@@ -2113,7 +2113,7 @@ export class Api {
   async pauseAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/pause", {})); }
   /** Owner only (U8): resume; agents with unseen messages are woken once. */
   async resumeAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/resume", {})); }
-  /** Owner only (U8): an agent's autonomy level (off, supervised or autonomous; #576). */
+  /** The owner (U8), or a member who manages the agent (D125, #1329), who may only lower it (else 403 only_lower): an agent's autonomy level (off, supervised or autonomous; #576). */
   async setAutonomy(agentId: string, level: AutonomyLevel): Promise<void> {
     if (level !== "off" && level !== "supervised" && level !== "autonomous") throw new Error("invalid level");
     await this.call("PUT", `/api/agents/${Api.id(agentId)}/autonomy`, { level });
@@ -2313,12 +2313,13 @@ export class Api {
     const v = await this.call<{ name?: unknown }>("PUT", "/api/settings/room-name", { name: String(name) });
     return typeof v?.name === "string" ? v.name : "";
   }
-  /** Owner only (spec 06.2): the agent's pause, daily limits and today's usage. */
+  /** The owner (spec 06.2), or a member who manages the agent (D125, #1329): the agent's pause, daily limits and today's usage. */
   async agentLimits(agentId: string): Promise<AgentLimitsView> {
     const v = normalizeLimits(await this.call("GET", `/api/agents/${Api.id(agentId)}/limits`));
     if (!v) throw new Error("bad response");
     return v;
   }
+  /** A manager (D125) may only lower a limit; a raise (a blank box whose default is higher counts) gets 403 only_lower. */
   async setAgentLimits(agentId: string, l: { dailyTokens?: number | null; dailyActions?: number | null }): Promise<AgentLimitsView> {
     const body: Record<string, number | null> = {};
     for (const k of ["dailyTokens", "dailyActions"] as const) {
