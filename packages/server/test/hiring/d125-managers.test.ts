@@ -283,7 +283,9 @@ describe("D125 the member walk, run as a manager", () => {
     // #1317: limits and autonomy for a managed agent, lower only (d125-manager-limits.test.ts).
     "GET /api/agents/:id/limits", "PUT /api/agents/:id/limits", "PUT /api/agents/:id/autonomy",
     // #1317: the self-edit reads and reject for a managed agent (d125-manager-self-edit.test.ts).
-    "GET /api/agents/:id/profile/history", "GET /api/agents/:id/runbooks", "GET /api/agents/:id/runbooks/:name", "GET /api/agents/:id/proposals", "POST /api/agents/:id/proposals/:pid/reject"]);
+    "GET /api/agents/:id/profile/history", "GET /api/agents/:id/runbooks", "GET /api/agents/:id/runbooks/:name", "GET /api/agents/:id/proposals", "POST /api/agents/:id/proposals/:pid/reject",
+    // #1317: a managed agent's requests; approval and password stay the owner's (d125-manager-requests.test.ts).
+    "GET /api/requests", "POST /api/requests/:id/answer", "POST /api/requests/:id/snooze", "POST /api/requests/:id/dismiss"]);
   const OPEN = new Set(["public", "health", "session"]);
   it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
     const { person, agent, setManager, call } = await boot();

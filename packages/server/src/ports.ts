@@ -319,7 +319,8 @@ export interface RequestStore {
   list(state: RequestListState, agentId?: string): RequestView[];
   /** Open requests only, never snoozed or fyi: the Needs you bell. */
   openCount(): number;
-  answer(id: number, a: RequestAnswer, now: Date): RequestView | "not_found" | "already_answered";
+  /** #1317: `byMember` is the D125 manager who answered for the agent they manage; omitted when an owner answered. */
+  answer(id: number, a: RequestAnswer, now: Date, byMember?: string): RequestView | "not_found" | "already_answered";
   snooze(id: number, minutes: number, now: Date): RequestView | "not_found" | "not_open";
   /** D122: answers this agent's open or snoozed password requests for this site (an https origin); returns them. */
   passwordSaved(agentId: string, site: string, now: Date): RequestView[];
