@@ -305,6 +305,9 @@ function skillRefusalsOf(v: unknown): SkillRefusal[] {
 /** #633: the cap's upper bound when the server does not say (it sends `limitMb` since #633 part 2). */
 export const DOWNLOAD_CAP_FALLBACK_MB = 10240;
 
+/** #279 [automapal-orcie-frontend]: one agent a member manages, as GET /api/org gives it. */
+export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string }
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
@@ -1558,10 +1561,20 @@ export class Api {
 
   /** D125, an approved member: the agents they manage (none for anyone else; never a 404). Names cut to 80 characters. */
   async managedAgents(): Promise<readonly { id: string; name: string }[]> {
+    return (await this.managedOrg()).map(({ id, name }) => ({ id, name }));
+  }
+  /**
+   * #279 [automapal-orcie-frontend]: the same GET /api/org with the chart fields kept, for a member's org page. `manager` is the id of
+   * another agent they manage, or "" when the agent reports to them. Role and team are cut to 80 characters.
+   */
+  async managedOrg(): Promise<readonly ManagedOrgAgent[]> {
     const b = await this.call<{ agents?: unknown }>("GET", "/api/org");
+    const s80 = (v: unknown) => (typeof v === "string" ? v.slice(0, 80) : "");
     return (Array.isArray(b.agents) ? b.agents : []).slice(0, 500).flatMap((a: unknown) => {
-      const r = a as { id?: unknown; name?: unknown };
-      return isValidId(r?.id) && typeof r.name === "string" ? [{ id: r.id, name: r.name.slice(0, 80) }] : [];
+      const r = a as { id?: unknown; name?: unknown; role?: unknown; team?: unknown; manager?: unknown };
+      return isValidId(r?.id) && typeof r.name === "string"
+        ? [{ id: r.id, name: r.name.slice(0, 80), role: s80(r.role), team: s80(r.team), manager: isValidId(r.manager) && r.manager !== r.id ? r.manager : "" }]
+        : [];
     });
   }
   /** D125: a manager adds one of their agents to a room they may post in (POST /api/rooms/:id/agents). */

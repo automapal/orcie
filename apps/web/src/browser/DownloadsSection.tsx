@@ -15,13 +15,16 @@ export function sizeText(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact, leaveTo }: {
+export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact, leaveTo, member = false, readOnly = false }: {
   api: Pick<Api, "browserDownloads" | "browserClearDownloads" | "setBrowserDownloadCap">;
   agentId: string; agentName: string; onSignedOut: () => void;
   /** The small floating view: nothing at all unless files are there, and then only the warning, the list and Clear. */
   compact?: boolean;
   /** a11y pass [automapal-orcie-fe]: the testid focus goes to when Clear empties the compact view (which then hides itself). */
   leaveTo?: string | undefined;
+  /** #279 [automapal-orcie-frontend]: a member: no cap form (PUT /api/browser/download-cap is the owner's). Read-only: no Clear either. */
+  member?: boolean;
+  readOnly?: boolean;
 }) {
   const tr = useT();
   const errorId = useId(); // #237: the compact and full views can both be on screen
@@ -98,7 +101,7 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact
         </ul>
       ) : null}
       <div className="bp-row">
-        {present ? (ask ? (
+        {present && !readOnly ? (ask ? (
           <span className="bp-confirm" role="group" aria-labelledby={`${ids}-ask`} onKeyDown={onConfirmKey}>
             <span id={`${ids}-ask`}>{tr("browser.dl.clearAsk", { count: data.files.length, name: agentName })}</span>
             <button type="button" data-testid="downloads-clear-now" aria-describedby={about} onClick={() => void clear()} aria-disabled={busy || undefined}>{tr("browser.dl.clearNow")}</button>
@@ -107,7 +110,7 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact
         ) : <button type="button" data-testid="downloads-clear" aria-describedby={about} onClick={askClear} aria-disabled={busy || undefined}>{tr("browser.dl.clear")}</button>) : null}
       </div>
       {/* #278 nit [automapal-orcie-frontend]: the cap field and the note it is described by are shown together or not at all. */}
-      {compact ? null : <><form className="bp-row" noValidate onSubmit={(e) => void saveCap(e)}>
+      {compact || member ? null : <><form className="bp-row" noValidate onSubmit={(e) => void saveCap(e)}>
         <label className="bp-field"><span>{tr("browser.dl.cap")}</span>
           <input ref={capRef} type="number" data-testid="downloads-cap" min={1} value={cap} aria-invalid={badCap || undefined}
             aria-describedby={[badCap && failed ? errorId : "", `${ids}-capnote`].filter(Boolean).join(" ")}
