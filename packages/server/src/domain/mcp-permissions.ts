@@ -9,9 +9,39 @@ export function annotationLabel(annotations: unknown): McpToolLabel {
   return a["readOnlyHint"] === true && a["destructiveHint"] !== true ? "read" : "write";
 }
 
-/** The effective label: the owner's override wins over the annotations. */
-export function toolLabel(annotations: unknown, override: McpToolLabel | undefined): { label: McpToolLabel; labelSource: "annotation" | "owner" } {
-  return override ? { label: override, labelSource: "owner" } : { label: annotationLabel(annotations), labelSource: "annotation" };
+/**
+ * [automapal-orcie-be-4] `set_by` of a label row Orcie wrote itself, not the owner: a tool whose annotations say read, held at
+ * write because a Refresh changed its annotations or input schema (§10.2). The owner setting any label, or null, ends the hold.
+ */
+export const LABEL_HELD_BY = "orcie:tool_changed";
+
+/**
+ * The effective label: the owner's override wins over the annotations; a held tool (above) is write until the owner looks again.
+ * `labelHeld` says why an annotated read tool shows as write.
+ */
+export function toolLabel(annotations: unknown, override: { readonly label: McpToolLabel; readonly setBy: string } | undefined): { label: McpToolLabel; labelSource: "annotation" | "owner"; labelHeld?: true } {
+  if (override?.setBy === LABEL_HELD_BY) return { label: "write", labelSource: "annotation", labelHeld: true };
+  return override ? { label: override.label, labelSource: "owner" } : { label: annotationLabel(annotations), labelSource: "annotation" };
+}
+
+/** JSON with object keys sorted, so a server listing the same annotations or schema in another key order isn't a change. */
+const canonicalJson = (v: unknown): string => Array.isArray(v) ? `[${v.map(canonicalJson).join(",")}]`
+  : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson((v as Record<string, unknown>)[k])}`).join(",")}}`
+  : JSON.stringify(v) ?? "null";
+
+interface ListedTool { readonly name: string; readonly inputSchema?: unknown; readonly annotations?: unknown }
+/**
+ * [automapal-orcie-be-4] §10.2: the tools to hold at write after a Refresh. A tool that was listed before, whose annotations or
+ * input schema changed, whose annotations now say read, and that has no label row (the owner's override wins; an existing hold stays).
+ * A new tool isn't a change: it takes its annotations' label.
+ */
+export function toolsToHold(before: readonly ListedTool[] | undefined, after: readonly ListedTool[], rows: Readonly<Record<string, unknown>>): string[] {
+  const was = new Map((before ?? []).map((t) => [t.name, t]));
+  return after.filter((t) => {
+    const o = was.get(t.name);
+    return !!o && !Object.hasOwn(rows, t.name) && annotationLabel(t.annotations) === "read"
+      && (canonicalJson(o.annotations) !== canonicalJson(t.annotations) || canonicalJson(o.inputSchema) !== canonicalJson(t.inputSchema));
+  }).map((t) => t.name);
 }
 
 /** A tick's default `who`: anyone who may talk to the agent for a read tool, owners only for a write tool. */

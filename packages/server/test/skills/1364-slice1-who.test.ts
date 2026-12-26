@@ -39,7 +39,7 @@ describe("#1364 slice 1: labels and who (pure)", () => {
     expect(annotationLabel({ readOnlyHint: true })).toBe("read");
     expect(annotationLabel({ readOnlyHint: true, destructiveHint: true })).toBe("write");
     expect(annotationLabel(undefined)).toBe("write");
-    expect(toolLabel({ readOnlyHint: true }, "write")).toEqual({ label: "write", labelSource: "owner" });
+    expect(toolLabel({ readOnlyHint: true }, { label: "write", setBy: "p-1" })).toEqual({ label: "write", labelSource: "owner" });
     expect(toolLabel({}, undefined)).toEqual({ label: "write", labelSource: "annotation" });
     expect([defaultWho("read"), defaultWho("write")]).toEqual(["owners_and_members", "owners"]);
     expect(parseWho({ people: ["b", "a", "a"] })).toEqual({ people: ["a", "b"] });
