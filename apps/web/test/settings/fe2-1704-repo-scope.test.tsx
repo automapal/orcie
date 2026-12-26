@@ -201,9 +201,13 @@ describe("#1704 re-confirm needed: allow anyway is on but a granted agent with s
     const line = screen.getByTestId("vault-unscoped-reconfirm-gh");
     expect(line.textContent).toBe(t("passwords.unscoped.reconfirm", { names: "Root" }));
     expect(line.textContent).not.toContain("Ada"); // no sudo: allow anyway isn't about it
+    expect(line.className).toBe("vault-warn");
+    expect(screen.getByTestId("vault-open-gh").contains(screen.getByTestId("vault-reconfirm-mark-gh"))).toBe(true); // seen collapsed too
+    expect(screen.getByTestId("vault-reconfirm-mark-gh").textContent).toBe("Re-confirm needed");
     act(() => setLocale("zh-CN"));
     expect(screen.getByTestId("vault-unscoped-reconfirm-gh").textContent).toBe(t("passwords.unscoped.reconfirm", { names: "Root" }));
     expect(screen.getByTestId("vault-unscoped-reconfirm-gh").textContent).toContain("仍然允许");
+    expect(screen.getByTestId("vault-reconfirm-mark-gh").textContent).toBe("需要再次确认");
   });
 
   it("says nothing when every granted sudo agent is covered, or allow anyway is off", async () => {
@@ -213,6 +217,7 @@ describe("#1704 re-confirm needed: allow anyway is on but a granted agent with s
     await view(covered, "details");
     expect(screen.getByTestId("vault-unscoped-gh")).toBeTruthy();
     expect(screen.queryByTestId("vault-unscoped-reconfirm-gh")).toBeNull();
+    expect(screen.queryByTestId("vault-reconfirm-mark-gh")).toBeNull();
   });
 
   it("follows the server's reach rule: a sudo agent reached by a grant prefix is named, one excluded by prefix is not", async () => {

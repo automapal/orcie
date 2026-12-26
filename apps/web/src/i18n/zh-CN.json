@@ -1320,6 +1320,7 @@
  "passwords.unscoped.label": "仍然允许交给有 sudo 的智能体",
  "passwords.unscoped.warn": "只在你信任它们时勾选：有 sudo 的智能体在自己的容器里是 root，可以读取令牌，无论令牌能访问什么。勾选后，Orcie 不再检查令牌是否仅限一个仓库。保存新令牌会取消这个选项。",
  "passwords.unscoped.line": "你已允许把这个令牌交给有 sudo 的智能体，无论它能访问什么。",
+ "passwords.unscoped.reconfirmMark": "需要再次确认",
  "passwords.unscoped.reconfirm": "“仍然允许”还没有覆盖 {names}：它们是后来才有 sudo 或后来才被授予的，所以拿不到令牌。打开“智能体”，再次确认“仍然允许”。",
  "passwords.sudoCheck.label": "为有 sudo 的智能体向 GitLab 核验：",
  "passwords.sudoCheck.ok": "已通过：只有允许范围的项目或群组令牌。",

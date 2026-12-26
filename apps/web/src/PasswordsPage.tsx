@@ -311,6 +311,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                       {e.short ? `${tr("passwords.shortRow", { min: VAULT_MIN_GRANTABLE })} ` : null}
                       {code ? codeHostWho(e, who) : who.length === 0 ? tr("passwords.noAgent") : tr("passwords.usedBy", { names: who.join(tr("people.listSep")) })}
                     </span>
+                    {code && e.allowUnscoped && uncovered(e).length > 0 ? <span className="vault-warn" data-testid={`vault-reconfirm-mark-${e.service}`}>{tr("passwords.unscoped.reconfirmMark")}</span> : null}
                     {used ? <span className="admin-sub vault-used" data-testid={`vault-used-${e.service}`}>{used}</span> : null}
                   </span>
                   <span className="vault-chevron" aria-hidden="true">{tr(isOpen ? "passwords.close" : "passwords.open")}<Icon name="caret" /></span>
@@ -325,7 +326,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                     {code && e.checkedPath ? <p className="admin-sub" data-testid={`vault-checked-path-${e.service}`}>{tr("passwords.checkedPath.line", { path: e.checkedPath })}</p> : null}
                     {code && e.allowUnscoped ? <p className="admin-sub" data-testid={`vault-unscoped-${e.service}`}>{tr("passwords.unscoped.line")}</p> : null}
                     {/* #1704 [automapal-orcie-fe-2]: a granted agent with sudo that allow-anyway doesn't cover (it got sudo or the grant later, or the row predates the upgrade) is refused the token until the owner confirms again. */}
-                    {code && e.allowUnscoped && uncovered(e).length > 0 ? <p className="admin-sub" data-testid={`vault-unscoped-reconfirm-${e.service}`}>{tr("passwords.unscoped.reconfirm", { names: uncovered(e).map((a) => a.name).join(tr("people.listSep")) })}</p> : null}
+                    {code && e.allowUnscoped && uncovered(e).length > 0 ? <p className="vault-warn" data-testid={`vault-unscoped-reconfirm-${e.service}`}>{tr("passwords.unscoped.reconfirm", { names: uncovered(e).map((a) => a.name).join(tr("people.listSep")) })}</p> : null}
                     {!code && e.url && hostOf(e.url).toLowerCase() === "github.com" ? (
                       <p className="admin-sub" data-testid={`vault-git-hint-${e.service}`}>{tr("passwords.gitHint")}</p>
                     ) : null}
