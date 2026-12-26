@@ -41,6 +41,11 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   // the switch, and a refusal in the confirm describes its Turn on too, so the reason is read with the control it is about.
   const noteId = useId();
   const ownerId = useId();
+  // #459 [automapal-orcie-fe-4]: as relaxed mode (#435), the switch is named by its label alone, described by its state, the
+  // first-owner line, the default line and the note; a save is said in a status that is there as soon as the switch is.
+  const uid = useId();
+  const labelId = `${uid}-label`, stateId = `${uid}-state`, subId = `${uid}-sub`;
+  const [saving, setSaving] = useState<string | undefined>(undefined);
   useEffect(() => { if (confirming) noRef.current?.focus(); }, [confirming]);
   const cancel = () => { if (!busyRef.current) closeConfirm(); };
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -60,10 +65,10 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   }, [api, onSignedOut]);
   async function set(next: boolean) {
     if (busyRef.current) return;
-    busyRef.current = true; setBusy(true); setNote(undefined);
+    busyRef.current = true; setBusy(true); setNote(undefined); setSaving(next ? t("settings.host.turningOn") : t("settings.host.turningOff"));
     try { const v = await api.setHostAgents(next); setOn(v.on); setSince(v.since); if (confirming) closeConfirm(); setNote({ ok: true, text: v.on ? HOST_TEXT.on : HOST_TEXT.off }); }
     catch (e) { fail(e); }
-    finally { busyRef.current = false; setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); setSaving(undefined); }
   }
   // Not served (an older server, or D114 not built in): nothing to show, as before.
   if (on === undefined) return null;
@@ -78,19 +83,20 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   return (
     <div data-testid="host-agents-section">
       {on === null ? <p role="status">{tr("common.loading")}</p> : <>
+        <p className="sr-only" role="status" data-testid="host-agents-said">{saving ?? ""}</p>
         <label className="sudo-label">
           <span className="sudo-text">
-            <strong>{HOST_TEXT.label}</strong>
-            <span className={on ? "provider-state warn" : "provider-state todo"} data-testid="host-agents-state">{on ? (since ? tr("settings.safety.state.since", { date: formatDate(since, { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
+            <strong id={labelId}>{HOST_TEXT.label}</strong>
+            <span className={on ? "provider-state warn" : "provider-state todo"} data-testid="host-agents-state" id={stateId}>{on ? (since ? tr("settings.safety.state.since", { date: formatDate(since, { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
           </span>
           <input type="checkbox" role="switch" className="switch" data-testid="host-agents-switch" ref={switchRef} checked={on}
             // #858: aria-disabled while saving, so the switch keeps keyboard focus; disabled only for an owner who can't change it.
             disabled={readOnly} aria-disabled={busy}
-            aria-describedby={[readOnly ? ownerId : "", note ? noteId : ""].filter(Boolean).join(" ") || undefined}
+            aria-labelledby={labelId} aria-describedby={[stateId, readOnly ? ownerId : "", subId, note ? noteId : ""].filter(Boolean).join(" ")}
             onChange={(e) => { if (busyRef.current) return; setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
         </label>
         {readOnly ? <p className="admin-sub" id={ownerId} data-testid="host-agents-first-owner">{HOST_TEXT.firstOwner}</p> : null}
-        <p className="admin-sub">{tr("settings.host.sub")}</p>
+        <p className="admin-sub" id={subId} data-testid="host-agents-sub">{tr("settings.host.sub")}</p>
         {confirming ? (
           // #298 [automapal-orcie-fe-3]: the alert is the warning only (a live region read out with its buttons says "Turn on Cancel" too).
           <div className="confirm-card" data-testid="host-agents-confirm" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } }}>

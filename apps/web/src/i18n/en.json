@@ -1832,6 +1832,8 @@
  "settings.host.serverInstall": "Host agents need Orcie running on your own Mac. This Orcie is a server install, so they aren't available here.",
  "settings.host.sub": "Off by default. Each host agent runs Claude Code in a folder you pick in your home folder. Turning this off ends every host session.",
  "settings.host.confirm": "Turn on host agents",
+ "settings.host.turningOn": "Turning on host agents…",
+ "settings.host.turningOff": "Turning off host agents…",
  "twostep.first.heading": "Set up two-step sign-in first",
  "twostep.first.lead": "Over this address Orcie asks for your two-step code, and two-step sign-in isn't set up yet. Set it up on the computer Orcie runs on first.",
  "twostep.first.lan": "It can't be set up over the home network: this address isn't encrypted, and setting it up shows its secret.",
