@@ -1,6 +1,6 @@
 // Item 4 (commander, Phase 1 onboarding): the `orcie doctor` checks in the web, in Settings and on Home while something is wrong,
 // each with its fix. The server runs the same checks as the CLI (GET /api/doctor, owner only); this only shows them.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { SignedOutError, type Api, type DoctorCheck } from "./api";
 import { t, useT } from "./i18n";
 import { doctorWords } from "./doctorText";
@@ -17,6 +17,7 @@ export const DOCTOR_TEXT = {
   get homeWarn() { return t("doctor.homeWarn"); },
   get restarted() { return t("doctor.restarted"); },
   get restartFailed() { return t("doctor.restartFailed"); },
+  get restarting() { return t("doctor.restarting"); },
 };
 
 /** Text with `code` spans, as the CLI writes its fixes; React text nodes only. */
@@ -55,15 +56,17 @@ function CheckRow({ c, onAction, busy }: { c: DoctorCheck; onAction: (c: DoctorC
   const tr = useT();
   const label = actionLabel(c);
   const w = doctorWords(c);
+  // #428 [automapal-orcie-fe-4]: the fix button is described by the check it fixes (two rows can offer "Restart the agent").
+  const nameId = useId();
   return (
     <li className={`doctor-check ${c.level}`} data-testid="doctor-check" data-level={c.level} data-id={c.id} data-name={c.name}>
       <span className="doctor-mark" role="img" aria-label={c.level === "ok" ? tr("doctor.level.ok") : c.level === "warn" ? tr("doctor.level.warn") : tr("doctor.level.fail")}>{c.level === "ok" ? "✓" : c.level === "warn" ? "!" : "✕"}</span>
       <span className="doctor-body">
-        <b>{w.name}</b>
+        <b id={nameId}>{w.name}</b>
         <small data-testid="doctor-detail">{withCode(w.detail)}</small>
         {c.level !== "ok" && w.fix ? <small className="doctor-fix" data-testid="doctor-fix">{tr("doctor.fix")}{withCode(w.fix)}</small> : null}
       </span>
-      {c.level !== "ok" && label ? <button type="button" className="gs-action" data-testid="doctor-action" data-action={c.action} aria-disabled={busy} onClick={() => { if (!busy) onAction(c); }}>{label}</button> : null}
+      {c.level !== "ok" && label ? <button type="button" className="gs-action" data-testid="doctor-action" data-action={c.action} aria-describedby={nameId} aria-disabled={busy} onClick={() => { if (!busy) onAction(c); }}>{label}</button> : null}
     </li>
   );
 }
@@ -112,6 +115,7 @@ export function DoctorSection({ api, onSignedOut, onOpenProviders }: { api: Doct
   const { note, acting, act } = useActions(api, run, onOpenProviders, onSignedOut);
   const [said, setSaid] = useState<string[]>([]);
   const again = () => { if (acting || busy) return; setSaid([]); void run().then((got) => { if (got) setSaid(resultWords(got)); }); };
+  const errId = useId();
   if (checks === undefined) return null;
   const problems = problemsOf(checks ?? []);
   const ok = (checks ?? []).filter((c) => c.level === "ok");
@@ -120,15 +124,16 @@ export function DoctorSection({ api, onSignedOut, onOpenProviders }: { api: Doct
       <h2>{DOCTOR_TEXT.title}</h2>
       <p className="admin-sub">{withCode(DOCTOR_TEXT.lead)}</p>
       {checks === null ? <p role="status" data-testid="doctor-loading">{tr("doctor.checking")}</p> : <>
-        {error ? <p className="error" role="alert" data-testid="doctor-error">{DOCTOR_TEXT.failed}</p> : null}
+        {error ? <p className="error" role="alert" id={errId} data-testid="doctor-error">{DOCTOR_TEXT.failed}</p> : null}
         {problems.length > 0 ? <ul className="doctor-list" data-testid="doctor-problems">{problems.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul> : null}
         {!error && checks.length > 0 && (ok.length > 0 || problems.length === 0) ? <p className={problems.length ? "admin-sub" : "admin-ok"} data-testid="doctor-summary">{problems.length ? DOCTOR_TEXT.okCount(ok.length) : DOCTOR_TEXT.allOk(ok.length)}</p> : null}
         {ok.length > 0 ? <details className="doctor-passed"><summary>{tr("doctor.showPassed")}</summary>
           <ul className="doctor-list" data-testid="doctor-passed">{ok.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul></details> : null}
       </>}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="doctor-note">{withCode(note.text)}</p> : null}
-      <p className="sr-only" role="status" data-testid="doctor-announce">{said.map((w, i) => <span key={i}>{w} </span>)}</p>
-      <div className="row"><button type="button" data-testid="doctor-run" aria-disabled={busy || acting} onClick={again}>{busy ? tr("doctor.checking") : tr("doctor.runAgain")}</button></div>
+      {/* #428 [automapal-orcie-fe-4]: a restart that runs is said here too (its button does not change). */}
+      <p className="sr-only" role="status" data-testid="doctor-announce">{acting ? DOCTOR_TEXT.restarting : said.map((w, i) => <span key={i}>{w} </span>)}</p>
+      <div className="row"><button type="button" data-testid="doctor-run" aria-disabled={busy || acting} aria-describedby={error && checks !== null ? errId : undefined} onClick={again}>{busy ? tr("doctor.checking") : tr("doctor.runAgain")}</button></div>
     </div>
   );
 }
@@ -136,8 +141,9 @@ export function DoctorSection({ api, onSignedOut, onOpenProviders }: { api: Doct
 /** Home (first run and after): only what's wrong, failures before warnings, with the same fixes. Nothing when all is well. */
 export function DoctorHomeBanner({ api, onSignedOut, onOpenProviders }: { api: DoctorApi; onSignedOut: () => void; onOpenProviders?: (() => void) | undefined }) {
   const tr = useT();
-  const { checks, busy, run } = useDoctor(api, onSignedOut);
+  const { checks, busy, error, run } = useDoctor(api, onSignedOut);
   const { note, acting, act } = useActions(api, run, onOpenProviders, onSignedOut);
+  const errId = useId();
   // Board #232 [automapal-orcie-fe-4]: Check again that finds nothing wrong takes the banner, and the focused button, away.
   // Focus goes to the page's title (the banner sits in Get started, under it) and a status that stays says all passed.
   const box = useRef<HTMLDivElement>(null);
@@ -154,7 +160,7 @@ export function DoctorHomeBanner({ api, onSignedOut, onOpenProviders }: { api: D
   };
   const problems = problemsOf(checks ?? []);
   const failing = problems.some((c) => c.level === "fail");
-  const status = <p className="sr-only" role="status" data-testid="doctor-home-cleared">{cleared}</p>;
+  const status = <p className="sr-only" role="status" data-testid="doctor-home-cleared">{acting ? DOCTOR_TEXT.restarting : cleared}</p>;
   const shown = problems.length > 0 || !!note;
   return (<>
     {status}
@@ -164,7 +170,9 @@ export function DoctorHomeBanner({ api, onSignedOut, onOpenProviders }: { api: D
         <ul className="doctor-list">{problems.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul>
       </> : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} data-testid="doctor-note">{withCode(note.text)}</p> : null}
-      <div className="row"><button type="button" data-testid="doctor-home-run" aria-disabled={busy || acting} onClick={again}>{busy ? tr("doctor.checking") : tr("doctor.checkAgain")}</button></div>
+      {/* #428 [automapal-orcie-fe-4]: a Check again that didn't run says so (it was silent here), tied to the button. */}
+      {error ? <p className="error" role="alert" id={errId} data-testid="doctor-home-error">{DOCTOR_TEXT.failed}</p> : null}
+      <div className="row"><button type="button" data-testid="doctor-home-run" aria-disabled={busy || acting} aria-describedby={error ? errId : undefined} onClick={again}>{busy ? tr("doctor.checking") : tr("doctor.checkAgain")}</button></div>
     </div> : null}
   </>);
 }

@@ -218,11 +218,19 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   const moreRef = useRef<HTMLButtonElement>(null);
   const firstNewRef = useRef<HTMLLIElement>(null);
   const [firstNew, setFirstNew] = useState<number | undefined>(undefined);
+  // #331 [automapal-orcie-fe-2]: a second press before `loading` re-renders asks for nothing (it would also drop the
+  // first read as stale). A last page with no new rows still takes the button away, so focus goes to the last row then.
+  const olderNow = useRef(false);
   const loadOlder = () => {
-    if (loading) return;
+    if (loading || olderNow.current) return;
+    olderNow.current = true;
     const seen = new Set(entries.map((e) => e.id));
+    const last = entries[entries.length - 1]?.id;
     setFirstNew(undefined);
-    void load(area, cursor.current ?? entries[entries.length - 1]?.id).then((page) => setFirstNew(page?.find((e) => !seen.has(e.id))?.id));
+    void load(area, cursor.current ?? last).then((page) => {
+      olderNow.current = false;
+      if (page) setFirstNew(page.find((e) => !seen.has(e.id))?.id ?? last);
+    });
   };
   useEffect(() => {
     if (firstNew !== undefined && !moreRef.current) firstNewRef.current?.focus();

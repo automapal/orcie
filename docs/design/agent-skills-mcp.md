@@ -417,7 +417,7 @@ the stored operation, sends it with the 10.1 client rules, and returns the statu
 `MCP_LIMITS.outputChars`). Non-JSON bodies over the limit are cut, binary bodies are refused. A 3xx is an error (no redirects).
 
 **Data model:** `mcp_connectors.openapi` JSON `{specHash, baseUrl, ops: [{tool, method, pathTemplate, params, bodySchema}]}`.
-The spec itself is not kept; a re-import shows a diff and changed operations fall back to `write` and unticked.
+The spec itself is not kept; a re-import shows a diff and changed operations (every one, if the base URL moved) fall back to `write` and unticked.
 
 **Routes:** `POST /api/mcp-connectors/openapi/parse` (returns operations, stores nothing), `POST /api/mcp-connectors`
 with `{name, openapi: {spec | url, baseUrl, ops: [...]}, auth}`.

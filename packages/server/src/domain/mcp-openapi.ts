@@ -619,8 +619,10 @@ function opFields(o: OpenApiStoredOp): Record<string, string> {
  * What a re-import changes, matched by tool name. Added ops start unticked, removed ones are listed (and drop out of the
  * agent's set), changed ones fall back to `write` and unticked; only unchanged ticked ops stay ticked.
  */
-export function diffOpenApiImport(oldOps: readonly OpenApiStoredOp[], newOps: readonly OpenApiStoredOp[], ticked: Iterable<string> = []): OpenApiDiff {
+export function diffOpenApiImport(oldOps: readonly OpenApiStoredOp[], newOps: readonly OpenApiStoredOp[], ticked: Iterable<string> = [], base?: { before: string; after: string }): OpenApiDiff {
   const tickedSet = new Set(ticked);
+  // #1409 [automapal-orcie-be-4]: a moved base URL sends every operation somewhere new, so each one is changed and unticked.
+  const baseMoved = base !== undefined && base.before !== base.after;
   const before = new Map(oldOps.map((o) => [o.tool, o]));
   const after = new Set(newOps.map((o) => o.tool));
   const added: string[] = [];
@@ -637,7 +639,7 @@ export function diffOpenApiImport(oldOps: readonly OpenApiStoredOp[], newOps: re
     }
     const a = opFields(prev);
     const b = opFields(o);
-    const fields = Object.keys(a).filter((k) => a[k] !== b[k]);
+    const fields = [...(baseMoved ? ["baseUrl"] : []), ...Object.keys(a).filter((k) => a[k] !== b[k])];
     if (fields.length) {
       changed.push(o.tool);
       ops.push({ tool: o.tool, change: "changed", label: "write", ticked: false, fields });
