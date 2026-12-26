@@ -99,6 +99,7 @@ The member side, "Link my account", is in Settings → Notifications (§6).
      - **People**: `people: ["link"]` gives "Link sign-ins to people in this workspace". With a `signin` port ticked and this unticked, a note says sign-in will be refused (§4 `complete`).
    - **Secret values.** Each ticked slot has a field under its grant (§4).
    - **Approve and turn on** (`plugins-approve-submit`) sends `{pendingId, grants, secrets}`. **Cancel** (`plugins-approve-cancel`) drops the pending upload.
+   - A pending upload expires after 30 minutes. If approve answers 410, the card shows `plugins.approve.expired` (`role="alert"`) and goes back to the file step, with focus on the file field.
    - After a successful approve, the card closes, focus moves to the new row's name, and `plugins-note` says "*name* is installed and starting."
    - Unticking everything is allowed: the plugin installs, but it can do nothing.
 
@@ -213,7 +214,7 @@ The rules for these strings:
 | `plugins.restart` | Start again | 重新启动 |
 | `plugins.switch.failedOn` | {name} couldn't be turned on, so it is still off. Try again. | 无法开启 {name}，它仍处于关闭状态。请重试。 |
 | `plugins.switch.failedOff` | {name} couldn't be turned off, so it is still on. Try again. | 无法关闭 {name}，它仍在运行。请重试。 |
-| `plugins.disable.warnSignIn` | {count} people sign in only with {name}. While it is off, they can't sign in with it until it is back on. | 有 {count} 人只能通过 {name} 登录。关闭期间，他们无法用它登录，直到重新开启。 |
+| `plugins.disable.warnSignIn` | {count} people sign in only with {name}. They will be signed out now and can't sign in with it until it is back on. | 有 {count} 人只能通过 {name} 登录。他们会立即被登出，在重新开启前无法用它登录。 |
 | `plugins.disable.confirm` | Turn off | 关闭 |
 | `plugins.install` | Install a plugin | 安装插件 |
 | `plugins.install.file` | Plugin file (.orcieplugin) | 插件文件（.orcieplugin） |
@@ -249,6 +250,7 @@ The rules for these strings:
 | `plugins.grant.peopleOff` | Without this, sign-in with this plugin will be refused. | 不勾选此项，将拒绝通过此插件登录。 |
 | `plugins.grant.new` | New | 新增 |
 | `plugins.approve.submit` | Approve and turn on | 批准并开启 |
+| `plugins.approve.expired` | This upload expired after 30 minutes. Choose the file again. | 此上传已在 30 分钟后过期。请重新选择文件。 |
 | `plugins.installed.note` | {name} is installed and starting. | {name} 已安装，正在启动。 |
 | `plugins.settings` | Settings | 设置 |
 | `plugins.secret.set` | Set | 已设置 |
@@ -303,8 +305,8 @@ These are owner only, and the server refuses anyone else with 403. Calls that ch
 | Method and path | Body | Answer |
 |---|---|---|
 | `GET /api/plugins` | | `{docker: boolean, plugins: PluginRow[]}` |
-| `POST /api/plugins/packages` | multipart `file`, `sig?` | `{pendingId, manifest: PluginManifest, badge: PluginBadge, update?: {from, moreGrants: boolean, newGrants: PluginGrants}}` or a §3 error code |
-| `POST /api/plugins/:id/approve` | `{pendingId, grants: PluginGrants, secrets: {[NAME]: string}, acceptUnsigned?: true}` | `PluginRow` |
+| `POST /api/plugins/packages` | multipart `file`, `sig?` | `{pendingId, manifest: PluginManifest, badge: PluginBadge, update?: {from, moreGrants: boolean, newGrants: PluginGrants}}` or 400 `{code}` (`too_big`, `bad_tar`, `bad_manifest`, `bad_signature`, and the other §3 codes) |
+| `POST /api/plugins/:id/approve` | `{pendingId, grants: PluginGrants, secrets: {[NAME]: string}, acceptUnsigned?: true}` | `PluginRow`, or 410 once the `pendingId` has expired (30 min) |
 | `DELETE /api/plugins/packages/:pendingId` | | 204 (cancel) |
 | `POST /api/plugins/:id/enable` · `POST /api/plugins/:id/disable` | | `PluginRow` |
 | `PUT /api/plugins/:id/secrets/:name` | `{value}` | `{name, set: true, setAt}` |
@@ -362,13 +364,16 @@ Each slice is one PR with unit tests and a mocked-route e2e spec. They can start
 4. **Activity.** The audit disclosure, kinds in words, refresh, and empty and failed states.
 5. **"Link my account".** In Notifications: link state, the https check before redirect, return handling with core codes and the generic plugin code, and unlink. The e2e runs as a member session.
 
-## 11. Open questions for the backend, each with a recommendation
+## 11. Backend answers
+
+be-2 answered for slice 5 on PR 1473 (comment 8106849555). Each recommendation below is accepted.
 
 1. **Route paths and shapes (§8).** The recommendation is the table above. The backend's slice 5 decides.
 2. **`signInOnly` on the row.** The recommendation is for the server to count it, so the disable and remove warnings don't need a people list on the client.
 3. **Does enable clear `failing`?** The recommendation is yes, so **Start again** is enable. The 5-crash count then starts again from zero.
 4. **The link callback redirect.** The recommendation is that core always redirects to `/settings/notifications?link=…&result=…[&code=…]`, with the code limited to `[a-z0-9_]{1,32}`, so the page never has to show plugin text.
 5. **State push.** The recommendation is to poll every 5 s for v1, and to send `plugin.state` on the existing SSE stream later.
-6. **Does disable end sessions?** plugin-host.md §7 promises only a warning, so `plugins.disable.warnSignIn` says people can't sign in with the plugin while it is off. If the backend ends those people's existing sessions on disable, the text should say so, and this needs a commitment first.
+6. **Does disable end sessions?** Yes. Disable revokes the sessions that came from this plugin's sign-in (plugin-host.md §7, disable step 5), and slice 5 tests it. So `plugins.disable.warnSignIn` says those people are signed out now.
+7. **Codes outside `[a-z0-9_]{1,32}`** in the link callback become `plugin_error`, so the page shows the generic `notifications.link.refused` with `[plugin_error]` (§6).
 
 [automapal-orcie-fe-4]
