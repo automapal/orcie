@@ -293,6 +293,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/mcp-connectors/:name/refresh", access: "owner" },
   { method: "POST", pattern: "/api/mcp-connectors", access: "owner" }, // #1364 slice 3: add a connector by URL (workspace source)
   { method: "PATCH", pattern: "/api/mcp-connectors/:name", access: "owner" },
+  { method: "GET", pattern: "/api/mcp-connectors/:name/labels", access: "owner" }, // #1364: every tool's label and who set it [automapal-orcie-be-4]
   { method: "PUT", pattern: "/api/mcp-connectors/:name/tools/:tool/label", access: "owner" }, // #1364 slice 1: the owner's read/write label for a tool
   { method: "GET", pattern: "/api/settings/mcp-allow-private", access: "owner" }, // #1364: {allow}; PUT {allow}, second step, audited
   { method: "PUT", pattern: "/api/settings/mcp-allow-private", access: "owner" },

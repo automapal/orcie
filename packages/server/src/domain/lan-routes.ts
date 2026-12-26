@@ -264,6 +264,7 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/safety/host-agents",
   "GET /api/settings/room-name",
   "GET /api/settings/mcp-allow-private",
+  "GET /api/mcp-connectors/:name/labels",
   "POST /api/pause",
   "POST /api/resume",
   "GET /api/audit",
