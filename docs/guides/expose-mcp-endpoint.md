@@ -116,7 +116,7 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
 - **Labels.** Each tool of a connector has one label, `read` or `write`, shared by every agent that uses the connector. The
   owner sees where it came from: the tool's hints (annotations), the API method (OpenAPI imports, §5), or an owner.
   - An owner can set a tool to **Read** or **Write**, and **Use default** drops that choice so the label comes from the
-    hints or method again. This needs a full owner; members, agents and owners limited to some agents can't change labels.
+    hints or method again. This needs a full owner who passed the second sign-in step; members, agents and owners limited to some agents can't change labels.
   - Every change is in the audit log as `connector.label_changed` with `<connector>.<tool>: read`, `write` or `default`.
   - A label set by an owner is kept through every Refresh, whatever your server changes.
   - **Held at write.** If a Refresh changes a tool's annotations or input schema and its hints say read, Orcie labels it
