@@ -9,7 +9,8 @@ import { connectErrorLine } from "./connectError";
 import { breakAtDots, CloudSection } from "./CloudSection";
 import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
-import { ConnectorsSettingsSection } from "./ConnectorsSettingsSection";
+import { ConnectorsSettingsSection, type OAuthReturn } from "./ConnectorsSettingsSection";
+import { takePendingOAuth } from "./McpEndpointForm";
 import { SkillsSettingsSection } from "./SkillsSettingsSection";
 import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
@@ -135,9 +136,20 @@ export function SettingsPage({ scoped = false, account = {}, api, invites = fals
   // The Claude card opening (banner, Home step, back from two-step set-up) shows AI providers; a Google link return shows Account.
   // An older /settings?open=claude address: move to the AI providers section, so the card stays in view once it has opened.
   useEffect(() => { if (claudeOpen && section === undefined) onSection?.("providers"); }, [claudeOpen, section, onSection]);
+  // #1364 slice 6 [automapal-orcie-fe-3]: back from an MCP server's sign-in (/settings?mcp_oauth=back or =error). The word comes
+  // off the address (so Back or a reload doesn't finish it twice) with the sign-in this tab started, and Connectors finishes it.
+  const [oauthLanded] = useState<OAuthReturn | undefined>(() => {
+    const how = new URLSearchParams(window.location.search).get("mcp_oauth");
+    if (how !== "back" && how !== "error") return undefined;
+    window.history.replaceState(window.history.state, "", window.location.pathname);
+    const pending = takePendingOAuth();
+    return { how, ...(pending ? { pending } : {}) };
+  });
+  const [oauthReturn, setOAuthReturn] = useState(oauthLanded);
+  useEffect(() => { if (oauthLanded && !scoped && section === undefined) onSection?.("connectors"); }, [oauthLanded, scoped, section, onSection]);
   const listed: readonly SettingsSection[] = scoped ? ["usage"] : SETTINGS_SECTIONS.filter((id) => id !== "export" || exports);
-  const shown: SettingsSection = section !== undefined && listed.includes(section) ? section : scoped ? "usage" : claudeOpen ? "providers" : "account";
-  const listOnPhone = section === undefined && !claudeOpen;
+  const shown: SettingsSection = section !== undefined && listed.includes(section) ? section : scoped ? "usage" : claudeOpen ? "providers" : oauthLanded ? "connectors" : "account";
+  const listOnPhone = section === undefined && !claudeOpen && !oauthLanded;
   const sections: Readonly<Record<SettingsSection, () => ReactNode>> = {
     account: () => <>
       {/* D140: the language here is also kept as this person's setting, for their other browsers. */}
@@ -168,7 +180,7 @@ export function SettingsPage({ scoped = false, account = {}, api, invites = fals
     providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} providerSetup={providerSetup} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
     agents: () => <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />,
     skills: () => <SkillsSettingsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} />,
-    connectors: () => <ConnectorsSettingsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} />,
+    connectors: () => <ConnectorsSettingsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} oauthReturn={oauthReturn} onOAuthTaken={() => setOAuthReturn(undefined)} />,
     browser: () => <BrowserSettingsSection api={api} onSignedOut={onSignedOut} />,
     safety: () => <SafetySection api={api} onSignedOut={onSignedOut} />,
     connections: () => <>
