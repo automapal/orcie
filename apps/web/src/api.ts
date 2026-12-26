@@ -13,7 +13,7 @@ import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
-import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody } from "./contract";
+import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody, StartMcpOAuthBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -309,6 +309,9 @@ export const DOWNLOAD_CAP_FALLBACK_MB = 10240;
 /** #279 [automapal-orcie-frontend]: one agent a member manages, as GET /api/org gives it. */
 export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string }
 
+/** #1444: one notification channel as GET /api/me/notifications lists it. */
+export interface NotificationChannel { id: string; label: string; on: boolean }
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
@@ -516,6 +519,8 @@ export const OPENAPI_OPS_REASONS = ["too_many_picked", "unknown_operation", "uns
 export type OpenApiOpsReason = (typeof OPENAPI_OPS_REASONS)[number];
 /** At most this many operations are imported into one connector (the server's OPENAPI_LIMITS.picked). */
 export const OPENAPI_PICK_MAX = 100;
+/** #1364 [automapal-orcie-fe-3]: the server reads a spec of at most 2 MB (OPENAPI_LIMITS.specBytes); a bigger file isn't sent. */
+export const OPENAPI_SPEC_MAX_BYTES = 2 * 1024 * 1024;
 
 /** #1017: the reasons a code-host grant to an agent with sudo is refused (proto vault.proto, token_scope). */
 export const TOKEN_SCOPE_REASONS = [...GITLAB_SUDO_CHECKS.filter((c) => c !== "ok"), "not_allowed"] as const;
@@ -680,7 +685,7 @@ export function mcpConnectorOf(x: unknown): McpConnectorRow | undefined {
     ...(stdio && typeof c.command === "string" ? { command: c.command, args: strList(c.args) } : {}),
     ...(stdio ? { env } : {}), ...(c.changed === true ? { changed: true } : {}),
     ...(c.source === "workspace" || c.source === "openapi" ? { source: c.source } : {}),
-    ...(c.auth && typeof c.auth === "object" && ((c.auth as { kind?: unknown }).kind === "none" || (c.auth as { kind?: unknown }).kind === "header") ? { auth: { kind: (c.auth as { kind: "none" | "header" }).kind } } : {}),
+    ...(c.auth && typeof c.auth === "object" && ["none", "header", "oauth"].includes((c.auth as { kind?: unknown }).kind as string) ? { auth: { kind: (c.auth as { kind: "none" | "header" | "oauth" }).kind } } : {}),
     ...(typeof c.url === "string" && /^https:\/\//.test(c.url) ? { url: c.url } : {}) };
 }
 /**
@@ -1557,6 +1562,17 @@ export class Api {
     if (locale !== "en" && locale !== "zh-CN") throw new Error("invalid locale");
     await this.call("PATCH", "/api/me", { locale });
   }
+  /** #1444 [automapal-orcie-frontend]: this person's notification channels (GET /api/me/notifications), each on or off. */
+  async notificationChannels(): Promise<NotificationChannel[]> {
+    const r = await this.call<{ channels?: unknown }>("GET", "/api/me/notifications");
+    return (Array.isArray(r.channels) ? r.channels : []).filter((c): c is NotificationChannel =>
+      typeof c === "object" && c !== null && typeof (c as NotificationChannel).id === "string" && typeof (c as NotificationChannel).label === "string" && typeof (c as NotificationChannel).on === "boolean");
+  }
+  /** #1444: turn one channel on or off (PUT /api/me/notifications/:id {on}); the server's answer is what is kept. */
+  async setNotificationChannel(id: string, on: boolean): Promise<boolean> {
+    const r = await this.call<{ on?: unknown }>("PUT", `/api/me/notifications/${encodeURIComponent(id)}`, { on });
+    return typeof r.on === "boolean" ? r.on : on;
+  }
   async signInWithPassword(email: string, password: string): Promise<void> {
     await this.publicPost("/api/auth/password", { email, password });
   }
@@ -2352,6 +2368,23 @@ export class Api {
   async editMcpEndpoint(name: string, body: EditMcpEndpointBody): Promise<McpConnectorRow> {
     if (!MCP_NAME_RE.test(name)) throw new ApiError(400, "bad_name");
     const c = mcpConnectorOf(await this.call<unknown>("PATCH", `/api/mcp-connectors/${encodeURIComponent(name)}`, body));
+    if (!c) throw new Error("bad connector answer");
+    return c;
+  }
+  /**
+   * #1364 slice 6 [automapal-orcie-fe-3]: start an OAuth sign-in for a workspace endpoint (a new one, or one signed in before).
+   * The answer is the authorization server's https address to send the browser to; its `state` comes back with the callback.
+   */
+  async startMcpOAuth(body: StartMcpOAuthBody): Promise<string> {
+    if (!MCP_NAME_RE.test(body.name)) throw new ApiError(400, "bad_name");
+    const r = await this.call<{ authorizeUrl?: unknown } | null>("POST", "/api/mcp-oauth/start", body);
+    const u = typeof r?.authorizeUrl === "string" ? r.authorizeUrl : "";
+    if (!/^https:\/\//.test(u)) throw new Error("bad sign-in answer");
+    return u;
+  }
+  /** #1364 slice 6 [automapal-orcie-fe-3]: after the callback (?mcp_oauth=back), finish the sign-in: the connector with its tools. */
+  async completeMcpOAuth(state: string): Promise<McpConnectorRow> {
+    const c = mcpConnectorOf(await this.call<unknown>("POST", "/api/mcp-oauth/complete", { state }));
     if (!c) throw new Error("bad connector answer");
     return c;
   }

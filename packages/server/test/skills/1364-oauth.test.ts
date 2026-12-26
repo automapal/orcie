@@ -1,4 +1,4 @@
-// #1364 slice 4, part 1: the MCP OAuth module (docs/design/agent-skills-mcp.md §10.1, §10.5 item 4) against a fake authorization
+// #1364 slice 4, parts 1 and 2: the MCP OAuth module (docs/design/agent-skills-mcp.md §10.1, §10.5 item 4) against a fake authorization
 // server and a real vault: states are single use and bound, PKCE matches, refreshes are single flight, tokens never leak.
 // Author: [automapal-orcie-be].
 import { createHash } from "node:crypto";
@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openServerKey } from "../../src/adapters/server-key.js";
 import { openSqliteVault, type VaultStore } from "../../src/adapters/sqlite-vault.js";
-import { McpError } from "../../src/domain/mcp-connectors.js";
-import { createMcpOAuth, McpOAuthError, OAUTH_LIMITS, oauthEntryName, type OAuthAuth, type OAuthServer } from "../../src/domain/mcp-oauth.js";
+import { McpError, type Fetch } from "../../src/domain/mcp-connectors.js";
+import { createMcpOAuth, discoverOAuthServer, McpOAuthError, OAUTH_LIMITS, oauthEntryName, type OAuthAuth, type OAuthServer } from "../../src/domain/mcp-oauth.js";
 
 const SERVER: OAuthServer = { issuer: "https://as.example", authorizationEndpoint: "https://as.example/authorize", tokenEndpoint: "https://as.example/token" };
 const REDIRECT = "https://orcie.example/api/mcp-oauth/callback";
@@ -204,12 +204,49 @@ describe("#1364 MCP OAuth: refresh", () => {
     expect(as.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("forget removes the connector's token entries", async () => {
+  it("forget removes only the entries the auth names", async () => {
     const o = oauth();
-    await signIn(o);
+    const { done } = await signIn(o);
     vault.create({ service: "other", account: "a", secret: "s3cr3t" });
-    o.forget("notes");
-    expect(vault.list().map((e) => e.service)).toEqual(["other"]);
+    const b = await signIn(o, "sess-1", "docs");
+    o.forget(done.auth);
+    expect(vault.list().map((e) => e.service).sort()).toEqual([oauthEntryName("docs", "access"), oauthEntryName("docs", "refresh"), "other"]);
+    expect(vault.secretFor(b.done.auth.accessEntry)).toBe("access-2-tok");
+    o.forget(done.auth); // twice is fine
+  });
+
+  it("never adopts an entry it didn't make: a taken name fails the sign-in and the entry keeps its secret", async () => {
+    const foreign = vault.create({ service: oauthEntryName("notes", "access").toUpperCase(), account: "someone", secret: "not-yours" }).id;
+    const o = oauth();
+    const { authorizeUrl } = o.start({ sessionKey: "s", connector: "notes", server: SERVER, client: { clientId: "c" }, resource: RESOURCE });
+    const a = as.approve(authorizeUrl);
+    await expect(o.callback({ sessionKey: "s", state: a.state, code: a.code })).rejects.toMatchObject({ code: "vault_unusable" });
+    expect(vault.secretFor(foreign)).toBe("not-yours");
+    expect(vault.list().map((e) => e.id)).toEqual([foreign]);
+  });
+
+  it("a new sign-in with prev updates the row's own entries in place", async () => {
+    const o = oauth();
+    const { done } = await signIn(o);
+    const { authorizeUrl } = o.start({ sessionKey: "s", connector: "notes", server: SERVER, client: { clientId: "orcie-client" }, resource: RESOURCE });
+    const a = as.approve(authorizeUrl);
+    const again = await o.callback({ sessionKey: "s", state: a.state, code: a.code, prev: done.auth });
+    expect(again.auth.accessEntry).toBe(done.auth.accessEntry);
+    expect(again.auth.refreshEntry).toBe(done.auth.refreshEntry);
+    expect(vault.secretFor(again.auth.accessEntry)).toBe("access-2-tok");
+    expect(vault.list()).toHaveLength(2);
+  });
+
+  it("takes a per-flow redirect URI, https or loopback http, and sends the same one in the exchange", async () => {
+    const o = createMcpOAuth({ fetch: as.fetch as never, vault, now: () => clock });
+    const base = { sessionKey: "s", connector: "notes", server: SERVER, client: { clientId: "c" }, resource: RESOURCE };
+    expect(() => o.start(base)).toThrow(expect.objectContaining({ code: "bad_endpoint" }));
+    expect(() => o.start({ ...base, redirectUri: "http://192.168.1.5:8080/api/mcp-oauth/callback" })).toThrow(expect.objectContaining({ code: "bad_endpoint" }));
+    const local = "http://127.0.0.1:4555/api/mcp-oauth/callback";
+    const a = as.approve(o.start({ ...base, redirectUri: local }).authorizeUrl);
+    expect(a.url.searchParams.get("redirect_uri")).toBe(local);
+    await o.callback({ sessionKey: "s", state: a.state, code: a.code });
+    expect(as.forms[0]!.get("redirect_uri")).toBe(local);
   });
 });
 
@@ -268,5 +305,37 @@ describe("#1364 MCP OAuth: calls with the bearer token", () => {
     const all = [...shown, ...logged].join("\n");
     for (const s of ["access-1-tok", "refresh-1-tok", "client-secret-xyz", verifier]) expect(all).not.toContain(s);
     expect(logged).toEqual([]);
+  });
+});
+
+// #1364 §10.4 row 5 [automapal-orcie-be-2]: RFC 8414 discovery refuses a redirect at the fetch, metadata naming another issuer,
+// and a server that does not offer PKCE S256.
+describe("#1364 MCP OAuth: discovery", () => {
+  const MCP = "https://mcp.example.com/mcp";
+  const meta = (over: Record<string, unknown> = {}) => ({ issuer: "https://mcp.example.com", authorization_endpoint: "https://mcp.example.com/authorize", token_endpoint: "https://mcp.example.com/token", code_challenge_methods_supported: ["S256"], ...over });
+  const fake = (body: unknown) => {
+    const seen: Array<{ url: string; redirect: string }> = [];
+    const f: Fetch = async (url, init) => { seen.push({ url, redirect: init.redirect }); return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } }); };
+    return { f, seen };
+  };
+  const refused = async (body: unknown, why: RegExp) => {
+    const e = await discoverOAuthServer(fake(body).f, MCP).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(McpOAuthError);
+    expect((e as McpOAuthError).code).toBe("bad_metadata");
+    expect((e as Error).message).toMatch(why);
+  };
+
+  it("reads the metadata at the MCP origin with redirect: error", async () => {
+    const { f, seen } = fake(meta());
+    expect(await discoverOAuthServer(f, MCP)).toMatchObject({ issuer: "https://mcp.example.com", tokenEndpoint: "https://mcp.example.com/token" });
+    expect(seen).toEqual([{ url: "https://mcp.example.com/.well-known/oauth-authorization-server", redirect: "error" }]);
+  });
+  it("refuses metadata naming another issuer", async () => {
+    await refused(meta({ issuer: "https://evil.example.net" }), /names another issuer/);
+    await refused(meta({ issuer: "https://mcp.example.com.evil.net" }), /names another issuer/);
+  });
+  it("refuses a server that does not offer PKCE S256", async () => {
+    await refused(meta({ code_challenge_methods_supported: ["plain"] }), /PKCE S256/);
+    await refused(meta({ code_challenge_methods_supported: undefined }), /PKCE S256/);
   });
 });

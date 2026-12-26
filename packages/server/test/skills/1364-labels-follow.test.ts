@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Fetch } from "../../src/domain/mcp-connectors.js";
-import { LABEL_HELD_BY, toolLabel, toolsToHold } from "../../src/domain/mcp-permissions.js";
+import { defaultLabel, LABEL_HELD_BY, toolLabel, toolsGone, toolsToHold } from "../../src/domain/mcp-permissions.js";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 import { FakeProvider } from "../../src/adapters/fake-provider.js";
@@ -56,6 +56,28 @@ describe("#1364 labels follow-up (pure)", () => {
     expect(toolsToHold(before, after, { e: { label: "read" } })).toEqual(["b", "c", "d"]);
     expect(toolsToHold(undefined, after, {})).toEqual([]);
     expect(toolsToHold(before, [{ name: "b", inputSchema: { type: "object" }, annotations: { readOnlyHint: true, destructiveHint: true } }], {})).toEqual([]); // write anyway
+  });
+});
+
+describe("#1364 labels follow-up: OpenAPI default (pure)", () => {
+  it("an OpenAPI tool reads for GET/HEAD and writes for every other method, whatever annotations say; the owner still wins", () => {
+    for (const m of ["GET", "get", "HEAD"]) expect(toolLabel(undefined, undefined, m)).toEqual({ label: "read", labelSource: "openapi" });
+    for (const m of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"]) expect(toolLabel(undefined, undefined, m)).toEqual({ label: "write", labelSource: "openapi" });
+    expect(toolLabel({ readOnlyHint: true }, undefined, "DELETE")).toEqual({ label: "write", labelSource: "openapi" });
+    expect(defaultLabel({ readOnlyHint: true })).toEqual({ label: "read", labelSource: "annotation" });
+    expect(toolLabel(undefined, { label: "read", setBy: "p-1" }, "POST")).toEqual({ label: "read", labelSource: "owner" });
+    expect(toolLabel(undefined, { label: "write", setBy: "p-1" }, "GET")).toEqual({ label: "write", labelSource: "owner" });
+    expect(toolLabel(undefined, { label: "read", setBy: LABEL_HELD_BY }, "GET")).toEqual({ label: "write", labelSource: "openapi", labelHeld: true });
+  });
+  it("a re-import holds a GET tool whose method or schema changed, or that went away; a POST tool, a labelled one or a new one isn't held", () => {
+    const s = { type: "object" };
+    const before = [{ name: "a", inputSchema: s, method: "GET" }, { name: "b", inputSchema: s, method: "POST" }, { name: "c", inputSchema: s, method: "GET" },
+      { name: "d", inputSchema: s, method: "GET" }, { name: "e", inputSchema: s, method: "GET" }, { name: "f", inputSchema: s, method: "GET" }];
+    const after = [{ name: "a", inputSchema: s, method: "get" }, { name: "b", inputSchema: s, method: "GET" }, { name: "c", inputSchema: { type: "object", required: ["x"] }, method: "GET" },
+      { name: "d", inputSchema: s, method: "HEAD" }, { name: "e", inputSchema: s, method: "HEAD" }, { name: "n", inputSchema: s, method: "GET" }];
+    expect(toolsToHold(before, after, { e: {} })).toEqual(["b", "c", "d"]);
+    expect(toolsGone(before, after, {})).toEqual(["f"]);
+    expect(toolsGone([{ name: "w", inputSchema: s, method: "POST" }], [], {})).toEqual([]);
   });
 });
 
@@ -130,10 +152,10 @@ describe("#1364 labels follow-up: routes", () => {
     const view = await s.listed();
     expect(view.map((t) => [t.name, t.label, t.labelSource, t.labelHeld])).toEqual([["search", "read", "owner", undefined], ["lookup", "write", "annotation", true], ["write", "read", "owner", undefined]]);
     expect(await s.audits()).toContain("notes.lookup: write (the tool changed)");
-    // A tick whose who is taken now follows the held label: owners only.
+    // A tick without who stores none, so it follows the held label at call time (1433-held-who.test.ts checks the call).
     const ticked = await s.call("PUT", `/api/agents/${s.ada.id}/mcp-connectors`, { connectors: [{ server: "notes", tools: [{ name: "lookup" }] }] });
     expect(ticked.status).toBe(200);
-    expect(ticked.body.connectors[0].who).toEqual({ lookup: "owners" });
+    expect(ticked.body.connectors[0].who).toBeUndefined();
     // Another Refresh, the same list: the hold stays.
     await s.refresh();
     expect((await s.labels()).tools.find((t) => t.name === "lookup")).toMatchObject({ label: "write", labelHeld: true });

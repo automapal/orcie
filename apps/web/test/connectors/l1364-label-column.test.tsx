@@ -80,15 +80,16 @@ describe("#1364 connectors: label column", () => {
     expect(document.activeElement).toBe(within(row("create_issue")).getByTestId("connector-tool-relabel"));
   });
 
-  it("a ticked tool gets who may use it, defaulting from its label; a changed who is sent as {name, who}", async () => {
+  it("a ticked tool gets who may use it, Default for its label until chosen; a changed who is sent as {name, who}", async () => {
     const { api, calls } = fakeApi(labelled);
     await mount(api);
     expect(within(row("list_issues")).queryByTestId("connector-tool-who")).toBeNull();
     fireEvent.click(within(row("list_issues")).getByTestId("connector-tool-pick"));
     fireEvent.click(within(row("create_issue")).getByTestId("connector-tool-pick"));
     const readWho = within(row("list_issues")).getByTestId<HTMLSelectElement>("connector-tool-who");
-    expect(readWho.value).toBe("owners_and_members");
-    expect(within(row("create_issue")).getByTestId<HTMLSelectElement>("connector-tool-who").value).toBe("owners");
+    // Main's who select (#1428) [automapal-orcie-fe-2]: an unchosen tick shows "default", sent as the plain name.
+    expect(readWho.value).toBe("default");
+    expect(within(row("create_issue")).getByTestId<HTMLSelectElement>("connector-tool-who").value).toBe("default");
     expect(screen.getByLabelText("Who can have Ada use list_issues")).toBe(readWho);
     fireEvent.change(readWho, { target: { value: "owners" } });
     fireEvent.click(screen.getByTestId("connectors-save"));
@@ -102,7 +103,7 @@ describe("#1364 connectors: label column", () => {
   it("reads saved picks as tools plus who; a chosen who stays chosen, even the default; picksOf and defaultWho follow §10.2", async () => {
     const { api, calls } = fakeApi(labelled, [{ server: "linear", tools: ["list_issues", "create_issue", "get_team"], who: { create_issue: "owners_and_members", get_team: "owners", gone: "owners", list_issues: "nobody" } }]);
     await mount(api);
-    expect(within(row("list_issues")).getByTestId<HTMLSelectElement>("connector-tool-who").value).toBe("owners_and_members");
+    expect(within(row("list_issues")).getByTestId<HTMLSelectElement>("connector-tool-who").value).toBe("default"); // "nobody" is no who
     expect(within(row("create_issue")).getByTestId<HTMLSelectElement>("connector-tool-who").value).toBe("owners_and_members");
     expect(screen.queryByTestId("connectors-save")).toBeNull();
     // get_team is a read tool whose saved who is owners; choosing the read default (everyone) is sent, not dropped to a bare name.
@@ -155,13 +156,13 @@ describe("#1364 connectors: label column", () => {
       .toEqual([{ server: "a", tools: ["x", { name: "y", who: { people: ["p1"] } }] }, { server: "b", tools: ["z"] }]);
   });
 
-  it("a server without labels (main today) shows no label or who and sends plain names", async () => {
+  it("a server without labels shows no label, a Default who, and sends plain names", async () => {
     const { api, calls } = fakeApi([{ name: "list_issues", annotations: { readOnlyHint: true } }]);
     await mount(api);
     expect(screen.queryByTestId("connector-labels-note")).toBeNull();
     expect(screen.queryByTestId("connector-tool-label")).toBeNull();
     fireEvent.click(within(row("list_issues")).getByTestId("connector-tool-pick"));
-    expect(screen.queryByTestId("connector-tool-who")).toBeNull();
+    expect(within(row("list_issues")).getByTestId<HTMLSelectElement>("connector-tool-who").value).toBe("default");
     fireEvent.click(screen.getByTestId("connectors-save"));
     await screen.findByTestId("connectors-saved");
     expect(JSON.parse(calls.find((c) => c.url === "/api/agents/a1/mcp-connectors")!.body!)).toEqual({ connectors: [{ server: "linear", tools: ["list_issues"] }] });

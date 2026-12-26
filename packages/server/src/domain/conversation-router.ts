@@ -44,8 +44,9 @@ export interface RouterConnectors {
   call(agentId: string, server: string, tool: string, args: unknown): Promise<string>;
   /**
    * #1364 slice 1 [automapal-orcie-be-2]: whether the tick's `who` lets every person behind this turn trigger the tool, read again
-   * at call time. `senders` are the people's ids ("owner" for the first owner's lines, or a payer key when no person wrote:
-   * `guest:<org>` or "system", which count as members). Undefined when allowed, else the words for the refusal.
+   * at call time. `senders` are the person behind every line of the batch: a writer's id ("owner" for the first owner's lines),
+   * `guest:<org>` for a linked Orcie's line, the chain payer for another agent's line, or "system" (the last two count as
+   * members when not a person). Undefined when allowed, else the words for the refusal.
    */
   allowed?(agentId: string, server: string, tool: string, senders: readonly string[]): string | undefined;
   /**
@@ -724,10 +725,13 @@ export function createRouter(d: RouterDeps): Router {
         if (l.note) prompt = `${prompt}\n\n${l.note}`;
       }
       const offeredNames = new Set(offered.flatMap((c) => c.tools.map((t) => `mcp__${c.server}__${t.name}`)));
-      // #1364 slice 1 [automapal-orcie-be-2]: the people behind this turn, for each tick's `who`: everyone who wrote in the batch
-      // (not a linked Orcie's line), else whoever the turn counts to (an agent's line counts to the person behind it).
-      const writers = [...new Set(unseen.filter((m) => (m.senderRole === "owner" || m.senderRole === "member") && !m.senderOrg).map((m) => m.senderId))];
-      const triggers = writers.length > 0 ? writers : [d.usage?.payer(conversationId, unseen) ?? "system"];
+      // #1364 slice 1 [automapal-orcie-be-2] (#6056/#6061): the people behind this turn, for each tick's `who`: the person behind
+      // every line in the batch, each read on its own. A person's line is them; a linked Orcie's line is `guest:<org>` (a member);
+      // an agent's line is the person its chain counts to ("system", a member, when unknown). All of them must be allowed.
+      const behind = (m: (typeof unseen)[number]): string => d.usage?.payer(conversationId, [m])
+        ?? (m.senderOrg ? `guest:${m.senderOrg}` : m.senderRole === "owner" || m.senderRole === "member" ? m.senderId : "system");
+      const lines = unseen.filter((m) => m.senderRole !== "system");
+      const triggers = lines.length > 0 ? [...new Set(lines.map(behind))] : ["system"];
       const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
         const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
         if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }

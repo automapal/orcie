@@ -222,6 +222,12 @@ export type StreamEvent =
   | (Base & { readonly type: "server-drain"; readonly draining: boolean; readonly running: ReadonlyArray<{ readonly agentId: string; readonly name: string }> })
   /** #385: a provider's image setup changed (same body as GET /api/providers/:id/setup, plus the provider). Owner only, live only. */
   | (Base & { readonly type: "provider-setup"; readonly providerId: string } & ProviderSetupStatus)
+  /**
+   * #1444: the built-in in-app notification channel ("inbox"). Goes only to the streams of `personId`, and only while that
+   * member has the channel on (GET/PUT /api/me/notifications). `link` is a path on this Orcie. The data behind it (a request
+   * card) still arrives on its own event; this one only says "look here".
+   */
+  | (Base & { readonly type: "notify"; readonly personId: string; readonly title: string; readonly text: string; readonly link?: string })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */

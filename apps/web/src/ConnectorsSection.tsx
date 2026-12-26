@@ -85,6 +85,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
   const [dropped, setDropped] = useState<Record<string, readonly string[]>>({});
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
   const [saved, setSaved] = useState(false);
+  /** #428 [automapal-orcie-fe-4]: what Connect, Refresh and Save are doing and what Connect found, said in a status that is always there. */
+  const [said, setSaid] = useState("");
   const signedOut = useRef(onSignedOut); signedOut.current = onSignedOut;
   const words = useRef(tr); words.current = tr;
   /** #748: focus moves to the first new control when a button hides itself; each row's buttons are described by its name. */
@@ -113,11 +115,15 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
         case "entry_not_found": return w("connectors.err.entryGone");
         case "connector_failed": return e.extra?.failedReason ? w(`connectors.failedCode.${e.extra.failedReason}`) : w("connectors.err.failed");
         case "vault_unavailable": return w("connectors.err.vault");
+        // #1364 slice 6 [automapal-orcie-fe-3]: an OAuth endpoint whose sign-in ran out; Settings → Connectors signs in again.
+        case "needs_sign_in": return w("connectors.failedCode.needs_sign_in");
         case "connector_refused": return e.extra?.refusedReason ? w("connectors.err.refusedWhy", { reason: w(`connectors.refusedCode.${e.extra.refusedReason}`) }) : w("connectors.err.refused");
         case "secrets_needed": return w("connectors.err.secretsNeeded");
         case "not_found": return w("connectors.err.notFound");
         case "tool_unknown": return w("connectors.err.toolGone", { tools: (e.extra?.tools ?? []).join(w("common.listSep")) });
         case "connector_unknown": return w("connectors.err.serverGone");
+        // 1414 keeps a saved {people} who as is, so a retry fails the same way: say what to change. [automapal-orcie-fe-2]
+        case "person_unknown": return w("connectors.err.personGone");
         default: break;
       }
     }
@@ -187,8 +193,11 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
       next.set(server, t); return next;
     });
   };
-  /** #1364 §10.2: who may use one ticked tool. A choice, even the label's default, stays chosen if the label changes later. */
-  const setWho = (server: string, tool: string, who: McpToolWho) => {
+  /**
+   * #1364 §10.2: who may use one ticked tool, or undefined for its label's default (sent as the plain name). A chosen who,
+   * even one that matches the default, stays chosen if the label changes later.
+   */
+  const setWho = (server: string, tool: string, who: McpToolWho | undefined) => {
     touched.current = true; setSaved(false); setSaveError(undefined);
     setPick((p) => new Map(p).set(server, new Map(p.get(server) ?? []).set(tool, who)));
   };
@@ -220,6 +229,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
   const connect = async (row: string, names: readonly string[], withSecrets: boolean, stdio: boolean) => {
     if (!startBusy(row)) return;
     setRowError((r) => { const { [row]: _, ...rest } = r; return rest; });
+    setSaid(tr("connectors.connectingSaid", { server: row }));
     try {
       const draft = drafts[row] ?? {};
       const secrets = withSecrets ? Object.fromEntries(names.map((h) => [h, stdio ? { entry: draft[h]!.entry } : draft[h]!])) : undefined;
@@ -230,7 +240,9 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
       if (gone.length) setPick((p) => { const t = new Map(p.get(row) ?? []); gone.forEach((g) => t.delete(g)); return new Map(p).set(row, t); });
       setRemap((s) => { const n = new Set(s); n.delete(row); return n; });
       inRow(row, "connector-refresh");
+      setSaid(tr("connectors.connectedSaid", { server: row, n: conn.tools.length }));
     } catch (e) {
+      setSaid("");
       const text = stdio && e instanceof ApiError && e.code === "connector_failed" && !e.extra?.failedReason ? tr("connectors.err.failedLocal") : failText(e);
       if (e instanceof ApiError && (e.code === "header_unmapped" || e.code === "env_unmapped" || e.code === "secrets_needed")) { setRemap((s) => new Set(s).add(row)); inRow(row, "connector-entry"); }
       else inRow(row, withSecrets ? "connector-connect" : "connector-refresh");
@@ -240,7 +252,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
 
   const save = async () => {
     if (!startBusy("save")) return;
-    setSaveError(undefined); setSaved(false);
+    setSaveError(undefined); setSaved(false); setSaid(tr("connectors.savingSaid", { name }));
     try {
       const got = await api.setAgentMcp(agentId, picksOf(pick));
       setView((v) => v && { ...v, picked: got });
@@ -250,7 +262,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
       const text = failText(e);
       if (text) setSaveError(text);
       focusAfter({ testid: "connectors-save" });
-    } finally { endBusy(); }
+    } finally { endBusy(); setSaid((w) => (w === tr("connectors.savingSaid", { name }) ? "" : w)); }
   };
 
   /** Cancel, or Escape inside the secrets being changed: back to the connected row, focus on Change secrets. Not while it runs. */
@@ -288,6 +300,10 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
               const pin = conn?.command !== undefined ? commandLine(conn.command, conn.args) : undefined;
               const found = server?.command !== undefined ? commandLine(server.command, server.args) : undefined;
               const ticked: Ticks = pick.get(row) ?? new Map();
+              /** #428: the row's error describes the buttons and fields it is about; Connect is also described by why it is off. */
+              const errId = rowError[row] ? `${nameId}-error` : undefined;
+              const unmappedId = `${nameId}-unmapped`;
+              const about = [nameId, errId].filter(Boolean).join(" ");
               return (
                 <li key={row} data-testid="connector" data-name={row} className="connector">
                   <p className="connector-head"><strong id={nameId}>{row}</strong>
@@ -300,7 +316,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                   {server && server.envNames.length > 0 ? <p className="hint" data-testid="connector-env">{tr("connectors.envNames", { list: server.envNames.join(tr("common.listSep")) })}</p> : null}
                   {headers.length > 0 ? <p className="hint" data-testid="connector-headers">{tr("connectors.headerNames", { list: headers.join(tr("common.listSep")) })}</p> : null}
                   {server?.refused !== undefined ? <p className="hint error" data-testid="connector-refused">{tr("connectors.cantUse", { reason: server.refusedCode ? tr(`connectors.refusedCode.${server.refusedCode}`) : server.refused })}</p> : null}
-                  {!server && conn ? <p className="hint" data-testid="connector-not-found">{tr("connectors.notInConfig")}</p> : null}
+                  {/* #1364 [automapal-orcie-fe-3]: an endpoint added or imported in Settings is never in the Claude Code setup, so only a config connector can be gone from it. */}
+                  {!server && conn && conn.source === undefined ? <p className="hint" data-testid="connector-not-found">{tr("connectors.notInConfig")}</p> : null}
                   {mapping ? (
                     <div className="connector-map" data-testid="connector-map" onKeyDown={conn ? onEscape(() => cancelRemap(row)) : undefined}>
                       {names.length > 0 ? <p className="hint">{tr(stdio ? "connectors.mapEnvHint" : "connectors.mapHint")}</p> : null}
@@ -309,6 +326,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                           <label className="profile-field">
                             <span className="label-row">{tr(stdio ? "connectors.envLabel" : "connectors.headerLabel", { header: h })}</span>
                             <select data-testid="connector-entry" value={draft[h]?.entry ?? ""} disabled={busy !== undefined}
+                              aria-describedby={errId} aria-invalid={errId !== undefined && (draft[h]?.entry ?? "") === "" ? true : undefined}
                               onChange={(e) => setDraft(row, h, { entry: e.target.value, ...(draft[h]?.bearer ? { bearer: true } : {}) })}>
                               <option value="">{tr("connectors.pickEntry")}</option>
                               {vault.map((v) => <option key={v.id} value={v.id}>{`${v.service} (${v.account})`}</option>)}
@@ -323,12 +341,12 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                       ))}
                       {names.length > 0 && vault.length === 0 ? <p className="hint" data-testid="connector-no-vault">{tr("connectors.noVault")}</p> : null}
                       <div className="row">
-                        <button type="button" data-testid="connector-connect" aria-describedby={nameId} disabled={!ready} aria-disabled={isBusy} onClick={() => void connect(row, names, true, stdio)}>
+                        <button type="button" data-testid="connector-connect" aria-describedby={[about, !ready && names.length > 0 ? unmappedId : ""].filter(Boolean).join(" ")} disabled={!ready} aria-disabled={isBusy} onClick={() => void connect(row, names, true, stdio)}>
                           {busy === row ? tr("connectors.connecting") : tr("connectors.connect")}</button>
-                        {conn ? <button type="button" data-testid="connector-remap-cancel" aria-describedby={nameId} aria-disabled={isBusy}
+                        {conn ? <button type="button" data-testid="connector-remap-cancel" aria-describedby={about} aria-disabled={isBusy}
                           onClick={() => cancelRemap(row)}>{tr("common.cancel")}</button> : null}
                       </div>
-                      {!ready && names.length > 0 ? <p className="hint" data-testid="connector-unmapped">{tr(stdio ? "connectors.mapAllEnv" : "connectors.mapAll")}</p> : null}
+                      {!ready && names.length > 0 ? <p className="hint" id={unmappedId} data-testid="connector-unmapped">{tr(stdio ? "connectors.mapAllEnv" : "connectors.mapAll")}</p> : null}
                     </div>
                   ) : null}
                   {conn ? <>
@@ -344,7 +362,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                           const hints = toolHints(t);
                           const toolId = `${nameId}-tool-${ti}`;
                           const label = t.label;
-                          const who = label && ticked.has(t.name) ? (ticked.get(t.name) ?? defaultWho(label)) : undefined;
+                          const ticks = ticked.has(t.name);
+                          const who = ticked.get(t.name);
                           const saved = view?.picked?.find((c) => c.server === row)?.who?.[t.name];
                           const people = typeof who === "object" ? who : typeof saved === "object" ? saved : undefined;
                           const relabeling = busy === `label:${row}:${t.name}`;
@@ -367,34 +386,37 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                                   {relabeling ? tr("profile.saving") : tr(label === "read" ? "connectors.markWrite" : "connectors.markRead")}</button>
                                 {t.labelSource === "owner" ? <>{" "}<button type="button" className="link" data-testid="connector-tool-label-default" aria-describedby={`${toolId} ${toolId}-label`} aria-disabled={isBusy}
                                   onClick={() => void relabel(row, t.name, null)}>{tr("connectors.labelDefault")}</button></> : null}</p> : null}
-                              {label && who ? <label className="profile-field connector-tool-who">
+                              {/* #793 [automapal-orcie-fe-3]: its own line, indented under the tool name like the description (a span wrapped to the item's left edge). */}
+                              {hints.length > 0 ? <p className="hint" data-testid="connector-tool-hints">{hints.join(" · ")}</p> : null}
+                              {t.description ? <ClipText text={t.description} labelId={`${nameId}-tool-${ti}`} testid="connector-tool-desc" className="hint connector-tool-desc" more="connectors.descMore" less="connectors.descLess" /> : null}
+                              {/* #1364 §10.2 [automapal-orcie-fe-2]: after the hints and description, at their left edge (QA-1 of 1428). "default" sends the plain name, and the tool's read/write label above decides. */}
+                              {ticks ? <label className="profile-field connector-tool-who">
                                 <span className="label-row">{tr("connectors.whoLabel", { name, tool: t.name })}</span>
-                                <select data-testid="connector-tool-who" value={typeof who === "string" ? who : "people"} disabled={busy !== undefined}
-                                  onChange={(e) => { const v = e.target.value; const w = v === "people" ? people : v === "owners" ? "owners" : "owners_and_members"; if (w) setWho(row, t.name, w); }}>
+                                <select data-testid="connector-tool-who" value={who === undefined ? "default" : typeof who === "string" ? who : "people"} disabled={busy !== undefined}
+                                  onChange={(e) => { const v = e.target.value; const w = v === "default" ? undefined : v === "people" ? people : v === "owners" ? "owners" : "owners_and_members"; if (w || v === "default") setWho(row, t.name, w); }}>
+                                  <option value="default">{tr("connectors.who.default")}</option>
                                   <option value="owners_and_members">{tr("connectors.who.everyone")}</option>
                                   <option value="owners">{tr("connectors.who.owners")}</option>
                                   {/* A list of people is kept as it was set (no way to pick people here yet), and can be chosen back. */}
                                   {people ? <option value="people">{tr("connectors.who.people", { n: people.people.length })}</option> : null}
                                 </select>
                               </label> : null}
-                              {/* #793 [automapal-orcie-fe-3]: its own line, indented under the tool name like the description (a span wrapped to the item's left edge). */}
-                              {hints.length > 0 ? <p className="hint" data-testid="connector-tool-hints">{hints.join(" · ")}</p> : null}
-                              {t.description ? <ClipText text={t.description} labelId={`${nameId}-tool-${ti}`} testid="connector-tool-desc" className="hint connector-tool-desc" more="connectors.descMore" less="connectors.descLess" /> : null}
                             </li>
                           );
                         })}
                       </ul></>
                     )}
-                    {!mapping && server?.refused === undefined ? (
+                    {/* #1364 [automapal-orcie-fe-3]: an OpenAPI import has no tools/list to refresh and its token is set in Settings (the server answers 409 is_openapi). */}
+                    {!mapping && server?.refused === undefined && conn.source !== "openapi" ? (
                       <div className="row">
-                        <button type="button" data-testid="connector-refresh" aria-describedby={nameId} aria-disabled={isBusy} onClick={() => void connect(row, names, false, stdio)}>
+                        <button type="button" data-testid="connector-refresh" aria-describedby={about} aria-disabled={isBusy} onClick={() => void connect(row, names, false, stdio)}>
                           {busy === row ? tr("connectors.connecting") : tr("connectors.refresh")}</button>
-                        {names.length > 0 ? <button type="button" data-testid="connector-remap" aria-describedby={nameId} aria-disabled={isBusy}
+                        {names.length > 0 ? <button type="button" data-testid="connector-remap" aria-describedby={about} aria-disabled={isBusy}
                           onClick={() => { if (busyRef.current) return; setDrafts((d) => ({ ...d, [row]: { ...mapped } })); setRemap((s) => new Set(s).add(row)); inRow(row, "connector-entry"); }}>{tr("connectors.remap")}</button> : null}
                       </div>
                     ) : null}
                   </> : null}
-                  {rowError[row] ? <p className="error" role="alert" data-testid="connector-error">{rowError[row]}</p> : null}
+                  {rowError[row] ? <p className="error" role="alert" id={errId} data-testid="connector-error">{rowError[row]}</p> : null}
                 </li>
               );
             })}
@@ -402,11 +424,12 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
         )}
         <p className="hint" data-testid="connectors-claudeai" role="note">{tr("connectors.claudeAi")}</p>
         {dirty || busy === "save" ? (
-          <button type="button" data-testid="connectors-save" aria-disabled={isBusy} onClick={() => void save()}>{busy === "save" ? tr("profile.saving") : tr("connectors.save")}</button>
+          <button type="button" data-testid="connectors-save" aria-disabled={isBusy} aria-describedby={saveError ? `${idBase}-save-error` : undefined} onClick={() => void save()}>{busy === "save" ? tr("profile.saving") : tr("connectors.save")}</button>
         ) : null}
-        {saveError ? <p className="error" role="alert" data-testid="connectors-error">{saveError}</p> : null}
+        {saveError ? <p className="error" role="alert" id={`${idBase}-save-error`} data-testid="connectors-error">{saveError}</p> : null}
         {saved ? <p className="hint" role="status" tabIndex={-1} data-testid="connectors-saved">{tr("connectors.saved", { name })}</p> : null}
       </> : null}
+      <p className="sr-only" role="status" data-testid="connectors-status">{said}</p>
     </section>
   );
 }

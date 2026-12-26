@@ -32,6 +32,7 @@ import { isCodeHost } from "@orcie/contract";
 import { openColimaVm } from "./adapters/colima-vm.js";
 import { acquireDataDirLock, DataDirLockedError, type DataDirLock } from "./adapters/data-dir-lock.js";
 import { parseLocalCloud } from "./adapters/local-cloud.js";
+import { parseTestMcpEgress } from "./adapters/test-mcp-egress.js";
 import { parseCloudProfile } from "./adapters/cloud-profile.js";
 import { currentVersion, installKind, parseCache, startUpdateChecks, updateInfo } from "./cli/update.js";
 import { readCacheText, refreshInBackground } from "./cli/update-npm.js";
@@ -200,7 +201,13 @@ const testOpenAI = !real && openaiIssuer ? (() => {
 // D59 on the e2e server (test login, no Docker): Claude is registered so the page's pasted-token sign-in and sign-out run end to
 // end, with the token stored in this data folder's credentials like a real setup. No turn can run: the runtime is a fake with
 // no containers and no agent ever has a token here, so a Claude turn fails closed with a notice instead of reaching anything.
-const testClaude = !real && env["ORCIE_TEST_LOGIN"] === "1" ? (() => {
+// #1364 OAuth e2e: ORCIE_TEST_FAKE_CLAUDE=1 makes the scripted fake answer as Claude instead, so a turn can call connector tools.
+const testFakeClaude = env["ORCIE_TEST_FAKE_CLAUDE"] === undefined ? false : (() => {
+  if (env["ORCIE_TEST_LOGIN"] !== "1") throw new Error("ORCIE_TEST_FAKE_CLAUDE is a test-only setting and needs ORCIE_TEST_LOGIN=1");
+  if (env["ORCIE_TEST_FAKE_CLAUDE"] !== "1") throw new Error("ORCIE_TEST_FAKE_CLAUDE must be 1");
+  return true;
+})();
+const testClaude = !real && !testFakeClaude && env["ORCIE_TEST_LOGIN"] === "1" ? (() => {
   const credentials = openFileCredentials(dataDir, workspaceId);
   return { provider: createClaudeProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined }), keys: claudeProviderKeys(credentials) };
 })() : undefined;
@@ -217,6 +224,8 @@ const testCap = (k: string) => {
 // set without it, start-up stops (parseLocalCloud), as with the caps below.
 const cloudProfile = parseCloudProfile(env);
 const localCloud = parseLocalCloud(env["ORCIE_TEST_LOCAL_CLOUD"], env["ORCIE_TEST_LOGIN"] === "1");
+// #1364 OAuth e2e: ORCIE_TEST_MCP_EGRESS sends the test's own .test hosts to its fake servers on loopback. Test login only.
+const testMcpEgress = parseTestMcpEgress(env["ORCIE_TEST_MCP_EGRESS"], env["ORCIE_TEST_LOGIN"] === "1");
 const testMaxAgents = testCap("ORCIE_TEST_MAX_AGENTS"), testPerHour = testCap("ORCIE_TEST_HIRES_PER_HOUR");
 // D98: ORCIE_TEST_PAIRING_POLL_MS (50-5000) speeds up the invite mailbox poll for the gate e2e. Test login only, like the caps above.
 const testPairingPoll = (() => {
@@ -300,6 +309,8 @@ const server = await startServer({
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
   ...(localCloud ? { localCloud } : {}),
+  ...(testMcpEgress ? { testMcpEgress } : {}),
+  ...(testFakeClaude ? { testFakeClaude } : {}),
   ...(cloudProfile ? { cloudProfile } : {}),
   ...(testPairingPoll !== undefined ? { pairingPollMs: testPairingPoll } : {}),
   ...(testRoomPostWindow !== undefined ? { roomPostTimeoutMs: () => testRoomPostWindow } : {}),

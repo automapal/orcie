@@ -1503,7 +1503,7 @@ a.vault-site { color: var(--accent); }
 .codehost-guide { margin: 0; }
 @media (max-width: 640px) {
   .vault-actions { width: 100%; }
-  .vault-actions button { flex: 1 1 0; min-height: 40px; }
+  .vault-actions button { flex: 1 1 0; min-height: 44px; } /* #331 [automapal-orcie-fe-2]: 44px tap targets */
   .vault-field input { font-size: 16px; } /* iOS zooms into smaller fields */
 }
 /* D122: the Passwords list. Each row is one button that opens its panel; search and Add sit above it. */
@@ -1726,6 +1726,9 @@ select:disabled { opacity: .55; cursor: default; }
 .connector-tools { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
 .connector-tools li { min-width: 0; }
 .connector-tools code { overflow-wrap: anywhere; }
+/* #1364 [automapal-orcie-fe-2]: the who select sits under the tool's hints and description, at their left edge, sized to its text. */
+.connector-tools .connector-tool-who { display: grid; gap: 4px; margin: 4px 0 0 26px; justify-items: start; } /* 26px = the hints/description indent (.skills-list li > p.hint), QA-1 #6224 [automapal-orcie-fe-2] */
+.connector-tools .connector-tool-who select { width: auto; max-width: 100%; }
 .connector .row, .connectors-settings .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .connectors-settings li { overflow-wrap: anywhere; }
 .skills-folder { display: grid; gap: 6px; }

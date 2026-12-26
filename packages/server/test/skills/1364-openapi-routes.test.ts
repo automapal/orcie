@@ -32,12 +32,12 @@ const spec = (extraQuery = false) => JSON.stringify({
   },
 });
 
-type Seen = { method: string; url: string; headers: Record<string, string>; body?: string };
+type Seen = { method: string; url: string; headers: Record<string, string>; body?: string; redirect?: string };
 function fakeApi() {
   const seen: Seen[] = [];
   const state: { spec: string; status?: number } = { spec: spec() };
   const fetchFn: Fetch = async (url, init) => {
-    seen.push({ method: init.method ?? "GET", url, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}) });
+    seen.push({ method: init.method ?? "GET", url, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}), ...(init.redirect !== undefined ? { redirect: init.redirect } : {}) });
     if (url === SPEC_URL) return new Response(state.spec, { headers: { "content-type": "application/json" } });
     if (state.status) return new Response("moved", { status: state.status, headers: { location: "http://169.254.169.254/latest/meta-data/" } });
     return new Response(JSON.stringify({ got: url, auth: init.headers["Authorization"] ?? "nobody" }), { headers: { "content-type": "application/json" } });
@@ -208,6 +208,29 @@ describe("#1364 slice 5: importing a connector from an OpenAPI spec", () => {
     expect((await s.call("PATCH", "/api/mcp-connectors/items", { url: BASE })).body.code).toBe("not_openapi");
   });
 
+  // [automapal-orcie-be-4] #1364 (§10.2): an imported op's label comes from its method, after the owner's override.
+  it("a GET op shows as read and a POST op as write (openapi); a changed GET op is held at write; the owner's label wins", async () => {
+    const s = await setup();
+    const r = await add(s, { url: SPEC_URL, baseUrl: BASE, ops: ["getItem", "addItem"] });
+    expect(r.body.tools).toMatchObject([{ name: "getItem", label: "read", labelSource: "openapi" }, { name: "addItem", label: "write", labelSource: "openapi" }]);
+    const labels = async () => (await s.call("GET", "/api/mcp-connectors/items/labels")).body.tools as Array<{ name: string; label: string; labelSource: string; labelHeld?: true }>;
+    expect(await labels()).toMatchObject([{ name: "getItem", label: "read", labelSource: "openapi" }, { name: "addItem", label: "write", labelSource: "openapi" }]);
+    // A re-import that changes the GET op holds it at write until the owner looks, and audits it.
+    s.api.state.spec = spec(true);
+    expect((await s.call("PATCH", "/api/mcp-connectors/items", { openapi: { url: SPEC_URL, baseUrl: BASE, ops: ["getItem", "addItem"] } })).status).toBe(200);
+    expect((await labels())[0]).toMatchObject({ name: "getItem", label: "write", labelSource: "openapi", labelHeld: true });
+    expect(await audits(s, "connector.label_changed")).toEqual(["items.getItem: write (the tool changed)"]);
+    // The owner's label wins over the method, and survives a re-import that changes the op back.
+    expect((await s.call("PUT", "/api/mcp-connectors/items/tools/addItem/label", { label: "read" })).status).toBe(200);
+    expect((await s.call("PUT", "/api/mcp-connectors/items/tools/getItem/label", { label: null })).status).toBe(200);
+    s.api.state.spec = spec();
+    expect((await s.call("PATCH", "/api/mcp-connectors/items", { openapi: { url: SPEC_URL, baseUrl: BASE, ops: ["getItem", "addItem"] } })).status).toBe(200);
+    const after = await labels();
+    expect(after[1]).toMatchObject({ name: "addItem", label: "read", labelSource: "owner" });
+    // getItem has no row after null, so this second change holds it again.
+    expect(after[0]).toMatchObject({ name: "getItem", label: "write", labelHeld: true });
+  });
+
   it("every refusal sends a listed code", async () => {
     const s = await setup();
     const code = async (method: string, path: string, body?: unknown) => {
@@ -236,5 +259,21 @@ describe("#1364 slice 5: importing a connector from an OpenAPI spec", () => {
     expect((await member("POST", "/api/mcp-connectors/openapi/parse", { url: SPEC_URL })).status).toBe(404);
     expect((await member("POST", "/api/mcp-connectors", { name: "items", openapi: { url: SPEC_URL, baseUrl: BASE, ops: ["getItem"] }, auth: { kind: "none" } })).status).toBe(404);
     expect(s.api.seen).toEqual([]);
+  });
+
+  // #1364 §10.4 rows 2 and 4 [automapal-orcie-be-2]: the call refuses redirects at the fetch (not only by reading the status), and
+  // the connector's own header secret is hidden as [hidden] by the connector layer in what the API sends back.
+  it("calls with redirect: error and hides the header secret the API echoes, in the answer and in an error", async () => {
+    const s = await setup();
+    const id = await entry(s);
+    expect((await add(s, { spec: spec(), baseUrl: BASE, ops: ["getItem"] }, { kind: "header", header: "Authorization", entry: id, bearer: true })).status).toBe(201);
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [{ server: "items", tools: ["getItem"] }] })).status).toBe(200);
+    const ok = await go(s, "m-1", "getItem", { id: "1" });
+    expect(ok.map((x) => x.ok)).toEqual([true]);
+    expect(s.api.seen.at(-1)).toMatchObject({ url: `${BASE}/items/1`, redirect: "error" });
+    expect(ok[0]!.out).toContain('"auth":"Bearer [hidden]"');
+    const bad = await go(s, "m-2", "getItem", { id: "1", [SECRET]: 1 });
+    expect(bad.map((x) => x.ok)).toEqual([false]);
+    expect(bad[0]!.out).not.toContain(SECRET);
   });
 });

@@ -109,6 +109,17 @@ describe("parseOpenApi", () => {
     expect(parseErr(() => pickOperations(p, ["x"])).code).toBe("unsupported_operation");
   });
 
+  // #1364 §10.4 row 10 [automapal-orcie-be-2]: a chain of top-level refs one past the limit, and an input schema past 32 KB.
+  it("marks an operation unsupported when a parameter's $ref chain is longer than 8 or its input schema is over 32 KB", () => {
+    const chain: Record<string, unknown> = { P9: { name: "q", in: "query", schema: { type: "string" } } };
+    for (let k = 0; k < 9; k++) chain[`P${k}`] = { $ref: `#/components/parameters/P${k + 1}` };
+    const deep = parseOpenApi(spec({ "/x": { get: { operationId: "x", parameters: [{ $ref: "#/components/parameters/P0" }] } } }, { components: { parameters: chain } }));
+    expect(op(deep, "x").unsupported).toMatch(/deeper than 8/);
+    const big = { type: "object", properties: { note: { type: "string", description: "d".repeat(33 * 1024) } } };
+    const p = parseOpenApi(spec({ "/x": { post: { operationId: "x", requestBody: { content: { "application/json": { schema: big } } } } } }));
+    expect(op(p, "x").unsupported).toMatch(/over 32 KB/);
+  });
+
   it("refuses non-OpenAPI-3, oversize and too-many-operations files", () => {
     expect(parseErr(() => parseOpenApi(JSON.stringify({ swagger: "2.0" }))).code).toBe("not_openapi");
     expect(parseErr(() => parseOpenApi("{ nope")).code).toBe("bad_syntax");
@@ -175,6 +186,11 @@ describe("parseYaml", () => {
     for (const src of ["a: &x 1", "a: *x", "a: !!str 1", "<<: {a: 1}", "%YAML 1.2\n---\na: 1", "a: 1\n---\nb: 2", "a: 1\na: 2", "a: [*x]", "\ta: 1"]) {
       expect(() => parseYaml(src), src).toThrow(YamlError);
     }
+  });
+
+  // #1364 §10.4 row 10 [automapal-orcie-be-2]: an anchor or alias as a flow mapping key reaches the scalar reader's own check.
+  it("refuses an anchor or alias used as a flow mapping key", () => {
+    for (const src of ["a: {*x: 1}", "a: {&x b: 1}", "a: [1, {*x: 2}]"]) expect(() => parseYaml(src), src).toThrow(/anchors, aliases and tags/);
   });
 
   it("reads mappings, sequences, flow values, quoting and block scalars", () => {
@@ -260,5 +276,33 @@ describe("buildOpenApiCall", () => {
   it("pickOperations refuses unknown ops and more than 100", () => {
     expect(parseErr(() => pickOperations(parsed, ["nope"])).code).toBe("unknown_operation");
     expect(parseErr(() => pickOperations(parsed, Array.from({ length: 101 }, () => "getPet"))).code).toBe("too_many_picked");
+  });
+
+  // #1364 §10.4 row 2 [automapal-orcie-be-2]: a path param is one encoded segment, so "?" and "#" can't add a query or fragment.
+  it("encodes ?, # and & in a path param so they stay in the one segment", () => {
+    expect(buildOpenApiCall(get, BASE, { id: "a?admin=1#x&y" }).url).toBe(`${BASE}/pets/a%3Fadmin%3D1%23x%26y`);
+  });
+
+  // #1364 §10.4 row 2 [automapal-orcie-be-2]: whatever the stored op's path says, the call never leaves the pinned base URL.
+  it("refuses a stored op whose path would leave the base URL", () => {
+    for (const pathTemplate of ["/../admin", "/pets/../../admin/{id}", "/%2e%2e/admin"]) {
+      const forged: OpenApiStoredOp = { ...get, pathTemplate };
+      expect(callErr(() => buildOpenApiCall(forged, BASE, { id: "1" })).message, pathTemplate).toMatch(/leave the connector's base URL/);
+    }
+  });
+
+  // #1364 §10.4 row 3 [automapal-orcie-be-2]: a cookie param is never the agent's to set: dropped from the schema, the op still usable;
+  // a required one makes the op unsupported.
+  it("drops an optional cookie param and refuses an op that needs one", () => {
+    const p = parseOpenApi(spec({
+      "/a": { get: { operationId: "a", parameters: [{ name: "session", in: "cookie", schema: { type: "string" } }] } },
+      "/b": { get: { operationId: "b", parameters: [{ name: "session", in: "cookie", required: true, schema: { type: "string" } }] } },
+    }));
+    const a = p.operations.find((o) => o.tool === "a")!;
+    expect(a.unsupported).toBeUndefined();
+    expect(a.dropped).toEqual([{ name: "session", in: "cookie", reason: "cookie params aren't supported" }]);
+    expect(Object.keys((a.inputSchema.properties ?? {}) as object)).toEqual([]);
+    expect(pickOperations(p, ["a"])).toHaveLength(1);
+    expect(p.operations.find((o) => o.tool === "b")!.unsupported).toMatch(/required cookie param "session"/);
   });
 });
