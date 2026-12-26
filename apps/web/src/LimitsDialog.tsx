@@ -54,6 +54,9 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
   // and the saved line is a status region that is there from the start, so a screen reader hears it when it fills.
   const uid = useId();
   const titleId = `${uid}-title`, invalidId = `${uid}-invalid`, errorId = `${uid}-error`;
+  // #455 [automapal-orcie-fe-4]: each limit is named by its label only; its range (and the invalid line, first) describe it.
+  const tokName = `${uid}-tok`, tokRange = `${uid}-tok-range`, actName = `${uid}-act`, actRange = `${uid}-act-range`;
+  const described = (ok: boolean, range: string) => (ok ? range : `${invalidId} ${range}`);
   const busyRef = useRef(false);
   const [usedFor, setUsedFor] = useState<string | undefined>(undefined);
   const show = (x: AgentLimitsView) => { setV(x); setTokens(x.dailyTokens === null ? "" : String(x.dailyTokens)); setActions(x.dailyActions === null ? "" : String(x.dailyActions)); };
@@ -101,7 +104,7 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
   return (
     <div className="modal-backdrop" data-testid="limits-dialog">
       {/* A form may not take role="dialog": the dialog is the box, and the form inside it lays out as if it weren't there. */}
-      <div className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={titleId}>
+      <div className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={titleId} aria-busy={busy || undefined}>
       <form className="modal-form" onSubmit={submit}>
         <h2 id={titleId}>{tr("limits.title", { name })}</h2>
         {loadError ? <p className="error" role="alert" data-testid="limits-load-error">{tr("limits.loadError")}</p> : null}
@@ -119,19 +122,21 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
             ) : (<>
             <div className="lim-usage">
               <span>{tr("limits.tokensToday", { used: num(v.usedTokens), max: num(v.effectiveDailyTokens) })}</span>
-              <progress data-testid="limits-tokens-bar" max={v.effectiveDailyTokens} value={Math.min(v.usedTokens, v.effectiveDailyTokens)} aria-label={tr("limits.tokensBar")} />
+              <progress data-testid="limits-tokens-bar" max={v.effectiveDailyTokens} value={Math.min(v.usedTokens, v.effectiveDailyTokens)} aria-label={tr("limits.tokensBar")}
+                aria-valuetext={tr("limits.tokensToday", { used: num(v.usedTokens), max: num(v.effectiveDailyTokens) })} />
               <span>{tr("limits.actionsToday", { used: num(v.usedActions), max: num(v.effectiveDailyActions) })}</span>
-              <progress data-testid="limits-actions-bar" max={v.effectiveDailyActions} value={Math.min(v.usedActions, v.effectiveDailyActions)} aria-label={tr("limits.actionsBar")} />
+              <progress data-testid="limits-actions-bar" max={v.effectiveDailyActions} value={Math.min(v.usedActions, v.effectiveDailyActions)} aria-label={tr("limits.actionsBar")}
+                aria-valuetext={tr("limits.actionsToday", { used: num(v.usedActions), max: num(v.effectiveDailyActions) })} />
             </div>
             <label className="res-row">
-              <span className="res-label">{tr("limits.tokens")} <span className="res-range">{tr("limits.range", { min: num(b.tokensMin), max: num(b.tokensMax) })}</span></span>
+              <span className="res-label"><span id={tokName}>{tr("limits.tokens")}</span> <span className="res-range" id={tokRange}>{tr("limits.range", { min: num(b.tokensMin), max: num(b.tokensMax) })}</span></span>
               <input className="res-num lim-num" inputMode="numeric" data-testid="limits-tokens" value={tokens} placeholder={tr("limits.default", { n: num(AGENT_LIMIT_DEFAULTS.dailyTokens) })}
-                onChange={(e) => setTokens(e.target.value)} disabled={busy} aria-invalid={!tOk} aria-describedby={tOk ? undefined : invalidId} />
+                onChange={(e) => setTokens(e.target.value)} disabled={busy} aria-invalid={!tOk} aria-labelledby={tokName} aria-describedby={described(tOk, tokRange)} />
             </label>
             <label className="res-row">
-              <span className="res-label">{tr("limits.actions")} <span className="res-range">{tr("limits.range", { min: num(b.actionsMin), max: num(b.actionsMax) })}</span></span>
+              <span className="res-label"><span id={actName}>{tr("limits.actions")}</span> <span className="res-range" id={actRange}>{tr("limits.range", { min: num(b.actionsMin), max: num(b.actionsMax) })}</span></span>
               <input className="res-num lim-num" inputMode="numeric" data-testid="limits-actions" value={actions} placeholder={tr("limits.default", { n: num(AGENT_LIMIT_DEFAULTS.dailyActions) })}
-                onChange={(e) => setActions(e.target.value)} disabled={busy} aria-invalid={!aOk} aria-describedby={aOk ? undefined : invalidId} />
+                onChange={(e) => setActions(e.target.value)} disabled={busy} aria-invalid={!aOk} aria-labelledby={actName} aria-describedby={described(aOk, actRange)} />
             </label>
             <p className="res-note">{tr("limits.note")}</p>
             </>)}

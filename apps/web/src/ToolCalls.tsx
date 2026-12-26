@@ -44,8 +44,9 @@ export function ToolCalls({ calls }: { calls: readonly ActivityEntry[] }) {
   return (
     <details className="post-calls" data-testid="tool-calls" ref={box} onKeyDown={onKey}
       onToggle={(ev) => { const d = ev.currentTarget; if (d.open) d.querySelector("ol")?.scrollIntoView?.({ block: "nearest" }); }}>
-      <summary><Icon name="tool" /><span>{tr("toolCalls.count", { count: calls.length })}{failed ? ` · ${tr("toolCalls.failed", { count: failed })}` : ""}{total ? ` · ${total}` : ""}</span></summary>
-      <ol>
+      <summary><Icon name="tool" /><span id={`${ids}-sum`}>{tr("toolCalls.count", { count: calls.length })}{failed ? ` · ${tr("toolCalls.failed", { count: failed })}` : ""}{total ? ` · ${total}` : ""}</span></summary>
+      {/* #455 [automapal-orcie-fe-4]: the list is named by its summary (count, failed, total), so it is not a nameless list. */}
+      <ol aria-labelledby={`${ids}-sum`}>
         {calls.map((c) => {
           const st = callState(c, false);
           const took = duration(c.startedAt, c.endedAt);

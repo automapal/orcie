@@ -90,6 +90,14 @@ const call = (who: Who | undefined, method: string, path: string, body?: unknown
   method, headers: { ...(who ? { cookie: who.cookie, "x-csrf-token": who.csrf } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
 });
 const sidOf = (r: Response) => (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+/** D153 slice 2: a change that widens a scope answers 409 scope_confirm first; this repeats it with the confirm it asks for. */
+const confirmed = async (who: Who, method: string, path: string, body: Record<string, unknown>) => {
+  const r = await call(who, method, path, body);
+  if (r.status !== 409) return r;
+  const b = await j(r);
+  expect(b.code).toBe("scope_confirm");
+  return call(who, method, path, { ...body, confirmScope: (b.agents as Array<{ id: string }>).map((a) => a.id) });
+};
 const whoOf = async (cookie: string): Promise<Who> => ({ cookie, csrf: (await j(await fetch(`${srv!.url}/api/session`, { headers: { cookie } }))).csrfToken });
 const service = () => readFileSync(join(dir, "service-token"), "utf8").trim();
 const control = (path: string, body: unknown) => fetch(`${srv!.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${service()}`, "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -117,7 +125,7 @@ async function world() {
   };
   const lead = await hire("Lead", false), ann = await hire("Ann", false, lead.id), root = await hire("Root", true);
   const c = await j(await call(owner, "POST", "/api/vault", { kind: "code_host", service: "gh-classic", host: "github.com", secret: CLASSIC }));
-  const made = await call(owner, "POST", "/api/invite-links", { role: "owner", ownerScope: { agents: [], orgNodes: [lead.id], vault: [c.id] } });
+  const made = await confirmed(owner, "POST", "/api/invite-links", { role: "owner", ownerScope: { agents: [], orgNodes: [lead.id], vault: [c.id] } });
   expect(made.status).toBe(201);
   const t = String((await j(made)).url).split("/join/")[1]!;
   const joined = await call(undefined, "POST", `/api/join/${t}/password`, { email: "max@example.com", password: "correct horse battery" });
