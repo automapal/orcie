@@ -165,6 +165,20 @@ describe("QA-2 #1704: allow anyway through the server", () => {
     expect(await gitCredential(w.owner, w.root, "github.com")).toEqual({ name: "git_credential", ok: true, out: "credential for x-access-token" });
   });
 
+  it("a full owner's grant save without allowUnscoped (the web's) keeps allow anyway; only an explicit false clears it", async () => {
+    const w = await world();
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id, w.root.id], allowUnscoped: true })).status).toBe(200);
+    // The web's grant save sends only the agents: on 1264 this cleared the flag and cut Root off.
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id, w.root.id] })).status).toBe(200);
+    expect((await viewOf(w.owner, w.c.id)).allowUnscoped).toBe(true);
+    expect(await audit(w.owner, "vault.grant_scoped")).toEqual([]);
+    expect(await gitCredential(w.owner, w.root, "github.com")).toEqual({ name: "git_credential", ok: true, out: "credential for x-access-token" });
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id, w.root.id], allowUnscoped: false })).status).toBe(200);
+    expect((await viewOf(w.owner, w.c.id)).allowUnscoped).toBeFalsy();
+    expect(await audit(w.owner, "vault.grant_scoped")).toEqual([`${w.c.id} -> ${w.ann.id},${w.root.id}`]);
+    expect(await gitCredential(w.owner, w.root, "github.com")).toMatchObject({ ok: false, out: "no credential: token_scope:not_allowed" });
+  });
+
   it("a scoped owner granting an in-scope agent with sudo is still refused token_scope, the entry's allow anyway notwithstanding", async () => {
     const w = await world();
     expect((await call(w.owner, "PUT", `/api/agents/${w.ann.id}/sudo`, { on: true })).status).toBe(200);
