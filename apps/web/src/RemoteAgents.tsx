@@ -64,6 +64,8 @@ export function RemoteDmView({ api, peerId, agent, changes = 0, onClose, onSigne
   const box = useRef<HTMLDivElement>(null);
   const focusAfter = useFocusAfter(box);
   const tooBigId = useId();
+  // #455 [automapal-orcie-fe-4]: the list is named by the title; a refused send describes the box focus goes back to.
+  const titleId = useId(), errorId = useId();
   async function send(e: FormEvent) {
     e.preventDefault();
     if (busy || text.trim() === "" || tooBig) return;
@@ -78,12 +80,12 @@ export function RemoteDmView({ api, peerId, agent, changes = 0, onClose, onSigne
     <div className="pair-panel remote-dm" data-testid="remote-dm" role="group" aria-label={tr("remoteDm.aria", { name: agent.name })} ref={box}
       onKeyDown={(e) => { if (e.key === "Escape" && !busy && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
       {/* #222 [automapal-orcie-frontend]: Escape closes it like Close (not while sending); the panel puts focus back on Message. */}
-      <h3 tabIndex={-1} ref={title} data-testid="remote-dm-title">{tr("remoteDm.title", { name: agent.name })}</h3>
+      <h3 tabIndex={-1} ref={title} id={titleId} data-testid="remote-dm-title">{tr("remoteDm.title", { name: agent.name })}</h3>
       <p className="admin-sub">{tr("remoteDm.lead", { name: agent.name })}</p>
       {messages === undefined ? <p className="muted" role="status" data-testid="remote-dm-loading">{tr("peerShare.loading")}</p>
         : messages.length === 0 ? (loadFailed ? null : <p className="muted" data-testid="remote-dm-empty">{tr("remoteDm.empty", { name: agent.name })}</p>)
         : (
-          <ol className="remote-dm-list" data-testid="remote-dm-list">
+          <ol className="remote-dm-list" data-testid="remote-dm-list" aria-labelledby={titleId}>
             {messages.map((m) => (
               <li key={`${m.dmId}-${m.from}`} className={`remote-dm-msg ${m.from}`} data-testid="remote-dm-msg" data-from={m.from} data-state={m.state}>
                 <span className="muted remote-dm-who">{m.from === "me" ? tr("remoteDm.me") : agent.name} · {ago(m.at, now)}</span>
@@ -94,9 +96,9 @@ export function RemoteDmView({ api, peerId, agent, changes = 0, onClose, onSigne
             ))}
           </ol>
         )}
-      {error ? <p className="error" role="alert" data-testid="remote-dm-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="remote-dm-error">{error}</p> : null}
       <form className="remote-dm-form" onSubmit={(e) => void send(e)}>
-        <textarea data-testid="remote-dm-text" value={text} rows={3} aria-label={tr("remoteDm.box", { name: agent.name })} aria-invalid={tooBig || undefined} aria-describedby={tooBig ? tooBigId : undefined}
+        <textarea data-testid="remote-dm-text" value={text} rows={3} aria-label={tr("remoteDm.box", { name: agent.name })} aria-invalid={tooBig || undefined} aria-describedby={[tooBig ? tooBigId : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined}
           onChange={(e) => { setText(e.target.value); setError(undefined); }} />
         {tooBig ? <p className="error" id={tooBigId} data-testid="remote-dm-too-big">{tr("remoteDm.refused.tooBig")}</p> : null}
         {/* #329 [automapal-orcie-fe-2]: Send stays focusable while sending (aria-disabled; send() guards), so focus stays on it. */}
