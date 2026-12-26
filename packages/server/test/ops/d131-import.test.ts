@@ -48,7 +48,7 @@ async function bundle(enroll = false) {
   s.sql("INSERT INTO tasks (workspace_id, id, agent_id, source, state, due_at, title, text, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)", ws, "t-1", ada.id, "owner", "queued", now, "Sort", "sort the files", now, now);
   s.sql("INSERT OR REPLACE INTO agent_autonomy (workspace_id, agent_id, level) VALUES (?,?,?)", ws, ada.id, "autonomous");
   s.sql("UPDATE agents SET sudo_on = 1, web_on = 0, browser_on = 0 WHERE workspace_id = ? AND id = ?", ws, bo.id);
-  s.sql("UPDATE agents SET web_on = 1, browser_on = 1, org_manager_person = 'p_someone' WHERE workspace_id = ? AND id = ?", ws, ada.id);
+  s.sql("UPDATE agents SET sudo_on = 0, web_on = 1, browser_on = 1, org_manager_person = 'p_someone' WHERE workspace_id = ? AND id = ?", ws, ada.id);
   s.sql("INSERT OR REPLACE INTO agent_budget (workspace_id, agent_id, daily_tokens, daily_actions) VALUES (?,?,?,?)", ws, ada.id, 5000, 40);
   // QA on c2278c3d: a request Ada made in a room stays behind at export, so the round trip still works.
   s.sql("INSERT INTO requests (workspace_id, id, agent_id, conversation_id, kind, state, urgency, title, created_at) VALUES (?,?,?,?,?,?,?,?,?)", ws, 9, ada.id, "room-elsewhere", "decision", "open", "normal", "In a room", now);
