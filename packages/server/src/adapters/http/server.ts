@@ -30,6 +30,7 @@ import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, hideArgSecrets, USAGE_RA
 import { pairingFingerprint, ROOM_NOTE_MAX } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
+import { gatewayIdentity, type Gateway } from "./member-gateway.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
@@ -209,6 +210,7 @@ export interface ProviderKeys {
 }
 
 export interface ServerOptions {
+  readonly memberGateways?: Gateway[];
   readonly port: number;
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
@@ -3580,7 +3582,25 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (origin !== undefined && origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${hostHeader}`)) return send(res, 403, { error: "bad_origin" });
 
       const hit = registry.lookup(method, path);
-      const session = sessionOf(req);
+      let session = sessionOf(req);
+      let delegated = false;
+      if (opts.memberGateways?.length && req.headers["x-orcie-subject"] !== undefined) {
+        const room = hit?.params["id"];
+        const gateway = gatewayIdentity(opts.memberGateways, req.headers, method, hit?.policy.pattern, room);
+        if (!gateway || !room || pub || lan || ts || !isLocalRequest({ remoteAddress: req.socket.remoteAddress,
+          host: hostHeader, headers: req.headers, rawHeaders: req.rawHeaders, requestTarget: target })) return send(res, 403);
+        const conv = store.conversation(room);
+        if (conv?.kind !== "room" || conv.archived || mirrors.byConversation(room)) return notFound(res);
+        const now = clock.now();
+        const person = people.gatewayMember(gateway, now);
+        if (!person || person.role === "owner" || person.state !== "approved" || passwords.has(person.id)
+          || person.googleSub || !canSee(person, room)) return send(res, 403);
+        // A request-local principal for these two routes only. Never mint a cookie or persist a session.
+        session = { person, key: "", csrf: "", publicId: "", personId: person.id, created: +now,
+          last: +now, passed: false, touched: false };
+        delegated = true;
+        if (method === "POST") audit.record({ kind: "person.signed_in", detail: `${person.id} via gateway ${gateway.source} in ${room}` }, now);
+      }
       // D149 PR 2: the https home-network cookie renews on use, so 30 days count from the last visit in the browser as well.
       if (session?.touched && isLanTls(req)) res.setHeader("Set-Cookie", `${LAN_TLS_COOKIE}=${cookieToken(req)}; ${lanTlsCookieAttrs}`);
       if (session && isCoOwner(session.person)) auditActor.enterWith({ id: session.person.id }); // D115: their actions are audited under their id
@@ -3718,7 +3738,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       }
       if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== LISTENERS && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || hit.policy.pattern === "/api/2fa/local-enroll" || hit.policy.pattern === "/api/2fa/local-confirm" || hit.policy.pattern === "/api/2fa/local-status" || hit.policy.pattern.startsWith("/api/cloud/device/") || hit.policy.pattern === "/api/local/stop" || hit.policy.pattern === "/api/local/drain" || hit.policy.pattern === "/api/owner/password/reset" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
         const tok = req.headers["x-csrf-token"];
-        if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
+        if (!delegated && (!session || typeof tok !== "string" || !sameToken(tok, session.csrf))) return send(res, 403, { error: "csrf" });
       }
 
       const key = `${method} ${hit.policy.pattern}`;
@@ -5523,6 +5543,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          if (delegated) {
+            const current = people.get(me.id);
+            if (!current || current.state !== "approved" || current.role !== "member" || !current.canSend ||
+                passwords.has(me.id) || current.googleSub || !canSee(current, id!)) return send(res, 403);
+          }
           // #211: the vault check is the owner's only. For anyone else a "saved password" refusal would confirm a guess they chose.
           const parsed = parsePostBody(body.value, isOwner ? holdsVaultSecret : undefined);
           if (!parsed.ok) return send(res, 400, { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
