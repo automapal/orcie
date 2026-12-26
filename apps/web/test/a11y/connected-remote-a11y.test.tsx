@@ -61,7 +61,10 @@ describe("#329 connector cards", () => {
     expect(checks[0]).toHaveAccessibleDescription(expect.stringContaining("Acme"));
     expect(checks[1]).toHaveAccessibleDescription(expect.stringContaining("Beta Labs"));
     expect(screen.getAllByTestId("connector-remove")[1]).toHaveAccessibleDescription(expect.stringContaining("Beta"));
-    expect(checks[0]).toHaveAccessibleName(checks[1]!.textContent!); // the name stays the plain verb
+    // #276 [automapal-orcie-frontend]: the name now says the agent too (a list of buttons reads names only), and still starts
+    // with the visible verb (it was the plain verb).
+    expect(checks[0]).toHaveAccessibleName("Check connection for Acme");
+    expect(checks[1]).toHaveAccessibleName(expect.stringMatching(new RegExp(`^${checks[1]!.textContent!}`)));
   });
   it("Check stays focusable while it runs and probes once", async () => {
     const api = connApi([view("c1", "Acme", "connected")]);
