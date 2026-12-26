@@ -593,6 +593,9 @@ RULES = {
         "en",
         "zh-CN"
       ]
+    },
+    "scopedOwner": {
+      "kind": "bool"
     }
   },
   "orcie.v1.SessionFeatures": {
