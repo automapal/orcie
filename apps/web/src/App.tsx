@@ -1405,7 +1405,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // or an empty org chart; say it is the owner's page and offer the first room they have.
   // #279 [automapal-orcie-frontend]: except the org chart, which shows a member the agents that report to them (GET /api/org).
   // #1317 [automapal-orcie-fe-3]: and Needs you, for a manager (or while it isn't known yet whether they manage any agent).
-  const memberOwnerPage = !isOwner && OWNER_PAGES.has(location.kind) && location.kind !== "org"
+  // #1456 [automapal-orcie-fe-3]: and Settings, which lists a member's Notifications only.
+  const memberOwnerPage = !isOwner && OWNER_PAGES.has(location.kind) && location.kind !== "org" && location.kind !== "settings"
     && !(location.kind === "needs" && requestsOk && (memberNeeds || !managedRead));
   const linkParam = page === "settings" ? new URLSearchParams(window.location.search).get("link") : null;
   const linkPending = linkParam === "pending";
@@ -1590,6 +1591,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     ] : isOwner && scopedOwner ? [
       { key: "page-settings", kind: "page" as const, label: tr("side.settings"), run: () => openPage("settings", "usage") },
       { key: "page-audit", kind: "page" as const, label: tr("side.audit"), run: () => openAudit() }, // 1317 decision 6
+    ] : !isOwner ? [
+      { key: "page-settings", kind: "page" as const, label: tr("side.settings"), run: () => openPage("settings", "notifications") }, // #1456
     ] : []),
   ];
   function openPage(p: "people" | "settings", section?: SettingsSection) {
@@ -1654,7 +1657,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           document.querySelector<HTMLTextAreaElement>("main .mbox-input:not(:disabled)")?.focus();
         }}>{tr("app.skipToComposer")}</a>
       </nav> : null}
-      <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && (ownerPages || scopedOwner) ? openPage : undefined} noPeople={scopedOwner && !ownerPages} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && (ownerPages || scopedOwner) ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && (ownerPages || scopedOwner) ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
+      <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={!isOwner || ownerPages || scopedOwner ? openPage : undefined} noPeople={!isOwner || (scopedOwner && !ownerPages)} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && (ownerPages || scopedOwner) ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && (ownerPages || scopedOwner) ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
         onOpenNeeds={(isOwner && ownerPages && requestsOk) || memberNeeds ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -1763,6 +1766,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords}
           section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)}
           exports={exportsOk} lan={lanOk} tailscale={tailscaleOk} sharedAgents={sharedAgentsOk} remoteDms={state.remoteDms} providerSetup={state.providerSetup} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} setModels={new Map(allAgents.flatMap((a) => (a.model ? [[a.id, a.model] as const] : [])))} /> : null}
+        {/* #1456 [automapal-orcie-fe-3]: a member's Settings lists Notifications only, so they can turn notices off. */}
+        {panel === "none" && page === "settings" && !isOwner ? <SettingsPage member api={api} onSignedOut={goSignedOut} onBack={goHome} linkPending={false}
+          section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)} /> : null}
         {panel === "none" && orgOpen && !isOwner ? <OrgChart agents={memberOrgAgents(managed, conversations)} onOpen={openDm} onBack={goHome} member /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}

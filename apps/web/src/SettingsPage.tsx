@@ -55,7 +55,8 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ scoped = false, account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms, providerSetup, setModels }: { /** D153: a scoped owner sees Usage and (#1444) Notifications only (the other sections read full-owner routes). */ scoped?: boolean; /** #454: each agent's set model by id (Usage flags a turn that ran on another). */ setModels?: ReadonlyMap<string, string> | undefined; account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
+export function SettingsPage({ scoped = false, member = false, account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms, providerSetup, setModels }: { /** D153: a scoped owner sees Usage and (#1444) Notifications only (the other sections read full-owner routes). */ scoped?: boolean;
+  /** #1456 [automapal-orcie-fe-3]: a member sees Notifications only (GET/PUT /api/me/notifications are any approved person's; the rest are the owner's). */ member?: boolean; /** #454: each agent's set model by id (Usage flags a turn that ran on another). */ setModels?: ReadonlyMap<string, string> | undefined; account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
   /** D122: the section in the address (/settings/<id>); none: the list on a phone, Account on a wider screen. */
   section?: SettingsSection | undefined; onSection?: ((s: SettingsSection | undefined) => void) | undefined;
   /** D131: whether this session has two-step (export and import need it); undefined when not known. */
@@ -89,7 +90,7 @@ export function SettingsPage({ scoped = false, account = {}, api, invites = fals
       setLinked(people.find((p) => p.id === "owner")?.googleLinked === true); // D115: the first owner's own record
     } catch (e) { fail(e); }
   }, [api, fail]);
-  useEffect(() => { if (!scoped) void load(); }, [load, scoped]);
+  useEffect(() => { if (!scoped && !member) void load(); }, [load, scoped, member]);
 
   useEffect(() => {
     if (!linkFailed) return;
@@ -147,9 +148,9 @@ export function SettingsPage({ scoped = false, account = {}, api, invites = fals
     return { how, ...(pending ? { pending } : {}) };
   });
   const [oauthReturn, setOAuthReturn] = useState(oauthLanded);
-  useEffect(() => { if (oauthLanded && !scoped && section === undefined) onSection?.("connectors"); }, [oauthLanded, scoped, section, onSection]);
-  const listed: readonly SettingsSection[] = scoped ? ["usage", "notifications"] : SETTINGS_SECTIONS.filter((id) => id !== "export" || exports);
-  const shown: SettingsSection = section !== undefined && listed.includes(section) ? section : scoped ? "usage" : claudeOpen ? "providers" : oauthLanded ? "connectors" : "account";
+  useEffect(() => { if (oauthLanded && !scoped && !member && section === undefined) onSection?.("connectors"); }, [oauthLanded, scoped, member, section, onSection]);
+  const listed: readonly SettingsSection[] = member ? ["notifications"] : scoped ? ["usage", "notifications"] : SETTINGS_SECTIONS.filter((id) => id !== "export" || exports);
+  const shown: SettingsSection = section !== undefined && listed.includes(section) ? section : member ? "notifications" : scoped ? "usage" : claudeOpen ? "providers" : oauthLanded ? "connectors" : "account";
   const listOnPhone = section === undefined && !claudeOpen && !oauthLanded;
   const sections: Readonly<Record<SettingsSection, () => ReactNode>> = {
     account: () => <>
