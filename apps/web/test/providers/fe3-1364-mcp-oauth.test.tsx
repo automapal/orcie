@@ -178,6 +178,18 @@ describe.each([["en", 1280], ["zh-CN", 1280], ["en", 390], ["zh-CN", 390]] as co
     expect(within(row("notes")).getByTestId("mcp-endpoint-form")).toHaveAttribute("data-mode", "sign-in");
   });
 
+  // [automapal-orcie-fe-3] QA on 777fa09e5: a first sign-in the server answers needs_sign_in is not saved (complete drops a new
+  // connector), so there is no row to sign in to again: say the sign-in didn't finish, with no Sign in again button.
+  it("needs_sign_in from complete on a first sign-in says it didn't finish, with no sign-in button", async () => {
+    const { api } = server((c) => c.url === "/api/mcp-oauth/complete" ? json({ code: "needs_sign_in", error: "x" }, 502) : undefined);
+    await open(api, { how: "back", pending: { state: "st_123", name: "fresh" } });
+    const note = screen.getByTestId("connectors-settings-note");
+    await waitFor(() => expect(note).toHaveTextContent(t.failed));
+    expect(note).toHaveAttribute("role", "alert");
+    expect(note).not.toHaveTextContent("fresh");
+    expect(screen.queryByTestId("connectors-settings-note-sign-in")).toBeNull();
+  });
+
   it("issuer_mismatch from complete is shown as an alert, with no sign-in button", async () => {
     const { api } = server((c) => c.url === "/api/mcp-oauth/complete" ? json({ code: "issuer_mismatch", error: "x" }, 400) : undefined);
     await open(api, { how: "back", pending: { state: "st_123", name: "wiki" } });
