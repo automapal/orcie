@@ -354,7 +354,13 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
   const [pw, setPw] = useState(false);
   const [held, setHeld] = useState<HeldSession[] | undefined>(undefined);
   const [switchNote, setSwitchNote] = useState<string | undefined>(undefined);
-  const [switching, setSwitching] = useState(false);
+  const [switching, setSwitching] = useState<string | undefined>(undefined);
+  // #450 [automapal-orcie-fe-4]: a second press before the first switch is back sends nothing, even before the re-render; the
+  // buttons stay focusable (aria-disabled) and a status line names the account. The ended account's button goes away, so focus
+  // moves to the note that says why instead of being dropped on the page.
+  const switchingRef = useRef(false);
+  const note = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (switchNote) note.current?.focus(); }, [switchNote]);
   useEffect(() => {
     if (!open || !switcher) return;
     let live = true;
@@ -362,15 +368,17 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
     switcher.load().then((h) => { if (live) setHeld(h); }, () => { if (live) setHeld(undefined); });
     return () => { live = false; };
   }, [open, switcher]);
-  const switchTo = (slot: Slot) => {
-    if (!switcher || switching) return;
-    setSwitching(true); setSwitchNote(undefined);
+  const switchTo = (h: HeldSession) => {
+    const slot = h.slot;
+    if (!switcher || switchingRef.current) return;
+    switchingRef.current = true;
+    setSwitching(heldLabel(h)); setSwitchNote(undefined);
     switcher.onSwitch(slot).catch(() => {
       setSwitchNote(t("side.switch.ended"));
       // Lead (D94): the ended account leaves the held list at once, even if a reread still names it.
       setHeld((h) => h?.filter((x) => x.slot !== slot));
       void switcher.load().then((h) => setHeld(h.filter((x) => x.slot !== slot)), () => undefined);
-    }).finally(() => setSwitching(false));
+    }).finally(() => { switchingRef.current = false; setSwitching(undefined); });
   };
   const others = (held ?? []).filter((h) => !h.current);
   // Only the owner adds a second (member) account; the member slot is the only one Google can add to.
@@ -395,10 +403,11 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
         <div className="more-menu" id="tools-more-list" aria-label={tr("gs.tip.colours.name")} data-testid="tools-more-menu">
           {me ? <div className="more-who" data-testid="signed-in-as">{signedInLine(me)}</div> : null}
           {others.map((h) => (
-            <button key={h.slot} type="button" data-testid={`more-switch-${h.slot}`} disabled={switching} onClick={() => switchTo(h.slot)}><Icon name="person" />{tr("side.switchTo", { name: heldLabel(h) })}</button>
+            <button key={h.slot} type="button" data-testid={`more-switch-${h.slot}`} aria-disabled={switching !== undefined || undefined} onClick={() => switchTo(h)}><Icon name="person" />{tr("side.switchTo", { name: heldLabel(h) })}</button>
           ))}
           {canAdd ? <a className="more-link" data-testid="more-add-account" href={addAccountUrl("member", switcher.returnPath())}><Icon name="person" />{tr("side.addAccount")}</a> : null}
-          {switchNote ? <p className="more-note error" role="alert" data-testid="more-switch-note">{switchNote}</p> : null}
+          {switchNote ? <p ref={note} tabIndex={-1} className="more-note error" role="alert" data-testid="more-switch-note">{switchNote}</p> : null}
+          {switcher ? <p className="sr-only" role="status" data-testid="more-switch-status">{switching ? tr("side.switching", { name: switching }) : ""}</p> : null}
           <div className="more-heading" id={themeHeading}>{tr("side.colours")}</div>
           <div className="themes-grid" role="group" aria-labelledby={themeHeading} data-testid="more-theme">
             {THEMES.map((t) => (

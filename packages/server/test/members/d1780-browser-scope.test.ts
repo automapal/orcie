@@ -73,7 +73,10 @@ async function world() {
 
 /** A scoped owner (D153) whose scope is `agents`, through an invite link, a password and two-step. */
 async function scopedOwner(owner: Who, agents: string[]): Promise<Who> {
-  const made = await call(owner, "POST", "/api/invite-links", { role: "owner", ownerScope: { agents, orgNodes: [], vault: [] } });
+  const link = { role: "owner", ownerScope: { agents, orgNodes: [], vault: [] } };
+  const ask = await call(owner, "POST", "/api/invite-links", link); // D153: a scope that gains agents is confirmed first
+  expect(ask.status).toBe(409);
+  const made = await call(owner, "POST", "/api/invite-links", { ...link, confirmScope: ((await j(ask)).agents as Array<{ id: string }>).map((a) => a.id) });
   expect(made.status).toBe(201);
   const t = String((await j(made)).url).split("/join/")[1]!;
   const joined = await call(undefined, "POST", `/api/join/${t}/password`, { email: "max@example.com", password: "correct horse battery" });
