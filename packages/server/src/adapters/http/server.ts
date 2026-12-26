@@ -16,7 +16,7 @@ import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEq
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, McpToolWho, RefreshMcpView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
+import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, McpToolLabel, McpToolWho, RefreshMcpView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
@@ -848,8 +848,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const tools = (row?.tools ?? []).filter((t) => p.tools.includes(t.name)).map((t) => ({ name: t.name, inputSchema: t.inputSchema, ...(t.description ? { description: t.description } : {}) }));
     return tools.length ? [{ server: p.server, tools }] : [];
   });
-  /** #1364 slice 1 [automapal-orcie-be-2]: a tool's label now: the owner's override, else its annotations from the last Refresh. */
-  const mcpLabelOf = (server: string, tool: string) => mcpToolLabel(mcpStore.get(server)?.tools.find((t) => t.name === tool)?.annotations, mcpStore.labels(server)[tool]?.label);
+  /**
+   * #1364 slice 1 [automapal-orcie-be-2]: the owner's read/write override for a tool. None yet: the labels part (the
+   * mcp_tool_labels store and its route) is be-4's PR, which fills this in. Until then every label comes from the annotations.
+   */
+  const mcpLabelOverride = (_server: string, _tool: string): McpToolLabel | undefined => undefined;
+  /** A tool's label now: the owner's override, else its annotations from the last Refresh. */
+  const mcpLabelOf = (server: string, tool: string) => mcpToolLabel(mcpStore.get(server)?.tools.find((t) => t.name === tool)?.annotations, mcpLabelOverride(server, tool));
   /**
    * #1364 slice 1: whether every person behind a turn may trigger a ticked tool, per the tick's `who` (an old-shape tick: the
    * default for the tool's label now). Roles are read fresh: an unknown id, a guest or "system" is a member, and a scoped owner is
@@ -935,12 +940,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     try { return hideSecrets(await callMcpTool(await callFetch(row), row.url, h.headers, tool, args, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS)), h.secrets); }
     catch (e) { throw new Error(hideSecrets(e instanceof McpError ? e.message : "the connector did not answer", h.secrets)); }
   };
-  const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => { const labels = mcpStore.labels(r.name); return {
+  const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => ({
     name: r.name, host: r.stdio ? "" : new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
     ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: hideArgSecrets(r.stdio.args), env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
     ...(r.source === "workspace" ? { source: "workspace" as const, url: hideArgSecrets([r.url])[0]!, auth: { kind: r.auth?.kind ?? (Object.keys(r.headers).length ? "header" as const : "none" as const) } } : {}),
-    tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}), ...mcpToolLabel(t.annotations, labels[t.name]?.label) })),
-  }; };
+    tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}) })),
+  });
   opts.containers?.useSkills?.((id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; });
   // D58(d), lead's decision on #96: an agent whose browser can't start safely still runs, with the browser off. The owner is told
   // once in the agent's DM (again only after a clean start), and every refusal is audited with fixed words, never sidecar output.
@@ -6291,23 +6296,6 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         // #642 slice 2: which connector tools an agent may use (every tool starts unticked). Takes effect at the next turn: the
         // tools travel on the turn, so the container doesn't restart.
-        // #1364 slice 1 [automapal-orcie-be-2] (docs/design/agent-skills-mcp.md §10.2): the owner's read/write label for one tool,
-        // over its annotations; null goes back to them. A tick's default who follows the label at the next call. Audited.
-        case "PUT /api/mcp-connectors/:name/tools/:tool/label": {
-          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
-          const body = await readJson(req);
-          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
-          const b = body.value as Record<string, unknown> | null;
-          const label = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "label" ? b["label"] : undefined;
-          if (label !== null && label !== "read" && label !== "write") return send(res, 400, { error: "send {label: \"read\" | \"write\" | null}", code: "bad_body" });
-          const name = hit.params["name"] ?? "", tool = hit.params["tool"] ?? "";
-          const row = mcpStore.get(name);
-          const t = row?.tools.find((x) => x.name === tool);
-          if (!row || !t) return send(res, 404, { error: "not_found", code: "not_found" });
-          mcpStore.setLabel(name, tool, label, session!.person.id, clock.now().toISOString());
-          audit.record({ kind: "connector.label_changed", detail: `${name}.${tool}: ${label ?? "default"}` }, clock.now());
-          return send(res, 200, mcpConnectorView(mcpStore.get(name)!).tools.find((x) => x.name === tool)!);
-        }
         case "PUT /api/agents/:id/mcp-connectors": {
           if (!secondStepPassed(session!)) return exportNeeds2fa(res);
           const body = await readJson(req);

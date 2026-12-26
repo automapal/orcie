@@ -508,25 +508,15 @@ export type ConnectorFailedCode = (typeof CONNECTOR_FAILED_CODES)[number];
 export const MCP_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "bad_name", "not_found", "connector_unknown", "tool_unknown", "person_unknown"] as const;
 export type McpErrorCode = (typeof MCP_ERROR_CODES)[number];
 /** A tool from a connector's last Refresh. The annotations are the connector's hints: shown, never used for gating. */
-export interface McpToolView {
-  readonly name: string; readonly description?: string; readonly annotations?: Readonly<Record<string, boolean>>;
-  /**
-   * #1364 slice 1 [automapal-orcie-be-2] (design §10.2): `read` or `write`. From the annotations (`readOnlyHint` and not
-   * `destructiveHint` reads; anything else, or none, writes) unless the owner set it (`labelSource: "owner"`, which wins).
-   */
-  readonly label?: McpToolLabel; readonly labelSource?: "annotation" | "owner" | "openapi";
-}
+export interface McpToolView { readonly name: string; readonly description?: string; readonly annotations?: Readonly<Record<string, boolean>> }
 /** #1364 slice 1 [automapal-orcie-be-2]: a connector tool's label. */
 export type McpToolLabel = "read" | "write";
-export const MCP_TOOL_LABELS = ["read", "write"] as const satisfies readonly McpToolLabel[];
 /**
  * #1364 slice 1 [automapal-orcie-be-2]: who may trigger a ticked tool, checked against the people behind the turn (each person
  * who wrote in the batch, and the person who started an agent's chain; a guest or no one counts as a member). A scoped owner
  * counts as an owner only for agents in their scope. Default: `owners_and_members` for a read tool, `owners` for a write tool.
  */
 export type McpToolWho = "owners" | "owners_and_members" | { readonly people: readonly string[] };
-/** PUT /api/mcp-connectors/:name/tools/:tool/label, owner, second step, CSRF [automapal-orcie-be-2]. `null` drops the override. Answers the McpToolView. */
-export interface SetToolLabelBody { readonly label: McpToolLabel | null }
 /** A connector the owner connected (Refresh): its host, which header takes which vault entry, and its tools. */
 export interface McpConnectorView {
   readonly name: string; readonly host: string; readonly headers: Readonly<Record<string, { readonly entry: string; readonly bearer?: boolean }>>; readonly tools: readonly McpToolView[]; readonly refreshedAt: string;
