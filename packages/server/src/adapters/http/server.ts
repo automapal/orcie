@@ -528,6 +528,12 @@ export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/ap
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 /** D109: public POSTs that take a secret in the body (a token or a password) and have no session yet, so no CSRF token to send. The public listener still requires the exact Origin. */
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
+/** #1317 [automapal-orcie-be-3]: owner routes a D125 manager reaches for an agent they manage (`:id`), by "METHOD pattern". "read" needs only
+ * an approved member; "write" also needs canSend. Any other agent answers 404 and a read-only member's write 403, both audited owner.refused.
+ * The lead's call on limits and autonomy: a manager may only lower them; the handler answers a raise 403 only_lower, audited owner.refused. */
+const MEMBER_AGENT_ROUTES = new Map<string, "read" | "write">([
+  ["GET /api/agents/:id/limits", "read"], ["PUT /api/agents/:id/limits", "write"], ["PUT /api/agents/:id/autonomy", "write"],
+]);
 /** D115 (owner's decision, 2026-12-13): a co-owner has the full owner's permissions, so the only routes left to the first owner alone are the Google account the first owner is bound to. Making, demoting and removing owners are checked in their own handlers. */
 const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
   pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink";
@@ -3286,7 +3292,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
             || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
             || (method === "PATCH" && pat === "/api/org/agents/:id") || (method === "POST" && pat === "/api/org/agents"));
-          if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          const agentRoute = memberRoute ? MEMBER_AGENT_ROUTES.get(`${method} ${pat}`) : undefined;
+          if (agentRoute) {
+            const aid = hit!.params["id"] ?? "";
+            if (!isValidId(aid) || !managedBy(session.person.id).includes(aid)) {
+              req.resume(); audit.record({ kind: "owner.refused", detail: `${method} ${pat} (not managed)` }, clock.now());
+              return send(res, 404, { error: "not_found" });
+            }
+            if (agentRoute === "write" && !canPost(session.person)) {
+              req.resume(); audit.record({ kind: "owner.refused", agentId: aid, detail: `${method} ${pat} (cannot send)` }, clock.now());
+              return send(res, 403, { error: "cannot_send", code: "cannot_send" });
+            }
+          } else if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
       // Public listener and home network: two-step sign-in is required, and enrolling happens only on this computer's own page.
@@ -5656,6 +5673,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const level = b["level"] as AutonomyLevel;
             const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
+          if (session && session.person.role !== "owner" && AUTONOMY_LEVELS.indexOf(level) > AUTONOMY_LEVELS.indexOf(control.autonomy(a.id))) {
+            audit.record({ kind: "owner.refused", agentId: a.id, detail: `PUT /api/agents/:id/autonomy (raise ${control.autonomy(a.id)} -> ${level})` }, clock.now());
+            return send(res, 403, { error: "a manager may only lower autonomy", code: "only_lower" });
+          }
           const before = control.setAutonomy(a.id, level);
           if (before !== level) audit.record({ kind: "agent.autonomy", agentId: a.id, detail: `${before} -> ${level}` }, clock.now());
           return send(res, 200, agentView(a));
@@ -5704,6 +5725,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!checked.ok) return send(res, 400, { error: checked.error, code: "bad_limits" });
           const before = control.agentLimits(a.id);
           const next = { dailyTokens: checked.value.dailyTokens !== undefined ? checked.value.dailyTokens : before.dailyTokens, dailyActions: checked.value.dailyActions !== undefined ? checked.value.dailyActions : before.dailyActions };
+          // #1317: a manager may only lower a limit, compared as the effective value, so null (the default) is a raise when the own limit is lower.
+          if (session && session.person.role !== "owner") {
+            const was = effectiveLimits(before), will = effectiveLimits(next);
+            if (will.tokens > was.tokens || will.actions > was.actions) {
+              audit.record({ kind: "owner.refused", agentId: a.id, detail: `PUT /api/agents/:id/limits (raise tokens ${was.tokens} -> ${will.tokens}, actions ${was.actions} -> ${will.actions})` }, clock.now());
+              return send(res, 403, { error: "a manager may only lower limits", code: "only_lower" });
+            }
+          }
           if (next.dailyTokens !== before.dailyTokens || next.dailyActions !== before.dailyActions) {
             control.setAgentLimits(a.id, next);
             const w = (l: typeof next) => `tokens ${l.dailyTokens ?? "default"}, actions ${l.dailyActions ?? "default"}`;
