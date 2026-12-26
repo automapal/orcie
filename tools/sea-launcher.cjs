@@ -164,6 +164,21 @@ function openToOthers(st, uid, gid, privateGroup = true) {
 }
 
 /**
+ * [automapal-orcie-be-3] #191 QA-1 part 3: whether the group gid is the user's own alone (a user private group, as useradd
+ * --user-group makes), from the text of /etc/group and /etc/passwd: every group line with that gid is named after the user and lists
+ * no one else, and no other user has it as their primary group. A shared primary group (users, docker on a CI runner, a site's
+ * LDAP group) lets its members write a 775 folder; a group not in these files, or files that can't be read, count as shared, so a
+ * group-writable folder is refused (chmod g-w fixes it).
+ */
+function privateGroup(gid, user, groupText, passwdText) {
+  if (gid < 0 || !user || typeof groupText !== "string" || typeof passwdText !== "string") return false;
+  const lines = (text) => text.split("\n").filter((l) => !l.startsWith("#")).map((l) => l.replace(/\r$/, "").split(":"));
+  const groups = lines(groupText).filter((f) => f.length >= 4 && f[2] !== "" && Number(f[2]) === gid);
+  if (groups.length === 0 || groups.some((f) => f[0] !== user || f[3].split(",").some((m) => m.trim() !== "" && m.trim() !== user))) return false;
+  return !lines(passwdText).some((f) => f.length >= 4 && f[0] !== user && f[3] !== "" && Number(f[3]) === gid);
+}
+
+/**
  * Writes the files (relative paths; read(rel) gives a file's bytes) to dir once and returns dir. A folder that is there and
  * complete (its .complete mark) is used as is, if it is this user's; it is written whole in a temporary folder beside it and
  * renamed into place, so a server never serves half a UI, and two servers writing it at once both end with the same folder.
@@ -171,8 +186,10 @@ function openToOthers(st, uid, gid, privateGroup = true) {
  * intact(dir): [automapal-orcie-be-3] #1188 QA note 1: when given, a complete folder is used only if this says it is still what
  * this build writes; otherwise it is written again (the image build files: imageIntact, against image-index.json's hash).
  * platform: process.platform unless given; it picks the advice when a folder above belongs to another user.
+ * accounts: { user, group, passwd } (the login name and the text of /etc/group and /etc/passwd, null when unreadable), read from
+ * this system unless given; they say whether the user's group is theirs alone (privateGroup).
  */
-function extractWeb(dir, files, read, exec = [], intact, platform = process.platform) {
+function extractWeb(dir, files, read, exec = [], intact, platform = process.platform, accounts) {
   const fs = require("node:fs");
   const { dirname, join, isAbsolute, normalize, sep } = require("node:path");
   const mark = join(dir, ".complete");
@@ -182,7 +199,16 @@ function extractWeb(dir, files, read, exec = [], intact, platform = process.plat
   // the program folder). Folders not made yet are skipped; this runs again once the folder is in place. A link above it (~/.cache
   // into a shared folder) is followed: the folders its real path goes through are checked too (#5279).
   const uid = typeof process.getuid === "function" ? process.getuid() : -1, gid = typeof process.getgid === "function" ? process.getgid() : -1;
-  const open = (st) => openToOthers(st, uid, gid, platform !== "darwin");
+  // [automapal-orcie-be-3] #191 QA-1 part 3: on Linux the user's group is trusted with a folder only when it is theirs alone, as
+  // the system's account files say (read once, the first time a group-writable folder of theirs is met).
+  let own;
+  const ownGroup = () => {
+    if (own !== undefined) return own;
+    const text = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return null; } };
+    const a = accounts ?? { user: (() => { try { return require("node:os").userInfo().username; } catch { return ""; } })(), group: text("/etc/group"), passwd: text("/etc/passwd") };
+    return (own = platform !== "darwin" && privateGroup(gid, a.user, a.group, a.passwd));
+  };
+  const open = (st) => openToOthers(st, uid, gid, (st.mode & 0o020) !== 0 && st.uid === uid && st.gid === gid ? ownGroup() : false);
   const walk = (from) => {
     for (let p = from; ; p = dirname(p)) {
       const st = fs.statSync(p, { throwIfNoEntry: false });
@@ -399,7 +425,7 @@ function main() {
   });
 }
 
-module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, openToOthers, unsafeFolder, imageHash, imageIntact, envLines, COMMANDS, ENTRIES };
+module.exports = { plan, serverPlan, cacheDir, webCacheDir, extractWeb, openToOthers, unsafeFolder, privateGroup, imageHash, imageIntact, envLines, COMMANDS, ENTRIES };
 let inSea = false;
 try { inSea = require("node:sea").isSea(); } catch { /* Node without node:sea */ }
 if (inSea) main();
