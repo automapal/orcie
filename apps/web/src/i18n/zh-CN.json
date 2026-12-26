@@ -628,6 +628,7 @@
  "doctor.fix": "修复：",
  "doctor.checking": "正在检查…",
  "doctor.checkAgain": "再检查一次",
+ "banner.provider.none": "请先登录一个 AI 服务商再开始。",
  "banner.provider.all": "{provider} 未登录，所以你的智能体无法回复。",
  "banner.provider.some": "{provider} 未登录，所以 {names} 无法回复。",
  "banner.more": " 等另外 {count} 个",
