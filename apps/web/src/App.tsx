@@ -339,6 +339,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [ownerPages, setOwnerPages] = useState(false);
   // D153: an owner with a scope gets 403 full_owner_only from People; Usage (Settings) and Activity (Agents) still open for them.
   const [scopedOwner, setScopedOwner] = useState(false);
+  // QA-1 [automapal-orcie-frontend]: whether that People check has answered (either way). Audit waits for it, so a scoped
+  // owner never sees the full owner's page while it is out.
+  const [ownerKnown, setOwnerKnown] = useState(false);
   // U10: Attach shows once this server stores files (the route answers 501 until then).
   const [filesOk, setFilesOk] = useState(false);
   const [requestsOk, setRequestsOk] = useState(false); // GET /api/session features.requests
@@ -532,7 +535,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         void loadAgents();
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
         setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan); setTailscaleOk(features.tailscale); setSharedAgentsOk(features.sharedAgents); drainOk.current = features.drain;
-        if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch((e: unknown) => { if (live && e instanceof ApiError && e.status === 403 && e.code === "full_owner_only") setScopedOwner(true); }); }
+        if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch((e: unknown) => { if (live && e instanceof ApiError && e.status === 403 && e.code === "full_owner_only") setScopedOwner(true); }).finally(() => { if (live) setOwnerKnown(true); }); }
         if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) takeProviders(ps); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
         if (isOwner && features.drain) { Promise.resolve().then(() => api.drainStatus()).then((d) => { if (live && !drainEventSeen.current) setDrain(d); }).catch(() => undefined); }
@@ -1674,7 +1677,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           {/* #470 [automapal-orcie-fe-4]: Back beside the heading, not in it. */}
           <div className="page-head"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label={tr("gs.back")}>‹</button><h1>{tr("needs.title")}</h1></div>
           <p className="admin-sub" data-testid="needs-off">{tr("app.needsOff")}</p></section> : null}
-        {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} scoped={scopedOwner && !ownerPages} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={() => { goHome(); focusAfterBack({ testid: "open-audit" }); }}
+        {panel === "none" && auditOpen && isOwner && !ownerKnown ? <section className="admin audit-page" data-testid="audit-page" aria-busy="true" aria-label={tr("audit.title")}><p className="admin-note" data-testid="audit-owner-wait">{tr("common.loading")}</p></section> : null}
+        {panel === "none" && auditOpen && isOwner && ownerKnown ? <AuditPage api={api} scoped={scopedOwner && !ownerPages} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={() => { goHome(); focusAfterBack({ testid: "open-audit" }); }}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
