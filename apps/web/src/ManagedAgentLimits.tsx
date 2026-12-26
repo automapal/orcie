@@ -88,7 +88,7 @@ export function ManagedAgentLimits({ api, agentId, name, readOnly = false, onSig
       if (isCannotSend(e)) { setRefusedSend(true); focusNext.current = "readonly"; return; }
       setError({ text: managedLimitsErrorText(e, what), for: what }); focusNext.current = "error";
       // A raise the server refused: show what it holds now, so the boxes never claim a value that was not saved.
-      if (isOnlyLower(e)) { try { const x = await api.agentLimits(agentId); setV(x); setLevel(x.autonomy); } catch { /* the refusal is already said */ } }
+      if (isOnlyLower(e)) { try { show(await api.agentLimits(agentId)); } catch { /* the refusal is already said */ } }
     } finally { busyRef.current = false; setBusy(undefined); }
   }
 

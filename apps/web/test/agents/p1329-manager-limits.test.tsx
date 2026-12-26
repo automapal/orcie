@@ -71,13 +71,21 @@ describe.each(["en", "zh-CN"] as const)("#1329 a manager's limits and autonomy (
 
   it("the server's 403 only_lower is said in the page's words and the saved values are read again", async () => {
     setup();
-    const api = fakeApi({ setAgentLimits: vi.fn(async () => { throw new ApiError(403, "only_lower"); }) });
+    let reads = 0;
+    const api = fakeApi({
+      setAgentLimits: vi.fn(async () => { throw new ApiError(403, "only_lower"); }),
+      // The owner lowered it meanwhile: the second read holds 5.
+      agentLimits: vi.fn(async () => (reads++ === 0 ? view() : view({ dailyActions: 5, effectiveDailyActions: 5 }))),
+    });
     mount(api);
     fireEvent.change(await screen.findByTestId("managed-limits-actions"), { target: { value: "10" } });
     fireEvent.click(screen.getByTestId("managed-limits-save"));
     const err = await screen.findByTestId("managed-limits-error");
     expect(err.textContent).toBe(t("managed.limits.err.onlyLower"));
     await waitFor(() => expect(api.agentLimits).toHaveBeenCalledTimes(2));
+    // The boxes show what is saved now, as the message says (not the refused 10).
+    await waitFor(() => expect(screen.getByTestId("managed-limits-actions")).toHaveValue("5"));
+    expect(screen.queryByTestId("managed-limits-why")).toBeNull();
     await waitFor(() => expect(err).toHaveFocus());
     expect(managedLimitsErrorText(new ApiError(403, "only_lower"), "autonomy")).toBe(t("managed.limits.err.onlyLower"));
   });
