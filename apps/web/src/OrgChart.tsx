@@ -251,7 +251,7 @@ function Node({ node, onOpen, onEdit, menuFor, parentTeam }: { node: OrgNode<Org
   );
 }
 
-export function OrgChart({ agents, people = [], onOpen, onBack, onSave, menuFor }: {
+export function OrgChart({ agents, people = [], onOpen, onBack, onSave, menuFor, member = false }: {
   agents: readonly OrgChartAgent[]; onOpen: (dmId: string) => void; onBack?: () => void;
   /** D125, owner only: approved members, offered as managers and shown on the chart over the agents they manage. */
   people?: readonly OrgPerson[];
@@ -259,6 +259,8 @@ export function OrgChart({ agents, people = [], onOpen, onBack, onSave, menuFor 
   onSave?: SaveOrg | undefined;
   /** Owner only: the agent menu (U4) on each card. */
   menuFor?: MenuFor | undefined;
+  /** #279 [automapal-orcie-frontend]: a member's chart, read-only: the agents that report to them (GET /api/org), worded for them. */
+  member?: boolean;
 }) {
   const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
@@ -280,8 +282,8 @@ export function OrgChart({ agents, people = [], onOpen, onBack, onSave, menuFor 
       </h1>
       <p className={agents.length === 0 ? "admin-note" : "admin-sub page-lead"} data-testid="org-sub">
         {agents.length === 0
-          ? tr("org.none")
-          : onSave
+          ? tr(member ? "org.memberNone" : "org.none")
+          : member ? tr("org.memberLead") : onSave
             ? tr("org.leadOwner")
             : tr("org.lead")}
       </p>

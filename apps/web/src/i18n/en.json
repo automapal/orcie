@@ -2437,6 +2437,8 @@
  "org.none": "No agents yet.",
  "org.leadOwner": "Who reports to whom. Use Edit on a card to set its team, manager and responsibilities. Click an agent to open its direct message.",
  "org.lead": "Who reports to whom. Click an agent to open its direct message.",
+ "org.memberLead": "The agents that report to you, and who reports to whom among them. Click an agent to open your chat with it.",
+ "org.memberNone": "You don't manage any agents yet. The owner chooses which agents report to you.",
  "org.you": "You",
  "org.hr": "HR",
  "org.edit": "Edit",
