@@ -606,7 +606,11 @@ export interface ContainerRuntime {
   resizeDisk?(agentId: string, dir: string, gb: number, user: string, image: string): Promise<void>;
   /** Lay-off: packs the agent's data disk into outDir/name in an unprivileged container; false when it has no disk. */
   archiveDisk?(agentId: string, dir: string, outDir: string, name: string, user: string, image: string): Promise<boolean>;
-  /** Stops every container of this workspace (for `down`); returns how many were stopped. Storage stays. */
+  /**
+   * Stops every container of this workspace (for `down`); returns how many were stopped. Storage stays. #351 QA
+   * [automapal-orcie-be-4]: rejects with ContainersLeftRunning when Docker didn't list them or some didn't stop, so no caller
+   * reports a clean stop while agents run on.
+   */
   stopAll(): Promise<number>;
   /**
    * `orcie uninstall`: removes every container, network and volume carrying this install's workspace label, by label only and
@@ -843,6 +847,17 @@ export type InviteView =
 /** Refusals the store throws as `new InviteError(code)`; the owner API maps each to its HTTP status. */
 // `no_name`: this Orcie has no active cloud name (the owner claims one in Settings); checked on `start` before anything is sent.
 export type InviteErrorCode = "name_unknown" | "self_invite" | "already_open" | "invite_blocked" | "invite_ended" | "rate_limited" | "cloud_unreachable" | "no_name";
+/**
+ * #351 QA [automapal-orcie-be-4]: stopAll stopped `stopped` containers but left some running: `left` of them failed to stop,
+ * or `left` is undefined when Docker didn't list them at all.
+ */
+export class ContainersLeftRunning extends Error {
+  constructor(readonly stopped: number, readonly left: number | undefined) {
+    super(left === undefined ? "Docker didn't list the agents' containers, so they may still be running" : `${left} agent container${left === 1 ? "" : "s"} didn't stop`);
+    this.name = "ContainersLeftRunning";
+  }
+}
+
 export class InviteError extends Error { constructor(readonly code: InviteErrorCode) { super(code); this.name = "InviteError"; } }
 
 /** D98: the invite and pairing record (orcie-backend-dev implements it; the owner API in d98-owner-api only calls it).
