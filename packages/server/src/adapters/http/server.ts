@@ -2795,10 +2795,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     "PATCH /api/rooms/:id", "DELETE /api/rooms/:id", "POST /api/rooms/:id/members", "DELETE /api/rooms/:id/members/:agentId",
   ]);
   /** D153: routes whose handler filters or checks for a scoped owner itself. */
+  /** #1317 decision 6: audit kinds a scoped owner never reads, even about an in-scope agent: people, invites, sign-in, secrets, the vault. */
+  const SCOPED_AUDIT_HIDDEN = ["vault.", "secret", "2fa.", "person.", "invite.", "member.", "member_dm.", "access.", "grant.", "password.", "signin.", "session.", "owner.", "external.token_", "external.link_code"];
   const SCOPED_OPEN_ROUTES = new Set([
     "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
-    "GET /api/usage", "GET /api/agents/activity",
+    "GET /api/usage", "GET /api/agents/activity", "GET /api/audit",
   ]);
   /**
    * D153: the one gate for a scoped owner, before the handlers. "ok" lets the handler run; "hidden" answers 404 (an id outside
@@ -6638,7 +6640,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (kind !== undefined && !/^[a-z0-9_]+(\.[a-z0-9_]+)*\.?$/.test(kind)) return send(res, 400, { error: "kind is not a valid kind" });
           // #1007: `exclude` leaves out a kind or a prefix ending in "." (the web's Changes list without model calls).
           if (exclude !== undefined && !/^[a-z0-9_]+(\.[a-z0-9_]+)*\.?$/.test(exclude)) return send(res, 400, { error: "exclude is not a valid kind" });
-          return send(res, 200, { entries: audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}), ...(exclude !== undefined ? { exclude } : {}) }) });
+          // #1317 decision 6: a scoped owner reads only rows about their in-scope agents. Rows with no agent (install-wide, people,
+          // invites) drop out, and so do rows about people, secrets and the vault even when they name an agent.
+          const only = ownSc ? { agentIds: [...scopeSet(ownSc)], hidePrefixes: SCOPED_AUDIT_HIDDEN } : {};
+          return send(res, 200, { entries: audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}), ...(exclude !== undefined ? { exclude } : {}), ...only }) });
         }
         case "GET /api/activity/:id/detail": {
           // D77: owner only (members never reach an owner route: they get this same 404 above), on demand, never on the stream.
