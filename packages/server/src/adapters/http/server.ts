@@ -3378,8 +3378,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
           // GAPS 149: and reading a file (GET only; upload is an owner route), which answers 404 unless the file's room is granted.
-          const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
+          const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id" || pat === "/api/requests"))
             || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
+            // #1317: the requests of a managed agent; the handler filters the list and checks the agent and the kind.
+            || (method === "POST" && (pat === "/api/requests/:id/answer" || pat === "/api/requests/:id/snooze" || pat === "/api/requests/:id/dismiss"))
             || (method === "PATCH" && pat === "/api/org/agents/:id") || (method === "POST" && pat === "/api/org/agents"));
           // #1780: a member uses the browser of an agent that reports to them (D125); any other browser route is refused and audited.
           const browserRoute = !!hit && BROWSER_AGENT_ROUTES.has(`${method} ${pat}`);
@@ -5613,6 +5615,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!["open", "snoozed", "history", "fyi", "all"].includes(state)) return send(res, 400, { error: "state must be open, snoozed, history, fyi or all" });
           const agentId = p.get("agentId") ?? undefined;
           if (agentId !== undefined && !isValidId(agentId)) return send(res, 400, { error: "agentId is not a valid id" });
+          if (session!.person.role !== "owner") { // #1317: a manager sees the requests of their managed agents only, and the count is of those
+            const set = new Set(managedBy(session!.person.id));
+            // A member who manages no agent still finds the route missing, like any owner route (scenario 11).
+            if (set.size === 0) { audit.record({ kind: "owner.refused", detail: `GET /api/requests by member ${session!.person.id}: manages no agent` }, clock.now()); return notFound(res); }
+            return send(res, 200, { requests: requests.list(state as "open", agentId).filter((r) => set.has(r.agentId)), openCount: requests.list("open").filter((r) => set.has(r.agentId)).length });
+          }
           const rsc = scopeOf(session!.person);
           if (rsc) { // D153: requests raised by in-scope agents only, and the count is of those
             const set = scopeSet(rsc);
@@ -5629,6 +5637,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const r = requests.get(rid);
+          const me = session!.person, byMember = me.role !== "owner";
+          if (byMember) { // #1317: a manager acts on a managed agent's decision, input and fyi requests only; every refusal is audited
+            const refuse = (status: number, code: string, why: string) => {
+              audit.record({ kind: "owner.refused", ...(r && status !== 404 ? { agentId: r.agentId } : {}), detail: `${key} #${rid} by member ${me.id}: ${why}` }, clock.now());
+              return status === 404 ? notFound(res) : send(res, status, { error: code, code });
+            };
+            if (!r || !managedBy(me.id).includes(r.agentId)) return refuse(404, "not_found", r ? "not their managed agent" : "no such request");
+            if (!canPost(me)) return refuse(403, "cannot_send", "read-only");
+            if (r.kind === "approval" || r.kind === "password") return refuse(403, "owner_only_request", `a ${r.kind} request is the owner's`);
+          }
           if (!r) return notFound(res);
           const now = clock.now();
           if (key === "POST /api/requests/:id/answer") {
@@ -5641,19 +5659,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               audit.record({ kind: "request.answer_refused", agentId: r.agentId, detail: `#${rid} looks like a secret (${secret})` }, now);
               return send(res, 400, { error: "answer_is_secret", code: "answer_is_secret", detail: secret === SAVED_PASSWORD ? "this answer holds a password saved in Passwords; grant it to the agent there instead" : `this answer looks like a secret (${secret}); save it in Passwords and grant it to the agent instead` });
             }
-            const done = requests.answer(rid, a, now);
+            const done = requests.answer(rid, a, now, byMember ? me.id : undefined);
             if (done === "not_found") return notFound(res);
             if (done === "already_answered") return send(res, 409, { error: "already_answered", code: "already_answered", request: requests.get(rid) }); // D115: another owner answered first; show them how it was settled
             // One message from the owner into the request's conversation (its agent's DM if that is gone or archived), tagged by
             // the server; a tainted request's answer is tainted too (05.3). Only the asking agent is woken, whatever the text says.
             const agent = store.agent(r.agentId);
             const conv = store.conversation(r.conversationId);
-            const target = conv && !conv.archived && delivery.members(r.conversationId).some((m) => m.id === r.agentId) ? r.conversationId : agent?.dmId;
+            const inConv = conv && !conv.archived && delivery.members(r.conversationId).some((m) => m.id === r.agentId) ? r.conversationId : undefined;
+            // #1317: a manager's answer goes where they can read it: the request's room if it is granted to them, else their DM with the agent
+            const target = byMember ? (inConv && canSee(me, inConv) ? inConv : store.ensureMemberDm(r.agentId, me.id)) : inConv ?? agent?.dmId;
             if (target) {
-              store.append({ conversationId: target, senderId: ownerSenderId(session!.person), senderName: ownerName(session!.person), senderRole: "owner", text: answerMessage(r, a), ...(r.tainted ? { tainted: true } : {}) }); // D115: a co-owner's answer says who gave it
+              // #1317: a manager's answer is their own message (a member's, so tainted), never the owner's
+              if (byMember) store.append({ conversationId: target, senderId: me.id, senderName: memberLabel(me), senderRole: "member", text: answerMessage(r, a), tainted: true });
+              else store.append({ conversationId: target, senderId: ownerSenderId(session!.person), senderName: ownerName(session!.person), senderRole: "owner", text: answerMessage(r, a), ...(r.tainted ? { tainted: true } : {}) }); // D115: a co-owner's answer says who gave it
               router.wakeAgent(r.agentId);
             }
-            audit.record({ kind: "request.answered", agentId: r.agentId, detail: `#${rid} ${r.kind}${r.kind === "approval" && "option" in a ? (a.option === 0 ? " approved" : " denied") : ""}` }, now);
+            audit.record({ kind: "request.answered", agentId: r.agentId, detail: `#${rid} ${r.kind}${r.kind === "approval" && "option" in a ? (a.option === 0 ? " approved" : " denied") : ""}${byMember ? ` (manager ${me.id})` : ""}` }, now);
             // #633: an approved download ask lets that one URL's file past the cap: the sidecar is told now, and the agent to retry.
             const dl = r.kind === "approval" && "option" in a ? downloads.ask(rid) : undefined;
             if (dl && dl.agentId === r.agentId) {
@@ -5672,7 +5694,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const done = requests.snooze(rid, minutes, now);
             if (done === "not_found") return notFound(res);
             if (done === "not_open") return send(res, 409, { error: "not_open" });
-            audit.record({ kind: "request.snoozed", agentId: r.agentId, detail: `#${rid} ${minutes}m` }, now);
+            audit.record({ kind: "request.snoozed", agentId: r.agentId, detail: `#${rid} ${minutes}m${byMember ? ` (manager ${me.id})` : ""}` }, now);
             publishRequest(done);
             return send(res, 200, done);
           }
@@ -5682,8 +5704,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (done === "not_found") return notFound(res);
           if (done === "answered") return send(res, 409, { error: "already_answered" });
           if (done.changed) {
-            audit.record({ kind: "request.dismissed", agentId: r.agentId, detail: `#${rid} ${r.kind}` }, now);
-            if (r.kind !== "fyi") agentNotice(r.agentId, `The owner dismissed request #${rid}.`, ["request.dismissed", { id: rid }]);
+            audit.record({ kind: "request.dismissed", agentId: r.agentId, detail: `#${rid} ${r.kind}${byMember ? ` (manager ${me.id})` : ""}` }, now);
+            if (r.kind !== "fyi") agentNotice(r.agentId, `${byMember ? "A manager" : "The owner"} dismissed request #${rid}.`, ["request.dismissed", { id: rid }]);
             publishRequest(done.request);
           }
           return send(res, 200, done.request);
