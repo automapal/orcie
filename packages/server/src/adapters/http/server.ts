@@ -7292,9 +7292,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 // D153: a scoped owner sends the in-scope agents' grants only; grants to agents outside their scope stay as they are.
                 const gsc = scopeOf(session!.person), gset = gsc ? scopeSet(gsc) : undefined;
                 if (gset && p.value.agentIds.some((a) => !gset.has(a))) return notFound(res);
-                // The repository limits apply to every grantee, so a scoped owner neither sends nor clears them: the entry's stay.
+                // The repository limits and "allow anyway" (#1704) apply to every grantee, so a scoped owner neither sends nor clears
+                // them: the entry's stay. [automapal-orcie-be-2, QA-2 of 1264/1276]
                 const braw = body.value as Record<string, unknown>;
-                if (gset && ("grantPrefixes" in braw || "excludePrefixes" in braw)) return send(res, 403, { error: "full_owner_only", code: "full_owner_only" });
+                if (gset && ("grantPrefixes" in braw || "excludePrefixes" in braw || "allowUnscoped" in braw)) return send(res, 403, { error: "full_owner_only", code: "full_owner_only" });
                 const prefixes = gset ? { grantPrefixes: v.get(vid)?.grantPrefixes ?? [], excludePrefixes: v.get(vid)?.excludePrefixes ?? [] } : { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes };
                 const ids = gset ? [...new Set([...(v.get(vid)?.grantedTo ?? []).filter((a) => !gset.has(a)), ...p.value.agentIds])] : p.value.agentIds;
                 // Grants are by the id of an agent working here now: never a name, never a laid-off agent.
@@ -7322,7 +7323,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                   if (reason) return send(res, 400, { error: "bad_request", code: "token_scope", reason });
                 }
                 const wasUnscoped = ce?.allowUnscoped === true;
-                const e = v.setGrants(vid, ids, { ...prefixes, ...(p.value.allowUnscoped !== undefined ? { allowUnscoped: p.value.allowUnscoped } : {}) });
+                const unscoped = gset ? { allowUnscoped: wasUnscoped } : p.value.allowUnscoped !== undefined ? { allowUnscoped: p.value.allowUnscoped } : {};
+                const e = v.setGrants(vid, ids, { ...prefixes, ...unscoped });
                 if ((e.allowUnscoped === true) !== wasUnscoped) audit.record({ kind: e.allowUnscoped ? "vault.grant_unscoped" : "vault.grant_scoped", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}` }, clock.now());
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 recordSensitive(session!, "vault_used");
