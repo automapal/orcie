@@ -2835,7 +2835,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!adding && o) {
       const ticked = new Set<string>();
       for (const ag of store.agents()) for (const c of mcpStore.agent(ag.id)) if (c.server === name) for (const t of c.tools) ticked.add(t);
-      const d = diffOpenApiImport(before?.openapi?.ops ?? [], imp.ops, ticked);
+      const d = diffOpenApiImport(before?.openapi?.ops ?? [], imp.ops, ticked, before?.openapi ? { before: before.openapi.baseUrl, after: imp.baseUrl } : undefined);
       keep = [...d.unchanged];
       diff = { added: d.added.length, removed: d.removed.length, changed: d.changed.length, unchanged: d.unchanged.length, ops: d.ops.map((x) => ({ tool: x.tool, change: x.change, label: x.label, ticked: x.ticked, ...(x.fields ? { fields: x.fields } : {}) })) };
     }
