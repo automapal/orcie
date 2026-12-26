@@ -116,7 +116,7 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
 - **Labels.** Each tool of a connector has one label, `read` or `write`, shared by every agent that uses the connector. The
   owner sees where it came from: the tool's hints (annotations), the API method (OpenAPI imports, §5), or an owner.
   - An owner can set a tool to **Read** or **Write**, and **Use default** drops that choice so the label comes from the
-    hints or method again. This needs an owner who passed the second sign-in step; members and agents can't change labels.
+    hints or method again. This needs a full owner; members, agents and owners limited to some agents can't change labels.
   - Every change is in the audit log as `connector.label_changed` with `<connector>.<tool>: read`, `write` or `default`.
   - A label set by an owner is kept through every Refresh, whatever your server changes.
   - **Held at write.** If a Refresh changes a tool's annotations or input schema and its hints say read, Orcie labels it
@@ -125,6 +125,7 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
     new tool isn't held: it takes its hints' label. A changed key order in the JSON doesn't count as a change.
   - A label change takes effect at the next call. A tick with no who of its own (below) follows it: a tool held or set to
     `write` is then for owners only, and a tool set to `read` opens to members. A who the owner chose stays as chosen.
+    A `{name}` tick made before PR 1450 keeps the who it stored when it was ticked.
   - Removing a connector removes its labels too.
   - So change a tool's annotations or schema only when you mean to, and expect owners to check the tool again.
   - *This part by [automapal-orcie-frontend].*
