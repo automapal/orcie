@@ -30,7 +30,7 @@ function answerLine(agents: readonly { name: string; answersYou: boolean }[]): s
   return t("header.answers.many", { count: a.length });
 }
 
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, managerAdd, providerOff, pairNames }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onManagedProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, managerAdd, providerOff, pairNames }: {
   /** D125: a member who manages agents may add one of them to this room (the server decides; the refusal is shown here). */
   managerAdd?: { readonly agents: readonly { id: string; name: string }[]; readonly onAdd: (agentId: string) => Promise<void> } | undefined;
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
@@ -45,6 +45,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   onEditMemberProfile?: ((agentId: string) => void) | undefined;
   /** Owner only: opens the agent's profile editor (DMs). */
   onEditProfile?: (() => void) | undefined;
+  /** #1324 [automapal-orcie-fe-2]: a member's DM with an agent they manage (D125) opens its history, proposals and runbooks. */
+  onManagedProfile?: (() => void) | undefined;
   /** Owner only: the name of the DM agent's AI provider when it isn't signed in here ("OpenAI"), from the providers list,
    * so the header says so before a turn is refused (owner's report: an OpenAI agent that never answered). */
   providerOff?: string | undefined;
@@ -223,6 +225,11 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       {isRoom && roomControls ? roomControls : null}
       {!isRoom && agent && onEditProfile ? (
         <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile} aria-label={tr("header.profile")} title={tr("header.profile")}>
+          <span className="edit-profile-word">{tr("header.profile")}</span><Icon name="person" />
+        </button>
+      ) : null}
+      {!isRoom && onManagedProfile && !onEditProfile ? (
+        <button type="button" className="edit-profile" data-testid="managed-profile" onClick={onManagedProfile} aria-label={tr("header.profile")} title={tr("header.profile")}>
           <span className="edit-profile-word">{tr("header.profile")}</span><Icon name="person" />
         </button>
       ) : null}

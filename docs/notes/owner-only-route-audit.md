@@ -147,3 +147,13 @@ None of these act on one agent. Each one would let a scoped owner or a member re
 Each item in 1 and 2 would change one of three things: the `memberOk` list (server.ts:3286), the `SCOPED_*` lists
 (server.ts:2750-2769), or a filter in the handler. Every changed route would get a test that proves another person's agent
 still gets 404.
+
+## Decisions after the audit
+
+[automapal-orcie-be-3] Lead decisions on these proposals, made after it was read. Each is recorded here as one row.
+
+| Row | Decision | Where |
+|---|---|---|
+| D-1 | **Revert, runbook writes and proposal approve stay owner-only** (lead). A manager gets profile history, the runbook reads, the proposal list and reject, but not `POST profile/revert`, `PUT/DELETE runbooks/:name` or `POST proposals/:pid/approve`. Each of those writes text into the agent's prompt as the owner's: self-edit versions and runbooks have no member-writer mark, and contract `self-edit.ts` says a member's message never rewrites a prompt. Revisit when a member-writer mark exists. This changes rows "profile/history, revert", "runbooks" and "proposals" in the agent table above from **yes** to read plus reject. | `MEMBER_AGENT_ROUTES` in server.ts (#1324) |
+| D-2 | **Limits and autonomy: a manager may only lower them** (lead). A raise answers 403 `only_lower`, audited `owner.refused`. | #1329 |
+| D-3 | **Stop, pause and resume are member writes** for a managed agent, and a manager can't resume a pause an owner set (403 `paused_by_owner`). | #1320 |
