@@ -234,7 +234,7 @@ export interface Store {
   onEvent(listener: (id: number, json: string) => void): () => void;
   /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
   /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
-  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "room_activity" | "room_changed" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites" | "room_pending" | "provider-setup" | "resync" | "remotedm.updated" | "server-drain" | "proposal"; [k: string]: unknown }): void;
+  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "room_activity" | "room_changed" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites" | "room_pending" | "provider-setup" | "resync" | "remotedm.updated" | "server-drain" | "proposal" | "notify"; [k: string]: unknown }): void;
   close(): void;
 }
 
@@ -929,6 +929,40 @@ export interface AuditLog {
    *  (#1007) leaves out a kind or prefix the same way (the Changes list without model calls). #1317 decision 6: `agentIds`
    *  keeps only rows about those agents (rows with no agent drop out) and `hidePrefixes` leaves out kinds starting with any of them. */
   page(q: { limit: number; before?: number; kind?: string; exclude?: string; agentIds?: readonly string[]; hidePrefixes?: readonly string[] }): AuditEntry[];
+}
+
+/**
+ * #1444 (step 1 of #1440): a short notice for one member. Core writes it; a channel only carries it. Never room content: the
+ * title of what is waiting and where to look. `link` is a path on this Orcie ("/requests"); anything else is dropped.
+ */
+export interface MemberNotification {
+  readonly title: string;
+  readonly text: string;
+  readonly link?: string;
+}
+
+/**
+ * #1444: a way to tell a member something (the in-app inbox now, web push, email or a chat app later). Registered on the server
+ * (startServer's `notificationChannels`); its own secrets stay in its constructor and never reach an agent, a container or the
+ * web. It gets an opaque person ref and the notice, and returns when the notice is handed on; a throw or a hang is audited as a
+ * failed send and never stops the other channels. Each member turns each channel on or off (GET/PUT /api/me/notifications).
+ */
+export interface NotificationChannel {
+  /** Lower case, 2 to 32 characters (domain/notifications.ts CHANNEL_ID); unique on this server. */
+  readonly id: string;
+  /** What the member sees beside the on/off switch. */
+  readonly label: string;
+  /** On for a member who has not chosen; off when unset. */
+  readonly defaultOn?: boolean;
+  send(to: { readonly personId: string }, n: MemberNotification): Promise<void> | void;
+}
+
+/** #1444: each member's on/off per channel; undefined when they have not chosen. */
+export interface NotificationPrefs {
+  get(personId: string, channelId: string): boolean | undefined;
+  set(personId: string, channelId: string, on: boolean): void;
+  /** Drops a person's choices (the person was removed). */
+  forget(personId: string): void;
 }
 
 /** D91: what the clear rule reads from the messages table. "Local owner" is senderRole owner with no senderOrg. */
