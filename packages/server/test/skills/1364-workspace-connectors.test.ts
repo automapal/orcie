@@ -154,7 +154,7 @@ describe("#1364 slice 3: adding a connector by URL", () => {
     expect(s.mcp.seen.at(-1)!.headers["Authorization"]).toBe(`Bearer ${SECRET}`);
     const list = (await s.call("GET", "/api/local/mcp")).body;
     expect(list.connectors.find((c: { name: string }) => c.name === "ws")).toMatchObject({ source: "workspace" });
-    expect(list.connectors.find((c: { name: string }) => c.name === "ws")).not.toHaveProperty("url");
+    expect(list.connectors.find((c: { name: string }) => c.name === "ws")?.url).toBe("https://mcp.example/mcp"); // shown for Edit, with secrets hidden (see below) [automapal-orcie-be-2]
     const ad = await audits(s, "connector.added");
     expect(ad).toEqual(["ws (mcp.example): workspace, auth header, 1 tools"]);
     expect(JSON.stringify(ad)).not.toContain(SECRET);
@@ -216,6 +216,34 @@ describe("#1364 slice 3: adding a connector by URL", () => {
     expect((await s.call("PUT", "/api/settings/mcp-allow-private", { allow: true })).status).toBe(200);
     expect((await s.call("POST", "/api/mcp-connectors/intra/refresh", { url: "https://intranet.example/" })).status).toBe(200);
     expect((await s.call("POST", "/api/mcp-connectors/meta/refresh", { url: "https://169.254.169.254/" })).body.reason).toBe("private_address");
+  });
+
+  it("the view carries a workspace connector's URL for Edit, with its query and token-like path hidden [automapal-orcie-be-2]", async () => {
+    const s = await setup();
+    expect((await add(s, "https://mcp.example/mcp", "ws")).body.url).toBe("https://mcp.example/mcp");
+    const tok = "AbC123defGhi456jklMno789";
+    expect((await add(s, `https://mcp.example/hook/${tok}?key=k1&x=2#frag`, "ws2")).status).toBe(201);
+    const listed = (await s.call("GET", "/api/local/mcp")).body.connectors as { name: string; url?: string }[];
+    const ws2 = listed.find((c) => c.name === "ws2")!;
+    expect(ws2.url).toMatch(/^https:\/\/mcp\.example\/hook\//);
+    expect(ws2.url).not.toContain(tok); expect(ws2.url).not.toContain("k1"); expect(ws2.url).not.toContain("frag");
+    expect(listed.find((c) => c.name === "ws")!.url).toBe("https://mcp.example/mcp");
+  });
+
+  it("a URL sent back with its hidden parts is refused, and the stored URL stays [automapal-orcie-be-2]", async () => {
+    const s = await setup();
+    const real = "https://mcp.example/hook/AbC123defGhi456jklMno789?key=k1";
+    expect((await add(s, real, "ws")).status).toBe(201);
+    const view = async () => ((await s.call("GET", "/api/local/mcp")).body.connectors as { name: string; url?: string }[]).find((c) => c.name === "ws")!.url!;
+    const shown = await view();
+    expect(shown).toContain("***");
+    const r = await s.call("PATCH", "/api/mcp-connectors/ws", { url: shown });
+    expect([r.status, r.body.code]).toEqual([400, "bad_url"]);
+    expect(await view()).toBe(shown);
+    expect((await s.call("POST", "/api/mcp-connectors", { name: "ws3", url: "https://mcp.example/***", auth: { kind: "none" } })).body.code).toBe("bad_url");
+    const seen = s.mcp.seen.length;
+    expect((await s.call("POST", "/api/mcp-connectors/ws/refresh", {})).status).toBe(200);
+    expect(s.mcp.seen.slice(seen).every((q) => String(q.url).includes("AbC123defGhi456jklMno789"))).toBe(true);
   });
 
   // [automapal-orcie-be-2] QA of #1389: the tool call had no such check for a non-workspace row.
