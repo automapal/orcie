@@ -1680,7 +1680,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} viewer={{ personName: (id) => ownerNames.get(id) }} /> : null}
         {panel === "none" && needsOpen && memberNeeds ? <NeedsPage api={api} agents={[...managed, ...allAgents.filter((a) => !managed.some((m) => m.id === a.id))].map((a) => ({ id: a.id, name: a.name }))}
           changes={memberNeedsTick} onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount}
-          viewer={{ member: true, meId: api.personId, canOpen: (id) => conversations.some((c) => c.id === id) }} /> : null}
+          viewer={{ member: true, meId: api.personId, canOpen: (id) => conversations.some((c) => c.id === id), readOnly: canSend === false }} /> : null}
         {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label={tr("needs.title")}>
           {/* #470 [automapal-orcie-fe-4]: Back beside the heading, not in it. */}
           <div className="page-head"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label={tr("gs.back")}>‹</button><h1>{tr("needs.title")}</h1></div>

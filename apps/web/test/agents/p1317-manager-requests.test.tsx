@@ -105,6 +105,61 @@ describe.each(["en", "zh-CN"] as const)("#1317 a manager on Needs you (%s)", (la
     expect(needsErrorText(new ApiError(403, "cannot_send"))).not.toBe(t("needs.err.ownerOnly"));
   });
 
+  // #1363 QA-1 [automapal-orcie-fe-3]: a manager the owner made read-only is refused with 403 cannot_send.
+  it("p1317-cannot-send: a 403 cannot_send says why, and every action on the page turns aria-disabled", async () => {
+    setup();
+    const api = { ...server([{ id: 3 }, { id: 4, kind: "input", options: undefined }]), answerRequest: vi.fn(async () => { throw new ApiError(403, "cannot_send"); }) };
+    page(api, member);
+    expect(screen.queryByTestId("needs-read-only")).toBeNull();
+    const opt = (await screen.findAllByTestId("request-option"))[0]!;
+    opt.focus();
+    fireEvent.click(opt);
+    const err = await screen.findByTestId("request-error");
+    expect(err).toHaveAttribute("role", "alert");
+    expect(err).toHaveTextContent(t("needs.err.readOnly"));
+    await waitFor(() => expect(document.activeElement).toBe(opt));
+    const note = screen.getByTestId("needs-read-only");
+    expect(note).toHaveTextContent(t("needs.readOnly"));
+    for (const b of within(screen.getByTestId("needs-panel")).getAllByRole("button")) {
+      if (b.dataset.testid === "request-conversation") continue;
+      expect(b).toHaveAttribute("aria-disabled", "true");
+      expect(b.getAttribute("aria-describedby")!.split(" ")).toContain(note.id);
+    }
+    fireEvent.click(opt);
+    fireEvent.click(within(cardOf(4)).getByTestId("request-dismiss"));
+    expect(api.answerRequest).toHaveBeenCalledTimes(1);
+    expect(api.dismissRequest).not.toHaveBeenCalled();
+    expect(needsErrorText(new ApiError(403, "cannot_send"))).toBe(t("needs.err.readOnly"));
+  });
+
+  it("p1317-read-only-viewer: a manager without send rights reads the requests, is offered nothing, and is told why", async () => {
+    setup();
+    const api = server([{ id: 3 }, { id: 4, kind: "input", options: undefined }, { id: 5, kind: "fyi", options: undefined }]);
+    page(api, { ...member, readOnly: true });
+    await waitFor(() => expect(screen.getAllByTestId("request-card")).toHaveLength(3));
+    expect(screen.getByTestId("needs-read-only")).toHaveTextContent(t("needs.readOnly"));
+    expect(screen.getByText(t("needs.lead.member"))).toBeInTheDocument();
+    const text = within(cardOf(4)).getByTestId("request-text");
+    expect(text).toHaveAttribute("readonly");
+    expect(text).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(within(cardOf(3)).getAllByTestId("request-option")[0]!);
+    fireEvent.click(within(cardOf(3)).getByTestId("request-snooze"));
+    fireEvent.click(within(cardOf(5)).getByTestId("request-dismiss"));
+    expect(api.answerRequest).not.toHaveBeenCalled();
+    expect(api.dismissRequest).not.toHaveBeenCalled();
+    expect(screen.queryAllByTestId("request-snooze-for")).toHaveLength(0);
+    for (const b of within(screen.getByTestId("needs-panel")).getAllByRole("button")) if (b.dataset.testid !== "request-conversation") expect(b).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("p1317-owner-lead: the owner keeps the owner's lead and is never read-only, even if passed readOnly", async () => {
+    setup();
+    page(server([{ id: 3 }]), { readOnly: true });
+    await screen.findAllByTestId("request-option");
+    expect(screen.getByText(t("needs.lead"))).toBeInTheDocument();
+    expect(screen.queryByTestId("needs-read-only")).toBeNull();
+    expect(screen.getAllByTestId("request-option")[0]).toHaveAttribute("aria-disabled", "false");
+  });
+
   it("p1317-answered-by: says whose answer it was, to the manager and to the owner", () => {
     setup();
     const row = (by?: string, answer: object = { option: 1 }, kind = "decision") => normalizeRequests([req({ state: "answered", answer, kind, ...(by ? { answeredByMember: by } : {}) })])[0]!;
@@ -184,6 +239,15 @@ describe.each(["en", "zh-CN"] as const)("#1317 the app for a manager (%s)", (lan
     const n = api.requests.mock.calls.length;
     await act(async () => { vi.advanceTimersByTime(61_000); });
     await waitFor(() => expect(api.requests.mock.calls.length).toBeGreaterThan(n));
+  });
+
+  it("p1317-app-read-only: a manager whose session says canSend false gets the page read-only", async () => {
+    act(() => setLocale(lang));
+    window.history.replaceState({}, "", "/needs");
+    render(<App api={memberApi(ADA, MIXED)} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} canSend={false} />);
+    expect(await screen.findByTestId("needs-read-only")).toHaveTextContent(t("needs.readOnly"));
+    await waitFor(() => expect(screen.getAllByTestId("request-card")).toHaveLength(3));
+    for (const b of screen.getAllByTestId("request-option")) expect(b).toHaveAttribute("aria-disabled", "true");
   });
 
   it("p1317-app-no-managed: a member who manages no agent gets no Needs you row, reads no requests, and /needs is the owner's page", async () => {
