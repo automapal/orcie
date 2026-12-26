@@ -137,6 +137,9 @@ export interface OwnerScope { readonly agents: readonly string[]; readonly orgNo
 /** The picker's body: the contract's grants, plus D153's `ownerScope` with role "owner" (null on an edit makes a full co-owner). */
 export type GrantsBody = ApproveBody & { readonly ownerScope?: OwnerScope | null };
 /** A new invite or link has no scope to clear: a null one (a full co-owner) is left out. */
+/** D153: the agent ids the owner confirmed from a 409 `scope_confirm`, sent with the same request. */
+export interface ScopeConfirmed { readonly confirmScope?: readonly string[] }
+const scopeConfirmed = <T extends ScopeConfirmed>(b: T): T => (b.confirmScope === undefined ? b : { ...b, confirmScope: b.confirmScope.filter((id) => isValidId(id)) });
 const noNullScope = <T extends { readonly ownerScope?: OwnerScope | null }>(b: T): T => {
   if (b.ownerScope !== null) return b;
   const { ownerScope: _drop, ...rest } = b; void _drop; return rest as T;
@@ -312,6 +315,8 @@ export class ApiError extends Error {
     readonly rooms?: readonly SharedRoomRef[],
     /** D125: with 409 `manager_confirm`, what the owner confirms; with 403 `room_members_not_granted`, who would gain the agent. */
     readonly extra?: { readonly confirm?: ManagerConfirmView; readonly members?: readonly string[];
+      /** D153: with 409 `scope_confirm`, the agents a scoped owner would gain (and, for an edit, who gains them). */
+      readonly scopeConfirm?: ScopeConfirmView;
       /** #642: with 409 `skills_refused`, which picked skills can't be copied and why (the server's words, shown as plain text). */
       readonly refused?: readonly SkillRefusal[];
       /** #642 slice 2: with 409 `header_unmapped`, the headers still without a vault entry; with 409 `tool_unknown`, the tools gone. */
@@ -446,6 +451,15 @@ export function managerConfirmOf(b: Record<string, unknown>): ManagerConfirmView
     moves: rows(b["moves"]).flatMap((r) => (isValidId(r["id"]) && isValidId(r["from"]) ? [{ id: r["id"] as string, from: r["from"] as string }] : [])),
   };
 }
+/** D153: a checked 409 `scope_confirm` body, checked like `manager_confirm`'s. `gains` is empty for an invite. */
+export interface ScopeConfirmView {
+  readonly agents: readonly { readonly id: string; readonly name: string }[];
+  readonly gains: readonly { readonly personId: string; readonly agents: readonly string[] }[];
+}
+export function scopeConfirmOf(b: Record<string, unknown>): ScopeConfirmView {
+  const { agents, gains } = managerConfirmOf(b);
+  return { agents, gains };
+}
 const namesOf = (v: unknown): string[] => (Array.isArray(v) ? v.slice(0, 200).filter((x): x is string => typeof x === "string" && x.length > 0).map((x) => x.slice(0, 80)) : []);
 
 /** A whole percent from 1 to `max`. */
@@ -496,7 +510,7 @@ function peerBudgetOf(v: unknown): PeerBudgetView | undefined {
 export const TOKEN_SCOPE_REASONS = [...GITLAB_SUDO_CHECKS.filter((c) => c !== "ok"), "not_allowed"] as const;
 export type TokenScopeReason = Exclude<GitlabSudoCheck, "ok"> | "not_allowed";
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; tokenScope?: TokenScopeReason } }> {
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; scopeConfirm?: ScopeConfirmView; members?: string[]; refused?: SkillRefusal[]; headers?: string[]; tools?: string[]; env?: string[]; refusedReason?: McpServerRefusedCode; failedReason?: ConnectorFailedCode; tokenScope?: TokenScopeReason } }> {
   try {
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
@@ -510,6 +524,7 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     const retryAfter = typeof body?.retryAfter === "number" && Number.isFinite(body.retryAfter) && body.retryAfter > 0 ? Math.min(body.retryAfter, 86_400) : undefined;
     const rooms = code === "agent_in_shared_rooms" ? sharedRoomsOf(body?.rooms) : undefined;
     const extra = code === "manager_confirm" ? { confirm: managerConfirmOf(body as Record<string, unknown>) }
+      : code === "scope_confirm" ? { scopeConfirm: scopeConfirmOf(body as Record<string, unknown>) }
       : code === "room_members_not_granted" ? { members: namesOf(body?.members) }
       : code === "skills_refused" ? { refused: skillRefusalsOf((body as { refused?: unknown }).refused) }
       : code === "header_unmapped" ? { headers: wordsOf((body as { headers?: unknown }).headers) }
@@ -1378,12 +1393,12 @@ export class Api {
     });
   }
   /** GAPS 148: replace an open invite's grants as a whole (owner, two-step). 409 `invite_not_open` once it's used or expired. */
-  async editInvite(id: string, body: InviteEdit & { readonly ownerScope?: OwnerScope | null }): Promise<void> {
-    await this.call<unknown>("PUT", `/api/invites/${Api.id(id)}`, body);
+  async editInvite(id: string, body: InviteEdit & { readonly ownerScope?: OwnerScope | null } & ScopeConfirmed): Promise<void> {
+    await this.call<unknown>("PUT", `/api/invites/${Api.id(id)}`, scopeConfirmed(body));
   }
   /** D109: the answer also carries the invite's own join link (`joinUrl`), shown once; a malformed one is dropped, never shown. */
-  async createInvite(body: InviteCreate & { readonly ownerScope?: OwnerScope | null }): Promise<Invite & { joinUrl?: string }> {
-    const r = await this.call<Invite & { joinUrl?: unknown }>("POST", "/api/invites", noNullScope(body));
+  async createInvite(body: InviteCreate & { readonly ownerScope?: OwnerScope | null } & ScopeConfirmed): Promise<Invite & { joinUrl?: string }> {
+    const r = await this.call<Invite & { joinUrl?: unknown }>("POST", "/api/invites", scopeConfirmed(noNullScope(body)));
     const { joinUrl, ...rest } = r;
     return typeof joinUrl === "string" && isJoinUrl(joinUrl) ? { ...rest, joinUrl } : rest;
   }
@@ -1396,8 +1411,8 @@ export class Api {
     catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
   }
   /** D113: make a link. Only this answer ever holds the token (in `url`); it isn't kept anywhere on this side. */
-  async createInviteLink(body: InviteLinkCreate): Promise<InviteLinkCreated> {
-    const r = await this.call<Record<string, unknown>>("POST", "/api/invite-links", noNullScope(body));
+  async createInviteLink(body: InviteLinkCreate & ScopeConfirmed): Promise<InviteLinkCreated> {
+    const r = await this.call<Record<string, unknown>>("POST", "/api/invite-links", scopeConfirmed(noNullScope(body)));
     const row = parseInviteLinks([r])[0];
     const url = typeof r?.["url"] === "string" ? r["url"] : "";
     if (!row || !isJoinUrl(url)) throw new ApiError(500, "bad_answer");
@@ -1774,9 +1789,13 @@ export class Api {
     const t = await this.call<ThreadView>("GET", `/api/conversations/${Api.id(conversationId)}/threads/${seq}`);
     return { parent: normalizeMessage(t.parent), replies: (t.replies ?? []).map(normalizeMessage) };
   }
-  /** Stop an agent: cancels its running turn and clears its queue (spec 01.9). Owner only. */
-  async stopAgent(agentId: string): Promise<void> {
-    await this.call("POST", `/api/agents/${Api.id(agentId)}/stop`, {});
+  /**
+   * Stop an agent: cancels its running turn and clears its queue (spec 01.9). The owner, or (#1320) a manager for an agent they
+   * manage. Resolves to whether a turn was running, when the server says so.
+   */
+  async stopAgent(agentId: string): Promise<boolean | undefined> {
+    const r = await this.call<{ stopped?: unknown } | undefined>("POST", `/api/agents/${Api.id(agentId)}/stop`, {});
+    return typeof r?.stopped === "boolean" ? r.stopped : undefined;
   }
   async agents(): Promise<readonly AgentView[]> {
     return (await this.call<{ agents: AgentView[] }>("GET", "/api/agents")).agents.map(normalizeAgent);
@@ -1815,7 +1834,7 @@ export class Api {
     return this.updateAgent(agentId, { profile });
   }
   /** Owner only: change the profile, org, web access and/or the browser. At least one must be given. */
-  async updateAgent(agentId: string, change: { profile?: Partial<AgentProfile>; org?: Partial<AgentOrg>; web?: boolean; browser?: boolean; confirmAgents?: readonly string[] }): Promise<AgentView> {
+  async updateAgent(agentId: string, change: { profile?: Partial<AgentProfile>; org?: Partial<AgentOrg>; web?: boolean; browser?: boolean; confirmAgents?: readonly string[]; confirmScope?: readonly string[] }): Promise<AgentView> {
     const body: Record<string, unknown> = {};
     if (change.profile !== undefined) { const p = closedProfile(change.profile); if (Object.keys(p).length > 0) body["profile"] = p; }
     if (change.org !== undefined) { const o = closedOrg(change.org); if (Object.keys(o).length > 0) body["org"] = o; }
@@ -1824,6 +1843,8 @@ export class Api {
     if (Object.keys(body).length === 0) throw new Error("nothing to change");
     // D125: the ids the owner confirmed from a 409 manager_confirm, sent with the same change.
     if (change.confirmAgents !== undefined) body["confirmAgents"] = change.confirmAgents.filter((id) => isValidId(id));
+    // D153: the ids the owner confirmed from a 409 scope_confirm.
+    if (change.confirmScope !== undefined) body["confirmScope"] = change.confirmScope.filter((id) => isValidId(id));
     return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, body));
   }
   /**
@@ -2096,7 +2117,7 @@ export class Api {
   async pauseAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/pause", {})); }
   /** Owner only (U8): resume; agents with unseen messages are woken once. */
   async resumeAll(): Promise<PauseState> { return normalizePause(await this.call("POST", "/api/resume", {})); }
-  /** Owner only (U8): an agent's autonomy level (off, supervised or autonomous; #576). */
+  /** The owner (U8), or a member who manages the agent (D125, #1329), who may only lower it (else 403 only_lower): an agent's autonomy level (off, supervised or autonomous; #576). */
   async setAutonomy(agentId: string, level: AutonomyLevel): Promise<void> {
     if (level !== "off" && level !== "supervised" && level !== "autonomous") throw new Error("invalid level");
     await this.call("PUT", `/api/agents/${Api.id(agentId)}/autonomy`, { level });
@@ -2296,12 +2317,13 @@ export class Api {
     const v = await this.call<{ name?: unknown }>("PUT", "/api/settings/room-name", { name: String(name) });
     return typeof v?.name === "string" ? v.name : "";
   }
-  /** Owner only (spec 06.2): the agent's pause, daily limits and today's usage. */
+  /** The owner (spec 06.2), or a member who manages the agent (D125, #1329): the agent's pause, daily limits and today's usage. */
   async agentLimits(agentId: string): Promise<AgentLimitsView> {
     const v = normalizeLimits(await this.call("GET", `/api/agents/${Api.id(agentId)}/limits`));
     if (!v) throw new Error("bad response");
     return v;
   }
+  /** A manager (D125) may only lower a limit; a raise (a blank box whose default is higher counts) gets 403 only_lower. */
   async setAgentLimits(agentId: string, l: { dailyTokens?: number | null; dailyActions?: number | null }): Promise<AgentLimitsView> {
     const body: Record<string, number | null> = {};
     for (const k of ["dailyTokens", "dailyActions"] as const) {

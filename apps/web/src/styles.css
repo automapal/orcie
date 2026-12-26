@@ -1363,6 +1363,8 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .self-edit-panel .error { overflow-wrap: anywhere; }
 .self-edit-sub { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 6px; }
 .self-edit-sub h3, .self-edit-editor h3 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+/* #1329 [automapal-orcie-fe-2]: the managed autonomy select takes the row, so its hint sits below it (not wrapped beside it at 390). */
+.self-edit-sub .profile-field select { width: 100%; max-width: 100%; box-sizing: border-box; }
 .self-edit-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
 .self-edit-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; min-width: 0; }
 .self-edit-row + .self-edit-row { border-top: 1px solid var(--line); }
@@ -2378,3 +2380,13 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
    space below it, so the lead under it doesn't move. */
 .page-head { display: flex; align-items: center; gap: 2px; margin: 0 0 12px; }
 .admin .page-head > h1 { margin: 0; }
+/* #467 [automapal-orcie-fe-4]: a manager's Stop, Pause and Resume in the chat with an agent they manage. */
+.managed-controls { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.managed-controls.read-only { color: var(--muted); }
+.managed-label { color: var(--muted); }
+.managed-btn { min-height: 32px; padding: 0 12px; }
+/* QA-1 of #1337: the status stays in the accessibility tree while empty (a hidden one is often not read when its first text
+   comes), and takes no room in the row. */
+.managed-done:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.managed-controls .error { flex-basis: 100%; margin: 0; }
+@media (max-width: 640px) { .managed-btn { min-height: 44px; } }

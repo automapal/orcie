@@ -57,9 +57,9 @@ describe("pickCodeHostEntry by repository path (#1704)", () => {
 });
 
 describe("credential() with a path and allowUnscoped (#1704)", () => {
-  const setup = (entries: VaultEntryView[], secrets: Record<string, string>, sudo = false) => {
+  const setup = (entries: VaultEntryView[], secrets: Record<string, string>, sudo = false, covered: readonly string[] = ["dev-ada"]) => {
     const rows: string[] = [];
-    const vault = { codeHostEntries: (h: string) => (h === "github.com" ? entries : []), secretFor: (id: string) => secrets[id]! } as any;
+    const vault = { codeHostEntries: (h: string) => (h === "github.com" ? entries : []), secretFor: (id: string) => secrets[id]!, unscopedAgents: () => [...covered] } as any;
     const ch = createCodeHost({ enabled: true, vault: () => vault, agent: () => agent({}), containerProviders: new Set(["claude"]), sudo: () => sudo,
       audit: { record: (e: any) => { rows.push(e.detail); } } as any, clock: { now: () => new Date(AT) } as any });
     return { ch, rows };
@@ -89,6 +89,17 @@ describe("credential() with a path and allowUnscoped (#1704)", () => {
     const plain = setup([view({ id: "v_classic00000", allowUnscoped: true })], { v_classic00000: CLASSIC }, false);
     plain.ch.credential(ctx, "github.com");
     expect(plain.rows).toEqual(["v_classic00000 github.com given read"]);
+  });
+  it("allow anyway covers only the agents it was confirmed for: another agent with sudo is refused token_scope, audited [automapal-orcie-be-2]", () => {
+    const other = setup([view({ id: "v_classic00000", allowUnscoped: true })], { v_classic00000: CLASSIC }, true, ["dev-bob"]);
+    expect(other.ch.credential(ctx, "github.com")).toEqual({ refused: "token_scope:not_allowed" });
+    expect(other.rows).toEqual(["github.com refused token_scope:not_allowed"]);
+    // A vault without the list (an older store) covers no one.
+    const rows: string[] = [];
+    const old = { codeHostEntries: () => [view({ id: "v_classic00000", allowUnscoped: true })], secretFor: () => CLASSIC } as any;
+    const ch = createCodeHost({ enabled: true, vault: () => old, agent: () => agent({}), containerProviders: new Set(["claude"]), sudo: () => true,
+      audit: { record: (e: any) => { rows.push(e.detail); } } as any, clock: { now: () => new Date(AT) } as any });
+    expect(ch.credential(ctx, "github.com")).toEqual({ refused: "token_scope:not_allowed" });
   });
 });
 
@@ -166,7 +177,7 @@ describe("several GitHub tokens for one agent, by owner (#1704, through the serv
     expect((await j(ok)).allowUnscoped).toBe(true);
     expect((await t.viewOf(s, c.id)).allowUnscoped).toBe(true);
     expect(await t.gitCredential(s, root, "github.com")).toEqual({ name: "git_credential", ok: true, out: "credential for x-access-token" });
-    expect(await t.audit(s, "vault.grant_unscoped")).toEqual([`${c.id} -> ${root.id}`]);
+    expect(await t.audit(s, "vault.grant_unscoped")).toEqual([`${c.id} -> ${root.id} covers ${root.id}`]);
     expect(await t.audit(s, "codehost.use")).toContain(`${c.id} github.com given read (sudo, unscoped)`);
     // A grant without the flag clears it (the agent is already granted, so the PUT passes) and use is refused again.
     expect((await put({ allowUnscoped: false })).status).toBe(200);

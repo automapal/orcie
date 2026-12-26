@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { tryAgainText } from "./notEncrypted";
 import { copyText } from "./copyText";
-import { ApiError, SignedOutError, type Api, type InviteRow } from "./api";
+import { ApiError, SignedOutError, type Api, type InviteRow, type ScopeConfirmView } from "./api";
+import { ScopeConfirm, scopeConfirmOfError, scopeIds } from "./ScopeConfirm";
 import { GrantsPicker, scopeIncomplete, useGrants, type GrantAgent } from "./GrantsPicker";
 import { ownerScopeLine } from "./ownerScopeText";
 import { until } from "./relativeTime";
@@ -67,25 +68,45 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
   // #235 [automapal-orcie-fe]: set before the re-render that marks the page busy, so the revoke confirm turns back a press
   // that lands while another change is still out (it is aria-disabled, not disabled, so focus stays on it).
   const going = useRef(false);
-  async function run(f: () => Promise<unknown>) {
+  // D153 slice 2 [automapal-orcie-fe-2]: a 409 scope_confirm on create ("create") or edit (the invite's id) waits here for a yes.
+  const [scopeAsk, setScopeAsk] = useState<{ where: string; view: ScopeConfirmView; again: (ids: readonly string[]) => void; cancel: () => void } | undefined>(undefined);
+  async function run(f: () => Promise<unknown>, onScope?: (view: ScopeConfirmView) => void): Promise<boolean | "asked"> {
     going.current = true;
     setBusy(true); setError(undefined);
     try { await f(); await load(); return true; }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(inviteErrorText(e)); if (e instanceof ApiError && (e.code === "invite_used" || e.code === "invite_not_open")) { setEditing(undefined); await load(); } } return false; }
+    catch (e) {
+      const sc = onScope ? scopeConfirmOfError(e) : undefined;
+      if (sc && onScope) { onScope(sc); return "asked"; }
+      if (e instanceof SignedOutError) onSignedOut(); else { setError(inviteErrorText(e)); if (e instanceof ApiError && (e.code === "invite_used" || e.code === "invite_not_open")) { setEditing(undefined); await load(); } } return false; }
     finally { going.current = false; setBusy(false); }
   }
   async function create(ev: FormEvent) {
     ev.preventDefault();
-    if (going.current) return;
+    if (going.current || scopeAsk) return; // [automapal-orcie-fe-3] Enter in the email box while the card asks sends nothing
     const addr = email.trim();
     if (!addr) return;
     let url: string | undefined;
-    if (await run(async () => { url = (await api.createInvite({ email: addr, ...grants.body() })).joinUrl; })) {
+    const body = grants.body();
+    await confirmed("create", (confirmScope) => api.createInvite({ email: addr, ...body, ...(confirmScope ? { confirmScope } : {}) }).then((r) => { url = r.joinUrl; }), () => {
       setEmail(""); setCreating(false); setCopied("");
       setMade(url ? { email: addr, url } : undefined);
       focusAfter({ testid: url ? "invite-join-url" : "invite-new" });
-    } else focusAfter({ testid: "invite-email" });
+    }, () => focusAfter({ testid: "invite-email" }));
   }
+  /** Sends `f`; a scope_confirm shows the agents, and yes sends again with exactly those ids (a stale list asks again). */
+  async function confirmed(where: string, f: (confirmScope?: readonly string[]) => Promise<unknown>, done: () => void, failed: () => void, confirmScope?: readonly string[]): Promise<void> {
+    const r = await run(() => f(confirmScope), (view) => {
+      setScopeAsk({ where, view, again: (ids) => { void confirmed(where, f, done, failed, ids); }, cancel: failed });
+      focusAfter({ testid: "scope-confirm-no" });
+    });
+    if (r === "asked") return;
+    setScopeAsk(undefined);
+    if (r) done(); else failed();
+  }
+  const scopeCard = (where: string) => scopeAsk && scopeAsk.where === where ? (
+    <ScopeConfirm view={scopeAsk.view} busy={busy} onConfirm={() => { if (!going.current) scopeAsk.again(scopeIds(scopeAsk.view)); }}
+      onCancel={() => { if (going.current) return; setScopeAsk(undefined); scopeAsk.cancel(); }} />
+  ) : null;
 
   return (
     <section className="invites" data-testid="invites" aria-label={tr("people.invites")}>
@@ -109,13 +130,16 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
       {creating ? (
         <form className="access-picker" data-testid="invite-form" onSubmit={(e) => void create(e)}>
           <label className="invite-email">{tr("people.invite.email")}
-            <input type="email" data-testid="invite-email" value={email} maxLength={320} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
+            <input type="email" data-testid="invite-email" value={email} readOnly={scopeAsk?.where === "create" || undefined} maxLength={320} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
           </label>
-          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy} errorId={errRef} />
-          <div className="req-options">
+          {/* [automapal-orcie-fe-3] QA-1 of 1321: while the card asks, the picker and the address keep what it was asked about
+              (Confirm resends that body), and the card's Cancel and Confirm are the only actions, as on the org form. */}
+          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy || scopeAsk?.where === "create"} errorId={errRef} />
+          {scopeCard("create")}
+          {scopeAsk?.where === "create" ? null : <div className="req-options">
             <button type="submit" className="primary" data-testid="invite-create" aria-describedby={errRef} disabled={!busy && (email.trim() === "" || scopeIncomplete(grants.state))} aria-disabled={busy}>{tr("people.invite.send")}</button>
-            <button type="button" data-testid="invite-cancel" aria-disabled={busy} onClick={() => { if (going.current) return; setCreating(false); setError(undefined); focusAfter({ testid: "invite-new" }); }}>{tr("common.cancel")}</button>
-          </div>
+            <button type="button" data-testid="invite-cancel" aria-disabled={busy} onClick={() => { if (going.current) return; setCreating(false); setError(undefined); setScopeAsk(undefined); focusAfter({ testid: "invite-new" }); }}>{tr("common.cancel")}</button>
+          </div>}
         </form>
       ) : <button type="button" className="primary" data-testid="invite-new" onClick={() => { setCreating(true); focusAfter({ testid: "invite-email" }); }}>{tr("people.invite.new")}</button>}
       {invites === undefined ? null : invites.length === 0 ? <p className="admin-note" data-testid="invite-empty">{tr("people.invite.empty")}</p> : (
@@ -128,12 +152,13 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
                 {/* D153: a co-owner invite says what it makes them owner of. */}
                 {i.coOwner ? <span className="admin-sub" data-testid="invite-owner-scope">{tr("people.tag.coOwner")}: {ownerScopeLine(i.ownerScope, agents)}</span> : null}
               </div>
+              {editing === i.id ? scopeCard(i.id) : null}
               {i.status === "open" && editing === i.id && i.grants ? (
-                <EditInvite invite={i} grants={i.grants} rooms={rooms} allowOwner={api.firstOwner} agents={agents} busy={busy} errorId={errRef} onCancel={() => { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }}
+                <EditInvite invite={i} grants={i.grants} rooms={rooms} allowOwner={api.firstOwner} agents={agents} busy={busy} asking={scopeAsk?.where === i.id} errorId={errRef} onCancel={() => { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }}
                   onSave={async (body) => {
                     if (going.current) return;
-                    if (await run(() => api.editInvite(i.id, body))) { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }
-                    else focusAfter(inRow(i.id, "invite-edit-save"));
+                    await confirmed(i.id, (confirmScope) => api.editInvite(i.id, { ...body, ...(confirmScope ? { confirmScope } : {}) }),
+                      () => { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }, () => focusAfter(inRow(i.id, "invite-edit-save")));
                   }} />
               ) : i.status === "open" ? (
                 <div className="admin-actions">
@@ -159,9 +184,11 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
 }
 
 /** GAPS 148: change an open invite's choices. The picker starts from what the invite grants now, since saving replaces them whole. */
-function EditInvite({ invite, grants: from, rooms, allowOwner, agents, busy, errorId, onCancel, onSave }: {
+function EditInvite({ invite, grants: from, rooms, allowOwner, agents, busy, asking = false, errorId, onCancel, onSave }: {
   invite: InviteRow;
   errorId?: string | undefined;
+  /** [automapal-orcie-fe-3] QA-1 of 1321: a scope confirm for this edit is shown; the picker keeps what it asks about. */
+  asking?: boolean;
   /** D153: the first owner may make it a co-owner invite, or change a co-owner invite's scope. */
   allowOwner: boolean;
   agents?: readonly GrantAgent[] | undefined;
@@ -175,13 +202,13 @@ function EditInvite({ invite, grants: from, rooms, allowOwner, agents, busy, err
   // D153: a full co-owner sends `ownerScope: null` here, so narrowing and widening both save.
   const grants = useGrants(from.choice, { choice: from.choice, rooms: from.rooms.filter((r) => rooms.some((c) => c.id === r)), ownerScope: invite.ownerScope }, { clearScope: true });
   return (
-    <form className="access-picker" data-testid="invite-edit-form" onSubmit={(e) => { e.preventDefault(); if (!busy) void onSave(grants.body()); }}>
+    <form className="access-picker" data-testid="invite-edit-form" onSubmit={(e) => { e.preventDefault(); if (!busy && !asking) void onSave(grants.body()); }}>
       <p className="admin-sub">{tr("people.invite.editLead", { email: invite.email })}</p>
-      <GrantsPicker name={`edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={allowOwner} scopeAgents={allowOwner ? agents ?? [] : undefined} busy={busy} errorId={errorId} />
-      <div className="req-options">
+      <GrantsPicker name={`edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={allowOwner} scopeAgents={allowOwner ? agents ?? [] : undefined} busy={busy || asking} errorId={errorId} />
+      {asking ? null : <div className="req-options">
         <button type="submit" className="primary" data-testid="invite-edit-save" disabled={!busy && scopeIncomplete(grants.state)} aria-disabled={busy} aria-describedby={errorId}>{tr("people.save")}</button>
         <button type="button" data-testid="invite-edit-cancel" aria-disabled={busy} onClick={() => { if (!busy) onCancel(); }}>{tr("common.cancel")}</button>
-      </div>
+      </div>}
     </form>
   );
 }
