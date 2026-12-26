@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { AgentView } from "@orcie/contract";
-import { ApiError, SignedOutError, type Api } from "./api";
-import type { AgentMcpPick, McpConnectorView } from "./contract";
+import { ApiError, SignedOutError, type Api, type McpConnectorRow } from "./api";
+import type { AgentMcpPick } from "./contract";
 import { connectorsLoadFor } from "./ConnectorsSection";
 import { useFocusAfter } from "./focusAfter";
+import { McpEndpointForm } from "./McpEndpointForm";
 import { useT } from "./i18n";
 import { ago } from "./relativeTime";
 
@@ -19,7 +20,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   api: Api; onSignedOut: () => void; onSetUpTwoFactor?: (() => void) | undefined;
 }) {
   const tr = useT();
-  const [connectors, setConnectors] = useState<readonly McpConnectorView[] | undefined>(undefined);
+  const [connectors, setConnectors] = useState<readonly McpConnectorRow[] | undefined>(undefined);
   const [uses, setUses] = useState<readonly Uses[]>([]);
   /** #856 [automapal-orcie-fe-4]: false until the agents' picks are read the first time; until then a row says it is loading and
    * offers neither Remove nor Forget, instead of "No agent uses it" next to a Forget that would warn about no one. Not reset on a
@@ -37,6 +38,8 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   const startBusy = (): boolean => { if (busyRef.current) return false; busyRef.current = true; setBusy(true); return true; };
   const endBusy = () => { busyRef.current = false; setBusy(false); };
   const [forgetting, setForgetting] = useState<string | undefined>(undefined);
+  /** #1364 slice 6a [automapal-orcie-frontend]: the "Add endpoint" form is open (true), or Edit for this endpoint's name. */
+  const [endpointForm, setEndpointForm] = useState<true | string | undefined>(undefined);
   /** #748: focus moves to the first safe new control (Cancel) or back to the trigger; after Remove or Forget, to the note. */
   const focusAfter = useFocusAfter();
   const inRow = (row: string, testid: string) => focusAfter({ row, rowTestid: "connectors-settings-row", testid });
@@ -119,6 +122,25 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   // no further, so it closes only the confirm, not whatever holds the page.
   const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 
+  const openAdd = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setEndpointForm(true); };
+  const openEdit = (server: string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setEndpointForm(server); };
+  const closeEndpoint = () => {
+    const was = endpointForm; setEndpointForm(undefined);
+    if (was === true) focusAfter({ testid: "connectors-settings-add" }); else if (was !== undefined) inRow(was, "connectors-settings-edit");
+  };
+  const endpointDone = async (row: McpConnectorRow) => {
+    const added = endpointForm === true;
+    setEndpointForm(undefined);
+    await load();
+    setNote({ ok: true, text: tr(added ? "connectors.endpoint.added" : "connectors.endpoint.saved", { name: row.name, n: row.tools.length }) }); toNote();
+  };
+  const endpointGone = async (server: string) => {
+    setEndpointForm(undefined);
+    await load();
+    setNote({ ok: true, text: tr("connectors.endpoint.gone", { name: server }) }); toNote();
+  };
+  const endpointProps = { api, onSignedOut, onDone: (row: McpConnectorRow) => void endpointDone(row), onCancel: closeEndpoint };
+
   const heading = <><h2>{tr("connectors.settings.heading")}</h2><p className="admin-sub">{tr("connectors.settings.lead")}</p></>;
   if (state === "unserved") return <>{heading}<p className="admin-sub" data-testid="connectors-settings-unserved">{tr("connectors.settings.unserved")}</p></>;
   if (state === "needs2fa") {
@@ -130,6 +152,8 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   return (
     <>
       {heading}
+      {endpointForm === true ? <McpEndpointForm {...endpointProps} />
+        : <button type="button" data-testid="connectors-settings-add" aria-disabled={busy} onClick={openAdd}>{tr("connectors.endpoint.add")}</button>}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} id={noteId} data-testid="connectors-settings-note">{note.text}</p> : null}
       {connectors === undefined ? (note ? null : <p role="status">{tr("common.loading")}</p>) : connectors.length === 0 ? <p className="admin-sub" data-testid="connectors-settings-none">{tr("connectors.settings.none")}</p> : (
         <ul className="provider-list connectors-settings" data-testid="connectors-settings-list">
@@ -153,6 +177,10 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
                     {busyLive}
                   </div>
                 ) : null}
+                {c.source === "workspace" && endpointForm !== c.name && confirm !== c.name && forgetting !== c.name ? (
+                  <button type="button" data-testid="connectors-settings-edit" aria-describedby={describe(c.name, nameId)} aria-disabled={busy} onClick={() => openEdit(c.name)}>{tr("connectors.endpoint.edit")}</button>
+                ) : null}
+                {endpointForm === c.name ? <McpEndpointForm {...endpointProps} editing={c} onGone={() => void endpointGone(c.name)} /> : null}
                 {usesLoaded && confirm !== c.name && forgetting !== c.name ? (
                   <button type="button" data-testid="connectors-settings-forget" aria-describedby={describe(c.name, nameId)} aria-disabled={busy} onClick={() => { if (busyRef.current) return; setConfirm(undefined); setForgetting(c.name); inRow(c.name, "connectors-settings-forget-no"); }}>{tr("connectors.settings.forget")}</button>
                 ) : null}
