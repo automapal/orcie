@@ -1769,6 +1769,8 @@
  "settings.host.serverInstall": "本机智能体需要 Orcie 运行在你自己的 Mac 上。这个 Orcie 是服务器安装，所以这里无法使用。",
  "settings.host.sub": "默认关闭。每个本机智能体都会在你从主文件夹里选的文件夹中运行 Claude Code。关闭后会结束所有本机会话。",
  "settings.host.confirm": "开启本机智能体",
+ "settings.host.turningOn": "正在开启本机智能体…",
+ "settings.host.turningOff": "正在关闭本机智能体…",
  "twostep.first.heading": "请先设置双重验证",
  "twostep.first.lead": "通过这个地址登录时，Orcie 会要求输入双重验证码，但你还没有设置双重验证。请先在运行 Orcie 的电脑上设置。",
  "twostep.first.lan": "无法通过家庭网络设置：这个地址没有加密，而设置过程会显示密钥。",
