@@ -1133,17 +1133,23 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         if (r.code !== 0) { left.push(`the ${kind}s (Docker didn't list them)`); return []; }
         return r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(x));
       };
+      // 1312 nit [automapal-orcie-be-4]: "No such …" means it went away between the list and this call: gone, not left.
+      const gone = (x: { stderr?: string }) => /no such/i.test(x.stderr ?? "");
       // undefined: inspect failed, so it is listed under our label but unchecked; it stays and is counted as left.
+      // null: Docker says it no longer exists.
       const labelOf = async (kind: "container" | "network" | "volume", id: string) => {
         const r = await exec([kind, "inspect", "--format", `{{index ${kind === "container" ? ".Config.Labels" : ".Labels"} "${WORKSPACE_LABEL}"}}`, id]);
-        return r.code === 0 ? r.stdout.trim() : undefined;
+        return r.code === 0 ? r.stdout.trim() : gone(r) ? null : undefined;
       };
       const sweep = async (kind: "container" | "network" | "volume", list: "ps" | "network" | "volume", rm: (id: string) => string[]) => {
         let removed = 0; let kept = 0;
         for (const id of await ids(list)) {
           const l = await labelOf(kind, id);
+          if (l === null) continue; // gone already
           if (l !== undefined && l !== opts.workspaceId) continue; // another namespace's, or no label: not ours
-          if (l !== undefined && (await exec(rm(id))).code === 0) removed++; else kept++;
+          if (l === undefined) { kept++; continue; }
+          const r = await exec(rm(id));
+          if (r.code === 0) removed++; else if (!gone(r)) kept++;
         }
         if (kept) left.push(`${kept} ${kind}${kept === 1 ? "" : "s"}`);
         return removed;

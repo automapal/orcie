@@ -358,6 +358,24 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
     const k = script([(a) => (a[0] === "ps" ? { code: 0, stdout: "aaaaaaaaaaaa\nbbbbbbbbbbbb\n" } : a[1] === "inspect" ? { code: 0, stdout: a.at(-1) === "aaaaaaaaaaaa" ? "other\n" : "\n" } : { code: 0 })]);
     expect(await createDockerRuntime({ workspaceId: "default", exec: withNets(k.exec) }).removeWorkspace!({ volumes: false })).toEqual({ containers: 0, networks: 0, volumes: 0 });
   });
+  // 1312 nit [automapal-orcie-be-4]: an object Docker says is gone ("No such …") at the inspect or the rm is not left.
+  it("removeWorkspace does not count an object that is gone by the inspect or the rm as left", async () => {
+    const s = script([(a) => {
+      if (a[0] === "ps") return { code: 0, stdout: "aaaaaaaaaaaa\nbbbbbbbbbbbb\ncccccccccccc\n" };
+      if (a[0] === "network" && a[1] === "ls") return { code: 0, stdout: "netours\n" };
+      if (a[0] === "volume" && a[1] === "ls") return { code: 0, stdout: "volours\n" };
+      if (a[1] === "inspect" && a.at(-1) === "bbbbbbbbbbbb") return { code: 1, stdout: "", stderr: "Error: No such container: bbbbbbbbbbbb" };
+      if (a[1] === "inspect") return { code: 0, stdout: "default\n" };
+      if (a[0] === "rm" && a.at(-1) === "cccccccccccc") return { code: 1, stderr: "Error response from daemon: No such container: cccccccccccc" };
+      if (a[0] === "network" && a[1] === "rm") return { code: 1, stderr: "Error response from daemon: network netours not found" };
+      if (a[0] === "volume" && a[1] === "rm") return { code: 1, stderr: "Error response from daemon: get volours: no such volume" };
+      return { code: 0 };
+    }]);
+    const r = await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec) }).removeWorkspace!();
+    // the network rm failed without "No such", so it is still named as left
+    expect(r).toEqual({ containers: 1, networks: 0, volumes: 0, left: ["1 network"] });
+    expect(s.calls.filter((c) => c[0] === "rm").map((c) => c.at(-1))).toEqual(["aaaaaaaaaaaa", "cccccccccccc"]);
+  });
   it("no docker call in the runtime selects containers by name prefix", () => {
     const src = readFileSync(new URL("../../src/adapters/docker-runtime.ts", import.meta.url), "utf8");
     expect(src).not.toMatch(/name=\^/);
