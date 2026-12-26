@@ -1685,6 +1685,12 @@ select:not([multiple]):not([size]):hover:not(:disabled) { border-color: color-mi
 select:disabled { opacity: .55; cursor: default; }
 /* A confirm card (Settings -> Agents, sudo): the warning and its two buttons, not bare red text and a link. */
 .confirm-card { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--bad) 5%, var(--bg)); display: grid; gap: 10px; max-width: 760px; }
+/* #1364 slice 6a [automapal-orcie-frontend]: Settings → Connectors' add or edit endpoint form: fields stacked, full width at 390. */
+.mcp-endpoint-form { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 12px; max-width: 560px; box-sizing: border-box; }
+.mcp-endpoint-form h3 { margin: 0; font-size: 15px; }
+.mcp-endpoint-form .field-error { color: var(--bad); font-size: 12px; font-weight: 400; margin: 0; }
+.mcp-endpoint-form .error { margin: 0; }
+.mcp-endpoint-form .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .confirm-card p { margin: 0; font-size: 14px; line-height: 1.45; }
 .confirm-text { display: grid; gap: 10px; } /* #298 [automapal-orcie-fe-3]: the confirm's words, its live region */
 .confirm-card .row { display: flex; flex-wrap: wrap; gap: 8px; }

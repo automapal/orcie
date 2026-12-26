@@ -167,7 +167,8 @@ describe("#642 slice 2: routes and turns", () => {
     const extra = Object.fromEntries(["openai", "gemini", "deepseek"].map((p) => [p, new FakeProvider(p)]));
     const providers = createProviderRegistry(); providers.register(fake); providers.register(other); for (const p of Object.values(extra)) providers.register(p);
     const mcp = fakeMcp();
-    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", serverKeyPath: join(keyDir, "server.key"), mcpClaudeJson: cj, mcpFetch: mcp.fetchFn });
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", serverKeyPath: join(keyDir, "server.key"), mcpClaudeJson: cj, mcpFetch: mcp.fetchFn,
+      mcpResolve: async () => ["93.184.216.34"] }); // a body url passes the private-address check [automapal-orcie-fe-3]
     const { cookie, csrf } = await ownerSession(srv.url, dir, enroll);
     const url = srv.url;
     const call = async (method: string, path: string, body?: unknown) => {
