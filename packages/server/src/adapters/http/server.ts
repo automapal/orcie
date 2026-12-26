@@ -528,6 +528,12 @@ export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/ap
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 /** D109: public POSTs that take a secret in the body (a token or a password) and have no session yet, so no CSRF token to send. The public listener still requires the exact Origin. */
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
+/** #1317 [automapal-orcie-be-3]: owner routes a D125 manager reaches for an agent they manage (`:id`), by "METHOD pattern". "read" needs only
+ * an approved member; "write" also needs canSend. Any other agent answers 404 and a read-only member's write 403, both audited owner.refused.
+ * The lead's call on limits and autonomy: a manager may only lower them; the handler answers a raise 403 only_lower, audited owner.refused. */
+const MEMBER_AGENT_ROUTES = new Map<string, "read" | "write">([
+  ["GET /api/agents/:id/limits", "read"], ["PUT /api/agents/:id/limits", "write"], ["PUT /api/agents/:id/autonomy", "write"],
+]);
 /** D115 (owner's decision, 2026-12-13): a co-owner has the full owner's permissions, so the only routes left to the first owner alone are the Google account the first owner is bound to. Making, demoting and removing owners are checked in their own handlers. */
 const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
   pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink";
@@ -2326,14 +2332,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (codeHostSudoTokenKind(e.host, secret) !== "gitlab") return undefined;
     return start ? gitlabChecks.ensure(e.id, e.host, secret, e.allowApi === true) : gitlabChecks.status(e.id, e.host, secret, e.allowApi === true);
   };
-  const withGitlabCheck = (e: VaultEntryView): VaultEntryView => { const c = gitlabCheckOf(e, false); return c ? { ...e, sudoCheck: c } : e; };
+  /** #1704: the GitLab project's or group's path from the entry's last passed check, for choosing among several tokens for one host. */
+  const gitlabPathOf = (e: VaultEntryView): string | undefined => {
+    if (e.kind !== "code_host" || !e.host || !vault) return undefined;
+    let secret: string;
+    try { secret = vault.secretFor(e.id); } catch { return undefined; }
+    return codeHostSudoTokenKind(e.host, secret) === "gitlab" ? gitlabChecks.path(e.id, e.host, secret, e.allowApi === true) : undefined;
+  };
+  const withGitlabCheck = (e: VaultEntryView): VaultEntryView => {
+    const c = gitlabCheckOf(e, false), path = c === "ok" ? gitlabPathOf(e) : undefined;
+    return c ? { ...e, sudoCheck: c, ...(path !== undefined ? { checkedPath: path } : {}) } : e;
+  };
   const recheckGitlab = () => { if (vault) for (const e of vault.list()) gitlabCheckOf(e, true); };
   recheckGitlab();
   const gitlabRecheck = setInterval(recheckGitlab, 30 * 60_000);
   gitlabRecheck.unref();
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
     containerProviders: new Set([...CODE_HOST_CONTAINER_PROVIDERS, ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true,
-    gitlabCheck: (e, secret) => gitlabChecks.ensure(e.id, e.host ?? "", secret, e.allowApi === true) });
+    gitlabCheck: (e, secret) => gitlabChecks.ensure(e.id, e.host ?? "", secret, e.allowApi === true), pathOf: (e) => gitlabPathOf(e) ?? e.repoScope });
   // A mirror room's turns are chat-only and tainted; the test hook, if set, is asked first.
   const guestHook = guestRestricted({
     mirror: (cid) => { const m = mirrors.byConversation(cid); return m ? { roomName: m.roomName } : undefined; },
@@ -2369,7 +2385,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -3343,7 +3359,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
             || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
             || (method === "PATCH" && pat === "/api/org/agents/:id") || (method === "POST" && pat === "/api/org/agents"));
-          if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          const agentRoute = memberRoute ? MEMBER_AGENT_ROUTES.get(`${method} ${pat}`) : undefined;
+          if (agentRoute) {
+            const aid = hit!.params["id"] ?? "";
+            if (!isValidId(aid) || !managedBy(session.person.id).includes(aid)) {
+              req.resume(); audit.record({ kind: "owner.refused", detail: `${method} ${pat} (not managed)` }, clock.now());
+              return send(res, 404, { error: "not_found" });
+            }
+            if (agentRoute === "write" && !canPost(session.person)) {
+              req.resume(); audit.record({ kind: "owner.refused", agentId: aid, detail: `${method} ${pat} (cannot send)` }, clock.now());
+              return send(res, 403, { error: "cannot_send", code: "cannot_send" });
+            }
+          } else if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
       // Public listener and home network: two-step sign-in is required, and enrolling happens only on this computer's own page.
@@ -5727,6 +5754,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const level = b["level"] as AutonomyLevel;
             const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
+          if (session && session.person.role !== "owner" && AUTONOMY_LEVELS.indexOf(level) > AUTONOMY_LEVELS.indexOf(control.autonomy(a.id))) {
+            audit.record({ kind: "owner.refused", agentId: a.id, detail: `PUT /api/agents/:id/autonomy (raise ${control.autonomy(a.id)} -> ${level})` }, clock.now());
+            return send(res, 403, { error: "a manager may only lower autonomy", code: "only_lower" });
+          }
           const before = control.setAutonomy(a.id, level);
           if (before !== level) audit.record({ kind: "agent.autonomy", agentId: a.id, detail: `${before} -> ${level}` }, clock.now());
           return send(res, 200, agentView(a));
@@ -5775,6 +5806,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!checked.ok) return send(res, 400, { error: checked.error, code: "bad_limits" });
           const before = control.agentLimits(a.id);
           const next = { dailyTokens: checked.value.dailyTokens !== undefined ? checked.value.dailyTokens : before.dailyTokens, dailyActions: checked.value.dailyActions !== undefined ? checked.value.dailyActions : before.dailyActions };
+          // #1317: a manager may only lower a limit, compared as the effective value, so null (the default) is a raise when the own limit is lower.
+          if (session && session.person.role !== "owner") {
+            const was = effectiveLimits(before), will = effectiveLimits(next);
+            if (will.tokens > was.tokens || will.actions > was.actions) {
+              audit.record({ kind: "owner.refused", agentId: a.id, detail: `PUT /api/agents/:id/limits (raise tokens ${was.tokens} -> ${will.tokens}, actions ${was.actions} -> ${will.actions})` }, clock.now());
+              return send(res, 403, { error: "a manager may only lower limits", code: "only_lower" });
+            }
+          }
           if (next.dailyTokens !== before.dailyTokens || next.dailyActions !== before.dailyActions) {
             control.setAgentLimits(a.id, next);
             const w = (l: typeof next) => `tokens ${l.dailyTokens ?? "default"}, actions ${l.dailyActions ?? "default"}`;
@@ -7371,8 +7410,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 const gsc = scopeOf(session!.person), gset = gsc ? scopeSet(gsc) : undefined;
                 if (gset && p.value.agentIds.some((a) => !gset.has(a))) return notFound(res);
                 // The repository limits apply to every grantee, so a scoped owner neither sends nor clears them: the entry's stay.
+                // #1704 [automapal-orcie-be-4]: so does "allow anyway" (allowUnscoped), which is the entry's too.
                 const braw = body.value as Record<string, unknown>;
-                if (gset && ("grantPrefixes" in braw || "excludePrefixes" in braw)) return send(res, 403, { error: "full_owner_only", code: "full_owner_only" });
+                if (gset && ("grantPrefixes" in braw || "excludePrefixes" in braw || "allowUnscoped" in braw)) return send(res, 403, { error: "full_owner_only", code: "full_owner_only" });
                 const prefixes = gset ? { grantPrefixes: v.get(vid)?.grantPrefixes ?? [], excludePrefixes: v.get(vid)?.excludePrefixes ?? [] } : { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes };
                 const ids = gset ? [...new Set([...(v.get(vid)?.grantedTo ?? []).filter((a) => !gset.has(a)), ...p.value.agentIds])] : p.value.agentIds;
                 // Grants are by the id of an agent working here now: never a name, never a laid-off agent.
@@ -7387,7 +7427,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 // GitHub fine-grained token (github_pat_) for github.com, or a GitLab project or group token whose check passed (waited
                 // for here when none is fresh). Checked again at every use, so a token edited later or sudo turned on later is refused there too.
                 const ce = v.get(vid);
-                if (ce?.kind === "code_host" && ids.some((a) => !had.has(a) && active.get(a)!.sudo)) {
+                // #1704: unless the owner ticks "allow anyway" (allowUnscoped) in this same PUT; audited vault.grant_unscoped.
+                if (ce?.kind === "code_host" && p.value.allowUnscoped !== true && ids.some((a) => !had.has(a) && active.get(a)!.sudo)) {
                   const secret = v.secretFor(vid);
                   const kind = codeHostSudoTokenKind(ce.host ?? "", secret);
                   let reason: string | undefined = kind === undefined ? "not_allowed" : undefined;
@@ -7398,7 +7439,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                   }
                   if (reason) return send(res, 400, { error: "bad_request", code: "token_scope", reason });
                 }
-                const e = v.setGrants(vid, ids, prefixes);
+                const wasUnscoped = ce?.allowUnscoped === true;
+                // A PUT without allowUnscoped keeps the entry's "allow anyway", for a full owner as for a scoped one (who may not send it):
+                // the web's grant save sends only the agents, and must not clear it. Only an explicit false clears it. [automapal-orcie-be-2, QA-2 of 1264]
+                const e = v.setGrants(vid, ids, { ...prefixes, allowUnscoped: p.value.allowUnscoped ?? wasUnscoped });
+                if ((e.allowUnscoped === true) !== wasUnscoped) audit.record({ kind: e.allowUnscoped ? "vault.grant_unscoped" : "vault.grant_scoped", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}` }, clock.now());
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 recordSensitive(session!, "vault_used");
                 settlePasswordRequests(e, session!.person); // D122

@@ -457,7 +457,7 @@ export interface AiProvider {
     /** #642 slice 2: the owner's connector tools ticked for this agent, run by the server (`onToolCall`). Never on a restricted turn. */
     connectorTools?: ConnectorTools;
     /** D66: git's credential helper in the agent's container asks for a code-host credential for this https host; a refusal (with its code, #1017) or undefined refuses. Never a tool, never in the turn's text. */
-    codeHost?: (host: string) => CodeHostAnswer }): AsyncIterable<TurnEvent> & {
+    codeHost?: (host: string, path?: string) => CodeHostAnswer }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
     readonly session: Promise<SessionRef>;
   };
@@ -617,7 +617,8 @@ export interface ContainerRuntime {
    * checked again per object (D34). Files in the data folder are not touched here. #190 [automapal-orcie-be-4]: with
    * `volumes: false` the volumes stay (uninstall --server without --purge keeps the data); 0 volumes is then reported.
    */
-  removeWorkspace?(o?: { volumes?: boolean }): Promise<{ containers: number; networks: number; volumes: number }>;
+  /** `left`, when set, names what is still there (an rm, an inspect or a network/volume list failed), e.g. "1 container". */
+  removeWorkspace?(o?: { volumes?: boolean }): Promise<{ containers: number; networks: number; volumes: number; left?: string[] }>;
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
   /**
    * D48 migration: removes containers of an older namespace (`oldNamespace`, by its label) whose every mount is inside

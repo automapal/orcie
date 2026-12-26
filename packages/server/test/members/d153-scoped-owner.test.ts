@@ -114,6 +114,11 @@ describe("D153 a scoped owner's routes", () => {
     expect((await j(ok)).grantedTo).toEqual([w.ids.bo]);
     const full = ((await j(await call(w.owner, "GET", "/api/vault"))).entries as any[]).find((e) => e.id === w.ids.inV);
     expect([...full.grantedTo].sort()).toEqual([w.ids.bo, w.ids.out].sort());
+    // #1704 [automapal-orcie-be-4]: "allow anyway" (allowUnscoped) is the entry's, like the repository limits: full owners only.
+    for (const allowUnscoped of [true, false]) {
+      const r = await call(w.max, "PUT", `/api/vault/${w.ids.inV}/grants`, { agentIds: [w.ids.bo], allowUnscoped });
+      expect([r.status, (await j(r)).code]).toEqual([403, "full_owner_only"]);
+    }
   });
 
   it("hiring: only with a manager under an org node in scope, audited", async () => {
