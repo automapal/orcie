@@ -87,9 +87,10 @@ export function AgentPicker({ agents, checked, onToggle, disabled = false, testI
       <OrgTreeList id={listId} items={withPeople(shown)} scope={idPrefix} filtering={needle !== ""} keepOpen={ticked} renderItem={(it) => { if (it.kind !== "agent") return <span>{it.name}</span>; const a = it.agent; return (
         <label className={`pop-row pick-agent${filtered && live === a.id ? " is-active" : ""}`}>
           <input type="checkbox" id={optId(a.id)} data-testid={testId} data-agent={a.id} aria-label={a.name} checked={checked(a.id)}
-            aria-disabled={disabled || undefined} onChange={() => toggle(a.id)} />
+            // #245 [automapal-orcie-fe]: the role is said after the name, so two agents with one name can be told apart
+            aria-describedby={a.role ? `${base}role-${a.id}` : undefined} aria-disabled={disabled || undefined} onChange={() => toggle(a.id)} />
           <Avatar name={a.name} size="sm" status={uiStatus(a.status)} />
-          <span className="grow">{a.name}{a.role ? <span className="pick-role"> {a.role}</span> : null}</span>
+          <span className="grow">{a.name}{a.role ? <span className="pick-role" id={`${base}role-${a.id}`}> {a.role}</span> : null}</span>
         </label>
       ); }} />
       {/* Board #232 [automapal-orcie-fe-4]: with a filter box, "no match" shows inside an always-mounted status, so it is said. */}
