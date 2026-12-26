@@ -68,7 +68,8 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, 
     return false;
   }, [onSignedOut]);
 
-  const load = useCallback(async () => {
+  /** Returns the connectors it read (undefined when it couldn't), for the sign-in's way back [automapal-orcie-fe-3]. */
+  const load = useCallback(async (): Promise<readonly McpConnectorRow[] | undefined> => {
     setNote(undefined);
     try {
       const [v, agents] = await Promise.all([api.localMcp(), api.agents()]);
@@ -79,8 +80,10 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, 
         try { return { agent, picked: (await api.localMcp(agent.id)).picked ?? [] }; } catch (e) { if (e instanceof SignedOutError) throw e; return undefined; }
       }));
       setUses(got.filter((u): u is Uses => u !== undefined)); setUsesLoaded(true);
+      return v.connectors;
     } catch (e) {
       if (!fail(e)) setNote({ ok: false, text: tr("common.tryAgain") });
+      return undefined;
     }
   }, [api, fail, tr]);
   // useT() is a new function each render: load once on mount.
@@ -104,8 +107,12 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, 
         setNote({ ok: true, text: tr(pending.again ? "connectors.endpoint.signedInAgain" : "connectors.endpoint.signedIn", { name: row.name, n: row.tools.length }) });
       } catch (e) {
         if (fail(e)) return;
-        await load();
-        setNote({ ...oauthRefused(e, pending.name), server: pending.name });
+        const listed = await load();
+        // [automapal-orcie-fe-3] QA on 777fa09e5: complete does not keep a new connector it can't use, so needs_sign_in on a first
+        // sign-in leaves no row to sign in to again: say the sign-in didn't finish (nothing changed) instead.
+        const saved = listed?.some((c) => c.name === pending.name && c.auth?.kind === "oauth");
+        if (e instanceof ApiError && e.code === "needs_sign_in" && !saved) setNote({ ok: false, text: tr("connectors.endpoint.signInFailed") });
+        else setNote({ ...oauthRefused(e, pending.name), server: pending.name });
       }
       toNote();
     })();
