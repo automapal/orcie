@@ -34,7 +34,8 @@ export interface SelfEdit {
   deleteRunbook(agentId: string, name: string): Res<true>;
   proposals(agentId: string, state: HeldProposalState): HeldProposal[];
   approve(agentId: string, id: string): Res<{ proposal: HeldProposal; version: ProfileVersion }>;
-  reject(agentId: string, id: string): Res<HeldProposal>;
+  /** `note` is added to the audit detail, e.g. " (manager <id>)" when a D125 manager rejects. */
+  reject(agentId: string, id: string, note?: string): Res<HeldProposal>;
 }
 
 const KEYS = (a: Record<string, unknown>, allowed: string[]) => { for (const k of Object.keys(a)) if (!allowed.includes(k)) throw new Error(`unknown argument "${k}"`); };
@@ -167,12 +168,12 @@ export function createSelfEdit(d: SelfEditDeps): SelfEdit {
       d.publish(agentId, done);
       return ok({ proposal: done, version });
     },
-    reject(agentId, id) {
+    reject(agentId, id, note = "") {
       const p = store.proposal(agentId, id);
       if (!p) return no(404, "proposal_missing");
       const now = d.clock.now(), done = store.decide(agentId, id, "rejected", now);
       if (!done) return no(409, "proposal_decided");
-      d.audit.record({ kind: "agent.proposal_reject", agentId, detail: `${p.id} ${label(p.field ? { field: p.field } : { runbook: p.runbook! })}` }, now);
+      d.audit.record({ kind: "agent.proposal_reject", agentId, detail: `${p.id} ${label(p.field ? { field: p.field } : { runbook: p.runbook! })}${note}` }, now);
       d.publish(agentId, done);
       return ok(done);
     },

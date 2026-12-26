@@ -199,7 +199,11 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
 
   return (
     <section className="admin" data-testid="people-page" aria-label={tr("side.people")}>
-      <h1 ref={titleRef} tabIndex={-1} data-testid="people-title">{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}{tr("side.people")}</h1>
+      {/* #470 [automapal-orcie-fe-4]: Back sits beside the heading, not in it, so the heading's name is only its title. */}
+      <div className="page-head">
+        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
+        <h1 ref={titleRef} tabIndex={-1} data-testid="people-title">{tr("side.people")}</h1>
+      </div>
       <p className="admin-sub page-lead">{tr("people.lead")}</p>
       {error ? <p className="error" role="alert" data-testid="people-error" id={`${rowId}-err`}>{error}</p> : null}
       <p className="sr-only" role="status" data-testid="people-status">{said}</p>

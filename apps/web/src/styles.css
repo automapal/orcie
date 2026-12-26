@@ -2374,3 +2374,7 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 /* #257 [automapal-orcie-fe]: the field had no app style (the browser's black or grey box, digits against its edge). */
 .browser-cap-row input { width: 9rem; max-width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--bg); color: var(--fg); }
 .browser-cap-row input[aria-invalid="true"] { border-color: var(--bad); }
+/* #470 [automapal-orcie-fe-4]: a page's Back beside its heading, not in it (Passwords, People, Needs). The row keeps the heading's
+   space below it, so the lead under it doesn't move. */
+.page-head { display: flex; align-items: center; gap: 2px; margin: 0 0 12px; }
+.admin .page-head > h1 { margin: 0; }

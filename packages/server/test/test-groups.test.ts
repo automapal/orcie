@@ -37,7 +37,7 @@ describe("server test groups", () => {
     expect(groups.core).toHaveLength(4);
     expect(groups.cloud).toContain("test/cloud/c1-instance.test.ts"); // slice 12 added cloud-* here [automapal-orcie-be]
     expect(groups.external).toHaveLength(6);
-    expect(groups.members).toHaveLength(30); // 14, plus 10 in slice 17, plus peer-owner-tag and remote-sender-labels (#223), plus d153-scoped-owner (D153) [automapal-orcie-be], plus d153-scoped-owner-qa2 [automapal-orcie-be2], plus d153-slice2 [automapal-orcie-be], plus d153-slice2-qa2 [automapal-orcie-be-2]
+    expect(groups.members).toHaveLength(31); // 14, plus 10 in slice 17, plus peer-owner-tag and remote-sender-labels (#223), plus d153-scoped-owner (D153) [automapal-orcie-be], plus d153-scoped-owner-qa2 [automapal-orcie-be2], plus d153-slice2 [automapal-orcie-be], plus d153-slice2-qa2 [automapal-orcie-be-2], plus d1780-browser-scope (#1780) [automapal-orcie-be]
     // Slice 4 [automapal-orcie-be-4]: the flat peer and D116/D88a member files joined peers/ and members/.
     expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/peers.test.ts", "test/peers/peers-relay.test.ts", "test/peers/peer-registry.test.ts", "test/peers/peers-store-clock.test.ts"]));
     expect(groups.members).toEqual(expect.arrayContaining(["test/members/d116-member-dm.test.ts", "test/members/d88a-member-reach.test.ts"]));
@@ -120,9 +120,9 @@ describe("server test groups", () => {
     expect(groups.http).toEqual(expect.arrayContaining(["test/http/route-registry.test.ts", "test/http/static-files.test.ts", "test/http/keep-alive.test.ts"]));
     expect(groups.units.some((f) => /^test\/(contract|keep-alive|keepalive-drain|release-check-routes|route-registry|static-files|test-switches)\./.test(f))).toBe(false);
     // Slice 23 [automapal-orcie-be-4]: hiring (5), files (3), usage (4) and support (3) are in their own folders.
-    // #1317 B [automapal-orcie-be-3] adds the manager limits test (6).
-    expect(groups.hiring).toHaveLength(6);
-    expect(groups.hiring).toEqual(expect.arrayContaining(["test/hiring/hiring.test.ts", "test/hiring/hire-plan.test.ts", "test/hiring/d206-hr-org.test.ts", "test/hiring/d125-manager-limits.test.ts"]));
+    // #1317 [automapal-orcie-be-3]: + d125-manager-limits (1329) and d125-manager-self-edit (1324), so 7.
+    expect(groups.hiring).toHaveLength(7);
+    expect(groups.hiring).toEqual(expect.arrayContaining(["test/hiring/hiring.test.ts", "test/hiring/hire-plan.test.ts", "test/hiring/d206-hr-org.test.ts", "test/hiring/d125-manager-limits.test.ts", "test/hiring/d125-manager-self-edit.test.ts"]));
     expect(groups.files).toHaveLength(3);
     expect(groups.files).toEqual(expect.arrayContaining(["test/files/files.test.ts", "test/files/file-tools.test.ts", "test/files/d85-orphan-file-bytes.test.ts"]));
     expect(groups.usage).toHaveLength(4);
