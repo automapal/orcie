@@ -9,6 +9,7 @@ import { startServer, type RunningServer } from "../../src/adapters/http/server.
 import { openSqliteActivity } from "../../src/adapters/sqlite-activity.js";
 import { openSqliteReminders } from "../../src/adapters/sqlite-reminders.js";
 import { openSqliteTasks } from "../../src/adapters/sqlite-tasks.js";
+import { openSqliteUsage } from "../../src/adapters/sqlite-usage.js";
 
 let srv: RunningServer | undefined; let dir = "";
 afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
@@ -131,16 +132,89 @@ describe("#1317 item 1: a manager reads their managed agents' reminders, promise
     expect((await json(await call(owner, "GET", "/api/reminders?agentId=echo"))).reminders).toHaveLength(3);
   });
 
-  it("writes stay owner-only: a manager's cancel, create, approve and retry answer 404 and change nothing", async () => {
+  it("other writes stay owner-only: a manager's reminder cancel, task create, approve and retry answer 404 and change nothing", async () => {
     const { owner, mia } = await setup();
     const rem = (await json(await call(mia, "GET", "/api/reminders"))).reminders[0].id as string;
     const task = (await json(await call(mia, "GET", "/api/tasks"))).tasks[0].id as string;
     for (const [m, path, body] of [["DELETE", `/api/reminders/${rem}`, undefined], ["POST", "/api/tasks", { agentId: "echo", title: "x", text: "x" }],
-      ["POST", `/api/tasks/${task}/cancel`, {}], ["POST", `/api/tasks/${task}/approve`, {}], ["POST", `/api/tasks/${task}/retry`, {}]] as const) {
+      ["POST", `/api/tasks/${task}/approve`, {}], ["POST", `/api/tasks/${task}/retry`, {}]] as const) {
       const res = await call(mia, m, path, body);
       expect(`${m} ${path} ${res.status}`).toBe(`${m} ${path} 404`);
     }
     expect((await json(await call(owner, "GET", "/api/reminders?agentId=echo"))).reminders.map((x: { id: string }) => x.id)).toEqual([rem]);
     expect((await json(await call(owner, "GET", "/api/tasks?agentId=echo"))).tasks).toMatchObject([{ id: task, state: "queued", cancelled: false }]);
+  });
+});
+
+// #1317 decision 3 and Usage (lead #349) [automapal-orcie-be-3]: a manager cancels a managed agent's task (create, approve and retry
+// stay the owner's), and reads Usage counted over the managed agents' rows only.
+describe("#1317 decision 3: a manager cancels a managed agent's task", () => {
+  const taskOf = async (s: S, agentId: string) => (await json(await call(s, "GET", `/api/tasks?agentId=${agentId}`))).tasks[0] as { id: string; state: string; cancelled: boolean };
+
+  it("the manager cancels echo's task; it is blocked, cancelled and audited task.cancel", async () => {
+    const { owner, mia } = await setup();
+    const task = (await taskOf(owner, "echo")).id;
+    const res = await call(mia, "POST", `/api/tasks/${task}/cancel`, {});
+    expect(res.status).toBe(200);
+    expect(await json(res)).toMatchObject({ id: task, agentId: "echo", cancelled: true, state: "blocked" });
+    expect(await taskOf(owner, "echo")).toMatchObject({ id: task, cancelled: true });
+    const audit = (await json(await call(owner, "GET", "/api/audit?kind=task.cancel"))).entries as Array<{ agentId?: string; detail: string }>;
+    expect(audit.some((e) => e.agentId === "echo" && e.detail === task)).toBe(true);
+  });
+
+  it("another person's agent's task, or an unknown one, answers 404 audited owner.refused and stays queued", async () => {
+    const { owner, mia, other, refused } = await setup();
+    const task = (await taskOf(owner, other)).id;
+    for (const [id, agentId] of [[task, other], ["t-000000000000", undefined]] as const) {
+      const res = await call(mia, "POST", `/api/tasks/${id}/cancel`, {});
+      expect(`${res.status} ${await res.text()}`).toBe(`404 {"error":"not_found"}`);
+      const last = (await refused()).at(-1)!;
+      expect(last.detail).toBe("POST /api/tasks/:id/cancel (not managed)");
+      expect(last.agentId).toBe(agentId);
+    }
+    expect(await taskOf(owner, other)).toMatchObject({ id: task, state: "queued", cancelled: false });
+  });
+
+  it("a member who manages nobody gets 404, and a read-only manager 403 cannot_send; both audited, nothing changes", async () => {
+    const { owner, nia, refused } = await setup();
+    const task = (await taskOf(owner, "echo")).id;
+    expect((await call(nia, "POST", `/api/tasks/${task}/cancel`, {})).status).toBe(404);
+    expect((await refused()).at(-1)).toMatchObject({ agentId: "echo", detail: "POST /api/tasks/:id/cancel (not managed)" });
+    await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true });
+    const ro = await setup({ miaCanSend: false });
+    const t2 = (await taskOf(ro.owner, "echo")).id;
+    const res = await call(ro.mia, "POST", `/api/tasks/${t2}/cancel`, {});
+    expect(`${res.status} ${(await json(res)).error}`).toBe("403 cannot_send");
+    expect((await ro.refused()).at(-1)).toMatchObject({ agentId: "echo", detail: "POST /api/tasks/:id/cancel (cannot send)" });
+    expect(await taskOf(ro.owner, "echo")).toMatchObject({ id: t2, state: "queued", cancelled: false });
+  });
+});
+
+describe("#1317: Usage for a manager, read-only and over their managed agents only", () => {
+  const seed = (agents: string[], person: string) => {
+    const u = openSqliteUsage(dir, "default"), day = new Date().toISOString().slice(0, 10);
+    for (const agentId of agents) u.add({ day, personKey: person, agentId, providerId: "fake", model: "m", turns: 2, inputTokens: 10, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 5, estTurns: 0 });
+    u.close();
+  };
+
+  it("the manager's Usage holds echo's rows only; the owner's holds both", async () => {
+    const { owner, mia, other } = await setup();
+    seed(["echo", other], owner.id);
+    const agentsIn = async (s: S) => {
+      const res = await call(s, "GET", "/api/usage?range=today");
+      expect(res.status).toBe(200);
+      const v = await json(res);
+      return { agents: (v.agents as Array<{ key: string }>).map((a) => a.key).sort(), pairs: (v.pairs as Array<{ agent: string }>).map((p) => p.agent).sort() };
+    };
+    expect(await agentsIn(owner)).toEqual({ agents: [other, "echo"].sort(), pairs: [other, "echo"].sort() });
+    expect(await agentsIn(mia)).toEqual({ agents: ["echo"], pairs: ["echo"] });
+  });
+
+  it("a member who manages nobody gets 404, audited owner.refused; a bad range is still 400", async () => {
+    const { nia, mia, refused } = await setup();
+    const res = await call(nia, "GET", "/api/usage");
+    expect(`${res.status} ${await res.text()}`).toBe(`404 {"error":"not_found"}`);
+    expect((await refused()).at(-1)).toMatchObject({ detail: "GET /api/usage (not managed)" });
+    expect((await call(mia, "GET", "/api/usage?range=year")).status).toBe(400);
   });
 });
