@@ -1,0 +1,167 @@
+// #1440 slice 1: the manifest validator, every rule of docs/design/plugin-host.md §2. Pure: no I/O. All problems are reported
+// at once, each with the field's path and a fixed code, so the owner sees every reason a package was refused. [automapal-orcie-be]
+import {
+  PLUGIN_API_VERSION, PLUGIN_CHANNEL_ID, PLUGIN_HOOK_PATH, PLUGIN_ID, PLUGIN_ID_MAX, PLUGIN_ID_MIN, PLUGIN_LIMITS,
+  PLUGIN_PEOPLE_GRANTS, PLUGIN_PORT_ID, PLUGIN_RUNTIMES, PLUGIN_SECRET_NAME, pluginChannelId,
+  type PluginHookEntry, type PluginManifest, type PluginNotifyEntry, type PluginPortEntry, type PluginSecretSlot,
+} from "@orcie/contract";
+import { apiSatisfies, isSemver, parseApiRange } from "./semver.js";
+import { safePath } from "./paths.js";
+
+export interface ManifestProblem { readonly path: string; readonly code: string; readonly message: string }
+export type ManifestCheck = { ok: true; manifest: PluginManifest } | { ok: false; problems: readonly ManifestProblem[] };
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+// Control characters, and the bidi overrides and isolates that can make a label read as something else on the approval screen.
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
+/** One DNS label: a-z, 0-9 and inner `-`. */
+const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * §2 `net`: an exact lowercase DNS name with at least two labels and a top-level label that isn't all digits, so no IP, port,
+ * scheme, wildcard, trailing dot or `localhost`.
+ */
+export function isNetHost(h: unknown): h is string {
+  if (typeof h !== "string" || h.length > 253) return false;
+  const labels = h.split(".");
+  return labels.length >= 2 && labels.every((l) => LABEL.test(l)) && !/^[0-9]+$/.test(labels[labels.length - 1]!);
+}
+
+const TOP = ["id", "name", "version", "author", "orcieApi", "entry", "runtime", "ports", "net", "secrets", "people"];
+
+/** Checks a parsed `orcie-plugin.json`. `api` is the host's plugin API version (`PLUGIN_API_VERSION` unless testing). */
+export function validateManifest(raw: unknown, o: { api?: string } = {}): ManifestCheck {
+  const problems: ManifestProblem[] = [];
+  const bad = (path: string, code: string, message: string): void => { problems.push({ path, code, message }); };
+  if (!isObj(raw)) return { ok: false, problems: [{ path: "", code: "not_object", message: "the manifest must be a JSON object" }] };
+  for (const k of Object.keys(raw)) if (!TOP.includes(k)) bad(k, "unknown_field", `unknown field "${k}"`);
+
+  const text = (path: string, v: unknown, max: number): v is string => {
+    if (typeof v !== "string" || v.trim().length === 0) { bad(path, "required", `${path} must be a non-empty string`); return false; }
+    if (v.length > max) { bad(path, "too_long", `${path} is longer than ${max} characters`); return false; }
+    if (UNSAFE_TEXT.test(v)) { bad(path, "unsafe_text", `${path} holds control or direction characters`); return false; }
+    return true;
+  };
+  const list = (path: string, v: unknown, max: number, required: boolean): unknown[] => {
+    if (v === undefined && !required) return [];
+    if (!Array.isArray(v)) { bad(path, "not_list", `${path} must be a list`); return []; }
+    if (v.length > max) { bad(path, "too_many", `${path} has more than ${max} entries`); return []; }
+    return v;
+  };
+  const fields = (path: string, v: Record<string, unknown>, allowed: readonly string[]): void => {
+    for (const k of Object.keys(v)) if (!allowed.includes(k)) bad(`${path}.${k}`, "unknown_field", `unknown field "${path}.${k}"`);
+  };
+
+  // id
+  const id = raw["id"];
+  const idOk = typeof id === "string" && id.length >= PLUGIN_ID_MIN && id.length <= PLUGIN_ID_MAX && PLUGIN_ID.test(id);
+  if (!idOk) bad("id", "id_invalid", `id must be ${PLUGIN_ID_MIN} to ${PLUGIN_ID_MAX} characters of a-z, 0-9 and single inner "-", starting with a letter`);
+
+  text("name", raw["name"], PLUGIN_LIMITS.nameChars);
+  text("author", raw["author"], PLUGIN_LIMITS.authorChars);
+  if (!isSemver(raw["version"])) bad("version", "version_invalid", "version must be a strict semver version, like 1.0.0");
+
+  // orcieApi
+  const range = typeof raw["orcieApi"] === "string" ? parseApiRange(raw["orcieApi"]) : undefined;
+  if (!range) bad("orcieApi", "api_invalid", 'orcieApi must be a range like "^1", "^1.2", "~1.2.0", "1.x" or "1.2.3"');
+  else if (!apiSatisfies(range, o.api ?? PLUGIN_API_VERSION)) bad("orcieApi", "api_unsupported", `orcieApi "${raw["orcieApi"] as string}" doesn't include this host's plugin API ${o.api ?? PLUGIN_API_VERSION}`);
+
+  // entry, runtime
+  const entry = raw["entry"];
+  if (typeof entry !== "string" || safePath(entry) !== entry || !/\.(m|c)?js$/.test(entry)) bad("entry", "entry_invalid", "entry must be a relative path to a .js, .mjs or .cjs file in the package, with no . or .. parts");
+  if (!(PLUGIN_RUNTIMES as readonly unknown[]).includes(raw["runtime"])) bad("runtime", "runtime_invalid", `runtime must be one of: ${PLUGIN_RUNTIMES.join(", ")}`);
+
+  // net
+  const net: string[] = [];
+  list("net", raw["net"], PLUGIN_LIMITS.netHosts, true).forEach((h, i) => {
+    if (!isNetHost(h)) bad(`net[${i}]`, "host_invalid", `net[${i}] must be an exact lowercase DNS name: no scheme, port, wildcard or IP`);
+    else if (net.includes(h)) bad(`net[${i}]`, "duplicate", `net[${i}] "${h}" is listed twice`);
+    else net.push(h);
+  });
+
+  // ports
+  let portCount = 0;
+  const ports = raw["ports"];
+  if (!isObj(ports)) bad("ports", "required", "ports must be an object");
+  else {
+    fields("ports", ports, ["signin", "notify", "hooks"]);
+    for (const kind of ["signin", "notify"] as const) {
+      const seen = new Set<string>();
+      list(`ports.${kind}`, ports[kind], PLUGIN_LIMITS.portsPerKind, false).forEach((e, i) => {
+        const p = `ports.${kind}[${i}]`;
+        portCount++;
+        if (!isObj(e)) { bad(p, "not_object", `${p} must be an object`); return; }
+        fields(p, e, kind === "notify" ? ["id", "label", "link"] : ["id", "label"]);
+        const pid = e["id"];
+        if (typeof pid !== "string" || pid.length > PLUGIN_ID_MAX || !PLUGIN_PORT_ID.test(pid)) bad(`${p}.id`, "port_id_invalid", `${p}.id must be a-z, 0-9 and single inner "-", starting with a letter`);
+        else if (seen.has(pid)) bad(`${p}.id`, "duplicate", `${p}.id "${pid}" is listed twice`);
+        else {
+          seen.add(pid);
+          if (kind === "notify" && idOk) {
+            const full = pluginChannelId(id, pid);
+            if (!PLUGIN_CHANNEL_ID.test(full)) bad(`${p}.id`, "channel_id_too_long", `the channel id "${full}" must be 32 characters at most`);
+          }
+        }
+        text(`${p}.label`, e["label"], PLUGIN_LIMITS.labelChars);
+        if (kind === "notify" && e["link"] !== undefined && typeof e["link"] !== "boolean") bad(`${p}.link`, "not_boolean", `${p}.link must be true or false`);
+      });
+    }
+    const paths = new Set<string>();
+    list("ports.hooks", ports["hooks"], PLUGIN_LIMITS.portsPerKind, false).forEach((e, i) => {
+      const p = `ports.hooks[${i}]`;
+      portCount++;
+      if (!isObj(e)) { bad(p, "not_object", `${p} must be an object`); return; }
+      fields(p, e, ["path", "maxBody"]);
+      const hp = e["path"];
+      if (typeof hp !== "string" || !PLUGIN_HOOK_PATH.test(hp)) bad(`${p}.path`, "hook_path_invalid", `${p}.path must be one path segment of A-Z, a-z, 0-9, _ and -`);
+      else if (paths.has(hp)) bad(`${p}.path`, "duplicate", `${p}.path "${hp}" is listed twice`);
+      else paths.add(hp);
+      const mb = e["maxBody"];
+      if (mb !== undefined && !(Number.isSafeInteger(mb) && (mb as number) >= 1 && (mb as number) <= PLUGIN_LIMITS.hookBodyMax)) bad(`${p}.maxBody`, "max_body_invalid", `${p}.maxBody must be a whole number of bytes from 1 to ${PLUGIN_LIMITS.hookBodyMax}`);
+    });
+    if (portCount === 0 && problems.every((x) => !x.path.startsWith("ports"))) bad("ports", "no_ports", "the plugin must implement at least one port (signin, notify or hooks)");
+  }
+
+  // secrets
+  const names = new Set<string>();
+  list("secrets", raw["secrets"], PLUGIN_LIMITS.secrets, false).forEach((s, i) => {
+    const p = `secrets[${i}]`;
+    if (!isObj(s)) { bad(p, "not_object", `${p} must be an object`); return; }
+    fields(p, s, ["name", "label", "hosts"]);
+    const n = s["name"];
+    if (typeof n !== "string" || !PLUGIN_SECRET_NAME.test(n)) bad(`${p}.name`, "secret_name_invalid", `${p}.name must be upper case: A-Z, 0-9 and _, starting with a letter`);
+    else if (names.has(n)) bad(`${p}.name`, "duplicate", `${p}.name "${n}" is listed twice`);
+    else names.add(n);
+    text(`${p}.label`, s["label"], PLUGIN_LIMITS.labelChars);
+    const hosts = list(`${p}.hosts`, s["hosts"], PLUGIN_LIMITS.netHosts, true);
+    if (Array.isArray(s["hosts"]) && hosts.length === 0) bad(`${p}.hosts`, "required", `${p}.hosts must name at least one host`);
+    const seen = new Set<unknown>();
+    hosts.forEach((h, j) => {
+      if (seen.has(h)) bad(`${p}.hosts[${j}]`, "duplicate", `${p}.hosts[${j}] is listed twice`);
+      seen.add(h);
+      if (!isNetHost(h)) bad(`${p}.hosts[${j}]`, "host_invalid", `${p}.hosts[${j}] must be an exact lowercase DNS name`);
+      else if (!net.includes(h)) bad(`${p}.hosts[${j}]`, "host_not_in_net", `${p}.hosts[${j}] "${h}" must also be in net`);
+    });
+  });
+
+  // people
+  const people = new Set<unknown>();
+  list("people", raw["people"], PLUGIN_PEOPLE_GRANTS.length, false).forEach((g, i) => {
+    if (!(PLUGIN_PEOPLE_GRANTS as readonly unknown[]).includes(g)) bad(`people[${i}]`, "people_invalid", `people[${i}] must be one of: ${PLUGIN_PEOPLE_GRANTS.join(", ")}`);
+    else if (people.has(g)) bad(`people[${i}]`, "duplicate", `people[${i}] is listed twice`);
+    people.add(g);
+  });
+
+  if (problems.length > 0) return { ok: false, problems };
+  return { ok: true, manifest: raw as unknown as PluginManifest };
+}
+
+/** The manifest's ports, flattened, for the approval screen and `register` checks (§4: a `register` not listed here is refused). */
+export function manifestPorts(m: PluginManifest): { signin: readonly PluginPortEntry[]; notify: readonly PluginNotifyEntry[]; hooks: readonly Required<PluginHookEntry>[]; secrets: readonly PluginSecretSlot[] } {
+  return {
+    signin: m.ports.signin ?? [],
+    notify: m.ports.notify ?? [],
+    hooks: (m.ports.hooks ?? []).map((h) => ({ path: h.path, maxBody: h.maxBody ?? PLUGIN_LIMITS.hookBodyDefault })),
+    secrets: m.secrets ?? [],
+  };
+}

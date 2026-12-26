@@ -1,0 +1,20 @@
+{
+  "name": "@orcie/plugin-sdk",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "author": "Automapal Inc.",
+  "description": "Build Orcie plugins: the manifest validator and package checks (docs/design/plugin-host.md). [automapal-orcie-be]",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@orcie/contract": "*"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } }
+}

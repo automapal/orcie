@@ -29,6 +29,7 @@ export default defineConfig({
       pkg("packages/agent", "vitest.config.ts"),
       pkg("packages/cloud", "vitest.config.ts"),
       pkg("packages/contract", "vitest.config.ts"),
+      pkg("packages/plugin-sdk", "vitest.config.ts"),
       pkg("packages/relay", "vitest.config.ts"),
       ...WEB_GROUPS.map((g) => pkg("apps/web", "vite.config.ts", `web/${g}`, [`test/${g}/**/*.{test,spec}.?(c|m)[jt]s?(x)`])),
       ...SERVER_GROUPS.map((g) => pkg("packages/server", "vitest.config.ts", `server/${g}`, server[g])),
