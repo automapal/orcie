@@ -62,8 +62,9 @@ export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFac
     return (
       <section data-testid="export-section" aria-label={tr("settings.section.export")}>
         <h2>{tr("settings.section.export")}</h2>
-        <p className="admin-sub" data-testid="export-needs-2fa">{EXPORT_TEXT.needs2fa}{" "}
-          {onSetUpTwoFactor ? <button type="button" className="link" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}</p>
+        <p className="admin-sub" data-testid="export-needs-2fa">{EXPORT_TEXT.needs2fa}</p>
+        {/* #257 [automapal-orcie-fe]: a plain button below the note, like Skills and Connectors (was an inline link mid-sentence). */}
+        {onSetUpTwoFactor ? <button type="button" data-testid="export-setup-2fa" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}
       </section>
     );
   }

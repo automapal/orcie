@@ -356,12 +356,12 @@ describe("#1317 item 1: a manager stops, pauses and resumes a managed agent", ()
     expect((await audit("owner.refused")).slice(-3)).toEqual(["stop", "pause", "resume"].map((v) => `POST /api/agents/:id/${v} (cannot send)`));
   });
 
-  it("restart, layoff, limits and autonomy stay out of reach on a managed agent", async () => {
+  it("restart and layoff stay out of reach on a managed agent (limits and autonomy: d125-manager-limits)", async () => {
     const { call, person, agent, setManager } = await boot();
     const p = await person("mia@example.test");
     const a = await agent("Atlas");
     await setManager(a, p.id);
-    for (const [m, path, body] of [["POST", "restart", {}], ["POST", "layoff", { confirm: "Atlas" }], ["PUT", "limits", { dailyTokens: 1 }], ["PUT", "autonomy", { level: "ask" }]] as const) {
+    for (const [m, path, body] of [["POST", "restart", {}], ["POST", "layoff", { confirm: "Atlas" }]] as const) {
       const r = await call(p, m, `/api/agents/${a}/${path}`, body);
       expect([path, r.status]).toEqual([path, 404]);
     }
@@ -369,7 +369,10 @@ describe("#1317 item 1: a manager stops, pauses and resumes a managed agent", ()
 });
 
 describe("D125 the member walk, run as a manager", () => {
-  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents", "POST /api/agents/:id/stop", "POST /api/agents/:id/pause", "POST /api/agents/:id/resume"]);
+  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents",
+    // #1317: limits and autonomy for a managed agent, lower only (d125-manager-limits.test.ts).
+    "GET /api/agents/:id/limits", "PUT /api/agents/:id/limits", "PUT /api/agents/:id/autonomy",
+    "POST /api/agents/:id/stop", "POST /api/agents/:id/pause", "POST /api/agents/:id/resume"]);
   const OPEN = new Set(["public", "health", "session"]);
   it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
     const { person, agent, setManager, call } = await boot();
