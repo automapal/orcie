@@ -292,6 +292,7 @@ describe("D125 the member walk, run as a manager", () => {
     for (const r of M1_ROUTES) {
       const key = `${r.method} ${r.pattern}`;
       if (OPEN.has(r.access) || MEMBER_OK.has(key) || r.pattern === "/api/events") continue;
+      if (r.pattern.startsWith("/api/agents/:id/browser")) continue; // #1780: the managed agent's browser is the manager's (d1780-browser-scope) [automapal-orcie-be]
       const path = r.pattern.replace(/:seq\b/g, "1").replace(/:[A-Za-z]+/g, a); // the managed agent's id in every slot
       const res = await call(p, r.method, path, r.method === "GET" || r.method === "DELETE" ? undefined : {});
       const got = `${res.status} ${await res.text()}`;
