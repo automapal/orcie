@@ -1,6 +1,7 @@
 // D125 slice 1: a person as an agent's manager (docs/design/d125-people-managers.md, tests 1, 2, 3, 4, 6 and 7).
 // Author: automapal-backend-dev.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,6 +9,7 @@ import { M1_ROUTES } from "@orcie/contract";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
+import { openSqliteControl } from "../../src/adapters/sqlite-control.js";
 
 let dir = "", keyDir = "", srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, keyDir]) if (d) rmSync(d, { recursive: true, force: true }); dir = keyDir = ""; });
@@ -300,6 +302,30 @@ describe("#1317 item 1: a manager stops, pauses and resumes a managed agent", ()
     expect((await call(owner, "POST", `/api/agents/${a}/pause`, {})).status).toBe(200);
     expect((await audit("agent.pause")).at(-1)).toBe("cancelled 0 running turn(s)");
     expect((await call(p, "POST", `/api/agents/${a}/stop`, { force: true })).status).toBe(400); // the body is still checked
+  });
+
+  it("a manager can't resume an agent an owner paused (403, owner.refused); a manager's own pause they or the owner can resume", async () => {
+    // [automapal-orcie-be-3] Lead on #1320: record who paused; members may only lower.
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    expect((await call(owner, "POST", `/api/agents/${a}/pause`, {})).status).toBe(200);
+    const r = await call(p, "POST", `/api/agents/${a}/resume`, {});
+    expect([r.status, ((await r.json()) as { code: string }).code]).toEqual([403, "paused_by_owner"]);
+    expect(((await (await call(owner, "GET", `/api/agents/${a}/limits`)).json()) as { paused: boolean }).paused).toBe(true);
+    expect((await audit("owner.refused")).at(-1)).toBe("POST /api/agents/:id/resume (paused by an owner)");
+    expect(await audit("agent.resume")).toEqual([]);
+    // Pausing again is still a no-op for the manager, and it doesn't take the pause over.
+    expect((await call(p, "POST", `/api/agents/${a}/pause`, {})).status).toBe(200);
+    expect((await call(p, "POST", `/api/agents/${a}/resume`, {})).status).toBe(403);
+    // The owner resumes; then the manager's own pause can be resumed by the manager, and by the owner.
+    expect((await call(owner, "POST", `/api/agents/${a}/resume`, {})).status).toBe(200);
+    expect((await call(p, "POST", `/api/agents/${a}/pause`, {})).status).toBe(200);
+    expect((await call(p, "POST", `/api/agents/${a}/resume`, {})).status).toBe(200);
+    expect((await call(p, "POST", `/api/agents/${a}/pause`, {})).status).toBe(200);
+    expect((await call(owner, "POST", `/api/agents/${a}/resume`, {})).status).toBe(200);
+    expect(await audit("agent.resume")).toEqual(["resumed", `resumed (manager ${p.id})`, "resumed"]);
   });
 
   it("another agent answers like an unknown route; a read-only member gets 403; both are owner.refused", async () => {
@@ -731,5 +757,38 @@ describe("D125 hire limits (lead on a40637dc): read-only members, and 5 active h
     expect((await call(owner, "POST", `/api/agents/${ids[0]}/layoff`, { confirm: "M1" })).status).toBeLessThan(300);
     expect((await hire(p, "M6")).status).toBe(201);
     expect((await hire(p, "M7")).status).toBe(409);
+  });
+});
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+const pausedAt = new Date("2026-12-26T00:00:00Z");
+
+describe("#1320 [automapal-orcie-be-3]: the control store records who paused an agent", () => {
+  let pdir = "";
+  afterEach(() => { if (pdir) rmSync(pdir, { recursive: true, force: true }); pdir = ""; });
+  it("stores the member, keeps it over a reopen, and clears it on resume", () => {
+    pdir = mkdtempSync(join(tmpdir(), "orcie-pby-"));
+    let c = openSqliteControl(pdir, "default");
+    expect(c.setAgentPaused("a_1", true, pausedAt, "p_mia")).toBe(true);
+    expect(c.setAgentPaused("a_2", true, pausedAt)).toBe(true);
+    c.close();
+    c = openSqliteControl(pdir, "default");
+    expect([c.agentPausedBy!("a_1"), c.agentPausedBy!("a_2"), c.agentPausedBy!("a_3")]).toEqual(["p_mia", undefined, undefined]);
+    expect(c.setAgentPaused("a_1", false, pausedAt)).toBe(true);
+    expect(c.setAgentPaused("a_1", true, pausedAt)).toBe(true);
+    expect(c.agentPausedBy!("a_1")).toBeUndefined();
+    c.close();
+  });
+
+  it("a pause stored before the column reads as an owner's", () => {
+    pdir = mkdtempSync(join(tmpdir(), "orcie-pby-"));
+    const db = new DatabaseSync(join(pdir, "orcie.db"));
+    db.exec("CREATE TABLE agent_pause (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id))");
+    db.prepare("INSERT INTO agent_pause VALUES (?,?,?)").run("default", "a_1", pausedAt.toISOString());
+    db.close();
+    const c = openSqliteControl(pdir, "default");
+    expect(c.agentPausedSince("a_1")).toBe(pausedAt.toISOString());
+    expect(c.agentPausedBy!("a_1")).toBeUndefined();
+    c.close();
   });
 });

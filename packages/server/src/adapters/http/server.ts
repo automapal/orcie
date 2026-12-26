@@ -5994,8 +5994,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
           const on = key.endsWith("/pause");
-          const byManager = session && session.person.role !== "owner" ? ` (manager ${session.person.id})` : "";
-          if (control.setAgentPaused(a.id, on, clock.now())) {
+          const manager = session && session.person.role !== "owner" ? session.person.id : undefined;
+          const byManager = manager ? ` (manager ${manager})` : "";
+          // Lead on #1317: members may only lower. A manager can't resume an agent an owner paused (403, audited).
+          if (!on && manager && control.agentPausedSince(a.id) !== undefined && control.agentPausedBy?.(a.id) === undefined) {
+            audit.record({ kind: "owner.refused", agentId: a.id, detail: `${key} (paused by an owner)` }, clock.now());
+            return send(res, 403, { error: "paused_by_owner", code: "paused_by_owner" });
+          }
+          if (control.setAgentPaused(a.id, on, clock.now(), manager)) {
             if (on) {
               const n = router.pauseAgent(a.id);
               audit.record({ kind: "agent.pause", agentId: a.id, detail: `cancelled ${n} running turn(s)${byManager}` }, clock.now());
