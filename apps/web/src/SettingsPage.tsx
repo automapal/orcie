@@ -10,6 +10,7 @@ import { breakAtDots, CloudSection } from "./CloudSection";
 import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
 import { ConnectorsSettingsSection } from "./ConnectorsSettingsSection";
+import { noteMcpOAuthLanding } from "./mcpOAuth";
 import { SkillsSettingsSection } from "./SkillsSettingsSection";
 import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
@@ -135,6 +136,16 @@ export function SettingsPage({ scoped = false, account = {}, api, invites = fals
   // The Claude card opening (banner, Home step, back from two-step set-up) shows AI providers; a Google link return shows Account.
   // An older /settings?open=claude address: move to the AI providers section, so the card stays in view once it has opened.
   useEffect(() => { if (claudeOpen && section === undefined) onSection?.("providers"); }, [claudeOpen, section, onSection]);
+  // #1364 OAuth sign-in [automapal-orcie-fe-4]: back from a connector's sign-in page (/settings?mcp_oauth=back or =error). The
+  // landing is kept for the Connectors section, which finishes it; the address goes back to /settings so a reload doesn't repeat it.
+  const [oauthLanded] = useState(() => noteMcpOAuthLanding(window.location.search));
+  useEffect(() => {
+    if (!oauthLanded) return;
+    window.history.replaceState(window.history.state, "", "/settings");
+    onSection?.("connectors");
+    // Once, as Settings opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const listed: readonly SettingsSection[] = scoped ? ["usage"] : SETTINGS_SECTIONS.filter((id) => id !== "export" || exports);
   const shown: SettingsSection = section !== undefined && listed.includes(section) ? section : scoped ? "usage" : claudeOpen ? "providers" : "account";
   const listOnPhone = section === undefined && !claudeOpen;

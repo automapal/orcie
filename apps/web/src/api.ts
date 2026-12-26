@@ -13,7 +13,7 @@ import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
 import type { AgentMcpPick, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
-import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody } from "./contract";
+import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, CompleteMcpOAuthBody, McpConnectorAuth, StartMcpOAuthBody, StartMcpOAuthView, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
@@ -645,7 +645,7 @@ export function mcpConnectorOf(x: unknown): McpConnectorRow | undefined {
     ...(stdio && typeof c.command === "string" ? { command: c.command, args: strList(c.args) } : {}),
     ...(stdio ? { env } : {}), ...(c.changed === true ? { changed: true } : {}),
     ...(c.source === "workspace" || c.source === "openapi" ? { source: c.source } : {}),
-    ...(c.auth && typeof c.auth === "object" && ((c.auth as { kind?: unknown }).kind === "none" || (c.auth as { kind?: unknown }).kind === "header") ? { auth: { kind: (c.auth as { kind: "none" | "header" }).kind } } : {}),
+    ...(c.auth && typeof c.auth === "object" && ["none", "header", "oauth"].includes(String((c.auth as { kind?: unknown }).kind)) ? { auth: { kind: (c.auth as { kind: "none" | "header" | "oauth" }).kind } } : {}),
     ...(typeof c.url === "string" && /^https:\/\//.test(c.url) ? { url: c.url } : {}) };
 }
 /**
@@ -2299,6 +2299,23 @@ export class Api {
   async addMcpEndpoint(body: AddMcpEndpointBody): Promise<McpConnectorRow> {
     if (!MCP_NAME_RE.test(body.name)) throw new ApiError(400, "bad_name");
     const c = mcpConnectorOf(await this.call<unknown>("POST", "/api/mcp-connectors", body));
+    if (!c) throw new Error("bad connector answer");
+    return c;
+  }
+  /**
+   * #1364 OAuth sign-in [automapal-orcie-fe-4]: POST /api/mcp-oauth/start (owner, second step, CSRF). The answer is the provider's
+   * sign-in address; its `state` query parameter is what POST /api/mcp-oauth/complete takes once the provider sends the owner back.
+   */
+  async startMcpOAuth(body: StartMcpOAuthBody): Promise<StartMcpOAuthView> {
+    if (!MCP_NAME_RE.test(body.name)) throw new ApiError(400, "bad_name");
+    const r = (await this.call<unknown>("POST", "/api/mcp-oauth/start", body)) as { authorizeUrl?: unknown } | null;
+    if (!r || typeof r.authorizeUrl !== "string" || !/^https:\/\//.test(r.authorizeUrl)) throw new Error("bad oauth answer");
+    return { authorizeUrl: r.authorizeUrl };
+  }
+  /** #1364 OAuth sign-in [automapal-orcie-fe-4]: finish it in the session that started it; the answer is the connector with its tools. */
+  async completeMcpOAuth(state: string): Promise<McpConnectorRow> {
+    const body: CompleteMcpOAuthBody = { state };
+    const c = mcpConnectorOf(await this.call<unknown>("POST", "/api/mcp-oauth/complete", body));
     if (!c) throw new Error("bad connector answer");
     return c;
   }

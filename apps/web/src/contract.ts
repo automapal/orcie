@@ -70,6 +70,8 @@ export { SELF_EDIT_FIELDS, SELF_EDIT_FIELD_MAX, SELF_EDIT_LIMITS, RUNBOOK_LIMITS
 export type { SkillSourceView, SkillView, SkillsDiffView, LocalSkillsView, SetAgentSkillsBody, AgentSkillsView } from "@orcie/contract"; // #642
 export type { McpServerView, McpToolView, McpConnectorView, AgentMcpPick, LocalMcpView, SetAgentMcpBody, AgentMcpView, RefreshMcpBody, RefreshMcpView } from "@orcie/contract"; // #642 slice 2
 export type { McpConnectorAuth, AddMcpConnectorBody, PatchMcpConnectorBody } from "@orcie/contract"; // #1364 slice 6a
+export type { StartMcpOAuthBody, StartMcpOAuthView, CompleteMcpOAuthBody, McpOAuthRouteErrorCode } from "@orcie/contract"; // #1364 OAuth sign-in
+export { MCP_OAUTH_ERROR_CODES } from "@orcie/contract";
 export type { McpOpenApiImport, AddMcpOpenApiConnectorBody, OpenApiParseBody, OpenApiOperationView, OpenApiParseView } from "@orcie/contract"; // #1364 slice 6
 export { SKILL_REFUSED_CODES, MCP_SERVER_REFUSED_CODES, CONNECTOR_FAILED_CODES } from "@orcie/contract"; // #150: refusals shown in the code's own words
 export type { SkillRefusedCode, McpServerRefusedCode, ConnectorFailedCode } from "@orcie/contract";

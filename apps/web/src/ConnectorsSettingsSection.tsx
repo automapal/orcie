@@ -5,6 +5,8 @@ import type { AgentMcpPick } from "./contract";
 import { connectorsLoadFor } from "./ConnectorsSection";
 import { useFocusAfter } from "./focusAfter";
 import { McpEndpointForm } from "./McpEndpointForm";
+import { McpOAuthForm } from "./McpOAuthForm";
+import { takeMcpOAuth, takeMcpOAuthLanding } from "./mcpOAuth";
 import { McpOpenApiForm } from "./McpOpenApiForm";
 import { useT } from "./i18n";
 import { ago } from "./relativeTime";
@@ -43,6 +45,8 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   const [endpointForm, setEndpointForm] = useState<true | string | undefined>(undefined);
   /** #1364 slice 6 [automapal-orcie-frontend]: the "Import from OpenAPI" form is open. */
   const [importing, setImporting] = useState(false);
+  /** #1364 OAuth sign-in [automapal-orcie-fe-4]: the "Add with sign-in" form is open (true), or "Sign in again" for this connector. */
+  const [oauthForm, setOauthForm] = useState<true | string | undefined>(undefined);
   /** #748: focus moves to the first safe new control (Cancel) or back to the trigger; after Remove or Forget, to the note. */
   const focusAfter = useFocusAfter();
   const inRow = (row: string, testid: string) => focusAfter({ row, rowTestid: "connectors-settings-row", testid });
@@ -77,9 +81,36 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
       if (!fail(e)) setNote({ ok: false, text: tr("common.tryAgain") });
     }
   }, [api, fail, tr]);
+  /** #1364 OAuth sign-in [automapal-orcie-fe-4]: back from the provider's sign-in page (Settings read `?mcp_oauth=`), finish it. */
+  const finishOAuth = useCallback(async (landing: "back" | "error") => {
+    const pending = takeMcpOAuth();
+    if (landing === "error") {
+      await load();
+      setNote({ ok: false, text: pending ? tr("connectors.oauth.refusedFor", { name: pending.name }) : tr("connectors.oauth.refused"), ...(pending ? { server: pending.name } : {}) });
+      toNote();
+      return;
+    }
+    if (!pending) { await load(); setNote({ ok: false, text: tr("connectors.oauth.lost") }); toNote(); return; }
+    setNote({ ok: true, text: tr("connectors.oauth.finishing", { name: pending.name }) });
+    try {
+      const row = await api.completeMcpOAuth(pending.state);
+      await load();
+      setNote({ ok: true, text: tr(pending.adding ? "connectors.oauth.added" : "connectors.oauth.signedIn", { name: row.name, n: row.tools.length }) }); toNote();
+    } catch (e) {
+      if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { onSignedOut(); return; }
+      if (e instanceof ApiError && (e.code === "2fa_setup_required" || e.code === "not_enrolled")) { setState("needs2fa"); return; }
+      await load();
+      setNote({ ok: false, text: oauthFailText(e, tr), server: pending.name }); toNote();
+    }
+    // toNote and tr are new each render; this runs once, on the landing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, load, onSignedOut]);
   // useT() is a new function each render: load once on mount.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { void load(); }, [api]);
+  useEffect(() => {
+    const landing = takeMcpOAuthLanding();
+    if (landing) void finishOAuth(landing); else void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api]);
 
   const usersOf = (server: string) => uses.filter((u) => u.picked.some((p) => p.server === server && p.tools.length > 0));
 
@@ -125,9 +156,14 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   // no further, so it closes only the confirm, not whatever holds the page.
   const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 
-  const openAdd = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setImporting(false); setEndpointForm(true); };
-  const openEdit = (server: string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setImporting(false); setEndpointForm(server); };
-  const openImport = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setEndpointForm(undefined); setImporting(true); };
+  const openAdd = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setImporting(false); setOauthForm(undefined); setEndpointForm(true); };
+  const openEdit = (server: string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setImporting(false); setOauthForm(undefined); setEndpointForm(server); };
+  const openImport = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setEndpointForm(undefined); setOauthForm(undefined); setImporting(true); };
+  const openOAuth = (to: true | string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setEndpointForm(undefined); setImporting(false); setOauthForm(to); };
+  const closeOAuth = () => {
+    const was = oauthForm; setOauthForm(undefined);
+    if (was === true) focusAfter({ testid: "connectors-settings-oauth-add" }); else if (was !== undefined) inRow(was, "connectors-settings-sign-in");
+  };
   const closeImport = () => { setImporting(false); focusAfter({ testid: "connectors-settings-import" }); };
   const importDone = async (row: McpConnectorRow) => {
     setImporting(false);
@@ -166,6 +202,8 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
         : <button type="button" data-testid="connectors-settings-add" aria-disabled={busy} onClick={openAdd}>{tr("connectors.endpoint.add")}</button>}
       {importing ? <McpOpenApiForm api={api} onSignedOut={onSignedOut} onDone={(row) => void importDone(row)} onCancel={closeImport} />
         : <button type="button" data-testid="connectors-settings-import" aria-disabled={busy} onClick={openImport}>{tr("connectors.openapi.open")}</button>}
+      {oauthForm === true ? <McpOAuthForm api={api} onSignedOut={onSignedOut} onCancel={closeOAuth} />
+        : <button type="button" data-testid="connectors-settings-oauth-add" aria-disabled={busy} onClick={() => openOAuth(true)}>{tr("connectors.oauth.add")}</button>}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} id={noteId} data-testid="connectors-settings-note">{note.text}</p> : null}
       {connectors === undefined ? (note ? null : <p role="status">{tr("common.loading")}</p>) : connectors.length === 0 ? <p className="admin-sub" data-testid="connectors-settings-none">{tr("connectors.settings.none")}</p> : (
         <ul className="provider-list connectors-settings" data-testid="connectors-settings-list">
@@ -189,9 +227,13 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
                     {busyLive}
                   </div>
                 ) : null}
-                {c.source === "workspace" && endpointForm !== c.name && confirm !== c.name && forgetting !== c.name ? (
+                {c.source === "workspace" && c.auth?.kind !== "oauth" && endpointForm !== c.name && confirm !== c.name && forgetting !== c.name ? (
                   <button type="button" data-testid="connectors-settings-edit" aria-describedby={describe(c.name, nameId)} aria-disabled={busy} onClick={() => openEdit(c.name)}>{tr("connectors.endpoint.edit")}</button>
                 ) : null}
+                {c.auth?.kind === "oauth" && oauthForm !== c.name && confirm !== c.name && forgetting !== c.name ? (
+                  <button type="button" data-testid="connectors-settings-sign-in" aria-describedby={describe(c.name, nameId)} aria-disabled={busy} onClick={() => openOAuth(c.name)}>{tr("connectors.oauth.signInAgain")}</button>
+                ) : null}
+                {oauthForm === c.name ? <McpOAuthForm api={api} signingIn={c} onSignedOut={onSignedOut} onCancel={closeOAuth} /> : null}
                 {endpointForm === c.name ? <McpEndpointForm {...endpointProps} editing={c} onGone={() => void endpointGone(c.name)} /> : null}
                 {usesLoaded && confirm !== c.name && forgetting !== c.name ? (
                   <button type="button" data-testid="connectors-settings-forget" aria-describedby={describe(c.name, nameId)} aria-disabled={busy} onClick={() => { if (busyRef.current) return; setConfirm(undefined); setForgetting(c.name); inRow(c.name, "connectors-settings-forget-no"); }}>{tr("connectors.settings.forget")}</button>
@@ -213,4 +255,22 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
       )}
     </>
   );
+}
+
+/** #1364 OAuth sign-in [automapal-orcie-fe-4]: why POST /api/mcp-oauth/complete refused, in the owner's words. */
+export function oauthFailText(e: unknown, tr: ReturnType<typeof useT>): string {
+  const code = e instanceof ApiError ? e.code : undefined;
+  switch (code) {
+    case "bad_state": return tr("connectors.oauth.err.badState");
+    case "issuer_mismatch": return tr("connectors.oauth.err.issuer");
+    case "exchange_failed": case "bad_token_answer": return tr("connectors.oauth.err.exchange");
+    case "vault_unusable": return tr("connectors.oauth.err.vault");
+    case "vault_unavailable": return tr("connectors.err.vault");
+    case "needs_sign_in": return tr("connectors.failedCode.needs_sign_in");
+    case "connector_failed": {
+      const reason = e instanceof ApiError ? e.extra?.failedReason : undefined;
+      return reason ? tr(`connectors.failedCode.${reason}`) : tr("connectors.err.failed");
+    }
+    default: return tr("common.tryAgain");
+  }
 }
