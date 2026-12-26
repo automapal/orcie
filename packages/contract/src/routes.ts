@@ -294,6 +294,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/mcp-connectors", access: "owner" }, // #1364 slice 3: add a connector by URL (workspace source)
   { method: "PATCH", pattern: "/api/mcp-connectors/:name", access: "owner" },
   { method: "POST", pattern: "/api/mcp-connectors/openapi/parse", access: "owner" }, // #1364 slice 5 [automapal-orcie-be-4]: read a spec, store nothing
+  { method: "PUT", pattern: "/api/mcp-connectors/:name/tools/:tool/label", access: "owner" }, // #1364 slice 1: the owner's read/write label for a tool
   { method: "GET", pattern: "/api/settings/mcp-allow-private", access: "owner" }, // #1364: {allow}; PUT {allow}, second step, audited
   { method: "PUT", pattern: "/api/settings/mcp-allow-private", access: "owner" },
   { method: "DELETE", pattern: "/api/local/mcp/:server", access: "owner" }, // #642: forget a connector; 204, removes every agent's ticks

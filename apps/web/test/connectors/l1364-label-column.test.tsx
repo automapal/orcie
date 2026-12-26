@@ -1,10 +1,11 @@
 // #1364 slice 6 (web, design §10.2): each connector tool's read/write label, an owner's override, and who may have the agent
-// use a ticked tool. The server half (slice 1) is not on main yet, so the API is mocked here in the shape of the design.
+// use a ticked tool. The server half (slice 1, PR 1414) is mocked here in its shapes: picks are read as `tools` plus a `who`
+// record, and sent as names or `{name, who}`.
 // [automapal-orcie-fe-2]
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "../../src/i18n";
-import { Api } from "../../src/api";
+import { Api, mcpTicksBody } from "../../src/api";
 import { ConnectorsSection, defaultWho, picksOf } from "../../src/ConnectorsSection";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -12,6 +13,12 @@ const server = { name: "linear", transport: "http", host: "linear.example.com", 
 const conn = (tools: object[]) => ({ name: "linear", host: "linear.example.com", headers: { Authorization: { entry: "v_entry00001", bearer: true } }, tools, refreshedAt: "2026-12-22T10:00:00Z" });
 
 type Call = { method: string; url: string; body?: string };
+type Tick = string | { name: string; who: unknown };
+/** What 1414's store answers for a body: the names, and `who` for the ticks sent with one. */
+const readShape = (b: { connectors: { server: string; tools: Tick[] }[] }) => b.connectors.map((c) => {
+  const who = Object.fromEntries(c.tools.flatMap((t) => (typeof t === "string" ? [] : [[t.name, t.who]])));
+  return { server: c.server, tools: c.tools.map((t) => (typeof t === "string" ? t : t.name)), ...(Object.keys(who).length ? { who } : {}) };
+});
 function fakeApi(tools: object[], picked: object[] = []) {
   const calls: Call[] = [];
   const api = new Api({ fetch: (async (url: string | URL | Request, init?: RequestInit) => {
@@ -20,8 +27,11 @@ function fakeApi(tools: object[], picked: object[] = []) {
     if (u === "/api/vault") return json({ entries: [] });
     calls.push({ method, url: u, ...(body ? { body } : {}) });
     if (u.startsWith("/api/local/mcp")) return json({ servers: [server], connectors: [conn(tools)], picked });
-    if (method === "PUT" && u.endsWith("/label")) return json({ name: u.split("/")[5], label: (JSON.parse(body!) as { label: string }).label, labelSource: "owner" });
-    if (method === "PUT" && u === "/api/agents/a1/mcp-connectors") return json(JSON.parse(body!));
+    if (method === "PUT" && u.endsWith("/label")) {
+      const name = decodeURIComponent(u.split("/")[5]!), label = (JSON.parse(body!) as { label: string | null }).label;
+      return json(label === null ? (tools as { name: string }[]).find((t) => t.name === name) : { name, label, labelSource: "owner" });
+    }
+    if (method === "PUT" && u === "/api/agents/a1/mcp-connectors") return json({ connectors: readShape(JSON.parse(body!)) });
     return json({ error: "missing" }, 404);
   }) as unknown as typeof fetch });
   return { api, calls };
@@ -82,17 +92,63 @@ describe("#1364 connectors: label column", () => {
     const put = calls.find((c) => c.url === "/api/agents/a1/mcp-connectors")!;
     expect(JSON.parse(put.body!)).toEqual({ connectors: [{ server: "linear", tools: ["create_issue", { name: "list_issues", who: "owners" }] }] });
     expect(within(row("list_issues")).getByTestId<HTMLSelectElement>("connector-tool-who").value).toBe("owners");
+    expect(screen.queryByTestId("connectors-save")).toBeNull();
   });
 
-  it("reads saved ticks in either shape; picksOf and defaultWho follow §10.2", async () => {
-    const { api } = fakeApi(labelled, [{ server: "linear", tools: ["list_issues", { name: "create_issue", who: "owners_and_members" }, { name: "bad", who: "nobody" }] }]);
+  it("reads saved picks as tools plus who; a chosen who stays chosen, even the default; picksOf and defaultWho follow §10.2", async () => {
+    const { api, calls } = fakeApi(labelled, [{ server: "linear", tools: ["list_issues", "create_issue", "get_team"], who: { create_issue: "owners_and_members", get_team: "owners", gone: "owners", list_issues: "nobody" } }]);
     await mount(api);
     expect(within(row("list_issues")).getByTestId<HTMLSelectElement>("connector-tool-who").value).toBe("owners_and_members");
     expect(within(row("create_issue")).getByTestId<HTMLSelectElement>("connector-tool-who").value).toBe("owners_and_members");
     expect(screen.queryByTestId("connectors-save")).toBeNull();
+    // get_team is a read tool whose saved who is owners; choosing the read default (everyone) is sent, not dropped to a bare name.
+    fireEvent.change(within(row("get_team")).getByTestId("connector-tool-who"), { target: { value: "owners_and_members" } });
+    fireEvent.click(screen.getByTestId("connectors-save"));
+    await screen.findByTestId("connectors-saved");
+    expect(JSON.parse(calls.find((c) => c.url === "/api/agents/a1/mcp-connectors")!.body!)).toEqual({ connectors: [{ server: "linear",
+      tools: [{ name: "create_issue", who: "owners_and_members" }, { name: "get_team", who: "owners_and_members" }, "list_issues"] }] });
     expect(defaultWho("read")).toBe("owners_and_members");
     expect(defaultWho("write")).toBe("owners");
     expect(picksOf(new Map([["s", new Map([["b", "owners" as const], ["a", undefined]])]]))).toEqual([{ server: "s", tools: ["a", { name: "b", who: "owners" }] }]);
+  });
+
+  it("a who of chosen people is shown, kept on save, and can be chosen back after a change", async () => {
+    const { api, calls } = fakeApi(labelled, [{ server: "linear", tools: ["create_issue"], who: { create_issue: { people: ["p_ann", "p_bo"] } } }]);
+    await mount(api);
+    const sel = within(row("create_issue")).getByTestId<HTMLSelectElement>("connector-tool-who");
+    expect(sel.value).toBe("people");
+    expect(sel.selectedOptions[0]!.textContent).toBe("Only chosen people (2)");
+    fireEvent.change(sel, { target: { value: "owners" } });
+    expect(screen.getByTestId("connectors-save")).toBeTruthy();
+    fireEvent.change(sel, { target: { value: "people" } });
+    expect(screen.queryByTestId("connectors-save")).toBeNull();
+    fireEvent.click(within(row("list_issues")).getByTestId("connector-tool-pick"));
+    fireEvent.click(screen.getByTestId("connectors-save"));
+    await screen.findByTestId("connectors-saved");
+    expect(JSON.parse(calls.find((c) => c.url === "/api/agents/a1/mcp-connectors")!.body!)).toEqual({ connectors: [{ server: "linear",
+      tools: [{ name: "create_issue", who: { people: ["p_ann", "p_bo"] } }, "list_issues"] }] });
+    expect(within(row("create_issue")).getByTestId<HTMLSelectElement>("connector-tool-who").value).toBe("people");
+  });
+
+  it("an owner's label has Use default, which PUTs null and shows the default label; focus goes to the label's button", async () => {
+    const tools = [{ name: "create_issue", label: "read", labelSource: "owner" }];
+    const { api, calls } = fakeApi(tools);
+    await mount(api);
+    expect(within(row("create_issue")).getByTestId("connector-tool-label").textContent).toContain("set by an owner");
+    tools[0] = { name: "create_issue", label: "write", labelSource: "annotation" };
+    const btn = within(row("create_issue")).getByTestId("connector-tool-label-default");
+    expect(btn.textContent).toBe("Use default");
+    btn.focus();
+    fireEvent.click(btn);
+    await waitFor(() => expect(within(row("create_issue")).getByTestId("connector-tool-label").dataset["label"]).toBe("write"));
+    expect(calls.filter((c) => c.method === "PUT")).toEqual([{ method: "PUT", url: "/api/mcp-connectors/linear/tools/create_issue/label", body: JSON.stringify({ label: null }) }]);
+    expect(within(row("create_issue")).queryByTestId("connector-tool-label-default")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(within(row("create_issue")).getByTestId("connector-tool-relabel")));
+  });
+
+  it("mcpTicksBody turns picks as read back into the body shape (other agents' and servers' who kept)", () => {
+    expect(mcpTicksBody([{ server: "a", tools: ["x", "y"], who: { y: { people: ["p1"] } } }, { server: "b", tools: ["z"] }]))
+      .toEqual([{ server: "a", tools: ["x", { name: "y", who: { people: ["p1"] } }] }, { server: "b", tools: ["z"] }]);
   });
 
   it("a server without labels (main today) shows no label or who and sends plain names", async () => {

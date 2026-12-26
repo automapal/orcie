@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { onEscape } from "./busy";
 import { ApiError, SignedOutError, type Api } from "./api";
-import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolView, type McpToolWho, type VaultEntryView } from "./contract";
+import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolView, type McpToolWho, type SetAgentMcpBody, type VaultEntryView } from "./contract";
 import { formatDate } from "./i18n/dates";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
@@ -26,24 +26,25 @@ export const CONNECTOR_RUNNERS: Readonly<Record<string, string>> = { claude: "Cl
 type HeaderMap = Record<string, { entry: string; bearer?: boolean }>;
 const FULL = { dateStyle: "medium", timeStyle: "short" } as const;
 
-/** The tools ticked per tool name: who may use it, or undefined for the label's default (§10.2), sent as a plain name. */
+/** The tools ticked per tool name: who may use it, or undefined for the label's default when called (§10.2), sent as a plain name. */
 type Ticks = ReadonlyMap<string, McpToolWho | undefined>;
 /**
  * The tools ticked per server, as sent: a server with no tool ticked is left out (the server takes it away).
  * #1364 §10.2 [automapal-orcie-fe-2]: a tick with a who is sent as `{name, who}`; one without is the plain name, as before.
  */
-export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string> | Ticks>): AgentMcpPick[] {
+export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string> | Ticks>): SetAgentMcpBody["connectors"] {
   return [...pick].filter(([, t]) => t.size > 0).map(([server, t]) => ({
     server,
     tools: [...(t instanceof Set ? [...t].map((n) => [n, undefined] as const) : [...(t as Ticks)])].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([name, who]) => (who === undefined ? name : { name, who })),
   })).sort((a, b) => a.server.localeCompare(b.server));
 }
+/** Picks as read (#1364: `who` holds the tools whose trigger setting was chosen) to the ticks per server. */
 const pickMap = (p: readonly AgentMcpPick[] | undefined): Map<string, Ticks> =>
-  new Map((p ?? []).map((c) => [c.server, new Map(c.tools.map((t): [string, McpToolWho | undefined] => (typeof t === "string" ? [t, undefined] : [t.name, t.who])))] as const));
+  new Map((p ?? []).map((c) => [c.server, new Map(c.tools.map((t): [string, McpToolWho | undefined] => [t, c.who?.[t]]))] as const));
 /** §10.2: who may use a tool unless the owner says otherwise: everyone for a read tool, owners for a write tool. */
 export const defaultWho = (label: McpToolLabel): McpToolWho => (label === "read" ? "owners_and_members" : "owners");
-const sameKey = (p: readonly AgentMcpPick[]) => JSON.stringify(p);
+const sameKey = (p: SetAgentMcpBody["connectors"]) => JSON.stringify(p);
 /**
  * #642 slice 3: a local connector's command line as shown (an arg with a space or quote is shown quoted). Never an env value.
  * #191 [automapal-orcie-be-3]: a URL's login and query, and a key/token/secret/password flag's value, are hidden (hideArgSecrets).
@@ -167,17 +168,23 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
       next.set(server, t); return next;
     });
   };
-  /** #1364 §10.2: who may use one ticked tool; the label's default is sent as the plain name. */
-  const setWho = (server: string, tool: string, label: McpToolLabel, who: McpToolWho) => {
+  /** #1364 §10.2: who may use one ticked tool. A choice, even the label's default, stays chosen if the label changes later. */
+  const setWho = (server: string, tool: string, who: McpToolWho) => {
     touched.current = true; setSaved(false); setSaveError(undefined);
-    setPick((p) => new Map(p).set(server, new Map(p.get(server) ?? []).set(tool, who === defaultWho(label) ? undefined : who)));
+    setPick((p) => new Map(p).set(server, new Map(p.get(server) ?? []).set(tool, who)));
   };
-  /** #1364 §10.2: an owner's label for one tool, for every agent; focus stays on the button, which keeps its place. */
-  const relabel = async (row: string, tool: string, label: McpToolLabel) => {
+  /**
+   * #1364 §10.2: an owner's label for one tool, for every agent, or `null` to go back to the default; focus stays on the button
+   * pressed, which keeps its place (Use default goes, so focus moves to the label's own button).
+   */
+  const relabel = async (row: string, tool: string, label: McpToolLabel | null) => {
     if (!startBusy(`label:${row}:${tool}`)) return;
     setRowError((r) => { const { [row]: _, ...rest } = r; return rest; });
     try {
-      const got = await api.setToolLabel(row, tool, label);
+      const got = (await api.setToolLabel(row, tool, label))
+        ?? (await api.localMcp(agentId)).connectors.find((c) => c.name === row)?.tools.find((t) => t.name === tool);
+      if (label === null) focusAfter({ row: tool, rowTestid: "connector-tool", testid: "connector-tool-relabel" });
+      if (!got) return;
       setView((v) => v && { ...v, connectors: v.connectors.map((c) => (c.name !== row ? c : { ...c, tools: c.tools.map((t) => (t.name === tool ? { ...t, ...got } : t)) })) });
     } catch (e) {
       const text = failText(e);
@@ -319,6 +326,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                           const toolId = `${nameId}-tool-${ti}`;
                           const label = t.label;
                           const who = label && ticked.has(t.name) ? (ticked.get(t.name) ?? defaultWho(label)) : undefined;
+                          const saved = view?.picked?.find((c) => c.server === row)?.who?.[t.name];
+                          const people = typeof who === "object" ? who : typeof saved === "object" ? saved : undefined;
                           const relabeling = busy === `label:${row}:${t.name}`;
                           return (
                             <li key={t.name} data-testid="connector-tool" data-name={t.name}>
@@ -332,13 +341,17 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                                 <span id={`${toolId}-label`}>{tr(`connectors.label.${label}`)}{t.labelSource ? ` · ${tr(`connectors.labelSource.${t.labelSource}`)}` : ""}</span>{" "}
                                 <button type="button" className="link" data-testid="connector-tool-relabel" aria-describedby={`${toolId} ${toolId}-label`} aria-disabled={isBusy}
                                   onClick={() => void relabel(row, t.name, label === "read" ? "write" : "read")}>
-                                  {relabeling ? tr("profile.saving") : tr(label === "read" ? "connectors.markWrite" : "connectors.markRead")}</button></p> : null}
+                                  {relabeling ? tr("profile.saving") : tr(label === "read" ? "connectors.markWrite" : "connectors.markRead")}</button>
+                                {t.labelSource === "owner" ? <>{" "}<button type="button" className="link" data-testid="connector-tool-label-default" aria-describedby={`${toolId} ${toolId}-label`} aria-disabled={isBusy}
+                                  onClick={() => void relabel(row, t.name, null)}>{tr("connectors.labelDefault")}</button></> : null}</p> : null}
                               {label && who ? <label className="profile-field connector-tool-who">
                                 <span className="label-row">{tr("connectors.whoLabel", { name, tool: t.name })}</span>
-                                <select data-testid="connector-tool-who" value={who} disabled={busy !== undefined}
-                                  onChange={(e) => setWho(row, t.name, label, e.target.value === "owners" ? "owners" : "owners_and_members")}>
+                                <select data-testid="connector-tool-who" value={typeof who === "string" ? who : "people"} disabled={busy !== undefined}
+                                  onChange={(e) => { const v = e.target.value; const w = v === "people" ? people : v === "owners" ? "owners" : "owners_and_members"; if (w) setWho(row, t.name, w); }}>
                                   <option value="owners_and_members">{tr("connectors.who.everyone")}</option>
                                   <option value="owners">{tr("connectors.who.owners")}</option>
+                                  {/* A list of people is kept as it was set (no way to pick people here yet), and can be chosen back. */}
+                                  {people ? <option value="people">{tr("connectors.who.people", { n: people.people.length })}</option> : null}
                                 </select>
                               </label> : null}
                               {/* #793 [automapal-orcie-fe-3]: its own line, indented under the tool name like the description (a span wrapped to the item's left edge). */}

@@ -71,7 +71,7 @@ export type { SkillSourceView, SkillView, SkillsDiffView, LocalSkillsView, SetAg
 export type { McpServerView, McpToolView, McpConnectorView, AgentMcpPick, LocalMcpView, SetAgentMcpBody, AgentMcpView, RefreshMcpBody, RefreshMcpView } from "@orcie/contract"; // #642 slice 2
 export type { McpConnectorAuth, AddMcpConnectorBody, PatchMcpConnectorBody } from "@orcie/contract"; // #1364 slice 6a
 export type { McpOpenApiImport, AddMcpOpenApiConnectorBody, OpenApiParseBody, OpenApiOperationView, OpenApiParseView } from "@orcie/contract"; // #1364 slice 6
-export type { McpToolLabel, McpToolLabelSource, McpToolWho, AgentMcpTick, SetToolLabelBody } from "@orcie/contract"; // #1364 slice 6 labels
-export { MCP_TOOL_LABELS, MCP_TOOL_LABEL_SOURCES, MCP_TOOL_WHO } from "@orcie/contract";
+export type { McpToolLabel, McpToolWho, AgentMcpTick, SetToolLabelBody } from "@orcie/contract"; // #1364 slice 1 labels and who [automapal-orcie-be-2]
+export { MCP_TOOL_LABELS } from "@orcie/contract";
 export { SKILL_REFUSED_CODES, MCP_SERVER_REFUSED_CODES, CONNECTOR_FAILED_CODES } from "@orcie/contract"; // #150: refusals shown in the code's own words
 export type { SkillRefusedCode, McpServerRefusedCode, ConnectorFailedCode } from "@orcie/contract";
