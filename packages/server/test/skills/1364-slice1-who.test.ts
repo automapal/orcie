@@ -187,10 +187,11 @@ describe("#1364 slice 1: routes and turns", () => {
     expect((await s.callAsMember("write")).ok).toBe(true);
     expect((await s.tick([{ name: "write", who: { people: [s.miaId] } }])).status).toBe(200);
     expect((await s.callAsOwner("write")).out).toMatch(/not allowed for owner/);
-    // An object tick without who gets the default for its label, stored.
+    // An object tick without who stores no who: it takes the default for its label at call time, like a bare name (follow-up to
+    // #1433 [automapal-orcie-be-3]).
     expect((await s.tick([{ name: "write" }, "search"])).status).toBe(200);
     const db = openSqliteMcpConnectors(s.dir);
-    try { expect(db.agent(s.ada.id)).toEqual([{ server: "notes", tools: ["search", "write"], who: { write: "owners" } }]); } finally { db.close(); }
+    try { expect(db.agent(s.ada.id)).toEqual([{ server: "notes", tools: ["search", "write"] }]); } finally { db.close(); }
   });
 
   it("refuses bad ticks, unknown people, bad labels, unknown tools, and a member setting a label", async () => {
