@@ -1,10 +1,13 @@
 // Tests for tools/test-tmp-guard.mjs (node --test tools/test-tmp-guard.test.mjs), lead #428. [automapal-orcie-be-4]
 import { test } from "node:test";
+import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { baseTmp, closeGuard, guardMode, leftoverMessage, leftovers, openGuard } from "./test-tmp-guard.mjs";
+import { fileURLToPath } from "node:url";
+import { baseTmp, closeGuard, guardMode, guardRegistry, leftoverMessage, leftovers, openGuard } from "./test-tmp-guard.mjs";
 
 function scratch() {
   const dir = mkdtempSync(join(tmpdir(), "tg-test-"));
@@ -76,4 +79,47 @@ test("guardMode: warn by default, strict and off when asked", () => {
   assert.equal(guardMode({ ORCIE_TMP_GUARD: "strict" }), "strict");
   assert.equal(guardMode({ ORCIE_TMP_GUARD: "off" }), "off");
   assert.equal(guardMode({ ORCIE_TMP_GUARD: "bogus" }), "warn");
+});
+
+// lead #430: a file with every test skipped runs no afterAll, so its guard folder stayed in the temp dir.
+test("guardRegistry: a guard left open is closed by the next open and by the process's exit", () => {
+  const s = scratch();
+  try {
+    const env = { ORCIE_TEST_TMP_BASE: s.dir }, store = {}, proc = new EventEmitter();
+    const reg = guardRegistry(store, proc);
+    const skipped = reg.open(env);
+    const next = reg.open(env);
+    assert.equal(existsSync(skipped.dir), false, "the skipped file's folder went when the next file opened");
+    assert.equal(reg.size, 1);
+    assert.deepEqual(guardRegistry(store, proc).close(next), [], "a second registry on the same store shares the list");
+    assert.equal(existsSync(next.dir), false);
+    assert.deepEqual(reg.close(next), [], "closing twice is a no-op");
+    const last = reg.open(env);
+    assert.equal(proc.listenerCount("exit"), 1, "one exit listener per process, however many files");
+    proc.emit("exit");
+    assert.equal(existsSync(last.dir), false);
+    assert.equal("TMPDIR" in env, false, "TMPDIR restored in the env the guard was opened in");
+  } finally {
+    s.done();
+  }
+});
+
+test("guardRegistry: SIGTERM (how vitest ends a forks worker) removes the open folder and still ends the process", async () => {
+  const s = scratch();
+  try {
+    const mod = fileURLToPath(new URL("./test-tmp-guard.mjs", import.meta.url));
+    const code = `const { guardRegistry } = await import(${JSON.stringify(mod)});
+      const g = guardRegistry().open(); process.stdout.write(g.dir + "\\n"); setInterval(() => {}, 1000);`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], {
+      env: { ...process.env, ORCIE_TEST_TMP_BASE: s.dir }, stdio: ["ignore", "pipe", "inherit"],
+    });
+    const dir = await new Promise((resolve) => child.stdout.once("data", (b) => resolve(String(b).trim())));
+    assert.ok(existsSync(dir), dir);
+    const ended = new Promise((resolve) => child.once("exit", (codeOut, signal) => resolve(signal)));
+    child.kill("SIGTERM");
+    assert.equal(await ended, "SIGTERM");
+    assert.equal(existsSync(dir), false);
+  } finally {
+    s.done();
+  }
 });
