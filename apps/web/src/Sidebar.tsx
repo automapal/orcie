@@ -143,7 +143,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
 export const memberDmOwnersLine = (owners: unknown, coOwners?: unknown): string =>
   coOwners === true || (typeof owners === "number" && Number.isInteger(owners) && owners >= 2) ? t("side.memberDm.owners") : t("side.memberDm.owner");
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
+export function Sidebar({ noPeople = false, agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
   /** D94: who is signed in, shown at the top of the account menu. */
   me?: AccountView["me"];
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
@@ -153,7 +153,9 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   onChangePassword?: ((current: string, next: string) => Promise<void>) | undefined;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
-  onOpenPage?: ((page: "people" | "settings") => void) | undefined; page?: "people" | "settings" | undefined;
+  onOpenPage?: ((page: "people" | "settings") => void) | undefined;
+  /** D153: a scoped owner opens Settings (Usage) but not People (GET /api/people answers 403 full_owner_only). */
+  noPeople?: boolean; page?: "people" | "settings" | undefined;
   switcher?: SwitcherProps | undefined;
   onSignOut?: (() => void) | undefined;
   /** The org chart page (U3). */
@@ -296,9 +298,9 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
           {onOpenTasks ? <NavRow icon="list" label={tr("side.tasks")} testId="open-tasks" current={!!tasksOpen} onClick={onOpenTasks} hint={tr("side.tasks.hint")} /> : null}
           {onOpenOrg ? <NavRow icon="org" label={tr("side.org")} testId="open-org" current={!!orgOpen} onClick={onOpenOrg} hint={tr("side.org.hint")} /> : null}
           {onOpenPasswords ? <NavRow icon="key" label={tr("side.passwords")} testId="open-passwords" current={!!passwordsOpen} onClick={onOpenPasswords} hint={tr("side.passwords.hint")} /> : null}
-          {onOpenPage ? <NavRow icon="people" label={tr("side.people")} testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} ariaLabel={tr("side.people.aria")} hint={tr("side.people.hint")} /> : null}
+          {onOpenPage && !noPeople ? <NavRow icon="people" label={tr("side.people")} testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} ariaLabel={tr("side.people.aria")} hint={tr("side.people.hint")} /> : null}
           {onOpenAudit ? <NavRow icon="list" label={tr("side.audit")} testId="open-audit" current={!!auditOpen} onClick={onOpenAudit} hint={tr("side.audit.hint")} /> : null}
-          {onOpenPage ? <NavRow icon="gear" label={tr("side.settings")} testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} hint={tr("side.settings.hint")} /> : null}
+          {onOpenPage ? <NavRow icon="gear" label={tr("side.settings")} testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} hint={tr(memberView ? "side.settings.memberHint" : "side.settings.hint")} /> : null}
           {onSetUpTwoFactor ? <NavRow icon="shield" label={tr("gs.twofa.action")} testId="twofa-setup" onClick={onSetUpTwoFactor} attention hint={tr("side.twofa.hint")} /> : null}
         </ul>
         {sections.map(([id, label, items, add]) => (

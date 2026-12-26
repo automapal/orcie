@@ -133,7 +133,9 @@ export function Root(props: AppProps) {
       if (joinTokenOf() || resetTokenOf()) window.history.replaceState({}, "", "/");
       setScreen({ kind: "app", enrolled: s.secondFactorEnrolled === true });
       // GET /api/2fa answering at all means this server has two-factor; only then is set-up offered.
-      api.twoFactorStatus().then((t) => setScreen((cur) => (cur.kind === "app"
+      // #492 [automapal-orcie-fe-4]: a member has the route only when the session says so (features.twoFactor: a password member
+      // under passwordSecondFactor, so the set-up offer stays) or with a second factor already on; others would get 404.
+      if (s.role === "owner" || s.secondFactorRequired || s.secondFactorEnrolled || (s as { features?: { twoFactor?: unknown } }).features?.twoFactor === true) api.twoFactorStatus().then((t) => setScreen((cur) => (cur.kind === "app"
         ? { ...cur, canEnroll: true, ...(cur.enrolled ? { recoveryCodesLeft: t.recoveryCodesLeft } : {}) } : cur))).catch(() => undefined);
     } catch (e) {
       // Signed out: the sign-in screen, without loading the app. Over the public address's request limit: say so and look again

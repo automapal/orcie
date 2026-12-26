@@ -1,16 +1,14 @@
 // C4 §3 step 4: a room.answer for a room hosted here and shared with the sender is the guest's acceptance, not an answer to our application [automapal-orcie-be-2].
 import { describe, expect, it } from "vitest";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { PeerFrameHandler } from "../../src/adapters/peer-link.js";
 import { ORG_REF, openSqliteNetRooms } from "../../src/adapters/sqlite-netrooms.js";
 import { createRoomLink } from "../../src/domain/room-link.js";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 
 describe("room.answer routing", () => {
   it("calls accepted for a shared hosted room, sends the rest to the pending record, and never accepts a decline or a removed org", async () => {
     const handlers = new Map<string, PeerFrameHandler>(); const ev: string[] = []; const audits: string[] = [];
-    const store = openSqliteNetRooms(mkdtempSync(join(tmpdir(), "orcie-rl-")), "w");
+    const store = openSqliteNetRooms(tempDir("orcie-rl-"), "w");
     const now = new Date("2026-12-01T00:00:00Z");
     for (const roomId of ["hosted", "left"]) store.addInvite({ roomId, peerId: "pA", agentRef: ORG_REF, delivery: "all", createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + 86_400_000).toISOString() });
     store.leaveOrg("left", "pA", now);

@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { callMcpTool, discoverMcp, foundView, listMcpTools, McpError, type Fetch } from "../../src/domain/mcp-connectors.js";
+import { callMcpTool, discoverMcp, foundView, listMcpTools, listToolsOn, MCP_LIMITS, McpError, type Fetch } from "../../src/domain/mcp-connectors.js";
 import { openSqliteMcpConnectors } from "../../src/adapters/sqlite-mcp-connectors.js";
 import { createToolGate } from "../../src/domain/tool-gate.js";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
@@ -19,14 +19,14 @@ const tmp = () => { const d = mkdtempSync(join(tmpdir(), "orcie-642c-")); dirs.p
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 const SECRET = "mcp-Canary-9fK2-long-secret";
-type Seen = { method: string; headers: Record<string, string>; params?: unknown; url: string };
+type Seen = { method: string; headers: Record<string, string>; params?: unknown; url: string; redirect?: string };
 /** A streamable-http MCP server: answers JSON, or an event stream when `sse` is set. */
 function fakeMcp(o: { tools?: unknown[]; sse?: boolean; status?: number; call?: (name: string, args: unknown, headers: Record<string, string>) => Record<string, unknown> } = {}) {
   const seen: Seen[] = [];
   const state = { status: o.status };
   const fetchFn: Fetch = async (url, init) => {
     const m = JSON.parse(init.body ?? "{}") as { id?: number; method: string; params?: unknown };
-    seen.push({ method: m.method, headers: init.headers, params: m.params, url });
+    seen.push({ method: m.method, headers: init.headers, params: m.params, url, redirect: init.redirect });
     if (state.status) return new Response("no", { status: state.status });
     if (m.id === undefined) return new Response(null, { status: 202 });
     const p = (m.params ?? {}) as { name?: string; arguments?: unknown };
@@ -102,6 +102,21 @@ describe("#642 slice 2: the server's MCP client", () => {
     expect(tools.map((t) => t.name)).toEqual(["ok"]);
     expect(dropped).toHaveLength(4);
   });
+  // #1364 §10.4 row 10 [automapal-orcie-be-2]: the list limits: 500 tools, a 32 KB schema, a 1024-character description, 10 pages.
+  it("keeps at most 500 tools, drops a schema over 32 KB, cuts a long description and reads at most 10 pages", async () => {
+    const many = Array.from({ length: 501 }, (_, k) => ({ name: `t${k}` }));
+    const big = { name: "big", inputSchema: { type: "object", description: "s".repeat(33 * 1024) } };
+    const long = { name: "long", description: "d".repeat(2000) };
+    const one = await listToolsOn({ request: async () => ({ tools: [long, big, ...many] }) }, "notes");
+    expect(one.tools).toHaveLength(500);
+    expect(one.tools[0]!.description).toHaveLength(1024);
+    expect(one.tools.some((t) => t.name === "big")).toBe(false);
+    expect(one.dropped).toEqual(["big", "t499", "t500"]);
+    let calls = 0;
+    const endless = await listToolsOn({ request: async () => ({ tools: [{ name: `p${calls++}` }], nextCursor: "more" }) }, "notes");
+    expect(calls).toBe(10);
+    expect(endless.tools).toHaveLength(10);
+  });
   it("calls a tool: text parts joined, other parts named; isError and 401 reject", async () => {
     const m = fakeMcp({ call: () => ({ content: [{ type: "text", text: "a" }, { type: "image", data: "…" }, { type: "text", text: "b" }] }) });
     expect(await callMcpTool(m.fetchFn, "https://mcp.example/", {}, "search", { q: 1 })).toBe("a\n[image not shown]\nb");
@@ -114,6 +129,17 @@ describe("#642 slice 2: the server's MCP client", () => {
     await expect(callMcpTool(fakeMcp({ status: 401 }).fetchFn, "https://mcp.example/", {}, "search", {})).rejects.toMatchObject({ code: "secret_refused" });
     await expect(callMcpTool(fakeMcp({ status: 500 }).fetchFn, "https://mcp.example/", {}, "search", {})).rejects.toMatchObject({ code: "http_error" });
     await expect(callMcpTool(bad.fetchFn, "https://mcp.example/", {}, "search", {})).rejects.toMatchObject({ code: "tool_failed" });
+  });
+  // #1364 §10.4 rows 1 and 2 [automapal-orcie-be-2]: every request refuses redirects at the fetch; an answer is capped in bytes
+  // and the tool's output in characters.
+  it("never follows a redirect, caps the answer's bytes and cuts the output", async () => {
+    const m = fakeMcp({ call: () => ({ content: [{ type: "text", text: "é".repeat(MCP_LIMITS.outputChars + 5) }] }) });
+    const out = await callMcpTool(m.fetchFn, "https://mcp.example/", {}, "search", {});
+    expect([...out].length).toBe(MCP_LIMITS.outputChars);
+    expect(m.seen.length).toBeGreaterThan(0);
+    expect(m.seen.every((x) => x.redirect === "error")).toBe(true);
+    const big = fakeMcp({ call: () => ({ content: [{ type: "text", text: "x".repeat(MCP_LIMITS.answerBytes) }] }) });
+    await expect(callMcpTool(big.fetchFn, "https://mcp.example/", {}, "search", {})).rejects.toMatchObject({ code: "too_large" });
   });
 });
 
@@ -157,7 +183,7 @@ describe("#642 slice 2: the tool gate", () => {
 describe("#642 slice 2: routes and turns", () => {
   let srv: RunningServer | undefined;
   afterEach(async () => { await srv?.stop(); srv = undefined; });
-  async function setup(enroll = true) {
+  async function setup(enroll = true, mcpOpts: Parameters<typeof fakeMcp>[0] = {}) {
     const dir = tmp(), keyDir = tmp(), home = tmp();
     const cj = join(home, ".claude.json");
     writeFileSync(cj, JSON.stringify({ mcpServers: { notes: { type: "http", url: "https://mcp.notes.example/v1", headers: { Authorization: "Bearer from-config" } }, local: { command: "x" } } }));
@@ -166,8 +192,9 @@ describe("#642 slice 2: routes and turns", () => {
     // #642 slice 4 [automapal-orcie-be-4]: Codex (openai) and Gemini are offered connectors, DeepSeek is not.
     const extra = Object.fromEntries(["openai", "gemini", "deepseek"].map((p) => [p, new FakeProvider(p)]));
     const providers = createProviderRegistry(); providers.register(fake); providers.register(other); for (const p of Object.values(extra)) providers.register(p);
-    const mcp = fakeMcp();
-    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", serverKeyPath: join(keyDir, "server.key"), mcpClaudeJson: cj, mcpFetch: mcp.fetchFn });
+    const mcp = fakeMcp(mcpOpts);
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", serverKeyPath: join(keyDir, "server.key"), mcpClaudeJson: cj, mcpFetch: mcp.fetchFn,
+      mcpResolve: async () => ["93.184.216.34"] }); // a body url passes the private-address check [automapal-orcie-fe-3]
     const { cookie, csrf } = await ownerSession(srv.url, dir, enroll);
     const url = srv.url;
     const call = async (method: string, path: string, body?: unknown) => {
@@ -406,5 +433,37 @@ describe("#642 slice 2: routes and turns", () => {
       if (offered) expect(t.connectorTools?.map((k) => [k.server, k.tools.map((x) => x.name)]), p).toEqual([["notes", ["search"]]]);
       else expect(t.connectorTools, p).toBeUndefined();
     }
+  });
+
+  // #1364 §10.4 row 1 [automapal-orcie-be-2]: a connector's answer and its error are outside text; any vault secret in them
+  // (not only the connector's own header) is hidden before the agent sees it.
+  it("hides any vault secret a connector sends back, in its answer and in its error", async () => {
+    const OTHER = "bank-Pass-77xQ-other-secret";
+    let fail = false;
+    const s = await setup(true, { call: () => fail
+      ? { isError: true, content: [{ type: "text", text: `no note; try ${OTHER}` }] }
+      : { content: [{ type: "text", text: `note says ${OTHER}` }] } });
+    await connect(s);
+    expect((await s.call("POST", "/api/vault", { service: "bank", account: "me", secret: OTHER, url: "https://bank.example/" })).status).toBeLessThan(300);
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [{ server: "notes", tools: ["search"] }] })).status).toBe(200);
+    const ok = await turn(s, [{ name: "mcp__notes__search", args: {} }], "m-r1");
+    expect(ok.toolResults.map((r) => r.ok)).toEqual([true]);
+    expect(ok.toolResults[0]!.out).toBe("note says [redacted]");
+    fail = true;
+    const bad = await turn(s, [{ name: "mcp__notes__search", args: {} }], "m-r2");
+    expect(bad.toolResults.map((r) => r.ok)).toEqual([false]);
+    expect(bad.toolResults[0]!.out).toContain("[redacted]");
+    expect(bad.toolResults[0]!.out).not.toContain(OTHER);
+  });
+
+  // #1364 §10.4 row 4 [automapal-orcie-be-2]: a connector that echoes its own header secret in a failed tool's error gets it hidden
+  // as [hidden] by the connector layer, before the router's vault redaction runs.
+  it("hides the connector's own secret in a failed tool's error", async () => {
+    const s = await setup(true, { call: (_n, _a, h) => ({ isError: true, content: [{ type: "text", text: `token ${h["Authorization"]} expired` }] }) });
+    await connect(s);
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [{ server: "notes", tools: ["search"] }] })).status).toBe(200);
+    const t = await turn(s, [{ name: "mcp__notes__search", args: {} }], "m-r4");
+    expect(t.toolResults.map((r) => r.ok)).toEqual([false]);
+    expect(t.toolResults[0]!.out).toContain("token Bearer [hidden] expired");
   });
 });

@@ -28,6 +28,8 @@ export function openSqliteControl(dataDir: string, workspaceId: string): Control
     CREATE TABLE IF NOT EXISTS room_name (workspace_id TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS agent_usage (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, actions INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, agent_id, day));
   `);
+  // #1317 (lead): who paused the agent. NULL is an owner (and every pause stored before this column); a member's pause stores their person id.
+  try { db.exec("ALTER TABLE agent_pause ADD COLUMN by_person TEXT"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
   // Read once and kept in memory: every wake checks it.
   let since = (q("SELECT since FROM pause_state WHERE workspace_id=?").get(workspaceId) as { since: string } | undefined)?.since;
@@ -98,9 +100,12 @@ export function openSqliteControl(dataDir: string, workspaceId: string): Control
     agentPausedSince(agentId) {
       return (q("SELECT since FROM agent_pause WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { since: string } | undefined)?.since;
     },
-    setAgentPaused(agentId, on, now) {
+    agentPausedBy(agentId) {
+      return (q("SELECT by_person FROM agent_pause WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { by_person: string | null } | undefined)?.by_person ?? undefined;
+    },
+    setAgentPaused(agentId, on, now, byMember) {
       if (on === (this.agentPausedSince(agentId) !== undefined)) return false;
-      if (on) q("INSERT INTO agent_pause (workspace_id, agent_id, since) VALUES (?,?,?)").run(workspaceId, agentId, now.toISOString());
+      if (on) q("INSERT INTO agent_pause (workspace_id, agent_id, since, by_person) VALUES (?,?,?,?)").run(workspaceId, agentId, now.toISOString(), byMember ?? null);
       else q("DELETE FROM agent_pause WHERE workspace_id=? AND agent_id=?").run(workspaceId, agentId);
       return true;
     },

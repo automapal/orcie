@@ -115,21 +115,28 @@ describe("claude provider", () => {
       { type: "credential", id: "b".repeat(24), host: "gitlab.example" },
       { type: "credential", id: "c".repeat(24), host: "boom.example" },
       { type: "credential", id: "not-an-id", host: "github.com" },
+      { type: "credential", id: "d".repeat(24), host: "amb.example" },
+      { type: "credential", id: "e".repeat(24), host: "nm.example" },
       { type: "text", text: "ok" },
     )));
     credentials.put("provider", "claude", OAUTH);
     const out = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", codeHost: (host) => {
       asked.push(host);
       if (host === "boom.example") throw new Error("broken");
+      // #1264: an ambiguous refusal carries the tied entries' names on to the container.
+      if (host === "amb.example") return { refused: "ambiguous", entries: ["gh-a", "gh-b"] };
+      if (host === "nm.example") return { refused: "no_match" };
       return host === "github.com" ? { username: "x-access-token", password: "tok-CanaryCodeHost-123" } : undefined;
     } }));
     await new Promise((r) => setTimeout(r, 10));
-    expect(asked).toEqual(["github.com", "gitlab.example", "boom.example"]); // a malformed id is dropped unasked
+    expect(asked).toEqual(["github.com", "gitlab.example", "boom.example", "amb.example", "nm.example"]); // a malformed id is dropped unasked
     const answers = calls.filter((c) => c.url.endsWith("/credentialresult"));
     expect(answers.map((c) => JSON.parse(String(c.init.body)))).toEqual([
       { id: "a".repeat(24), username: "x-access-token", password: "tok-CanaryCodeHost-123" },
       { id: "b".repeat(24) },
       { id: "c".repeat(24) },
+      { id: "d".repeat(24), refused: "ambiguous", entries: ["gh-a", "gh-b"] },
+      { id: "e".repeat(24), refused: "no_match" },
     ]);
     expect(answers.every((c) => (c.init.headers as Record<string, string>)["Authorization"] === "Bearer agent-token-1234567890")).toBe(true);
     // The token goes back to the container only; never into the turn's events.

@@ -543,6 +543,9 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 /* Get started (U12) */
 .get-started { max-width: 720px; padding: 32px 28px; overflow-y: auto; }
 .get-started h1 { font-size: 22px; margin: 0 0 6px; }
+/* #473 [automapal-orcie-fe-4]: Back beside the title, not in it; the row keeps the title's 6px below it. */
+.gs-head { display: flex; align-items: center; gap: 2px; margin: 0 0 6px; }
+.get-started .gs-head > h1 { margin: 0; }
 .gs-lead { color: var(--muted); margin: 0 0 20px; }
 .gs-steps { list-style: none; margin: 0 0 24px; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
 .gs-step { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
@@ -1308,6 +1311,7 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .twofa-steps li::before { content: counter(step) ". "; }
 .twofa-steps li.done { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .twofa-steps li.now { border-color: var(--accent); color: var(--fg); font-weight: 600; }
+.twofa-head { display: flex; align-items: center; }
 .twofa-card button.back { background: none; border: 0; color: inherit; padding: 0 6px 0 0; font-size: 22px; }
 
 /* Hire: which AI the agent runs on, as cards, with signed-out providers shown (and how to unlock them). */
@@ -1331,6 +1335,8 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 /* Profile form aligned with Hire and Settings: same width, field, button and card styling. */
 .profile-form { max-width: 560px; gap: 14px; }
 .profile-form h1 { display: flex; align-items: center; font-size: 17px; }
+/* #473 [automapal-orcie-fe-4]: Back beside the title, not in it (the form's gap spaces the row as it did the title). */
+.profile-head { display: flex; align-items: center; gap: 2px; }
 .profile-form > .hint { font-size: 13px; }
 .profile-form .profile-field { gap: 6px; }
 .profile-form .profile-field .label-row { font-weight: 600; }
@@ -1357,6 +1363,8 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .self-edit-panel .error { overflow-wrap: anywhere; }
 .self-edit-sub { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 6px; }
 .self-edit-sub h3, .self-edit-editor h3 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+/* #1329 [automapal-orcie-fe-2]: the managed autonomy select takes the row, so its hint sits below it (not wrapped beside it at 390). */
+.self-edit-sub .profile-field select { width: 100%; max-width: 100%; box-sizing: border-box; }
 .self-edit-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
 .self-edit-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; min-width: 0; }
 .self-edit-row + .self-edit-row { border-top: 1px solid var(--line); }
@@ -1445,6 +1453,8 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .vault-account, .vault-site { overflow-wrap: anywhere; }
 a.vault-site { color: var(--accent); }
 .vault-who { margin: 0; }
+/* #1704: allow anyway doesn't cover a sudo agent the token reaches, so the token is refused to it: warn text, not admin-sub grey. */
+.vault-warn { margin: 0; color: var(--warn-text); font-weight: 600; }
 .vault-actions button { min-height: 32px; }
 .vault-form, .vault-share { padding-top: 4px; }
 .vault-field { display: grid; gap: 4px; font-size: 13px; font-weight: 500; }
@@ -1493,7 +1503,7 @@ a.vault-site { color: var(--accent); }
 .codehost-guide { margin: 0; }
 @media (max-width: 640px) {
   .vault-actions { width: 100%; }
-  .vault-actions button { flex: 1 1 0; min-height: 40px; }
+  .vault-actions button { flex: 1 1 0; min-height: 44px; } /* #331 [automapal-orcie-fe-2]: 44px tap targets */
   .vault-field input { font-size: 16px; } /* iOS zooms into smaller fields */
 }
 /* D122: the Passwords list. Each row is one button that opens its panel; search and Add sit above it. */
@@ -1675,6 +1685,20 @@ select:not([multiple]):not([size]):hover:not(:disabled) { border-color: color-mi
 select:disabled { opacity: .55; cursor: default; }
 /* A confirm card (Settings -> Agents, sudo): the warning and its two buttons, not bare red text and a link. */
 .confirm-card { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--bad) 5%, var(--bg)); display: grid; gap: 10px; max-width: 760px; }
+/* #1364 slice 6a [automapal-orcie-frontend]: Settings → Connectors' add or edit endpoint form: fields stacked, full width at 390. */
+.mcp-endpoint-form { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 12px; max-width: 560px; box-sizing: border-box; }
+.mcp-endpoint-form h3 { margin: 0; font-size: 15px; }
+.mcp-endpoint-form .field-error { color: var(--bad); font-size: 12px; font-weight: 400; margin: 0; }
+.mcp-endpoint-form .error { margin: 0; }
+.mcp-endpoint-form .row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* #1364 slice 6 [automapal-orcie-frontend]: the OpenAPI picker. Long paths and server URLs wrap at 390px. */
+.mcp-openapi-form fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0; display: grid; gap: 6px; min-width: 0; }
+.mcp-openapi-form h4 { margin: 0; font-size: 14px; }
+.mcp-openapi-form code { overflow-wrap: anywhere; }
+.mcp-openapi-ops { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mcp-openapi-ops p { margin: 0 0 0 24px; }
+.mcp-openapi-label { font-size: 12px; border-radius: 10px; padding: 0 7px; border: 1px solid var(--line); white-space: nowrap; }
+.mcp-openapi-label[data-label="write"] { border-color: var(--bad); color: var(--bad); }
 .confirm-card p { margin: 0; font-size: 14px; line-height: 1.45; }
 .confirm-text { display: grid; gap: 10px; } /* #298 [automapal-orcie-fe-3]: the confirm's words, its live region */
 .confirm-card .row { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1702,6 +1726,9 @@ select:disabled { opacity: .55; cursor: default; }
 .connector-tools { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
 .connector-tools li { min-width: 0; }
 .connector-tools code { overflow-wrap: anywhere; }
+/* #1364 [automapal-orcie-fe-2]: the who select sits under the tool's hints and description, at their left edge, sized to its text. */
+.connector-tools .connector-tool-who { display: grid; gap: 4px; margin: 4px 0 0 26px; justify-items: start; } /* 26px = the hints/description indent (.skills-list li > p.hint), QA-1 #6224 [automapal-orcie-fe-2] */
+.connector-tools .connector-tool-who select { width: auto; max-width: 100%; }
 .connector .row, .connectors-settings .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .connectors-settings li { overflow-wrap: anywhere; }
 .skills-folder { display: grid; gap: 6px; }
@@ -2365,4 +2392,20 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 /* #633: Settings > Browser, the download cap. The row wraps on a phone so the field and Save never overflow 390 px. */
 .browser-cap-form { display: flex; flex-direction: column; gap: 6px; max-width: 28rem; }
 .browser-cap-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.browser-cap-row input { width: 9rem; max-width: 100%; }
+/* #257 [automapal-orcie-fe]: the field had no app style (the browser's black or grey box, digits against its edge). */
+.browser-cap-row input { width: 9rem; max-width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--bg); color: var(--fg); }
+.browser-cap-row input[aria-invalid="true"] { border-color: var(--bad); }
+/* #470 [automapal-orcie-fe-4]: a page's Back beside its heading, not in it (Passwords, People, Needs). The row keeps the heading's
+   space below it, so the lead under it doesn't move. */
+.page-head { display: flex; align-items: center; gap: 2px; margin: 0 0 12px; }
+.admin .page-head > h1 { margin: 0; }
+/* #467 [automapal-orcie-fe-4]: a manager's Stop, Pause and Resume in the chat with an agent they manage. */
+.managed-controls { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.managed-controls.read-only { color: var(--muted); }
+.managed-label { color: var(--muted); }
+.managed-btn { min-height: 32px; padding: 0 12px; }
+/* QA-1 of #1337: the status stays in the accessibility tree while empty (a hidden one is often not read when its first text
+   comes), and takes no room in the row. */
+.managed-done:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.managed-controls .error { flex-basis: 100%; margin: 0; }
+@media (max-width: 640px) { .managed-btn { min-height: 44px; } }

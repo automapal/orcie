@@ -76,9 +76,12 @@ case "$cmd" in
   ""|help|version|completion) run "$REAL_GH" "$@"; exit $? ;;
 esac
 
-# git's credential protocol: the host in, `password=` out. With no grant (or a tainted turn) the helper says nothing.
-token=$(printf 'protocol=https\nhost=github.com\n\n' | "$HELPER" get 2>/dev/null | sed -n 's/^password=//p' | head -n 1)
+# git's credential protocol: the host in, `password=` out. With no grant (or a tainted turn) the helper prints no password;
+# when the server refused, its one-line reason (#1017; #1264 names the matching entries when several are granted) is
+# shown, as git would show it. The helper writes nothing else on stderr, and never the token.
+token=$(printf 'protocol=https\nhost=github.com\n\n' | "$HELPER" get 2>"$dir/why" | sed -n 's/^password=//p' | head -n 1)
 if [ -z "$token" ]; then
+  head -c 2048 "$dir/why" | grep '^orcie: ' | head -n 1 >&2
   echo "gh: no code-host grant for github.com" >&2
   exit 1
 fi

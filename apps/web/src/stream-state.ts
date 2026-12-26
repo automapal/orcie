@@ -264,6 +264,10 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       if (typeof raw.agentId !== "string" || !isValidId(raw.agentId)) return base;
       return { ...base, proposals: { ...(state.proposals ?? {}), [raw.agentId]: (state.proposals?.[raw.agentId] ?? 0) + 1 } };
     }
+    case "notify":
+      // #1444: the in-app channel's "look here" notice. Nothing shows it yet (a later web change); the request card it points at
+      // still arrives on its own event, so dropping it here changes nothing. [automapal-orcie-be]
+      return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);
