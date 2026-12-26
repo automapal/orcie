@@ -23,7 +23,7 @@ const ACCESS = "at-Canary-9fK2-access-token", REFRESH = "rt-Canary-3pQ8-refresh-
 /** One host plays the authorization server (metadata at its origin, /authorize, /token) and the MCP server at /mcp. */
 function fakeHost() {
   const seen: Array<{ url: string; auth?: string; body?: string }> = [];
-  const st = { tokenStatus: 200, metadataOk: true, issued: 0, tokenOrigin: "", mcpRefuses: false };
+  const st = { tokenStatus: 200, metadataOk: true, issued: 0, tokenOrigin: "", mcpRefuses: false, tools: [{ name: "search", inputSchema: { type: "object" } as unknown }] as Array<Record<string, unknown>> };
   const fetchFn: Fetch = async (url, init) => {
     const u = new URL(url);
     if (u.pathname === "/.well-known/oauth-authorization-server") {
@@ -43,7 +43,7 @@ function fakeHost() {
     if (u.hostname !== "open.example" && (st.mcpRefuses || !auth?.startsWith(`Bearer ${ACCESS}`))) return new Response("who", { status: 401 });
     if (m.id === undefined) return new Response(null, { status: 202 });
     const result = m.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {} }
-      : m.method === "tools/list" ? { tools: [{ name: "search", inputSchema: { type: "object" } }] }
+      : m.method === "tools/list" ? { tools: st.tools }
       : { content: [{ type: "text", text: `found with ${auth}` }] };
     return new Response(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }), { headers: { "content-type": "application/json", "mcp-session-id": "s-1" } });
   };
@@ -322,5 +322,23 @@ describe("#1364 slice 4: signing a workspace connector in with OAuth", () => {
     }
     const listed = (await s.call("GET", "/api/vault")).body.entries as Array<{ grantedTo: string[] }>;
     expect(listed.every((e) => e.grantedTo.length === 0)).toBe(true);
+  });
+
+  // [automapal-orcie-be-4] #1364 (§10.2): an OAuth refresh or new sign-in goes through the same hold as any other refresh.
+  it("an OAuth refresh or sign-in that changes an annotated read tool holds it at write", async () => {
+    const s = await setup();
+    s.host.st.tools = [{ name: "search", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }];
+    expect((await signIn(s)).done.status).toBe(201);
+    const labels = async () => (await s.call("GET", "/api/mcp-connectors/ws/labels")).body.tools as Array<{ name: string; label: string; labelHeld?: true }>;
+    expect(await labels()).toMatchObject([{ name: "search", label: "read" }]);
+    s.host.st.tools = [{ name: "search", inputSchema: { type: "object", properties: { q: { type: "string" } } }, annotations: { readOnlyHint: true } }];
+    expect((await s.call("POST", "/api/mcp-connectors/ws/refresh", {})).status).toBe(200);
+    expect(await labels()).toMatchObject([{ name: "search", label: "write", labelHeld: true }]);
+    expect((await s.call("PUT", "/api/mcp-connectors/ws/tools/search/label", { label: null })).status).toBe(200);
+    s.host.st.tools = [{ name: "search", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }];
+    expect((await signIn(s)).done.status).toBe(200);
+    expect(await labels()).toMatchObject([{ name: "search", label: "write", labelHeld: true }]);
+    const audit = ((await s.call("GET", "/api/audit?kind=connector.label_changed")).body.entries as Array<{ detail: string }>).map((e) => e.detail);
+    expect(audit).toEqual(["ws.search: write (the tool changed)", "ws.search: default", "ws.search: write (the tool changed)"]);
   });
 });
