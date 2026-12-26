@@ -16,7 +16,7 @@ import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEq
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, RefreshMcpView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
+import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, RefreshMcpView, StartMcpOAuthView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
@@ -157,6 +157,7 @@ import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteDownloads } from "../sqlite-downloads.js";
 import { openSqliteSkills } from "../sqlite-skills.js";
 import { openSqliteMcpConnectors, type ConnectorRow, type HeaderSecret, type StdioDef } from "../sqlite-mcp-connectors.js";
+import { createMcpOAuth, discoverOAuthServer, McpOAuthError, OAUTH_LIMITS, type OAuthAuth } from "../../domain/mcp-oauth.js";
 import { callMcpTool, callToolOn, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, listToolsOn, McpError, MCP_LIMITS, openStdioMcp, stdioPin, stdioRefusal, type Fetch, type McpSession } from "../../domain/mcp-connectors.js";
 import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
 import { checkMcpAddress, pinnedMcpFetch, type EgressTls } from "../mcp-egress.js";
@@ -911,6 +912,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       try { return hideSecrets(await stdioRun(agentId, row.stdio, env, (s) => callToolOn(s, tool, args)), env.secrets); }
       catch (e) { throw new Error(e instanceof McpError ? e.message : "the connector did not answer"); }
     }
+    if (row.source === "workspace" && row.auth?.kind === "oauth") {
+      const auth = row.auth;
+      try { return await oauthCall(server, row.url, rowAllowsPrivate(row), auth, (f, h) => callMcpTool(f, row.url, h, tool, args, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS))); }
+      catch (e) { throw new Error(e instanceof McpOAuthError && e.code === "needs_sign_in" ? "this connector needs sign-in again: the owner signs in from Settings" : e instanceof Error && "code" in e ? e.message : "the connector did not answer"); }
+    }
     const h = mcpHeaders(row.headers);
     try { return hideSecrets(await callMcpTool(await callFetch(row), row.url, h.headers, tool, args, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS)), h.secrets); }
     catch (e) { throw new Error(hideSecrets(e instanceof McpError ? e.message : "the connector did not answer", h.secrets)); }
@@ -921,6 +927,44 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...(r.source === "workspace" ? { source: "workspace" as const, auth: { kind: r.auth?.kind ?? (Object.keys(r.headers).length ? "header" as const : "none" as const) } } : {}),
     tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}) })),
   });
+  // #1364 slice 4 [automapal-orcie-be] (§10.1 "OAuth"): a workspace connector signed in with OAuth. The tokens are vault entries
+  // this module made (never granted to an agent); every request to the authorization server goes through the same private-address
+  // check as a connector call.
+  const oauthVaultNeed = () => { if (!vault) throw new Error("the vault is not open"); return vault; };
+  const oauth = createMcpOAuth({
+    fetch: (u, init) => workspaceFetch(u, mcpStore.allowPrivate()).then((f) => f(u, init)),
+    vault: {
+      create: (e) => oauthVaultNeed().create({ service: e.service, account: e.account, secret: e.secret }),
+      update: (id, p) => oauthVaultNeed().update(id, { secret: p.secret }),
+      secretFor: (id) => oauthVaultNeed().secretFor(id),
+      remove: (id) => { oauthVaultNeed().remove(id); },
+    },
+    now: () => clock.now().getTime(),
+  });
+  /**
+   * Runs `fn` at the connector with its bearer token (refreshed once when expired or refused). A refreshed auth is saved on the row;
+   * a refresh that fails is audited once per failure and comes back as needs_sign_in. Other errors keep their McpError code.
+   */
+  const oauthCall = async (name: string, url: string, allowPrivate: boolean, auth: OAuthAuth, fn: (f: Fetch, headers: Record<string, string>) => Promise<string>): Promise<string> => {
+    try {
+      return await oauth.withBearer(name, auth, async (h) => fn(await workspaceFetch(url, allowPrivate), h), {
+        saved: (a) => { const r = mcpStore.get(name); if (r?.auth?.kind === "oauth") mcpStore.put({ ...r, auth: a }); },
+      });
+    } catch (e) {
+      if (e instanceof McpOAuthError && e.code === "needs_sign_in") audit.record({ kind: "connector.oauth_refresh_failed", detail: `${name} (${new URL(url).hostname})` }, clock.now());
+      throw e;
+    }
+  };
+  /** The tools at an oauth connector (the listing is cut of the tokens like any output). */
+  const oauthList = async (name: string, url: string, allowPrivate: boolean, auth: OAuthAuth) =>
+    JSON.parse(await oauthCall(name, url, allowPrivate, auth, async (f, h) => JSON.stringify(await listMcpTools(f, name, url, h, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS))))) as { tools: import("../../domain/mcp-connectors.js").McpTool[]; dropped: string[] };
+  /** A failed oauth call as the route's 502: needs_sign_in, or connector_failed with the McpError code as the reason. */
+  const oauthFailed = (res: ServerResponse, e: unknown) => e instanceof McpOAuthError
+    ? send(res, e.code === "needs_sign_in" ? 502 : e.code === "vault_unusable" ? 409 : 502, { error: e.message, code: e.code === "needs_sign_in" || e.code === "vault_unusable" ? e.code : "connector_failed", reason: e.code })
+    : send(res, 502, { error: e instanceof Error ? e.message : "the connector did not answer", code: "connector_failed", reason: e !== null && typeof e === "object" && typeof (e as { code?: unknown }).code === "string" ? (e as { code: string }).code : "no_answer" });
+  /** The state's pending sign-in, from start until the owner's page completes it (single use, 10 minutes, the starting session). */
+  const oauthPending = new Map<string, { name: string; url: string; allowPrivate: boolean; sessionKey: string; until: number; code?: string; iss?: string }>();
+  const oauthPendingSweep = () => { const t = clock.now().getTime(); for (const [k, v] of oauthPending) if (v.until <= t) oauthPending.delete(k); };
   opts.containers?.useSkills?.((id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; });
   // D58(d), lead's decision on #96: an agent whose browser can't start safely still runs, with the browser off. The owner is told
   // once in the agent's DM (again only after a clean start), and every refusal is audited with fixed words, never sidecar output.
@@ -6138,6 +6182,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!target) return send(res, 400, { error: "the URL must be https, without a user name or password", code: "bad_url" });
           } else target = before?.url;
           if (!target) return send(res, 404, { error: "no MCP server with this name was found: give its https URL", code: "not_found" });
+          // #1364 slice 4 [automapal-orcie-be]: a connector signed in with OAuth lists with its bearer token (refreshed when due).
+          if (workspace && before!.auth?.kind === "oauth") {
+            if (rawSecrets !== undefined) return send(res, 400, { error: "this connector signs in with OAuth: change its auth with PATCH /api/mcp-connectors/:name", code: "bad_body" });
+            let listed: { tools: import("../../domain/mcp-connectors.js").McpTool[]; dropped: string[] };
+            try { listed = await oauthList(name, target, rowAllowsPrivate(before!), before!.auth); } catch (e) {
+              audit.record({ kind: "connector.refreshed", detail: `${name}: error` }, clock.now());
+              return oauthFailed(res, e);
+            }
+            const now0 = mcpStore.get(name) ?? before!;
+            const row: ConnectorRow = { ...now0, tools: listed.tools, refreshedAt: clock.now().toISOString() };
+            mcpStore.put(row);
+            audit.record({ kind: "connector.refreshed", detail: `${name} (${new URL(target).hostname}): ${listed.tools.length} tools${listed.dropped.length ? `, ${listed.dropped.length} dropped` : ""}` }, clock.now());
+            const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
+            return send(res, 200, view);
+          }
           // [automapal-orcie-be-3] #642: the stored mapping sends a vault secret, so it is reused only at the origin it was given for.
           // A new origin (an edited ~/.claude.json, a body url) needs the secrets sent again. A stored local connector has no URL
           // and no header mapping to reuse [automapal-orcie-be-2].
@@ -6211,7 +6270,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               mapped = { [a["header"]]: { entry: a["entry"], ...(a["bearer"] === true ? { bearer: true } : {}) } };
             } else return send(res, 400, { error: "auth is {kind: \"none\"} or {kind: \"header\", header, entry, bearer?}", code: "bad_body" });
           }
-          const hasHeader = Object.keys(mapped).length > 0;
+          // #1364 slice 4 [automapal-orcie-be]: an OAuth sign-in stays while the URL keeps its origin and no auth is sent. A new
+          // origin or another auth drops it, and its token entries go once the change has gone through.
+          const oauthBefore = before?.auth?.kind === "oauth" ? before.auth : undefined;
+          const keepOAuth = oauthBefore !== undefined && a === undefined && new URL(target!).origin === new URL(before!.url).origin;
+          const hasHeader = !keepOAuth && Object.keys(mapped).length > 0;
           if (hasHeader && !vault) return send(res, 503, { error: vaultDown ?? "the vault is not open", code: "vault_unavailable" });
           if (Object.values(mapped).some((m) => !vault!.get(m.entry))) return send(res, 409, { error: "a vault entry was not found", code: "entry_not_found" });
           const allowPrivate = mcpStore.allowPrivate();
@@ -6224,18 +6287,28 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           let listed: { tools: import("../../domain/mcp-connectors.js").McpTool[]; dropped: string[] };
           let secrets: string[] = [];
-          try {
-            const h = hasHeader ? mcpHeaders(mapped) : { headers: {}, secrets: [] }; secrets = h.secrets;
-            listed = await listMcpTools(f, name, target!, h.headers, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS));
-          } catch (e) {
-            if (!(e instanceof McpError)) throw e;
-            audit.record({ kind: adding ? "connector.added" : "connector.changed", detail: `${name} (${host}): error` }, clock.now());
-            return send(res, 502, { error: hideSecrets(e.message, secrets), code: "connector_failed", reason: e.code });
+          if (keepOAuth) {
+            try { listed = await oauthList(name, target!, allowPrivate, oauthBefore); } catch (e) {
+              audit.record({ kind: "connector.changed", detail: `${name} (${host}): error` }, clock.now());
+              return oauthFailed(res, e);
+            }
+          } else {
+            try {
+              const h = hasHeader ? mcpHeaders(mapped) : { headers: {}, secrets: [] }; secrets = h.secrets;
+              listed = await listMcpTools(f, name, target!, h.headers, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS));
+            } catch (e) {
+              if (!(e instanceof McpError)) throw e;
+              audit.record({ kind: adding ? "connector.added" : "connector.changed", detail: `${name} (${host}): error` }, clock.now());
+              return send(res, 502, { error: hideSecrets(e.message, secrets), code: "connector_failed", reason: e.code });
+            }
           }
-          const kind = hasHeader ? "header" as const : "none" as const;
-          const row: ConnectorRow = { name, url: target!, headers: mapped, tools: listed.tools, refreshedAt: clock.now().toISOString(), source: "workspace", auth: { kind },
+          const kind = keepOAuth ? "oauth" as const : hasHeader ? "header" as const : "none" as const;
+          const kept = keepOAuth ? mcpStore.get(name)?.auth : undefined; // a refresh during the listing saved a newer auth
+          const row: ConnectorRow = { name, url: target!, headers: keepOAuth ? {} : mapped, tools: listed.tools, refreshedAt: clock.now().toISOString(), source: "workspace",
+            auth: keepOAuth ? (kept?.kind === "oauth" ? kept : oauthBefore!) : { kind: hasHeader ? "header" : "none" },
             addedBy: before?.addedBy ?? session!.person.id, ...(allowPrivate ? { allowPrivate: true } : {}) };
           mcpStore.put(row);
+          if (oauthBefore && !keepOAuth) oauth.forget(oauthBefore);
           audit.record({ kind: adding ? "connector.added" : "connector.changed", detail: `${name} (${host}): workspace, auth ${kind}, ${listed.tools.length} tools` }, clock.now());
           const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
           return send(res, adding ? 201 : 200, view);
@@ -6254,16 +6327,130 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { allow: mcpStore.allowPrivate() });
         }
         // #642 [automapal-orcie-be-3]: the owner forgets a connector: its row (URL, header mapping, tool list) and every agent's
-        // ticks for it go at once. 204; an unknown name is 404. The vault entries stay. Audited per agent, then once overall.
+        // ticks for it go at once. 204; an unknown name is 404. The vault entries the owner mapped stay; the OAuth token entries Orcie
+        // made for it go (#1364 slice 4). Audited per agent, then once overall.
         case "DELETE /api/local/mcp/:server": {
           if (!secondStepPassed(session!)) return exportNeeds2fa(res);
           const name = hit.params["server"] ?? "";
           if (!CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") || RESERVED_CONNECTORS.has(name)) return send(res, 400, { error: "a connector name must be lower-case letters, digits, - or _ (at most 32), and not Orcie's own", code: "bad_name" });
+          const prev = mcpStore.get(name);
           const had = mcpStore.remove(name);
           if (!had) return send(res, 404, { error: "not_found", code: "not_found" });
+          if (prev?.auth?.kind === "oauth") oauth.forget(prev.auth); // never throws: an entry already gone (or a closed vault) is skipped
           for (const agentId of had) audit.record({ kind: "connector.removed", agentId, detail: `${name}: forgotten` }, clock.now());
           audit.record({ kind: "connector.forgotten", detail: `${name}: ${had.length} agent(s) lost its tools` }, clock.now());
           return send(res, 204);
+        }
+        // #1364 slice 4 [automapal-orcie-be] (§10.1 "OAuth"): the owner signs a workspace connector in. start reads the server's
+        // RFC 8414 metadata through the same private-address check as a call; the browser comes back to the public callback with
+        // no session (the cookie is SameSite=Strict), so the callback only parks the code on the state, and the session that
+        // started the flow completes it.
+        case "POST /api/mcp-oauth/start": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          const bad = () => send(res, 400, { error: "send {name, url, clientId, clientSecretEntry?, scopes?}", code: "bad_body" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["name", "url", "clientId", "clientSecretEntry", "scopes"].includes(k))) return bad();
+          if (typeof b["clientId"] !== "string" || (b["clientSecretEntry"] !== undefined && typeof b["clientSecretEntry"] !== "string")) return bad();
+          if (b["scopes"] !== undefined && (!Array.isArray(b["scopes"]) || !b["scopes"].every((s) => typeof s === "string"))) return bad();
+          const name = typeof b["name"] === "string" ? b["name"] : "";
+          if (!CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") || RESERVED_CONNECTORS.has(name)) return send(res, 400, { error: "a connector name must be lower-case letters, digits, - or _ (at most 32), and not Orcie's own", code: "bad_name" });
+          const before = mcpStore.get(name);
+          if (!before && mcpFound([]).some((f) => f.name === name)) return send(res, 409, { error: "a connector already has this name", code: "name_taken" });
+          if (before && before.source !== "workspace") return send(res, 409, { error: "this connector comes from your config: change it there and press Refresh", code: "not_workspace" });
+          const target = connectorUrl(b["url"])?.toString();
+          if (!target) return send(res, 400, { error: "the URL must be https, without a user name or password", code: "bad_url" });
+          if (!vault) return send(res, 503, { error: vaultDown ?? "the vault is not open", code: "vault_unavailable" });
+          const secretEntry = b["clientSecretEntry"] as string | undefined;
+          if (secretEntry !== undefined && !vault.get(secretEntry)) return send(res, 409, { error: "a vault entry was not found", code: "entry_not_found" });
+          // The authorization server sends the browser back to the address the owner is on, built from this server's own names.
+          let redirectUri: string;
+          if (isPub(req)) redirectUri = `https://${publicHost}/api/mcp-oauth/callback`;
+          else if (isLanTls(req)) {
+            const n = lanTlsName(), p = lanPort;
+            if (!n || !p) return send(res, 400, { error: "this address has no name to come back to", code: "bad_endpoint" });
+            redirectUri = `https://${n}${p === 443 ? "" : `:${p}`}/api/mcp-oauth/callback`;
+          } else if (isTs(req) || isLan(req)) return send(res, 400, { error: "sign in from this machine, the public address or the home network's https address", code: "bad_endpoint" });
+          else redirectUri = `http://127.0.0.1:${uiPort}/api/mcp-oauth/callback`;
+          const allowPrivate = before ? rowAllowsPrivate(before) : mcpStore.allowPrivate();
+          let server, blocked: McpError | undefined;
+          // The module turns any fetch failure into bad_metadata; keep a private-address refusal so the owner sees why.
+          const guarded: typeof mcpFetch = (u, i) => workspaceFetch(u, allowPrivate).then((f) => f(u, i)).catch((e: unknown) => {
+            if (e instanceof McpError && e.code === "private_address") blocked = e;
+            throw e;
+          });
+          try { server = await discoverOAuthServer(guarded, target); } catch (e) {
+            if (blocked) return send(res, 400, { error: blocked.message, code: "private_address" });
+            if (e instanceof McpOAuthError) return send(res, 502, { error: e.message, code: "bad_metadata" });
+            throw e;
+          }
+          let authorizeUrl: string;
+          try {
+            ({ authorizeUrl } = oauth.start({ sessionKey: session!.key, connector: name, server, resource: target, redirectUri,
+              client: { clientId: b["clientId"], ...(secretEntry !== undefined ? { clientSecretEntry: secretEntry } : {}) },
+              ...(b["scopes"] !== undefined ? { scopes: b["scopes"] as string[] } : {}) }));
+          } catch (e) {
+            if (e instanceof McpOAuthError) return send(res, 400, { error: e.message, code: e.code === "bad_endpoint" ? "bad_endpoint" : "bad_request" });
+            throw e;
+          }
+          oauthPendingSweep();
+          for (const [k, v] of oauthPending) if (v.sessionKey === session!.key && v.name === name) oauthPending.delete(k); // one flow each, as in the module
+          if (oauthPending.size >= OAUTH_LIMITS.flows) oauthPending.delete(oauthPending.keys().next().value!);
+          oauthPending.set(new URL(authorizeUrl).searchParams.get("state")!, { name, url: target, allowPrivate, sessionKey: session!.key, until: clock.now().getTime() + OAUTH_LIMITS.flowTtlMs });
+          const view: StartMcpOAuthView = { authorizeUrl };
+          return send(res, 200, view);
+        }
+        case "GET /api/mcp-oauth/callback": {
+          req.resume();
+          const land = (ok: boolean) => { res.writeHead(302, { Location: `/settings?mcp_oauth=${ok ? "back" : "error"}`, "Content-Length": 0 }); return res.end(); };
+          const state = url.searchParams.get("state") ?? "", code = url.searchParams.get("code") ?? "", iss = url.searchParams.get("iss");
+          const p = oauthPending.get(state);
+          if (!p || p.until <= clock.now().getTime() || p.code !== undefined) return land(false); // unknown, expired or already back: ignored
+          if (url.searchParams.has("error") || !code) { oauthPending.delete(state); return land(false); }
+          p.code = code; if (iss !== null) p.iss = iss;
+          return land(true);
+        }
+        case "POST /api/mcp-oauth/complete": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).length !== 1 || typeof b["state"] !== "string") return send(res, 400, { error: "send {state}", code: "bad_body" });
+          const state = b["state"];
+          const p = oauthPending.get(state);
+          // Only the session that started the flow finishes it; another session's try leaves the flow to its owner.
+          if (!p || p.sessionKey !== session!.key || p.until <= clock.now().getTime() || p.code === undefined) return send(res, 400, { error: "this sign-in is unknown, expired or not back yet: start again", code: "bad_state" });
+          oauthPending.delete(state); // single use
+          const name = p.name, host = new URL(p.url).hostname;
+          const before = mcpStore.get(name);
+          if (!before && mcpFound([]).some((f) => f.name === name)) return send(res, 409, { error: "a connector already has this name", code: "name_taken" });
+          if (before && before.source !== "workspace") return send(res, 409, { error: "this connector comes from your config: change it there and press Refresh", code: "not_workspace" });
+          const prev = before?.auth?.kind === "oauth" ? before.auth : undefined;
+          let auth: OAuthAuth;
+          try { ({ auth } = await oauth.callback({ sessionKey: session!.key, state, code: p.code, ...(p.iss !== undefined ? { iss: p.iss } : {}), ...(prev ? { prev } : {}) })); } catch (e) {
+            if (!(e instanceof McpOAuthError)) throw e;
+            audit.record({ kind: "connector.oauth_sign_in_failed", detail: `${name} (${host}): ${e.code}` }, clock.now());
+            const status = e.code === "bad_state" || e.code === "issuer_mismatch" ? 400 : e.code === "vault_unusable" ? 409 : 502;
+            return send(res, status, { error: e.message, code: e.code === "bad_state" || e.code === "issuer_mismatch" || e.code === "vault_unusable" || e.code === "bad_token_answer" ? e.code : "exchange_failed" });
+          }
+          // A new sign-in writes its tokens into the previous sign-in's entries; entries made only now go when the connector can't
+          // be reached with them.
+          const dropNew = () => { for (const id of [auth.accessEntry, auth.refreshEntry]) if (id !== undefined && id !== prev?.accessEntry && id !== prev?.refreshEntry) { try { vault?.remove(id); } catch { /* already gone */ } } };
+          let listed: { tools: import("../../domain/mcp-connectors.js").McpTool[]; dropped: string[] };
+          try { listed = await oauthList(name, p.url, p.allowPrivate, auth); } catch (e) {
+            dropNew();
+            audit.record({ kind: before ? "connector.changed" : "connector.added", detail: `${name} (${host}): error` }, clock.now());
+            return oauthFailed(res, e);
+          }
+          const now = mcpStore.get(name); // a refresh while listing saved a newer auth
+          const row: ConnectorRow = { name, url: p.url, headers: {}, tools: listed.tools, refreshedAt: clock.now().toISOString(), source: "workspace",
+            auth: now?.auth?.kind === "oauth" && now.auth.accessEntry === auth.accessEntry ? now.auth : auth,
+            addedBy: before?.addedBy ?? session!.person.id, ...(p.allowPrivate ? { allowPrivate: true } : {}) };
+          mcpStore.put(row);
+          audit.record({ kind: "connector.oauth_signed_in", detail: `${name} (${host}): ${listed.tools.length} tools` }, clock.now());
+          const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
+          return send(res, before ? 200 : 201, view);
         }
         // #642 slice 2: which connector tools an agent may use (every tool starts unticked). Takes effect at the next turn: the
         // tools travel on the turn, so the container doesn't restart.

@@ -1,4 +1,4 @@
-// #1364 slice 4, part 1 [automapal-orcie-be]: OAuth 2.1 + PKCE for workspace MCP endpoints (docs/design/agent-skills-mcp.md
+// #1364 slice 4, parts 1 and 2 [automapal-orcie-be]: OAuth 2.1 + PKCE for workspace MCP endpoints (docs/design/agent-skills-mcp.md
 // §10.1 "OAuth", §10.4, §10.5 item 4). Pure: no routes (slice 3's connector routes call this), no clock or network of its own
 // (both are passed in), and nothing here logs.
 //
@@ -11,7 +11,11 @@
 // - Open question 3 (§10.6): the owner pastes a client id per workspace; its secret, if any, is a vault entry read at exchange
 //   time. No Orcie-wide client.
 // - Tokens live only in vault entries `mcp-oauth.<connector>.access` / `.refresh` (the vault's service names can't hold "/"). The
-//   server never grants them to an agent. What the callers get back holds entry ids and an expiry, never a token.
+//   server never grants them to an agent. What the callers get back holds entry ids and an expiry, never a token. An entry is
+//   written only by the id this module made it under (the row's auth, `prev` on a new sign-in): an existing entry with the same
+//   name is never adopted, so a sign-in then fails as vault_unusable instead of overwriting someone's secret.
+// - The redirect URI is https, or http on a loopback address (RFC 8252 §7.3), and it is fixed per flow (start's `redirectUri`, else
+//   the option): the exchange sends the same one.
 // - refresh(): single flight per connector: callers that arrive while one is running share its result (one request). A failed
 //   refresh is "needs_sign_in"; nothing retries in a loop.
 // - withBearer(): adds `Authorization: Bearer`, refreshes first if the token has expired, and on a refused secret refreshes once
@@ -26,7 +30,7 @@ import type { Fetch } from "./mcp-connectors.js";
 export const OAUTH_LIMITS = { flowTtlMs: 10 * 60_000, answerBytes: 64 * 1024, flows: 100, expirySkewMs: 30_000, clientIdChars: 256, scopes: 32 } as const;
 
 export type McpOAuthErrorCode =
-  | "bad_request" | "bad_endpoint" | "bad_state" | "issuer_mismatch" | "exchange_failed" | "bad_token_answer" | "vault_unusable" | "needs_sign_in";
+  | "bad_request" | "bad_endpoint" | "bad_metadata" | "bad_state" | "issuer_mismatch" | "exchange_failed" | "bad_token_answer" | "vault_unusable" | "needs_sign_in";
 
 export class McpOAuthError extends Error {
   constructor(readonly code: McpOAuthErrorCode, message: string) { super(message); this.name = "McpOAuthError"; }
@@ -59,7 +63,6 @@ export interface OAuthAuth extends OAuthClient {
 
 /** The part of the vault store this needs (VaultStore satisfies it). */
 export interface OAuthVault {
-  list(): readonly { readonly id: string; readonly service: string }[];
   create(e: { service: string; account: string; secret: string }): { readonly id: string };
   update(id: string, p: { secret: string }): unknown;
   secretFor(id: string): string;
@@ -69,8 +72,8 @@ export interface OAuthVault {
 export interface McpOAuthOptions {
   readonly fetch: Fetch;
   readonly vault: OAuthVault;
-  /** The Orcie server's `/api/mcp-oauth/callback`. */
-  readonly redirectUri: string;
+  /** The Orcie server's `/api/mcp-oauth/callback`, when start() is not given one. */
+  readonly redirectUri?: string;
   readonly now?: () => number;
 }
 
@@ -90,10 +93,20 @@ function httpsUrl(raw: string): URL {
   return u;
 }
 
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+/** A redirect URI: https, or http on loopback only (RFC 8252 §7.3). */
+function redirectUrl(raw: string): string {
+  let u: URL;
+  try { u = new URL(raw); } catch { throw new McpOAuthError("bad_endpoint", "the redirect URI is not a valid URL"); }
+  const ok = u.protocol === "https:" || (u.protocol === "http:" && LOOPBACK.has(u.hostname));
+  if (!ok || u.username || u.password || u.hash || u.search) throw new McpOAuthError("bad_endpoint", "the redirect URI must be https, or http on this machine");
+  return u.href;
+}
+
 /** Cut a text of every secret (4+ characters), like the server's hideSecrets. */
 export const hideTokens = (text: string, secrets: readonly string[]) => secrets.filter((x) => x.length >= 4).reduce((t, x) => t.split(x).join("[hidden]"), text);
 
-async function readCappedJson(res: Response): Promise<unknown> {
+async function readCappedJson(res: Response, failCode: McpOAuthErrorCode = "bad_token_answer"): Promise<unknown> {
   const reader = res.body?.getReader();
   if (!reader) return undefined;
   const parts: Uint8Array[] = [];
@@ -102,11 +115,32 @@ async function readCappedJson(res: Response): Promise<unknown> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > OAUTH_LIMITS.answerBytes) { void reader.cancel(); throw new McpOAuthError("bad_token_answer", "the authorization server's answer is too large"); }
+    if (size > OAUTH_LIMITS.answerBytes) { void reader.cancel(); throw new McpOAuthError(failCode, "the authorization server's answer is too large"); }
     parts.push(value);
   }
   try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(parts))); }
-  catch { throw new McpOAuthError("bad_token_answer", "the authorization server's answer is not JSON"); }
+  catch { throw new McpOAuthError(failCode, "the authorization server's answer is not JSON"); }
+}
+
+/**
+ * The authorization server's RFC 8414 metadata, read at the MCP URL's origin (`/.well-known/oauth-authorization-server`). The
+ * issuer must be that origin (§3.3), both endpoints plain https, and S256 offered (PKCE is required).
+ */
+export async function discoverOAuthServer(fetch: Fetch, resource: string): Promise<OAuthServer> {
+  const origin = httpsUrl(resource).origin;
+  const bad = (why: string) => new McpOAuthError("bad_metadata", `the connector's OAuth metadata ${why}`);
+  let res: Response;
+  try { res = await fetch(`${origin}/.well-known/oauth-authorization-server`, { method: "GET", headers: { accept: "application/json" }, redirect: "error" }); }
+  catch { throw bad("can't be reached"); }
+  if (res.status !== 200) { void res.body?.cancel().catch(() => undefined); throw bad(`answered HTTP ${res.status}`); }
+  const v = await readCappedJson(res, "bad_metadata");
+  const m = v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  const issuer = m["issuer"], authz = m["authorization_endpoint"], token = m["token_endpoint"], methods = m["code_challenge_methods_supported"];
+  if (typeof issuer !== "string" || issuer.replace(/\/$/, "") !== origin) throw bad("names another issuer");
+  if (typeof authz !== "string" || typeof token !== "string") throw bad("has no authorization or token endpoint");
+  try { httpsUrl(authz); httpsUrl(token); } catch { throw bad("has an endpoint that is not plain https"); }
+  if (!Array.isArray(methods) || !methods.includes("S256")) throw bad("does not offer PKCE S256");
+  return { issuer, authorizationEndpoint: authz, tokenEndpoint: token, ...(m["authorization_response_iss_parameter_supported"] === true ? { issParameterSupported: true } : {}) };
 }
 
 interface TokenAnswer { access: string; refresh?: string; expiresIn?: number }
@@ -121,14 +155,17 @@ function tokenAnswer(v: unknown): TokenAnswer {
   return { access, ...(refresh !== undefined ? { refresh } : {}), ...(typeof exp === "number" ? { expiresIn: exp } : {}) };
 }
 
-interface Flow { readonly sessionKey: string; readonly connector: string; readonly verifier: string; readonly until: number;
+interface Flow { readonly sessionKey: string; readonly connector: string; readonly verifier: string; readonly until: number; readonly redirect: string;
   readonly server: OAuthServer; readonly client: OAuthClient; readonly resource: string; readonly scopes: readonly string[] }
 
 export interface McpOAuth {
   /** The authorize URL to open in the owner's browser (a new tab, not an agent browser). */
-  start(p: { sessionKey: string; connector: string; server: OAuthServer; client: OAuthClient; resource: string; scopes?: readonly string[] }): { authorizeUrl: string };
-  /** The callback's `state`, `code` and `iss`, from the owner's session. Stores the tokens and returns the connector's new auth. */
-  callback(p: { sessionKey: string; state: string; code: string; iss?: string }): Promise<{ connector: string; auth: OAuthAuth }>;
+  start(p: { sessionKey: string; connector: string; server: OAuthServer; client: OAuthClient; resource: string; scopes?: readonly string[]; redirectUri?: string }): { authorizeUrl: string };
+  /**
+   * The callback's `state`, `code` and `iss`, from the owner's session. Stores the tokens and returns the connector's new auth.
+   * `prev` is the row's current oauth auth on a new sign-in: its entries are updated in place.
+   */
+  callback(p: { sessionKey: string; state: string; code: string; iss?: string; prev?: OAuthAuth }): Promise<{ connector: string; auth: OAuthAuth }>;
   /** One refresh per connector at a time; callers that arrive meanwhile share it. Fails as needs_sign_in. */
   refresh(connector: string, auth: OAuthAuth): Promise<OAuthAuth>;
   /**
@@ -137,8 +174,8 @@ export interface McpOAuth {
    */
   withBearer(connector: string, auth: OAuthAuth, call: (headers: Record<string, string>) => Promise<string>,
     o?: { isRefused?: (e: unknown) => boolean; saved?: (auth: OAuthAuth) => void }): Promise<string>;
-  /** Deletes the connector's token entries (connector removed, or a URL change to a new origin). */
-  forget(connector: string): void;
+  /** Deletes the token entries this auth names, and nothing else (connector removed, or a URL change to a new origin). */
+  forget(auth: OAuthAuth): void;
 }
 
 const defaultRefused = (e: unknown) => e !== null && typeof e === "object" && (e as { code?: unknown }).code === "secret_refused";
@@ -147,22 +184,23 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
   const now = o.now ?? Date.now;
   const flows = new Map<string, Flow>();
   const refreshing = new Map<string, Promise<OAuthAuth>>();
-  const redirect = httpsUrl(o.redirectUri).href;
+  const fallbackRedirect = o.redirectUri !== undefined ? redirectUrl(o.redirectUri) : undefined;
 
   const secret = (id: string): string => {
     try { return o.vault.secretFor(id); } catch { throw new McpOAuthError("vault_unusable", "a vault entry for this connector can't be used"); }
   };
-  /** Writes a token into its entry: the same id when it still exists, else a new entry. */
+  /**
+   * Writes a token into the entry this module made (`known`), else a new entry. An entry it didn't make is never adopted: when the
+   * name is taken the vault refuses the new one, and that is vault_unusable.
+   */
   const put = (connector: string, which: "access" | "refresh", value: string, known?: string): string => {
-    try {
-      const service = oauthEntryName(connector, which);
-      const id = known ?? o.vault.list().find((e) => e.service.toLowerCase() === service)?.id;
-      if (id !== undefined) {
-        try { o.vault.update(id, { secret: value }); return id; } catch { /* removed since: make it again */ }
-      }
-      return o.vault.create({ service, account: connector, secret: value }).id;
-    } catch { throw new McpOAuthError("vault_unusable", "the connector's tokens can't be stored in the vault"); }
+    if (known !== undefined) {
+      try { o.vault.update(known, { secret: value }); return known; } catch { /* removed since: make it again */ }
+    }
+    try { return o.vault.create({ service: oauthEntryName(connector, which), account: connector, secret: value }).id; }
+    catch { throw new McpOAuthError("vault_unusable", "the connector's tokens can't be stored in the vault"); }
   };
+  const drop = (id: string | undefined) => { if (id !== undefined) { try { o.vault.remove(id); } catch { /* already gone */ } } };
 
   const tokenRequest = async (endpoint: string, client: OAuthClient, form: Record<string, string>, failCode: McpOAuthErrorCode): Promise<TokenAnswer> => {
     const url = httpsUrl(endpoint).href;
@@ -176,9 +214,13 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
     return tokenAnswer(await readCappedJson(res));
   };
 
-  const store = (connector: string, base: Omit<OAuthAuth, "accessEntry" | "refreshEntry" | "expiresAt">, t: TokenAnswer, prev?: OAuthAuth): OAuthAuth => {
+  const store = (connector: string, base: Omit<OAuthAuth, "accessEntry" | "refreshEntry" | "expiresAt">, t: TokenAnswer, prev?: OAuthAuth, keepRefresh = true): OAuthAuth => {
     const accessEntry = put(connector, "access", t.access, prev?.accessEntry);
-    const refreshEntry = t.refresh !== undefined ? put(connector, "refresh", t.refresh, prev?.refreshEntry) : prev?.refreshEntry;
+    let refreshEntry: string | undefined;
+    try { refreshEntry = t.refresh !== undefined ? put(connector, "refresh", t.refresh, prev?.refreshEntry) : keepRefresh ? prev?.refreshEntry : undefined; }
+    catch (e) { if (accessEntry !== prev?.accessEntry) drop(accessEntry); throw e; }
+    // A new sign-in without a refresh token: the old one is for the old grant.
+    if (!keepRefresh && t.refresh === undefined) drop(prev?.refreshEntry);
     return { ...base, accessEntry, ...(refreshEntry !== undefined ? { refreshEntry } : {}), ...(t.expiresIn !== undefined ? { expiresAt: now() + t.expiresIn * 1000 } : {}) };
   };
 
@@ -204,6 +246,8 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
       const scopes = p.scopes ?? [];
       if (scopes.length > OAUTH_LIMITS.scopes || !scopes.every((s) => SCOPE.test(s))) throw new McpOAuthError("bad_request", "bad scopes");
       if (p.client.clientId.length > OAUTH_LIMITS.clientIdChars || !CLIENT_ID.test(p.client.clientId)) throw new McpOAuthError("bad_request", "bad client id");
+      const redirect = p.redirectUri !== undefined ? redirectUrl(p.redirectUri) : fallbackRedirect;
+      if (redirect === undefined) throw new McpOAuthError("bad_endpoint", "no redirect URI");
       const auth = httpsUrl(p.server.authorizationEndpoint);
       httpsUrl(p.server.tokenEndpoint); httpsUrl(p.server.issuer); httpsUrl(p.resource);
       const t = now();
@@ -212,7 +256,7 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
       for (const [k, f] of flows) if (f.sessionKey === p.sessionKey && f.connector === p.connector) flows.delete(k);
       if (flows.size >= OAUTH_LIMITS.flows) flows.delete(flows.keys().next().value!);
       const state = b64url(randomBytes(32)), verifier = b64url(randomBytes(32));
-      flows.set(state, { sessionKey: p.sessionKey, connector: p.connector, verifier, until: t + OAUTH_LIMITS.flowTtlMs, server: p.server, client: p.client, resource: p.resource, scopes });
+      flows.set(state, { sessionKey: p.sessionKey, connector: p.connector, verifier, until: t + OAUTH_LIMITS.flowTtlMs, redirect, server: p.server, client: p.client, resource: p.resource, scopes });
       const q = auth.searchParams;
       q.set("response_type", "code"); q.set("client_id", p.client.clientId); q.set("redirect_uri", redirect); q.set("state", state);
       q.set("code_challenge", challengeOf(verifier)); q.set("code_challenge_method", "S256"); q.set("resource", p.resource);
@@ -226,10 +270,11 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
       if (!flow || flow.until <= now() || flow.sessionKey !== p.sessionKey) throw new McpOAuthError("bad_state", "this sign-in link is not valid any more: start again");
       if (p.iss !== undefined ? p.iss !== flow.server.issuer : flow.server.issParameterSupported === true) throw new McpOAuthError("issuer_mismatch", "the sign-in came back from another authorization server");
       if (typeof p.code !== "string" || p.code === "" || p.code.length > 2048) throw new McpOAuthError("bad_request", "the sign-in came back without a code");
-      const t = await tokenRequest(flow.server.tokenEndpoint, flow.client, { grant_type: "authorization_code", code: p.code, redirect_uri: redirect, code_verifier: flow.verifier, resource: flow.resource }, "exchange_failed");
+      const t = await tokenRequest(flow.server.tokenEndpoint, flow.client, { grant_type: "authorization_code", code: p.code, redirect_uri: flow.redirect, code_verifier: flow.verifier, resource: flow.resource }, "exchange_failed");
       const base = { kind: "oauth" as const, issuer: flow.server.issuer, tokenEndpoint: flow.server.tokenEndpoint, resource: flow.resource, scopes: flow.scopes,
         clientId: flow.client.clientId, ...(flow.client.clientSecretEntry !== undefined ? { clientSecretEntry: flow.client.clientSecretEntry } : {}) };
-      return { connector: flow.connector, auth: store(flow.connector, base, t) };
+      const prev = p.prev?.kind === "oauth" ? p.prev : undefined;
+      return { connector: flow.connector, auth: store(flow.connector, base, t, prev, false) };
     },
 
     refresh,
@@ -259,11 +304,6 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
       }
     },
 
-    forget(connector) {
-      for (const which of ["access", "refresh"] as const) {
-        const service = oauthEntryName(connector, which);
-        for (const e of o.vault.list()) if (e.service.toLowerCase() === service) { try { o.vault.remove(e.id); } catch { /* already gone */ } }
-      }
-    },
+    forget(auth) { drop(auth.accessEntry); drop(auth.refreshEntry); },
   };
 }

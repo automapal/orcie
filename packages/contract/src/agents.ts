@@ -502,7 +502,7 @@ export type McpServerRefusedCode = (typeof MCP_SERVER_REFUSED_CODES)[number];
  * `tool_failed` (a tool's result was an error; tool calls only). `sidecar_unavailable` (#642 slice 3): the agent's connector
  * sidecar is not running and could not be started. [automapal-orcie-be-2]
  */
-export const CONNECTOR_FAILED_CODES = ["vault_closed", "entry_unusable", "unreachable", "timeout", "secret_refused", "http_error", "too_large", "not_json", "no_answer", "rpc_error", "tool_failed", "sidecar_unavailable", "private_address"] as const;
+export const CONNECTOR_FAILED_CODES = ["vault_closed", "entry_unusable", "unreachable", "timeout", "secret_refused", "http_error", "too_large", "not_json", "no_answer", "rpc_error", "tool_failed", "sidecar_unavailable", "private_address", "needs_sign_in"] as const;
 export type ConnectorFailedCode = (typeof CONNECTOR_FAILED_CODES)[number];
 /** #642: the error codes of GET /api/local/mcp, DELETE /api/local/mcp/:server and PUT /api/agents/:id/mcp-connectors. */
 export const MCP_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "bad_name", "not_found", "connector_unknown", "tool_unknown"] as const;
@@ -520,7 +520,7 @@ export interface McpConnectorView {
   readonly transport?: "http" | "stdio"; readonly command?: string; readonly args?: readonly string[];
   readonly env?: Readonly<Record<string, { readonly entry: string }>>; readonly changed?: boolean;
   /** #1364 slice 3 [automapal-orcie-be-2]: set on a connector added in Orcie by URL (absent: found in the owner's config). */
-  readonly source?: "workspace"; readonly auth?: { readonly kind: "none" | "header" };
+  readonly source?: "workspace"; readonly auth?: { readonly kind: "none" | "header" | "oauth" };
 }
 /**
  * #191 [automapal-orcie-be-3]: a stdio server's args as shown (GET /api/local/mcp, Refresh, the web's command line): a URL's
@@ -706,8 +706,8 @@ export const REFRESH_MCP_ERROR_CODES = ["bad_name", "bad_body", "bad_folder", "b
 export type RefreshMcpErrorCode = (typeof REFRESH_MCP_ERROR_CODES)[number];
 
 /**
- * #1364 slice 3 [automapal-orcie-be-2]: a connector added in Orcie by URL (owner, second step, CSRF). Header-token auth only (no
- * OAuth yet): `header` is the header name, `entry` the vault entry its value comes from, `bearer` sends "Bearer <secret>".
+ * #1364 slice 3 [automapal-orcie-be-2]: a connector added in Orcie by URL (owner, second step, CSRF). Header-token auth here (OAuth:
+ * POST /api/mcp-oauth/start below): `header` is the header name, `entry` the vault entry its value comes from, `bearer` sends "Bearer <secret>".
  * POST /api/mcp-connectors {name, url, auth} lists its tools and answers 201 with a RefreshMcpView.
  * PATCH /api/mcp-connectors/:name {url?, auth?} lists them again at the new settings; a URL at a new origin drops the stored
  * header mapping unless `auth` is sent with it.
@@ -716,6 +716,26 @@ export type RefreshMcpErrorCode = (typeof REFRESH_MCP_ERROR_CODES)[number];
  * every call, connecting to the checked address.
  */
 export type McpConnectorAuth = { readonly kind: "none" } | { readonly kind: "header"; readonly header: string; readonly entry: string; readonly bearer?: boolean };
+/**
+ * #1364 slice 4 [automapal-orcie-be] (design §10.1 "OAuth"): sign a workspace connector in with OAuth 2.1 + PKCE. Owner, second step.
+ * POST /api/mcp-oauth/start {name, url, clientId, clientSecretEntry?, scopes?} reads the authorization server's RFC 8414 metadata at
+ * the URL's origin (the same private-address check as a connector call) and answers {authorizeUrl}: open it in a new tab. The
+ * authorization server sends the browser to GET /api/mcp-oauth/callback, which keeps the code for 10 minutes and redirects to
+ * /settings?mcp_oauth=back (or ?mcp_oauth=error). The page then sends POST /api/mcp-oauth/complete {state} from the same session,
+ * which stores the tokens as vault entries (never granted to an agent), lists the tools and answers a RefreshMcpView (201 for a new
+ * connector, 200 for a new sign-in). `clientSecretEntry` is a vault entry id, never the secret.
+ */
+export interface StartMcpOAuthBody { readonly name: string; readonly url: string; readonly clientId: string; readonly clientSecretEntry?: string; readonly scopes?: readonly string[] }
+export interface StartMcpOAuthView { readonly authorizeUrl: string }
+export interface CompleteMcpOAuthBody { readonly state: string }
+/**
+ * `bad_metadata` (502): no usable metadata at the URL's origin (missing, another issuer, no S256). `bad_state` (400): the state is
+ * unknown, used, expired or from another session. `issuer_mismatch` (400), `exchange_failed` / `bad_token_answer` (502): the
+ * authorization server's answer. `vault_unusable` (409): the tokens can't be stored (e.g. an entry with the name exists already). `needs_sign_in` (502): the new token was refused.
+ */
+export const MCP_OAUTH_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_name", "bad_url", "bad_request", "bad_endpoint", "name_taken", "not_workspace", "private_address", "vault_unavailable", "entry_not_found",
+  "bad_metadata", "bad_state", "issuer_mismatch", "exchange_failed", "bad_token_answer", "vault_unusable", "needs_sign_in", "connector_failed"] as const;
+export type McpOAuthRouteErrorCode = (typeof MCP_OAUTH_ERROR_CODES)[number];
 export interface AddMcpConnectorBody { readonly name: string; readonly url: string; readonly auth: McpConnectorAuth }
 export interface PatchMcpConnectorBody { readonly url?: string; readonly auth?: McpConnectorAuth }
 /** `name_taken` (409): a connector (stored or in the owner's config) already has the name; `not_workspace` (409): PATCH on one from the config. */

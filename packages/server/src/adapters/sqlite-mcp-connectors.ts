@@ -4,6 +4,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { OAuthAuth } from "../domain/mcp-oauth.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -22,7 +23,8 @@ export interface StdioDef { readonly command: string; readonly args: readonly st
  */
 export type ConnectorSource = "config" | "workspace" | "openapi";
 /** How a connector signs in: `none`, or `header` (a token from the vault in the row's `headers` mapping). No OAuth yet. */
-export type ConnectorAuth = { readonly kind: "none" } | { readonly kind: "header" };
+/** #1364 slice 4: an oauth row keeps entry ids and the server's endpoints, never a token. */
+export type ConnectorAuth = { readonly kind: "none" } | { readonly kind: "header" } | OAuthAuth;
 export interface ConnectorRow {
   readonly name: string; readonly url: string; readonly headers: Readonly<Record<string, HeaderSecret>>; readonly tools: readonly ConnectorTool[]; readonly refreshedAt: string; readonly stdio?: StdioDef;
   /** #1364: absent reads as `config`. `addedBy` is the person id; `allowPrivate` was set when the workspace switch was on (re-checked at call time). */
@@ -59,7 +61,18 @@ const SOURCES: ReadonlySet<string> = new Set(["config", "workspace", "openapi"])
 const toAuth = (t: string | null): ConnectorAuth | undefined => {
   const v = t ? json<unknown>(t, undefined) : undefined;
   const k = typeof v === "object" && v !== null ? (v as Record<string, unknown>)["kind"] : undefined;
-  return k === "none" || k === "header" ? { kind: k } : undefined;
+  if (k === "none" || k === "header") return { kind: k };
+  return k === "oauth" ? toOAuth(v as Record<string, unknown>) : undefined;
+};
+const toOAuth = (d: Record<string, unknown>): OAuthAuth | undefined => {
+  const str = (x: unknown): x is string => typeof x === "string" && x !== "";
+  const { issuer, tokenEndpoint, resource, scopes, accessEntry, refreshEntry, expiresAt, clientId, clientSecretEntry } = d;
+  if (!str(issuer) || !str(tokenEndpoint) || !str(resource) || !str(accessEntry) || !str(clientId)) return undefined;
+  if (!Array.isArray(scopes) || !scopes.every((x) => typeof x === "string")) return undefined;
+  if ((refreshEntry !== undefined && !str(refreshEntry)) || (clientSecretEntry !== undefined && !str(clientSecretEntry))) return undefined;
+  if (expiresAt !== undefined && (typeof expiresAt !== "number" || !Number.isFinite(expiresAt))) return undefined;
+  return { kind: "oauth", issuer, tokenEndpoint, resource, scopes: scopes as string[], accessEntry, clientId,
+    ...(refreshEntry !== undefined ? { refreshEntry } : {}), ...(expiresAt !== undefined ? { expiresAt } : {}), ...(clientSecretEntry !== undefined ? { clientSecretEntry } : {}) };
 };
 const toStdio = (t: string | null): StdioDef | undefined => {
   const v = t ? json<unknown>(t, undefined) : undefined;
