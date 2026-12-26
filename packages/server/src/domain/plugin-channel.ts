@@ -1,6 +1,7 @@
 // #1440 slice 2: the host side of a plugin's `register {port: "notify", id, label}` (docs/design/plugin-host.md §4)
 // [automapal-orcie-be-2]. The supervisor passes the plugin's register params as they came over JSON-RPC and its own `send` (which
 // calls `notify.send` on the plugin with a personRef); this builds the NotificationChannel the notifier gets.
+import { PLUGIN_UNSAFE_TEXT } from "@orcie/contract";
 import type { NotificationChannel } from "../ports.js";
 import { CHANNEL_ID } from "./notifications.js";
 
@@ -29,7 +30,7 @@ export function splitPluginChannelId(full: string): { pluginId: string; id: stri
 
 /**
  * Builds the channel for a plugin's notify `register`. Refuses any field but `port`, `id` and `label` (so `defaultOn` too), a `port`
- * other than "notify", a bad id and an empty or over-long label. The channel is always off by default, and frozen so nothing can turn
+ * other than "notify", a bad id and an empty, over-long or unsafe label. The channel is always off by default, and frozen so nothing can turn
  * that on later.
  */
 export function buildPluginChannel(pluginId: string, reg: unknown, send: NotificationChannel["send"]): NotificationChannel {
@@ -40,5 +41,7 @@ export function buildPluginChannel(pluginId: string, reg: unknown, send: Notific
   if (r.port !== undefined && r.port !== "notify") throw new Error(`notify register has port "${String(r.port)}"`);
   if (typeof r.id !== "string") throw new Error("notify register needs a string id");
   if (typeof r.label !== "string" || r.label.trim() === "" || r.label.length > PLUGIN_LABEL_MAX) throw new Error(`notify register needs a label of 1 to ${PLUGIN_LABEL_MAX} characters`);
+  // #1440 [automapal-orcie-be]: a member reads the label beside a switch, so no control, direction or zero-width characters (§2).
+  if (PLUGIN_UNSAFE_TEXT.test(r.label)) throw new Error("notify register's label holds control, direction or zero-width characters");
   return Object.freeze({ id: pluginChannelId(pluginId, r.id), label: r.label, defaultOn: false, send });
 }
