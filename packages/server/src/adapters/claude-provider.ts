@@ -343,7 +343,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
       const answerCredential = (id: string, host: string, path: string | undefined) => {
         let c: CodeHostAnswer;
         try { c = input.codeHost?.(host, path); } catch { c = undefined; }
-        const body = c && "password" in c ? { id, username: c.username, password: c.password } : c ? { id, refused: c.refused } : { id };
+        const body = c && "password" in c ? { id, username: c.username, password: c.password } : c ? { id, refused: c.refused, ...(c.entries?.length ? { entries: c.entries } : {}) } : { id };
         void t.fetch(`${base}/credentialresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
       };
       const decoder = new TextDecoder(); let buf = "";
