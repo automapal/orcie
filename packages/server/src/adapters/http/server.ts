@@ -907,7 +907,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => ({
     name: r.name, host: r.stdio ? "" : new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
     ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: hideArgSecrets(r.stdio.args), env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
-    ...(r.source === "workspace" ? { source: "workspace" as const, auth: { kind: r.auth?.kind ?? (Object.keys(r.headers).length ? "header" as const : "none" as const) } } : {}),
+    ...(r.source === "workspace" ? { source: "workspace" as const, url: hideArgSecrets([r.url])[0]!, auth: { kind: r.auth?.kind ?? (Object.keys(r.headers).length ? "header" as const : "none" as const) } } : {}),
     tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}) })),
   });
   opts.containers?.useSkills?.((id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; });
