@@ -960,10 +960,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * Runs `fn` at the connector with its bearer token (refreshed once when expired or refused). A refreshed auth is saved on the row;
    * a refresh that fails is audited once per failure and comes back as needs_sign_in. Other errors keep their McpError code.
    */
-  const oauthCall = async (name: string, url: string, allowPrivate: boolean, auth: OAuthAuth, fn: (f: Fetch, headers: Record<string, string>) => Promise<string>): Promise<string> => {
+  const oauthCall = async (name: string, url: string, allowPrivate: boolean, auth: OAuthAuth, fn: (f: Fetch, headers: Record<string, string>) => Promise<string>, noRefresh = false): Promise<string> => {
     try {
       return await oauth.withBearer(name, auth, async (h) => fn(await workspaceFetch(url, allowPrivate), h), {
         fetch: oauthGuarded(allowPrivate).fetch,
+        // A token issued just now that the connector refuses means the sign-in failed: no refresh grant to paper over it.
+        ...(noRefresh ? { isRefused: () => false } : {}),
         saved: (a) => { const r = mcpStore.get(name); if (r?.auth?.kind === "oauth") mcpStore.put({ ...r, auth: a }); },
       });
     } catch (e) {
@@ -972,8 +974,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
   };
   /** The tools at an oauth connector (the listing is cut of the tokens like any output). */
-  const oauthList = async (name: string, url: string, allowPrivate: boolean, auth: OAuthAuth) =>
-    JSON.parse(await oauthCall(name, url, allowPrivate, auth, async (f, h) => JSON.stringify(await listMcpTools(f, name, url, h, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS))))) as { tools: import("../../domain/mcp-connectors.js").McpTool[]; dropped: string[] };
+  const oauthList = async (name: string, url: string, allowPrivate: boolean, auth: OAuthAuth, noRefresh = false) =>
+    JSON.parse(await oauthCall(name, url, allowPrivate, auth, async (f, h) => JSON.stringify(await listMcpTools(f, name, url, h, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS))), noRefresh)) as { tools: import("../../domain/mcp-connectors.js").McpTool[]; dropped: string[] };
   /** A failed oauth call as the route's 502: needs_sign_in, or connector_failed with the McpError code as the reason. */
   const oauthFailed = (res: ServerResponse, e: unknown) => e instanceof McpOAuthError
     ? send(res, e.code === "needs_sign_in" ? 502 : e.code === "vault_unusable" ? 409 : 502, { error: e.message, code: e.code === "needs_sign_in" || e.code === "vault_unusable" ? e.code : "connector_failed", reason: e.code })
@@ -6440,6 +6442,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!before && mcpFound([]).some((f) => f.name === name)) return send(res, 409, { error: "a connector already has this name", code: "name_taken" });
           if (before && before.source !== "workspace") return send(res, 409, { error: "this connector comes from your config: change it there and press Refresh", code: "not_workspace" });
           const prev = before?.auth?.kind === "oauth" ? before.auth : undefined;
+          // [automapal-orcie-be] The callback writes into prev's entries: keep their secrets so a new sign-in that fails puts them back.
+          const kept: Array<[string, string]> = [];
+          for (const id of [prev?.accessEntry, prev?.refreshEntry]) if (id !== undefined) { try { kept.push([id, oauthVaultNeed().secretFor(id)]); } catch { /* unusable: nothing to keep */ } }
           let auth: OAuthAuth;
           // The token endpoint is the metadata's, maybe at another host: its own address check, with the flow's flag.
           const guarded = oauthGuarded(p.allowPrivate);
@@ -6455,8 +6460,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // be reached with them.
           const dropNew = () => { for (const id of [auth.accessEntry, auth.refreshEntry]) if (id !== undefined && id !== prev?.accessEntry && id !== prev?.refreshEntry) { try { vault?.remove(id); } catch { /* already gone */ } } };
           let listed: { tools: import("../../domain/mcp-connectors.js").McpTool[]; dropped: string[] };
-          try { listed = await oauthList(name, p.url, p.allowPrivate, auth); } catch (e) {
+          try { listed = await oauthList(name, p.url, p.allowPrivate, auth, true); } catch (e) {
             dropNew();
+            for (const [id, sec] of kept) { try { oauthVaultNeed().update(id, { secret: sec }); } catch { /* gone meanwhile */ } }
             audit.record({ kind: before ? "connector.changed" : "connector.added", detail: `${name} (${host}): error` }, clock.now());
             return oauthFailed(res, e);
           }
