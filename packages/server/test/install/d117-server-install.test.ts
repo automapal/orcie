@@ -390,6 +390,22 @@ describe("D117 sudo orcie uninstall --server", () => {
       expect(w.files.has(`${SERVER_DATA}/orcie.db`)).toBe(purge === false); // the data stays unless --purge
     }
   });
+  // 1290 follow-up [automapal-orcie-be-4]: an rm that failed read as removed-or-nothing; uninstall now names what is left,
+  // with commands for the containers, networks and (with --purge) volumes.
+  it("names the agent containers Docker didn't remove, and how to remove them", async () => {
+    for (const purge of [false, true]) {
+      const w = withAgents(); (w.io as { ask: ServerIo["ask"] }).ask = async () => "orcie";
+      const base = w.io.run;
+      (w.io as { run: ServerIo["run"] }).run = async (cmd, args, opts) => (cmd.endsWith("/docker") && args[0] === "rm" ? { code: 1, stdout: "", stderr: "busy" } : base(cmd, args, opts));
+      expect(await serverUninstall(w.io, { purge })).toBe(0);
+      const out = w.out.join("\n");
+      expect(out).toMatch(/removed 0 agent container\(s\), 1 network\(s\)/);
+      expect(out).toContain("Docker didn't remove everything: 1 container left");
+      expect(out).toContain("docker rm --force $(docker ps --all --quiet --filter label=com.automapal.orcie.workspace=abc123)");
+      expect(out).toContain("docker network rm $(docker network ls --quiet --filter label=com.automapal.orcie.workspace=abc123)");
+      expect(out.includes("docker volume rm $(docker volume ls --quiet --filter label=com.automapal.orcie.workspace=abc123)")).toBe(purge);
+    }
+  });
   it("#190 touches no Docker object where the install never recorded a namespace", async () => {
     const w = installed();
     expect(await serverUninstall(w.io)).toBe(0);

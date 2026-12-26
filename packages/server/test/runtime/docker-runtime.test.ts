@@ -338,6 +338,26 @@ describe("docker runtime: containers are ours only by label (D34)", () => {
       expect(s.calls.some((c) => c[0] === "rm" || c[1] === "rm")).toBe(false);
     }
   });
+  // 1290 follow-up [automapal-orcie-be-4]: a failed rm, a failed inspect or a failed network/volume list was silently
+  // "0 removed", so uninstall said done with our containers still there.
+  it("removeWorkspace names what is left when an rm, an inspect or a network/volume list fails", async () => {
+    const s = script([(a) => {
+      if (a[0] === "ps") return { code: 0, stdout: "aaaaaaaaaaaa\nbbbbbbbbbbbb\ncccccccccccc\n" };
+      if (a[0] === "network" && a[1] === "ls") return { code: 1, stdout: "", stderr: "error" };
+      if (a[0] === "volume" && a[1] === "ls") return { code: 0, stdout: "volours\n" };
+      if (a[1] === "inspect") return a.at(-1) === "cccccccccccc" ? { code: 1, stdout: "" } : { code: 0, stdout: "default\n" };
+      if (a[0] === "rm" && a.at(-1) === "bbbbbbbbbbbb") return { code: 1 };
+      if (a[0] === "volume" && a[1] === "rm") return { code: 1 };
+      return { code: 0 };
+    }]);
+    const r = await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec) }).removeWorkspace!();
+    expect(r).toEqual({ containers: 1, networks: 0, volumes: 0, left: ["2 containers", "the networks (Docker didn't list them)", "1 volume"] });
+    // the uninspectable one is never removed: it is listed under our label but unchecked (D34)
+    expect(s.calls.filter((c) => c[0] === "rm").map((c) => c.at(-1))).toEqual(["aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
+    // another namespace's or an unlabelled object is not "left": it was never ours
+    const k = script([(a) => (a[0] === "ps" ? { code: 0, stdout: "aaaaaaaaaaaa\nbbbbbbbbbbbb\n" } : a[1] === "inspect" ? { code: 0, stdout: a.at(-1) === "aaaaaaaaaaaa" ? "other\n" : "\n" } : { code: 0 })]);
+    expect(await createDockerRuntime({ workspaceId: "default", exec: withNets(k.exec) }).removeWorkspace!({ volumes: false })).toEqual({ containers: 0, networks: 0, volumes: 0 });
+  });
   it("no docker call in the runtime selects containers by name prefix", () => {
     const src = readFileSync(new URL("../../src/adapters/docker-runtime.ts", import.meta.url), "utf8");
     expect(src).not.toMatch(/name=\^/);

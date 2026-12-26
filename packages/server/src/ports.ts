@@ -613,7 +613,8 @@ export interface ContainerRuntime {
    * checked again per object (D34). Files in the data folder are not touched here. #190 [automapal-orcie-be-4]: with
    * `volumes: false` the volumes stay (uninstall --server without --purge keeps the data); 0 volumes is then reported.
    */
-  removeWorkspace?(o?: { volumes?: boolean }): Promise<{ containers: number; networks: number; volumes: number }>;
+  /** `left`, when set, names what is still there (an rm, an inspect or a network/volume list failed), e.g. "1 container". */
+  removeWorkspace?(o?: { volumes?: boolean }): Promise<{ containers: number; networks: number; volumes: number; left?: string[] }>;
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
   /**
    * D48 migration: removes containers of an older namespace (`oldNamespace`, by its label) whose every mount is inside
