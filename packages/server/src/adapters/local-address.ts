@@ -62,6 +62,21 @@ export function isReservedIp(ip: string): boolean {
   const e = embedded(g); return e ? isReservedIp(e) : false;
 }
 
+/** Loopback: 127/8 and ::1, also inside a mapped, compatible or NAT64 IPv6 form. [automapal-orcie-be-2] */
+export function isLoopbackIp(ip: string): boolean {
+  const a = v4(ip);
+  if (a) return a[0] === 127;
+  const g = groups(ip); if (!g) return false;
+  const e = embedded(g); if (e) return isLoopbackIp(e);
+  return g.slice(0, 7).every((x) => x === 0) && g[7] === 1;
+}
+/** One spelling per address (an IPv6 form carrying an IPv4 is that IPv4), to compare addresses; undefined if it is not one. */
+export function canonicalIp(ip: string): string | undefined {
+  if (v4(ip)) return v4(ip)!.join(".");
+  const g = groups(ip); if (!g) return undefined;
+  return embedded(g) ?? g.map((x) => x.toString(16)).join(":");
+}
+
 /** Checks the address an owner registered, resolving the host once. `resolve` returns the addresses of a name (injected for tests). */
 export async function checkLocalAddress(baseUrl: string, resolve: (host: string) => Promise<string[]>): Promise<LocalAddress> {
   let u: URL;

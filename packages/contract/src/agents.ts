@@ -502,7 +502,7 @@ export type McpServerRefusedCode = (typeof MCP_SERVER_REFUSED_CODES)[number];
  * `tool_failed` (a tool's result was an error; tool calls only). `sidecar_unavailable` (#642 slice 3): the agent's connector
  * sidecar is not running and could not be started. [automapal-orcie-be-2]
  */
-export const CONNECTOR_FAILED_CODES = ["vault_closed", "entry_unusable", "unreachable", "timeout", "secret_refused", "http_error", "too_large", "not_json", "no_answer", "rpc_error", "tool_failed", "sidecar_unavailable"] as const;
+export const CONNECTOR_FAILED_CODES = ["vault_closed", "entry_unusable", "unreachable", "timeout", "secret_refused", "http_error", "too_large", "not_json", "no_answer", "rpc_error", "tool_failed", "sidecar_unavailable", "private_address"] as const;
 export type ConnectorFailedCode = (typeof CONNECTOR_FAILED_CODES)[number];
 /** #642: the error codes of GET /api/local/mcp, DELETE /api/local/mcp/:server and PUT /api/agents/:id/mcp-connectors. */
 export const MCP_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "bad_name", "not_found", "connector_unknown", "tool_unknown"] as const;
@@ -519,6 +519,8 @@ export interface McpConnectorView {
    */
   readonly transport?: "http" | "stdio"; readonly command?: string; readonly args?: readonly string[];
   readonly env?: Readonly<Record<string, { readonly entry: string }>>; readonly changed?: boolean;
+  /** #1364 slice 3 [automapal-orcie-be-2]: set on a connector added in Orcie by URL (absent: found in the owner's config). */
+  readonly source?: "workspace"; readonly auth?: { readonly kind: "none" | "header" };
 }
 /**
  * #191 [automapal-orcie-be-3]: a stdio server's args as shown (GET /api/local/mcp, Refresh, the web's command line): a URL's
@@ -702,6 +704,25 @@ export interface RefreshMcpView extends McpConnectorView { readonly dropped: rea
  */
 export const REFRESH_MCP_ERROR_CODES = ["bad_name", "bad_body", "bad_folder", "bad_url", "bad_header", "connector_refused", "not_found", "secrets_needed", "header_unmapped", "vault_unavailable", "entry_not_found", "connector_failed", "agent_needed", "bad_env", "env_unmapped"] as const;
 export type RefreshMcpErrorCode = (typeof REFRESH_MCP_ERROR_CODES)[number];
+
+/**
+ * #1364 slice 3 [automapal-orcie-be-2]: a connector added in Orcie by URL (owner, second step, CSRF). Header-token auth only (no
+ * OAuth yet): `header` is the header name, `entry` the vault entry its value comes from, `bearer` sends "Bearer <secret>".
+ * POST /api/mcp-connectors {name, url, auth} lists its tools and answers 201 with a RefreshMcpView.
+ * PATCH /api/mcp-connectors/:name {url?, auth?} lists them again at the new settings; a URL at a new origin drops the stored
+ * header mapping unless `auth` is sent with it.
+ * The URL's host must not resolve to a loopback, link-local, metadata, multicast, reserved or this computer's address, nor to a
+ * private one unless the owner turned on PUT /api/settings/mcp-allow-private (400 private_address). The same check runs before
+ * every call, connecting to the checked address.
+ */
+export type McpConnectorAuth = { readonly kind: "none" } | { readonly kind: "header"; readonly header: string; readonly entry: string; readonly bearer?: boolean };
+export interface AddMcpConnectorBody { readonly name: string; readonly url: string; readonly auth: McpConnectorAuth }
+export interface PatchMcpConnectorBody { readonly url?: string; readonly auth?: McpConnectorAuth }
+/** `name_taken` (409): a connector (stored or in the owner's config) already has the name; `not_workspace` (409): PATCH on one from the config. */
+export const ADD_MCP_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_name", "bad_url", "bad_header", "name_taken", "not_found", "not_workspace", "private_address", "vault_unavailable", "entry_not_found", "connector_failed"] as const;
+export type AddMcpErrorCode = (typeof ADD_MCP_ERROR_CODES)[number];
+/** GET/PUT /api/settings/mcp-allow-private {allow}: lets workspace connectors reach RFC 1918, CGNAT and ULA addresses (never loopback, link-local or metadata). Off by default, audited. */
+export interface McpAllowPrivateView { readonly allow: boolean }
 
 /** #229: a connected agent's service sign-in as the owner sees it. Nothing else about the credential is ever shown. */
 export type ConnectorStatus = "connected" | "login expired";
