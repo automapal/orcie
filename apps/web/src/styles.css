@@ -408,7 +408,8 @@ button.activity-toggle { cursor: pointer; }
 .admin-main { display: flex; flex-direction: column; min-width: 0; }
 .admin-main.editing { flex: 1 1 100%; }
 .admin-name { font-weight: 600; overflow-wrap: anywhere; }
-.admin-sub { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.admin-sub { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; text-wrap: pretty; }
+/* #263 [automapal-orcie-fe]: "pretty" keeps a single character from ending a paragraph on a line of its own (zh-CN). */
 .admin-tag { margin-left: 6px; padding: 0 6px; font-size: 11px; font-weight: 500; border-radius: 4px; background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .admin-actions, .admin-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .admin-actions button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
@@ -969,6 +970,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 
 /* C2: pairing with other Orcies (Settings). */
 .pair-section { margin-top: 24px; }
+/* #263 [automapal-orcie-fe]: the service agent form starts a new part of Safety, so it gets the same space above as a section. */
+.connected-agents { margin-top: 24px; }
 .pair-start { display: flex; flex-direction: column; gap: 8px; max-width: 520px; }
 .pair-label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .pair-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
