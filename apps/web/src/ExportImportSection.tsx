@@ -44,6 +44,7 @@ export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFac
   onSetUpTwoFactor?: (() => void) | undefined;
 }) {
   const tr = useT();
+  const headId = useId();
   const [needs2fa, setNeeds2fa] = useState(twoFactor === false);
   const [agents, setAgents] = useState<readonly AgentView[] | undefined>(undefined);
   const fail = useCallback((e: unknown): boolean => {
@@ -60,8 +61,8 @@ export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFac
 
   if (needs2fa) {
     return (
-      <section data-testid="export-section" aria-label={tr("settings.section.export")}>
-        <h2>{tr("settings.section.export")}</h2>
+      <section data-testid="export-section" aria-labelledby={headId}>
+        <h2 id={headId}>{tr("settings.section.export")}</h2>
         <p className="admin-sub" data-testid="export-needs-2fa">{EXPORT_TEXT.needs2fa}</p>
         {/* #257 [automapal-orcie-fe]: a plain button below the note, like Skills and Connectors (was an inline link mid-sentence). */}
         {onSetUpTwoFactor ? <button type="button" data-testid="export-setup-2fa" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}
@@ -69,8 +70,8 @@ export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFac
     );
   }
   return (
-    <section data-testid="export-section" aria-label={tr("settings.section.export")}>
-      <h2>{tr("settings.section.export")}</h2>
+    <section data-testid="export-section" aria-labelledby={headId}>
+      <h2 id={headId}>{tr("settings.section.export")}</h2>
       <p className="admin-sub">{tr("settings.export.lead")}</p>
       {plain ? <p className="xi-warn xi-warn-flat" data-testid="export-needs-encrypted">{LAN_REFUSAL_TEXT.needs_encrypted_connection}</p> : <>
         <ExportCard api={api} agents={agents} fail={fail} />
@@ -163,47 +164,63 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
     finally { setBusy(false); }
   }
   async function remove() {
-    if (!view) return;
-    setBusy(true);
+    if (!view || busy) return; // #408: Delete stays focusable while busy (aria-disabled), so a second press is ignored here
+    setBusy(true); setError(undefined); // #215: a failed try's line doesn't outlive the retry
     try { await api.deleteExport(view.id); lastExport = undefined; setView(undefined); setRetire(false); focusAfter({ testid: "export-heading" }); }
     catch (e) { if (!fail(e)) { setError(t("settings.export.deleteFailed")); focusAfter({ testid: "export-delete" }); } }
     finally { setBusy(false); }
   }
+  // #215 [automapal-orcie-frontend]: the refusal line describes the control focus is sent back to (the passphrase box, Delete),
+  // so it is read there and not only once as an alert. Escape on the open form is Cancel; on the retire list it closes the list.
+  const errId = `${ids}e`;
+  const errLine = error ? <p className="error" role="alert" id={errId} data-testid="export-error">{error}</p> : null;
+  const cancel = () => { clearPass(); setError(undefined); setOpen(false); focusAfter({ testid: "export-open" }); };
   async function copySha(sha: string) {
     try { await copyText(sha); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* the hash stays on screen */ }
   }
 
   if (!open) return <div className="xi-card"><button type="button" data-testid="export-open" onClick={() => { setOpen(true); focusAfter({ testid: "export-heading" }); }}>{tr("settings.export.open")}</button></div>;
 
+  // #408: one polite status region, second child of the card in both the form and the export view, so React keeps the same
+  // node when Start swaps the form for the running export. A live region mounted together with its text is often not read;
+  // this one is already in the page, so "Packing 3 agents" and each percent reach a screen reader.
+  const status = (
+    <div role="status" data-testid="export-status">
+      {view?.state === "running" ? (
+        <div data-testid="export-running">
+          <p>{tr("settings.export.packing", { count: view.agents })}</p>
+          {view.progress
+            ? <><progress data-testid="export-progress" max={view.progress.total} value={view.progress.done} aria-label={tr("settings.export.progress")} />
+              <p className="admin-sub">{tr("settings.export.percent", { pct: Math.round((view.progress.done / view.progress.total) * 100) })}</p></>
+            : <progress aria-label={tr("settings.export.exporting")} />}
+        </div>
+      ) : null}
+    </div>
+  );
+
   if (view) {
     return (
-      <div className="xi-card" data-testid="export-card">
+      <div className="xi-card" data-testid="export-card"
+        onKeyDown={(e) => { if (e.key === "Escape" && retire && !e.defaultPrevented) { e.preventDefault(); setRetire(false); focusAfter({ testid: "export-retire" }); } }}>
         <h3 data-testid="export-heading" tabIndex={-1}>{tr("settings.export.heading")}</h3>
-        {view.state === "running" ? (
-          <div data-testid="export-running" role="status">
-            <p>{tr("settings.export.packing", { count: view.agents })}</p>
-            {view.progress
-              ? <><progress data-testid="export-progress" max={view.progress.total} value={view.progress.done} aria-label={tr("settings.export.progress")} />
-                <p className="admin-sub">{tr("settings.export.percent", { pct: Math.round((view.progress.done / view.progress.total) * 100) })}</p></>
-              : <progress aria-label={tr("settings.export.exporting")} />}
-          </div>
-        ) : view.state === "ready" ? (
+        {status}
+        {view.state === "running" ? null : view.state === "ready" ? (
           <div data-testid="export-ready">
             <p className="admin-ok">{view.bytes !== undefined ? tr("settings.export.readySize", { size: bytesText(view.bytes) }) : tr("settings.export.ready")}</p>
             <p><a className="xi-download" data-testid="export-download" href={Api.exportFilePath(view.id)} download>{tr("settings.export.download")}</a></p>
             {view.sha256 ? (
-              <p className="xi-sha">{rich(tr("settings.export.sha"), { sha: <code data-testid="export-sha">{view.sha256}</code> })}{" "}
-                <button type="button" className="link" data-testid="export-sha-copy" onClick={() => void copySha(view.sha256!)}>{tr(copied ? "common.copied" : "common.copy")}</button>
+              <p className="xi-sha">{rich(tr("settings.export.sha"), { sha: <code id={`${ids}s`} data-testid="export-sha">{view.sha256}</code> })}{" "}
+                <button type="button" className="link" data-testid="export-sha-copy" aria-describedby={`${ids}s`} onClick={() => void copySha(view.sha256!)}>{tr(copied ? "common.copied" : "common.copy")}</button>
                 {/* #394 [automapal-orcie-fe-3]: the button's own text change is not read out; this always-present line says it. */}
                 <span className="sr-only" role="status" data-testid="export-sha-status">{copied ? tr("common.copied") : ""}</span></p>
             ) : null}
             {view.expiresAt ? <p className="admin-sub">{tr("settings.export.keptUntil", { date: formatDate(view.expiresAt, { dateStyle: "medium", timeStyle: "short" }) })}</p> : null}
             <div className="xi-actions">
-              <button type="button" data-testid="export-delete" disabled={busy} onClick={() => void remove()}>{tr("settings.export.deleteNow")}</button>
-              {sent.length > 0 ? <button type="button" data-testid="export-retire" aria-expanded={retire} onClick={() => setRetire((r) => !r)}>{tr("settings.export.retire")}</button> : null}
+              <button type="button" data-testid="export-delete" aria-disabled={busy || undefined} aria-describedby={error ? errId : undefined} onClick={() => void remove()}>{tr("settings.export.deleteNow")}</button>
+              {sent.length > 0 ? <button type="button" data-testid="export-retire" aria-expanded={retire} aria-controls={`${ids}r`} onClick={() => setRetire((r) => !r)}>{tr("settings.export.retire")}</button> : null}
             </div>
             {retire ? (
-              <div className="xi-retire" data-testid="export-retire-list">
+              <div className="xi-retire" id={`${ids}r`} data-testid="export-retire-list">
                 <p className="admin-sub">{tr("settings.export.retireHow")}</p>
                 <ul>{sent.map((id) => { const a = all.find((x) => x.id === id); return a ? <li key={id}><a href={dmHref(a.dmId)}>{a.name}</a></li> : null; })}</ul>
               </div>
@@ -211,18 +228,19 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
           </div>
         ) : (
           <div data-testid="export-failed" role="alert">
-            <p className="error">{view.state === "expired" ? EXPORT_TEXT.expired : exportFailureText(view.failure)}</p>
-            <button type="button" data-testid="export-again" onClick={() => { lastExport = undefined; setView(undefined); focusAfter({ testid: "export-heading" }); }}>{tr("settings.export.startAgain")}</button>
+            <p className="error" id={`${ids}f`}>{view.state === "expired" ? EXPORT_TEXT.expired : exportFailureText(view.failure)}</p>
+            <button type="button" data-testid="export-again" aria-describedby={`${ids}f`} onClick={() => { lastExport = undefined; setView(undefined); focusAfter({ testid: "export-heading" }); }}>{tr("settings.export.startAgain")}</button>
           </div>
         )}
-        {error ? <p className="error" role="alert">{error}</p> : null}
+        {errLine}
       </div>
     );
   }
 
   return (
-    <div className="xi-card" data-testid="export-card">
+    <div className="xi-card" data-testid="export-card" onKeyDown={(e) => { if (e.key === "Escape" && !busy && !e.defaultPrevented) { e.preventDefault(); cancel(); } }}>
       <h3 data-testid="export-heading" tabIndex={-1}>{tr("settings.export.heading")}</h3>
+      {status}
       <fieldset className="xi-scope" data-testid="export-scope">
         <legend>{tr("settings.export.what")}</legend>
         <label><input type="radio" name="xi-scope" data-testid="export-scope-agents" checked={kind === "agents"} onChange={() => setKind("agents")} /> {EXPORT_TEXT.scopeAgents}</label>
@@ -237,7 +255,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
               {under(item.id).length > 0 ? <button type="button" className="link" onClick={() => setPicked((s) => new Set([...s, item.id, ...under(item.id)]))}>{tr("settings.export.tickUnder", { name: item.name })}</button> : null}
             </span>
           )} />
-          <p className="admin-sub" data-testid="export-count">{picked.size === 0 ? tr("settings.export.count.none") : picked.size > EXPORT_AGENTS_MAX ? tr("settings.export.count.tooMany", { count: picked.size, max: EXPORT_AGENTS_MAX }) : tr("settings.export.count", { count: picked.size })}</p>
+          <p className="admin-sub" data-testid="export-count" role="status">{picked.size === 0 ? tr("settings.export.count.none") : picked.size > EXPORT_AGENTS_MAX ? tr("settings.export.count.tooMany", { count: picked.size, max: EXPORT_AGENTS_MAX }) : tr("settings.export.count", { count: picked.size })}</p>
         </>
       ) : kind === "team" ? (
         // #394 [automapal-orcie-fe-3]: the count describes the list instead of being part of its name (inside the label it was
@@ -248,7 +266,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
             <option value="">{tr("settings.export.pickAgent")}</option>
             {orgOptions(all).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
           </select>
-          {root ? <span className="admin-sub" id={`${ids}tc`} data-testid="export-team-count">{tr("settings.export.teamCount", { count: team.length })}</span> : null}
+          <span role="status" id={`${ids}tc`}>{root ? <span className="admin-sub" data-testid="export-team-count">{tr("settings.export.teamCount", { count: team.length })}</span> : null}</span>
         </div>
       ) : <p className="admin-sub">{EXPORT_TEXT.workspaceNote}</p>}
 
@@ -264,7 +282,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
           were read as the field's name, and the mismatch was never tied to the box). */}
       <div className="xi-field">
         <label htmlFor={`${ids}p`}>{tr("settings.export.passphrase")}</label>
-        <input id={`${ids}p`} type="password" data-testid="export-pass" autoComplete="new-password" maxLength={PASSPHRASE_MAX * 2} value={pass} aria-describedby={error ? `${ids}pn ${ids}e` : `${ids}pn`} onChange={(e) => setPass(e.target.value)} />
+        <input id={`${ids}p`} type="password" data-testid="export-pass" autoComplete="new-password" maxLength={PASSPHRASE_MAX * 2} value={pass} aria-describedby={error ? `${ids}pn ${errId}` : `${ids}pn`} onChange={(e) => setPass(e.target.value)} />
         <span className="admin-sub" id={`${ids}pn`}>{tr("settings.export.passLength", { n: passLength(pass), min: PASSPHRASE_MIN })}</span>
       </div>
       <div className="xi-field">
@@ -274,11 +292,12 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
         {again && !match ? <span className="admin-sub" id={`${ids}am`} data-testid="export-pass-mismatch">{EXPORT_TEXT.mismatch}</span> : null}
       </div>
       <p className="admin-sub">{EXPORT_TEXT.noRecovery}</p>
-      {/* #394 [automapal-orcie-fe-3]: a refused start puts focus in the passphrase box, so the refusal describes that box. */}
-      {error ? <p className="error" role="alert" id={`${ids}e`} data-testid="export-error">{error}</p> : null}
+      {errLine}
+      {/* #408: busy, Start is aria-disabled, not disabled: a disabled button drops keyboard focus to the page while it works. */}
       <div className="xi-actions">
-        <button type="button" className="primary" data-testid="export-start" disabled={!ready} onClick={() => void start()}>{tr("settings.export.start")}</button>
-        <button type="button" onClick={() => { clearPass(); setOpen(false); focusAfter({ testid: "export-open" }); }}>{tr("common.cancel")}</button>
+        <button type="button" className="primary" data-testid="export-start"
+          disabled={!ready && !busy} aria-disabled={busy || undefined} onClick={() => void start()}>{tr("settings.export.start")}</button>
+        <button type="button" data-testid="export-cancel" onClick={cancel}>{tr("common.cancel")}</button>
       </div>
     </div>
   );
@@ -299,6 +318,8 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
   // preview's first line, the done line) or back to the control that opened the card.
   const focusAfter = useFocusAfter();
   const ids = useId();
+  const errId = `${ids}e`;
+  const described = error ? errId : undefined;
   const clearPass = useCallback(() => setPass(""), []);
   useIdleClear(pass, clearPass);
   useEffect(() => () => { clearPass(); abort.current?.(); }, [clearPass]);
@@ -317,7 +338,7 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
     finally { abort.current = undefined; }
   }
   async function preview(id: string) {
-    if (!pass) return;
+    if (!pass || busy) return;
     const passphrase = pass;
     clearPass();
     setBusy(true); setError(undefined);
@@ -331,6 +352,7 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
     finally { setBusy(false); }
   }
   async function apply(id: string) {
+    if (busy) return; // #408: Apply stays focusable while busy (aria-disabled), so a second press is ignored here
     setBusy(true); setError(undefined);
     try {
       const r = await api.applyImport(id);
@@ -356,28 +378,34 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
     if (id) await api.cancelImport(id).catch((e) => { fail(e); });
   }
 
+  const close = () => { setStep({ at: "pick" }); setOpen(false); focusAfter({ testid: "import-open" }); };
   if (!open) return <div className="xi-card"><button type="button" data-testid="import-open" onClick={() => { setOpen(true); focusAfter({ testid: "import-heading" }); }}>{tr("settings.export.importOpen")}</button></div>;
   return (
-    <div className="xi-card" data-testid="import-card">
+    // #215 [automapal-orcie-frontend]: Escape is Cancel (or Close once done), not while a request is out; the refusal line
+    // describes the control focus goes back to.
+    <div className="xi-card" data-testid="import-card"
+      onKeyDown={(e) => { if (e.key !== "Escape" || busy || e.defaultPrevented) return; e.preventDefault(); if (step.at === "done") close(); else void cancel(); }}>
       <h3 data-testid="import-heading" tabIndex={-1}>{tr("settings.export.import.heading")}</h3>
+      {/* #408: a polite status that is in the page before the upload starts (one mounted with its text is often not read). */}
+      <div role="status" data-testid="import-status">
+        {step.at === "upload" ? <><p>{tr("settings.export.import.uploading")}</p>
+          <progress data-testid="import-upload" max={step.total || 1} value={step.done} aria-label={tr("settings.export.import.uploadProgress")} />
+          <p className="admin-sub">{tr("settings.export.import.uploaded", { done: bytesText(step.done), total: bytesText(step.total) })}</p></> : null}
+      </div>
       {step.at === "pick" ? (
         <label className="xi-field">{tr("settings.export.import.file")}
-          <input type="file" data-testid="import-file" onChange={(e) => void choose(e)} />
+          <input type="file" data-testid="import-file" aria-describedby={described} onChange={(e) => void choose(e)} />
         </label>
-      ) : step.at === "upload" ? (
-        <div role="status"><p>{tr("settings.export.import.uploading")}</p>
-          <progress data-testid="import-upload" max={step.total || 1} value={step.done} aria-label={tr("settings.export.import.uploadProgress")} />
-          <p className="admin-sub">{tr("settings.export.import.uploaded", { done: bytesText(step.done), total: bytesText(step.total) })}</p></div>
-      ) : step.at === "pass" ? (
+      ) : step.at === "upload" ? null : step.at === "pass" ? (
         <form onSubmit={(e) => { e.preventDefault(); void preview(step.id); }}>
           <label className="xi-field">{tr("settings.export.import.pass")}
             {/* #394 [automapal-orcie-fe-3]: a refused passphrase (or "run the preview again") comes back to this box; the line describes it. */}
-            <input type="password" data-testid="import-pass" autoComplete="off" maxLength={PASSPHRASE_MAX * 2} value={pass} aria-describedby={error ? `${ids}e` : undefined} onChange={(e) => setPass(e.target.value)} />
+            <input type="password" data-testid="import-pass" autoComplete="off" maxLength={PASSPHRASE_MAX * 2} value={pass} aria-describedby={described} aria-invalid={error ? true : undefined} onChange={(e) => setPass(e.target.value)} />
           </label>
-          <div className="xi-actions"><button type="submit" className="primary" data-testid="import-open-preview" disabled={busy || !pass}>{tr("settings.export.import.openFile")}</button></div>
+          <div className="xi-actions"><button type="submit" className="primary" data-testid="import-open-preview" disabled={!busy && !pass} aria-disabled={busy || undefined}>{tr("settings.export.import.openFile")}</button></div>
         </form>
       ) : step.at === "preview" ? (
-        <Preview p={step.p} busy={busy} onApply={() => void apply(step.id)} />
+        <Preview p={step.p} busy={busy} describedBy={described} onApply={() => void apply(step.id)} />
       ) : (
         <div data-testid="import-done" role="status">
           <p className="admin-ok" data-testid="import-done-lead" tabIndex={-1}>{step.r.messages ? tr("settings.export.import.doneMessages", { count: step.r.agents.length, messages: step.r.messages }) : tr("settings.export.import.done", { count: step.r.agents.length })}</p>
@@ -385,14 +413,14 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
           <p className="admin-sub">{step.r.schedulesPaused ? tr("settings.export.import.pausedSchedules", { count: step.r.schedulesPaused }) : tr("settings.export.import.paused")}</p>
         </div>
       )}
-      {error ? <p className="error" role="alert" id={`${ids}e`} data-testid="import-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errId} data-testid="import-error">{error}</p> : null}
       {step.at !== "done" ? <div className="xi-actions"><button type="button" data-testid="import-cancel" onClick={() => void cancel()}>{tr("common.cancel")}</button></div>
-        : <div className="xi-actions"><button type="button" onClick={() => { setStep({ at: "pick" }); setOpen(false); focusAfter({ testid: "import-open" }); }}>{tr("settings.export.import.close")}</button></div>}
+        : <div className="xi-actions"><button type="button" data-testid="import-close" onClick={close}>{tr("settings.export.import.close")}</button></div>}
     </div>
   );
 }
 
-function Preview({ p, busy, onApply }: { p: PreviewView; busy: boolean; onApply: () => void }) {
+function Preview({ p, busy, describedBy, onApply }: { p: PreviewView; busy: boolean; describedBy: string | undefined; onApply: () => void }) {
   const tr = useT();
   const sep = tr("settings.export.preview.sep");
   const n = p.agents.length;
@@ -415,7 +443,7 @@ function Preview({ p, busy, onApply }: { p: PreviewView; busy: boolean; onApply:
       {p.rooms.length ? <ul className="xi-list">{p.rooms.map((r, i) => <li key={i} data-testid="import-room">#{r.title}<span className="admin-sub">{` · ${tr("common.agents", { count: r.agents })}`}{r.linked ? ` · ${tr("settings.export.preview.linked")}` : ""}</span></li>)}</ul> : null}
       <p className="admin-sub">{[p.vaultEntries ? tr("settings.export.preview.vault", { count: p.vaultEntries }) : "", p.people ? tr("settings.export.preview.people", { count: p.people }) : "", p.schedules ? tr("settings.export.preview.schedules", { count: p.schedules }) : ""].filter(Boolean).join(" · ")}</p>
       {p.warnings.map((w) => <p key={w} className="xi-warn xi-warn-flat" data-testid="import-warning" data-kind={w}>{WARNING_TEXT[w]}</p>)}
-      <div className="xi-actions"><button type="button" className="primary" data-testid="import-apply" disabled={busy} onClick={onApply}>{tr("settings.export.preview.apply", { count: n })}</button></div>
+      <div className="xi-actions"><button type="button" className="primary" data-testid="import-apply" aria-disabled={busy || undefined} aria-describedby={describedBy} onClick={onApply}>{tr("settings.export.preview.apply", { count: n })}</button></div>
     </div>
   );
 }
