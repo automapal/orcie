@@ -29,12 +29,12 @@ const spec = (servers: string[] = [BASE, OTHER, `${BASE.replace("/v1", "/v2")}`]
   },
 });
 
-type Seen = { method: string; url: string; headers: Record<string, string> };
+type Seen = { method: string; url: string; headers: Record<string, string>; redirect?: string };
 function fakeApi() {
   const seen: Seen[] = [];
   const state: { spec: string } = { spec: spec() };
   const fetchFn: Fetch = async (url, init) => {
-    seen.push({ method: init.method ?? "GET", url, headers: init.headers });
+    seen.push({ method: init.method ?? "GET", url, headers: init.headers, ...(init.redirect ? { redirect: init.redirect } : {}) });
     if (url === SPEC_URL) return new Response(state.spec, { headers: { "content-type": "application/json" } });
     if (url === "https://api.example/moved.json") return new Response("", { status: 302, headers: { location: "https://169.254.169.254/latest/meta-data/" } });
     if (url === "https://api.example/big.json") return new Response(" ".repeat(OPENAPI_LIMITS.specBytes + 1) + "{}", { headers: { "content-type": "application/json" } });
@@ -91,6 +91,8 @@ describe("#1409 adversarial: the OpenAPI import on main", () => {
     }
     // The metadata address in the Location header was never asked for; the private names were never contacted.
     expect(s.api.seen.map((x) => x.url).filter((u) => !u.startsWith("https://api.example/"))).toEqual([]);
+    // #1364 §10.4 row 2 [automapal-orcie-be-2]: the spec fetch refuses redirects at the fetch itself (a real fetch would follow a 302).
+    expect(s.api.seen.filter((x) => x.url.endsWith("moved.json")).map((x) => x.redirect)).toEqual(["error", "error"]);
     expect((await add(s, { url: SPEC_URL, baseUrl: BASE, ops: ["getItem"] })).status).toBe(201);
     expect((await patch(s, { url: "https://api.example/moved.json", baseUrl: BASE, ops: ["getItem"] })).body.code).toBe("connector_failed");
     expect((await patch(s, { url: "https://api.example/big.json", baseUrl: BASE, ops: ["getItem"] })).body.reason).toBe("too_large");
