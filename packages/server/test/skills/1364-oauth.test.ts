@@ -1,4 +1,4 @@
-// #1364 slice 4, part 1: the MCP OAuth module (docs/design/agent-skills-mcp.md §10.1, §10.5 item 4) against a fake authorization
+// #1364 slice 4, parts 1 and 2: the MCP OAuth module (docs/design/agent-skills-mcp.md §10.1, §10.5 item 4) against a fake authorization
 // server and a real vault: states are single use and bound, PKCE matches, refreshes are single flight, tokens never leak.
 // Author: [automapal-orcie-be].
 import { createHash } from "node:crypto";
@@ -204,12 +204,49 @@ describe("#1364 MCP OAuth: refresh", () => {
     expect(as.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("forget removes the connector's token entries", async () => {
+  it("forget removes only the entries the auth names", async () => {
     const o = oauth();
-    await signIn(o);
+    const { done } = await signIn(o);
     vault.create({ service: "other", account: "a", secret: "s3cr3t" });
-    o.forget("notes");
-    expect(vault.list().map((e) => e.service)).toEqual(["other"]);
+    const b = await signIn(o, "sess-1", "docs");
+    o.forget(done.auth);
+    expect(vault.list().map((e) => e.service).sort()).toEqual([oauthEntryName("docs", "access"), oauthEntryName("docs", "refresh"), "other"]);
+    expect(vault.secretFor(b.done.auth.accessEntry)).toBe("access-2-tok");
+    o.forget(done.auth); // twice is fine
+  });
+
+  it("never adopts an entry it didn't make: a taken name fails the sign-in and the entry keeps its secret", async () => {
+    const foreign = vault.create({ service: oauthEntryName("notes", "access").toUpperCase(), account: "someone", secret: "not-yours" }).id;
+    const o = oauth();
+    const { authorizeUrl } = o.start({ sessionKey: "s", connector: "notes", server: SERVER, client: { clientId: "c" }, resource: RESOURCE });
+    const a = as.approve(authorizeUrl);
+    await expect(o.callback({ sessionKey: "s", state: a.state, code: a.code })).rejects.toMatchObject({ code: "vault_unusable" });
+    expect(vault.secretFor(foreign)).toBe("not-yours");
+    expect(vault.list().map((e) => e.id)).toEqual([foreign]);
+  });
+
+  it("a new sign-in with prev updates the row's own entries in place", async () => {
+    const o = oauth();
+    const { done } = await signIn(o);
+    const { authorizeUrl } = o.start({ sessionKey: "s", connector: "notes", server: SERVER, client: { clientId: "orcie-client" }, resource: RESOURCE });
+    const a = as.approve(authorizeUrl);
+    const again = await o.callback({ sessionKey: "s", state: a.state, code: a.code, prev: done.auth });
+    expect(again.auth.accessEntry).toBe(done.auth.accessEntry);
+    expect(again.auth.refreshEntry).toBe(done.auth.refreshEntry);
+    expect(vault.secretFor(again.auth.accessEntry)).toBe("access-2-tok");
+    expect(vault.list()).toHaveLength(2);
+  });
+
+  it("takes a per-flow redirect URI, https or loopback http, and sends the same one in the exchange", async () => {
+    const o = createMcpOAuth({ fetch: as.fetch as never, vault, now: () => clock });
+    const base = { sessionKey: "s", connector: "notes", server: SERVER, client: { clientId: "c" }, resource: RESOURCE };
+    expect(() => o.start(base)).toThrow(expect.objectContaining({ code: "bad_endpoint" }));
+    expect(() => o.start({ ...base, redirectUri: "http://192.168.1.5:8080/api/mcp-oauth/callback" })).toThrow(expect.objectContaining({ code: "bad_endpoint" }));
+    const local = "http://127.0.0.1:4555/api/mcp-oauth/callback";
+    const a = as.approve(o.start({ ...base, redirectUri: local }).authorizeUrl);
+    expect(a.url.searchParams.get("redirect_uri")).toBe(local);
+    await o.callback({ sessionKey: "s", state: a.state, code: a.code });
+    expect(as.forms[0]!.get("redirect_uri")).toBe(local);
   });
 });
 

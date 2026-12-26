@@ -545,13 +545,51 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * ours by label, filled once by a short root run of the image itself (no network), marked when done. Returns [volume, dir] pairs.
    */
   const roVolumes = new Map<string, Promise<Array<[string, string]>>>();
-  async function ensureRoVolumes(image: string): Promise<Array<[string, string]>> {
+  /** D152 (#405): image ids a start is using right now (from its fill to its `docker run`); the sweep leaves their volumes alone. */
+  const roStarting = new Map<string, number>();
+  /** Fills and the sweep take turns, so a volume is never removed while a start is about to (re)fill or mount it. */
+  let roLock: Promise<unknown> = Promise.resolve();
+  const roLocked = <T>(f: () => Promise<T>): Promise<T> => { const r = roLock.then(f, f); roLock = r.catch(() => undefined); return r; };
+  /**
+   * D152 (#405): runs `f` with this image's read-only volumes ready, after removing ours (by label, re-read per volume: D34) for
+   * other image ids that no container uses. `docker volume rm` without --force refuses a volume a container still has (running or
+   * stopped): that one stays, not an error. Unlabelled volumes and another workspace's are never listed or touched. Best effort: a
+   * failed sweep never fails the start.
+   */
+  async function withRoVolumes<T>(image: string, f: (vols: Array<[string, string]>) => Promise<T>): Promise<T> {
     const idr = await must(["image", "inspect", "--format", "{{.Id}}", image]);
     const id = idr.stdout.trim().replace(/^sha256:/, "").slice(0, 12);
     if (!/^[a-f0-9]{3,12}$/.test(id)) throw new Error("container runtime refused: unexpected image id");
+    roStarting.set(id, (roStarting.get(id) ?? 0) + 1);
+    try {
+      const vols = await ensureRoVolumes(id, image);
+      try { await sweepRoVolumes(id); } catch { /* best effort */ }
+      return await f(vols);
+    } finally {
+      const n = (roStarting.get(id) ?? 1) - 1;
+      if (n > 0) roStarting.set(id, n); else roStarting.delete(id);
+    }
+  }
+  async function sweepRoVolumes(current: string): Promise<void> {
+    const ls = await exec(["volume", "ls", "--filter", `label=${label}`, "--format", "{{.Name}}"]);
+    if (ls.code !== 0) return;
+    for (const v of ls.stdout.split("\n").map((x) => x.trim())) {
+      const m = /^orcie-ro-([a-f0-9]{3,12})-\d+$/.exec(v);
+      if (!m || m[1] === current) continue;
+      const id = m[1]!;
+      await roLocked(async () => {
+        if (roStarting.has(id)) return;
+        const r = await exec(["volume", "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, v]);
+        if (r.code !== 0 || r.stdout.trim() !== opts.workspaceId) return; // D34: not ours, never touched
+        roVolumes.delete(id); // the next start with that image fills again
+        await exec(["volume", "rm", v]); // in use: refused, stays
+      });
+    }
+  }
+  async function ensureRoVolumes(id: string, image: string): Promise<Array<[string, string]>> {
     let p = roVolumes.get(id);
     if (!p) {
-      p = (async () => {
+      p = roLocked(async () => {
         const vols = SUDO_RO_DIRS.map((d, i) => [`orcie-ro-${id}-${i}`, d] as [string, string]);
         for (const [v] of vols) {
           const r = await exec(["volume", "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, v]);
@@ -566,7 +604,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         if (run.code !== 0) throw new Error(`container runtime failed: run (${run.stderr.trim().split("\n")[0] ?? ""})`);
         const present = new Set(run.stdout.split("\n").map((x) => x.trim()).filter((x) => /^\d+$/.test(x)).map(Number));
         return vols.filter((_, i) => present.has(i));
-      })();
+      });
       roVolumes.set(id, p);
       p.catch(() => roVolumes.delete(id));
     }
@@ -1053,7 +1091,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
         // ORCIE_RUN_ID: this start's id, for the readiness wait; outside the env label, so it never forces a recreate.
         writeFileSync(envFile, Object.entries({ ...spec.env, ORCIE_RUN_ID: runId }).map(([k, v]) => `${k}=${v}\n`).join(""), { mode: 0o600 });
         chmodSync(envFile, 0o600);
-        await must([
+        const hostBlockMount = block ? ["--env", "ORCIE_HOST_BLOCK=1", "--mount", `type=volume,src=${await ensureHostBlockVolume(spec.agentId, true)},dst=${HOST_BLOCK_DIR},readonly`] : [];
+        const run = (ro: Array<[string, string]> | undefined) => must([
           // --init (D39 rule 3): the agent service is the main process under Docker's init; if it dies the container ends, and the
           // service's end-of-turn sweep only runs under that init.
           "run", "--detach", "--init", ...LOG_LIMIT, "--name", name, "--label", label, "--label", `${ENV_LABEL}=${envHmac}`, "--label", `${DISK_LABEL}=${diskWant(spec.disk)}`, "--label", `${SUDO_LABEL}=${sudoWant}`, "--env-file", envFile,
@@ -1072,12 +1111,14 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
           // (no SYS_ADMIN, D152).
           "--label", `${SKILLS_LABEL}=${skillsWant}`,
           ...(spec.skills ? ["--mount", `type=bind,src=${spec.skills.dir},dst=${SKILLS_MOUNT},readonly`] : []),
-          ...(block ? ["--env", "ORCIE_HOST_BLOCK=1", "--mount", `type=volume,src=${await ensureHostBlockVolume(spec.agentId, true)},dst=${HOST_BLOCK_DIR},readonly`] : []),
+          ...hostBlockMount,
           // D152: a sudo container's Orcie files are read-only (root can't remount: no SYS_ADMIN), and git reads its system config from there.
-          ...(spec.sudo === true ? [...(await ensureRoVolumes(spec.image)).flatMap(([v, d]) => ["--mount", `type=volume,src=${v},dst=${d},readonly`]), "--env", `GIT_CONFIG_SYSTEM=${SUDO_GITCONFIG}`] : []),
+          ...(ro ? [...ro.flatMap(([v, d]) => ["--mount", `type=volume,src=${v},dst=${d},readonly`]), "--env", `GIT_CONFIG_SYSTEM=${SUDO_GITCONFIG}`] : []),
           ...restartFor(spec.disk, restartNo),
           "--", spec.image,
         ]);
+        // #405: the image's ro volumes stay marked in use until this run has mounted them.
+        await (spec.sudo === true ? withRoVolumes(spec.image, run) : run(undefined));
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

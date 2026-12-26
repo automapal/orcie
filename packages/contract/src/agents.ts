@@ -502,7 +502,7 @@ export type McpServerRefusedCode = (typeof MCP_SERVER_REFUSED_CODES)[number];
  * `tool_failed` (a tool's result was an error; tool calls only). `sidecar_unavailable` (#642 slice 3): the agent's connector
  * sidecar is not running and could not be started. [automapal-orcie-be-2]
  */
-export const CONNECTOR_FAILED_CODES = ["vault_closed", "entry_unusable", "unreachable", "timeout", "secret_refused", "http_error", "too_large", "not_json", "no_answer", "rpc_error", "tool_failed", "sidecar_unavailable", "private_address"] as const;
+export const CONNECTOR_FAILED_CODES = ["vault_closed", "entry_unusable", "unreachable", "timeout", "secret_refused", "http_error", "too_large", "not_json", "no_answer", "rpc_error", "tool_failed", "sidecar_unavailable", "private_address", "needs_sign_in"] as const;
 export type ConnectorFailedCode = (typeof CONNECTOR_FAILED_CODES)[number];
 /** #642: the error codes of GET /api/local/mcp, DELETE /api/local/mcp/:server and PUT /api/agents/:id/mcp-connectors. */
 export const MCP_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_folder", "bad_name", "not_found", "connector_unknown", "tool_unknown", "person_unknown"] as const;
@@ -550,7 +550,7 @@ export interface McpConnectorView {
   readonly transport?: "http" | "stdio"; readonly command?: string; readonly args?: readonly string[];
   readonly env?: Readonly<Record<string, { readonly entry: string }>>; readonly changed?: boolean;
   /** #1364 slice 3 [automapal-orcie-be-2]: set on a connector added in Orcie by URL (absent: found in the owner's config). */
-  readonly source?: "workspace"; readonly auth?: { readonly kind: "none" | "header" };
+  readonly source?: "workspace" | "openapi"; readonly auth?: { readonly kind: "none" | "header" | "oauth" };
   /**
    * #1364 slice 6a [automapal-orcie-be-2]: a workspace connector's URL as shown, so Edit can prefill it. Its query, fragment and
    * token-like path segments read ARG_HIDDEN (hideArgSecrets), so send `url` in PATCH only when the owner changed it.
@@ -741,13 +741,14 @@ export interface RefreshMcpView extends McpConnectorView { readonly dropped: rea
  * A local (stdio) server [automapal-orcie-be-2]: `agent_needed` (400) no agentId was sent; `bad_env` (400) a mapped name is not
  * one the server reads; `env_unmapped` (409, with `env`) an env value has no vault entry; `secrets_needed` (409) the pin changed
  * and no `secrets` were sent.
+ * `is_openapi` (409) [automapal-orcie-be-4]: a connector imported from a spec has no tool list to fetch: re-import it with PATCH.
  */
-export const REFRESH_MCP_ERROR_CODES = ["bad_name", "bad_body", "bad_folder", "bad_url", "bad_header", "connector_refused", "not_found", "secrets_needed", "header_unmapped", "vault_unavailable", "entry_not_found", "connector_failed", "agent_needed", "bad_env", "env_unmapped"] as const;
+export const REFRESH_MCP_ERROR_CODES = ["bad_name", "bad_body", "bad_folder", "bad_url", "bad_header", "connector_refused", "not_found", "secrets_needed", "header_unmapped", "vault_unavailable", "entry_not_found", "connector_failed", "agent_needed", "bad_env", "env_unmapped", "is_openapi"] as const;
 export type RefreshMcpErrorCode = (typeof REFRESH_MCP_ERROR_CODES)[number];
 
 /**
- * #1364 slice 3 [automapal-orcie-be-2]: a connector added in Orcie by URL (owner, second step, CSRF). Header-token auth only (no
- * OAuth yet): `header` is the header name, `entry` the vault entry its value comes from, `bearer` sends "Bearer <secret>".
+ * #1364 slice 3 [automapal-orcie-be-2]: a connector added in Orcie by URL (owner, second step, CSRF). Header-token auth here (OAuth:
+ * POST /api/mcp-oauth/start below): `header` is the header name, `entry` the vault entry its value comes from, `bearer` sends "Bearer <secret>".
  * POST /api/mcp-connectors {name, url, auth} lists its tools and answers 201 with a RefreshMcpView.
  * PATCH /api/mcp-connectors/:name {url?, auth?} lists them again at the new settings; a URL at a new origin drops the stored
  * header mapping unless `auth` is sent with it.
@@ -756,10 +757,67 @@ export type RefreshMcpErrorCode = (typeof REFRESH_MCP_ERROR_CODES)[number];
  * every call, connecting to the checked address.
  */
 export type McpConnectorAuth = { readonly kind: "none" } | { readonly kind: "header"; readonly header: string; readonly entry: string; readonly bearer?: boolean };
+/**
+ * #1364 slice 4 [automapal-orcie-be] (design §10.1 "OAuth"): sign a workspace connector in with OAuth 2.1 + PKCE. Owner, second step.
+ * POST /api/mcp-oauth/start {name, url, clientId, clientSecretEntry?, scopes?} reads the authorization server's RFC 8414 metadata at
+ * the URL's origin (the same private-address check as a connector call) and answers {authorizeUrl}: open it in a new tab. The
+ * authorization server sends the browser to GET /api/mcp-oauth/callback, which keeps the code for 10 minutes and redirects to
+ * /settings?mcp_oauth=back (or ?mcp_oauth=error). The page then sends POST /api/mcp-oauth/complete {state} from the same session,
+ * which stores the tokens as vault entries (never granted to an agent), lists the tools and answers a RefreshMcpView (201 for a new
+ * connector, 200 for a new sign-in). `clientSecretEntry` is a vault entry id, never the secret.
+ */
+export interface StartMcpOAuthBody { readonly name: string; readonly url: string; readonly clientId: string; readonly clientSecretEntry?: string; readonly scopes?: readonly string[] }
+export interface StartMcpOAuthView { readonly authorizeUrl: string }
+export interface CompleteMcpOAuthBody { readonly state: string }
+/**
+ * `bad_metadata` (502): no usable metadata at the URL's origin (missing, another issuer, no S256). `bad_state` (400): the state is
+ * unknown, used, expired or from another session. `issuer_mismatch` (400), `exchange_failed` / `bad_token_answer` (502): the
+ * authorization server's answer. `vault_unusable` (409): the tokens can't be stored (e.g. an entry with the name exists already). `needs_sign_in` (502): the new token was refused.
+ */
+export const MCP_OAUTH_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_name", "bad_url", "bad_request", "bad_endpoint", "name_taken", "not_workspace", "private_address", "vault_unavailable", "entry_not_found",
+  "bad_metadata", "bad_state", "issuer_mismatch", "exchange_failed", "bad_token_answer", "vault_unusable", "needs_sign_in", "connector_failed"] as const;
+export type McpOAuthRouteErrorCode = (typeof MCP_OAUTH_ERROR_CODES)[number];
 export interface AddMcpConnectorBody { readonly name: string; readonly url: string; readonly auth: McpConnectorAuth }
-export interface PatchMcpConnectorBody { readonly url?: string; readonly auth?: McpConnectorAuth }
-/** `name_taken` (409): a connector (stored or in the owner's config) already has the name; `not_workspace` (409): PATCH on one from the config. */
-export const ADD_MCP_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_name", "bad_url", "bad_header", "name_taken", "not_found", "not_workspace", "private_address", "vault_unavailable", "entry_not_found", "connector_failed"] as const;
+/**
+ * #1364 slice 5 [automapal-orcie-be-4]: a connector imported from an OpenAPI spec (docs/design/agent-skills-mcp.md §10.3).
+ * `spec` is the spec text (JSON, at most 2 MB) or `url` an https address it is fetched from under the same rules as a connector
+ * URL (no private address, no redirects, 2 MB cap). `baseUrl` must be one of the spec's usable `servers[]`, and `ops` are the
+ * tool names (from POST /api/mcp-connectors/openapi/parse) the agent may call. Only the spec's hash, the base URL and the picked
+ * operations are stored, never the spec.
+ */
+export interface McpOpenApiImport { readonly spec?: string; readonly url?: string; readonly baseUrl: string; readonly ops: readonly string[] }
+export interface AddMcpOpenApiConnectorBody { readonly name: string; readonly openapi: McpOpenApiImport; readonly auth: McpConnectorAuth }
+/** `openapi` is only for a connector imported from a spec: a re-import, answered with an OpenApiImportView. */
+export interface PatchMcpConnectorBody { readonly url?: string; readonly auth?: McpConnectorAuth; readonly openapi?: McpOpenApiImport }
+/** POST /api/mcp-connectors/openapi/parse (owner, second step, CSRF): exactly one of `spec` or `url`. It stores nothing. */
+export interface OpenApiParseBody { readonly spec?: string; readonly url?: string }
+/** A parsed operation: `dropped` are the params no agent may set (an auth header, a cookie, a query API key). */
+export interface OpenApiOperationView {
+  readonly tool: string; readonly method: string; readonly path: string; readonly label: string; readonly description?: string;
+  readonly dropped: readonly { readonly name: string; readonly in: string; readonly reason: string }[];
+  /** Set when the operation cannot be picked (for example a body that is not JSON). */
+  readonly unsupported?: string;
+}
+export interface OpenApiParseView {
+  readonly title: string; readonly version: string; readonly specHash: string;
+  readonly servers: readonly { readonly url: string; readonly usable: boolean; readonly reason?: string }[];
+  readonly operations: readonly OpenApiOperationView[];
+  /** Query params the spec names as API keys: dropped from every operation (use header auth). */
+  readonly queryApiKeys: readonly string[];
+}
+/** A re-import's changes per tool: a `changed` or `removed` one is unticked for every agent, an `added` one starts unticked. */
+export interface OpenApiImportDiff {
+  readonly added: number; readonly removed: number; readonly changed: number; readonly unchanged: number;
+  readonly ops: readonly { readonly tool: string; readonly change: "added" | "removed" | "changed" | "unchanged"; readonly label: string; readonly ticked: boolean; readonly fields?: readonly string[] }[];
+}
+export interface OpenApiImportView extends RefreshMcpView { readonly diff?: OpenApiImportDiff }
+/**
+ * `name_taken` (409): a connector (stored or in the owner's config) already has the name; `not_workspace` (409): PATCH on one from the config.
+ * #1364 slice 5: `bad_spec` (400, `reason` is the parse error), `bad_base_url` (400) the base URL is not one of the spec's usable
+ * servers, `bad_ops` (400, `reason`) an op is unknown, unsupported or too many are picked, `not_openapi` (409) `openapi` on a
+ * PATCH of a connector added by URL (or `url` on one imported from a spec).
+ */
+export const ADD_MCP_ERROR_CODES = ["2fa_setup_required", "bad_body", "bad_name", "bad_url", "bad_header", "name_taken", "not_found", "not_workspace", "private_address", "vault_unavailable", "entry_not_found", "connector_failed", "bad_spec", "bad_base_url", "bad_ops", "not_openapi"] as const;
 export type AddMcpErrorCode = (typeof ADD_MCP_ERROR_CODES)[number];
 /** GET/PUT /api/settings/mcp-allow-private {allow}: lets workspace connectors reach RFC 1918, CGNAT and ULA addresses (never loopback, link-local or metadata). Off by default, audited. */
 export interface McpAllowPrivateView { readonly allow: boolean }
