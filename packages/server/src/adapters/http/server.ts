@@ -2757,6 +2757,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     "POST /api/agents/:id/browser/decline", "POST /api/agents/:id/browser/downloads/clear", "POST /api/agents/:id/browser/release", "POST /api/agents/:id/browser/restart",
     "POST /api/agents/:id/browser/take", "POST /api/agents/:id/browser/type",
   ]);
+  /** #1780: the agent browser routes (the live view among them). Who reaches them for an agent: `browserAllowed`. */
+  const BROWSER_AGENT_ROUTES = new Set([...SCOPED_AGENT_ROUTES].filter((k) => k.includes("/api/agents/:id/browser")));
+  /**
+   * #1780: may this person use an agent's browser (view, take, type, hand back, downloads)? A full owner: any agent. A scoped
+   * owner (D153): an in-scope agent. An approved member (D125): an agent that reports to them. Nobody else. Read fresh each call.
+   */
+  const browserAllowed = (p: { id: string; role: string }, agentId: string): boolean => {
+    if (p.role === "owner") { const sc = scopeOf(p); return !sc || scopeSet(sc).has(agentId); }
+    return p.role === "member" && managedBy(p.id).includes(agentId);
+  };
   /** D153: conversation routes a scoped owner reaches for a conversation they see. Peers, mirrors, relaxed mode and hire plans stay full-owner only. */
   const SCOPED_CONVERSATION_ROUTES = new Set([
     "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "POST /api/conversations/:id/messages", "DELETE /api/conversations/:id/messages/:seq",
@@ -3286,7 +3296,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
             || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
             || (method === "PATCH" && pat === "/api/org/agents/:id") || (method === "POST" && pat === "/api/org/agents"));
-          if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          // #1780: a member uses the browser of an agent that reports to them (D125); any other browser route is refused and audited.
+          const browserRoute = !!hit && BROWSER_AGENT_ROUTES.has(`${method} ${pat}`);
+          const browserOk = browserRoute && browserAllowed(session.person, hit!.params["id"] ?? "");
+          if (browserRoute && !browserOk) audit.record({ kind: "owner.refused", detail: `${method} ${pat} (out of scope)` }, clock.now());
+          if (!(memberRoute && (memberOk || browserOk))) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
       // Public listener and home network: two-step sign-in is required, and enrolling happens only on this computer's own page.
@@ -7542,15 +7556,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (req.headers.origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${hostHeader}`)) return refuseUpgrade(sock, 403);
       const session = sessionOf(req);
       if (!session) return refuseUpgrade(sock, 401);
-      if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
-      if (!session.passed && (twofa.required() || pub || ts)) return refuseUpgrade(sock, 403); // the public address and the tailnet always ask; the home network asks once two-step is set up (twofa.required()), and not before it (owner's decision, D136)
-      // D153: the live view is an agent route like the browser's HTTP ones, so a scoped owner sees only its scope's agents. A view
-      // of an agent outside it gets what a missing agent gets, and is audited like scopedGate's refusals.
-      const usc = scopeOf(session.person);
-      if (usc && !scopeSet(usc).has(m[1]!)) {
-        audit.record({ kind: "owner.refused", detail: "GET /api/agents/:id/browser/live (out of scope)" }, clock.now());
-        return refuseUpgrade(sock, 404);
-      }
+      const owner = session.person.role === "owner";
+      // D153 + #1780: the live view is an agent route like the browser's HTTP ones: a scoped owner sees only its scope's agents and
+      // a member only the agents that report to them (browserAllowed). Any other view gets what a missing agent gets, audited.
+      const refused = () => { audit.record({ kind: "owner.refused", detail: "GET /api/agents/:id/browser/live (out of scope)" }, clock.now()); return refuseUpgrade(sock, 404); };
+      if (!owner && (session.person.state !== "approved" || !browserAllowed(session.person, m[1]!))) return refused();
+      // An owner: the public address and the tailnet always ask; the home network asks once two-step is set up (twofa.required()),
+      // and not before it (owner's decision, D136). A member: what its HTTP routes ask (a second factor only under passwordSecondFactor).
+      if (!session.passed && (owner ? twofa.required() || pub || ts : pub && opts.passwordSecondFactor === true && passwords.has(session.person.id))) return refuseUpgrade(sock, 403);
+      if (owner && !browserAllowed(session.person, m[1]!)) return refused();
       const a = store.agent(m[1]!);
       if (!a || noBox(a)) return refuseUpgrade(sock, 404);
       if (!browserAvailable || !a.browser || !opts.containers || opts.containers.hasBrowser?.(a.id) === false) return refuseUpgrade(sock, 409);
@@ -7572,9 +7586,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         checking = true;
         void (async () => {
           const s = sessions.get(session.key), p = s ? people.get(s.personId) : undefined, now = store.agent(a.id);
-          if (!s || !p || p.state === "disabled" || p.role !== "owner" || !now?.browser) return ws.close(1008);
-          const sc = scopeOf(p); // D153: the scope narrowed or the agent moved out of it while the view was open
-          if (sc && !scopeSet(sc).has(a.id)) return ws.close(1008);
+          if (!s || !p || p.state === "disabled" || !now?.browser) return ws.close(1008);
+          // D153 / #1780: the scope narrowed, the agent moved out of it or stopped reporting to the member, or the role changed
+          if (p.role !== session.person.role || !browserAllowed(p, a.id)) return ws.close(1008);
           const fresh = browserStateOf(await opts.containers!.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
           if (fresh) noteBrowserState(a.id, fresh);
           else setHolder(a.id, "agent"); // no answer: fail closed, input is dropped until the sidecar says otherwise
