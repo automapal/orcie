@@ -78,6 +78,9 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   // by the current-step line, and Retry is named for its provider ("Retry setting up OpenAI"), not one of several bare "Retry"s.
   const hintId = useId();
   const currentId = useId();
+  // #459 [automapal-orcie-fe-4]: the steps list is named by the block's heading, and the bar is described by the long-step hint too.
+  const headId = useId();
+  const longId = useId();
   const uiState: ProviderSetupState = progress?.state ?? (requestError !== undefined ? "failed" : "idle");
 
   // The server's provider list only says "missing"; the row label follows what this block is actually doing.
@@ -222,12 +225,12 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
   // current-step status wasn't read out while it built.
   return (
     <div className="provider-setup" data-testid={`provider-setup-${provider.id}`}>
-      <p className="provider-setup-head" tabIndex={-1} data-testid={`provider-setup-head-${provider.id}`}><strong>{tr("settings.providers.setup.heading", { name })}</strong></p>
-      <progress data-testid={`provider-setup-bar-${provider.id}`} max={100} value={pct} aria-label={tr("settings.providers.setup.progress", { name })} aria-describedby={currentId} />
+      <p className="provider-setup-head" tabIndex={-1} data-testid={`provider-setup-head-${provider.id}`}><strong id={headId}>{tr("settings.providers.setup.heading", { name })}</strong></p>
+      <progress data-testid={`provider-setup-bar-${provider.id}`} max={100} value={pct} aria-label={tr("settings.providers.setup.progress", { name })} aria-describedby={longStep && !failed ? `${currentId} ${longId}` : currentId} />
       <p className="provider-setup-current" id={currentId} data-testid={`provider-setup-current-${provider.id}`} role={progress.state === "building" ? "status" : undefined}>
         {tr("settings.providers.setup.current", { n: currentIndex + 1, total: steps.length, step: stepWords(steps[currentIndex] ?? "", name, tr), pct })}
       </p>
-      <ol className="provider-setup-steps" data-testid={`provider-setup-steps-${provider.id}`}>
+      <ol className="provider-setup-steps" aria-labelledby={headId} data-testid={`provider-setup-steps-${provider.id}`}>
         {steps.map((id, i) => {
           const st = stepStateOf(progress, i);
           return (
@@ -239,7 +242,7 @@ export function ProviderSetup({ api, provider, name: displayName, live, onDone, 
           );
         })}
       </ol>
-      {longStep && !failed ? <p className="admin-sub provider-setup-hint" data-testid={`provider-setup-hint-${provider.id}`}>{tr("settings.providers.setup.longStep")}</p> : null}
+      {longStep && !failed ? <p className="admin-sub provider-setup-hint" id={longId} data-testid={`provider-setup-hint-${provider.id}`}>{tr("settings.providers.setup.longStep")}</p> : null}
       {failed ? (
         <div className="provider-setup-failed" data-testid={`provider-setup-error-${provider.id}`}>
           <div className="provider-setup-why" role="alert" id={whyId}>

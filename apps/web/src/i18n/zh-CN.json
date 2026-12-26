@@ -1411,6 +1411,8 @@
  "settings.sharedName.placeholder": "你自己的名字",
  "settings.sharedName.save": "保存",
  "settings.sharedName.clear": "清除",
+ "settings.sharedName.saving": "正在保存…",
+ "settings.sharedName.clearing": "正在清除…",
  "settings.lan.heading": "家庭网络",
  "settings.lan.off": "关闭。只有这台电脑（以及已设置的加密地址）可以访问 Orcie。",
  "settings.lan.on": "开启。你家庭网络中的设备可以通过以下地址打开 Orcie：",
