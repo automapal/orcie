@@ -1290,6 +1290,10 @@ export class Api {
   private readonly doFetch: typeof fetch;
   private readonly onSignedOut: () => void;
   private csrf: string | undefined;
+  memberRoles: "admin" | "member" | undefined;
+  async roleTools<T>(body?: unknown, path = "/api/member-roles", method: "POST" | "PATCH" = "POST"): Promise<T> {
+    return this.call<T>(body === undefined ? "GET" : method, path, body);
+  }
 
   constructor(opts: ApiOptions = {}) {
     this.doFetch = opts.fetch ?? ((...a) => fetch(...a));
@@ -1385,6 +1389,8 @@ export class Api {
   async session(): Promise<SessionBody> {
     const s = await this.call<SessionBody>("GET", "/api/session");
     this.csrf = s.csrfToken;
+    const tool = (s as { memberRoles?: unknown }).memberRoles;
+    this.memberRoles = tool === "admin" || tool === "member" ? tool : undefined;
     this.publicAddress = (s as { publicAddress?: unknown }).publicAddress === true;
     // D136: the listener this page came in on. Only a literal "lan" counts; the page's own URL check stays as the fallback.
     const via = (s as { via?: unknown }).via;

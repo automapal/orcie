@@ -30,6 +30,7 @@ import { ARG_HIDDEN, argSecretValues, BUNDLE_MAX_BYTES, hideArgSecrets, USAGE_RA
 import { pairingFingerprint, ROOM_NOTE_MAX } from "@orcie/contract";
 import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
+import { openMemberRoles } from "../member-roles.js";
 import { gatewayIdentity, type Gateway } from "./member-gateway.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -211,6 +212,7 @@ export interface ProviderKeys {
 
 export interface ServerOptions {
   readonly memberGateways?: Gateway[];
+  readonly memberRoles?: boolean;
   readonly port: number;
   /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
   readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
@@ -1488,6 +1490,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    */
   const holdsVaultSecret = (text: string) => (vault?.redactionSecrets("") ?? []).some((v) => text.includes(v.secret));
   const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
+  const rolePolicy = opts.memberRoles ? openMemberRoles(opts.dataDir, workspaceId) : undefined;
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
   const passwords = openSqlitePasswords(opts.dataDir, workspaceId);
@@ -2608,6 +2611,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   router.recover(); // G4: turns a restart interrupted are retried (at most twice) or given up with a notice
   const registry = createRouteRegistry();
   for (const p of M1_ROUTES) registry.register(p);
+  if (rolePolicy) {
+    registry.register({ method: "GET", pattern: "/api/member-roles", access: "viewer" });
+    registry.register({ method: "POST", pattern: "/api/member-roles", access: "member" });
+  }
   registry.register(LOCAL_SIGNIN);
   registry.register(MINT_LINK);
   registry.register(LISTENERS);
@@ -2840,8 +2847,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!issuer?.login || lease.until <= clock.now().getTime() || !p || p.role !== "member" ||
         p.state !== "approved" || p.googleSub || passwords.has(p.id) || memberTwofa(p.id, p.id).enrolled()) return false;
     const grants = people.grants(p.id);
-    return !grants.agents.length && grants.rooms.length > 0 &&
-      grants.rooms.every(r => issuer.rooms.includes(r) && lease.rooms.includes(r));
+    // Extra native grants are a separate sign-in trust decision. Messaging stays bound to issuer.rooms.
+    const native = issuer.nativeGrants === true;
+    return (native || !grants.agents.length) && grants.rooms.some(r => issuer.rooms.includes(r) && lease.rooms.includes(r)) &&
+      grants.rooms.every(r => issuer.rooms.includes(r) ? lease.rooms.includes(r) : native);
   };
   const sessionOf = (req: IncomingMessage) => {
     const t = cookieToken(req);
@@ -3000,6 +3009,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (!mp) continue;
         if (!ok.has(mp)) ok.set(mp, managerPersonOk(mp));
         if (!ok.get(mp)) continue;
+        if (rolePolicy?.custom(mp) && !rolePolicy.allows(mp, a.hiredBy === mp ? "own" : "assigned")) continue;
         const list = out.get(mp) ?? [];
         if (!list.includes(a.id)) list.push(a.id);
         out.set(mp, list);
@@ -3245,7 +3255,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const ok = people.setAccess(personId, a);
     if (ok) {
       for (const g of a.agents) if (!before.has(g)) { if (grantableAgent(g)) store.ensureMemberDm(g, personId); audit.record({ kind: "member_dm.granted", detail: `${personId}: ${g}` }, clock.now()); } // the DM exists as soon as the grant does
-      for (const g of before) if (!a.agents.includes(g)) audit.record({ kind: "member_dm.revoked", detail: `${personId}: ${g}` }, clock.now());
+      for (const g of before) if (!a.agents.includes(g)) { rolePolicy?.forget(g, personId); audit.record({ kind: "member_dm.revoked", detail: `${personId}: ${g}` }, clock.now()); }
     }
     return ok;
   };
@@ -3749,7 +3759,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
           // GAPS 149: and reading a file (GET only; upload is an owner route), which answers 404 unless the file's room is granted.
-          const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id" || pat === "/api/requests" || MEMBER_READ_LISTS.has(pat ?? "")))
+          const memberOk = !!hit && ((!!rolePolicy && pat === "/api/member-roles" && session.person.role === "member") || (method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id" || pat === "/api/requests" || MEMBER_READ_LISTS.has(pat ?? "")))
             || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
             // #1317: the requests of a managed agent; the handler filters the list and checks the agent and the kind.
             || (method === "POST" && (pat === "/api/requests/:id/answer" || pat === "/api/requests/:id/snooze" || pat === "/api/requests/:id/dismiss"))
@@ -4613,6 +4623,102 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         // D125: the caller's managed agents, as a manager sees them (ManagedAgentView): nothing owner-only. Everyone else, the owner
         // included, gets an empty list, never a 404, so a manager and a non-manager look alike from outside.
+        case "GET /api/member-roles":
+        case "POST /api/member-roles": {
+          if (!local || !rolePolicy || !session || delegated) return notFound(res);
+          res.setHeader("Cache-Control", "no-store");
+          const body = method === "POST" ? await readJson(req) : { ok: true as const, value: {} };
+          if (!body.ok || !body.value || typeof body.value !== "object" || Array.isArray(body.value)) return send(res, 400, { error: "invalid" });
+          const b = body.value as Record<string, unknown>;
+          const me = people.get(session.person.id);
+          if (!me || me.state !== "approved") return notFound(res);
+          const members = people.list().filter(p => p.role === "member" && p.state === "approved");
+          if (isFirstOwner(me)) {
+            if (method === "POST") {
+              const before = managedMap();
+              const outcome = rolePolicy.change(b, members.map(p => p.id));
+              if (outcome !== "ok") return send(res, outcome === "invalid" ? 400 : 409, { error: outcome, code: outcome });
+              reconcileManagers(before);
+              audit.record({ kind: "person.access", detail: "roles " + String(b["op"]) + " v" + rolePolicy.snapshot().version +
+                (b["op"] === "assign" ? " " + String(b["personId"]) : "") + " " + String(b["id"]) }, clock.now());
+            }
+            const { roles, version, defaultId } = rolePolicy.snapshot();
+            return send(res, 200, { roles, version, defaultId, people: members.map(p => ({
+              id: p.id, name: p.displayName, roleId: rolePolicy.idFor(p.id), writable: p.canSend,
+            })) });
+          }
+          const preset = rolePolicy.role(me.id);
+          if (!preset || me.role !== "member") return notFound(res);
+          const mine = store.agents().filter(a => a.hiredBy === me.id && grantableAgent(a.id) &&
+            (a.providerId === EXTERNAL_PROVIDER || a.org.managerPerson === me.id || managedBy(me.id).includes(a.id)));
+          const mayShare = rolePolicy.allows(me.id, "share");
+          if (method === "GET") {
+            const recipients = mayShare && canPost(me) ? members.filter(p => p.id !== me.id) : [];
+            return send(res, 200, {
+              role: preset, writable: canPost(me),
+              people: recipients.map(p => ({ id: p.id, name: p.displayName })),
+              agents: mine.map(a => ({ id: a.id, name: a.name, external: a.providerId === EXTERNAL_PROVIDER,
+                shared: recipients.filter(p => rolePolicy.sharedBy(a.id, p.id, me.id)).map(p => p.id),
+                granted: recipients.filter(p => memberDmGranted(p, a.id)).map(p => p.id) })),
+              managed: managedBy(me.id).map(aid => ({ id: aid, name: store.agent(aid)!.name })),
+            });
+          }
+          if (!canPost(me)) return send(res, 403, { error: "cannot_send", code: "cannot_send" });
+          const op = b["op"];
+          if (op === "room" && rolePolicy.allows(me.id, "room")) {
+            const room = parseCreateRoom({ title: b["title"], agentIds: b["agentIds"] });
+            if (!room.ok) return send(res, 400, { error: room.error });
+            const allowed = new Set([...managedBy(me.id), ...mine.map(a => a.id)]);
+            if (room.value.agentIds.some(a => !allowed.has(a) || !memberDmGranted(me, a))) return notFound(res);
+            const created = store.createRoom(room.value);
+            if (created === "no-agent") return notFound(res);
+            const g = people.grants(me.id);
+            setAccessAudited(me.id, { role: "member", canSend: me.canSend, agents: g.agents, rooms: [...g.rooms,created.id] });
+            audit.record({ kind: "person.access", detail: me.id + " created room " + created.id }, clock.now());
+            return send(res, 201, { id: created.id });
+          }
+          if (op === "external" && rolePolicy.allows(me.id, "external")) {
+            const name = b["name"];
+            if (typeof name !== "string" || !AGENT_NAME_PATTERN.test(name) || !name.trim() || isReservedAgentName(name.trim())) return send(res, 400, { error: "bad_name" });
+            if (store.agents().some(a => agentNameKey(a.name) === agentNameKey(name.trim()))) return send(res, 409, { error: "name_taken", code: "name_taken" });
+            if (store.agents().filter(x => x.hiredBy === me.id).length >= MANAGER_HIRE_CAP || hireCapHit(store, clock.now(), opts.hireCaps)) return send(res, 409, { error: "agent_limit", code: "agent_limit" });
+            const a = store.createAgent({ name: name.trim(), providerId: EXTERNAL_PROVIDER, model: EXTERNAL_PROVIDER,
+              hiredBy: me.id, web: false, browser: false, cpus: 1, memoryMb: 1024 });
+            const g = people.grants(me.id);
+            setAccessAudited(me.id, { role: "member", canSend: me.canSend, rooms: g.rooms, agents: [...g.agents, a.id] });
+            const token = external.issue(a.id, clock.now());
+            audit.record({ kind: "external.created", agentId: a.id, detail: "registered by " + me.id }, clock.now());
+            await syncExternal().catch(() => undefined);
+            return send(res, 201, { id: a.id, token, endpoint: externalUrlOf() });
+          }
+          const a = mine.find(x => x.id === b["agentId"]);
+          if (!a) return notFound(res);
+          if ((op === "share" || op === "unshare") && mayShare) {
+            const p = members.find(x => x.id === b["personId"] && x.id !== me.id);
+            if (!p || !memberDmGranted(me,a.id)) return notFound(res);
+            if (op === "unshare" && !rolePolicy.sharedBy(a.id, p.id, me.id)) return notFound(res);
+            if (op === "share" && memberDmGranted(p,a.id)) return send(res, 409, {error:"already_granted",code:"already_granted"});
+            const g = people.grants(p.id);
+            const agents = op === "share" ? [...g.agents,a.id] : g.agents.filter(x => x !== a.id);
+            if (!setAccessAudited(p.id, { role: "member", canSend: p.canSend, rooms: g.rooms, agents })) return notFound(res);
+            if (op === "share") rolePolicy.share(a.id, p.id, me.id);
+            audit.record({ kind: "person.access", detail: me.id + " " + op + " " + a.id + " " + p.id }, clock.now());
+            return send(res, 200, { ok: true });
+          }
+          if (a.providerId === EXTERNAL_PROVIDER && rolePolicy.allows(me.id,"own") && memberDmGranted(me,a.id)) {
+            if (op === "rotate" && rolePolicy.allows(me.id,"external")) {
+              const token = external.issue(a.id, clock.now());
+              audit.record({ kind: "external.token_issued", agentId: a.id, detail: "reissued by " + me.id }, clock.now());
+              return send(res, 200, { token, endpoint: externalUrlOf() });
+            }
+            if (op === "revoke") {
+              external.revoke(a.id);
+              audit.record({ kind: "external.token_revoked", agentId: a.id, detail: "revoked by " + me.id }, clock.now());
+              return send(res, 200, { ok: true });
+            }
+          }
+          return notFound(res);
+        }
         case "GET /api/org": {
           const me = session!.person;
           const ids = managedBy(me.id); // empty for anyone but an approved member (managerPersonOk)
@@ -4633,7 +4739,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const ids = managedBy(me.id);
           // Only an approved member reaches this route (the member gate); one who manages nobody has no chain to hire into.
           const reportsTo = b["reportsTo"] as string;
-          if (!ids.length || (reportsTo !== "me" && !ids.includes(reportsTo))) { return notFound(res); }
+          const mayHire = () => rolePolicy?.custom(me.id) ? rolePolicy.allows(me.id, "hire") : managedBy(me.id).length > 0;
+          if (!mayHire() || (reportsTo !== "me" && !ids.includes(reportsTo))) { return notFound(res); }
           if (reportsTo === "me" && !managerPersonOk(me.id)) return notFound(res);
           // Lead (QA on a40637dc): a read-only member hires nobody, as they add nobody to a room.
           if (!canPost(me)) return send(res, 403, { error: "you can read but not post, so you can't hire agents", code: "cannot_send" });
@@ -4657,10 +4764,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             audit.record({ kind: "hire.refused", detail: `manager limit ${MANAGER_HIRE_CAP} (manager ${me.id})` }, clock.now());
             return send(res, 409, { error: `you have hired ${MANAGER_HIRE_CAP} agents that are still working; ask an owner to lay one off first`, code: "manager_hire_limit" });
           }
+          const fresh = people.get(me.id);
+          if (!fresh || !canPost(fresh) || !mayHire() || (reportsTo !== "me" && !managedBy(me.id).includes(reportsTo))) return notFound(res);
           const created = store.createAgent({ name: parsed.value.name, providerId: hr.providerId, model, web: false, browser: false, hiredBy: me.id });
+          if (rolePolicy?.custom(me.id)) store.setSudo(created.id, false);
           const org = { ...(reportsTo === "me" ? { managerPerson: me.id, manager: "" } : { manager: reportsTo, managerPerson: "" }), ...(teamParsed?.ok && teamParsed.value.org?.team !== undefined ? { team: teamParsed.value.org.team } : {}) };
           const placed = store.updateProfile(created.id, parsed.value.profile ?? {}, undefined, org, undefined, me.id)!;
           audit.record({ kind: "agent.hired_by_manager", agentId: created.id, detail: `${created.id} -> ${reportsTo === "me" ? me.id : reportsTo} (manager ${me.id})${Object.keys(prof).length || team !== undefined ? `; fields: ${[...Object.keys(prof), ...(team !== undefined ? ["team"] : [])].join(", ")}` : ""}` }, clock.now());
+          if (rolePolicy?.custom(me.id) && !rolePolicy.allows(me.id, "own")) {
+            // A creator without management rights can still chat with their new coworker.
+            const g = people.grants(me.id);
+            setAccessAudited(me.id, {role:"member",canSend:me.canSend,rooms:g.rooms,agents:[...g.agents, created.id]});
+          }
           if (grantableAgent(created.id)) store.ensureMemberDm(created.id, me.id);
           if (opts.containers) {
             const pr = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(pr));
@@ -4678,6 +4793,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const b = body.value as Record<string, unknown>;
+          if (rolePolicy?.custom(me.id) && (!me.canSend || !managedBy(me.id).includes(id!))) return notFound(res);
           const FIELDS = ["role", "description", "skills", "startingMemory", "instructions", "team"];
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).length === 0 || Object.keys(b).some((k) => !FIELDS.includes(k))) return send(res, 400, { error: `send any of ${FIELDS.join(", ")}`, code: "bad_profile" });
           const { team, ...prof } = b;
@@ -5260,6 +5376,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: mine ? mine.enrolled() : false,
             personState: me.state,
             ...(me.locale ? { locale: me.locale } : {}),
+            ...(rolePolicy && local && (isFirstOwner(me) || (me.role === "member" && me.state === "approved" && rolePolicy.custom(me.id))) ? { memberRoles: isFirstOwner(me) ? "admin" : "member" } : {}),
             ...(me.id === OWNER_ID ? { firstOwner: true } : {}),
             ...(scoped ? { scopedOwner: true } : {}),
             ...(status ? { status } : {}),
@@ -9165,6 +9282,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         for (const m of memberStores.values()) m.store.close();
         vault?.close();
         external.close();
+        rolePolicy?.close();
         people.close();
         invites.close();
         inviteLinks.close();

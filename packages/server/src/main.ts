@@ -274,6 +274,7 @@ const hrStart = real ? hrProviderFor(registeredSignIn(real.providers.ids(), (id)
 // Owner #1674: a self-hosted GitLab under a sub-path (https://host/gitlab), as host=/path pairs. A bad value stops the start.
 const gitlabPaths = parseGitlabPaths(env["ORCIE_GITLAB_PATHS"], isCodeHost);
 const server = await startServer({
+  ...(env["ORCIE_MEMBER_ROLES"] === "1" ? { memberRoles: true } : {}),
   ...(env["ORCIE_MEMBER_GATEWAYS_FILE"] ? { memberGateways: parseGateways(readFileSync(env["ORCIE_MEMBER_GATEWAYS_FILE"], "utf8")) } : {}),
   ...(gitlabPaths.size ? { gitlabPaths } : {}),
   ...(real ? { localProvider: real.localProvider } : {}),
