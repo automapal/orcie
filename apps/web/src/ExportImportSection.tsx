@@ -193,7 +193,9 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
             <p><a className="xi-download" data-testid="export-download" href={Api.exportFilePath(view.id)} download>{tr("settings.export.download")}</a></p>
             {view.sha256 ? (
               <p className="xi-sha">{rich(tr("settings.export.sha"), { sha: <code data-testid="export-sha">{view.sha256}</code> })}{" "}
-                <button type="button" className="link" onClick={() => void copySha(view.sha256!)}>{tr(copied ? "common.copied" : "common.copy")}</button></p>
+                <button type="button" className="link" data-testid="export-sha-copy" onClick={() => void copySha(view.sha256!)}>{tr(copied ? "common.copied" : "common.copy")}</button>
+                {/* #394 [automapal-orcie-fe-3]: the button's own text change is not read out; this always-present line says it. */}
+                <span className="sr-only" role="status" data-testid="export-sha-status">{copied ? tr("common.copied") : ""}</span></p>
             ) : null}
             {view.expiresAt ? <p className="admin-sub">{tr("settings.export.keptUntil", { date: formatDate(view.expiresAt, { dateStyle: "medium", timeStyle: "short" }) })}</p> : null}
             <div className="xi-actions">
@@ -238,13 +240,16 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
           <p className="admin-sub" data-testid="export-count">{picked.size === 0 ? tr("settings.export.count.none") : picked.size > EXPORT_AGENTS_MAX ? tr("settings.export.count.tooMany", { count: picked.size, max: EXPORT_AGENTS_MAX }) : tr("settings.export.count", { count: picked.size })}</p>
         </>
       ) : kind === "team" ? (
-        <label className="xi-field">{tr("settings.export.teamOf")}
-          <select data-testid="export-team-root" value={root} onChange={(e) => setRoot(e.target.value)}>
+        // #394 [automapal-orcie-fe-3]: the count describes the list instead of being part of its name (inside the label it was
+        // read as the field's name), as #183 did for the passphrase lines.
+        <div className="xi-field">
+          <label htmlFor={`${ids}t`}>{tr("settings.export.teamOf")}</label>
+          <select id={`${ids}t`} data-testid="export-team-root" value={root} aria-describedby={root ? `${ids}tc` : undefined} onChange={(e) => setRoot(e.target.value)}>
             <option value="">{tr("settings.export.pickAgent")}</option>
             {orgOptions(all).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
           </select>
-          {root ? <span className="admin-sub" data-testid="export-team-count">{tr("settings.export.teamCount", { count: team.length })}</span> : null}
-        </label>
+          {root ? <span className="admin-sub" id={`${ids}tc`} data-testid="export-team-count">{tr("settings.export.teamCount", { count: team.length })}</span> : null}
+        </div>
       ) : <p className="admin-sub">{EXPORT_TEXT.workspaceNote}</p>}
 
       <fieldset className="xi-extras">
@@ -259,7 +264,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
           were read as the field's name, and the mismatch was never tied to the box). */}
       <div className="xi-field">
         <label htmlFor={`${ids}p`}>{tr("settings.export.passphrase")}</label>
-        <input id={`${ids}p`} type="password" data-testid="export-pass" autoComplete="new-password" maxLength={PASSPHRASE_MAX * 2} value={pass} aria-describedby={`${ids}pn`} onChange={(e) => setPass(e.target.value)} />
+        <input id={`${ids}p`} type="password" data-testid="export-pass" autoComplete="new-password" maxLength={PASSPHRASE_MAX * 2} value={pass} aria-describedby={error ? `${ids}pn ${ids}e` : `${ids}pn`} onChange={(e) => setPass(e.target.value)} />
         <span className="admin-sub" id={`${ids}pn`}>{tr("settings.export.passLength", { n: passLength(pass), min: PASSPHRASE_MIN })}</span>
       </div>
       <div className="xi-field">
@@ -269,7 +274,8 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
         {again && !match ? <span className="admin-sub" id={`${ids}am`} data-testid="export-pass-mismatch">{EXPORT_TEXT.mismatch}</span> : null}
       </div>
       <p className="admin-sub">{EXPORT_TEXT.noRecovery}</p>
-      {error ? <p className="error" role="alert">{error}</p> : null}
+      {/* #394 [automapal-orcie-fe-3]: a refused start puts focus in the passphrase box, so the refusal describes that box. */}
+      {error ? <p className="error" role="alert" id={`${ids}e`} data-testid="export-error">{error}</p> : null}
       <div className="xi-actions">
         <button type="button" className="primary" data-testid="export-start" disabled={!ready} onClick={() => void start()}>{tr("settings.export.start")}</button>
         <button type="button" onClick={() => { clearPass(); setOpen(false); focusAfter({ testid: "export-open" }); }}>{tr("common.cancel")}</button>
@@ -292,6 +298,7 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
   // #183 [automapal-orcie-frontend]: each step replaces the last, so focus goes to the new step (the passphrase box, the
   // preview's first line, the done line) or back to the control that opened the card.
   const focusAfter = useFocusAfter();
+  const ids = useId();
   const clearPass = useCallback(() => setPass(""), []);
   useIdleClear(pass, clearPass);
   useEffect(() => () => { clearPass(); abort.current?.(); }, [clearPass]);
@@ -364,7 +371,8 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
       ) : step.at === "pass" ? (
         <form onSubmit={(e) => { e.preventDefault(); void preview(step.id); }}>
           <label className="xi-field">{tr("settings.export.import.pass")}
-            <input type="password" data-testid="import-pass" autoComplete="off" maxLength={PASSPHRASE_MAX * 2} value={pass} onChange={(e) => setPass(e.target.value)} />
+            {/* #394 [automapal-orcie-fe-3]: a refused passphrase (or "run the preview again") comes back to this box; the line describes it. */}
+            <input type="password" data-testid="import-pass" autoComplete="off" maxLength={PASSPHRASE_MAX * 2} value={pass} aria-describedby={error ? `${ids}e` : undefined} onChange={(e) => setPass(e.target.value)} />
           </label>
           <div className="xi-actions"><button type="submit" className="primary" data-testid="import-open-preview" disabled={busy || !pass}>{tr("settings.export.import.openFile")}</button></div>
         </form>
@@ -377,7 +385,7 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
           <p className="admin-sub">{step.r.schedulesPaused ? tr("settings.export.import.pausedSchedules", { count: step.r.schedulesPaused }) : tr("settings.export.import.paused")}</p>
         </div>
       )}
-      {error ? <p className="error" role="alert" data-testid="import-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={`${ids}e`} data-testid="import-error">{error}</p> : null}
       {step.at !== "done" ? <div className="xi-actions"><button type="button" data-testid="import-cancel" onClick={() => void cancel()}>{tr("common.cancel")}</button></div>
         : <div className="xi-actions"><button type="button" onClick={() => { setStep({ at: "pick" }); setOpen(false); focusAfter({ testid: "import-open" }); }}>{tr("settings.export.import.close")}</button></div>}
     </div>
