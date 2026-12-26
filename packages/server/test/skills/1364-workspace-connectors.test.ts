@@ -202,6 +202,20 @@ describe("#1364 slice 3: adding a connector by URL", () => {
     expect(s.mcp.seen.length).toBe(calls);
   });
 
+  it("the refresh route's body url gets the same check: no side door around the guard [automapal-orcie-fe-3]", async () => {
+    const s = await setup();
+    for (const [n, u] of [["meta", "https://169.254.169.254/latest/"], ["intra", "https://intranet.example/"], ["loop", "https://[::1]/"], ["dec", "https://2130706433/"]] as const) {
+      const r = await s.call("POST", `/api/mcp-connectors/${n}/refresh`, { url: u });
+      expect([u, r.status, r.body.code, r.body.reason]).toEqual([u, 502, "connector_failed", "private_address"]);
+    }
+    expect(s.mcp.seen).toEqual([]);
+    expect((await s.call("GET", "/api/local/mcp")).body.connectors).toEqual([]);
+    // With the owner's switch a private (not loopback or metadata) address is allowed, as for a workspace connector.
+    expect((await s.call("PUT", "/api/settings/mcp-allow-private", { allow: true })).status).toBe(200);
+    expect((await s.call("POST", "/api/mcp-connectors/intra/refresh", { url: "https://intranet.example/" })).status).toBe(200);
+    expect((await s.call("POST", "/api/mcp-connectors/meta/refresh", { url: "https://169.254.169.254/" })).body.reason).toBe("private_address");
+  });
+
   it("a redirect is a failure: nothing stored", async () => {
     const s = await setup();
     s.mcp.state.status = 302;

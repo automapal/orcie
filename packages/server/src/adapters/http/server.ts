@@ -6128,7 +6128,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           let secrets: string[] = [];
           try {
             const h = mcpHeaders(mapped); secrets = h.secrets;
-            const f = workspace ? await workspaceFetch(target, rowAllowsPrivate(before!)) : mcpFetch;
+            // [automapal-orcie-fe-3] QA of #1385: a URL that isn't from the owner's config (a body url, or a row an earlier body url
+            // stored) passes the same private-address check as a workspace connector, with the owner's switch.
+            const f = workspace ? await workspaceFetch(target, rowAllowsPrivate(before!)) : found ? mcpFetch : await workspaceFetch(target, mcpStore.allowPrivate());
             listed = await listMcpTools(f, name, target, h.headers, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS));
           } catch (e) {
             if (!(e instanceof McpError)) throw e;
