@@ -42,11 +42,11 @@ A manifest that fails validation is refused, with the reason shown to the owner.
 
 | Field | Rule |
 |---|---|
-| `id` | `/^[a-z][a-z0-9-]{1,31}$/`, the same rule as a `NotificationChannel` id, and with no `--` in it (§4 uses `--` to namespace channel ids). It is unique per workspace and can never be reused by a different author (§8). |
+| `id` | `/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/`, 2 to 32 characters: lower case, starting with a letter, with no `--` and no leading or trailing `-` (§4 uses `--` to namespace channel ids). Every such id also matches a `NotificationChannel` id. It is unique per workspace and can never be reused by a different author (§8). |
 | `version` | Strict semver. Update decisions compare versions (§7). |
 | `orcieApi` | A semver range. The host serves one major version and refuses a plugin that needs another. |
 | `runtime` | One of the base images the host knows (`node20` in v1). Picking the image means the plugin never supplies its own Dockerfile. |
-| `ports` | Which Orcie ports the plugin implements. Each entry becomes one `register` call that the host accepts (§4). A `register` for anything not listed here is refused. A `notify` id follows the same rule as the plugin `id`, and `<pluginId>--<id>` must be 32 characters at most (§4); the manifest is refused otherwise. `"link": true` on a `notify` entry asks for the "Link my account" flow (§4). `hooks` mounts `POST /plugins/<id>/hook/<path>`. |
+| `ports` | Which Orcie ports the plugin implements. Each entry becomes one `register` call that the host accepts (§4). A `register` for anything not listed here is refused. A `notify` id follows the same rule as the plugin `id` (1 character is allowed), and `<pluginId>--<id>` must be 32 characters at most (§4); the manifest is refused otherwise. `"link": true` on a `notify` entry asks for the "Link my account" flow (§4). `hooks` mounts `POST /plugins/<id>/hook/<path>`. |
 | `net` | Outbound hosts, as exact lowercase DNS names. There are no wildcards, IPs, ports or schemes: HTTPS on 443 only. An empty list means no outbound HTTP. |
 | `secrets` | Named slots that the owner fills in at install. Each slot lists the hosts it may be sent to, and every one of them must be in `net`. |
 | `people` | `link` lets a sign-in plugin link an identity to a person. Without it, `complete` is refused. |
@@ -88,17 +88,27 @@ at 1 MB.
    `{port: "notify", id: "bot", label: "Feishu bot"}`.
 3. The plugin sends `ready`. If `ready` doesn't arrive within 20 s, the start counts as a crash.
 
-**Registering a NotificationChannel.** For a `register {port: "notify", id, label, defaultOn?}`, the host builds a
+**Registering a NotificationChannel.** For a `register {port: "notify", id, label}`, the host builds a
 `NotificationChannel` whose `send(to, notice)` calls the plugin with `notify.send {personRef, notice: {title, text, link?}}`. The host
 then adds that channel to the notifier from PR #1452, the same way `startServer({notificationChannels})` does. All of PR #1452's rules
 apply unchanged: per-member opt-in, 20 a minute per person and channel, the title cut to 120 and the text to 500 characters, only
 same-site links, the 10 s timeout, never throwing, and an audit line without the words. The only change is that the channel id is
 namespaced as `<pluginId>--<id>` (for example `feishu--bot`). That full id must itself match PR #1452's
-`CHANNEL_ID` (`/^[a-z][a-z0-9-]{1,31}$/`, so 32 characters at most), and neither part may contain `--`, so the split is unambiguous.
+`CHANNEL_ID` (`/^[a-z][a-z0-9-]{1,31}$/`, so 32 characters at most). Neither part may contain `--` or start or end with `-` (§2), so a
+full id holds exactly one `--`, and the host splits it there. (Without the edge rule, `ab-` + `cd` and `ab` + `-cd` would both give
+`ab---cd`.)
 Built-in channels such as `inbox` never contain `--`, so a plugin channel can't collide with them or with another plugin's channel.
-The manifest validator checks the length at install, and a `register` whose full id doesn't match is refused. The plugin never learns a `personId`.
-It gets a `personRef`, which is an HMAC of the plugin id and the person id under a server key, so it is stable for one plugin and
-useless to another (§6). To reach a person, the plugin maps `personRef` to its own address book. It fills that address book through
+The manifest validator checks the length at install, and a `register` whose full id doesn't match is refused.
+
+A plugin channel is always **off by default**. The host sets `defaultOn: false` on every channel it builds, and `register` has no
+`defaultOn` field (an unknown field is refused). A member gets a plugin's notices, and the plugin gets that member's `personRef`, only
+after the member turns the channel on. An owner-set default is left for later; it would be a grant on the approval screen, not
+something the plugin asks for.
+
+The plugin never learns a `personId`. It gets a `personRef`, which is an HMAC of the plugin id, the **install id** and the person id
+under a server key. The install id is 16 random bytes made at the first install and kept across updates. Remove and install again
+gives a new one. So a `personRef` is stable for one install of one plugin, useless to another plugin (§6), and useless to a later
+install that takes the same `id`, even one by a different author (§8). To reach a person, the plugin maps `personRef` to its own address book. It fills that address book through
 sign-in (below), the "Link my account" flow (below) or a hook.
 
 **"Link my account" (host-owned).** A notify-only plugin, such as a chat bot with no sign-in, still needs to know which of its users a
@@ -114,8 +124,18 @@ channel. Core owns every step that touches the session:
 3. Core calls `link.complete {personRef, query}`, with `query` being the callback's query string. The plugin turns `query` into its own
    account (normally with `fetch` calls to the vendor) and keeps `personRef` → address in its `kv`. It returns `{ok}` or an error code,
    which core shows to the member. The plugin never sees the session, a cookie or the person id.
-4. Core audits `plugin.link <id> ok` or `plugin.link <id> refused <code>`. Unlinking (`link.forget {personRef}`) is a button next to it,
-   and removing the person or the plugin forgets the link too.
+4. Core audits `plugin.link <id> ok` or `plugin.link <id> refused <code>`. Unlinking (`link.forget {personRef}`) is a button next to it.
+   Removing the plugin deletes its `kv`, and the links with it (§7). Removing the person works as described below.
+
+**Forgetting a removed person.** A plugin's address book (`personRef` → address, filled by sign-in, "Link my account" or a hook) lives
+in its own `kv`, so core has to tell the plugin. PR #1452 has 3 paths that delete a person and already call `notifyPrefs.forget`:
+`dropOwnRequest`, `sweepAccessRequests` and the take-over path in `bindOwnerTo`. Each of them also calls the plugin host's
+`forgetPerson(personId)`. For every installed plugin, that function computes the plugin's `personRef` and sends
+`person.forget {personRef}`. The plugin must delete everything it keeps under that ref and answer `{ok}`. A plugin that is disabled,
+stopped or doesn't answer gets the ref queued in core's own store (refs only, no person id). The queue is sent at its next start,
+after `register` and before the host accepts `ready`, and remove drops the queue. Core audits `plugin.forget <id> ok`,
+`plugin.forget <id> queued` or `plugin.forget <id> failed <code>`. A forget path with no `forgetPerson` call fails a slice-2 test that
+lists the 3 paths.
 
 **Registering an IdentityProvider.** This applies only once the pilot user's `IdentityProvider` port lands. This note doesn't touch that
 code. For a `register {port: "signin", id, label}`, the host builds an adapter that implements the port by calling the plugin:
@@ -196,6 +216,7 @@ counts, never bodies, secrets, notice text or identity claims.
 | `plugin.hook` | `<id> <path> <status>` |
 | `plugin.signin` | `<id> ok` or `<id> refused <code>` (not the `sub` or email) |
 | `plugin.link` | `<id> ok` or `<id> refused <code>` (not the `personRef` or the vendor account) |
+| `plugin.forget` | `<id> ok`, `<id> queued` or `<id> failed <code>` (not the `personRef`) |
 | `notify.sent` / `notify.failed` / `notify.limited` | as in PR #1452, with the namespaced channel id |
 
 Settings → Plugins (step 3) shows the last 100 lines for each plugin.
@@ -212,7 +233,9 @@ Settings → Plugins (step 3) shows the last 100 lines for each plugin.
 **Update.**
 
 - **Same or fewer grants needed:** the host swaps the version, which means stopping the old container, starting the new one, and
-  rolling back to the old one if `ready` doesn't arrive.
+  rolling back to the old one if `ready` doesn't arrive. The old version's channels are unregistered from the notifier before the new
+  version's `register` calls, so registering `feishu--bot` again doesn't throw. Members' on/off choices for a channel id that the new
+  version registers again are kept, because it is the same install.
 - **More grants needed** (a new host, slot, port or `people`): the new version is held, and the old one keeps running until the owner
   approves again.
 - **Store installs, step 6:** patch and minor versions update automatically only when no new grants are needed and the new version is
@@ -224,11 +247,16 @@ Settings → Plugins (step 3) shows the last 100 lines for each plugin.
 1. Stops the container.
 2. Unmounts the hook and callback routes (they return 404).
 3. Takes the sign-in button off the page.
-4. Removes the channels from the notifier.
+4. Removes the channels from the notifier with `Notifier.unregister(id)`. PR #1452's `Notifier` has `register` only, and `register`
+   throws on an id it already has, so slice 2 adds `unregister`. After it, `notify` skips the channel and a later `register` of the
+   same id works. Members' on/off choices are kept, so enabling the plugin again restores them.
 5. Revokes the sessions that came from this plugin's sign-in.
 
 Before disabling, the owner is warned about people who have no other sign-in method. Remove also deletes the stored package, the
-secrets, the `kv` data and the people links. Audit lines stay.
+secrets, the `kv` data, the people links and the queued forgets. It also drops every member's on/off choice for the plugin's channels,
+with a new `NotificationPrefs.forgetChannel(channelId)` (PR #1452's `forget` works only per person). Without that, a later install
+of the same `id` would inherit everyone's old "on". The install id goes too, so that install gets new `personRef`s (§4). Audit lines
+stay.
 
 ## 8. The "verified" counter-signature
 
@@ -277,7 +305,8 @@ Lead's ruling on PR 1453: 1–5, 7 and 8 are agreed. 6 waits on the owner.
 1. `packages/plugin-sdk` and the contract schemas, the manifest validator, and the package checks (tar, size, signatures checked but not
    required).
 2. The supervisor (Docker flags, restart, stderr cap), JSON-RPC, `register` for `notify` into PR #1452's notifier with the
-   `<pluginId>--<id>` ids, and the "Link my account" flow with its session-bound `state`.
+   `<pluginId>--<id>` ids and `defaultOn` forced off, `Notifier.unregister` and `NotificationPrefs.forgetChannel`, the install id in
+   `personRef`, `person.forget` on the 3 person-delete paths with its queue, and the "Link my account" flow with its session-bound `state`.
 3. `fetch` with the allowlist, pinning, limits and secrets, plus the canary test from §6.
 4. Hooks through `route-registry.ts`, and `signin` against the `IdentityProvider` port once the pilot user's PR lands.
 5. Owner-only routes for install, approve, enable, disable, update and remove, and the audit lines. Step 3 builds Settings → Plugins on
