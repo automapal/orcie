@@ -163,6 +163,7 @@ import { callMcpTool, callToolOn, connectorUrl, discoverMcp, foundView, headerNa
 import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
 import { buildOpenApiCall, diffOpenApiImport, OpenApiCallError, OpenApiError, OPENAPI_LIMITS, parseOpenApi, pickOperations, readOpenApiResponse, type OpenApiParsed, type OpenApiStoredOp } from "../../domain/mcp-openapi.js";
 import { checkMcpAddress, pinnedMcpFetch, type EgressTls } from "../mcp-egress.js";
+import type { TestMcpEgress } from "../test-mcp-egress.js";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS } from "../../domain/activity.js";
 import { CONNECTOR_TIMEOUT_MS } from "../../domain/tool-gate.js";
 import { buildSnapshot, claudeConfigDir, diffFiles, discoverSkills, pickFiles, pruneSnapshots, skillsRoot, SkillsRefused, snapshotDir, snapshotFiles, type FoundSkill, type SkillRefusal } from "../../domain/skills.js";
@@ -247,6 +248,17 @@ export interface ServerOptions {
    */
   readonly mcpResolve?: (host: string) => Promise<string[]>;
   readonly mcpTls?: EgressTls;
+  /**
+   * #1364 OAuth e2e [automapal-orcie-be]: test login only (ORCIE_TEST_MCP_EGRESS). A workspace connector or authorization server
+   * on one of these `.test` hosts is reached at 127.0.0.1 with the test CA; every other host keeps the address check.
+   */
+  readonly testMcpEgress?: TestMcpEgress;
+  /**
+   * #1364 OAuth e2e [automapal-orcie-be]: test login only (ORCIE_TEST_FAKE_CLAUDE=1). The scripted fake provider answers as
+   * "claude", so a turn is offered the agent's connector tools (they are offered to Claude, OpenAI and Gemini turns only); a plain
+   * fake stays registered as "fake" for everything else.
+   */
+  readonly testFakeClaude?: boolean;
   /** #1017, D73 amendment: how the server asks a GitLab about a glpat- token (default fetch). Tests set a fake GitLab. */
   readonly gitlabFetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** Owner #1674 (ORCIE_GITLAB_PATHS): the sub-path a self-hosted GitLab is under, by host (git.example.com -> /gitlab). */
@@ -643,6 +655,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const opts: ServerOptions = starts ? { ...given, containers: starts.containers } : given;
   const host = opts.host ?? "127.0.0.1";
   const limitsOn = opts.enforceDailyLimits ?? process.env["ORCIE_DAILY_LIMITS"] === "1"; // #421: off by default for now
+  if (opts.testMcpEgress && !opts.testLogin) throw new Error("refusing to start: test MCP hosts need test login");
+  if (opts.testFakeClaude && !opts.testLogin) throw new Error("refusing to start: a fake Claude needs test login");
   if (!LOOPBACK_BIND.has(host)) throw new Error(`refusing to bind ${host}: only a loopback address is allowed until auth lands (M3)`);
   /** The public name: fixed by ORCIE_PUBLIC_HOST (L2.5), or set at run time by C1 when the cloud confirms this instance's name. */
   let publicHost = opts.publicHost?.toLowerCase();
@@ -726,8 +740,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const now = clock.now().getTime();
     for (const [k, e] of exportsById) if (e.view.expiresAt && Date.parse(e.view.expiresAt) <= now) { rmSync(e.file, { force: true }); exportsById.delete(k); }
   };
-  const defaultFake = opts.providers ? undefined : new FakeProvider();
+  const defaultFake = opts.providers ? undefined : new FakeProvider(opts.testFakeClaude ? "claude" : "fake");
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!);
+    if (opts.testFakeClaude) r.register(new FakeProvider());
     if (opts.testLogin) for (const p of opts.testProviders ?? []) r.register(p);
     return r; })();
   // D114: host agents (main.ts on a Mac with tmux and Claude Code). Built here from the server's own store and switch.
@@ -839,6 +854,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    */
   const workspaceFetch = async (url: string, allowPrivate: boolean): Promise<Fetch> => {
     const u = new URL(url);
+    const t = opts.testMcpEgress;
+    if (t && u.protocol === "https:" && t.hosts.has(u.hostname)) return pinnedMcpFetch("127.0.0.1", u.origin, t.tls);
     const ip = await checkMcpAddress(u, mcpResolve, allowPrivate);
     if (opts.mcpFetch) { const f = opts.mcpFetch; return (x, init) => { if (new URL(x).origin !== u.origin) throw new McpError("the connector asked for another server", "unreachable"); return f(x, init); }; }
     return pinnedMcpFetch(ip, u.origin, opts.mcpTls);
