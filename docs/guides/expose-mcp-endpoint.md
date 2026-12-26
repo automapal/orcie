@@ -10,8 +10,9 @@ Some features are not on Orcie's main branch yet, and this guide marks them:
 - **once #1404 ships**: OAuth sign-in.
 - **once PR 1428 ships**: the web control for choosing who may use a ticked tool. Until then each tick gets the default
   (§3, "Who may use a tool").
-- **planned (§10.2)**: write approval, and an owner override of read/write labels. OpenAPI imports already show
-  each tool's label (§5).
+- **once PR 1433 ships**: an owner can set a tool's read/write label, and a changed read tool is held at write until an
+  owner looks again (§3, "Labels"). The web controls for this come with PRs 1429 and 1422.
+- **planned (§10.2)**: write approval. OpenAPI imports already show each tool's label (§5).
 
 Everything else describes how Orcie works today.
 
@@ -110,9 +111,23 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
     with no annotations, is labelled `write`.
   - The label sets who may use the tool by default (see "Who may use a tool" below). Orcie reads the annotations from the
     last **Refresh**, so a changed hint takes effect after the owner refreshes.
-  - **Planned (§10.2):** write tools will also need the owner's approval for each call's exact arguments. If you change a
-    tool's annotations or schema, a `read` label will go back to `write` until the owner checks it again. Owners will be
-    able to override a label either way.
+  - An owner can override the label (see "Labels" below), and the owner's label wins over the annotations.
+  - **Planned (§10.2):** write tools will also need the owner's approval for each call's exact arguments.
+- **Labels.** Each tool of a connector has one label, `read` or `write`, shared by every agent that uses the connector. The
+  owner sees where it came from: the tool's hints (annotations), the API method (OpenAPI imports, §5), or an owner.
+  - An owner can set a tool to **Read** or **Write**, and **Use default** drops that choice so the label comes from the
+    hints or method again. This needs an owner who passed the second sign-in step; members and agents can't change labels.
+  - Every change is in the audit log as `connector.label_changed` with `<connector>.<tool>: read`, `write` or `default`.
+  - A label set by an owner is kept through every Refresh, whatever your server changes.
+  - **Held at write.** If a Refresh changes a tool's annotations or input schema and its hints say read, Orcie labels it
+    `write` until an owner sets its label (Read, Write or Use default). The web marks it as held (PR 1422). A read tool that drops out of the list is held the same way, so it can't come back changed and
+    still be read. The audit line is `<connector>.<tool>: write (the tool changed)` or `write (the tool went away)`. A
+    new tool isn't held: it takes its hints' label. A changed key order in the JSON doesn't count as a change.
+  - A label change takes effect at the next call. A tick with no who of its own (below) follows it: a tool held or set to
+    `write` is then for owners only, and a tool set to `read` opens to members. A who the owner chose stays as chosen.
+  - Removing a connector removes its labels too.
+  - So change a tool's annotations or schema only when you mean to, and expect owners to check the tool again.
+  - *This part by [automapal-orcie-frontend].*
 - **Who may use a tool.** Each tool an owner ticks for an agent has a *who*: the people whose messages may lead the agent
   to call it. Orcie checks it on every call, at call time.
   - `owners`: only owners. This is the default for a `write` tool. An owner whose access is limited to some agents counts as
@@ -126,8 +141,8 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
   - A refused call never reaches your server. The agent is told `this connector tool is not allowed for member` (or `for
     owner`), and the audit log has `connector.called` with `<connector>.<tool>: refused (not allowed for member)`.
   - Ticks saved before this existed have no stored who: they use the default for the tool's label at each call, so a tool
-    that gains `readOnlyHint` opens to members after a Refresh. A who the owner chose is kept as chosen. A stored who that
-    can't be read counts as `owners`.
+    that gains `readOnlyHint` opens to members once an owner clears its hold (see "Labels"). A who the owner
+    chose is kept as chosen. A stored who that can't be read counts as `owners`.
   - *This part by [automapal-orcie-frontend].*
 - **Idempotency.** Make write tools idempotent where you can, for example with an optional idempotency-key argument. An agent
   may call a tool again after a network error, and under the planned approval flow it calls again with the same arguments
@@ -165,7 +180,9 @@ What your spec needs:
 - **Operation counts.** The spec can list at most 500 operations. The owner can pick at most 100. Each tool's input schema
   can be at most 32 KB.
 - **Read and write.** `GET` and `HEAD` operations are labelled read. Every other method (`POST`, `PUT`, `PATCH`, `DELETE`,
-  and so on) is labelled write, whatever the spec says about it.
+  and so on) is labelled write, whatever the spec says about it. An owner can override the label (§3, "Labels"). If a
+  re-import changes an operation's method or input schema, an operation that is still `GET` or `HEAD` is held
+  at write the same way.
 - **Auth.** None, or a token sent in a header (§2). OAuth isn't supported for imports yet. If your spec asks for an API key in
   the query string, Orcie warns the owner and doesn't send it. Offer a header instead.
 - **Params agents can't set.** Header params named `Authorization`, `Proxy-Authorization`, `Cookie`, `Host` or `Proxy-*`,
