@@ -59,6 +59,7 @@ import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls, roomNote, roomPurpose } from "./RoomControls";
 import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
+import { ManagedAgentProfile } from "./ManagedAgentProfile";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { SkillsSection, skillsLoadFor } from "./SkillsSection";
 import { ConnectorsSection, connectorsLoadFor } from "./ConnectorsSection";
@@ -197,6 +198,12 @@ function memberNameOf(c: ConversationView): string | undefined {
 /** D125: whether a room's member list offers "Agents you manage": a member's room view, agents they manage, and not read-only. */
 /** The pages only the owner has (#265): a member who lands on one is told so, not shown a blank pane. */
 const OWNER_PAGES: ReadonlySet<string> = new Set(["people", "settings", "passwords", "org", "audit", "needs", "tasks", "agents", "reminders"]);
+/** #1324 [automapal-orcie-fe-2]: D125, the managed agent a member's DM is with (undefined for any other chat). A member-dm
+ *  carries no member ids (the server keeps its agent apart) and is titled with the agent's name, so that is the fallback match. */
+export function managedAgentOf<A extends { id: string; name: string }>(c: { kind: string; title: string; memberIds?: readonly string[] } | undefined, managed: readonly A[]): A | undefined {
+  if (c?.kind !== "member-dm") return undefined;
+  return managed.find((a) => (c.memberIds ?? []).includes(a.id)) ?? managed.find((a) => a.name === c.title);
+}
 /** #279 [automapal-orcie-frontend]: a member's own DM with this agent (the server names it dm-<agent>-m-<12 hex>). */
 function isMemberDmOf(c: { readonly kind: string; readonly id: string; readonly memberIds?: readonly string[] }, agentId: string): boolean {
   return c.kind === "member-dm" && ((c.memberIds ?? []).includes(agentId) || (c.id.startsWith(`dm-${agentId}-m-`) && /^[0-9a-f]{12}$/.test(c.id.slice(agentId.length + 6))));
@@ -261,7 +268,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     return () => { live = false; };
   }, [api, isOwner, memberOrgOpen]);
   // D125: the approved members, for the org chart's "Reports to" and its person cards (owner only, read when the chart opens).
-  const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire">("none");
+  const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire" | "managed">("none");
   const [orgPeople, setOrgPeople] = useState<readonly OrgPerson[]>([]);
   // D153: every person's name by id, so a scope confirm can say who gains the agents (an owner is not in orgPeople).
   const [ownerNames, setOwnerNames] = useState<ReadonlyMap<string, string>>(new Map());
@@ -888,6 +895,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const memberRoster = !isOwner && selected?.kind === "room" && (sel?.people || sel?.agents) ? { people: sel?.people ?? [], agents: sel?.agents ?? [] } : undefined;
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
+  const managedAgent = isOwner ? undefined : managedAgentOf(selected, managed);
   // B3: agents here whose browser is on (the DM's agent, or a room's members), and the panel that opens by itself when one of
   // them starts browsing (spec 07.1 inline view). Owner only, and only when the server says the browser exists.
   // #279 [automapal-orcie-frontend]: a member has no agent list (no browser flag), so each of their agents here is asked once
@@ -1615,6 +1623,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             {connectorsLoadFor(profileAgent) ? <ConnectorsSection api={api} agentId={profileAgent.id} name={profileAgent.name} providerId={profileAgent.providerId} onSignedOut={goSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
           </> : undefined}
           onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
+        {panel === "managed" && managedAgent ? <ManagedAgentProfile key={managedAgent.id} api={api} agentId={managedAgent.id} name={managedAgent.name} canSend={canSend} onSignedOut={goSignedOut} onClose={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
         {isOwner ? <DrainBanner state={drain} onSkip={skipDrain} /> : null}
@@ -1705,6 +1714,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onStop={() => void stopWorking()} stopping={stopping} members={headerMemberList}
               onEditProfile={openAgent ? () => editProfile(openAgent.id) : undefined}
               onEditMemberProfile={editProfile}
+              onManagedProfile={managedAgent ? () => setPanel("managed") : undefined}
               browserButton={browserButton}
               roomControls={selected.kind === "room" && isOwner ? (
                 selected.mirror ? (
