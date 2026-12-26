@@ -44,7 +44,10 @@ export function isForbiddenIp(ip: string): boolean {
   if (!g) return true; // not an address we can read: never allowed
   const e = embedded(g); if (e && isForbiddenIp(e)) return true;
   return g.every((x) => x === 0) || (g[0]! & 0xffc0) === 0xfe80 || (g[0]! & 0xff00) === 0xff00 || (g[0] === 0xfd00 && g[1] === 0x0ec2)
-    || (g[0] === 0x2001 && g[1] === 0) || (g[0]! & 0xffc0) === 0xfec0;
+    || (g[0] === 0x2001 && g[1] === 0) || (g[0]! & 0xffc0) === 0xfec0
+    // All of NAT64 local-use 64:ff9b:1::/48: an operator may embed the IPv4 at /48 or /56 (RFC 6052), not only in the last
+    // 32 bits, so 64:ff9b:1:a9fe:a9:fe00:808:808 can be 169.254.169.254. We cannot know the prefix length. [automapal-orcie-fe-3]
+    || (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1);
 }
 /** Loopback or private (RFC 1918, CGNAT, ULA): where plain http is allowed. */
 export function isPrivateIp(ip: string): boolean {

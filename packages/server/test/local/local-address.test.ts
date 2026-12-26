@@ -58,5 +58,12 @@ describe("NAT64 local-use, Teredo and site-local IPv6", () => {
     for (const ip of bad) expect(refusedAddress(ip, true, new Set()), ip).toBeDefined();
     expect(refusedAddress("64:ff9b:1::7f00:1", true, new Set()), "loopback").toBeDefined();
   });
+  it("all of 64:ff9b:1::/48 is forbidden, whatever prefix length embeds the IPv4", () => {
+    // /48 spelling of 169.254.169.254 and 10.0.0.5; read at /96 they look like 8.8.8.8. [automapal-orcie-fe-3]
+    for (const ip of ["64:ff9b:1:a9fe:a9:fe00:808:808", "64:ff9b:1:a00:0:500:808:808", "64:ff9b:1::808:808"]) {
+      expect(isForbiddenIp(ip), ip).toBe(true);
+      expect(refusedAddress(ip, true, new Set()), ip).toBeDefined();
+    }
+  });
   it("neighbouring ranges still pass", () => { for (const ip of ["2001:db8::1", "2001:4860::8888", "fd12::5", "64:ff9b:2::a9fe:a9fe"]) expect(isForbiddenIp(ip), ip).toBe(false); });
 });
