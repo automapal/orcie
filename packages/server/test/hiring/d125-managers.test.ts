@@ -279,7 +279,9 @@ describe("D125 a manager's DM turn", () => {
 });
 
 describe("D125 the member walk, run as a manager", () => {
-  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents"]);
+  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents",
+    // #1317: limits and autonomy for a managed agent, lower only (d125-manager-limits.test.ts).
+    "GET /api/agents/:id/limits", "PUT /api/agents/:id/limits", "PUT /api/agents/:id/autonomy"]);
   const OPEN = new Set(["public", "health", "session"]);
   it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
     const { person, agent, setManager, call } = await boot();

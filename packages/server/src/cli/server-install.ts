@@ -348,7 +348,12 @@ export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}):
   const ns = serverNamespace(io);
   if (ns !== undefined) {
     const r = await createDockerRuntime({ workspaceId: ns, exec: (argv) => io.run("docker", argv) }).removeWorkspace?.({ volumes: flags.purge === true }).catch(() => undefined);
-    say(r ? `removed ${r.containers} agent container(s), ${r.networks} network(s)${flags.purge ? `, ${r.volumes} volume(s)` : "; their volumes are kept with the data"}` : `Docker didn't answer, so the agents' containers are left as they are. Once it runs, remove them with: docker rm --force $(docker ps --all --quiet --filter label=${WORKSPACE_LABEL}=${ns})`);
+    // 1290 follow-up [automapal-orcie-be-4]: an rm, inspect or list that failed is named, with the commands that remove the rest
+    // (the namespace is [a-z0-9] only, so the hint needs no quoting).
+    const f = `--filter label=${WORKSPACE_LABEL}=${ns}`;
+    const hint = `docker rm --force $(docker ps --all --quiet ${f}); docker network rm $(docker network ls --quiet ${f})${flags.purge ? `; docker volume rm $(docker volume ls --quiet ${f})` : ""}`;
+    say(r ? `removed ${r.containers} agent container(s), ${r.networks} network(s)${flags.purge ? `, ${r.volumes} volume(s)` : "; their volumes are kept with the data"}` : `Docker didn't answer, so the agents' containers are left as they are. Once it runs, remove them with: ${hint}`);
+    if (r?.left) say(`Docker didn't remove everything: ${r.left.join(", ")} left. Check that Docker is running, then remove them with: ${hint}`);
   }
   if (io.exists(SERVER_ENV_FILE)) { io.remove(SERVER_ENV_FILE); say(`removed ${SERVER_ENV_FILE}`); }
   // #190 [automapal-orcie-be-4]: setup put the browser's profile in /etc/apparmor.d, which loads it at every boot: unload it and take
