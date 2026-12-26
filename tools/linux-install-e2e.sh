@@ -36,6 +36,9 @@ if [ -n "$server" ]; then
     tools/release-binaries.sh "$v" "$(git rev-parse HEAD)" "$work/orcie-$v" "$work/bin-$v" >/dev/null
     [ -s "$work/bin-$v/orcie-$v-linux-$narch" ] || { echo "release-binaries.sh made no orcie-$v-linux-$narch"; exit 1; }
     host "$work/rel" "$v" "$work/bin-$v"
+    # Commander's #1207 run (debian:12) failed install.sh's checksum check: each hosted binary is checked here, and again on the
+    # box (below), so such a failure names where the bytes changed. [automapal-orcie-be-4]
+    (cd "$work/rel/download/v$v" && sha256sum -c --quiet "orcie-$v-linux-$narch.sha256") || { echo "FAIL the hosted orcie-$v-linux-$narch doesn't match its .sha256"; exit 1; }
   done
   cp scripts/install.sh tools/server-install-e2e.sh "$work/"
   srvimg="orcie-e2e-server:$(echo "$image" | tr ':/' '--')"
@@ -68,6 +71,15 @@ if [ -n "$server" ]; then
     printf "[Service]\nEnvironment=ORCIE_IMAGE_REGISTRY=localhost:5000\n" > /etc/systemd/system/orcie.service.d/e2e-registry.conf
   '
   echo "ok   the images of 9.9.9 and 9.9.10, built from this checkout, are on the box's localhost:5000"
+  docker exec -e NARCH="$narch" "$cid" bash -euo pipefail -c '
+    { df -h /tmp /e2e || true; } | sed "s/^/     /"
+    for v in 9.9.9 9.9.10; do (cd "/e2e/rel/download/v$v" && sha256sum -c --quiet "orcie-$v-linux-$NARCH.sha256") ||
+      { echo "FAIL on the box, /e2e/rel/download/v$v/orcie-$v-linux-$NARCH does not match its .sha256 (on the host it did)"; ls -l "/e2e/rel/download/v$v"; exit 1; }; done
+    t="$(mktemp -d)"; cp /e2e/rel/download/v9.9.9/orcie-9.9.9-linux-$NARCH "$t/b" && [ "$(sha256sum < "$t/b" | cut -d" " -f1)" = "$(cut -d" " -f1 < /e2e/rel/download/v9.9.9/orcie-9.9.9-linux-$NARCH.sha256)" ] ||
+      { echo "FAIL a copy of orcie-9.9.9-linux-$NARCH into $t on the box does not match its .sha256 (disk full?)"; ls -l "$t"; df -h "$t"; rm -rf "$t"; exit 1; }
+    rm -rf "$t"
+  '
+  echo "ok   the hosted binaries match their .sha256, on this machine and on the box"
   docker exec -e ORCIE_RELEASES=/e2e/rel -e ORCIE_INSTALLER=/e2e/install.sh -e ORCIE_EXPECT_BINARY=1 -e ORCIE_UPGRADE_TO=9.9.10 \
     -e ORCIE_IMAGE_REGISTRY=localhost:5000 \
     "$cid" bash /e2e/server-install-e2e.sh 9.9.9
