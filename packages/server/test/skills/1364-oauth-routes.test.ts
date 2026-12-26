@@ -23,13 +23,13 @@ const ACCESS = "at-Canary-9fK2-access-token", REFRESH = "rt-Canary-3pQ8-refresh-
 /** One host plays the authorization server (metadata at its origin, /authorize, /token) and the MCP server at /mcp. */
 function fakeHost() {
   const seen: Array<{ url: string; auth?: string; body?: string }> = [];
-  const st = { tokenStatus: 200, metadataOk: true, issued: 0 };
+  const st = { tokenStatus: 200, metadataOk: true, issued: 0, tokenOrigin: "", mcpRefuses: false };
   const fetchFn: Fetch = async (url, init) => {
     const u = new URL(url);
     if (u.pathname === "/.well-known/oauth-authorization-server") {
       seen.push({ url });
       if (!st.metadataOk) return new Response("nope", { status: 404 });
-      return Response.json({ issuer: u.origin, authorization_endpoint: `${u.origin}/authorize`, token_endpoint: `${u.origin}/token`, code_challenge_methods_supported: ["S256"] });
+      return Response.json({ issuer: u.origin, authorization_endpoint: `${u.origin}/authorize`, token_endpoint: `${st.tokenOrigin || u.origin}/token`, code_challenge_methods_supported: ["S256"] });
     }
     if (u.pathname === "/token") {
       seen.push({ url, body: init.body });
@@ -40,7 +40,7 @@ function fakeHost() {
     const m = JSON.parse(init.body ?? "{}") as { id?: number; method: string };
     const auth = init.headers["Authorization"] ?? init.headers["authorization"];
     seen.push({ url, ...(auth !== undefined ? { auth } : {}) });
-    if (u.hostname !== "open.example" && !auth?.startsWith(`Bearer ${ACCESS}`)) return new Response("who", { status: 401 });
+    if (u.hostname !== "open.example" && (st.mcpRefuses || !auth?.startsWith(`Bearer ${ACCESS}`))) return new Response("who", { status: 401 });
     if (m.id === undefined) return new Response(null, { status: 202 });
     const result = m.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {} }
       : m.method === "tools/list" ? { tools: [{ name: "search", inputSchema: { type: "object" } }] }
@@ -60,7 +60,7 @@ describe("#1364 slice 4: signing a workspace connector in with OAuth", () => {
     const fake = new FakeProvider("claude");
     const providers = createProviderRegistry(); providers.register(fake);
     const host = fakeHost();
-    const dns = new Map<string, string[]>([["mcp.example", ["93.184.216.34"]], ["other.example", ["93.184.216.35"]], ["open.example", ["93.184.216.36"]], ["intranet.example", ["10.0.0.1"]]]);
+    const dns = new Map<string, string[]>([["mcp.example", ["93.184.216.34"]], ["other.example", ["93.184.216.35"]], ["open.example", ["93.184.216.36"]], ["intranet.example", ["10.0.0.1"]], ["auth.example", ["93.184.216.40"]]]);
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", serverKeyPath: join(keyDir, "server.key"), mcpClaudeJson: cj, mcpFetch: host.fetchFn,
       mcpResolve: async (h) => { const a = dns.get(h); if (!a) throw new Error("ENOTFOUND"); return a; } });
     const url = srv.url;
@@ -77,7 +77,16 @@ describe("#1364 slice 4: signing a workspace connector in with OAuth", () => {
       return { status: r.status, location: r.headers.get("location") };
     };
     const agent = (await call("POST", "/api/agents", { name: "Wes", providerId: "claude" })).body as { id: string; dmId: string };
-    return { call, as, back, agent, fake, host, dns, dir, url };
+    const member = async () => {
+      const l = await fetch(`${url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "person", email: "pat@example.com" }) });
+      const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
+      const me = (await (await fetch(`${url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string; person?: { id: string }; personId?: string };
+      // An approved member (a pending one is refused with 403 before the route is looked at).
+      const pid = me.person?.id ?? me.personId ?? "";
+      expect((await call("POST", `/api/people/${pid}/approve`, { role: "member", canSend: true })).status).toBe(200);
+      return as({ cookie, csrf: me.csrfToken });
+    };
+    return { call, as, back, agent, fake, host, dns, dir, url, member };
   }
   type S = Awaited<ReturnType<typeof setup>>;
   const vaultIds = async (s: S) => ((await s.call("GET", "/api/vault")).body.entries as Array<{ id: string; service: string }>);
@@ -218,5 +227,98 @@ describe("#1364 slice 4: signing a workspace connector in with OAuth", () => {
     expect(open.body.auth).toEqual({ kind: "none" });
     expect(s.host.seen.at(-1)).toEqual({ url: "https://open.example/mcp" }); // no bearer goes to the new origin
     expect((await vaultIds(s)).map((e) => e.id)).toEqual([mine.body.id]);
+  });
+
+  it("a member gets 404 from start and complete, and can't take the owner's flow", async () => {
+    const s = await setup();
+    const st = await s.call("POST", "/api/mcp-oauth/start", { name: "ws", url: "https://mcp.example/mcp", clientId: "orcie-client" });
+    const state = new URL(st.body.authorizeUrl).searchParams.get("state")!;
+    expect((await s.back(`state=${state}&code=code-1`)).status).toBe(302);
+    const pat = await s.member();
+    expect((await pat("POST", "/api/mcp-oauth/start", { name: "ws2", url: "https://mcp.example/mcp", clientId: "c" })).status).toBe(404);
+    expect((await pat("POST", "/api/mcp-oauth/complete", { state })).status).toBe(404);
+    expect(s.host.seen.some((x) => x.url.endsWith("/token"))).toBe(false);
+    expect((await s.call("POST", "/api/mcp-oauth/complete", { state })).status).toBe(201);
+  });
+
+  it("the token request has its own address check: a token endpoint at a private address is refused before any request", async () => {
+    const s = await setup();
+    s.host.st.tokenOrigin = "https://intranet.example";
+    const r = await signIn(s);
+    expect(r.done.status).toBe(400);
+    expect(r.done.body.code).toBe("private_address");
+    expect(s.host.seen.some((x) => new URL(x.url).hostname === "intranet.example")).toBe(false);
+    expect((await s.call("GET", "/api/local/mcp")).body.connectors).toEqual([]);
+    expect(await vaultIds(s)).toEqual([]);
+    const audit = JSON.stringify((await s.call("GET", "/api/audit?kind=connector.oauth_sign_in_failed")).body.entries);
+    expect(audit).toContain("private_address");
+  });
+
+  it("a refused token whose refresh fails is needs_sign_in, audited, and no token reaches the turn", async () => {
+    const s = await setup();
+    expect((await signIn(s)).done.status).toBe(201);
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: [{ server: "ws", tools: ["search"] }] })).status).toBe(200);
+    s.host.st.mcpRefuses = true; s.host.st.tokenStatus = 400;
+    const ref = await s.call("POST", "/api/mcp-connectors/ws/refresh", {});
+    expect(ref.status).toBe(502);
+    expect(ref.body.code).toBe("needs_sign_in");
+    s.fake.script([{ text: "done", tools: [{ name: "mcp__ws__search", args: {} }] }]);
+    expect((await s.call("POST", `/api/conversations/${s.agent.dmId}/messages`, { text: "go", clientMessageId: "m-1" })).status).toBe(201);
+    await srv!.idle();
+    const turn = s.fake.turns.at(-1)!;
+    expect(turn.toolResults.map((x) => x.ok)).toEqual([false]);
+    expect(JSON.stringify(turn.toolResults)).toContain("needs sign-in again");
+    const all = JSON.stringify(s.fake.turns);
+    expect(all).not.toContain(ACCESS); expect(all).not.toContain(REFRESH);
+    const refreshed = s.host.seen.filter((x) => x.url.endsWith("/token") && new URLSearchParams(x.body).get("grant_type") === "refresh_token");
+    expect(refreshed.length).toBeGreaterThan(0);
+    const audit = JSON.stringify((await s.call("GET", "/api/audit?kind=connector.oauth_refresh_failed")).body.entries);
+    expect(audit).toContain("ws (mcp.example)");
+    expect(audit).not.toContain(REFRESH);
+  });
+
+  it("refreshing takes the row's own private-address flag, not the workspace switch turned on later", async () => {
+    const s = await setup();
+    s.host.st.tokenOrigin = "https://auth.example";
+    expect((await signIn(s)).done.status).toBe(201);
+    // The token host now resolves to a private address, and the switch goes on after the row was added with it off.
+    s.dns.set("auth.example", ["10.0.0.2"]);
+    expect((await s.call("PUT", "/api/settings/mcp-allow-private", { allow: true })).status).toBe(200);
+    const before = s.host.seen.length;
+    s.host.st.mcpRefuses = true;
+    const ref = await s.call("POST", "/api/mcp-connectors/ws/refresh", {});
+    expect(ref.status).toBe(502);
+    expect(ref.body.code).toBe("needs_sign_in");
+    expect(s.host.seen.slice(before).some((x) => new URL(x.url).hostname === "auth.example")).toBe(false);
+  });
+
+  it("a new sign-in whose listing fails leaves the old sign-in's tokens in place", async () => {
+    const s = await setup();
+    expect((await signIn(s)).done.status).toBe(201);
+    const ids = (await vaultIds(s)).map((e) => e.id).sort();
+    s.host.st.mcpRefuses = true;
+    const again = await signIn(s);
+    expect(again.done.status).toBe(502);
+    expect(again.done.text).not.toContain(ACCESS);
+    expect((await vaultIds(s)).map((e) => e.id).sort()).toEqual(ids);
+    s.host.st.mcpRefuses = false;
+    expect((await s.call("POST", "/api/mcp-connectors/ws/refresh", {})).status).toBe(200);
+    expect(s.host.seen.at(-1)!.auth).toBe(`Bearer ${ACCESS}-1`); // the old access token, not the one issued for the failed try
+    expect(s.host.seen.filter((x) => x.url.endsWith("/token") && new URLSearchParams(x.body).get("grant_type") === "refresh_token")).toEqual([]);
+  });
+
+  it("an agent can't be granted a connector's token entry", async () => {
+    const s = await setup();
+    expect((await signIn(s)).done.status).toBe(201);
+    const entries = await vaultIds(s);
+    expect(entries.map((e) => e.service).sort()).toEqual(["mcp-oauth.ws.access", "mcp-oauth.ws.refresh"]);
+    for (const e of entries) {
+      const g = await s.call("PUT", `/api/vault/${e.id}/grants`, { agentIds: [s.agent.id] });
+      expect(g.status).toBe(400);
+      expect(g.body.code).toBe("grant_oauth_token");
+      expect((await s.call("PUT", `/api/vault/${e.id}/grants`, { agentIds: [] })).status).toBe(200); // clearing is fine
+    }
+    const listed = (await s.call("GET", "/api/vault")).body.entries as Array<{ grantedTo: string[] }>;
+    expect(listed.every((e) => e.grantedTo.length === 0)).toBe(true);
   });
 });

@@ -931,11 +931,26 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // this module made (never granted to an agent); every request to the authorization server goes through the same private-address
   // check as a connector call.
   const oauthVaultNeed = () => { if (!vault) throw new Error("the vault is not open"); return vault; };
+  /**
+   * The fetch for requests to an authorization server: every request is its own workspaceFetch call (the address check, then a
+   * fetch pinned to that one origin), with the connector's own private-address flag. The module turns a failed fetch into its
+   * own code; `blocked()` keeps a private-address refusal so the route can say why.
+   */
+  const oauthGuarded = (allowPrivate: boolean) => {
+    let blocked: McpError | undefined;
+    const fetch: Fetch = (u, i) => workspaceFetch(u, allowPrivate).then((f) => f(u, i)).catch((e: unknown) => {
+      if (e instanceof McpError && e.code === "private_address") blocked = e;
+      throw e;
+    });
+    return { fetch, blocked: () => blocked };
+  };
   const oauth = createMcpOAuth({
-    fetch: (u, init) => workspaceFetch(u, mcpStore.allowPrivate()).then((f) => f(u, init)),
+    // Callers pass their own guarded fetch; this one, never private, is only a fallback.
+    fetch: oauthGuarded(false).fetch,
     vault: {
       create: (e) => oauthVaultNeed().create({ service: e.service, account: e.account, secret: e.secret }),
-      update: (id, p) => oauthVaultNeed().update(id, { secret: p.secret }),
+      // #450: a token written in place never keeps a grant (none can be made on it; this is for one made before that refusal).
+      update: (id, p) => { const v = oauthVaultNeed(); v.update(id, { secret: p.secret }); if ((v.get(id)?.grantedTo.length ?? 0) > 0) v.setGrants(id, []); },
       secretFor: (id) => oauthVaultNeed().secretFor(id),
       remove: (id) => { oauthVaultNeed().remove(id); },
     },
@@ -948,6 +963,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const oauthCall = async (name: string, url: string, allowPrivate: boolean, auth: OAuthAuth, fn: (f: Fetch, headers: Record<string, string>) => Promise<string>): Promise<string> => {
     try {
       return await oauth.withBearer(name, auth, async (h) => fn(await workspaceFetch(url, allowPrivate), h), {
+        fetch: oauthGuarded(allowPrivate).fetch,
         saved: (a) => { const r = mcpStore.get(name); if (r?.auth?.kind === "oauth") mcpStore.put({ ...r, auth: a }); },
       });
     } catch (e) {
@@ -6374,13 +6390,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           } else if (isTs(req) || isLan(req)) return send(res, 400, { error: "sign in from this machine, the public address or the home network's https address", code: "bad_endpoint" });
           else redirectUri = `http://127.0.0.1:${uiPort}/api/mcp-oauth/callback`;
           const allowPrivate = before ? rowAllowsPrivate(before) : mcpStore.allowPrivate();
-          let server, blocked: McpError | undefined;
-          // The module turns any fetch failure into bad_metadata; keep a private-address refusal so the owner sees why.
-          const guarded: typeof mcpFetch = (u, i) => workspaceFetch(u, allowPrivate).then((f) => f(u, i)).catch((e: unknown) => {
-            if (e instanceof McpError && e.code === "private_address") blocked = e;
-            throw e;
-          });
-          try { server = await discoverOAuthServer(guarded, target); } catch (e) {
+          let server;
+          const guarded = oauthGuarded(allowPrivate);
+          try { server = await discoverOAuthServer(guarded.fetch, target); } catch (e) {
+            const blocked = guarded.blocked();
             if (blocked) return send(res, 400, { error: blocked.message, code: "private_address" });
             if (e instanceof McpOAuthError) return send(res, 502, { error: e.message, code: "bad_metadata" });
             throw e;
@@ -6428,9 +6441,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (before && before.source !== "workspace") return send(res, 409, { error: "this connector comes from your config: change it there and press Refresh", code: "not_workspace" });
           const prev = before?.auth?.kind === "oauth" ? before.auth : undefined;
           let auth: OAuthAuth;
-          try { ({ auth } = await oauth.callback({ sessionKey: session!.key, state, code: p.code, ...(p.iss !== undefined ? { iss: p.iss } : {}), ...(prev ? { prev } : {}) })); } catch (e) {
+          // The token endpoint is the metadata's, maybe at another host: its own address check, with the flow's flag.
+          const guarded = oauthGuarded(p.allowPrivate);
+          try { ({ auth } = await oauth.callback({ sessionKey: session!.key, state, code: p.code, fetch: guarded.fetch, ...(p.iss !== undefined ? { iss: p.iss } : {}), ...(prev ? { prev } : {}) })); } catch (e) {
             if (!(e instanceof McpOAuthError)) throw e;
-            audit.record({ kind: "connector.oauth_sign_in_failed", detail: `${name} (${host}): ${e.code}` }, clock.now());
+            const blocked = guarded.blocked();
+            audit.record({ kind: "connector.oauth_sign_in_failed", detail: `${name} (${host}): ${blocked ? "private_address" : e.code}` }, clock.now());
+            if (blocked) return send(res, 400, { error: blocked.message, code: "private_address" });
             const status = e.code === "bad_state" || e.code === "issuer_mismatch" ? 400 : e.code === "vault_unusable" ? 409 : 502;
             return send(res, status, { error: e.message, code: e.code === "bad_state" || e.code === "issuer_mismatch" || e.code === "vault_unusable" || e.code === "bad_token_answer" ? e.code : "exchange_failed" });
           }
@@ -7832,6 +7849,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 if (!body.ok) return send(res, body.status, { error: "bad_request" });
                 const p = parseVaultGrants(body.value);
                 if (!p.ok) return bad();
+                // #1364 slice 4 (#450) [automapal-orcie-be]: a connector's OAuth token is the server's to use at that connector only,
+                // never an agent's: no grant on an entry an oauth row names, or on one under the module's mcp-oauth.* names.
+                const ve = v.get(vid);
+                const oauthToken = ve !== undefined && (ve.service.startsWith("mcp-oauth.")
+                  || mcpStore.list().some((r) => r.auth?.kind === "oauth" && (r.auth.accessEntry === vid || r.auth.refreshEntry === vid)));
+                if (oauthToken && p.value.agentIds.length > 0) return send(res, 400, { error: "bad_request", code: "grant_oauth_token" });
                 // D153: a scoped owner sends the in-scope agents' grants only; grants to agents outside their scope stay as they are.
                 const gsc = scopeOf(session!.person), gset = gsc ? scopeSet(gsc) : undefined;
                 if (gset && p.value.agentIds.some((a) => !gset.has(a))) return notFound(res);

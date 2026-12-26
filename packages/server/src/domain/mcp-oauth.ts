@@ -165,15 +165,15 @@ export interface McpOAuth {
    * The callback's `state`, `code` and `iss`, from the owner's session. Stores the tokens and returns the connector's new auth.
    * `prev` is the row's current oauth auth on a new sign-in: its entries are updated in place.
    */
-  callback(p: { sessionKey: string; state: string; code: string; iss?: string; prev?: OAuthAuth }): Promise<{ connector: string; auth: OAuthAuth }>;
+  callback(p: { sessionKey: string; state: string; code: string; iss?: string; prev?: OAuthAuth; fetch?: Fetch }): Promise<{ connector: string; auth: OAuthAuth }>;
   /** One refresh per connector at a time; callers that arrive meanwhile share it. Fails as needs_sign_in. */
-  refresh(connector: string, auth: OAuthAuth): Promise<OAuthAuth>;
+  refresh(connector: string, auth: OAuthAuth, fetch?: Fetch): Promise<OAuthAuth>;
   /**
    * Runs `call` with the bearer header. A token already expired is refreshed first; a call that throws `isRefused` refreshes once and
    * retries once. The output and any error are cut of the tokens. `saved` gets the auth after a refresh, for the connector row.
    */
   withBearer(connector: string, auth: OAuthAuth, call: (headers: Record<string, string>) => Promise<string>,
-    o?: { isRefused?: (e: unknown) => boolean; saved?: (auth: OAuthAuth) => void }): Promise<string>;
+    o?: { isRefused?: (e: unknown) => boolean; saved?: (auth: OAuthAuth) => void; fetch?: Fetch }): Promise<string>;
   /** Deletes the token entries this auth names, and nothing else (connector removed, or a URL change to a new origin). */
   forget(auth: OAuthAuth): void;
 }
@@ -202,13 +202,14 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
   };
   const drop = (id: string | undefined) => { if (id !== undefined) { try { o.vault.remove(id); } catch { /* already gone */ } } };
 
-  const tokenRequest = async (endpoint: string, client: OAuthClient, form: Record<string, string>, failCode: McpOAuthErrorCode): Promise<TokenAnswer> => {
+  /** `fetch` is the caller's guarded fetch for this one request (the token endpoint's own address check), else the module's. */
+  const tokenRequest = async (endpoint: string, client: OAuthClient, form: Record<string, string>, failCode: McpOAuthErrorCode, fetch: Fetch = o.fetch): Promise<TokenAnswer> => {
     const url = httpsUrl(endpoint).href;
     const body = new URLSearchParams({ ...form, client_id: client.clientId });
     if (client.clientSecretEntry !== undefined) body.set("client_secret", secret(client.clientSecretEntry));
     let res: Response;
     try {
-      res = await o.fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body: body.toString(), redirect: "error" });
+      res = await fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body: body.toString(), redirect: "error" });
     } catch { throw new McpOAuthError(failCode, "the authorization server can't be reached"); }
     if (res.status !== 200) { void res.body?.cancel().catch(() => undefined); throw new McpOAuthError(failCode, `the authorization server answered HTTP ${res.status}`); }
     return tokenAnswer(await readCappedJson(res));
@@ -224,14 +225,14 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
     return { ...base, accessEntry, ...(refreshEntry !== undefined ? { refreshEntry } : {}), ...(t.expiresIn !== undefined ? { expiresAt: now() + t.expiresIn * 1000 } : {}) };
   };
 
-  const refresh = (connector: string, auth: OAuthAuth): Promise<OAuthAuth> => {
+  const refresh = (connector: string, auth: OAuthAuth, fetch?: Fetch): Promise<OAuthAuth> => {
     const running = refreshing.get(connector);
     if (running) return running;
     const p = (async () => {
       if (auth.refreshEntry === undefined) throw new McpOAuthError("needs_sign_in", "connector needs sign-in");
       try {
         const t = await tokenRequest(auth.tokenEndpoint, auth, { grant_type: "refresh_token", refresh_token: secret(auth.refreshEntry), resource: auth.resource,
-          ...(auth.scopes.length ? { scope: auth.scopes.join(" ") } : {}) }, "needs_sign_in");
+          ...(auth.scopes.length ? { scope: auth.scopes.join(" ") } : {}) }, "needs_sign_in", fetch);
         const { accessEntry: _a, refreshEntry: _r, expiresAt: _e, ...base } = auth;
         return store(connector, base, t, auth);
       } catch { throw new McpOAuthError("needs_sign_in", "connector needs sign-in"); }
@@ -270,7 +271,7 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
       if (!flow || flow.until <= now() || flow.sessionKey !== p.sessionKey) throw new McpOAuthError("bad_state", "this sign-in link is not valid any more: start again");
       if (p.iss !== undefined ? p.iss !== flow.server.issuer : flow.server.issParameterSupported === true) throw new McpOAuthError("issuer_mismatch", "the sign-in came back from another authorization server");
       if (typeof p.code !== "string" || p.code === "" || p.code.length > 2048) throw new McpOAuthError("bad_request", "the sign-in came back without a code");
-      const t = await tokenRequest(flow.server.tokenEndpoint, flow.client, { grant_type: "authorization_code", code: p.code, redirect_uri: flow.redirect, code_verifier: flow.verifier, resource: flow.resource }, "exchange_failed");
+      const t = await tokenRequest(flow.server.tokenEndpoint, flow.client, { grant_type: "authorization_code", code: p.code, redirect_uri: flow.redirect, code_verifier: flow.verifier, resource: flow.resource }, "exchange_failed", p.fetch);
       const base = { kind: "oauth" as const, issuer: flow.server.issuer, tokenEndpoint: flow.server.tokenEndpoint, resource: flow.resource, scopes: flow.scopes,
         clientId: flow.client.clientId, ...(flow.client.clientSecretEntry !== undefined ? { clientSecretEntry: flow.client.clientSecretEntry } : {}) };
       const prev = p.prev?.kind === "oauth" ? p.prev : undefined;
@@ -287,7 +288,7 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
         known.add(token);
         return hideTokens(await call({ authorization: `Bearer ${token}` }), [...known]);
       };
-      const renew = async (a: OAuthAuth) => { const n = await refresh(connector, a); opt.saved?.(n); return n; };
+      const renew = async (a: OAuthAuth) => { const n = await refresh(connector, a, opt.fetch); opt.saved?.(n); return n; };
       try {
         let a = auth;
         if (a.expiresAt !== undefined && a.expiresAt - OAUTH_LIMITS.expirySkewMs <= now()) a = await renew(a);
