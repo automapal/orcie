@@ -2345,6 +2345,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     try { secret = vault.secretFor(e.id); } catch { return undefined; }
     return codeHostSudoTokenKind(e.host, secret) === "gitlab" ? gitlabChecks.path(e.id, e.host, secret, e.allowApi === true) : undefined;
   };
+  // D153: what a scoped owner sees of an entry in their scope: only the agents in it, among those granted or covered by "allow anyway".
+  const inScope = (e: VaultEntryView, set: ReadonlySet<string>): VaultEntryView => {
+    return { ...e, grantedTo: e.grantedTo.filter((a) => set.has(a)), unscopedAgents: e.unscopedAgents.filter((a) => set.has(a)) };
+  };
   const withGitlabCheck = (e: VaultEntryView): VaultEntryView => {
     const c = gitlabCheckOf(e, false), path = c === "ok" ? gitlabPathOf(e) : undefined;
     return c ? { ...e, sudoCheck: c, ...(path !== undefined ? { checkedPath: path } : {}) } : e;
@@ -7406,7 +7410,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const bad = (code?: "site_required") => send(res, 400, { error: code ?? "bad_request" });
           try {
             switch (key) {
-              case "GET /api/vault": { const vsc = scopeOf(session!.person); return send(res, 200, { entries: v.list().filter((e) => !vsc || vsc.vault.includes(e.id)).map((e) => { if (!vsc) return withGitlabCheck(e); const set = scopeSet(vsc); return withGitlabCheck({ ...e, grantedTo: e.grantedTo.filter((a) => set.has(a)) }); }) }); } // D153: a scoped owner sees the entries in their scope only
+              case "GET /api/vault": { const vsc = scopeOf(session!.person); return send(res, 200, { entries: v.list().filter((e) => !vsc || vsc.vault.includes(e.id)).map((e) => { if (!vsc) return withGitlabCheck(e); const set = scopeSet(vsc); return withGitlabCheck(inScope(e, set)); }) }); } // D153: a scoped owner sees the entries in their scope only
               case "POST /api/vault": {
                 const body = await readJson(req);
                 if (!body.ok) return send(res, body.status, { error: "bad_request" });
@@ -7495,7 +7499,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 recordSensitive(session!, "vault_used");
                 settlePasswordRequests(e, session!.person); // D122
-                return send(res, 200, withGitlabCheck(gset ? { ...e, grantedTo: e.grantedTo.filter((a) => gset.has(a)) } : e));
+                return send(res, 200, withGitlabCheck(gset ? inScope(e, gset) : e));
               }
             }
           } catch (e) { return refused(e); }
