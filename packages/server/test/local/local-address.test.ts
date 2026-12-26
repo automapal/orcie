@@ -1,6 +1,6 @@
 // #558: the local model address rules. Author: automapal-orcie-be.
 import { describe, expect, it } from "vitest";
-import { canonicalIp, checkLocalAddress, isForbiddenIp, isLoopbackIp } from "../../src/adapters/local-address.js";
+import { canonicalIp, checkLocalAddress, isForbiddenIp, isLoopbackIp, isPrivateIp } from "../../src/adapters/local-address.js";
 import { refusedAddress } from "../../src/adapters/mcp-egress.js";
 
 const dns = (m: Record<string, string[]>) => async (h: string) => { const r = m[h]; if (!r) throw new Error("ENOTFOUND"); return r; };
@@ -80,5 +80,14 @@ describe("ISATAP interface ids carrying a forbidden IPv4 (#1364 QA-1) [automapal
       expect(isForbiddenIp(ip), ip).toBe(false);
     }
     expect(canonicalIp("2001:db8::5efe:808:808")).toBe("2001:db8:0:0:0:5efe:808:808");
+  });
+
+  // #1364 §10.4 row 2 [automapal-orcie-be-2]: a private IPv4 spelled as IPv6 (mapped, NAT64, 6to4) is still private.
+  it("reads a private IPv4 carried in an IPv6 address as private", () => {
+    for (const ip of ["::ffff:10.0.0.5", "::ffff:192.168.1.9", "::ffff:7f00:1", "64:ff9b::a00:5", "2002:c0a8:109::"]) {
+      expect(isPrivateIp(ip), ip).toBe(true);
+    }
+    expect(isPrivateIp("::ffff:8.8.8.8")).toBe(false);
+    expect(refusedAddress("::ffff:10.0.0.5", false, new Set())).toBe("a private address");
   });
 });

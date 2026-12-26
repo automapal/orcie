@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openServerKey } from "../../src/adapters/server-key.js";
 import { openSqliteVault, type VaultStore } from "../../src/adapters/sqlite-vault.js";
-import { McpError } from "../../src/domain/mcp-connectors.js";
-import { createMcpOAuth, McpOAuthError, OAUTH_LIMITS, oauthEntryName, type OAuthAuth, type OAuthServer } from "../../src/domain/mcp-oauth.js";
+import { McpError, type Fetch } from "../../src/domain/mcp-connectors.js";
+import { createMcpOAuth, discoverOAuthServer, McpOAuthError, OAUTH_LIMITS, oauthEntryName, type OAuthAuth, type OAuthServer } from "../../src/domain/mcp-oauth.js";
 
 const SERVER: OAuthServer = { issuer: "https://as.example", authorizationEndpoint: "https://as.example/authorize", tokenEndpoint: "https://as.example/token" };
 const REDIRECT = "https://orcie.example/api/mcp-oauth/callback";
@@ -305,5 +305,37 @@ describe("#1364 MCP OAuth: calls with the bearer token", () => {
     const all = [...shown, ...logged].join("\n");
     for (const s of ["access-1-tok", "refresh-1-tok", "client-secret-xyz", verifier]) expect(all).not.toContain(s);
     expect(logged).toEqual([]);
+  });
+});
+
+// #1364 §10.4 row 5 [automapal-orcie-be-2]: RFC 8414 discovery refuses a redirect at the fetch, metadata naming another issuer,
+// and a server that does not offer PKCE S256.
+describe("#1364 MCP OAuth: discovery", () => {
+  const MCP = "https://mcp.example.com/mcp";
+  const meta = (over: Record<string, unknown> = {}) => ({ issuer: "https://mcp.example.com", authorization_endpoint: "https://mcp.example.com/authorize", token_endpoint: "https://mcp.example.com/token", code_challenge_methods_supported: ["S256"], ...over });
+  const fake = (body: unknown) => {
+    const seen: Array<{ url: string; redirect: string }> = [];
+    const f: Fetch = async (url, init) => { seen.push({ url, redirect: init.redirect }); return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } }); };
+    return { f, seen };
+  };
+  const refused = async (body: unknown, why: RegExp) => {
+    const e = await discoverOAuthServer(fake(body).f, MCP).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(McpOAuthError);
+    expect((e as McpOAuthError).code).toBe("bad_metadata");
+    expect((e as Error).message).toMatch(why);
+  };
+
+  it("reads the metadata at the MCP origin with redirect: error", async () => {
+    const { f, seen } = fake(meta());
+    expect(await discoverOAuthServer(f, MCP)).toMatchObject({ issuer: "https://mcp.example.com", tokenEndpoint: "https://mcp.example.com/token" });
+    expect(seen).toEqual([{ url: "https://mcp.example.com/.well-known/oauth-authorization-server", redirect: "error" }]);
+  });
+  it("refuses metadata naming another issuer", async () => {
+    await refused(meta({ issuer: "https://evil.example.net" }), /names another issuer/);
+    await refused(meta({ issuer: "https://mcp.example.com.evil.net" }), /names another issuer/);
+  });
+  it("refuses a server that does not offer PKCE S256", async () => {
+    await refused(meta({ code_challenge_methods_supported: ["plain"] }), /PKCE S256/);
+    await refused(meta({ code_challenge_methods_supported: undefined }), /PKCE S256/);
   });
 });
