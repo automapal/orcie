@@ -31,7 +31,8 @@ export class OpenApiError extends Error {
   }
 }
 
-export type OpenApiCallErrorCode = "header_not_allowed" | "param_not_allowed" | "unknown_argument" | "missing_argument" | "bad_argument" | "bad_base_url";
+export type OpenApiCallErrorCode = "header_not_allowed" | "param_not_allowed" | "unknown_argument" | "missing_argument" | "bad_argument" | "bad_base_url"
+  | "redirect" | "bad_status" | "binary_body";
 
 export class OpenApiCallError extends Error {
   constructor(readonly code: OpenApiCallErrorCode, message: string) {
@@ -522,4 +523,129 @@ function pathSegment(name: string, v: unknown): string {
     cur = next;
   }
   return encodeURIComponent(s);
+}
+
+// ------------------------------------------------------------------------------------------------------------- response
+// #1364 slice 5, part 2 (§10.3 "Running it"). Author: [automapal-orcie-be-4].
+
+export interface OpenApiResponse {
+  readonly status: number;
+  /** 2xx. A 4xx/5xx is passed back to the agent as is, with its body. */
+  readonly ok: boolean;
+  readonly kind: "json" | "text";
+  /** The parsed body when it is JSON and fits in `MCP_LIMITS.outputChars`. */
+  readonly json?: unknown;
+  /** The body as text, cut at `MCP_LIMITS.outputChars`. */
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
+const BINARY_TYPES = /^(image|audio|video|font|model)\/|^application\/(octet-stream|pdf|zip|gzip|x-gzip|x-tar|x-7z-compressed|x-rar-compressed|vnd\.|msword|wasm|x-protobuf|protobuf|grpc|cbor|msgpack|x-msgpack|bson)/;
+const isJsonType = (t: string): boolean => t === "application/json" || t.endsWith("+json");
+
+/**
+ * The connector's answer as the tool result: status plus JSON or text, cut at `MCP_LIMITS.outputChars`. A 3xx is an error
+ * (no redirects: a redirect could leave the pinned origin), binary bodies are refused, and JSON too long to keep whole is
+ * returned cut, as text.
+ */
+export function readOpenApiResponse(status: number, contentType: string | null | undefined, bytes: Uint8Array): OpenApiResponse {
+  if (!Number.isInteger(status) || status < 100 || status > 599) throw new OpenApiCallError("bad_status", `the connector answered with a bad status: ${String(status).slice(0, 16)}`);
+  if (status >= 300 && status < 400) throw new OpenApiCallError("redirect", `the connector answered with a redirect (${status}); redirects aren't followed`);
+  if (status < 200) throw new OpenApiCallError("bad_status", `the connector answered with an unexpected ${status}`);
+  const type = (contentType ?? "").split(";")[0]!.trim().toLowerCase();
+  if (BINARY_TYPES.test(type)) throw new OpenApiCallError("binary_body", `the connector sent a binary body (${type.slice(0, 64)}), which isn't supported`);
+  let text: string;
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { throw new OpenApiCallError("binary_body", "the connector sent a body that isn't UTF-8 text"); }
+  // Text and unknown or missing types are sniffed: invalid UTF-8 or a NUL means binary, whatever the label says.
+  // (TextDecoder drops a leading BOM.)
+  if (text.includes("\u0000")) throw new OpenApiCallError("binary_body", "the connector sent a binary body");
+  const ok = status < 300;
+  const max = MCP_LIMITS.outputChars;
+  if (text.length > max) {
+    let cutAt = max;
+    const last = text.charCodeAt(cutAt - 1);
+    if (last >= 0xd800 && last <= 0xdbff) cutAt--; // don't split a surrogate pair
+    return { status, ok, kind: "text", text: text.slice(0, cutAt), truncated: true };
+  }
+  if (isJsonType(type) || (type === "" && /^\s*[[{]/.test(text))) {
+    try { return { status, ok, kind: "json", json: JSON.parse(text), text, truncated: false }; } catch { /* labelled JSON, isn't: pass it as text */ }
+  }
+  return { status, ok, kind: "text", text, truncated: false };
+}
+
+// ----------------------------------------------------------------------------------------------------------------- diff
+
+export type OpenApiChange = "added" | "removed" | "changed" | "unchanged";
+
+export interface OpenApiDiffEntry {
+  readonly tool: string;
+  readonly change: Exclude<OpenApiChange, "removed">;
+  /** A changed op falls back to `write` until the owner ticks it again. */
+  readonly label: OpenApiLabel;
+  /** Only an unchanged op that was ticked stays ticked (default deny for new and changed ones). */
+  readonly ticked: boolean;
+  /** For a changed op: which parts differ (method, path, params, body, blocked). */
+  readonly fields?: readonly string[];
+}
+
+export interface OpenApiDiff {
+  readonly added: readonly string[];
+  readonly removed: readonly string[];
+  readonly changed: readonly string[];
+  readonly unchanged: readonly string[];
+  /** One entry per new operation, in the new spec's order. */
+  readonly ops: readonly OpenApiDiffEntry[];
+}
+
+/** JSON with object keys sorted, so a YAML and a JSON copy of the same schema compare equal. */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
+  if (isObj(v)) return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stableJson(v[k])}`).join(",")}}`;
+  return JSON.stringify(v) ?? "null";
+}
+
+function opFields(o: OpenApiStoredOp): Record<string, string> {
+  const sortBy = <T>(xs: readonly T[], key: (x: T) => string) => [...xs].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+  return {
+    method: o.method,
+    path: o.pathTemplate,
+    params: stableJson(sortBy(o.params, (p) => `${p.in}\u0000${p.name}`)),
+    body: stableJson({ schema: o.bodySchema, required: o.bodySchema !== undefined ? o.bodyRequired === true : undefined }),
+    blocked: stableJson({ headers: [...o.blocked.headers].sort(), query: [...o.blocked.query].sort() }),
+  };
+}
+
+/**
+ * What a re-import changes, matched by tool name. Added ops start unticked, removed ones are listed (and drop out of the
+ * agent's set), changed ones fall back to `write` and unticked; only unchanged ticked ops stay ticked.
+ */
+export function diffOpenApiImport(oldOps: readonly OpenApiStoredOp[], newOps: readonly OpenApiStoredOp[], ticked: Iterable<string> = []): OpenApiDiff {
+  const tickedSet = new Set(ticked);
+  const before = new Map(oldOps.map((o) => [o.tool, o]));
+  const after = new Set(newOps.map((o) => o.tool));
+  const added: string[] = [];
+  const changed: string[] = [];
+  const unchanged: string[] = [];
+  const ops: OpenApiDiffEntry[] = [];
+  for (const o of newOps) {
+    const unsupported = "unsupported" in o && typeof (o as OpenApiOperation).unsupported === "string";
+    const prev = before.get(o.tool);
+    if (!prev) {
+      added.push(o.tool);
+      ops.push({ tool: o.tool, change: "added", label: openApiLabel(o.method), ticked: false });
+      continue;
+    }
+    const a = opFields(prev);
+    const b = opFields(o);
+    const fields = Object.keys(a).filter((k) => a[k] !== b[k]);
+    if (fields.length) {
+      changed.push(o.tool);
+      ops.push({ tool: o.tool, change: "changed", label: "write", ticked: false, fields });
+    } else {
+      unchanged.push(o.tool);
+      ops.push({ tool: o.tool, change: "unchanged", label: openApiLabel(o.method), ticked: tickedSet.has(o.tool) && !unsupported });
+    }
+  }
+  const removed = oldOps.filter((o) => !after.has(o.tool)).map((o) => o.tool);
+  return { added, removed, changed, unchanged, ops };
 }
