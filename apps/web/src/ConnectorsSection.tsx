@@ -100,6 +100,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
         case "entry_not_found": return w("connectors.err.entryGone");
         case "connector_failed": return e.extra?.failedReason ? w(`connectors.failedCode.${e.extra.failedReason}`) : w("connectors.err.failed");
         case "vault_unavailable": return w("connectors.err.vault");
+        // #1364 slice 6 [automapal-orcie-fe-3]: an OAuth endpoint whose sign-in ran out; Settings → Connectors signs in again.
+        case "needs_sign_in": return w("connectors.failedCode.needs_sign_in");
         case "connector_refused": return e.extra?.refusedReason ? w("connectors.err.refusedWhy", { reason: w(`connectors.refusedCode.${e.extra.refusedReason}`) }) : w("connectors.err.refused");
         case "secrets_needed": return w("connectors.err.secretsNeeded");
         case "not_found": return w("connectors.err.notFound");
@@ -254,7 +256,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                   {server && server.envNames.length > 0 ? <p className="hint" data-testid="connector-env">{tr("connectors.envNames", { list: server.envNames.join(tr("common.listSep")) })}</p> : null}
                   {headers.length > 0 ? <p className="hint" data-testid="connector-headers">{tr("connectors.headerNames", { list: headers.join(tr("common.listSep")) })}</p> : null}
                   {server?.refused !== undefined ? <p className="hint error" data-testid="connector-refused">{tr("connectors.cantUse", { reason: server.refusedCode ? tr(`connectors.refusedCode.${server.refusedCode}`) : server.refused })}</p> : null}
-                  {!server && conn ? <p className="hint" data-testid="connector-not-found">{tr("connectors.notInConfig")}</p> : null}
+                  {/* #1364 [automapal-orcie-fe-3]: an endpoint added or imported in Settings is never in the Claude Code setup, so only a config connector can be gone from it. */}
+                  {!server && conn && conn.source === undefined ? <p className="hint" data-testid="connector-not-found">{tr("connectors.notInConfig")}</p> : null}
                   {mapping ? (
                     <div className="connector-map" data-testid="connector-map" onKeyDown={conn ? onEscape(() => cancelRemap(row)) : undefined}>
                       {names.length > 0 ? <p className="hint">{tr(stdio ? "connectors.mapEnvHint" : "connectors.mapHint")}</p> : null}
@@ -311,7 +314,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                         })}
                       </ul>
                     )}
-                    {!mapping && server?.refused === undefined ? (
+                    {/* #1364 [automapal-orcie-fe-3]: an OpenAPI import has no tools/list to refresh and its token is set in Settings (the server answers 409 is_openapi). */}
+                    {!mapping && server?.refused === undefined && conn.source !== "openapi" ? (
                       <div className="row">
                         <button type="button" data-testid="connector-refresh" aria-describedby={about} aria-disabled={isBusy} onClick={() => void connect(row, names, false, stdio)}>
                           {busy === row ? tr("connectors.connecting") : tr("connectors.refresh")}</button>

@@ -93,6 +93,8 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   skillsConfigDir: "#642: tests only; production reads CLAUDE_CONFIG_DIR, else ~/.claude",
   mcpClaudeJson: "#642 slice 2 [automapal-orcie-be-3]: tests only; production reads claudeJsonPath() (CLAUDE_CONFIG_DIR/.claude.json, else ~/.claude.json)",
   mcpFetch: "#642 slice 2 [automapal-orcie-be-3]: tests only (a fake remote connector); production uses the global fetch",
+  mcpResolve: "#1364 slice 3 [automapal-orcie-be-2]: tests only (a fake DNS answer); production resolves with dns.lookup (all addresses)",
+  mcpTls: "#1364 slice 3 [automapal-orcie-be-2]: tests only (a self-signed test server); production checks certificates normally",
   instanceTlsDir: "D97(a): tests only; production keeps the instance TLS key and certificate beside the server key",
   instanceCerts: "D97(a) slice 3: off by default; ORCIE_INSTANCE_CERTS=1 turns on the instance ordering its own certificate",
   browserAvailable: "defaults to BROWSER_AVAILABLE (on)",

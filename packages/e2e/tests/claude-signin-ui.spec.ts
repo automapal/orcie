@@ -35,13 +35,16 @@ test.describe("Claude sign-in on the page (D59)", () => {
     page.on("console", (m) => lines.push(m.text()));
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${srv.base()}/`);
-    await expect(page.getByTestId("claude-banner")).toContainText("Claude isn't signed in, so your agents can't answer.");
+    await expect(page.getByTestId("claude-banner")).toContainText("Sign in to an AI provider to start."); // D148 (#1432): a fresh install names no provider
+    await expect(page.getByTestId("claude-banner")).toHaveAttribute("data-provider", "none");
     await expect(page.getByTestId("claude-banner-phone")).toBeHidden();
     await expect(page.locator('[data-testid="gs-step"][data-step="provider"]')).toHaveAttribute("data-done", "false");
     await page.screenshot({ path: test.info().outputPath("claude-banner-1280.png"), fullPage: true });
 
     await page.getByTestId("claude-banner-signin").click();
     await expect(page).toHaveURL(/\/settings\/providers$/);
+    await expect(page.getByTestId("claude-token")).toHaveCount(0); // D148: the provider list, not Claude's token field
+    await page.getByTestId("claude-signin-open").click(); // then the owner picks Claude
     const field = page.getByTestId("claude-token");
     await expect(field).toBeFocused();
     expect(await field.evaluate((e: HTMLInputElement) => ({ type: e.type, auto: e.getAttribute("autocomplete"), mask: getComputedStyle(e).getPropertyValue("-webkit-text-security"), form: e.form !== null })))
@@ -99,6 +102,7 @@ test.describe("Claude sign-in on the page (D59)", () => {
     await page.screenshot({ path: test.info().outputPath("claude-banner-390.png"), fullPage: true });
     await page.getByTestId("claude-banner-phone-signin").click();
     await expect(page).toHaveURL(/\/settings\/providers$/);
+    await page.getByTestId("claude-signin-open").click(); // D148: the list first, then Claude's card
     const field = page.getByTestId("claude-token");
     await expect(field).toBeVisible();
     const box = (await field.boundingBox())!;

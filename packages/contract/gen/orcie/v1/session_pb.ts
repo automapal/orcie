@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/session.proto.
  */
 export const file_orcie_v1_session: GenFile = /*@__PURE__*/
-  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSL/AwoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABEjkKDHBlcnNvbl9zdGF0ZRgIIAEoCUIjirUYHwoHcGVuZGluZwoIYXBwcm92ZWQKCGRpc2FibGVkIAESKwoIZmVhdHVyZXMYCSABKAsyGS5vcmNpZS52MS5TZXNzaW9uRmVhdHVyZXMSFgoOcHVibGljX2FkZHJlc3MYCiABKAgSMAoDdmlhGAsgASgJQiOKtRgfCgVsb2NhbAoGcHVibGljCgNsYW4KCXRhaWxzY2FsZRIkCgZsb2NhbGUYDCABKAlCD4q1GAsKAmVuCgV6aC1DTkgAiAEBQgkKB19sb2NhbGUioAEKD1Nlc3Npb25GZWF0dXJlcxIQCghyZXF1ZXN0cxgBIAEoCBINCgVmaWxlcxgCIAEoCBIPCgdicm93c2VyGAMgASgIEg0KBXZhdWx0GAQgASgIEgoKAnZtGAUgASgIEg8KB2ludml0ZXMYBiABKAgSDwoHZXhwb3J0cxgHIAEoCBILCgNsYW4YCCABKAgSEQoJdGFpbHNjYWxlGAkgASgIIlsKD1Rvb01hbnlBdHRlbXB0cxIoCgVlcnJvchgBIAEoCUIZirUYFQoRdG9vX21hbnlfYXR0ZW1wdHMgARIeCgtyZXRyeV9hZnRlchgCIAEoDUIJirUYBRiEByABYgZwcm90bzM", [file_orcie_v1_options]);
+  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSKrBAoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABEjkKDHBlcnNvbl9zdGF0ZRgIIAEoCUIjirUYHwoHcGVuZGluZwoIYXBwcm92ZWQKCGRpc2FibGVkIAESKwoIZmVhdHVyZXMYCSABKAsyGS5vcmNpZS52MS5TZXNzaW9uRmVhdHVyZXMSFgoOcHVibGljX2FkZHJlc3MYCiABKAgSMAoDdmlhGAsgASgJQiOKtRgfCgVsb2NhbAoGcHVibGljCgNsYW4KCXRhaWxzY2FsZRIkCgZsb2NhbGUYDCABKAlCD4q1GAsKAmVuCgV6aC1DTkgAiAEBEhkKDHNjb3BlZF9vd25lchgNIAEoCEgBiAEBQgkKB19sb2NhbGVCDwoNX3Njb3BlZF9vd25lciKgAQoPU2Vzc2lvbkZlYXR1cmVzEhAKCHJlcXVlc3RzGAEgASgIEg0KBWZpbGVzGAIgASgIEg8KB2Jyb3dzZXIYAyABKAgSDQoFdmF1bHQYBCABKAgSCgoCdm0YBSABKAgSDwoHaW52aXRlcxgGIAEoCBIPCgdleHBvcnRzGAcgASgIEgsKA2xhbhgIIAEoCBIRCgl0YWlsc2NhbGUYCSABKAgiWwoPVG9vTWFueUF0dGVtcHRzEigKBWVycm9yGAEgASgJQhmKtRgVChF0b29fbWFueV9hdHRlbXB0cyABEh4KC3JldHJ5X2FmdGVyGAIgASgNQgmKtRgFGIQHIAFiBnByb3RvMw", [file_orcie_v1_options]);
 
 /**
  * GET /api/session: who am I. Callable before the second factor. A revoked, expired or unknown
@@ -104,6 +104,14 @@ export type SessionBody = Message<"orcie.v1.SessionBody"> & {
    * @generated from field: optional string locale = 12;
    */
   locale?: string | undefined;
+
+  /**
+   * D153 (#484 follow-up): true on a scoped owner's session (an owner invited with an ownerScope), never on a full owner's or a
+   * member's. The page then calls none of the full-owner routes the server would refuse with 403 full_owner_only. Absent means false.
+   *
+   * @generated from field: optional bool scoped_owner = 13;
+   */
+  scopedOwner?: boolean | undefined;
 };
 
 /**
@@ -197,6 +205,14 @@ export type SessionBodyJson = {
    * @generated from field: optional string locale = 12;
    */
   locale?: string;
+
+  /**
+   * D153 (#484 follow-up): true on a scoped owner's session (an owner invited with an ownerScope), never on a full owner's or a
+   * member's. The page then calls none of the full-owner routes the server would refuse with 403 full_owner_only. Absent means false.
+   *
+   * @generated from field: optional bool scoped_owner = 13;
+   */
+  scopedOwner?: boolean;
 };
 
 /**

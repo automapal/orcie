@@ -6,6 +6,7 @@ import { LINUX } from "../../test-support/linux-platform.js";
 import type { ContainerSpec } from "../../src/ports.js";
 import { withNets } from "../../test-support/fake-nets.js";
 import { hostBlocked, runStamp, waitForHostBlock } from "@orcie/agent/host-block";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 /** Linux unless a test says otherwise (see linux-platform.ts). */
 const createDockerRuntime = (o: Parameters<typeof createRuntimeOn>[0]) => createRuntimeOn({ platform: LINUX, ...o });
 
@@ -280,11 +281,10 @@ describe("the agent waits for the host block (packages/agent/src/host-block.ts)"
 // or with no jump at all.
 describe("the helper script swaps the rules in one step (QA on 965202d7)", () => {
   it("never leaves a running agent with an empty chain or no jump, across repeated runs", async () => {
-    const { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
+    const { writeFileSync, readFileSync, chmodSync, mkdirSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { execFileSync } = await import("node:child_process");
-    const dir = mkdtempSync(join(tmpdir(), "orcie-hb-")); const bin = join(dir, "bin"); const out = join(dir, "out"); mkdirSync(bin); mkdirSync(out);
+    const dir = tempDir("orcie-hb-"); const bin = join(dir, "bin"); const out = join(dir, "out"); mkdirSync(bin); mkdirSync(out);
     const state = join(dir, "state.json"), log = join(dir, "log.json");
     writeFileSync(state, JSON.stringify({ OUTPUT: [], chain: null })); writeFileSync(log, "[]");
     // A tiny iptables: OUTPUT rules, one user chain, -S, -I, -D by number, and -restore --noflush of that chain.

@@ -91,6 +91,15 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
     : undefined;
   const replies = m.replyCount ?? 0;
   const time = shortTime(m.createdAt);
+  // #251 [automapal-orcie-fe]: who sent this and when, said once per post. A follow-on in a run shows no name, so it is read
+  // (sr-only) before the marks and the text; a lead post shows both, so it is hidden there. Either way the post's buttons are
+  // described by it, so "Copy link" says whose message it copies.
+  const whoId = useId();
+  const who = system ? "" : tr("msg.who", { name: m.senderName, time });
+  const marks = <>
+    {showTainted ? <TrustMark testId="post-tainted" label={tr("msg.tainted")} note={tr("msg.tainted.title")} /> : null}
+    {fromService ? <UntrustedReplyMark /> : null}
+  </>;
 
   async function copy(what: "text" | "link") {
     const value = what === "text" ? m.text : new URL(formatLocation({ kind: "conversation", id: m.conversationId, seq: m.seq }), window.location.origin).href;
@@ -119,7 +128,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
     <li ref={row} className={classes} data-testid="message" data-seq={m.seq} tabIndex={-1} {...(focused ? { "data-highlighted": "true" } : {})}
       onTouchStart={startPress} onTouchEnd={endPress} onTouchMove={endPress} onBlur={() => setTouchOpen(false)}>
       <div className="post-gutter">
-        {showHeader && !system ? <Avatar name={m.senderName} /> : <time className="post-hover-time" dateTime={m.createdAt}>{system ? "" : time}</time>}
+        {showHeader && !system ? <Avatar name={m.senderName} /> : <time className="post-hover-time" dateTime={m.createdAt} aria-hidden={system ? undefined : true}>{system ? "" : time}</time>}
       </div>
       <div className="post-main">
         {showHeader && !system ? (
@@ -129,18 +138,16 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
             {/* D105: a person from another Orcie holds no role in this org, so the org label stands alone. */}
             {roleWord(m.senderRole) && !m.senderOrg ? <span className="post-role" data-testid="post-role">{roleWord(m.senderRole)}</span> : null}
             <time dateTime={m.createdAt}>{time}</time>
-            {showTainted ? <TrustMark testId="post-tainted" label={tr("msg.tainted")} note={tr("msg.tainted.title")} /> : null}
-            {fromService ? <UntrustedReplyMark /> : null}
+            {marks}
+            <span hidden id={whoId}>{who}</span>
           </div>
-        ) : null}
+        ) : !system ? <><span className="sr-only" id={whoId} data-testid="post-who">{who}</span>{marks}</> : null}
         {system
           ? <><p className="post-notice">{systemText(noticeForText, isOwner, noticeAccount)}</p>
             {action && onNoticeAction ? <button type="button" className="link notice-action" data-testid="notice-action" data-kind={action.kind}
               onClick={() => onNoticeAction(action)}>{noticeActionLabel(action, m.noticeCode, "agentId" in action ? agentName?.(action.agentId) : undefined)}</button> : null}</>
           : <div className="post-body"><MessageText text={m.text} /></div>}
         {isOwner && (m.delivery === "pending" || m.delivery === "failed") ? <DeliveryState m={m} onRetry={onDeliveryRetry} onDelete={onDeliveryDelete} /> : null}
-        {!showHeader && showTainted ? <TrustMark testId="post-tainted" label={tr("msg.tainted")} note={tr("msg.tainted.title")} /> : null}
-        {!showHeader && fromService ? <UntrustedReplyMark /> : null}
         {m.attachments.length > 0 ? (
           <ul className="post-files">
             {m.attachments.map((a, i) => {
@@ -185,7 +192,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
           </details>
         ) : null}
         {replies > 0 ? (onOpenThread ? (
-          <button type="button" className="post-thread-link" data-testid="open-thread" onClick={() => onOpenThread(m.seq)}>
+          <button type="button" className="post-thread-link" data-testid="open-thread" aria-describedby={system ? undefined : whoId} onClick={() => onOpenThread(m.seq)}>
             {replyLabel(replies)}{m.lastReplyAt ? <span className="post-thread-when"> · {tr("msg.lastReply", { time: shortTime(m.lastReplyAt) })}</span> : null}
           </button>
         ) : <span className="post-thread-link">{replyLabel(replies)}</span>) : null}
@@ -193,10 +200,10 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
       {!system ? (
         <div className="post-tools" role="group" aria-label={tr("msg.actions")}>
           {onOpenThread && isOwner ? (
-            <button type="button" {...(replies > 0 ? { "data-testid": "reply-action" } : { "data-testid": "open-thread" })} onClick={() => onOpenThread(m.seq)}>{tr("msg.replyThread")}</button>
+            <button type="button" {...(replies > 0 ? { "data-testid": "reply-action" } : { "data-testid": "open-thread" })} aria-describedby={whoId} onClick={() => onOpenThread(m.seq)}>{tr("msg.replyThread")}</button>
           ) : null}
-          <button type="button" data-testid="copy-text" onClick={() => void copy("text")}>{copied === "text" ? tr("common.copied") : tr("msg.copyText")}</button>
-          <button type="button" data-testid="copy-link" onClick={() => void copy("link")}>{copied === "link" ? tr("common.copied") : tr("msg.copyLink")}</button>
+          <button type="button" data-testid="copy-text" aria-describedby={whoId} onClick={() => void copy("text")}>{copied === "text" ? tr("common.copied") : tr("msg.copyText")}</button>
+          <button type="button" data-testid="copy-link" aria-describedby={whoId} onClick={() => void copy("link")}>{copied === "link" ? tr("common.copied") : tr("msg.copyLink")}</button>
           <span className="sr-only" role="status" data-testid="copy-status">{copyNote}</span>
         </div>
       ) : null}
