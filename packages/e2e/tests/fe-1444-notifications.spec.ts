@@ -68,6 +68,7 @@ test.describe("#1444 Settings → Notifications", () => {
         await expect(row.getByTestId("notifications-state")).toHaveText(T.off);
         await expect.poll(serverOn).toBe(false);
         await expect(sw).toBeFocused();
+        await expect(sw).not.toHaveAttribute("aria-disabled"); // the last save has come back; a press while it saves is dropped (#858)
         await page.keyboard.press("Space");
         await expect(sw).toBeChecked();
         await expect.poll(serverOn).toBe(true);
@@ -76,6 +77,7 @@ test.describe("#1444 Settings → Notifications", () => {
         await page.route("**/api/me/notifications/inbox", (route) => route.request().method() === "PUT"
           ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "internal" }) })
           : route.continue());
+        await expect(sw).not.toHaveAttribute("aria-disabled"); // the last save has come back; a press while it saves is dropped (#858)
         await page.keyboard.press("Space");
         const alert = page.getByRole("alert").filter({ hasText: T.failedOff });
         await expect(alert).toBeVisible();
@@ -86,10 +88,12 @@ test.describe("#1444 Settings → Notifications", () => {
         expect(await serverOn()).toBe(true);
         // Once the server answers again, the next press works and the alert goes.
         await page.unroute("**/api/me/notifications/inbox");
+        await expect(sw).not.toHaveAttribute("aria-disabled"); // the last save has come back; a press while it saves is dropped (#858)
         await page.keyboard.press("Space");
         await expect(sw).not.toBeChecked();
         await expect(page.getByTestId("notifications-error")).toHaveCount(0);
         await expect.poll(serverOn).toBe(false);
+        await expect(sw).not.toHaveAttribute("aria-disabled"); // the last save has come back; a press while it saves is dropped (#858)
         await page.keyboard.press("Space");
         await expect.poll(serverOn).toBe(true);
         await page.context().close();
