@@ -4,6 +4,8 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { McpToolWho } from "@orcie/contract";
+import { parseWho } from "../domain/mcp-permissions.js";
 import type { OAuthAuth } from "../domain/mcp-oauth.js";
 import type { OpenApiStoredOp } from "../domain/mcp-openapi.js";
 
@@ -39,9 +41,14 @@ export interface ConnectorRow {
   /** #1364 slice 5: an `openapi` row's import (the `mcp_connectors.openapi` column). */
   readonly openapi?: OpenApiImport;
 }
+/**
+ * #1364 slice 1 [automapal-orcie-be-2]: `who` holds the ticks the owner set a who for; a tool without one is an old-shape tick
+ * and its who is the default for its label at call time. A stored who that no longer parses reads as `owners`.
+ */
+export interface AgentConnector { readonly server: string; readonly tools: readonly string[]; readonly who?: Readonly<Record<string, McpToolWho>> }
 /** The spec's hash at import, the base URL picked from its `servers[]`, and the picked operations. */
 export interface OpenApiImport { readonly specHash: string; readonly baseUrl: string; readonly ops: readonly OpenApiStoredOp[] }
-export interface AgentConnector { readonly server: string; readonly tools: readonly string[] }
+/** #1364 slice 1: the owner's read/write override for one tool. */
 
 export interface McpConnectorStore {
   get(name: string): ConnectorRow | undefined;
@@ -150,16 +157,29 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
         .run(row.name, row.url, JSON.stringify(row.headers), JSON.stringify(row.tools), row.refreshedAt, row.stdio ? JSON.stringify(row.stdio) : null,
           row.source ?? "config", row.auth ? JSON.stringify(row.auth) : null, row.addedBy ?? null, row.allowPrivate ? 1 : 0, row.fromConfig ? 1 : 0, row.openapi ? JSON.stringify(row.openapi) : null);
     },
-    agent: (a) => (agentQ.all(a) as { server: string; tools: string }[]).map((r) => {
+    agent: (a) => (agentQ.all(a) as { server: string; tools: string }[]).map((r): AgentConnector => {
       const t = json<unknown>(r.tools, []);
-      return { server: r.server, tools: Array.isArray(t) ? t.filter((x): x is string => typeof x === "string").sort() : [] };
+      const names = new Set<string>(); const who: Record<string, McpToolWho> = {};
+      for (const x of Array.isArray(t) ? t : []) {
+        if (typeof x === "string") { names.add(x); continue; }
+        // #1364 slice 1: a new-shape tick, `{ name, who }`.
+        const n = typeof x === "object" && x !== null ? (x as Record<string, unknown>)["name"] : undefined;
+        if (typeof n !== "string") continue;
+        names.add(n); who[n] = parseWho((x as Record<string, unknown>)["who"]) ?? "owners";
+      }
+      return { server: r.server, tools: [...names].sort(), ...(Object.keys(who).length > 0 ? { who } : {}) };
     }).filter((c) => c.tools.length > 0),
     setAgent: (a, pick) => {
       db.exec("BEGIN");
       try {
         db.prepare("DELETE FROM agent_mcp WHERE agent_id=?").run(a);
         const ins = db.prepare("INSERT INTO agent_mcp (agent_id, server, tools) VALUES (?,?,?)");
-        for (const c of pick) if (c.tools.length > 0) ins.run(a, c.server, JSON.stringify([...new Set(c.tools)].sort()));
+        for (const c of pick) {
+          if (c.tools.length === 0) continue;
+          // An old-shape tick stays a bare name; one with a who is `{ name, who }`.
+          const ticks = [...new Set(c.tools)].sort().map((n) => (c.who?.[n] !== undefined ? { name: n, who: c.who[n] } : n));
+          ins.run(a, c.server, JSON.stringify(ticks));
+        }
         db.exec("COMMIT");
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
@@ -182,10 +202,12 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
       try {
         for (const r of db.prepare("SELECT agent_id, tools FROM agent_mcp WHERE server=? ORDER BY agent_id").all(n) as { agent_id: string; tools: string }[]) {
           const t = json<unknown>(r.tools, []);
-          const was = Array.isArray(t) ? t.filter((x): x is string => typeof x === "string") : [];
-          const now = was.filter((x) => k.has(x));
+          // #1364 slice 1 [automapal-orcie-be-2]: a `{ name, who }` tick is kept by its name, with its who.
+          const tickName = (x: unknown): string | undefined => typeof x === "string" ? x : typeof x === "object" && x !== null && typeof (x as Record<string, unknown>)["name"] === "string" ? (x as Record<string, string>)["name"] : undefined;
+          const was = Array.isArray(t) ? t.filter((x) => tickName(x) !== undefined) : [];
+          const now = was.filter((x) => k.has(tickName(x)!));
           if (now.length === was.length) continue;
-          if (now.length) db.prepare("UPDATE agent_mcp SET tools=? WHERE agent_id=? AND server=?").run(JSON.stringify(now.sort()), r.agent_id, n);
+          if (now.length) db.prepare("UPDATE agent_mcp SET tools=? WHERE agent_id=? AND server=?").run(JSON.stringify(now.sort((a, b) => tickName(a)!.localeCompare(tickName(b)!))), r.agent_id, n);
           else db.prepare("DELETE FROM agent_mcp WHERE agent_id=? AND server=?").run(r.agent_id, n);
           changed.push(r.agent_id);
         }
