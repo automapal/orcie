@@ -2,7 +2,7 @@
 // shown in the member's chat with that agent. A member does not read the agent's pause state, so Pause and Resume are both offered
 // and the line under them says what the last press did. A 403 cannot_send (a read-only member) turns the controls into a note:
 // the parent marks every managed agent read-only, as the server refuses them all alike.
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, SignedOutError } from "./api";
 import { t, useT } from "./i18n";
 
@@ -38,7 +38,12 @@ export function ManagedControls({ agent, readOnly, onStop, onPause, onReadOnly, 
   const [done, setDone] = useState<string | undefined>(undefined);
   const [error, setError] = useState<{ what: ManagedAction; text: string } | undefined>(undefined);
   const labelId = useId(), errId = useId();
-  if (readOnly) return <p className="notice managed-controls read-only" role="note" data-testid="managed-read-only">{tr("managed.readOnly", { name: agent.name })}</p>;
+  // QA-1 of #1337 [automapal-orcie-fe-4]: when this press was refused as read-only, the pressed button goes away, so focus
+  // moves to the note that replaced it instead of dropping to the page body. A note shown from the start takes no focus.
+  const refusedHere = useRef(false);
+  const note = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (readOnly && refusedHere.current) { refusedHere.current = false; note.current?.focus(); } }, [readOnly]);
+  if (readOnly) return <p ref={note} tabIndex={-1} className="notice managed-controls read-only" role="note" data-testid="managed-read-only">{tr("managed.readOnly", { name: agent.name })}</p>;
   async function go(what: ManagedAction) {
     if (busyNow.current) return;
     busyNow.current = true; setBusy(what); setError(undefined); setDone(undefined);
@@ -47,7 +52,7 @@ export function ManagedControls({ agent, readOnly, onStop, onPause, onReadOnly, 
       else { const paused = await onPause(agent.id, what === "pause"); setDone(tr(paused ? "managed.done.paused" : "managed.done.resumed", { name: agent.name })); }
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
-      if (isReadOnlyRefusal(e)) { onReadOnly(); return; }
+      if (isReadOnlyRefusal(e)) { refusedHere.current = true; onReadOnly(); return; }
       setError({ what, text: managedErrorText(e, agent.name, what) });
     } finally { busyNow.current = false; setBusy(undefined); }
   }

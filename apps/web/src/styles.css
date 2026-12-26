@@ -2383,6 +2383,8 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .managed-controls.read-only { color: var(--muted); }
 .managed-label { color: var(--muted); }
 .managed-btn { min-height: 32px; padding: 0 12px; }
-.managed-done:empty { display: none; }
+/* QA-1 of #1337: the status stays in the accessibility tree while empty (a hidden one is often not read when its first text
+   comes), and takes no room in the row. */
+.managed-done:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .managed-controls .error { flex-basis: 100%; margin: 0; }
 @media (max-width: 640px) { .managed-btn { min-height: 44px; } }
