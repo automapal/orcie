@@ -920,8 +920,9 @@ export interface AuditLog {
   bump?(id: number, detail: string): void;
   recent(limit: number): Array<AuditEvent & { at: string }>;
   /** GET /api/audit (U11): newest first; `before` is an entry id; `kind` is an exact kind or a prefix ending in "."; `exclude`
-   *  (#1007) leaves out a kind or prefix the same way (the Changes list without model calls). */
-  page(q: { limit: number; before?: number; kind?: string; exclude?: string }): AuditEntry[];
+   *  (#1007) leaves out a kind or prefix the same way (the Changes list without model calls). #1317 decision 6: `agentIds`
+   *  keeps only rows about those agents (rows with no agent drop out) and `hidePrefixes` leaves out kinds starting with any of them. */
+  page(q: { limit: number; before?: number; kind?: string; exclude?: string; agentIds?: readonly string[]; hidePrefixes?: readonly string[] }): AuditEntry[];
 }
 
 /** D91: what the clear rule reads from the messages table. "Local owner" is senderRole owner with no senderOrg. */
