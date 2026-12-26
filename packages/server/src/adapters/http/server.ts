@@ -6647,7 +6647,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #1317 decision 6: a scoped owner reads only rows about their in-scope agents. Rows with no agent (install-wide, people,
           // invites) drop out, and so do rows about people, secrets and the vault even when they name an agent.
           const only = ownSc ? { agentIds: [...scopeSet(ownSc)], hidePrefixes: SCOPED_AUDIT_HIDDEN } : {};
-          return send(res, 200, { entries: audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}), ...(exclude !== undefined ? { exclude } : {}), ...only }) });
+          const entries = audit.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(kind !== undefined ? { kind } : {}), ...(exclude !== undefined ? { exclude } : {}), ...only });
+          // [automapal-orcie-be] #1351 QA-1: a scoped owner sees that a password request was answered, never which vault entry
+          // answered it (old rows too, so this is done on read; full owners keep the id).
+          return send(res, 200, { entries: ownSc ? entries.map((e) => (e.kind === "request.answered" ? { ...e, detail: e.detail.replace(/( password saved) \S+$/, "$1") } : e)) : entries });
         }
         case "GET /api/activity/:id/detail": {
           // D77: owner only (members never reach an owner route: they get this same 404 above), on demand, never on the stream.
