@@ -1,19 +1,18 @@
 import { DatabaseSync } from "node:sqlite";
 import { generateKeyPairSync, sign, randomBytes, type KeyObject } from "node:crypto";
-import { mkdtempSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DISCONNECT_HOLD_S, HOLD_S, Names, SIGN_CLAIM, SIGN_DELETE, SIGN_LOOKUP, CLAIM_TTL_S } from "../src/names.js";
 import { Registry } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
 import { makeCloud, rawX, TEST_NOW } from "./helpers.js";
+import { tempDir } from "./temp-dir.js";
 
 const clock = { s: TEST_NOW };
 const relay = generateKeyPairSync("ed25519");
 function world() {
-  const dir = mkdtempSync(join(tmpdir(), "orcie-names-"));
+  const dir = tempDir("orcie-names-");
   const db = join(dir, "n.db");
   const registry = new Registry({ dbPath: db, nowMs: () => clock.s * 1000 });
   const names = new Names({ dbPath: db, registry, relayPublic: relay.publicKey, nowMs: () => clock.s * 1000 });
@@ -233,7 +232,7 @@ describe("relay lookup", () => {
   });
 
   it("is closed with no relay key configured", () => {
-    const dir = mkdtempSync(join(tmpdir(), "orcie-names-"));
+    const dir = tempDir("orcie-names-");
     const registry = new Registry({ dbPath: join(dir, "n.db"), nowMs: () => clock.s * 1000 });
     const names = new Names({ dbPath: join(dir, "n.db"), registry, nowMs: () => clock.s * 1000 });
     expect(lookup({ names } as never, "alice").status).toBe(404);
@@ -384,7 +383,7 @@ describe("Disconnect: the instance's own signed delete", () => {
   });
 
   it("D99: a cloud upgraded with holds from before this has the owner column, and those holds stay the key's alone", () => {
-    const dir = mkdtempSync(join(tmpdir(), "orcie-names-old-"));
+    const dir = tempDir("orcie-names-old-");
     const db = join(dir, "n.db");
     const old = new DatabaseSync(db);
     old.exec("CREATE TABLE name_holds (name TEXT PRIMARY KEY, instance_id TEXT NOT NULL, until INTEGER NOT NULL)");

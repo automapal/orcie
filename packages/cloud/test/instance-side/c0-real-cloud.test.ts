@@ -4,9 +4,8 @@
 // server, and a C1 name approved on /approve, after which the public sign-in address is accepted.
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { createServer } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createGoogleClient } from "../../src/google.js";
@@ -20,6 +19,7 @@ import { macKey, makeRoot } from "../helpers.js";
 import { newWrappingKey, wrappingPublicFromRaw } from "../../src/seal.js";
 import { createCloudSignIn } from "../public.js";
 import { openSqliteCloud } from "../public.js";
+import { tempDir } from "../temp-dir.js";
 
 const DAY = 86_400;
 const CLIENT_ID = "client-e2e.apps.googleusercontent.com";
@@ -29,7 +29,7 @@ const cleanup: (() => void)[] = [];
 afterEach(() => { for (const f of cleanup.splice(0).reverse()) f(); });
 
 async function world() {
-  const dir = mkdtempSync(join(tmpdir(), "orcie-c0-e2e-"));
+  const dir = tempDir("orcie-c0-e2e-");
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   // The cloud, with keys as the Mac's daily run uploads them (version numbered as tools/cloud-root.mjs does).
   const root = makeRoot();

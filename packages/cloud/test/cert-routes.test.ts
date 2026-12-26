@@ -1,9 +1,8 @@
 // D97(a) slice 3: POST/GET /api/v1/certs over HTTP, against fake DNS and ACME. Author: automapal-backend-dev-2.
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CertOrders } from "../src/cert-orders.js";
@@ -12,10 +11,11 @@ import { LAN_DOMAIN, Names, privateV4, SIGN_CERT, SIGN_CERT_GET, SIGN_LAN_ADDRES
 import { Registry } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
 import { makeCloud, rawX, TEST_NOW } from "./helpers.js";
+import { tempDir } from "./temp-dir.js";
 
 let hasOpenssl = true; try { execFileSync("openssl", ["version"]); } catch { hasOpenssl = false; }
 const DOM = "user.orcie.automapal.com";
-const dir = mkdtempSync(join(tmpdir(), "cert-routes-"));
+const dir = tempDir("cert-routes-");
 function csr(san: string): string {
   execFileSync("openssl", ["genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", join(dir, "k.pem")]);
   execFileSync("openssl", ["req", "-new", "-key", join(dir, "k.pem"), "-subj", "/CN=x", "-addext", `subjectAltName=DNS:${san}`, "-out", join(dir, "r.csr")]);

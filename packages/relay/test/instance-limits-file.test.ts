@@ -1,13 +1,13 @@
 // D97(a) slice 2, piece 3: the month's count for traffic without a session survives a restart. Author: automapal-backend-dev-2.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { InstanceLimits } from "../src/instance-limits.js";
+import { tempDir } from "./temp-dir.js";
 
 let dir: string | undefined;
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined; });
-const file = () => join((dir = mkdtempSync(join(tmpdir(), "limits-"))), "sub", "unauth.json");
+const file = () => join((dir = tempDir("limits-")), "sub", "unauth.json");
 const MB = 1024 * 1024;
 
 describe("the monthly budget is kept across restarts", () => {

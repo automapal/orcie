@@ -1,14 +1,14 @@
 import { generateKeyPairSync, verify } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashedAsset, ifaceBytes, MB, TrafficCap } from "../src/cap.js";
 import { createLookups } from "../src/lookup.js";
 import { lookupMessage, rawOf } from "../src/proof.js";
+import { tempDir } from "./temp-dir.js";
 
 const dirs: string[] = [];
-const file = () => { const d = mkdtempSync(join(tmpdir(), "cap-")); dirs.push(d); return join(d, "cap.json"); };
+const file = () => { const d = tempDir("cap-"); dirs.push(d); return join(d, "cap.json"); };
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const dev = (rx: number, tx: number) => `Inter-|   Receive |  Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n    lo: 999 1 0 0 0 0 0 0 999 1 0 0 0 0 0 0\n  ens4: ${rx} 1 0 0 0 0 0 0 ${tx} 1 0 0 0 0 0 0\n`;
 

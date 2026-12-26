@@ -2,16 +2,16 @@
 // CA made here with openssl stands in for Let's Encrypt.
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { request } from "node:https";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TrafficCap } from "../src/cap.js";
 import { openTunnel } from "../src/client.js";
 import { createRelay, type Relay } from "../src/relay.js";
+import { tempDir } from "./temp-dir.js";
 
 let hasOpenssl = true;
 try { execFileSync("openssl", ["version"]); } catch { hasOpenssl = false; }
@@ -32,7 +32,7 @@ const get = (host: string) => new Promise<{ status: number; body: string; serial
 
 describe.skipIf(!hasOpenssl)("C1 relay over TLS (throwaway CA)", () => {
   beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), "relay-tls-"));
+    dir = tempDir("relay-tls-");
     ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-subj", "/CN=throwaway test CA", "-days", "2", "-out", "ca.pem");
     ca = readFileSync(join(dir, "ca.pem"));
     leaf("a", "0x0A");

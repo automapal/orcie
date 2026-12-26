@@ -3,15 +3,15 @@
 // Author: automapal-backend-dev-2.
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as httpServer, type IncomingHttpHeaders, type Server as HttpServer } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TrafficCap } from "../src/cap.js";
 import { openTunnel } from "../src/client.js";
 import { createRelay, type Relay } from "../src/relay.js";
+import { tempDir } from "./temp-dir.js";
 
 let hasOpenssl = true;
 try { execFileSync("openssl", ["version"]); } catch { hasOpenssl = false; }
@@ -28,7 +28,7 @@ describe.skipIf(!hasOpenssl)("the real tunnel client through the relay's TLS fro
   const states: string[] = [];
 
   beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), "relay-front-"));
+    dir = tempDir("relay-front-");
     ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-subj", "/CN=throwaway test CA", "-days", "2", "-out", "ca.pem");
     ca = readFileSync(join(dir, "ca.pem"));
     ssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "relay.key", "-subj", `/CN=*.${DOMAIN}`, "-out", "relay.csr");

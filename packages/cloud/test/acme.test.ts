@@ -2,14 +2,14 @@
 // certificate from the CSR with openssl). No Let's Encrypt, no Cloudflare. Author: automapal-backend-dev-2.
 import { execFileSync } from "node:child_process";
 import { X509Certificate, createHash, createPublicKey, generateKeyPairSync, randomBytes, verify, type KeyObject } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { acmeClient } from "../src/acme.js";
 import { AcmeError } from "../src/cert-orders.js";
+import { tempDir } from "./temp-dir.js";
 
 let ssl = true; try { execFileSync("openssl", ["version"]); } catch { ssl = false; }
 const NAME = "ann.user.orcie.automapal.com";
@@ -60,7 +60,7 @@ async function fakeAcme(opts: { failChallenge?: boolean; badNonceOnce?: boolean;
 }
 
 describe.skipIf(!ssl)("acmeClient", () => {
-  beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "acme-")); execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "ca.key", "-out", "ca.crt", "-subj", "/CN=fake", "-days", "30"], { cwd: dir, stdio: "pipe" }); });
+  beforeAll(() => { dir = tempDir("acme-"); execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "ca.key", "-out", "ca.crt", "-subj", "/CN=fake", "-days", "30"], { cwd: dir, stdio: "pipe" }); });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const mk = (f: Awaited<ReturnType<typeof fakeAcme>>) => acmeClient({ directory: f.directory, accountKey: generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey, propagationMs: 0, pollMs: 1, stageMs: 2000 });
   const csr = () => { execFileSync("openssl", ["req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "k.pem", "-subj", "/CN=x", "-addext", `subjectAltName=DNS:${NAME}`, "-out", "k.csr"], { cwd: dir, stdio: "pipe" }); return readFileSync(join(dir, "k.csr"), "utf8"); };

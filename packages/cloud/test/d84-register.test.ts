@@ -1,12 +1,11 @@
 // D84 step 2, the cloud side: the signed register (name, the instance's nonce, iat), the user code and the approve link's own
 // token, and the id_token handed over once, only to the key that started the flow (docs/design/d84-connect.md, Headless D86).
 import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ID_TOKEN_TTL_S, Registry, SIGN_D84_REGISTER, SIGN_REGISTER, USER_CODE_LETTERS } from "../src/registry.js";
 import { rawX, TEST_NOW } from "./helpers.js";
+import { tempDir } from "./temp-dir.js";
 
 const inst = () => { const k = generateKeyPairSync("ed25519"); return { priv: k.privateKey, x: rawX(k.publicKey) }; };
 const nonce = () => randomBytes(32).toString("base64url");
@@ -20,7 +19,7 @@ function body(i: { priv: KeyObject; x: string }, f: { name?: string; nonce?: str
 const poll = (i: { priv: KeyObject }, challenge: string) => sign(null, Buffer.from(SIGN_REGISTER + challenge), i.priv).toString("base64url");
 function reg() {
   const now = { s: TEST_NOW };
-  const r = new Registry({ dbPath: join(mkdtempSync(join(tmpdir(), "orcie-d84-")), "reg.db"), nowMs: () => now.s * 1000 });
+  const r = new Registry({ dbPath: join(tempDir("orcie-d84-"), "reg.db"), nowMs: () => now.s * 1000 });
   return { r, now };
 }
 

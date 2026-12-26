@@ -1,12 +1,12 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadSite } from "../src/site.js";
+import { tempDir } from "./temp-dir.js";
 
 describe("loadSite", () => {
   it("answers /x for x.html (old links), skips typeless files, and leaves index.html at / only", () => {
-    const dir = mkdtempSync(join(tmpdir(), "site-"));
+    const dir = tempDir("site-");
     try {
       writeFileSync(join(dir, "index.html"), "home");
       writeFileSync(join(dir, "privacy.html"), "privacy");

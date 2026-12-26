@@ -2,10 +2,9 @@
 // loopback with the visitor's real address in `orcie-client-ip`; the cloud serves sign-in and the website on that one origin.
 // Two visitors with different addresses: IPv4 and IPv6 loopback, which exist on Linux and macOS alike.
 import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
 import { connect, createServer as createNetServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CLOUD_BODY_MAX, CLOUD_STREAMS_PER_IP, createRelay, HEADERS_MS, TrafficCap, type Lookups, type Relay } from "./public.js";
@@ -17,6 +16,7 @@ import { loadSite } from "../src/site.js";
 import { SIGN_EXCHANGE } from "../src/web.js";
 import { makeFakeGoogle } from "./fake-google.js";
 import { makeCloud, rawX, TEST_NOW } from "./helpers.js";
+import { tempDir } from "./temp-dir.js";
 
 const HOST = "orcie.automapal.com";
 const ORIGIN = `https://${HOST}`;
@@ -70,7 +70,7 @@ async function boot(o: { pagesPerMinute?: number; globalBytes?: number; cloudDow
 
   const counts = { gets: 0 };
   const lookups: Lookups = { get: async () => (counts.gets++, { kind: "unknown" }), forget: () => undefined, cached: () => true, allowNew: () => true };
-  const capDir = mkdtempSync(join(tmpdir(), "relay-route-"));
+  const capDir = tempDir("relay-route-");
   const cap = new TrafficCap({ file: join(capDir, "cap.json"), readIface: () => undefined, cfg: { globalBytes: o.globalBytes ?? 900e6, perNameBytes: 300e6, unauthNameBytes: 50e6, unauthPerMinute: 30, unauthResponseBytes: 256 * 1024 } });
   const relay: Relay = createRelay({ tunnelHost: `relay.${HOST}`, lookups, cap, domain: HOST, log: () => undefined, api: { host: HOST, port: cloudPort } });
   // Dual stack, so a visitor can come from 127.0.0.1 or from ::1.

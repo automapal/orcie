@@ -1,10 +1,10 @@
 // D97(a) slice 3: the cloud's checks on a certificate request. Real requests made by openssl. Author: automapal-backend-dev-2.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkCsr } from "../src/csr.js";
+import { tempDir } from "./temp-dir.js";
 
 let hasOpenssl = true;
 try { execFileSync("openssl", ["version"]); } catch { hasOpenssl = false; }
@@ -24,7 +24,7 @@ function csr(o: { keyType?: "p256" | "p384" | "rsa1024" | "rsa2048"; san?: strin
 }
 
 describe.skipIf(!hasOpenssl)("checkCsr", () => {
-  beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "csr-")); });
+  beforeAll(() => { dir = tempDir("csr-"); });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("accepts a P-256 request and an RSA-2048 request whose only name is the instance's", () => {

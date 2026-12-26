@@ -1,8 +1,7 @@
 // D98/D101: the instance signs its cloud requests with real time against the local test cloud, however far the app clock was moved
 // (owner() moves it 30 s per call). The real cloud's Invites checks the signature's iat within 30 s of real time.
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Invites } from "../../src/invites.js";
@@ -11,12 +10,13 @@ import { Registry } from "../../src/registry.js";
 import { rawX } from "../helpers.js";
 import { cloudClockMs } from "../public.js";
 import { createInviteClient } from "../public.js";
+import { tempDir } from "../temp-dir.js";
 
 const closers: (() => void)[] = [];
 afterEach(() => { for (const f of closers.splice(0).reverse()) f(); });
 
 function setup(clockFor: (app: () => number) => () => number) {
-  const dir = mkdtempSync(join(tmpdir(), "orcie-cloud-time-"));
+  const dir = tempDir("orcie-cloud-time-");
   const db = join(dir, "cloud.db");
   const registry = new Registry({ dbPath: db });
   const names = new Names({ dbPath: db, registry });

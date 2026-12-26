@@ -2,10 +2,9 @@
 // is the guard that keeps the public fake honest. One cloud has certificates off (the route is closed), one has them on with an ACME
 // stand-in. Author: automapal-backend-dev-2.
 import { createPrivateKey, generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NAME_DOMAIN } from "@orcie/contract";
 import { afterAll, beforeAll, describe, it } from "vitest";
@@ -21,13 +20,14 @@ import { createCloudServer } from "../src/server.js";
 import { FLOW_COOKIE } from "../src/web.js";
 import { makeFakeGoogle } from "./fake-google.js";
 import { macKey, makeRoot } from "./helpers.js";
+import { tempDir } from "./temp-dir.js";
 
 const DAY = 86_400, nowS = () => Math.floor(Date.now() / 1000);
 const CLIENT = "1234567890-conformance.apps.googleusercontent.com";
 const CHAIN = "-----BEGIN CERTIFICATE-----\nQ09ORk9STUFOQ0U=\n-----END CERTIFICATE-----\n";
 
 async function startReal(withCerts: boolean): Promise<{ cloud: CloudUnderTest; close: () => Promise<void> }> {
-  const dir = mkdtempSync(join(tmpdir(), "orcie-conf-")), db = join(dir, "c.db");
+  const dir = tempDir("orcie-conf-"), db = join(dir, "c.db");
   // The approve links carry the cloud's origin, so its port is chosen before the server is built.
   const port = await new Promise<number>((r) => { const t = createNetServer(); t.listen(0, "127.0.0.1", () => { const p = (t.address() as AddressInfo).port; t.close(() => r(p)); }); });
   const origin = `http://127.0.0.1:${port}`;

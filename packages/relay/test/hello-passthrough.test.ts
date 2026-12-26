@@ -2,14 +2,14 @@
 // stand-in that sends the CHALLENGE and records the HELLO. Author: automapal-backend-dev-2.
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { openTunnel } from "../src/client.js";
 import { Decoder, encode, FRAME, json } from "../src/frames.js";
+import { tempDir } from "./temp-dir.js";
 
 const key = generateKeyPairSync("ed25519");
 let dir: string; let good: { cert: string; key: string };
@@ -21,7 +21,7 @@ function leaf(out: string, days: string) {
   return { cert: readFileSync(join(dir, `${out}.pem`), "utf8"), key: readFileSync(join(dir, `${out}.key`), "utf8") };
 }
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), "relay-hello-"));
+  dir = tempDir("relay-hello-");
   ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-subj", "/CN=throwaway test CA", "-days", "2", "-out", "ca.pem");
   good = leaf("good", "2");
 });

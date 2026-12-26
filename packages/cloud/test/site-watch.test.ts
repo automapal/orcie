@@ -1,7 +1,6 @@
 // #845: a release deploys a new site/index.html and the cloud serves it with no restart. [automapal-orcie-be-2]
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createCloudServer } from "../src/server.js";
@@ -9,6 +8,7 @@ import { loadSite, watchSite } from "../src/site.js";
 import { makeCloud, TEST_NOW } from "./helpers.js";
 // @ts-expect-error: the generator is plain JS with no types
 import { filesOf, render, splice } from "../../../tools/site-downloads.mjs";
+import { tempDir } from "./temp-dir.js";
 
 const repo = join(__dirname, "../../..");
 const SHA = "a".repeat(64);
@@ -29,7 +29,7 @@ function deploy(dir: string, name: string, body: string, mtimeS: number): void {
 
 describe("watchSite", () => {
   it("serves the old site until the look-again time, then the folder as it is now; a hidden or broken read never replaces it", () => {
-    const dir = mkdtempSync(join(tmpdir(), "site-watch-"));
+    const dir = tempDir("site-watch-");
     try {
       let now = 1_000_000;
       deploy(dir, "index.html", "one", 100);
@@ -54,7 +54,7 @@ describe("watchSite", () => {
 
 describe("symlinks in the site folder (QA-1 on #845 r2)", () => {
   it("are never followed, at start or after a change, so a link to a file outside the folder isn't served", () => {
-    const root = mkdtempSync(join(tmpdir(), "site-links-")), dir = join(root, "site");
+    const root = tempDir("site-links-"), dir = join(root, "site");
     try {
       mkdirSync(dir);
       writeFileSync(join(root, "outside.txt"), "the VM's secret");
@@ -81,7 +81,7 @@ describe("symlinks in the site folder (QA-1 on #845 r2)", () => {
 
 describe("the cloud after a release (#845)", () => {
   it("serves 'Or download Orcie X' for the new release with no restart", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "site-release-"));
+    const dir = tempDir("site-release-");
     const c = makeCloud();
     let now = TEST_NOW * 1000;
     deploy(dir, "index.html", pageFor("0.1.241"), 100);

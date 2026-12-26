@@ -1,6 +1,7 @@
 // D97(a) slice 3: order state against fake DNS and ACME. Author: automapal-backend-dev-2.
 import { describe, expect, it } from "vitest";
 import { AcmeError, CertOrders, MAX_QUEUED, type AcmeClient, type DnsProvider } from "../src/cert-orders.js";
+import { tempDir } from "./temp-dir.js";
 
 function fakes() {
   const records = new Map<string, { fqdn: string; value: string }>(); let n = 0;
@@ -108,8 +109,8 @@ describe("CertOrders", () => {
     expect(f.revoked).toEqual([`CHAIN-${N("ann")}`]);
   });
   it("with a database: issued chains survive a restart (so revoke still works) and so do the order limits", async () => {
-    const { mkdtempSync, rmSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
-    const d = mkdtempSync(join(tmpdir(), "co-")); const db = join(d, "c.db");
+    const { rmSync } = await import("node:fs"); const { join } = await import("node:path");
+    const d = tempDir("co-"); const db = join(d, "c.db");
     try {
       const f = fakes(); let t = 1_000_000; const a = new CertOrders({ dns: f.dns, acme: f.acme, now: () => t, dbPath: db });
       expect(a.start("i1", N("ann"), "c").ok).toBe(true); await tick(); a.close();
@@ -140,8 +141,8 @@ describe("CertOrders", () => {
     expect(f.revoked).toEqual([`CHAIN-${N("ann")}`]);
   });
   it("QA 3: a failed revoke keeps the chain and retryRevokes tries again until it works; with a database it survives a restart", async () => {
-    const { mkdtempSync, rmSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
-    const d = mkdtempSync(join(tmpdir(), "co2-")), db = join(d, "c.db");
+    const { rmSync } = await import("node:fs"); const { join } = await import("node:path");
+    const d = tempDir("co2-"), db = join(d, "c.db");
     try {
       const f = fakes(); const a = new CertOrders({ dns: f.dns, acme: f.acme, dbPath: db });
       a.start("i1", N("ann"), "c"); await tick();

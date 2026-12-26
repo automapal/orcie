@@ -1,9 +1,8 @@
 // Owner's rule (2026-12-06): user addresses are always `{name}.user.orcie.automapal.com`, so a user name can never be an
 // infrastructure host (`relay.`, the cloud's own host, the apex). QA's tests, written before the change: they use the relay's
 // defaults (NAME_DOMAIN from the contract), never a domain passed in, so they check what production routes.
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { request, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NAME_DOMAIN, checkName } from "@orcie/contract";
@@ -11,6 +10,7 @@ import { TrafficCap } from "../src/cap.js";
 import { nameOfHost } from "../src/host.js";
 import type { Lookups } from "../src/lookup.js";
 import { createRelay, type Relay } from "../src/relay.js";
+import { tempDir } from "./temp-dir.js";
 
 const TUNNEL_HOST = "relay.orcie.automapal.com";
 const INFRA = ["orcie.automapal.com", TUNNEL_HOST, "user.orcie.automapal.com"];
@@ -50,7 +50,7 @@ describe("the user-name suffix (owner's rule)", () => {
 describe("the relay with its production defaults", () => {
   let relay: Relay, server: Server, port: number, dir: string, gets: string[];
   beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), "relay-suffix-"));
+    dir = tempDir("relay-suffix-");
     gets = [];
     const lookups: Lookups = { get: async (n) => { gets.push(n); return { kind: "unknown" }; }, forget: () => undefined, cached: () => true, allowNew: () => true };
     const cap = new TrafficCap({ file: join(dir, "cap.json"), readIface: () => undefined, cfg: { globalBytes: 900e6, perNameBytes: 300e6, unauthNameBytes: 50e6, unauthPerMinute: 30, unauthResponseBytes: 256 * 1024 } });

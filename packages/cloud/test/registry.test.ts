@@ -1,8 +1,6 @@
 import { generateKeyPairSync, sign, createPublicKey, type KeyObject } from "node:crypto";
-import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createCloudSignIn } from "./public.js";
@@ -10,12 +8,13 @@ import { openSqliteCloud } from "./public.js";
 import { Registry, SIGN_REGISTER, CHALLENGE_TTL_S } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
 import { makeCloud, rawX, TEST_NOW } from "./helpers.js";
+import { tempDir } from "./temp-dir.js";
 
 const NOW = TEST_NOW;
 const inst = () => { const k = generateKeyPairSync("ed25519"); return { priv: k.privateKey, x: rawX(k.publicKey) }; };
 const sig = (priv: KeyObject, challenge: string, label = SIGN_REGISTER) => sign(null, Buffer.from(label + challenge), priv).toString("base64url");
 function reg(now = { s: NOW }) {
-  const dir = mkdtempSync(join(tmpdir(), "orcie-reg-"));
+  const dir = tempDir("orcie-reg-");
   const r = new Registry({ dbPath: join(dir, "reg.db"), nowMs: () => now.s * 1000 });
   return { r, now, dir };
 }
@@ -124,7 +123,7 @@ describe("registration over HTTP, with the instance's own client", () => {
       {
         const k = generateKeyPairSync("ed25519");
         const pub = Buffer.from(createPublicKey(k.privateKey).export({ format: "jwk" }).x as string, "base64url");
-        const store = openSqliteCloud(mkdtempSync(join(tmpdir(), "orcie-inst-")));
+        const store = openSqliteCloud(tempDir("orcie-inst-"));
         const client = createCloudSignIn({ store, root: c.root.publicKey, instanceKey: k.privateKey, instancePublic: pub, nowS: () => NOW, nowMs: () => NOW * 1000, base: base2 });
         const started = await client.register();
         if (!started.ok) throw new Error(`register failed: ${started.reason}`);

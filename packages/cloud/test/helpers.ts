@@ -1,11 +1,11 @@
 // What the owner's Mac does (tools/cloud-root.mjs): make signing keys, seal their private halves to the cloud's wrapping key,
 // and sign one list per day with the root key. Test-only; the real root key never exists in the repo.
 import { createPublicKey, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { KeyStore, CLOUD_ISSUER } from "../src/keystore.js";
 import { ed25519FromSeed, newWrappingKey, seal, wrappingPublicFromRaw, type Sealed } from "../src/seal.js";
+import { tempDir } from "./temp-dir.js";
 
 export const rawX = (k: KeyObject): string => k.export({ format: "jwk" }).x as string;
 const b64 = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -21,7 +21,7 @@ export function makeRoot() {
 
 export const TEST_NOW = 1_800_000_000;
 export function makeCloud(root = makeRoot()) {
-  const dir = mkdtempSync(join(tmpdir(), "orcie-cloud-"));
+  const dir = tempDir("orcie-cloud-");
   const wrap = newWrappingKey();
   const store = new KeyStore({ dbPath: join(dir, "cloud.db"), wrappingPrivatePem: wrap.privatePem, root: root.publicKey, nowMs: () => TEST_NOW * 1000 });
   const wrappingPub = wrappingPublicFromRaw(wrap.publicRaw)!;

@@ -1,13 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkDataDir, checkSecretFile, ConfigError, loadConfig } from "../src/config.js";
 import { initWrappingKey } from "../src/main.js";
 import { rawX, writeSecret } from "./helpers.js";
 import { generateKeyPairSync } from "node:crypto";
+import { tempDir } from "./temp-dir.js";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "orcie-cfg-"));
+const tmp = () => tempDir("orcie-cfg-");
 const code = (f: () => unknown): string | undefined => { try { f(); } catch (e) { return e instanceof ConfigError ? e.code : "other"; } return undefined; };
 
 describe("secret files and the data directory", () => {

@@ -1,9 +1,9 @@
 // Windows audit N5: the atomic write's rename is retried on win32 while the target is held open, and nowhere else.
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renameWithRetry } from "../src/rename.js";
+import { tempDir } from "./temp-dir.js";
 
 const err = (code: string) => Object.assign(new Error(code), { code });
 function flaky(fails: string[]) {
@@ -13,7 +13,7 @@ function flaky(fails: string[]) {
 
 describe("renameWithRetry (N5)", () => {
   it("renames a real file", () => {
-    const d = mkdtempSync(join(tmpdir(), "orcie-rename-"));
+    const d = tempDir("orcie-rename-");
     writeFileSync(join(d, "a.tmp"), "new"); writeFileSync(join(d, "a"), "old");
     renameWithRetry(join(d, "a.tmp"), join(d, "a"));
     expect(readFileSync(join(d, "a"), "utf8")).toBe("new");

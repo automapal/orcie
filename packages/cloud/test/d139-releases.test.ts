@@ -1,8 +1,7 @@
 // D139(b): the release mirror at /releases/* (releases.ts). Author: automapal-backend-dev.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError, loadConfig } from "../src/config.js";
@@ -11,12 +10,13 @@ import { createCloudServer } from "../src/server.js";
 import { generateKeyPairSync } from "node:crypto";
 import { chmodSync } from "node:fs";
 import { makeCloud, rawX, writeSecret } from "./helpers.js";
+import { tempDir } from "./temp-dir.js";
 
 const closers: (() => void)[] = [];
 afterEach(() => { for (const f of closers.splice(0)) f(); });
 
 function folder() {
-  const root = mkdtempSync(join(tmpdir(), "orcie-rel-"));
+  const root = tempDir("orcie-rel-");
   const dir = join(root, "releases"), outside = join(root, "outside");
   mkdirSync(join(dir, "0.1.108"), { recursive: true }); mkdirSync(join(dir, "node", "v26.14.0"), { recursive: true }); mkdirSync(outside);
   writeFileSync(join(dir, "LATEST"), "0.1.108\n");
@@ -49,7 +49,7 @@ async function serve(dir: string, o: { perAddr?: number; total?: number; nowMs?:
 
 /** The smallest valid cloud config, as config.test.ts builds it. */
 function minimal(): NodeJS.ProcessEnv {
-  const d = mkdtempSync(join(tmpdir(), "orcie-relcfg-"));
+  const d = tempDir("orcie-relcfg-");
   chmodSync(d, 0o700);
   closers.push(() => rmSync(d, { recursive: true, force: true }));
   return { ORCIE_CLOUD_DATA_DIR: d, ORCIE_CLOUD_WRAPPING_KEY: writeSecret(d, "wrap.pem", "x"), ORCIE_CLOUD_ROOT_PUBLIC: rawX(generateKeyPairSync("ed25519").publicKey), ORCIE_CLOUD_GOOGLE_CLIENT_ID: "id", ORCIE_CLOUD_GOOGLE_CLIENT_SECRET_FILE: writeSecret(d, "g.txt", "s") };

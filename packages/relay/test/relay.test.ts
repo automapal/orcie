@@ -1,10 +1,9 @@
 // C1 relay end to end on loopback: the real relay, the real tunnel client, a stand-in for the instance's public listener, and
 // a cloud lookup we control. Every refusal in cloud-connect.md's "C1 interface" and the cap's rules for traffic without a session.
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type Server } from "node:http";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TrafficCap, type CapConfig } from "../src/cap.js";
@@ -13,6 +12,7 @@ import { createLookups, type Lookup, type Lookups } from "../src/lookup.js";
 import { rawOf } from "../src/proof.js";
 import { encode, FRAME } from "../src/frames.js";
 import { createRelay, HANDSHAKES_PER_IP, PRE_SESSION_STREAMS_PER_IP, type Relay } from "../src/relay.js";
+import { tempDir } from "./temp-dir.js";
 
 const DOMAIN = "orcie.automapal.com";
 const TUNNEL_HOST = "relay.orcie.automapal.com";
@@ -29,7 +29,7 @@ interface Ctx {
 let c: Ctx;
 
 async function setup(cfg?: Partial<CapConfig>) {
-  const dir = mkdtempSync(join(tmpdir(), "relay-"));
+  const dir = tempDir("relay-");
   const names = new Map<string, Lookup>();
   const ctx = { names, unreachable: false, instBytes: 0, upgradeExtra: 0, newNamesLeft: Infinity, gets: 0, instUpEnded: 0 } as Ctx;
   // Every name counts as cached unless a test limits new names (newNamesLeft), as createLookups does for a visitor's address.

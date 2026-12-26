@@ -4,11 +4,10 @@
 // Author: automapal-backend-dev-2.
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as httpServer, type Server as HttpServer } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { connect as netConnect, type Socket } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as tlsConnect, createServer as tlsServer, type Server as TlsServer, type TLSSocket } from "node:tls";
 import type { Duplex } from "node:stream";
@@ -49,6 +48,7 @@ function clientHello(servername?: string): Promise<Buffer> {
   });
 }
 import { createServer as netServer } from "node:net";
+import { tempDir } from "./temp-dir.js";
 function createCapture(done: (b: Buffer) => void) {
   const srv = netServer((c) => { c.once("data", (b: Buffer) => { done(b); c.destroy(); }); c.on("error", () => {}); });
   return { listen: () => new Promise<number>((r) => srv.listen(0, "127.0.0.1", () => r((srv.address() as { port: number }).port))), close: () => srv.close() };
@@ -126,7 +126,7 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
   }
 
   beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), "relay-pt-"));
+    dir = tempDir("relay-pt-");
     ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-subj", "/CN=throwaway test CA", "-days", "2", "-out", "ca.pem");
     ca = readFileSync(join(dir, "ca.pem"));
     leaf("relay", "0x0A", [`*.${DOMAIN}`, DOMAIN]);
@@ -306,7 +306,7 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
 
 describe.skipIf(!hasOpenssl)("D97(a) terminate: false refuses what can't be carried", () => {
   it("a tunnel without passthrough is refused at HELLO, and its name gets the alert", async () => {
-    const d = mkdtempSync(join(tmpdir(), "relay-pt2-"));
+    const d = tempDir("relay-pt2-");
     try {
       dir = d;
       ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-subj", "/CN=throwaway test CA", "-days", "2", "-out", "ca.pem");

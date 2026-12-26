@@ -5,14 +5,14 @@
 // Author: automapal-backend-dev-2.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { X509Certificate, generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:https";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { acmeClient } from "../src/acme.js";
 import { CertOrders, type DnsProvider } from "../src/cert-orders.js";
+import { tempDir } from "./temp-dir.js";
 
 const which = (n: string): string | undefined => { try { return execFileSync("which", [n], { stdio: "pipe" }).toString().trim() || undefined; } catch { return undefined; } };
 const PEBBLE = process.env["ORCIE_PEBBLE_BIN"] ?? which("pebble"), CHALL = process.env["ORCIE_CHALLTESTSRV_BIN"] ?? which("pebble-challtestsrv");
@@ -48,7 +48,7 @@ describe.skipIf(!PEBBLE || !CHALL || !ssl)("CertOrders against Pebble", () => {
   const wait = async (f: () => Promise<boolean>, what: string) => { for (let i = 0; i < 150; i++) { if (await f().catch(() => false)) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`timed out: ${what}`); };
 
   beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), "pebble-"));
+    dir = tempDir("pebble-");
     sh("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "key.pem", "-out", "cert.pem", "-subj", "/CN=localhost", "-days", "2", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1");
     ca = readFileSync(join(dir, "cert.pem"), "utf8");
     const [acmePort, mport, dnsPort, apiPort, http, tls] = [await free(), await free(), await free(), await free(), await free(), await free()];
