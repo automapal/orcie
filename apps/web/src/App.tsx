@@ -172,6 +172,21 @@ export function composerPlaceholder(kind: string, title: string, phone = narrowS
 function narrowScreen(): boolean {
   try { return window.matchMedia?.("(max-width: 640px)").matches === true; } catch { return false; }
 }
+/** #344 [automapal-orcie-fe-2]: whether a media query matches now, kept up to date as the window changes. */
+function useMatches(query: string): boolean {
+  const now = () => { try { return window.matchMedia?.(query).matches === true; } catch { return false; } };
+  const [on, setOn] = useState(now);
+  useEffect(() => {
+    let mq: MediaQueryList | undefined;
+    try { mq = window.matchMedia?.(query); } catch { return; }
+    if (!mq) return;
+    const sync = () => setOn(mq!.matches);
+    sync();
+    mq.addEventListener?.("change", sync);
+    return () => mq?.removeEventListener?.("change", sync);
+  }, [query]);
+  return on;
+}
 
 /** D116: the member a member DM belongs to, as the owners' view names them (absent until the server sends it). */
 function memberNameOf(c: ConversationView): string | undefined {
@@ -180,6 +195,8 @@ function memberNameOf(c: ConversationView): string | undefined {
 }
 
 /** D125: whether a room's member list offers "Agents you manage": a member's room view, agents they manage, and not read-only. */
+/** The pages only the owner has (#265): a member who lands on one is told so, not shown a blank pane. */
+const OWNER_PAGES: ReadonlySet<string> = new Set(["people", "settings", "passwords", "org", "audit", "needs", "tasks", "agents", "reminders"]);
 export function managerAddOffered(memberRoom: boolean, managed: readonly unknown[], canSend: boolean | undefined): boolean {
   return memberRoom && managed.length > 0 && canSend !== false;
 }
@@ -264,6 +281,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [stopping, setStopping] = useState(false);
   const [newMarker, setNewMarker] = useState<{ id: string; unread: number; lastSeq: number } | undefined>(undefined);
   const [thread, setThread] = useState<{ seq: number; error?: string; loaded?: boolean } | undefined>(undefined);
+  const threadOverlays = useMatches("(max-width: 900px)"); // #344: where the thread panel is drawn over the chat (styles.css)
   const threadOpener = useRef<HTMLElement | null>(null); // the message control that opened the thread
   const threadBack = useRef<number | undefined>(undefined); // set by an explicit close: return focus to that message
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
@@ -1246,6 +1264,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   if (!ready && loadFail?.kind === "noAccess" && loadFail.code === "2fa_setup_required") return <SetupTwoStepFirstScreen lan={api.listener === "lan"} onRetry={() => window.location.reload()} onSignOut={signOutNow} />;
   if (!ready && loadFail?.kind === "noAccess") return <NoAccessScreen onSignOut={signOutNow} code={loadFail.code} />;
   if (!ready && loadFail?.kind === "failed") return <LoadFailedScreen onSignOut={signOutNow} onRetry={() => { setLoadFail(undefined); setLoadTry((n) => n + 1); }} />;
+  const threadCovers = threadOverlays && panel === "none" && !!selected && !!thread && messages.some((x) => x.seq === thread.seq);
   if (!ready) return <main className="loading"><p>{tr("common.loading")}</p></main>;
 
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
@@ -1253,6 +1272,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const firstMemberRoom = !isOwner ? unarchived(conversations).find((c) => c.kind === "room") : undefined;
   const memberGone = !isOwner && ready && location.kind === "conversation" && !selected && goneSeen !== location.id;
   const page = location.kind === "people" || location.kind === "settings" ? location.kind : undefined;
+  // #265 [automapal-orcie-frontend]: a member at an owner's page (People, Settings, Passwords, the org chart...) got a blank pane,
+  // or an empty org chart; say it is the owner's page and offer the first room they have.
+  const memberOwnerPage = !isOwner && OWNER_PAGES.has(location.kind);
   const linkParam = page === "settings" ? new URLSearchParams(window.location.search).get("link") : null;
   const linkPending = linkParam === "pending";
   const linkFailed = linkParam === "failed";
@@ -1500,7 +1522,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           : memberGone ? <p className="notice" role="status" data-testid="member-notice">{tr("app.memberGone")} <button type="button" className="link" data-testid="member-notice-dismiss" onClick={() => setGoneSeen(location.kind === "conversation" ? location.id : "")}>{tr("app.dismiss")}</button></p> : undefined}
         getStarted={isOwner ? { ...getStartedProgress(getStarted), onOpen: () => { goHome(); setHomeOnPhone(true); } } : undefined} />
       <RelaxedHere.Provider value={relaxedHere}>
-      <main className="chat">
+      {/* #344 [automapal-orcie-fe-2]: at 900px and below the thread is drawn over the chat, so the chat is inert while it is
+          open: Tab can't reach controls hidden under the panel (WCAG 2.4.11) and a screen reader doesn't read them. */}
+      <main className="chat" inert={threadCovers}>
         {isOwner && twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
             {twoFactor.recoveryCodesLeft === 0 ? tr("app.recovery.none") : tr(twoFactor.recoveryCodesLeft === 1 ? "app.recovery.one" : "app.recovery.few", { count: twoFactor.recoveryCodesLeft })} {tr("app.recovery.lostBefore")}{bothNodes(tr, RESET_2FA_CMD)}{tr("app.recovery.lostAfter")}
@@ -1569,7 +1593,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
-        {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} people={isOwner ? orgPeople : undefined} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
+        {panel === "none" && orgOpen && isOwner ? <OrgChart agents={agentsLive} people={isOwner ? orgPeople : undefined} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerAccountId: (a as { providerAccountId?: string }).providerAccountId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser, noSharedRooms: (a as { sharedRooms?: boolean }).sharedRooms === false }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
           agents={grantableAgents(allAgents)} /> : null}
@@ -1579,6 +1603,15 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           exports={exportsOk} lan={lanOk} tailscale={tailscaleOk} sharedAgents={sharedAgentsOk} remoteDms={state.remoteDms} providerSetup={state.providerSetup} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} setModels={new Map(allAgents.flatMap((a) => (a.model ? [[a.id, a.model] as const] : [])))} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
+        {panel === "none" && memberOwnerPage ? (
+          <section className="admin unknown-page" aria-label={tr("app.ownerOnly.label")}>
+            <div className="admin-note unknown-card">
+              <h1 data-testid="owner-only-page">{tr("app.ownerOnly.title")}</h1>
+              <p className="admin-sub">{tr("app.ownerOnly.why")}</p>
+              {firstMemberRoom ? <button type="button" className="primary" data-testid="owner-only-first-room" onClick={() => open(firstMemberRoom)}>{tr("app.openRoom", { title: firstMemberRoom.title })}</button> : null}
+            </div>
+          </section>
+        ) : null}
         {panel === "none" && unknown ? (
           <section className="admin unknown-page" aria-label={tr("app.unknown.label")}>
             <div className="admin-note unknown-card">
@@ -1587,7 +1620,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 <p className="admin-sub">{tr("app.unknown.why")}</p>
                 <button type="button" className="primary" data-testid="unknown-home" onClick={goHome}>{tr("app.unknown.home")}</button>
               </>) : (<>
-                <h1 data-testid="unknown-conversation">{tr("app.memberGone")}</h1>
+                <h1 data-testid="unknown-conversation">{tr(location.kind === "conversation" ? "app.memberGone" : "app.unknown.page")}</h1>
                 {firstMemberRoom ? <button type="button" className="primary" data-testid="unknown-first-room" onClick={() => open(firstMemberRoom)}>{tr("app.openRoom", { title: firstMemberRoom.title })}</button> : null}
               </>)}
             </div>

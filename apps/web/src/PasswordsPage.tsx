@@ -53,6 +53,11 @@ export function sudoCheckText(c: GitlabSudoCheck | Exclude<TokenScopeReason, "no
     case "rejected": return t("passwords.sudoCheck.rejected");
     case "unreachable": return t("passwords.sudoCheck.unreachable");
     case "unverified": return t("passwords.sudoCheck.unverified");
+    case "certificate": return t("passwords.sudoCheck.certificate");
+    case "no_https": return t("passwords.sudoCheck.no_https");
+    case "proxy": return t("passwords.sudoCheck.proxy");
+    case "redirect": return t("passwords.sudoCheck.redirect");
+    case "not_gitlab": return t("passwords.sudoCheck.not_gitlab");
   }
 }
 
@@ -200,13 +205,16 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
   const whoOf = (e: VaultEntryView) => e.grantedTo.map((id) => nameOf(id) ?? tr("passwords.formerAgent"));
   const shown = list.filter((e) => matchesSearch(e, query, whoOf(e)));
   const adding = mode.kind === "add" || mode.kind === "addCode";
+  // #263 [automapal-orcie-frontend]: a refused share is said in the share form, next to its Save, not at the page top (off screen
+  // on a phone, far from the form the owner is in).
+  const shareRefusal = note && !note.ok && mode.kind === "open" && mode.view === "share" ? note.text : undefined;
 
   return (
     <section ref={page} className="admin passwords-page" data-testid="passwords-page" aria-label={tr("side.passwords")}>
       <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("passwords.back")}>‹</button> : null}{tr("side.passwords")}</h1>
       <p className="admin-sub page-lead">{tr("passwords.lead")}</p>
       {!agentsUse ? <p className="admin-note vault-off" role="status" data-testid="vault-off">{tr("passwords.off")}</p> : null}
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="vault-note">{note.text}</p> : null}
+      {note && shareRefusal === undefined ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="vault-note">{note.text}</p> : null}
       {loadError ? <p className="error" role="alert" data-testid="vault-load-error">{loadError} <button type="button" className="link" data-testid="vault-load-retry" onClick={() => void load(true)}>{tr("passwords.tryAgain")}</button></p> : null}
 
       {mode.kind === "add" ? (
@@ -351,8 +359,8 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                         }, e.service, { kind: "open", id: e.id, view: "details" }, { testid: `vault-edit-${e.service}` })} />
                     ) : null}
                     {mode.view === "share" && code ? (
-                      <CodeHostShareForm entry={e} agents={agents} busy={busy} onCancel={() => back(e.id, `vault-share-${e.service}`)}
-                        onSave={(ids, prefixes) => write(async () => { const n = await api.vaultSetGrants(e.id, ids, prefixes); replace(n); return t("passwords.share.saved", { service: e.service }); }, e.service, { kind: "open", id: e.id, view: "details" }, { testid: `vault-share-${e.service}` })} />
+                      <CodeHostShareForm entry={e} agents={agents} busy={busy} refusal={shareRefusal} onCancel={() => back(e.id, `vault-share-${e.service}`)}
+                        onSave={(ids, prefixes) => write(async () => { const n = await api.vaultSetGrants(e.id, ids, prefixes); replace(n); return t("passwords.share.saved", { service: e.service }); }, e.service, { kind: "open", id: e.id, view: "details" }, { testid: `vault-share-${e.service}` }, { testid: `vault-share-refusal-${e.service}` })} />
                     ) : null}
                     {mode.view === "remove" ? (
                       <div className="provider-confirm" role="alertdialog" aria-label={tr("passwords.remove.aria", { service: e.service })} aria-describedby={`${uid}-remove-q`} data-testid={`vault-remove-ask-${e.service}`}>
@@ -627,13 +635,21 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
 }
 
 /** Who gets a code-host token: agents by name, name prefixes, and exclusions (D66). HR and external agents are never offered. */
-function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
+function CodeHostShareForm({ entry, agents, busy, refusal, onSave, onCancel }: {
   entry: VaultEntryView; agents: readonly VaultAgent[]; busy: boolean;
+  /** #263: the server's refusal of the last Save, shown and focused here, by the Save it is about. */
+  refusal?: string | undefined;
   onSave: (ids: readonly string[], prefixes: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[] }) => Promise<boolean>; onCancel: () => void;
 }) {
   // Owner, #59: an agent with sudo may be given a code-host token; it's marked, since root in its container can read the token.
   const tr = useT();
+  const uid = useId();
   const offered = agents.filter((a) => !a.external && a.hr !== true);
+  // #263 [automapal-orcie-frontend]: a GitLab token's advice is GitLab's (project or group token, checked with the server), not
+  // GitHub's; and while the server's check fails, an agent with sudo is marked as not getting it.
+  const gitlab = entry.host !== undefined && entry.host !== EXAMPLE.host;
+  const blocked = gitlab && entry.sudoCheck !== undefined && entry.sudoCheck !== "ok" && entry.sudoCheck !== "pending";
+  const sudoTag = blocked ? "passwords.codehostSudoBlocked" : gitlab ? "passwords.codehostSudoGitlab" : "passwords.codehostSudo";
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(entry.grantedTo.filter((id) => offered.some((a) => a.id === id))));
   const [grantText, setGrantText] = useState(entry.grantPrefixes.join(", "));
   const [excludeText, setExcludeText] = useState(entry.excludePrefixes.join(", "));
@@ -657,7 +673,7 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
             <label className="vault-agent">
               <input type="checkbox" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={picked.has(a.id)} onChange={() => toggle(a.id)} /> <FitName name={a.name} />
               {excluded(a.name) ? <span className="admin-sub" data-testid={`vault-excluded-${entry.service}-${a.name}`}> {tr("passwords.excluded")}</span> : null}
-              {a.sudo ? <span className="admin-sub" data-testid={`codehost-sudo-${entry.service}-${a.name}`}> {tr("passwords.codehostSudo")}</span> : null}
+              {a.sudo ? <span className="admin-sub" data-testid={`codehost-sudo-${entry.service}-${a.name}`}> {tr(sudoTag)}</span> : null}
             </label>
           ); }} />
         </fieldset>
@@ -670,10 +686,11 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
         <input data-testid={`codehost-exclude-${entry.service}`} value={excludeText} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={EXAMPLE.excludePrefixes}
           disabled={busy} onChange={(e) => setExcludeText(e.target.value)} />
       </label>
-      <p className="admin-sub">{tr("passwords.share.hint")}</p>
+      <p className="admin-sub">{tr(gitlab ? "passwords.share.hintGitlab" : "passwords.share.hint")}</p>
       {problem ? <p className="error" role="alert" data-testid={`codehost-share-problem-${entry.service}`}>{problem}</p> : null}
+      {refusal && !problem ? <p className="error" role="alert" tabIndex={-1} id={`${uid}-refusal`} data-testid={`vault-share-refusal-${entry.service}`}>{refusal}</p> : null}
       <div className="row">
-        <button type="button" className="primary" data-testid={`vault-share-save-${entry.service}`} aria-disabled={busy} onClick={() => { if (!busy) save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <button type="button" className="primary" data-testid={`vault-share-save-${entry.service}`} aria-disabled={busy} aria-describedby={refusal && !problem ? `${uid}-refusal` : undefined} onClick={() => { if (!busy) save(); }}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
         <SavingStatus busy={busy} testId={`vault-share-saving-${entry.service}`} />
         <button type="button" data-testid={`vault-share-cancel-${entry.service}`} disabled={busy} onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
