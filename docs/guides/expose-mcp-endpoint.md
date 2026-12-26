@@ -1,6 +1,6 @@
 # Expose your service to Orcie agents as an MCP endpoint
 
-Author: [automapal-orcie-fe-2]. For developers whose customers run Orcie. Design: `docs/design/agent-skills-mcp.md` §10 (#1364).
+Author: [automapal-orcie-fe-2], OpenAPI import section by [automapal-orcie-frontend]. For developers whose customers run Orcie. Design: `docs/design/agent-skills-mcp.md` §10 (#1364).
 
 An Orcie owner adds your endpoint under **Settings → Connectors → Add endpoint**. Orcie lists your tools, and the owner ticks
 the ones each agent may use on that agent's profile. Orcie's server is the MCP client. Agents never see your URL or your token.
@@ -8,8 +8,8 @@ the ones each agent may use on that agent's profile. Orcie's server is the MCP c
 Some features are not on Orcie's main branch yet, and this guide marks them:
 
 - **once #1404 ships**: OAuth sign-in.
-- **once #1409 ships**: OpenAPI import.
-- **planned (§10.2)**: read/write labels and write approval.
+- **planned (§10.2)**: write approval, and an owner override of read/write labels. OpenAPI imports already show
+  each tool's label (§5).
 
 Everything else describes how Orcie works today.
 
@@ -123,25 +123,54 @@ The owner keeps your token in Orcie's vault and picks that vault entry in the fo
 2. Tick a read-only tool on a test agent's profile and ask the agent to use it. Check the `connector.called` line in the audit
    log (`<connector>.<tool>: ok`).
 3. Change the URL to one that redirects, or one with a private address. Saving should fail with a clear error.
-4. Once labels and approval ship: tick a write tool and call it. Check that the owner is asked to approve the exact arguments
+4. Once write approval ships: tick a write tool and call it. Check that the owner is asked to approve the exact arguments
    and that a call with different arguments asks again.
 
-## 5. No MCP server yet? (once #1409 ships)
+## 5. No MCP server yet? Import an OpenAPI spec
 
-The owner can import an OpenAPI 3.0 or 3.1 spec (JSON or YAML) and pick operations, and Orcie serves them as MCP tools.
+If your API has an OpenAPI 3.0 or 3.1 spec, the owner can import it instead: **Settings → Connectors → Import from
+OpenAPI**, enter the spec's `https://` URL, **Read spec**, pick the server and the operations, then import. Orcie serves
+each picked operation as an MCP tool. Orcie stores nothing until the owner imports.
 
-- **Limits**: a spec of at most 2 MB, at most 500 operations listed, at most 100 picked, and 32 KB of schema per tool.
-- **Spec rules**:
-  - `$ref` only inside the document.
-  - No YAML anchors or aliases.
-  - `servers[]` may list several entries. A relative URL is resolved against the spec's own URL. Only https entries with no user name, password, query or fragment are usable.
-  - The owner picks one usable server as the base URL, and that one is pinned at import. Any other base URL is refused with `bad_base_url`.
-  - `GET` and `HEAD` will be labelled read; every other method will be labelled write.
-- **Auth**: none or a header token (§2). OAuth isn't supported for imports yet.
-- **Not supported**:
-  - Header params named `Authorization`, `Cookie`, `Host` or `Proxy-*`, and auth headers, can't be set by agents. Orcie drops
-    them from the tool.
-  - Cookie params aren't supported.
-  - A 3xx answer is an error.
+What your spec needs:
 
-[automapal-orcie-fe-2]
+- **One file.** JSON or YAML, at most 2 MB. Every `$ref` must point inside the same document (`#/...`); a `$ref` to another
+  file or URL is refused. YAML anchors, aliases, tags, merge keys and multiple documents aren't supported. Swagger 2.0
+  isn't supported: convert it to OpenAPI 3.
+- **At least one usable server.** A `servers[]` entry is usable when it is `https://` with no user name, password, query or
+  fragment. A relative URL is resolved against the spec's own URL. The owner picks one usable server, and the tools call
+  only that one. A base URL that isn't one of the spec's usable servers is refused.
+- **Operation counts.** The spec can list at most 500 operations. The owner can pick at most 100. Each tool's input schema
+  can be at most 32 KB.
+- **Read and write.** `GET` and `HEAD` operations are labelled read. Every other method (`POST`, `PUT`, `PATCH`, `DELETE`,
+  and so on) is labelled write, whatever the spec says about it.
+- **Auth.** None, or a token sent in a header (§2). OAuth isn't supported for imports yet. If your spec asks for an API key in
+  the query string, Orcie warns the owner and doesn't send it. Offer a header instead.
+- **Params agents can't set.** Header params named `Authorization`, `Proxy-Authorization`, `Cookie`, `Host` or `Proxy-*`,
+  headers named in `securitySchemes`, and the connector's own auth header are dropped from the tool. A call that tries to set
+  them anyway is refused. Cookie params and content-encoded params are dropped too. If a *required* param is dropped, that
+  operation can't be imported, and the picker says why.
+- **Answers.** A 3xx answer is an error. Orcie doesn't follow redirects.
+
+When Orcie refuses a spec or an import, the owner sees one of these codes:
+
+| Code | What it means |
+| --- | --- |
+| `bad_spec` / `too_large` | The spec is over 2 MB. |
+| `bad_spec` / `bad_syntax` | The file isn't valid JSON or YAML. |
+| `bad_spec` / `yaml_unsupported` | The YAML uses a feature Orcie doesn't read, such as anchors, aliases or tags. |
+| `bad_spec` / `not_openapi` | The file isn't OpenAPI 3.0 or 3.1. Swagger 2.0 counts here. |
+| `bad_spec` / `external_ref` | A `$ref` points outside the file. |
+| `bad_spec` / `bad_ref` | A `$ref` points to nothing in the file. |
+| `bad_spec` / `too_many_operations` | The spec has more than 500 operations. |
+| `bad_spec` / `too_deep` | The spec is nested more than 64 levels deep. |
+| `bad_ops` / `too_many_picked` | The owner picked more than 100 operations. |
+| `bad_ops` / `unknown_operation` | A picked operation isn't in the spec any more. Read the spec again. |
+| `bad_ops` / `unsupported_operation` | A picked operation can't be imported, for example because a required param is dropped. |
+| `bad_base_url` | The base URL isn't one of the spec's usable servers. |
+| `private_address` | The spec URL or the server resolves to a private address. |
+
+To test an import, follow §4 with **Import from OpenAPI** instead of **Add endpoint**. Check that every operation you expect
+is listed, that none says "Can't be imported", and that each one has the right read or write label.
+
+[automapal-orcie-fe-2] [automapal-orcie-frontend]
