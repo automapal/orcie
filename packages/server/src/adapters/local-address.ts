@@ -34,8 +34,16 @@ function embedded(g: number[]): string | undefined {
   return undefined;
 }
 /**
+ * The IPv4 an ISATAP interface id carries (RFC 5214: <any /64>:0:5efe:a.b.c.d or :200:5efe:a.b.c.d, u/g bits allowed), if any.
+ * Kept out of embedded(): the /64 is a real prefix, so the address is not that IPv4 for private/loopback/compare. [automapal-orcie-be-3]
+ */
+function isatap(g: number[]): string | undefined {
+  return (g[4]! & ~0x0300) === 0 && g[5] === 0x5efe ? `${g[6]! >> 8}.${g[6]! & 255}.${g[7]! >> 8}.${g[7]! & 255}` : undefined;
+}
+/**
  * Never reachable: link-local (incl. cloud metadata 169.254.169.254, fd00:ec2::254), unspecified, multicast, Alibaba metadata,
  * Teredo 2001::/32 (tunnels to an address we cannot check) and deprecated site-local fec0::/10. [automapal-orcie-fe-3]
+ * Also any ISATAP address whose embedded IPv4 is forbidden. [automapal-orcie-be-3]
  */
 export function isForbiddenIp(ip: string): boolean {
   const a = v4(ip);
@@ -43,6 +51,7 @@ export function isForbiddenIp(ip: string): boolean {
   const g = groups(ip);
   if (!g) return true; // not an address we can read: never allowed
   const e = embedded(g); if (e && isForbiddenIp(e)) return true;
+  const i = isatap(g); if (i && isForbiddenIp(i)) return true;
   return g.every((x) => x === 0) || (g[0]! & 0xffc0) === 0xfe80 || (g[0]! & 0xff00) === 0xff00 || (g[0] === 0xfd00 && g[1] === 0x0ec2)
     || (g[0] === 0x2001 && g[1] === 0) || (g[0]! & 0xffc0) === 0xfec0
     // All of NAT64 local-use 64:ff9b:1::/48: an operator may embed the IPv4 at /48 or /56 (RFC 6052), not only in the last

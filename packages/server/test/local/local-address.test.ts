@@ -67,3 +67,18 @@ describe("NAT64 local-use, Teredo and site-local IPv6", () => {
   });
   it("neighbouring ranges still pass", () => { for (const ip of ["2001:db8::1", "2001:4860::8888", "fd12::5", "64:ff9b:2::a9fe:a9fe"]) expect(isForbiddenIp(ip), ip).toBe(false); });
 });
+
+describe("ISATAP interface ids carrying a forbidden IPv4 (#1364 QA-1) [automapal-orcie-be-3]", () => {
+  const bad = ["fe80::5efe:a9fe:a9fe", "fe80::200:5efe:169.254.169.254", "2001:db8:1:2:0:5efe:a9fe:a9fe", "2001:db8::200:5efe:0.0.0.0",
+    "2001:db8::5efe:e000:1", "2001:db8::300:5efe:a9fe:a9fe", "::5efe:a9fe:a9fe", "2001:db8:0:0:0:5efe:100.100.100.200"];
+  for (const ip of bad) it(`${ip} is forbidden, also with private addresses allowed`, () => {
+    expect(isForbiddenIp(ip)).toBe(true);
+    expect(refusedAddress(ip, true, new Set())).toBeDefined();
+  });
+  it("ISATAP carrying an allowed IPv4, and look-alike ids, still pass", () => {
+    for (const ip of ["2001:db8::5efe:808:808", "2001:db8::200:5efe:8.8.8.8", "2001:db8::400:5efe:a9fe:a9fe", "2001:db8::5eff:a9fe:a9fe", "2001:db8::1:5efe:a9fe:a9fe"]) {
+      expect(isForbiddenIp(ip), ip).toBe(false);
+    }
+    expect(canonicalIp("2001:db8::5efe:808:808")).toBe("2001:db8:0:0:0:5efe:808:808");
+  });
+});
