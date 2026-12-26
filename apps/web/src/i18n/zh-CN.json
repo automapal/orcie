@@ -1907,6 +1907,8 @@
  "profile.field.skills.ph": "例如：TypeScript、代码审查、发布说明",
  "profile.field.startingMemory.ph": "例如：我们的产品是 Orcie。小安负责市场。草稿放在共享文档文件夹里。",
  "profile.optional": "（可选）",
+ "profile.count": "已输入 {n} 个字符，上限 {max} 个",
+ "profile.countOver": "已输入 {n} 个字符，上限 {max} 个：超出 {extra} 个，请删减后再保存。",
  "profile.optionalRare": "（可选，很少需要）",
  "profile.mf.role": "职位",
  "profile.mf.description": "介绍",

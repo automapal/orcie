@@ -1951,6 +1951,8 @@
  "profile.field.skills.ph": "e.g. TypeScript, code review, release notes",
  "profile.field.startingMemory.ph": "e.g. Our product is Orcie. Ana runs marketing. Drafts live in the shared Docs folder.",
  "profile.optional": "(optional)",
+ "profile.count": "{n} of {max} characters",
+ "profile.countOver": "{n} of {max} characters: {extra} too many. Shorten it to save.",
  "profile.optionalRare": "(optional, rarely needed)",
  "profile.mf.role": "role",
  "profile.mf.description": "description",
