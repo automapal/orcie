@@ -1886,6 +1886,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const dropOwnRequest = (sub: string) => {
     const id = people.removePending(sub);
     if (!id) return;
+    notifyPrefs.forget(id);
     cutStreams(sessions.deletePerson(id));
     audit.record({ kind: "owner.took_over_request", detail: `${id}, by the cloud sign-in` }, clock.now());
     publishAccess();
@@ -1893,7 +1894,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
-    for (const id of gone) cutStreams(sessions.deletePerson(id));
+    for (const id of gone) { notifyPrefs.forget(id); cutStreams(sessions.deletePerson(id)); }
     if (gone.length) publishAccess();
   };
   /**
@@ -1903,6 +1904,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const bindOwnerTo = (sub: string, email: string, path: string) => {
     const r = people.bindOwner(sub, email);
     if (r.ok && r.tookOver) {
+      notifyPrefs.forget(r.tookOver);
       cutStreams(sessions.deletePerson(r.tookOver));
       audit.record({ kind: "owner.took_over_request", detail: `${r.tookOver}, by ${path}` }, clock.now());
       publishAccess();
@@ -2226,7 +2228,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /**
    * #1444: who is told about a new request: the approved people who see it in Needs you (GET /api/requests): every full
    * owner, a scoped owner for an in-scope agent (D153), a member for an agent they manage (#1317). A server notice ("platform")
-   * goes to full owners only, as the list shows it.
+   * goes to full owners only, as the list shows it. A member is told only of what the answer route lets them answer: a decision,
+   * an ask or a fyi, and only if they can post (approval and password asks are the owner's: 403 owner_only_request / cannot_send).
    */
   const PLATFORM_AGENT = "platform"; // sqlite-requests.ts: the server's own notices
   const requestAudience = (r: RequestView): string[] => {
@@ -2234,6 +2237,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return people.list().filter((p) => {
       if (p.state !== "approved") return false;
       if (p.role === "owner") { const sc = scopeOf(p); return sc === undefined || (r.agentId !== PLATFORM_AGENT && scopeSet(sc, agents).has(r.agentId)); }
+      if (r.kind === "approval" || r.kind === "password" || !canPost(p)) return false;
       return r.agentId !== PLATFORM_AGENT && managedBy(p.id).includes(r.agentId);
     }).map((p) => p.id);
   };
@@ -9073,7 +9077,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     notify: (item) => {
       const inv = item.kind === "invite";
       const r = requests.ask("platform", item.roomId, { kind: "fyi", title: inv ? `${item.identifier} wants to share the room "${item.title ?? "a room"}" with you` : `${item.identifier} asks to join this room`, urgency: "normal", ...(inv ? {} : { conversationId: item.roomId }), detail: { kind: inv ? "room_invite" : "room_apply", pendingId: item.id, identifier: item.identifier, roomId: item.roomId, createdAt: item.createdAt, state: "open" } }, true, clock.now());
-      if ("request" in r && r.request) { publishRequest(r.request); return String(r.request.id); }
+      if ("request" in r && r.request) { newRequest(r.request); return String(r.request.id); }
       return undefined;
     },
     settle: (h) => { const done = requests.dismiss(Number(h)); if (typeof done === "object" && done.changed) publishRequest(done.request); },
