@@ -10,8 +10,12 @@ import { startServer, type RunningServer } from "../../src/adapters/http/server.
 import { openSqliteAudit } from "../../src/adapters/sqlite-audit.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 
-let dir = "", srv: RunningServer | undefined;
-afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; });
+let dir = "", keyDir = "", srv: RunningServer | undefined;
+afterEach(async () => {
+  await srv?.stop(); srv = undefined;
+  for (const d of [dir, keyDir]) if (d) rmSync(d, { recursive: true, force: true });
+  dir = ""; keyDir = "";
+});
 
 type Who = { cookie: string; csrf: string };
 type Row = { id: number; kind: string; agentId?: string; detail: string };
@@ -25,9 +29,10 @@ const seen0 = (all: Row[], id: string) => all.filter((e) => e.agentId === id).le
 const rows = async (who: Who, q = "") => { const r = await call(who, "GET", `/api/audit${q}`); expect(r.status).toBe(200); return (await j(r)).entries as Row[]; };
 
 /** Mine and Other; Mia is a member who manages Mine. */
-async function world() {
+async function world(vault = false) {
   dir = mkdtempSync(join(tmpdir(), "orcie-1317-"));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake" });
+  if (vault) keyDir = mkdtempSync(join(tmpdir(), "orcie-1317-key-"));
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", ...(vault ? { serverKeyPath: join(keyDir, "server.key") } : {}) });
   const owner = await ownerSession(srv.url, dir, true);
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
   const agent = async (name: string) => {
@@ -42,7 +47,7 @@ async function world() {
   const mia = await whoOf((l.headers.get("set-cookie") ?? "").split(";")[0]!);
   const miaId = ((await j(await call(owner, "GET", "/api/people"))).people as any[]).find((p) => p.email === "mia@example.com").id as string;
   expect((await call(owner, "POST", `/api/people/${miaId}/approve`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
-  return { owner, mine, other, mia, pause };
+  return { owner, mine, other, mia, pause, token };
 }
 
 /** A scoped owner whose scope is `agents`, through an invite link, a password and two-step. */
@@ -74,7 +79,7 @@ describe("#1317 decision 6: the audit log for a scoped owner", () => {
     const seen = await rows(max, "?limit=500");
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((e) => e.agentId === w.mine)).toBe(true);
-    expect(seen.map((e) => e.id)).toEqual(all.filter((e) => e.agentId === w.mine && !/^(vault\.|secret|2fa\.|person\.|invite\.|member\.|member_dm\.|access\.|grant\.|password\.|signin\.|session\.|owner\.|external\.token_|external\.link_code)/.test(e.kind)).map((e) => e.id));
+    expect(seen.map((e) => e.id)).toEqual(all.filter((e) => e.agentId === w.mine && !/^(vault\.|codehost\.|secret|2fa\.|person\.|invite\.|member\.|member_dm\.|access\.|grant\.|password\.|signin\.|session\.|owner\.|external\.token_|external\.link_code)/.test(e.kind)).map((e) => e.id));
     // the limit counts the rows the scoped owner may read, so paging still reaches them past newer out-of-scope rows
     await w.pause(w.other, true);
     const one = await rows(max, "?limit=1");
@@ -90,6 +95,27 @@ describe("#1317 decision 6: the audit log for a scoped owner", () => {
     expect(refused.length).toBeGreaterThan(0);
     expect((await rows(max, "?kind=owner.refused"))).toEqual([]);
     expect((await rows(max, "?kind=invite.")).length).toBe(0);
+  });
+
+  // [automapal-orcie-be-4] codehost.use rows are tagged with the agent but name a vault entry id, the host, repo path, access and
+  // sudo of a code-host token: vault detail a scoped owner whose vault scope leaves that entry out must not read.
+  it("a scoped owner does not read codehost rows about a code-host token outside their vault scope", async () => {
+    const w = await world(true);
+    const max = await scopedOwner(w.owner, [w.mine]);
+    const made = await call(w.owner, "POST", "/api/vault", { kind: "code_host", host: "github.com", secret: "github_pat_CanaryScopedAuditToken_0123456789", service: "gh-1317", account: "bot-1317" });
+    expect(made.status).toBe(201);
+    const entry = (await j(made)).id as string;
+    expect((await call(w.owner, "PUT", `/api/vault/${entry}/grants`, { agentIds: [w.mine] })).status).toBe(200);
+    const control = (path: string, body: unknown) => fetch(`${srv!.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${w.token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    expect((await control("/api/test/script", { replies: [{ text: "done", tools: [{ name: "git_credential", args: { host: "github.com", path: "acme/app" } }] }] })).status).toBe(200);
+    const dm = ((await j(await call(w.owner, "GET", "/api/agents"))).agents.find((a: any) => a.id === w.mine).dmId) as string;
+    expect((await call(w.owner, "POST", `/api/conversations/${dm}/messages`, { text: "go", clientMessageId: "d1317-ch" })).status).toBeLessThan(300);
+    await srv!.idle();
+    const used = await rows(w.owner, "?kind=codehost.");
+    expect(used.some((e) => e.agentId === w.mine && e.detail.includes(entry))).toBe(true);
+    expect(await rows(max, "?kind=codehost.")).toEqual([]);
+    const seen = await rows(max, "?limit=500");
+    expect(seen.some((e) => e.kind.startsWith("codehost.") || e.detail.includes(entry))).toBe(false);
   });
 
   it("a member still gets 404 for the audit log", async () => {
