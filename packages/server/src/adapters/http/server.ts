@@ -4369,6 +4369,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "DELETE /api/invites/:id": {
           req.resume();
+          // D115: owner invites are the first owner's, so only the first owner deletes one.
+          if (invites.list(clock.now()).find((i) => i.id === id)?.grants?.role === "owner" && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
           const gone = invites.delete(id!);
           if (gone === "missing") return send(res, 404, { error: "not_found", code: "not_found" });
           if (gone === "used") return send(res, 409, { error: "this invite was already used; remove the person's access on the People page", code: "invite_used" });
