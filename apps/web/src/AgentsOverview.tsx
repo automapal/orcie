@@ -221,7 +221,7 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
                     return (
                       <div key={x} className="ov-range" data-testid={`overview-usage-${r.key}-${x}`}>
                         <dt>{USAGE_TEXT.ranges[x]}</dt>
-                        <dd>{l ? <><span className="ov-total">{totalTokensText(l.legacyTokens, l.estTurns)}</span> <span className="ov-priced" title={USAGE_TEXT.pricedHint}>{USAGE_TEXT.priced} {compact(l.pricedTokens)}</span></> : "—"}</dd>
+                        <dd>{l ? <><span className="ov-total">{totalTokensText(l.legacyTokens, l.estTurns)}</span> <span className="ov-priced" title={USAGE_TEXT.pricedHint}>{USAGE_TEXT.priced} {compact(l.pricedTokens)}<span className="sr-only" data-testid="ov-priced-hint"> ({USAGE_TEXT.pricedHint})</span></span></> : "—"}</dd>
                       </div>
                     );
                   })}

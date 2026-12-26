@@ -75,7 +75,7 @@ export async function restart(d: Deps, o: { now?: boolean; waitMs?: number; poll
       await d.sleep(pollMs); waited += pollMs;
     }
   }
-  if (st.running) { const r = await down(d); if (r !== 0) return r; }
+  if (st.running) { const r = await down(d, undefined, { restart: true }); if (r !== 0) return r; }
   return up(d);
 }
 

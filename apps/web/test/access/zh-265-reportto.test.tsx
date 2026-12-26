@@ -41,7 +41,8 @@ const future = new Date(Date.now() + 6 * 86_400_000).toISOString();
 describe.each(["en", "zh-CN"] as const)("#265 report-to user (%s)", (lang) => {
   const setup = () => act(() => setLocale(lang));
 
-  it.each(["/people", "/settings", "/org"])("fix 1: a member on %s is told it is the owner's page and can go back to a room", async (path) => {
+  // #279 [automapal-orcie-frontend]: /org is a member page now (their own agents' tree), so it is not in this list.
+  it.each(["/people", "/settings"])("fix 1: a member on %s is told it is the owner's page and can go back to a room", async (path) => {
     setup();
     mountAt(path);
     const h = await screen.findByTestId("owner-only-page");

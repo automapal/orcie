@@ -178,7 +178,7 @@ import { createReview } from "../../domain/review.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { VmEngine, VmReading } from "../colima-vm.js";
-import { reasonFields, type AgentRow, type AiProvider, type Clock, type CredentialStore, type NoticeReasonOf, type PairingStore, type ProviderRegistry, type Store } from "../../ports.js";
+import { ContainersLeftRunning, reasonFields, type AgentRow, type AiProvider, type Clock, type CredentialStore, type NoticeReasonOf, type PairingStore, type ProviderRegistry, type Store } from "../../ports.js";
 import { createRoomPending } from "../../domain/room-pending.js";
 import { inviteRefusal, invitesWaiting, ownerInviteView } from "../../domain/invite-routes.js";
 import { openSqliteMirrors } from "../sqlite-mirrors.js";
@@ -530,13 +530,13 @@ const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !P
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
 /** #1317 [automapal-orcie-be-3]: owner routes a D125 manager reaches for an agent they manage (`:id`), by "METHOD pattern". "read" needs only
  * an approved member; "write" also needs canSend. Any other agent answers 404 and a read-only member's write 403, both audited owner.refused.
+ * The lead's call on limits and autonomy: a manager may only lower them; the handler answers a raise 403 only_lower, audited owner.refused.
  * Writes that would put member text into a prompt as the owner's (revert, runbook writes, proposal approve) are not here: the self-edit
- * versions and runbooks have no member-writer mark yet, and contract self-edit.ts says a member's message never rewrites a prompt.
- * The lead's call on limits and autonomy: a manager may only lower them; the handler answers a raise 403 only_lower, audited owner.refused. */
+ * versions and runbooks have no member-writer mark yet, and contract self-edit.ts says a member's message never rewrites a prompt. */
 const MEMBER_AGENT_ROUTES = new Map<string, "read" | "write">([
+  ["GET /api/agents/:id/limits", "read"], ["PUT /api/agents/:id/limits", "write"], ["PUT /api/agents/:id/autonomy", "write"],
   ["GET /api/agents/:id/profile/history", "read"], ["GET /api/agents/:id/runbooks", "read"], ["GET /api/agents/:id/runbooks/:name", "read"],
   ["GET /api/agents/:id/proposals", "read"], ["POST /api/agents/:id/proposals/:pid/reject", "write"],
-  ["GET /api/agents/:id/limits", "read"], ["PUT /api/agents/:id/limits", "write"], ["PUT /api/agents/:id/autonomy", "write"],
 ]);
 /** D115 (owner's decision, 2026-12-13): a co-owner has the full owner's permissions, so the only routes left to the first owner alone are the Google account the first owner is bound to. Making, demoting and removing owners are checked in their own handlers. */
 const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
@@ -2336,14 +2336,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (codeHostSudoTokenKind(e.host, secret) !== "gitlab") return undefined;
     return start ? gitlabChecks.ensure(e.id, e.host, secret, e.allowApi === true) : gitlabChecks.status(e.id, e.host, secret, e.allowApi === true);
   };
-  const withGitlabCheck = (e: VaultEntryView): VaultEntryView => { const c = gitlabCheckOf(e, false); return c ? { ...e, sudoCheck: c } : e; };
+  /** #1704: the GitLab project's or group's path from the entry's last passed check, for choosing among several tokens for one host. */
+  const gitlabPathOf = (e: VaultEntryView): string | undefined => {
+    if (e.kind !== "code_host" || !e.host || !vault) return undefined;
+    let secret: string;
+    try { secret = vault.secretFor(e.id); } catch { return undefined; }
+    return codeHostSudoTokenKind(e.host, secret) === "gitlab" ? gitlabChecks.path(e.id, e.host, secret, e.allowApi === true) : undefined;
+  };
+  const withGitlabCheck = (e: VaultEntryView): VaultEntryView => {
+    const c = gitlabCheckOf(e, false), path = c === "ok" ? gitlabPathOf(e) : undefined;
+    return c ? { ...e, sudoCheck: c, ...(path !== undefined ? { checkedPath: path } : {}) } : e;
+  };
   const recheckGitlab = () => { if (vault) for (const e of vault.list()) gitlabCheckOf(e, true); };
   recheckGitlab();
   const gitlabRecheck = setInterval(recheckGitlab, 30 * 60_000);
   gitlabRecheck.unref();
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
     containerProviders: new Set([...CODE_HOST_CONTAINER_PROVIDERS, ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true,
-    gitlabCheck: (e, secret) => gitlabChecks.ensure(e.id, e.host ?? "", secret, e.allowApi === true) });
+    gitlabCheck: (e, secret) => gitlabChecks.ensure(e.id, e.host ?? "", secret, e.allowApi === true), pathOf: (e) => gitlabPathOf(e) ?? e.repoScope });
   // A mirror room's turns are chat-only and tainted; the test hook, if set, is asked first.
   const guestHook = guestRestricted({
     mirror: (cid) => { const m = mirrors.byConversation(cid); return m ? { roomName: m.roomName } : undefined; },
@@ -2379,7 +2389,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host, path) => codeHost.credential(ctx, host, path), skills: (a) => skillStore.get(a)?.names, connectors: { offered: mcpOffered, ticked: (a, sv, t) => mcpStore.agent(a).some((p) => p.server === sv && p.tools.includes(t)) && (mcpStore.get(sv)?.tools.some((x) => x.name === t) ?? false), call: mcpCall, local: connectorsLocal }, roster: (cid) => rosterOf(cid), runbookNames: (a) => selfEdit.names(a), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -2767,6 +2777,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     "POST /api/agents/:id/browser/decline", "POST /api/agents/:id/browser/downloads/clear", "POST /api/agents/:id/browser/release", "POST /api/agents/:id/browser/restart",
     "POST /api/agents/:id/browser/take", "POST /api/agents/:id/browser/type",
   ]);
+  /** #1780: the agent browser routes (the live view among them). Who reaches them for an agent: `browserAllowed`. */
+  const BROWSER_AGENT_ROUTES = new Set([...SCOPED_AGENT_ROUTES].filter((k) => k.includes("/api/agents/:id/browser")));
+  /**
+   * #1780: may this person use an agent's browser (view, take, type, hand back, downloads)? A full owner: any agent. A scoped
+   * owner (D153): an in-scope agent. An approved member (D125): an agent that reports to them. Nobody else. Read fresh each call.
+   */
+  const browserAllowed = (p: { id: string; role: string }, agentId: string): boolean => {
+    if (p.role === "owner") { const sc = scopeOf(p); return !sc || scopeSet(sc).has(agentId); }
+    return p.role === "member" && managedBy(p.id).includes(agentId);
+  };
   /** D153: conversation routes a scoped owner reaches for a conversation they see. Peers, mirrors, relaxed mode and hire plans stay full-owner only. */
   const SCOPED_CONVERSATION_ROUTES = new Set([
     "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "POST /api/conversations/:id/messages", "DELETE /api/conversations/:id/messages/:seq",
@@ -2776,6 +2796,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const SCOPED_OPEN_ROUTES = new Set([
     "GET /api/version", "GET /api/models", "PATCH /api/me", "PUT /api/me/password", "GET /api/events", "GET /api/agents", "GET /api/conversations", "GET /api/search",
     "GET /api/files/:id", "POST /api/files", "GET /api/org", "GET /api/requests", "POST /api/agents", "POST /api/rooms", "GET /api/vault",
+    "GET /api/usage", "GET /api/agents/activity",
   ]);
   /**
    * D153: the one gate for a scoped owner, before the handlers. "ok" lets the handler run; "hidden" answers 404 (an id outside
@@ -2832,6 +2853,46 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       audit.record({ kind: "grant.manager_derived", detail: `${pid} +[${gained.join(" ")}] -[${lost.join(" ")}]` }, clock.now());
     }
   };
+  /** D153: each scoped owner's in-scope agents (scopeSet), for the before/after diff. Full owners are not in it. */
+  const scopedMap = (agents: readonly AgentRow[] = store.agents()): Map<string, string[]> => {
+    const out = new Map<string, string[]>();
+    for (const p of people.list()) { const sc = scopeOf(p); if (sc) out.set(p.id, [...scopeSet(sc, agents)]); }
+    return out;
+  };
+  /**
+   * D153: every change in a scoped owner's derived set leaves `grant.scope_derived` with the ids gained and lost, like
+   * reconcileManagers. A person who became a full owner is skipped: `owner.scope` already records that.
+   */
+  const reconcileScopes = (before: Map<string, string[]>) => {
+    const after = scopedMap();
+    for (const pid of new Set([...before.keys(), ...after.keys()])) {
+      if (!after.has(pid) && people.get(pid)?.role === "owner") continue;
+      const was = before.get(pid) ?? [], now = after.get(pid) ?? [];
+      const gained = now.filter((x) => !was.includes(x)), lost = was.filter((x) => !now.includes(x));
+      if (!gained.length && !lost.length) continue;
+      audit.record({ kind: "grant.scope_derived", detail: `${pid} +[${gained.join(" ")}] -[${lost.join(" ")}]` }, clock.now());
+    }
+  };
+  /**
+   * D153: what a scope change would add, for 409 `scope_confirm`: undefined when nothing is gained (narrowing, or no change), else
+   * the gained ids. `from` is the current scope (undefined: none, a new person or invite), `to` the new one (null: a full owner).
+   * `wasFull`: the person or invite is a full owner now, so any scope narrows. Scoped to full is asked (all agents minus the old
+   * set); anything else becoming a full owner is D115's rule, unchanged.
+   */
+  const scopeGain = (from: OwnerScope | undefined, to: OwnerScope | null | undefined, wasFull = false): string[] | undefined => {
+    if (to === undefined || wasFull || (to === null && !from)) return undefined;
+    const had = from ? scopeSet(from) : new Set<string>();
+    const will = to === null ? store.agents().filter(scopeEligible).map((a) => a.id) : [...scopeSet(to)];
+    const gained = will.filter((x) => !had.has(x));
+    return gained.length ? gained : undefined;
+  };
+  /** D153: the confirm list must be exactly the gained ids, in any order; a stale one is asked again. */
+  const scopeConfirmed = (gained: readonly string[], confirm: unknown): boolean =>
+    Array.isArray(confirm) && confirm.length === gained.length && gained.every((x) => confirm.includes(x));
+  const scopeConfirmBody = (gained: readonly string[], gains?: readonly { personId: string; agents: readonly string[] }[]) => ({
+    error: "confirm the agents this change puts in an owner's scope", code: "scope_confirm" as const,
+    agents: gained.map((x) => ({ id: x, name: store.agent(x)?.name ?? x })), ...(gains?.length ? { gains } : {}),
+  });
   /**
    * #206: HR sets an agent's team, manager (another agent, or "" for the owner) and responsibilities, on hire or later. The same
    * rules as the owner's PATCH: the manager is another active agent and the chain has no loop. HR never sets a person manager, and
@@ -2853,17 +2914,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         at = known.get(at)!.org.manager || undefined;
       }
     }
-    const before = managedMap();
-    const then = managedMap(store.agents().map((a) => (a.id === agentId ? { ...a, org: { ...a.org, ...next } } : a)));
+    const before = managedMap(), scopesBefore = scopedMap();
+    const nextAgents = store.agents().map((a) => (a.id === agentId ? { ...a, org: { ...a.org, ...next } } : a));
+    const then = managedMap(nextAgents);
     for (const [pid, ids] of then) {
       const gained = ids.filter((x) => !(before.get(pid) ?? []).includes(x));
       if (gained.length) return `that would let a member manage ${gained.map((x) => store.agent(x)?.name ?? x).join(", ")}; the owner confirms that on the agent's profile`;
+    }
+    // D153: nor may HR put an agent into a scoped owner's group; the owner confirms that (scope_confirm on the agent's profile).
+    for (const [pid, ids] of scopedMap(nextAgents)) {
+      const gained = ids.filter((x) => !(scopesBefore.get(pid) ?? []).includes(x));
+      if (gained.length) return `that would put ${gained.map((x) => store.agent(x)?.name ?? x).join(", ")} in a scoped owner's reach; the owner confirms that on the agent's profile`;
     }
     const updated = store.updateProfile(agentId, {}, undefined, next);
     if (!updated) return "no such agent";
     audit.record({ kind: "agent.profile_changed", agentId, detail: `fields: ${Object.keys(next).map((k) => `org.${k}`).join(", ")} (by HR)` }, clock.now());
     if ((cur.org.managerPerson ?? "") !== (updated.org.managerPerson ?? "")) audit.record({ kind: "agent.manager_person", agentId, detail: `${agentId} -> ${updated.org.managerPerson || "none"}` }, clock.now());
     reconcileManagers(before);
+    reconcileScopes(scopesBefore);
     publishAgent(agentId);
     return undefined;
   };
@@ -3249,8 +3317,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // state or role): compare before and after, and audit it (reconcileManagers). The reach itself is read fresh on every request.
       if (hit && session && session.person.role === "owner" && method !== "GET") {
         clearStaleManagers(); // first, so re-approving a person who lapsed never revives their old reach without a confirm
-        const before = managedMap();
-        res.once("finish", () => { try { reconcileManagers(before); } catch (e) { console.error("manager audit failed:", e instanceof Error ? e.message : "unknown error"); } });
+        const before = managedMap(), scopesBefore = scopedMap(); // D153: and what each scoped owner reaches (grant.scope_derived)
+        res.once("finish", () => {
+          try { reconcileManagers(before); } catch (e) { console.error("manager audit failed:", e instanceof Error ? e.message : "unknown error"); }
+          try { reconcileScopes(scopesBefore); } catch (e) { console.error("scope audit failed:", e instanceof Error ? e.message : "unknown error"); }
+        });
+      }
+      // D153 (QA-2 of 1305) [automapal-orcie-be-2]: a member's write can change a scoped owner's set too (a manager's hire under an
+      // agent that is a scoped owner's org node): audited the same way. Only read when someone is scoped.
+      if (hit && session && session.person.role !== "owner" && method !== "GET") {
+        const scopesBefore = scopedMap();
+        if (scopesBefore.size) res.once("finish", () => { try { reconcileScopes(scopesBefore); } catch (e) { console.error("scope audit failed:", e instanceof Error ? e.message : "unknown error"); } });
       }
       // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
       // D136 (QA on 4d9fa55f): the home network sees the same route list, so a local-only, host-agent or hook route is a 404 there too.
@@ -3296,6 +3373,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
             || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
             || (method === "PATCH" && pat === "/api/org/agents/:id") || (method === "POST" && pat === "/api/org/agents"));
+          // #1780: a member uses the browser of an agent that reports to them (D125); any other browser route is refused and audited.
+          const browserRoute = !!hit && BROWSER_AGENT_ROUTES.has(`${method} ${pat}`);
+          const browserOk = browserRoute && browserAllowed(session.person, hit!.params["id"] ?? "");
+          if (browserRoute && !browserOk) audit.record({ kind: "owner.refused", agentId: hit!.params["id"] ?? "", detail: `${method} ${pat} (out of scope)` }, clock.now());
+          // Lead on PR 1328 (as 1320): a read-only member watches (GET browser, screenshot, downloads, live) but takes no action on it.
+          if (browserOk && method === "POST" && !canPost(session.person)) {
+            req.resume(); audit.record({ kind: "owner.refused", agentId: hit!.params["id"] ?? "", detail: `${method} ${pat} (cannot send)` }, clock.now());
+            return send(res, 403, { error: "cannot_send", code: "cannot_send" });
+          }
           const agentRoute = memberRoute ? MEMBER_AGENT_ROUTES.get(`${method} ${pat}`) : undefined;
           if (agentRoute) {
             const aid = hit!.params["id"] ?? "";
@@ -3307,7 +3393,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               req.resume(); audit.record({ kind: "owner.refused", agentId: aid, detail: `${method} ${pat} (cannot send)` }, clock.now());
               return send(res, 403, { error: "cannot_send", code: "cannot_send" });
             }
-          } else if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
+          } else if (!(memberRoute && (memberOk || browserOk))) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
       // Public listener and home network: two-step sign-in is required, and enrolling happens only on this computer's own page.
@@ -4258,15 +4344,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/invites": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["email", "role", "canSend", "rooms", "agents", "ownerScope"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["email", "role", "canSend", "rooms", "agents", "ownerScope", "confirmScope"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          const { confirmScope, ...fields } = b;
           const email = typeof b["email"] === "string" ? b["email"].trim() : "";
           if (email.length > 254 || !/^[^\s@<>"',;:()\[\]\\]+@[^\s@<>"',;:()\[\]\\]+\.[^\s@<>"',;:()\[\]\\]+$/.test(email)) return send(res, 400, { error: "bad_request", code: "bad_email" });
           if (b["role"] === "owner" && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
-          const grants = inviteGrants(b, true);
+          const grants = inviteGrants(fields, true);
           if (grants === "bad_scope") return send(res, 400, { error: "bad_request", code: "bad_scope" });
           if (!grants) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const owner = people.get(OWNER_ID);
           if (owner && owner.email.toLowerCase() === email.toLowerCase()) return send(res, 400, { error: "bad_request", code: "bad_email" });
+          { const gained = scopeGain(undefined, grants.ownerScope); if (gained && !scopeConfirmed(gained, confirmScope)) return send(res, 409, scopeConfirmBody(gained)); } // D153
           const made = invites.create(email, grants, clock.now());
           if (!made) return send(res, 409, { error: "invite_exists", code: "invite_exists" });
           audit.record({ kind: "invite.created", detail: `${made.id}: role ${grants.role}, ${grants.rooms.length} room(s), ${grants.agents.length} agent(s)${grants.ownerScope ? ", scoped" : ""}` }, clock.now());
@@ -4279,17 +4367,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/invite-links": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["uses", "days", "letInWithoutAsking", "role", "canSend", "rooms", "agents", "ownerScope"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_link" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["uses", "days", "letInWithoutAsking", "role", "canSend", "rooms", "agents", "ownerScope", "confirmScope"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_link" });
           const uses = b["uses"] ?? 1, days = b["days"] ?? LINK_DAYS_DEFAULT;
           const int = (v: unknown, max: number) => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= max;
           if (!int(uses, LINK_USES_MAX) || !int(days, LINK_DAYS_MAX) || (b["letInWithoutAsking"] !== undefined && typeof b["letInWithoutAsking"] !== "boolean")) return send(res, 400, { error: "bad_request", code: "bad_link" });
-          const { uses: _u, days: _d, letInWithoutAsking: _l, ...grantFields } = b;
+          const { uses: _u, days: _d, letInWithoutAsking: _l, confirmScope: linkConfirm, ...grantFields } = b;
           if (grantFields["role"] === "owner" && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
           const grants = inviteGrants(grantFields, true);
           if (grants === "bad_scope") return send(res, 400, { error: "bad_request", code: "bad_scope" });
           // D115: an owner link is always single-use and always asks no one but the first owner who made it.
           if (grants?.role === "owner" && (uses !== 1 || b["letInWithoutAsking"] === true)) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           if (!grants) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          { const gained = scopeGain(undefined, grants.ownerScope); if (gained && !scopeConfirmed(gained, linkConfirm)) return send(res, 409, scopeConfirmBody(gained)); } // D153
           const made = inviteLinks.create({ uses: uses as number, days: days as number, letInWithoutAsking: b["letInWithoutAsking"] === true, grants }, clock.now());
           audit.record({ kind: "invite.link_created", detail: `${made.row.id}: ${made.row.uses} use(s), ${days} day(s), role ${grants.role}, ${grants.rooms.length} room(s), ${grants.agents.length} agent(s)${grants.ownerScope ? ", scoped" : ""}${made.row.letInWithoutAsking ? ", let in without asking" : ""}` }, clock.now());
           recordSensitive(session!, "invite_created");
@@ -4306,14 +4395,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "PUT /api/invites/:id": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["role", "canSend", "rooms", "agents", "ownerScope"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
-          if (b["role"] === "owner" && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["role", "canSend", "rooms", "agents", "ownerScope", "confirmScope"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          // D115 + D153 decision 4: an owner invite, and so its scope, is the first owner's to edit, including turning it into a member's.
+          const current = invites.list(clock.now()).find((i) => i.id === id)?.grants;
+          if ((b["role"] === "owner" || current?.role === "owner") && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
           // D153: an edit that does not name ownerScope keeps a scoped owner invite scoped; null makes it a full owner's.
-          const { ownerScope: sentScope, ...unscoped } = b;
-          const kept = sentScope === undefined && b["role"] === "owner" ? invites.list(clock.now()).find((i) => i.id === id)?.grants?.ownerScope : undefined;
-          const grants = sentScope === null ? inviteGrants(unscoped, true) : inviteGrants(kept ? { ...b, ownerScope: kept } : b, true);
+          const { ownerScope: sentScope, confirmScope: editConfirm, ...unscoped } = b;
+          const kept = sentScope === undefined && b["role"] === "owner" ? current?.ownerScope : undefined;
+          const grants = sentScope === null ? inviteGrants(unscoped, true) : inviteGrants(kept ? { ...unscoped, ownerScope: kept } : sentScope === undefined ? unscoped : { ...unscoped, ownerScope: sentScope }, true);
           if (grants === "bad_scope") return send(res, 400, { error: "bad_request", code: "bad_scope" });
           if (!grants) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          if (grants.role === "owner") { // D153: widening the invite's scope (or a scoped invite becoming a full owner's) is confirmed first
+            const gained = scopeGain(current?.ownerScope, grants.ownerScope ?? null, current?.role === "owner" && !current.ownerScope);
+            if (gained && !scopeConfirmed(gained, editConfirm)) return send(res, 409, scopeConfirmBody(gained));
+          }
           const done = invites.update(id!, grants, clock.now());
           if (done === "missing") return send(res, 404, { error: "not_found", code: "not_found" });
           if (done !== "updated") return send(res, 409, { error: "this invite can no longer be edited", code: "invite_not_open" });
@@ -4324,6 +4419,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "DELETE /api/invites/:id": {
           req.resume();
+          // D115: owner invites are the first owner's, so only the first owner deletes one.
+          if (invites.list(clock.now()).find((i) => i.id === id)?.grants?.role === "owner" && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
           const gone = invites.delete(id!);
           if (gone === "missing") return send(res, 404, { error: "not_found", code: "not_found" });
           if (gone === "used") return send(res, 409, { error: "this invite was already used; remove the person's access on the People page", code: "invite_used" });
@@ -4394,7 +4491,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "PATCH /api/people/:id": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
-          if (b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "ownerScope") {
+          if (b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).includes("ownerScope") && Object.keys(b).every((k) => k === "ownerScope" || k === "confirmScope")) {
             // D153: setting, changing or removing (null) a co-owner's scope is the first owner's alone, as making an owner is.
             if (!isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
             const person = people.get(id!);
@@ -4403,6 +4500,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (person.role !== "owner") return send(res, 400, { error: "bad_request", code: "bad_grants" });
             const scope = b["ownerScope"] === null ? null : ownerScopeOf(b["ownerScope"]);
             if (scope === "bad" || scope === undefined) return send(res, 400, { error: "bad_request", code: "bad_scope" });
+            // D153: widening (more agents, or scoped to full) is confirmed first; narrowing and full to scoped are not asked.
+            const gained = scopeGain(person.ownerScope, scope, !person.ownerScope);
+            if (gained && !scopeConfirmed(gained, b["confirmScope"])) return send(res, 409, scopeConfirmBody(gained, [{ personId: person.id, agents: gained }]));
             people.setOwnerScope(person.id, scope);
             audit.record({ kind: "owner.scope", detail: scope ? `${person.id}: ${scope.agents.length} agent(s), ${scope.orgNodes.length} group(s), ${scope.vault.length} vault entr(ies)` : `${person.id}: full owner` }, clock.now());
             const p = people.get(person.id)!;
@@ -6609,7 +6709,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const r = range as UsageRange;
           const known = new Map([...store.agents(), ...store.retiredAgents()].map((a) => [a.id, a]));
           const names = usageStore.names();
-          return send(res, 200, usageView(r, usageStore.rows(usageFromDay(r, clock.now())), usageStore.firstDay(),
+          // D153: a scoped owner's usage counts in-scope agents only, never the whole install.
+          const usc = scopeOf(session!.person), uset = usc ? scopeSet(usc) : undefined;
+          return send(res, 200, usageView(r, usageStore.rows(usageFromDay(r, clock.now())).filter((u) => !uset || uset.has(u.agentId)), usageStore.firstDay(),
             (id) => { const a = known.get(id); return a ? { name: a.name, providerId: a.providerId, model: a.model } : undefined; },
             (key) => usagePersonName(key, usagePerson, names), clock.now(), new Set(recentModelMismatch().keys())));
         }
@@ -6635,9 +6737,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const links = vault?.list().filter((e) => e.kind === "code_host") ?? [];
           // #454: the newest model mismatch per agent in the last 24 hours (audited once per agent per UTC day), not the range.
           const mismatch = recentModelMismatch();
+          const asc = scopeOf(session!.person), aset = asc ? scopeSet(asc) : undefined; // D153: in-scope agents only
           const rows = [...sum].flatMap(([id, e]) => {
             const k = known.get(id);
-            if (!k || e.messages + e.turns + e.actions + e.tasksDone === 0) return [];
+            if (!k || (aset && !aset.has(id)) || e.messages + e.turns + e.actions + e.tasksDone === 0) return [];
             return [{ agentId: id, name: k.a.name, retired: k.retired, messages: e.messages, turns: e.turns, actions: e.actions, tasksDone: e.tasksDone,
               noReplyTurns: rs.get(id)?.noReply ?? 0, replyTurns: rs.get(id)?.turns ?? 0, noReplyRate: rs.get(id)?.turns ? rs.get(id)!.noReply / rs.get(id)!.turns : null,
               agentOnlyRuns: rs.get(id)?.runs ?? 0, prsLinked: links.some((l) => codeHostGrant(l, k.a) !== undefined) ? e.prs.size : null,
@@ -6659,12 +6762,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const next = store.agents().map((a) => (a.id === id ? { ...a, org: { ...a.org, manager: m, managerPerson: "" } } : a));
             const after = scopeSet(psc, next), now = managedMap(), then = managedMap(next);
             const widens = [...then].some(([pid, ids]) => ids.some((x) => !(now.get(pid) ?? []).includes(x)));
-            if (widens || (m !== "" && !set.has(m)) || after.size !== set.size || [...set].some((x) => !after.has(x))) {
+            // QA-2 of 1305 [automapal-orcie-be-2]: nor may it put an agent into another scoped owner's group, which only a full owner's
+            // scope_confirm allows (a move under an agent that is someone else's org node keeps this owner's own set the same).
+            const sNow = scopedMap(), sThen = scopedMap(next);
+            const intoOther = [...sThen].some(([pid, ids]) => pid !== session!.person.id && ids.some((x) => !(sNow.get(pid) ?? []).includes(x)));
+            if (widens || intoOther || (m !== "" && !set.has(m)) || after.size !== set.size || [...set].some((x) => !after.has(x))) {
               audit.record({ kind: "owner.refused", agentId: id!, detail: `${key} (out of scope)` }, clock.now());
               return send(res, 403, { error: "that move takes an agent out of your part of the org, or into someone else's", code: "out_of_scope" });
             }
           }
-          if (psc && (parsed.value.org?.managerPerson !== undefined || parsed.value.sharedRooms !== undefined || parsed.value.confirmAgents !== undefined)) return send(res, 403, { error: "full_owner_only", code: "full_owner_only" });
+          if (psc && (parsed.value.org?.managerPerson !== undefined || parsed.value.sharedRooms !== undefined || parsed.value.confirmAgents !== undefined || parsed.value.confirmScope !== undefined)) return send(res, 403, { error: "full_owner_only", code: "full_owner_only" });
           let org = parsed.value.org;
           // D125: an agent reports to one agent, to one person, or to the owner: setting one clears the other.
           if (org?.manager !== undefined && !org.managerPerson) org = { ...org, managerPerson: "" }; // "reports to the owner" clears a person too
@@ -6707,6 +6814,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const moves = [...now].flatMap(([pid, ids]) => ids.filter((x) => list.includes(x) && !(then.get(pid) ?? []).includes(x)).map((x) => ({ id: x, from: pid })));
               return send(res, 409, { error: "confirm the agents this change lets a person manage", code: "manager_confirm", agents: list.map((x) => ({ id: x, name: store.agent(x)?.name ?? x })), ...(gains.length ? { gains } : {}), ...(moves.length ? { moves } : {}) });
             }
+          }
+          // D153: a full owner's move that puts agents into a scoped owner's group needs the confirm of what each one gains, the same
+          // way (scope_confirm, with `confirmScope`). A scoped owner's own move was checked above: it changes no scoped owner's set but
+          // to narrow another's.
+          if (!psc && org?.manager !== undefined) {
+            const next = store.agents().map((a) => (a.id === id ? { ...a, org: { ...a.org, ...org } } : a));
+            const now = scopedMap(), then = scopedMap(next);
+            const gains = [...then].map(([pid, ids]) => ({ personId: pid, agents: ids.filter((x) => !(now.get(pid) ?? []).includes(x)) })).filter((g) => g.agents.length > 0);
+            const list = [...new Set(gains.flatMap((g) => g.agents))];
+            if (list.length > 0 && !scopeConfirmed(list, parsed.value.confirmScope)) return send(res, 409, scopeConfirmBody(list, gains));
           }
           const before = store.agent(id!);
           if (!before) return notFound(res);
@@ -7317,8 +7434,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 const gsc = scopeOf(session!.person), gset = gsc ? scopeSet(gsc) : undefined;
                 if (gset && p.value.agentIds.some((a) => !gset.has(a))) return notFound(res);
                 // The repository limits apply to every grantee, so a scoped owner neither sends nor clears them: the entry's stay.
+                // #1704 [automapal-orcie-be-4]: so does "allow anyway" (allowUnscoped), which is the entry's too.
                 const braw = body.value as Record<string, unknown>;
-                if (gset && ("grantPrefixes" in braw || "excludePrefixes" in braw)) return send(res, 403, { error: "full_owner_only", code: "full_owner_only" });
+                if (gset && ("grantPrefixes" in braw || "excludePrefixes" in braw || "allowUnscoped" in braw)) return send(res, 403, { error: "full_owner_only", code: "full_owner_only" });
                 const prefixes = gset ? { grantPrefixes: v.get(vid)?.grantPrefixes ?? [], excludePrefixes: v.get(vid)?.excludePrefixes ?? [] } : { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes };
                 const ids = gset ? [...new Set([...(v.get(vid)?.grantedTo ?? []).filter((a) => !gset.has(a)), ...p.value.agentIds])] : p.value.agentIds;
                 // Grants are by the id of an agent working here now: never a name, never a laid-off agent.
@@ -7333,7 +7451,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 // GitHub fine-grained token (github_pat_) for github.com, or a GitLab project or group token whose check passed (waited
                 // for here when none is fresh). Checked again at every use, so a token edited later or sudo turned on later is refused there too.
                 const ce = v.get(vid);
-                if (ce?.kind === "code_host" && ids.some((a) => !had.has(a) && active.get(a)!.sudo)) {
+                // #1704: unless the owner ticks "allow anyway" (allowUnscoped) in this same PUT; audited vault.grant_unscoped.
+                if (ce?.kind === "code_host" && p.value.allowUnscoped !== true && ids.some((a) => !had.has(a) && active.get(a)!.sudo)) {
                   const secret = v.secretFor(vid);
                   const kind = codeHostSudoTokenKind(ce.host ?? "", secret);
                   let reason: string | undefined = kind === undefined ? "not_allowed" : undefined;
@@ -7344,7 +7463,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                   }
                   if (reason) return send(res, 400, { error: "bad_request", code: "token_scope", reason });
                 }
-                const e = v.setGrants(vid, ids, prefixes);
+                const wasUnscoped = ce?.allowUnscoped === true;
+                // A PUT without allowUnscoped keeps the entry's "allow anyway", for a full owner as for a scoped one (who may not send it):
+                // the web's grant save sends only the agents, and must not clear it. Only an explicit false clears it. [automapal-orcie-be-2, QA-2 of 1264]
+                const e = v.setGrants(vid, ids, { ...prefixes, allowUnscoped: p.value.allowUnscoped ?? wasUnscoped });
+                if ((e.allowUnscoped === true) !== wasUnscoped) audit.record({ kind: e.allowUnscoped ? "vault.grant_unscoped" : "vault.grant_scoped", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}` }, clock.now());
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 recordSensitive(session!, "vault_used");
                 settlePasswordRequests(e, session!.person); // D122
@@ -7576,15 +7699,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (req.headers.origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${hostHeader}`)) return refuseUpgrade(sock, 403);
       const session = sessionOf(req);
       if (!session) return refuseUpgrade(sock, 401);
-      if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
-      if (!session.passed && (twofa.required() || pub || ts)) return refuseUpgrade(sock, 403); // the public address and the tailnet always ask; the home network asks once two-step is set up (twofa.required()), and not before it (owner's decision, D136)
-      // D153: the live view is an agent route like the browser's HTTP ones, so a scoped owner sees only its scope's agents. A view
-      // of an agent outside it gets what a missing agent gets, and is audited like scopedGate's refusals.
-      const usc = scopeOf(session.person);
-      if (usc && !scopeSet(usc).has(m[1]!)) {
-        audit.record({ kind: "owner.refused", detail: "GET /api/agents/:id/browser/live (out of scope)" }, clock.now());
-        return refuseUpgrade(sock, 404);
-      }
+      const owner = session.person.role === "owner";
+      // D153 + #1780: the live view is an agent route like the browser's HTTP ones: a scoped owner sees only its scope's agents and
+      // a member only the agents that report to them (browserAllowed). Any other view gets what a missing agent gets, audited.
+      const refused = () => { audit.record({ kind: "owner.refused", agentId: m[1]!, detail: "GET /api/agents/:id/browser/live (out of scope)" }, clock.now()); return refuseUpgrade(sock, 404); };
+      if (!owner && (session.person.state !== "approved" || !browserAllowed(session.person, m[1]!))) return refused();
+      // An owner: the public address and the tailnet always ask; the home network asks once two-step is set up (twofa.required()),
+      // and not before it (owner's decision, D136). A member: what its HTTP routes ask (a second factor only under passwordSecondFactor).
+      if (!session.passed && (owner ? twofa.required() || pub || ts : pub && opts.passwordSecondFactor === true && passwords.has(session.person.id))) return refuseUpgrade(sock, 403);
+      if (owner && !browserAllowed(session.person, m[1]!)) return refused();
       const a = store.agent(m[1]!);
       if (!a || noBox(a)) return refuseUpgrade(sock, 404);
       if (!browserAvailable || !a.browser || !opts.containers || opts.containers.hasBrowser?.(a.id) === false) return refuseUpgrade(sock, 409);
@@ -7599,16 +7722,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       liveViews.get(viewKey)?.ws.close(BROWSER_LIVE_REPLACED);
       // D136: taking control is a secret route on the home network (the owner types site passwords there), so a LAN view never
       // sends input, even while the owner holds control from this computer: its keys, pointer and clipboard are always dropped.
-      const filter = new RfbClientFilter(() => (!lan || isLanTls(req)) && browserHolder.get(a.id) === "owner");
+      // Lead on PR 1328: the holder is per agent, not per viewer, so a read-only member watching while the owner holds control
+      // would type too. A member's input passes only while they may post (read fresh: canSend can be taken away mid-view).
+      const mayInput = () => { if (owner) return true; const p = people.get(session.person.id); return !!p && canPost(p); };
+      const filter = new RfbClientFilter(() => (!lan || isLanTls(req)) && browserHolder.get(a.id) === "owner" && mayInput());
       let checking = false;
       const check = setInterval(() => {
         if (checking) return;
         checking = true;
         void (async () => {
           const s = sessions.get(session.key), p = s ? people.get(s.personId) : undefined, now = store.agent(a.id);
-          if (!s || !p || p.state === "disabled" || p.role !== "owner" || !now?.browser) return ws.close(1008);
-          const sc = scopeOf(p); // D153: the scope narrowed or the agent moved out of it while the view was open
-          if (sc && !scopeSet(sc).has(a.id)) return ws.close(1008);
+          if (!s || !p || p.state === "disabled" || !now?.browser) return ws.close(1008);
+          // D153 / #1780: the scope narrowed, the agent moved out of it or stopped reporting to the member, or the role changed
+          if (p.role !== session.person.role || !browserAllowed(p, a.id)) return ws.close(1008);
           const fresh = browserStateOf(await opts.containers!.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
           if (fresh) noteBrowserState(a.id, fresh);
           else setHolder(a.id, "agent"); // no answer: fail closed, input is dropped until the sidecar says otherwise
@@ -8324,9 +8450,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // none runs on without it; an `unless-stopped` one stopped here stays stopped across a Docker restart. Storage is kept.
         // #351 [automapal-orcie-be-2]: after the stores close, so a SIGKILL while containers stop loses nothing, and under one
         // deadline: a container that outlasts it is left to `orcie down` (which stops them again) or Docker.
+        // #351 QA [automapal-orcie-be-4]: containers left running (a failed Docker call, or the deadline) are logged, never silent.
         let late: NodeJS.Timeout | undefined;
-        await Promise.race([opts.containers?.stopAll?.().catch(() => 0), new Promise<void>((ok) => { late = setTimeout(ok, opts.containerStopDeadlineMs ?? CONTAINER_STOP_DEADLINE_MS); })]);
+        const deadline = opts.containerStopDeadlineMs ?? CONTAINER_STOP_DEADLINE_MS;
+        const stopping = opts.containers?.stopAll?.().then(() => undefined, (e: unknown) =>
+          console.error(`shutdown: ${e instanceof ContainersLeftRunning ? e.message : "stopping the agents' containers failed"}; stop them with \`orcie down\``));
+        const timedOut = stopping && await Promise.race([stopping.then(() => false), new Promise<boolean>((ok) => { late = setTimeout(() => ok(true), deadline); })]);
         clearTimeout(late);
+        if (timedOut) console.error(`shutdown: the agents' containers didn't stop within ${deadline / 1000} s and may still be running; stop them with \`orcie down\``);
       }
     },
   };
