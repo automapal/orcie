@@ -23,6 +23,7 @@ const fakeApi = (over: Record<string, unknown> = {}) => ({
   runbooks: vi.fn(async () => [{ name: "deploy", bytes: 12, updatedAt: ISO }]),
   runbook: vi.fn(async () => ({ name: "deploy", text: "step one", bytes: 8, updatedAt: ISO })),
   saveRunbook: vi.fn(), deleteRunbook: vi.fn(),
+  agentLimits: vi.fn(async () => ({ agentId: "a1", autonomy: "off", paused: false, dailyTokens: null, dailyActions: null, effectiveDailyTokens: 5_000_000, effectiveDailyActions: 1_000, usedTokens: 0, usedActions: 0, resetsAt: "2026-12-19T00:00:00Z" })),
   ...over,
 }) as unknown as Api;
 

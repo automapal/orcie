@@ -1,10 +1,11 @@
 // #1324 [automapal-orcie-fe-2]: D125, what a member who manages an agent reads of its self-edits. History, held proposals
 // (Reject only) and runbooks (read only); approve, revert and runbook writes stay the owner's. A member who cannot post sees it
-// all read-only, as does one whose Reject the server refused with 403 cannot_send. Every word comes from the catalogs.
+// all read-only, as does one whose Reject the server refused with 403 cannot_send. #1329: daily limits and autonomy, lower only. Every word comes from the catalogs.
 import type { Api } from "./api";
 import { useT } from "./i18n";
 import { ProfileHistory } from "./ProfileHistory";
 import { RunbooksPanel } from "./RunbooksPanel";
+import { ManagedAgentLimits } from "./ManagedAgentLimits";
 import { useFocusOnOpen } from "./focusOnOpen";
 import { useReturnFocus } from "./modalFocus";
 
@@ -23,6 +24,8 @@ export function ManagedAgentProfile({ api, agentId, name, canSend, onSignedOut, 
       <p className="hint" data-testid="managed-agent-lead">{tr("managed.profile.lead", { name })}</p>
       <ProfileHistory api={api} agentId={agentId} manager readOnly={canSend === false} onSignedOut={onSignedOut} />
       <RunbooksPanel api={api} agentId={agentId} name={name} readOnly onSignedOut={onSignedOut} />
+      {/* #1329: daily limits and autonomy, lower only; pause and resume stay the owner's. */}
+      <ManagedAgentLimits api={api} agentId={agentId} name={name} readOnly={canSend === false} onSignedOut={onSignedOut} />
       {/* The heading's ‹ is shown on narrow screens only; this button is how a wide screen leaves the page. */}
       <div className="actions">
         <button type="button" data-testid="managed-profile-close" onClick={onClose}>{tr("managed.profile.close")}</button>
