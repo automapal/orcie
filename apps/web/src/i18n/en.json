@@ -1361,6 +1361,8 @@
  "settings.sharedName.placeholder": "Your own name",
  "settings.sharedName.save": "Save",
  "settings.sharedName.clear": "Clear",
+ "settings.sharedName.saving": "Saving…",
+ "settings.sharedName.clearing": "Clearing…",
  "settings.lan.heading": "Home network",
  "settings.lan.off": "Off. Only this computer (and the encrypted address, if set up) can reach Orcie.",
  "settings.lan.on": "On. Devices on your home network can open Orcie at:",
