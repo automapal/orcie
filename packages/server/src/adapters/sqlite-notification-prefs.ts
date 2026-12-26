@@ -22,10 +22,12 @@ export function openSqliteNotificationPrefs(dataDir: string, workspaceId: string
   const get = db.prepare("SELECT on_ FROM member_notify WHERE workspace_id=? AND person_id=? AND channel_id=?");
   const set = db.prepare("INSERT INTO member_notify (workspace_id, person_id, channel_id, on_) VALUES (?,?,?,?) ON CONFLICT (workspace_id, person_id, channel_id) DO UPDATE SET on_=excluded.on_");
   const forget = db.prepare("DELETE FROM member_notify WHERE workspace_id=? AND person_id=?");
+  const forgetChannel = db.prepare("DELETE FROM member_notify WHERE workspace_id=? AND channel_id=?");
   return {
     get: (personId, channelId) => { const r = get.get(workspaceId, personId, channelId) as { on_: number } | undefined; return r ? r.on_ === 1 : undefined; },
     set: (personId, channelId, on) => { set.run(workspaceId, personId, channelId, on ? 1 : 0); },
     forget: (personId) => { forget.run(workspaceId, personId); },
+    forgetChannel: (channelId) => { forgetChannel.run(workspaceId, channelId); },
     close: () => db.close(),
   };
 }

@@ -517,7 +517,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       if (r.stdout.trim() !== opts.workspaceId) throw new Error("container runtime refused: a volume with this name is not ours (D34)");
       if (!fresh) return vol;
       await clearHostBlockHelpers(agentId, vol);
-      await must(["volume", "rm", vol]);
+      // Still in use (a holder came back between the listing and here): clear once more and retry, then fail this start only.
+      if ((await exec(["volume", "rm", vol])).code !== 0) { await clearHostBlockHelpers(agentId, vol); await must(["volume", "rm", vol]); }
     }
     await must(["volume", "create", "--label", label, vol]);
     return vol;
@@ -528,16 +529,21 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * every later `volume rm`. Only helpers of ours: our workspace label (D34, re-read per container, not only the filter) and
    * either the helper label naming this agent or, for one made before helpers had that label, this agent's marker volume at
    * the helper's own mount point (/out; the agent mounts it elsewhere). Anything else using the volume is left alone.
+   * Also this agent's own stale containers (lead, 2026-12-26): one made from an older agent image and never started (Created),
+   * or one that ended, still mounts the volume at the agent's mount point (HOST_BLOCK_DIR) and fails `volume rm` on every turn.
+   * Ours by workspace label, holding exactly this agent's volume there, and not running; a running container is never removed.
    */
   async function clearHostBlockHelpers(agentId: string, vol: string): Promise<void> {
     const r = await exec(["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
     if (r.code !== 0) return;
     for (const id of r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x))) {
-      const i = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}|{{index .Config.Labels "${HOST_BLOCK_HELPER_LABEL}"}}|{{range .Mounts}}{{.Name}}={{.Destination}}\t{{end}}`, id]);
+      const i = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}|{{index .Config.Labels "${HOST_BLOCK_HELPER_LABEL}"}}|{{range .Mounts}}{{.Name}}={{.Destination}}\t{{end}}|{{.State.Status}}`, id]);
       if (i.code !== 0) continue;
-      const [ws, helper, mounts = ""] = i.stdout.trim().split("|");
+      const [ws, helper, mounts = "", state = ""] = i.stdout.trim().split("|");
       if (ws !== opts.workspaceId) continue;
-      if (helper === agentId || mounts.split("\t").includes(`${vol}=/out`)) await exec(["rm", "--force", id]);
+      const held = mounts.split("\t");
+      const staleAgent = held.includes(`${vol}=${HOST_BLOCK_DIR}`) && ["created", "exited", "dead"].includes(state.trim());
+      if (helper === agentId || held.includes(`${vol}=/out`) || staleAgent) await exec(["rm", "--force", id]);
     }
   }
   /**

@@ -11,7 +11,7 @@ import type { AuditEvent, MemberNotification, NotificationChannel, NotificationP
 
 const memPrefs = (): NotificationPrefs => {
   const m = new Map<string, boolean>();
-  return { get: (p, c) => m.get(`${p} ${c}`), set: (p, c, on) => { m.set(`${p} ${c}`, on); }, forget: (p) => { for (const k of [...m.keys()]) if (k.startsWith(`${p} `)) m.delete(k); } };
+  return { get: (p, c) => m.get(`${p} ${c}`), set: (p, c, on) => { m.set(`${p} ${c}`, on); }, forget: (p) => { for (const k of [...m.keys()]) if (k.startsWith(`${p} `)) m.delete(k); }, forgetChannel: (c) => { for (const k of [...m.keys()]) if (k.endsWith(` ${c}`)) m.delete(k); } };
 };
 function setup(opts: { timeoutMs?: number } = {}) {
   const log: AuditEvent[] = [];

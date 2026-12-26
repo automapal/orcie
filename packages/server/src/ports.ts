@@ -963,6 +963,8 @@ export interface NotificationPrefs {
   set(personId: string, channelId: string, on: boolean): void;
   /** Drops a person's choices (the person was removed). */
   forget(personId: string): void;
+  /** #1440: drops every person's choice for one channel (its plugin was removed), so a later install of the same id starts off. */
+  forgetChannel(channelId: string): void;
 }
 
 /** D91: what the clear rule reads from the messages table. "Local owner" is senderRole owner with no senderOrg. */
