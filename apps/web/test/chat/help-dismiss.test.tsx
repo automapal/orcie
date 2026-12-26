@@ -97,7 +97,8 @@ describe("#955 Dismiss on browser help notices", () => {
     expect(screen.getByTestId("browser-help-dismiss-a_1")).toHaveTextContent("忽略");
     expect(screen.getByTestId("browser-help-dismiss-a_1")).toHaveAttribute("aria-label", "忽略 Ada 的求助");
     expect(screen.getByTestId("browser-help-dismiss-all")).toHaveTextContent("全部忽略");
-    expect(screen.getByTestId("browser-help-dismiss-all")).toHaveAttribute("aria-label", "忽略全部 2 个求助");
+    // #392 [automapal-orcie-fe-3]: the name starts with the visible words (label in name).
+    expect(screen.getByTestId("browser-help-dismiss-all")).toHaveAttribute("aria-label", "全部忽略（共 2 个求助）");
   });
 });
 

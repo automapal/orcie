@@ -3,6 +3,7 @@
 // answer streams back as a Response. Nothing else in the server reaches a registered endpoint.
 import http from "node:http";
 import https from "node:https";
+import { isIP } from "node:net";
 import { checkLocalAddress } from "./local-address.js";
 
 export type Resolve = (host: string) => Promise<string[]>;
@@ -18,15 +19,18 @@ export function createLocalFetch(resolve: Resolve): (url: string, init?: LocalFe
   };
 }
 
-/** One request to `u`, connected to exactly `a.ip` (TLS name and Host header kept). Redirects are never followed: a 3xx comes back as is. */
-function pinnedRequest(a: { ip: string; port: number; https: boolean; host: string }, u: URL, init: LocalFetchInit = {}): Promise<Response> {
+/**
+ * One request to `u`, connected to exactly `a.ip` (TLS name and Host header kept). Redirects are never followed: a 3xx comes back as is.
+ * `tls` is for tests only (a self-signed certificate). Also used by #1364's workspace connectors (mcp-egress.ts).
+ */
+export function pinnedRequest(a: { ip: string; port: number; https: boolean; host: string }, u: URL, init: LocalFetchInit = {}, tls?: { readonly ca?: string; readonly rejectUnauthorized?: boolean }): Promise<Response> {
   const mod = a.https ? https : http;
   const body = init.body === undefined ? undefined : typeof init.body === "string" ? Buffer.from(init.body) : Buffer.from(init.body);
   return new Promise<Response>((ok, fail) => {
     const req = mod.request({
       host: a.ip, port: a.port, path: `${u.pathname}${u.search}`, method: init.method ?? "GET", signal: init.signal,
       headers: { host: u.host, ...(init.headers ?? {}), ...(body ? { "content-length": String(body.length) } : {}) },
-      ...(a.https ? { servername: a.host } : {}),
+      ...(a.https && !isIP(a.host) ? { servername: a.host } : {}), ...(a.https && tls ? tls : {}),
     }, (res) => {
       const h = new Headers();
       for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) h.set(k, Array.isArray(v) ? v.join(", ") : v);

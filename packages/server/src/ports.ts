@@ -234,7 +234,7 @@ export interface Store {
   onEvent(listener: (id: number, json: string) => void): () => void;
   /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
   /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
-  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "room_activity" | "room_changed" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites" | "room_pending" | "provider-setup" | "resync" | "remotedm.updated" | "server-drain" | "proposal"; [k: string]: unknown }): void;
+  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "room_activity" | "room_changed" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites" | "room_pending" | "provider-setup" | "resync" | "remotedm.updated" | "server-drain" | "proposal" | "notify"; [k: string]: unknown }): void;
   close(): void;
 }
 
@@ -254,8 +254,10 @@ export interface ControlStore {
   clearReport(agentId: string): AgentReport | undefined;
   /** Per-agent pause (spec 06.2): when it was paused, or undefined. Stored, so it survives a restart. */
   agentPausedSince(agentId: string): string | undefined;
-  /** True when it changed. */
-  setAgentPaused(agentId: string, on: boolean, now: Date): boolean;
+  /** #1317: the member (person id) who paused the agent, or undefined when an owner did (or the agent isn't paused). */
+  agentPausedBy?(agentId: string): string | undefined;
+  /** True when it changed. byMember: the person id of a report-to member who paused it; leave it out for an owner. */
+  setAgentPaused(agentId: string, on: boolean, now: Date, byMember?: string): boolean;
   /** The owner's own daily limits; null means the default. */
   agentLimits(agentId: string): { dailyTokens: number | null; dailyActions: number | null };
   setAgentLimits(agentId: string, l: { dailyTokens: number | null; dailyActions: number | null }): void;
@@ -295,13 +297,15 @@ export interface ReminderStore {
   reminderConversation(id: string): string | undefined;
   reminder(id: string): ReminderView | undefined;
   /** Pending ones by due time, or with `all` every state, newest first; at most 500. */
-  reminders(q: { agentId?: string | undefined; all?: boolean }): ReminderView[];
+  /** #1317: `conversationIds` keeps only reminders set in those conversations or in none (a manager's view). */
+  reminders(q: { agentId?: string | undefined; all?: boolean; agentIds?: readonly string[] | undefined; conversationIds?: readonly string[] | undefined }): ReminderView[];
   /** Ends a pending reminder (fired or cancelled). False when unknown, not pending, or not the given agent's. */
   endReminder(id: string, state: "fired" | "cancelled", now: Date, agentId?: string): boolean;
   /** Pending reminders due at or before now, oldest first, at most 100 per call. */
   due(now: Date): ReminderView[];
   addPromise(agentId: string, text: string, dueAt: Date | undefined, now: Date): PromiseView | "limit";
-  promises(q: { agentId?: string | undefined; all?: boolean }, now: Date): PromiseView[];
+  /** #1317: `agentIds` (on both lists) keeps only those agents' rows (a manager's view); empty means none. */
+  promises(q: { agentId?: string | undefined; all?: boolean; agentIds?: readonly string[] | undefined }, now: Date): PromiseView[];
   endPromise(agentId: string, id: string, state: "done" | "cancelled", now: Date): boolean;
 }
 
@@ -319,7 +323,8 @@ export interface RequestStore {
   list(state: RequestListState, agentId?: string): RequestView[];
   /** Open requests only, never snoozed or fyi: the Needs you bell. */
   openCount(): number;
-  answer(id: number, a: RequestAnswer, now: Date): RequestView | "not_found" | "already_answered";
+  /** #1317: `byMember` is the D125 manager who answered for the agent they manage; omitted when an owner answered. */
+  answer(id: number, a: RequestAnswer, now: Date, byMember?: string): RequestView | "not_found" | "already_answered";
   snooze(id: number, minutes: number, now: Date): RequestView | "not_found" | "not_open";
   /** D122: answers this agent's open or snoozed password requests for this site (an https origin); returns them. */
   passwordSaved(agentId: string, site: string, now: Date): RequestView[];
@@ -457,7 +462,7 @@ export interface AiProvider {
     /** #642 slice 2: the owner's connector tools ticked for this agent, run by the server (`onToolCall`). Never on a restricted turn. */
     connectorTools?: ConnectorTools;
     /** D66: git's credential helper in the agent's container asks for a code-host credential for this https host; a refusal (with its code, #1017) or undefined refuses. Never a tool, never in the turn's text. */
-    codeHost?: (host: string) => CodeHostAnswer }): AsyncIterable<TurnEvent> & {
+    codeHost?: (host: string, path?: string) => CodeHostAnswer }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
     readonly session: Promise<SessionRef>;
   };
@@ -508,7 +513,7 @@ export type CredentialKind = "provider" | "connector" | "agent" | "signin";
  * #1017: the answer to git's credential helper: the credential, or a refusal with its code ("not_granted", "token_scope:personal";
  * never a secret or the agent's text), which the helper shows git so the agent's turn can say why. undefined: refused, no reason.
  */
-export type CodeHostAnswer = { readonly username: string; readonly password: string } | { readonly refused: string } | undefined;
+export type CodeHostAnswer = { readonly username: string; readonly password: string } | { readonly refused: string; readonly entries?: readonly string[] } | undefined;
 
 /** Platform credentials (provider tokens, connector credentials); not the owner's vault (D25). */
 export interface CredentialStore {
@@ -606,14 +611,19 @@ export interface ContainerRuntime {
   resizeDisk?(agentId: string, dir: string, gb: number, user: string, image: string): Promise<void>;
   /** Lay-off: packs the agent's data disk into outDir/name in an unprivileged container; false when it has no disk. */
   archiveDisk?(agentId: string, dir: string, outDir: string, name: string, user: string, image: string): Promise<boolean>;
-  /** Stops every container of this workspace (for `down`); returns how many were stopped. Storage stays. */
+  /**
+   * Stops every container of this workspace (for `down`); returns how many were stopped. Storage stays. #351 QA
+   * [automapal-orcie-be-4]: rejects with ContainersLeftRunning when Docker didn't list them or some didn't stop, so no caller
+   * reports a clean stop while agents run on.
+   */
   stopAll(): Promise<number>;
   /**
    * `orcie uninstall`: removes every container, network and volume carrying this install's workspace label, by label only and
    * checked again per object (D34). Files in the data folder are not touched here. #190 [automapal-orcie-be-4]: with
    * `volumes: false` the volumes stay (uninstall --server without --purge keeps the data); 0 volumes is then reported.
    */
-  removeWorkspace?(o?: { volumes?: boolean }): Promise<{ containers: number; networks: number; volumes: number }>;
+  /** `left`, when set, names what is still there (an rm, an inspect or a network/volume list failed), e.g. "1 container". */
+  removeWorkspace?(o?: { volumes?: boolean }): Promise<{ containers: number; networks: number; volumes: number; left?: string[] }>;
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
   /**
    * D48 migration: removes containers of an older namespace (`oldNamespace`, by its label) whose every mount is inside
@@ -805,7 +815,8 @@ export interface ActivityLog {
   end(callId: string, ok: boolean, at: Date, reason?: ActivityEndReason, tainted?: boolean, outcome?: { exitCode?: number; signal?: string; errorSummary?: string }): void;
   /** Ties every call of a turn to the reply that turn posted (its seq in the conversation). */
   attachReply(turnId: string, replySeq: number): void;
-  page(q: { limit: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number }): ActivityEntry[];
+  /** #1317: `agentIds` keeps only those agents' calls, `conversationIds` only calls in those conversations (a manager's view); empty means none. */
+  page(q: { limit: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number; agentIds?: readonly string[]; conversationIds?: readonly string[] }): ActivityEntry[];
   /**
    * D77: stores one part of a call's detail. The text must already be redacted (vault values, token patterns); it is cut to
    * ACTIVITY_DETAIL_MAX_BYTES here. `withheld` stores the fixed marker instead of any output (vault tools).
@@ -843,6 +854,17 @@ export type InviteView =
 /** Refusals the store throws as `new InviteError(code)`; the owner API maps each to its HTTP status. */
 // `no_name`: this Orcie has no active cloud name (the owner claims one in Settings); checked on `start` before anything is sent.
 export type InviteErrorCode = "name_unknown" | "self_invite" | "already_open" | "invite_blocked" | "invite_ended" | "rate_limited" | "cloud_unreachable" | "no_name";
+/**
+ * #351 QA [automapal-orcie-be-4]: stopAll stopped `stopped` containers but left some running: `left` of them failed to stop,
+ * or `left` is undefined when Docker didn't list them at all.
+ */
+export class ContainersLeftRunning extends Error {
+  constructor(readonly stopped: number, readonly left: number | undefined) {
+    super(left === undefined ? "Docker didn't list the agents' containers, so they may still be running" : `${left} agent container${left === 1 ? "" : "s"} didn't stop`);
+    this.name = "ContainersLeftRunning";
+  }
+}
+
 export class InviteError extends Error { constructor(readonly code: InviteErrorCode) { super(code); this.name = "InviteError"; } }
 
 /** D98: the invite and pairing record (orcie-backend-dev implements it; the owner API in d98-owner-api only calls it).
@@ -904,8 +926,45 @@ export interface AuditLog {
   bump?(id: number, detail: string): void;
   recent(limit: number): Array<AuditEvent & { at: string }>;
   /** GET /api/audit (U11): newest first; `before` is an entry id; `kind` is an exact kind or a prefix ending in "."; `exclude`
-   *  (#1007) leaves out a kind or prefix the same way (the Changes list without model calls). */
-  page(q: { limit: number; before?: number; kind?: string; exclude?: string }): AuditEntry[];
+   *  (#1007) leaves out a kind or prefix the same way (the Changes list without model calls). #1317 decision 6: `agentIds`
+   *  keeps only rows about those agents (rows with no agent drop out) and `hidePrefixes` leaves out kinds starting with any of them. */
+  page(q: { limit: number; before?: number; kind?: string; exclude?: string; agentIds?: readonly string[]; hidePrefixes?: readonly string[] }): AuditEntry[];
+}
+
+/**
+ * #1444 (step 1 of #1440): a short notice for one member. Core writes it; a channel only carries it. Never room content: the
+ * title of what is waiting and where to look. `link` is a path on this Orcie ("/requests"); anything else is dropped.
+ */
+export interface MemberNotification {
+  readonly title: string;
+  readonly text: string;
+  readonly link?: string;
+}
+
+/**
+ * #1444: a way to tell a member something (the in-app inbox now, web push, email or a chat app later). Registered on the server
+ * (startServer's `notificationChannels`); its own secrets stay in its constructor and never reach an agent, a container or the
+ * web. It gets an opaque person ref and the notice, and returns when the notice is handed on; a throw or a hang is audited as a
+ * failed send and never stops the other channels. Each member turns each channel on or off (GET/PUT /api/me/notifications).
+ */
+export interface NotificationChannel {
+  /** Lower case, 2 to 32 characters (domain/notifications.ts CHANNEL_ID); unique on this server. */
+  readonly id: string;
+  /** What the member sees beside the on/off switch. */
+  readonly label: string;
+  /** On for a member who has not chosen; off when unset. */
+  readonly defaultOn?: boolean;
+  send(to: { readonly personId: string }, n: MemberNotification): Promise<void> | void;
+}
+
+/** #1444: each member's on/off per channel; undefined when they have not chosen. */
+export interface NotificationPrefs {
+  get(personId: string, channelId: string): boolean | undefined;
+  set(personId: string, channelId: string, on: boolean): void;
+  /** Drops a person's choices (the person was removed). */
+  forget(personId: string): void;
+  /** #1440: drops every person's choice for one channel (its plugin was removed), so a later install of the same id starts off. */
+  forgetChannel(channelId: string): void;
 }
 
 /** D91: what the clear rule reads from the messages table. "Local owner" is senderRole owner with no senderOrg. */
