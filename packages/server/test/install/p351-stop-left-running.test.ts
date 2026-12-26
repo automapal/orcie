@@ -20,13 +20,14 @@ import { ContainersLeftRunning } from "../../src/ports.js";
 const A = "a".repeat(12), B = "b".repeat(12), C = "c".repeat(12);
 
 /** A scripted Docker CLI: `ps` lists `ids` (or fails), inspect gives each its label (or fails), `stop` fails for `stopFails`. */
-function docker(o: { psFails?: boolean; ids?: string[]; labels?: Record<string, string>; inspectFails?: string[]; stopFails?: string[] }) {
+function docker(o: { psFails?: boolean; ids?: string[]; labels?: Record<string, string>; inspectFails?: string[]; stopFails?: string[]; goneAtInspect?: string[]; goneAtStop?: string[] }) {
   const stops: string[] = [];
   const exec: Exec = async (argv) => {
     if (argv[0] === "ps") return o.psFails ? { code: 1, stdout: "", stderr: "Cannot connect to the Docker daemon" } : { code: 0, stdout: `${(o.ids ?? []).join("\n")}\n`, stderr: "" };
     const id = argv.at(-1)!;
-    if (argv[0] === "container" && argv[1] === "inspect") return o.inspectFails?.includes(id) ? { code: 1, stdout: "", stderr: "error" } : { code: 0, stdout: `${o.labels?.[id] ?? "default"}\n`, stderr: "" };
-    if (argv[0] === "stop") { stops.push(id); return o.stopFails?.includes(id) ? { code: 1, stdout: "", stderr: "error" } : { code: 0, stdout: "", stderr: "" }; }
+    const gone = { code: 1, stdout: "", stderr: `Error response from daemon: No such container: ${id}` };
+    if (argv[0] === "container" && argv[1] === "inspect") return o.goneAtInspect?.includes(id) ? gone : o.inspectFails?.includes(id) ? { code: 1, stdout: "", stderr: "error" } : { code: 0, stdout: `${o.labels?.[id] ?? "default"}\n`, stderr: "" };
+    if (argv[0] === "stop") { stops.push(id); return o.goneAtStop?.includes(id) ? gone : o.stopFails?.includes(id) ? { code: 1, stdout: "", stderr: "error" } : { code: 0, stdout: "", stderr: "" }; }
     return { code: 0, stdout: "", stderr: "" };
   };
   return { exec, stops };
@@ -45,6 +46,11 @@ describe("#351 QA: stopAll reports containers it left running", () => {
     expect(e).toBeInstanceOf(ContainersLeftRunning);
     expect([e.stopped, e.left]).toEqual([1, 2]);
     expect(e.message).toBe("2 agent containers didn't stop");
+  });
+  it("#1297: one gone by the inspect or the stop (exited with --rm) is not running, so not counted as left", async () => {
+    const s = docker({ ids: [A, B, C], goneAtInspect: [B], goneAtStop: [C] });
+    expect(await rt(s).stopAll()).toBe(1);
+    expect(s.stops).toEqual([A, C]);
   });
   it("another namespace's container is still left alone and is not counted as left running", async () => {
     const s = docker({ ids: [A, B], labels: { [B]: "other" } });

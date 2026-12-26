@@ -1113,11 +1113,14 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       if (r.code !== 0) throw new ContainersLeftRunning(0, undefined);
       // #351 [automapal-orcie-be-2]: all at once, so shutdown takes one stop grace (10 s), not one per agent.
       const ids = [...new Set(r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x)))];
-      const done = await Promise.all(ids.map(async (id): Promise<"stopped" | "left" | "foreign"> => {
+      // #1297 [automapal-orcie-be-4]: one that is gone by the time it is checked or stopped (exited with --rm) is not running, so not left.
+      const gone = (x: { stderr: string }) => /no such container/i.test(x.stderr);
+      const done = await Promise.all(ids.map(async (id): Promise<"stopped" | "left" | "foreign" | "gone"> => {
         const l = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}`, id]);
-        if (l.code !== 0) return "left"; // listed by our label but not checked: not stopped, so counted as left running
+        if (l.code !== 0) return gone(l) ? "gone" : "left"; // listed by our label but not checked: not stopped, so counted as left running
         if (l.stdout.trim() !== opts.workspaceId) return "foreign";
-        return (await exec(["stop", id])).code === 0 ? "stopped" : "left";
+        const st = await exec(["stop", id]);
+        return st.code === 0 ? "stopped" : gone(st) ? "gone" : "left";
       }));
       const stopped = done.filter((x) => x === "stopped").length, left = done.filter((x) => x === "left").length;
       if (left > 0) throw new ContainersLeftRunning(stopped, left);
