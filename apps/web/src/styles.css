@@ -1503,7 +1503,7 @@ a.vault-site { color: var(--accent); }
 .codehost-guide { margin: 0; }
 @media (max-width: 640px) {
   .vault-actions { width: 100%; }
-  .vault-actions button { flex: 1 1 0; min-height: 40px; }
+  .vault-actions button { flex: 1 1 0; min-height: 44px; } /* #331 [automapal-orcie-fe-2]: 44px tap targets */
   .vault-field input { font-size: 16px; } /* iOS zooms into smaller fields */
 }
 /* D122: the Passwords list. Each row is one button that opens its panel; search and Add sit above it. */
