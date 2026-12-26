@@ -2,7 +2,7 @@
 // indent by manager, a fold per manager kept in this browser, names sorted within a level (sidebarTree, on the org chart's own
 // buildOrgTree, so a missing, archived or looping manager puts the agent at the top level, as D126 says).
 // D125: a person can manage agents. `withPeople` adds them as nodes, and the agents that name them as `managerPerson` hang under them.
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "./Icons";
 import { useT } from "./i18n";
 import type { OrgAgent } from "./orgTree";
@@ -10,13 +10,15 @@ import { sidebarTree } from "./sidebarTree";
 
 /** The fold button on a manager's row: the arrow, and the whole left edge (indent included) as its hit area. Folded, its name
  * also says how many unread messages the fold hides: the dot alone told only sighted owners (a11y pass #232). */
-export function OrgToggle({ open, under, name, unreadUnder = 0, agentId, onToggle }: {
-  open: boolean; under: number; name: string; unreadUnder?: number; agentId?: string | undefined; onToggle: () => void;
+export function OrgToggle({ open, under, name, unreadUnder = 0, agentId, controls, onToggle }: {
+  open: boolean; under: number; name: string; unreadUnder?: number; agentId?: string | undefined;
+  /** #455 [automapal-orcie-fe-4]: the id of the list of reports it shows, while open (a folded list isn't in the page). */
+  controls?: string | undefined; onToggle: () => void;
 }) {
   const tr = useT();
   return (
     <button type="button" className="tree-toggle" data-testid="org-toggle" data-agent={agentId} aria-expanded={open}
-      aria-label={tr(open ? "orgtree.hide" : "orgtree.show", { count: under, name }) + (!open && unreadUnder > 0 ? tr("orgtree.unreadHidden", { count: unreadUnder }) : "")}
+      aria-controls={open ? controls : undefined} aria-label={tr(open ? "orgtree.hide" : "orgtree.show", { count: under, name }) + (!open && unreadUnder > 0 ? tr("orgtree.unreadHidden", { count: unreadUnder }) : "")}
       title={open ? tr("orgtree.hideTitle") : tr("orgtree.showTitle", { count: under })} onClick={onToggle}>
       <Icon name="caret" />
       {!open && unreadUnder > 0 ? <span className="tree-unread" data-testid="org-hidden-unread" aria-hidden="true" /> : null}
@@ -77,6 +79,8 @@ export function OrgTreeList<A extends OrgAgent>({ items, scope, renderItem, filt
   id?: string | undefined;
 }) {
   const [folds, setFolds] = useState<Record<string, boolean>>(readFolds);
+  const uid = useId();
+  const subId = (agentId: string) => `${uid}-sub-${agentId}`;
   const key = (id: string) => `${scope}:${id}`;
   const rows = sidebarTree(items);
   const anyManager = rows.some((r) => r.under > 0);
@@ -95,11 +99,11 @@ export function OrgTreeList<A extends OrgAgent>({ items, scope, renderItem, filt
       <li key={r.agent.id} className="tree-li" data-depth={r.depth} data-kind={r.agent.kind} style={treeIndent(r.depth)}>
         <div className="tree-row">
           {r.under > 0 && !filtering
-            ? <OrgToggle open={!folds[key(r.agent.id)]} under={r.under} name={r.agent.name} agentId={r.agent.id} onToggle={() => flip(r.agent.id)} />
+            ? <OrgToggle open={!folds[key(r.agent.id)]} under={r.under} name={r.agent.name} agentId={r.agent.id} controls={sub ? subId(r.agent.id) : undefined} onToggle={() => flip(r.agent.id)} />
             : anyManager || r.depth > 0 ? <span className="tree-spacer" aria-hidden="true" /> : null}
           <div className="tree-item">{renderItem(r.agent)}</div>
         </div>
-        {sub ? <ul className="tree-sub">{branch(r.agent.id)}</ul> : null}
+        {sub ? <ul className="tree-sub" id={subId(r.agent.id)}>{branch(r.agent.id)}</ul> : null}
       </li>
     );
   });
