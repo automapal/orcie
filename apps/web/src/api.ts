@@ -925,6 +925,8 @@ export function normalizeRequests(v: unknown): RequestView[] {
       ...(ISO(r["snoozedUntil"]) ? { snoozedUntil: r["snoozedUntil"] as string } : {}),
       ...(answer ? { answer } : {}),
       ...(ISO(r["answeredAt"]) ? { answeredAt: r["answeredAt"] as string } : {}),
+      // #1317 [automapal-orcie-fe-3]: the manager (a person id) who answered; absent when the owner did.
+      ...(typeof r["answeredByMember"] === "string" && isValidId(r["answeredByMember"]) ? { answeredByMember: r["answeredByMember"] } : {}),
       ...(g && typeof g === "object" && typeof g["used"] === "boolean" && ISO(g["expiresAt"]) ? { grant: { used: g["used"], expiresAt: g["expiresAt"] as string } } : {}),
     });
   }
@@ -1298,6 +1300,8 @@ export class Api {
   }
   /** D115: the last GET /api/session was the first owner's (only they make co-owners). A co-owner's session reads false. */
   firstOwner = false;
+  /** #1317 [automapal-orcie-fe-3]: the signed-in person's id from the last GET /api/session, so a manager's own answer reads as theirs. */
+  personId: string | undefined = undefined;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
   /** D136: the listener the last GET /api/session came in on (`via`); undefined when the server doesn't say (older servers). */
@@ -1320,6 +1324,7 @@ export class Api {
     const via = (s as { via?: unknown }).via;
     this.listener = via === "local" || via === "public" || via === "lan" || via === "tailscale" ? via : undefined; // D107: tailscale
     this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
+    this.personId = typeof s.personId === "string" && isValidId(s.personId) ? s.personId : undefined;
     return s;
   }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
@@ -1931,7 +1936,7 @@ export class Api {
     const r = await this.call<{ entries?: unknown }>("GET", `/api/audit${qs ? `?${qs}` : ""}`);
     return normalizeAudit(r?.entries);
   }
-  /** Owner only (U6): requests in one view, and the open count for the bell. */
+  /** U6: requests in one view, and the open count for the bell. #1317: a manager gets their managed agents' rows (404 if they manage none). */
   async requests(q: { state?: "open" | "snoozed" | "history" | "fyi" | "all"; agentId?: string } = {}): Promise<{ requests: RequestView[]; openCount: number }> {
     const p = new URLSearchParams();
     if (q.state !== undefined) { if (!["open", "snoozed", "history", "fyi", "all"].includes(q.state)) throw new Error("invalid state"); p.set("state", q.state); }
@@ -1941,7 +1946,7 @@ export class Api {
     return { requests: normalizeRequests(r?.requests), openCount: normalizeOpenCount(r?.openCount) };
   }
   private static reqId(id: number): number { if (!Number.isSafeInteger(id) || id < 1) throw new Error("invalid request id"); return id; }
-  /** Owner only (U6): one option by position, or free text. */
+  /** U6: one option by position, or free text. #1317: a manager may answer their agents' decision and input (403 owner_only_request for approval and password). */
   async answerRequest(id: number, answer: RequestAnswer): Promise<RequestView | undefined> {
     let body: RequestAnswer;
     if ("option" in answer) { if (!Number.isInteger(answer.option) || answer.option < 0 || answer.option >= REQUEST_LIMITS.optionsMax) throw new Error("invalid option"); body = { option: answer.option }; }

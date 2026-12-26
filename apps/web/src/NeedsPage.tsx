@@ -34,23 +34,45 @@ export function needsErrorText(e: unknown): string {
     if (e.status === 404) return t("needs.err.gone");
     if (e.status === 501) return t("needs.err.unsupported");
     if (e.status === 400) return t("needs.err.refused");
+    // #1317 [automapal-orcie-fe-3]: a manager answering an approval or a password request; those stay the owner's.
+    if (e.status === 403 && e.code === "owner_only_request") return t("needs.err.ownerOnly");
   }
   return t("needs.err.generic");
 }
 
-/** What the owner answered, in words. */
-export function answerWords(r: RequestView): string {
+/**
+ * #1317 [automapal-orcie-fe-3]: who is reading Needs you. The owner by default; `member` is a manager, `meId` their person id, so
+ * an answer a manager gave (`answeredByMember`) is said as theirs, the owner's, or another manager's. `personName` names a manager
+ * for the owner when the org's people are known.
+ */
+export type NeedsViewer = {
+  member?: boolean; meId?: string | undefined; personName?: ((id: string) => string | undefined) | undefined;
+  /** False for a conversation the reader can't open (a manager isn't in the owner's chat with the agent): no Open conversation. */
+  canOpen?: ((conversationId: string) => boolean) | undefined;
+};
+
+/** What was answered, in words: "You ..." when the reader gave the answer, otherwise what it was and who gave it (#1317). */
+export function answerWords(r: RequestView, viewer: NeedsViewer = {}): string {
   if (r.kind === "password" && r.state === "answered") return t("needs.answer.password");
   if (!r.answer) return r.state === "dismissed" ? t("needs.answer.dismissed") : r.state === "expired" ? t("needs.answer.expired") : "";
-  if ("text" in r.answer) return t("needs.answer.wrote", { text: r.answer.text });
+  const by = r.answeredByMember;
+  const mine = viewer.member ? by !== undefined && by === viewer.meId : by === undefined;
+  const who = mine ? undefined
+    : viewer.member ? (by === undefined ? t("needs.by.owner") : t("needs.by.otherManager"))
+      : (viewer.personName?.(by!) ?? t("needs.by.manager"));
+  const said = (k: TKey, n: TKey, v?: TVars) => (who === undefined ? t(k, v) : t("needs.answer.by", { what: t(n, v), who }));
+  if ("text" in r.answer) return said("needs.answer.wrote", "needs.answer.n.wrote", { text: r.answer.text });
   const o = r.options?.[r.answer.option];
-  if (r.kind === "approval") return r.answer.option === 0 ? t("needs.answer.approved") : t("needs.answer.denied");
+  if (r.kind === "approval") return r.answer.option === 0 ? said("needs.answer.approved", "needs.answer.n.approved") : said("needs.answer.denied", "needs.answer.n.denied");
   // #645: the number is 1-based, the same "option N" as the answer message in the chat, so the two can be matched. [automapal-orcie-fe-3]
   const n = r.answer.option + 1;
-  return o === undefined ? t("needs.answer.chose", { n }) : t("needs.answer.choseLabel", { n, label: o });
+  return o === undefined ? said("needs.answer.chose", "needs.answer.n.chose", { n }) : said("needs.answer.choseLabel", "needs.answer.n.choseLabel", { n, label: o });
 }
 
-export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, roomPendingChanges = 0, onInvitesCount, onRoomRequestsCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount }: {
+/** #1317 [automapal-orcie-fe-3]: approval and password requests stay the owner's, so a manager is never offered them. */
+export const MEMBER_KINDS: ReadonlySet<RequestView["kind"]> = new Set(["decision", "input", "fyi"]);
+
+export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, roomPendingChanges = 0, onInvitesCount, onRoomRequestsCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount, viewer }: {
   api: Api;
   agents: readonly { id: string; name: string }[];
   /** For the grants picker on an access request (D78). */
@@ -75,6 +97,8 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   onSignedOut: () => void;
   onBack?: (() => void) | undefined;
   onCount: (openCount: number) => void;
+  /** #1317 [automapal-orcie-fe-3]: a manager's view: only their agents' decision, input and fyi requests, and whose answer it was. */
+  viewer?: NeedsViewer | undefined;
 }) {
   const tr = useT();
   const [waiting, setWaiting] = useState(0);
@@ -110,18 +134,23 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
     try {
       const r = await api.requests({ state: t });
       if (!current()) return;
-      takeSeen()?.(r.requests); setList(r.requests); onCount(r.openCount);
+      // #1317 [automapal-orcie-fe-3]: the server lists a manager's approval and password requests too (and counts them); they are
+      // left out here, and the count is the open ones that are left, so the badge never points at something they can't answer.
+      const rows = viewer?.member ? r.requests.filter((q) => MEMBER_KINDS.has(q.kind)) : r.requests;
+      takeSeen()?.(rows); setList(rows);
+      if (!viewer?.member) onCount(r.openCount); else if (t === "open") onCount(rows.length);
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
       if (!current()) return;
       takeSeen()?.(undefined); setError(needsErrorText(e)); setList([]);
     } finally { if (current()) setLoading(false); }
-    if (t === "open") {
+    // #1317 [automapal-orcie-fe-3]: promises are the owner's to read; a manager's page has none.
+    if (t === "open" && !viewer?.member) {
       let rows: PromiseView[] = [];
       try { rows = (await api.promises({})).filter((p) => p.overdue); } catch { rows = []; }
       if (current()) setOverdue(rows);
     }
-  }, [api, onSignedOut, onCount]);
+  }, [api, onSignedOut, onCount, viewer?.member]);
   useEffect(() => { setLoading(true); void load(tab); }, [tab, changes, load]);
 
   /**
@@ -181,7 +210,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
       <p className="sr-only" role="status" data-testid="needs-status">{said}</p>
       {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty" tabIndex={-1}>{tab === "open" ? (waiting > 0 || noticesOpen > 0 || invitesOpen > 0 || roomReqOpen > 0 ? tr("needs.empty.else") : tr("needs.empty.none")) : tr("needs.empty.here")}</p> : null}
       <ol className="needs-list">
-        {list.map((r) => <RequestCard key={r.id} r={r} agentName={name(r.agentId)} onOpenConversation={onOpenConversation} onAddPassword={onAddPassword} act={act} api={api} />)}
+        {list.map((r) => <RequestCard key={r.id} r={r} viewer={viewer} agentName={name(r.agentId)} onOpenConversation={onOpenConversation} onAddPassword={onAddPassword} act={act} api={api} />)}
       </ol>
       {tab === "open" && overdue.length > 0 ? (
         <>
@@ -235,8 +264,8 @@ export function requestText(r: RequestView, agentName: string, tr: (k: TKey, v?:
   return { title: tr("needs.download.title", { name: d.name, size, host: d.host }), body };
 }
 
-function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api }: {
-  r: RequestView; agentName: string; onOpenConversation: (id: string) => void; api: Api; onAddPassword?: ((r: PasswordAsk) => void) | undefined;
+function RequestCard({ r, viewer, agentName, onOpenConversation, onAddPassword, act, api }: {
+  r: RequestView; viewer?: NeedsViewer | undefined; agentName: string; onOpenConversation: (id: string) => void; api: Api; onAddPassword?: ((r: PasswordAsk) => void) | undefined;
   act: (f: () => Promise<RequestView | undefined>, answered?: number, done?: string) => Promise<string | undefined>;
 }) {
   const tr = useT();
@@ -302,7 +331,7 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
           #{r.id} · {tr(KIND_KEY[r.kind])} · {ago(r.createdAt)}
           {r.urgency === "high" ? <span className="req-urgent" data-testid="request-urgent"> · {tr("needs.urgent")}</span> : null}
         </span>
-        <button type="button" className="gs-link" data-testid="request-conversation" aria-describedby={about} onClick={() => onOpenConversation(r.conversationId)}>{tr("needs.openConversation")}</button>
+        {viewer?.canOpen?.(r.conversationId) === false ? null : <button type="button" className="gs-link" data-testid="request-conversation" aria-describedby={about} onClick={() => onOpenConversation(r.conversationId)}>{tr("needs.openConversation")}</button>}
       </div>
       {r.tainted ? <p className="req-taint" data-testid="request-tainted">{tr("needs.tainted")}</p> : null}
       <p className="req-title" id={`${cid}-title`} data-testid="request-title">{said.title}</p>
@@ -321,7 +350,7 @@ function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api
       ) : null}
       {r.state === "snoozed" && r.snoozedUntil ? <p className="req-meta">{tr("needs.snoozedBack", { when: until(r.snoozedUntil) })}</p> : null}
       {r.kind === "approval" && r.expiresAt && open ? <p className="req-meta">{tr("needs.expires", { when: until(r.expiresAt) })}</p> : null}
-      {!open ? <p className="req-answer" data-testid="request-answer" tabIndex={-1}>{answerWords(r)}{r.grant ? ` · ${r.grant.used ? tr("needs.grant.used") : tr("needs.grant.unused", { when: until(r.grant.expiresAt) })}` : ""}</p> : null}
+      {!open ? <p className="req-answer" data-testid="request-answer" tabIndex={-1}>{answerWords(r, viewer)}{r.grant ? ` · ${r.grant.used ? tr("needs.grant.used") : tr("needs.grant.unused", { when: until(r.grant.expiresAt) })}` : ""}</p> : null}
       {open && r.kind !== "fyi" && r.kind !== "password" ? (
         <div className="req-options">
           {(r.options ?? []).map((o, i) => (
