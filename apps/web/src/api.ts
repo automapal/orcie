@@ -1761,9 +1761,13 @@ export class Api {
     const t = await this.call<ThreadView>("GET", `/api/conversations/${Api.id(conversationId)}/threads/${seq}`);
     return { parent: normalizeMessage(t.parent), replies: (t.replies ?? []).map(normalizeMessage) };
   }
-  /** Stop an agent: cancels its running turn and clears its queue (spec 01.9). Owner only. */
-  async stopAgent(agentId: string): Promise<void> {
-    await this.call("POST", `/api/agents/${Api.id(agentId)}/stop`, {});
+  /**
+   * Stop an agent: cancels its running turn and clears its queue (spec 01.9). The owner, or (#1320) a manager for an agent they
+   * manage. Resolves to whether a turn was running, when the server says so.
+   */
+  async stopAgent(agentId: string): Promise<boolean | undefined> {
+    const r = await this.call<{ stopped?: unknown } | undefined>("POST", `/api/agents/${Api.id(agentId)}/stop`, {});
+    return typeof r?.stopped === "boolean" ? r.stopped : undefined;
   }
   async agents(): Promise<readonly AgentView[]> {
     return (await this.call<{ agents: AgentView[] }>("GET", "/api/agents")).agents.map(normalizeAgent);

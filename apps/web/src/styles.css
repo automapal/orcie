@@ -2366,3 +2366,11 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .browser-cap-form { display: flex; flex-direction: column; gap: 6px; max-width: 28rem; }
 .browser-cap-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .browser-cap-row input { width: 9rem; max-width: 100%; }
+/* #467 [automapal-orcie-fe-4]: a manager's Stop, Pause and Resume in the chat with an agent they manage. */
+.managed-controls { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.managed-controls.read-only { color: var(--muted); }
+.managed-label { color: var(--muted); }
+.managed-btn { min-height: 32px; padding: 0 12px; }
+.managed-done:empty { display: none; }
+.managed-controls .error { flex-basis: 100%; margin: 0; }
+@media (max-width: 640px) { .managed-btn { min-height: 44px; } }

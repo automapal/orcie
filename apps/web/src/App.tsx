@@ -36,6 +36,7 @@ import { grantableAgents } from "./GrantsPicker";
 import { RelaxedChatBar } from "./RelaxedChat";
 import { HostAgentBar } from "./HostAgent";
 import { memberDmOwnersLine } from "./Sidebar";
+import { ManagedControls } from "./ManagedControls";
 import { HireForm, type HostHire, type HostLinkHire } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
@@ -197,6 +198,11 @@ function memberNameOf(c: ConversationView): string | undefined {
 /** D125: whether a room's member list offers "Agents you manage": a member's room view, agents they manage, and not read-only. */
 /** The pages only the owner has (#265): a member who lands on one is told so, not shown a blank pane. */
 const OWNER_PAGES: ReadonlySet<string> = new Set(["people", "settings", "passwords", "org", "audit", "needs", "tasks", "agents", "reminders"]);
+/** #467: the managed agent a member's DM is with: by the DM's agent id, or by its title from a server that sends no ids. */
+export function managedInDm<A extends { id: string; name: string }>(managed: readonly A[], dm: { title: string; memberIds?: readonly string[] }): A | undefined {
+  const ids = dm.memberIds ?? [];
+  return ids.length > 0 ? managed.find((a) => ids.includes(a.id)) : managed.find((a) => a.name === dm.title);
+}
 export function managerAddOffered(memberRoom: boolean, managed: readonly unknown[], canSend: boolean | undefined): boolean {
   return memberRoom && managed.length > 0 && canSend !== false;
 }
@@ -232,6 +238,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     Promise.resolve().then(() => api.managedAgents()).then((l) => { if (live && Array.isArray(l)) setManaged(l); }, () => undefined);
     return () => { live = false; };
   }, [api, isOwner]);
+  // #467 [automapal-orcie-fe-4]: a 403 cannot_send on a manager's Stop, Pause or Resume shows every managed agent as read-only,
+  // until the session says the member may send again.
+  const [managedRefused, setManagedRefused] = useState(false);
+  useEffect(() => { if (canSend === true) setManagedRefused(false); }, [canSend]);
   // D125: the approved members, for the org chart's "Reports to" and its person cards (owner only, read when the chart opens).
   const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire">("none");
   const [orgPeople, setOrgPeople] = useState<readonly OrgPerson[]>([]);
@@ -1680,6 +1690,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
               ? (memberNameOf(selected) ? tr("app.memberDm.named", { title: selected.title, member: memberNameOf(selected)! }) : tr("app.memberDm", { title: selected.title }))
               : memberDmOwnersLine((selected as { owners?: unknown }).owners, (selected as { coOwners?: unknown }).coOwners)}</p> : null}
+            {!isOwner && selected.kind === "member-dm" ? (() => {
+              const a = managedInDm(managed, selected);
+              return a ? <ManagedControls key={a.id} agent={a} readOnly={canSend === false || managedRefused} onReadOnly={() => setManagedRefused(true)} onSignedOut={goSignedOut}
+                onStop={(id) => api.stopAgent(id)} onPause={async (id, on) => (await api.pauseAgent(id, on)).paused} /> : null;
+            })() : null}
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} historyLoaded={state.messages[selected.id] !== undefined} isOwner={isOwner}
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} focusRequest={hitFocus?.id === selected.id ? hitFocus.n : undefined} onOpenThread={(seq) => void openThread(seq)}
