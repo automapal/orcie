@@ -1064,6 +1064,13 @@ describe("uninstall (owner's request)", () => {
     expect(w.ran.some((r) => r.startsWith("docker image rm"))).toBe(false);
     expect(w.logs.join("\n")).toContain("Nothing was removed.");
   });
+  // 1290 follow-up [automapal-orcie-be-4]: step 1 named only the counts removed, so a failed rm read as done.
+  it("step 1 names the containers Docker didn't remove", async () => {
+    const { w, keyPath } = uw({ yes: true, typed: "no" });
+    w.runtime.removeWorkspace = async () => ({ containers: 0, networks: 1, volumes: 1, left: ["1 container"] });
+    expect(await uninstall(w.deps, { keyPath })).toBe(0);
+    expect(w.logs.join("\n")).toContain("0 container(s), 1 network(s), 1 volume(s) removed (1 container left: Docker didn't remove them)");
+  });
   it("yes to every step: containers, only Orcie's images (never --force), the data folder when its name is typed; never the key", async () => {
     const { w, keyPath } = uw({ yes: true, typed: ".data" });
     await w.runtime.ensure({ agentId: "a1", image: "orcie-agent:1" } as never);

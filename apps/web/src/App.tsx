@@ -6,7 +6,7 @@ import { unarchived } from "./archived";
 import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Api, ApiError, SignedOutError, relaxedChatOf, type AppVersion, type ProviderSwitchView } from "./api";
+import { Api, ApiError, SignedOutError, relaxedChatOf, type AppVersion, type ManagedOrgAgent, type ProviderSwitchView } from "./api";
 import type { SessionBody, ProviderAccount, AutonomyLevel } from "./contract";
 import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
@@ -19,7 +19,7 @@ import { MirrorBar, MirrorControls, type MirrorView } from "./MirrorBar";
 import { mirrorHostAgents } from "./roomActivity";
 import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
-import { OrgChart, type OrgPerson } from "./OrgChart";
+import { OrgChart, type OrgChartAgent, type OrgPerson } from "./OrgChart";
 import { t, useLocale, useT } from "./i18n";
 import { bothNodes } from "./commands";
 import { GetStarted, getStartedProgress } from "./GetStarted";
@@ -197,6 +197,32 @@ function memberNameOf(c: ConversationView): string | undefined {
 /** D125: whether a room's member list offers "Agents you manage": a member's room view, agents they manage, and not read-only. */
 /** The pages only the owner has (#265): a member who lands on one is told so, not shown a blank pane. */
 const OWNER_PAGES: ReadonlySet<string> = new Set(["people", "settings", "passwords", "org", "audit", "needs", "tasks", "agents", "reminders"]);
+/** #279 [automapal-orcie-frontend]: a member's own DM with this agent (the server names it dm-<agent>-m-<12 hex>). */
+function isMemberDmOf(c: { readonly kind: string; readonly id: string; readonly memberIds?: readonly string[] }, agentId: string): boolean {
+  return c.kind === "member-dm" && ((c.memberIds ?? []).includes(agentId) || (c.id.startsWith(`dm-${agentId}-m-`) && /^[0-9a-f]{12}$/.test(c.id.slice(agentId.length + 6))));
+}
+/**
+ * #279 [automapal-orcie-frontend]: the member's agents (GET /api/org, which is exactly whose browser they may open, per the
+ * #1780 server contract) that are in this conversation: the agent of their DM, or the agents of a room.
+ */
+/** #279 [automapal-orcie-frontend]: forget the member browser probes that missed, so they are asked again (the same map if none did). */
+function dropMisses(m: Readonly<Record<string, boolean>>): Readonly<Record<string, boolean>> {
+  return Object.values(m).includes(false) ? Object.fromEntries(Object.entries(m).filter(([, ok]) => ok)) : m;
+}
+export function memberBrowserCandidates(managed: readonly ManagedOrgAgent[], selected: { readonly kind: string; readonly id: string; readonly memberIds?: readonly string[]; readonly agents?: readonly { readonly id?: string }[] } | undefined): { id: string; name: string }[] {
+  if (!selected) return [];
+  const here = (id: string) => selected.kind === "member-dm" ? isMemberDmOf(selected, id)
+    : selected.kind === "room" ? (selected.memberIds ?? []).includes(id) || (selected.agents ?? []).some((a) => a.id === id) : false;
+  return managed.filter((a) => here(a.id)).map(({ id, name }) => ({ id, name }));
+}
+/**
+ * #279 [automapal-orcie-frontend]: a member's org chart from GET /api/org. An agent with no manager among their agents reports to
+ * them (the top of the chart); each card opens the member's own chat with that agent, when they have one.
+ */
+export function memberOrgAgents(managed: readonly ManagedOrgAgent[], conversations: readonly ConversationView[]): OrgChartAgent[] {
+  const dmOf = (id: string) => conversations.find((c) => isMemberDmOf(c, id))?.id ?? "";
+  return managed.map((a) => ({ id: a.id, name: a.name, status: "", dmId: dmOf(a.id), profile: { role: a.role }, org: { team: a.team, manager: a.manager } }));
+}
 export function managerAddOffered(memberRoom: boolean, managed: readonly unknown[], canSend: boolean | undefined): boolean {
   return memberRoom && managed.length > 0 && canSend !== false;
 }
@@ -225,13 +251,15 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   // D125: a member who manages agents may add them to rooms they post in. Read once per session (and after an add); empty for anyone else.
-  const [managed, setManaged] = useState<readonly { id: string; name: string }[]>([]);
+  // #279 [automapal-orcie-frontend]: read again each time a member opens the org chart, which draws the same list.
+  const [managed, setManaged] = useState<readonly ManagedOrgAgent[]>([]);
+  const memberOrgOpen = !isOwner && location.kind === "org";
   useEffect(() => {
     if (isOwner) return;
     let live = true;
-    Promise.resolve().then(() => api.managedAgents()).then((l) => { if (live && Array.isArray(l)) setManaged(l); }, () => undefined);
+    Promise.resolve().then(() => api.managedOrg()).then((l) => { if (live && Array.isArray(l)) setManaged(l); }, () => undefined);
     return () => { live = false; };
-  }, [api, isOwner]);
+  }, [api, isOwner, memberOrgOpen]);
   // D125: the approved members, for the org chart's "Reports to" and its person cards (owner only, read when the chart opens).
   const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire">("none");
   const [orgPeople, setOrgPeople] = useState<readonly OrgPerson[]>([]);
@@ -858,11 +886,35 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
   // B3: agents here whose browser is on (the DM's agent, or a room's members), and the panel that opens by itself when one of
   // them starts browsing (spec 07.1 inline view). Owner only, and only when the server says the browser exists.
-  const browserAgents = useMemo(() => {
-    if (!isOwner || !browserOk || !selected) return [];
+  // #279 [automapal-orcie-frontend]: a member has no agent list (no browser flag), so each of their agents here is asked once
+  // for its browser; one that answers gets the same button and panel as the owner's. No browser (409) or no access (404): none.
+  const memberCandidates = useMemo(() => (isOwner || !browserOk ? [] : memberBrowserCandidates(managed, sel as never)), [isOwner, browserOk, managed, sel]);
+  const [memberBrowser, setMemberBrowser] = useState<Readonly<Record<string, boolean>>>({});
+  const memberProbe = memberCandidates.map((a) => a.id).filter((id) => memberBrowser[id] === undefined).join(",");
+  useEffect(() => {
+    if (!memberProbe) return;
+    let gone = false;
+    for (const id of memberProbe.split(",")) {
+      api.browserView(id).then((v) => { if (gone) return; dispatch({ type: "browser-seed", agentId: id, state: v }); setMemberBrowser((m) => ({ ...m, [id]: true })); },
+        () => { if (!gone) setMemberBrowser((m) => ({ ...m, [id]: false })); });
+    }
+    return () => { gone = true; };
+  }, [memberProbe, api]);
+  // #279 nit [automapal-orcie-frontend]: a miss (no browser yet, or no access yet) isn't final: it is asked again when the open
+  // conversation changes, and every 30 s (with polling on) while one of this conversation's agents still has none.
+  useEffect(() => { setMemberBrowser(dropMisses); }, [selected?.id]);
+  const memberMiss = memberCandidates.some((a) => memberBrowser[a.id] === false);
+  useEffect(() => {
+    if (!memberMiss || pollMs <= 0) return;
+    const t = setInterval(() => setMemberBrowser(dropMisses), Math.max(30_000, pollMs));
+    return () => clearInterval(t);
+  }, [memberMiss, pollMs]);
+  const browserAgents: readonly { id: string; name: string }[] = useMemo(() => {
+    if (!browserOk || !selected) return [];
+    if (!isOwner) return memberCandidates.filter((a) => memberBrowser[a.id] === true);
     const ids = selected.kind === "owner-dm" ? (openAgent ? [openAgent.id] : []) : selected.kind === "room" ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []) : [];
     return ids.map((id) => allAgents.find((a) => a.id === id)).filter((a): a is AgentView => !!a && (a as { browser?: boolean }).browser === true);
-  }, [isOwner, browserOk, selected, openAgent, allAgents]);
+  }, [isOwner, browserOk, selected, openAgent, allAgents, memberCandidates, memberBrowser]);
   const browsers = state.browsers;
   useEffect(() => { setBrowserFor(undefined); }, [selectedId]);
   useEffect(() => {
@@ -911,7 +963,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const browserAgent = browserFor ? browserAgents.find((a) => a.id === browserFor) : undefined;
   const browserButton = browserAgents.length > 0 ? (
     <span className="browser-buttons">
-      {browserAgents.filter((a) => selected?.kind === "owner-dm" || browsers?.[a.id]?.active || browsers?.[a.id]?.helpPending).map((a) => {
+      {browserAgents.filter((a) => selected?.kind === "owner-dm" || selected?.kind === "member-dm" || browsers?.[a.id]?.active || browsers?.[a.id]?.helpPending).map((a) => {
         const b = browsers?.[a.id];
         const label = b?.helpPending ? tr("app.browser.help", { name: a.name }) : tr(b?.active ? "app.browser.active" : "app.browser.open", { name: a.name });
         return (
@@ -1189,6 +1241,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       setConversations(await api.conversations());
       setPanel("none");
       openById(r.id);
+      // #276 [automapal-orcie-frontend]: the form goes with its Create button, so focus goes on to the new room's message box.
+      focusAfterHire("#message-box");
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
   function open(c: ConversationView) {
@@ -1274,7 +1328,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const page = location.kind === "people" || location.kind === "settings" ? location.kind : undefined;
   // #265 [automapal-orcie-frontend]: a member at an owner's page (People, Settings, Passwords, the org chart...) got a blank pane,
   // or an empty org chart; say it is the owner's page and offer the first room they have.
-  const memberOwnerPage = !isOwner && OWNER_PAGES.has(location.kind);
+  // #279 [automapal-orcie-frontend]: except the org chart, which shows a member the agents that report to them (GET /api/org).
+  const memberOwnerPage = !isOwner && OWNER_PAGES.has(location.kind) && location.kind !== "org";
   const linkParam = page === "settings" ? new URLSearchParams(window.location.search).get("link") : null;
   const linkPending = linkParam === "pending";
   const linkFailed = linkParam === "failed";
@@ -1512,7 +1567,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           document.querySelector<HTMLTextAreaElement>("main .mbox-input:not(:disabled)")?.focus();
         }}>{tr("app.skipToComposer")}</a>
       </nav> : null}
-      <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && ownerPages ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
+      <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && ownerPages ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -1586,7 +1641,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} onAddPassword={(r) => { openPasswords(); setPasswordAsk(r); }} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} changes={state.needs?.changes ?? 0} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount} noticesChanges={state.notices?.changes ?? 0} onNoticesCount={setNoticesCount} invitesChanges={state.invites?.changes ?? 0} roomPendingChanges={state.roomPending?.changes ?? 0} onInvitesCount={invitesOk ? setInvitesCount : undefined} onRoomRequestsCount={invitesOk ? setRoomReqCount : undefined}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}
         {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label={tr("needs.title")}>
-          <h1 className="org-title"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label={tr("gs.back")}>‹</button>{tr("needs.title")}</h1>
+          {/* #470 [automapal-orcie-fe-4]: Back beside the heading, not in it. */}
+          <div className="page-head"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label={tr("gs.back")}>‹</button><h1>{tr("needs.title")}</h1></div>
           <p className="admin-sub" data-testid="needs-off">{tr("app.needsOff")}</p></section> : null}
         {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={() => { goHome(); focusAfterBack({ testid: "open-audit" }); }}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
@@ -1601,6 +1657,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords}
           section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)}
           exports={exportsOk} lan={lanOk} tailscale={tailscaleOk} sharedAgents={sharedAgentsOk} remoteDms={state.remoteDms} providerSetup={state.providerSetup} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} setModels={new Map(allAgents.flatMap((a) => (a.model ? [[a.id, a.model] as const] : [])))} /> : null}
+        {panel === "none" && orgOpen && !isOwner ? <OrgChart agents={memberOrgAgents(managed, conversations)} onOpen={openDm} onBack={goHome} member /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
         {panel === "none" && memberOwnerPage ? (
@@ -1671,6 +1728,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerAccountId: openAgent.providerAccountId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: openAgent.browser, noSharedRooms: openAgent.sharedRooms === false }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
+              member={!isOwner} readOnly={!isOwner && (canSend === false || (canSend !== true && refusedToPost.current))}
               onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
             {isOwner && openAgent?.host ? <HostAgentBar key={`host-${openAgent.id}`} host={openAgent.host} onSignedOut={goSignedOut}
               onRestart={async () => { await api.restartAgent(openAgent.id); await loadAgentsRef.current(); }}

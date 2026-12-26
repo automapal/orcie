@@ -96,7 +96,8 @@ export function GetStarted({ state, actions, onBack, health }: { state: GetStart
   useEffect(() => { if (phoneOpen) titleRef.current?.focus(); }, [phoneOpen]);
   return (
     <section className="get-started" data-testid="get-started" aria-label={tr("gs.aria")}>
-      <h1 ref={titleRef} tabIndex={-1} data-testid="gs-title">{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}{next ? tr("gs.title.welcome") : tr("gs.title.done")}</h1>
+      {/* #473 [automapal-orcie-fe-4]: Back beside the title, not in it, so the heading's name is only the title (as #470). */}
+      <div className="gs-head">{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}<h1 ref={titleRef} tabIndex={-1} data-testid="gs-title">{next ? tr("gs.title.welcome") : tr("gs.title.done")}</h1></div>
       <p className="gs-lead" data-testid="gs-progress">
         {next ? tr("gs.progress", { done, total: steps.length }) : tr("gs.progress.done")}
       </p>
