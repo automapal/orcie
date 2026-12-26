@@ -228,6 +228,22 @@ describe("#1364 slice 3: adding a connector by URL", () => {
     expect(listed.find((c) => c.name === "ws")!.url).toBe("https://mcp.example/mcp");
   });
 
+  it("a URL sent back with its hidden parts is refused, and the stored URL stays [automapal-orcie-be-2]", async () => {
+    const s = await setup();
+    const real = "https://mcp.example/hook/AbC123defGhi456jklMno789?key=k1";
+    expect((await add(s, real, "ws")).status).toBe(201);
+    const view = async () => ((await s.call("GET", "/api/local/mcp")).body.connectors as { name: string; url?: string }[]).find((c) => c.name === "ws")!.url!;
+    const shown = await view();
+    expect(shown).toContain("***");
+    const r = await s.call("PATCH", "/api/mcp-connectors/ws", { url: shown });
+    expect([r.status, r.body.code]).toEqual([400, "bad_url"]);
+    expect(await view()).toBe(shown);
+    expect((await s.call("POST", "/api/mcp-connectors", { name: "ws3", url: "https://mcp.example/***", auth: { kind: "none" } })).body.code).toBe("bad_url");
+    const seen = s.mcp.seen.length;
+    expect((await s.call("POST", "/api/mcp-connectors/ws/refresh", {})).status).toBe(200);
+    expect(s.mcp.seen.slice(seen).every((q) => String(q.url).includes("AbC123defGhi456jklMno789"))).toBe(true);
+  });
+
   it("a redirect is a failure: nothing stored", async () => {
     const s = await setup();
     s.mcp.state.status = 302;
