@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SUDO_CAPS, SUDO_LABEL } from "./sudo-policy.js";
 import { isValidId } from "@orcie/contract";
-import type { BrowserOff, BrowserLiveStream, ConnectorStartSpec, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
+import { ContainersLeftRunning, type BrowserOff, type BrowserLiveStream, type ConnectorStartSpec, type ContainerInfo, type ContainerRuntime, type ContainerSpec } from "../ports.js";
 import { createDisks, type DiskEvent } from "./agent-disks.js";
 import { runProbe } from "./docker-probe.js";
 import { dockerMountKey, hostPathOk, hostPlatform, type Platform } from "./platform.js";
@@ -1109,15 +1109,22 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     async stopAll() {
       // Selected by our label only (D34). Each is acted on by id, and the label is checked again on the id.
       const r = await exec(["ps", "--filter", `label=${label}`, "--format", "{{.ID}}"]);
-      if (r.code !== 0) return 0;
+      // #351 QA [automapal-orcie-be-4]: a failed listing or stop is reported (ContainersLeftRunning), never returned as 0.
+      if (r.code !== 0) throw new ContainersLeftRunning(0, undefined);
       // #351 [automapal-orcie-be-2]: all at once, so shutdown takes one stop grace (10 s), not one per agent.
       const ids = [...new Set(r.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[a-f0-9]{12,64}$/.test(x)))];
-      const done = await Promise.all(ids.map(async (id) => {
+      // #1297 [automapal-orcie-be-4]: one that is gone by the time it is checked or stopped (exited with --rm) is not running, so not left.
+      const gone = (x: { stderr: string }) => /no such container/i.test(x.stderr);
+      const done = await Promise.all(ids.map(async (id): Promise<"stopped" | "left" | "foreign" | "gone"> => {
         const l = await exec(["container", "inspect", "--format", `{{index .Config.Labels "${WORKSPACE_LABEL}"}}`, id]);
-        if (l.code !== 0 || l.stdout.trim() !== opts.workspaceId) return false;
-        return (await exec(["stop", id])).code === 0;
+        if (l.code !== 0) return gone(l) ? "gone" : "left"; // listed by our label but not checked: not stopped, so counted as left running
+        if (l.stdout.trim() !== opts.workspaceId) return "foreign";
+        const st = await exec(["stop", id]);
+        return st.code === 0 ? "stopped" : gone(st) ? "gone" : "left";
       }));
-      return done.filter(Boolean).length;
+      const stopped = done.filter((x) => x === "stopped").length, left = done.filter((x) => x === "left").length;
+      if (left > 0) throw new ContainersLeftRunning(stopped, left);
+      return stopped;
     },
     async removeWorkspace(o) {
       // By our label only (D34), each object checked again by id before it is removed; never --force on volumes or networks.
