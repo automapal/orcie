@@ -16,4 +16,8 @@ Adding a login object with an integer port and a display label to one writable g
 
 POST /api/member-gateway/offer with the same bearer and identity headers plus x-orcie-rooms (comma-separated room IDs). Transfer the returned ticket to the browser only in a short-lived HttpOnly cookie named orcie_handoff with path /api/member-gateway/enter and redirect to that path on the local server. Never log tickets. Each ticket lasts one minute and can be redeemed once. Only approved members without additional direct agent or out-of-scope room grants are eligible. This issues a normal member session with access to the full member UI, beyond the two message routes. Owner elevation and password or federated linking invalidate access. Sessions expire after at most eight hours or on restart. POST /api/member-gateway/revoke with the same identity headers to cancel outstanding tickets and sessions on logout, access change or suspension.
 
+[Codex] Optional activity summaries
+
+A login issuer can additionally opt in with `"activity":true`. GET /api/member-gateway/activity uses the same bearer, identity and room headers as offer and the same eligibility checks. It returns the member's personId, task summaries for the agents they manage, and open non-password request summaries for those agents in visible, granted rooms. It never grants management through room membership. Tasks are agent-scoped and may originate outside the listed rooms, so only grant this to a trusted personal client. No session, decision capability, task body, request details or results are returned. With the option omitted the route is disabled.
+
 Author: Codex

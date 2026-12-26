@@ -3620,7 +3620,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "person.signed_in", detail: `${lease.personId} via ${issuer.id}` }, clock.now());
           res.writeHead(303, { Location: "/" }); res.end(); return;
         }
-        if (method !== "POST" || !["/api/member-gateway/offer", "/api/member-gateway/revoke"].includes(path)) return notFound(res);
+        const activity = issuer.activity && method === "GET" && path === "/api/member-gateway/activity";
+        if (!activity && (method !== "POST" || !["/api/member-gateway/offer", "/api/member-gateway/revoke"].includes(path))) return notFound(res);
         const gateway = gatewayIdentity([issuer], req.headers, method, "/api/conversations/:id/messages", issuer.rooms[0]);
         if (!gateway) return send(res, 403);
         const subject = gateway.subject;
@@ -3635,6 +3636,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const p = people.gatewayMember({ ...gateway, rooms }, clock.now());
         const lease = { subject, personId: p?.id ?? "", rooms, until: now + 60000 };
         if (!eligible(lease)) return send(res, 403, { error: "member_scope_mismatch" });
+        if (activity) {
+          // A task is scoped to its agent, not a room. Never infer management from shared room membership.
+          const personId = lease.personId;
+          const ids = managedBy(personId);
+          if (!ids.length) return send(res, 200, { personId, tasks: [], requests: [] });
+          refreshRequests();
+          const pending = requests.list("open").filter(r => ids.includes(r.agentId) &&
+            rooms.includes(r.conversationId) && canSee(p!, r.conversationId) && r.kind !== "password");
+          return send(res, 200, {
+            personId,
+            tasks: tasks.list({ agentIds: ids }).map(({ id, agentId, title, state, held, cancelled, updatedAt }) =>
+              ({ id, agentId, title, state, held, cancelled, updatedAt })),
+            requests: pending.map(({ id, agentId, conversationId, title, createdAt }) =>
+              ({ id, agentId, conversationId, title, createdAt })),
+          });
+        }
         const ticket = randomBytes(32).toString("base64url");
         offers.set(hash(ticket), lease);
         return send(res, 200, { ticket });

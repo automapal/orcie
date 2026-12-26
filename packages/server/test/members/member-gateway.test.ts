@@ -38,10 +38,18 @@ it.each([false,true])("preserves member checks with optional sign in %s", async 
     expect(msg.senderRole).toBe("member");
     const offer = (action = "offer") => fetch(srv.url + "/api/member-gateway/" + action,
       { method: "POST", headers: { ...headers, "x-orcie-rooms": room.id } });
+    const memberHeaders = headers;
     if (!enable) expect((await offer()).ok).toBe(false);
     else {
       const enter = (ticket: string) => fetch(srv.url + "/api/member-gateway/enter",
         { headers: { cookie: "orcie_handoff=" + ticket }, redirect: "manual" });
+      const activity = (extra = {}) => fetch(srv.url + "/api/member-gateway/activity",
+        { headers: { ...memberHeaders, "x-orcie-rooms": room.id, ...extra } });
+      expect((await activity()).ok).toBe(false);
+      gateways[0]!.activity = true;
+      expect((await activity({ "x-orcie-rooms": "ungranted" })).ok).toBe(false);
+      expect((await activity({ cookie })).ok).toBe(false);
+      expect(await (await activity()).json()).toEqual({ personId: msg.senderId, tasks: [], requests: [] });
       const ticket = (await (await offer()).json() as any).ticket;
       const accepted = await enter(ticket);
       expect(accepted.status).toBe(303);
