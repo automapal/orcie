@@ -798,6 +798,10 @@ RULES = {
     },
     "allowUnscoped": {
       "kind": "bool"
+    },
+    "unscopedAgents": {
+      "kind": "string",
+      "repeated": True
     }
   },
   "orcie.v1.VaultList": {
