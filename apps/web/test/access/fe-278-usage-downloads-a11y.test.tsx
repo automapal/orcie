@@ -104,5 +104,21 @@ describe.each(["en", "zh-CN"] as const)("%s", (lang) => {
       expect(screen.queryByRole("alert")).toBeNull();
       expect(described(cap)).toBe(t("browser.dl.capNote"));
     });
+
+    // #278 nit [automapal-orcie-frontend]: no aria-describedby points at an id that isn't rendered, full or compact (refused too).
+    it.each([false, true])("every described-by id is on screen (compact: %s)", async (compact) => {
+      act(() => setLocale(lang));
+      const a = api({ setCap: async () => { throw new Error("no"); } });
+      const { container } = render(<DownloadsSection api={a} agentId="a_1" agentName="Ada" onSignedOut={() => undefined} compact={compact} />);
+      await screen.findByTestId("downloads-list");
+      const dangling = () => [...container.querySelectorAll("[aria-describedby]")].flatMap((el) =>
+        el.getAttribute("aria-describedby")!.split(" ").filter((id) => id && !document.getElementById(id)));
+      expect(dangling()).toEqual([]);
+      if (compact) { expect(screen.queryByTestId("downloads-cap")).toBeNull(); return; }
+      fireEvent.change(screen.getByTestId("downloads-cap"), { target: { value: "0" } });
+      fireEvent.click(screen.getByTestId("downloads-cap-save"));
+      await screen.findByRole("alert");
+      expect(dangling()).toEqual([]);
+    });
   });
 });

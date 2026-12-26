@@ -106,14 +106,15 @@ export function DownloadsSection({ api, agentId, agentName, onSignedOut, compact
           </span>
         ) : <button type="button" data-testid="downloads-clear" aria-describedby={about} onClick={askClear} aria-disabled={busy || undefined}>{tr("browser.dl.clear")}</button>) : null}
       </div>
-      {compact ? null : <form className="bp-row" noValidate onSubmit={(e) => void saveCap(e)}>
+      {/* #278 nit [automapal-orcie-frontend]: the cap field and the note it is described by are shown together or not at all. */}
+      {compact ? null : <><form className="bp-row" noValidate onSubmit={(e) => void saveCap(e)}>
         <label className="bp-field"><span>{tr("browser.dl.cap")}</span>
           <input ref={capRef} type="number" data-testid="downloads-cap" min={1} value={cap} aria-invalid={badCap || undefined}
             aria-describedby={[badCap && failed ? errorId : "", `${ids}-capnote`].filter(Boolean).join(" ")}
             onChange={(e) => { setCap(e.target.value); setBadCap(false); }} /></label>
         <button type="submit" data-testid="downloads-cap-save" aria-describedby={about} aria-disabled={busy || undefined}>{tr("browser.dl.capSave")}</button>
-      </form>}
-      {compact ? null : <p className="bp-note" id={`${ids}-capnote`}>{tr("browser.dl.capNote")}</p>}
+      </form>
+      <p className="bp-note" id={`${ids}-capnote`}>{tr("browser.dl.capNote")}</p></>}
       {failed && lanPower ? <LanPowerNote id={errorId} testId="downloads-error" role="alert" />
         : failed ? <p className="bp-msg error" role="alert" id={errorId} data-testid="downloads-error">{tr("browser.dl.failed")}</p> : null}
       <p className="sr-only" role="status" data-testid="downloads-said">{said}</p>
