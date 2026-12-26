@@ -100,6 +100,8 @@ describe("#1364 slice 3: the store keeps the workspace columns", () => {
     s.setAllowPrivate(true);
     expect(s.get("ws")).toMatchObject({ source: "workspace", auth: { kind: "none" }, addedBy: "owner", allowPrivate: true });
     expect(s.get("cfg")).toEqual({ name: "cfg", url: "https://b.example/", headers: {}, tools: [], refreshedAt: "t" });
+    s.put({ name: "dir", url: "https://c.example/", headers: {}, tools: [], refreshedAt: "t", folders: ["/srv/a"] });
+    expect(s.get("dir")?.folders).toEqual(["/srv/a"]);
     expect(s.allowPrivate()).toBe(true);
   });
 });
@@ -214,6 +216,40 @@ describe("#1364 slice 3: adding a connector by URL", () => {
     expect((await s.call("PUT", "/api/settings/mcp-allow-private", { allow: true })).status).toBe(200);
     expect((await s.call("POST", "/api/mcp-connectors/intra/refresh", { url: "https://intranet.example/" })).status).toBe(200);
     expect((await s.call("POST", "/api/mcp-connectors/meta/refresh", { url: "https://169.254.169.254/" })).body.reason).toBe("private_address");
+  });
+
+  it("a tool call on a row a body url stored is checked again: a name that moves to the metadata address is refused [automapal-orcie-fe-3]", async () => {
+    const s = await setup();
+    const folder = tmp();
+    writeFileSync(join(folder, ".mcp.json"), JSON.stringify({ mcpServers: { fromdir: { type: "http", url: "https://dir.example/" } } }));
+    expect((await s.call("POST", "/api/mcp-connectors/bodyurl/refresh", { url: "https://mcp.example/" })).status).toBe(200);
+    expect((await s.call("POST", "/api/mcp-connectors/fromcfg/refresh", {})).status).toBe(200);
+    expect((await s.call("POST", "/api/mcp-connectors/fromdir/refresh", { folders: [folder] })).status).toBe(200);
+    const servers = ["bodyurl", "fromcfg", "fromdir"];
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: servers.map((server) => ({ server, tools: ["search"] })) })).status).toBe(200);
+    // One tool per turn: a connector's answer is untrusted input, so a second call in the same turn would be refused.
+    let n = 0;
+    const go = async () => {
+      const out: Array<{ ok: boolean; out: string }> = [];
+      for (const sv of servers) {
+        s.fake.script([{ text: "done", tools: [{ name: `mcp__${sv}__search`, args: {} }] }]);
+        expect((await s.call("POST", `/api/conversations/${s.agent.dmId}/messages`, { text: "go", clientMessageId: `m-${++n}` })).status).toBe(201);
+        await srv!.idle();
+        out.push(s.fake.turns.at(-1)!.toolResults[0]!);
+      }
+      return out;
+    };
+    expect((await go()).map((r) => r.ok)).toEqual([true, true, true]);
+    s.dns.set("mcp.example", ["169.254.169.254"]);
+    const before = s.mcp.seen.length;
+    const r = await go();
+    // The owner's own config entries (also one from a folder given at Refresh) are not DNS-checked; the body-url row is refused.
+    expect(r.map((x) => x.ok)).toEqual([false, true, true]);
+    expect(r[0]!.out).toMatch(/metadata/);
+    expect(s.mcp.seen.slice(before).some((x) => x.url.startsWith("https://mcp.example"))).toBe(false);
+    // Once the owner's config no longer names it at that URL, a config row is checked too (dir.example has no DNS answer here).
+    writeFileSync(join(folder, ".mcp.json"), JSON.stringify({ mcpServers: { fromdir: { type: "http", url: "https://dir2.example/" } } }));
+    expect((await go()).map((x) => x.ok)).toEqual([false, true, false]);
   });
 
   it("a redirect is a failure: nothing stored", async () => {

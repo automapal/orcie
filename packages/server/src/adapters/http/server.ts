@@ -891,6 +891,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** A stdio row is used only while its pin still matches what it holds and it would still pass the refusal rules. */
   const stdioStillOk = (d: StdioDef) => stdioPin(d.command, d.args, Object.keys(d.env)) === d.pin && stdioRefusal(d.command, d.args, Object.keys(d.env)) === undefined;
+  /**
+   * [automapal-orcie-fe-3] QA of #1385: at call time only a row whose URL is still the owner's config URL for its name skips the
+   * private-address check. A row an earlier body url stored, or a config entry that has since changed, is checked again (with the
+   * owner's switch), so a name that now resolves to a private address (DNS rebinding) is refused.
+   */
+  const rowFetch = async (row: ConnectorRow): Promise<Fetch> => {
+    if (row.source === "workspace") return workspaceFetch(row.url, rowAllowsPrivate(row));
+    const cfg = mcpFound(row.folders ?? []).find((f) => f.name === row.name); // the first is the one used
+    return cfg && !cfg.refused && cfg.url === row.url ? mcpFetch : workspaceFetch(row.url, mcpStore.allowPrivate());
+  };
   const mcpCall = async (agentId: string, server: string, tool: string, args: unknown): Promise<string> => {
     const row = mcpStore.get(server);
     if (!row || !row.tools.some((t) => t.name === tool)) throw new Error("this connector tool is not turned on for this agent");
@@ -901,7 +911,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       catch (e) { throw new Error(e instanceof McpError ? e.message : "the connector did not answer"); }
     }
     const h = mcpHeaders(row.headers);
-    try { return hideSecrets(await callMcpTool(row.source === "workspace" ? await workspaceFetch(row.url, rowAllowsPrivate(row)) : mcpFetch, row.url, h.headers, tool, args, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS)), h.secrets); }
+    try { return hideSecrets(await callMcpTool(await rowFetch(row), row.url, h.headers, tool, args, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS)), h.secrets); }
     catch (e) { throw new Error(hideSecrets(e instanceof McpError ? e.message : "the connector did not answer", h.secrets)); }
   };
   const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => ({
@@ -6138,7 +6148,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             return send(res, 502, { error: hideSecrets(e.message, secrets), code: "connector_failed", reason: e.code });
           }
           const row: ConnectorRow = { name, url: target, headers: mapped, tools: listed.tools, refreshedAt: clock.now().toISOString(),
-            ...(workspace ? { source: "workspace" as const, auth: { kind: Object.keys(mapped).length ? "header" as const : "none" as const }, ...(before!.addedBy ? { addedBy: before!.addedBy } : {}), ...(before!.allowPrivate ? { allowPrivate: true } : {}) } : {}) };
+            ...(workspace ? { source: "workspace" as const, auth: { kind: Object.keys(mapped).length ? "header" as const : "none" as const }, ...(before!.addedBy ? { addedBy: before!.addedBy } : {}), ...(before!.allowPrivate ? { allowPrivate: true } : {}) } : {}),
+            ...(found && Array.isArray(folders) && folders.length ? { folders: [...new Set(folders as string[])] } : {}) };
           mcpStore.put(row);
           audit.record({ kind: "connector.refreshed", detail: `${name} (${new URL(target).hostname}): ${listed.tools.length} tools${listed.dropped.length ? `, ${listed.dropped.length} dropped` : ""}` }, clock.now());
           const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
