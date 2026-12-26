@@ -1325,6 +1325,9 @@ export class Api {
   }
   /** D115: the last GET /api/session was the first owner's (only they make co-owners). A co-owner's session reads false. */
   firstOwner = false;
+  /** D153 (#484 follow-up) [automapal-orcie-fe-2]: the last GET /api/session was a scoped owner's (`scopedOwner: true`). The page then
+   * calls none of the full-owner routes; false on a full owner's session and on an older server that doesn't say. */
+  scopedOwner = false;
   /** #1317 [automapal-orcie-fe-3]: the signed-in person's id from the last GET /api/session, so a manager's own answer reads as theirs. */
   personId: string | undefined = undefined;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
@@ -1349,6 +1352,7 @@ export class Api {
     const via = (s as { via?: unknown }).via;
     this.listener = via === "local" || via === "public" || via === "lan" || via === "tailscale" ? via : undefined; // D107: tailscale
     this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
+    this.scopedOwner = s.role === "owner" && (s as { scopedOwner?: unknown }).scopedOwner === true;
     this.personId = typeof s.personId === "string" && isValidId(s.personId) ? s.personId : undefined;
     return s;
   }

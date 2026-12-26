@@ -223,3 +223,18 @@ describe("D153 the stream filter for a scoped owner", () => {
     expect(canSend({ role: "owner" }, { type: "people" })).toBe(true);
   });
 });
+
+// #484 follow-up [automapal-orcie-fe-2]: the session tells the page it is scoped, so the page skips the routes that would 403.
+describe("D153 a scoped owner's session", () => {
+  it("says scopedOwner and offers none of the full-owner route groups; the full owner's session is unchanged", async () => {
+    const w = await world();
+    const mine = await j(await call(w.max, "GET", "/api/session"));
+    expect(mine.role).toBe("owner");
+    expect(mine.scopedOwner).toBe(true);
+    for (const k of ["vm", "invites", "exports", "drain", "sharedAgents", "lan", "tailscale"]) expect([k, mine.features?.[k]]).not.toEqual([k, true]);
+    const full = await j(await call(w.owner, "GET", "/api/session"));
+    expect(full.scopedOwner).toBeUndefined();
+    expect(full.features.drain).toBe(true);
+    expect(full.features.exports).toBe(true);
+  });
+});

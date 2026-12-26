@@ -101,6 +101,8 @@ describe("#1364 slice 3: the store keeps the workspace columns", () => {
     expect(s.get("ws")).toMatchObject({ source: "workspace", auth: { kind: "none" }, addedBy: "owner", allowPrivate: true });
     expect(s.get("cfg")).toEqual({ name: "cfg", url: "https://b.example/", headers: {}, tools: [], refreshedAt: "t" });
     expect(s.allowPrivate()).toBe(true);
+    s.put({ name: "cfg2", url: "https://c.example/", headers: {}, tools: [], refreshedAt: "t", fromConfig: true });
+    expect(s.get("cfg2")?.fromConfig).toBe(true); // [automapal-orcie-be-2]
   });
 });
 
@@ -242,6 +244,47 @@ describe("#1364 slice 3: adding a connector by URL", () => {
     const seen = s.mcp.seen.length;
     expect((await s.call("POST", "/api/mcp-connectors/ws/refresh", {})).status).toBe(200);
     expect(s.mcp.seen.slice(seen).every((q) => String(q.url).includes("AbC123defGhi456jklMno789"))).toBe(true);
+  });
+
+  // [automapal-orcie-be-2] QA of #1389: the tool call had no such check for a non-workspace row.
+  it("a tool call checks the address of a row whose URL isn't from the owner's config: a body url, or one stored before the fix", async () => {
+    const s = await setup();
+    const proj = tmp();
+    writeFileSync(join(proj, ".mcp.json"), JSON.stringify({ mcpServers: { proj: { type: "http", url: "https://intranet.example/" } } }));
+    expect((await s.call("POST", "/api/mcp-connectors/body/refresh", { url: "https://mcp.example/" })).status).toBe(200);
+    expect((await s.call("POST", "/api/mcp-connectors/proj/refresh", { folders: [proj] })).status).toBe(200);
+    // Rows as an older server left them (no config flag): one from a body url at a private address, one from ~/.claude.json.
+    const store = openSqliteMcpConnectors(s.dir);
+    const tools = [{ name: "search", inputSchema: { type: "object" } }];
+    store.put({ name: "old", url: "https://intranet.example/", headers: {}, tools, refreshedAt: new Date().toISOString() });
+    store.put({ name: "fromcfg", url: "https://cfg.example/", headers: {}, tools, refreshedAt: new Date().toISOString() });
+    store.close();
+    const servers = ["body", "proj", "old", "fromcfg"];
+    expect((await s.call("PUT", `/api/agents/${s.agent.id}/mcp-connectors`, { connectors: servers.map((server) => ({ server, tools: ["search"] })) })).status).toBe(200);
+    // One tool per turn: a connector's output taints the rest of its turn.
+    let n = 0;
+    const one = async (sv: string) => {
+      s.fake.script([{ text: "done", tools: [{ name: `mcp__${sv}__search`, args: {} }] }]);
+      expect((await s.call("POST", `/api/conversations/${s.agent.dmId}/messages`, { text: "go", clientMessageId: `cg-${++n}` })).status).toBe(201);
+      await srv!.idle();
+      return s.fake.turns.at(-1)!.toolResults[0]!;
+    };
+    const go = async () => { const out = []; for (const sv of servers) out.push(await one(sv)); return out; };
+    // The folder's config URL resolves private and cfg.example not at all: config URLs are the owner's, never checked.
+    let r = await go();
+    expect(r.map((x) => x.ok)).toEqual([true, true, false, true]);
+    expect(r[2]!.out).toMatch(/private address/);
+    expect(s.mcp.seen.some((x) => x.url.startsWith("https://intranet.example") && x.method === "tools/call")).toBe(true); // proj
+    // The body url's name moves to a private address: refused before any contact.
+    s.dns.set("mcp.example", ["10.0.0.1"]);
+    const before = s.mcp.seen.filter((x) => x.url.startsWith("https://mcp.example")).length;
+    r = await go();
+    expect(r.map((x) => x.ok)).toEqual([false, true, false, true]);
+    expect(r[0]!.out).toMatch(/private address/);
+    expect(s.mcp.seen.filter((x) => x.url.startsWith("https://mcp.example")).length).toBe(before);
+    // The owner's switch lets a private address through, as for a workspace connector.
+    expect((await s.call("PUT", "/api/settings/mcp-allow-private", { allow: true })).status).toBe(200);
+    expect((await go()).map((x) => x.ok)).toEqual([true, true, true, true]);
   });
 
   it("a redirect is a failure: nothing stored", async () => {
