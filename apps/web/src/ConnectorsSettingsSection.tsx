@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { AgentView } from "@orcie/contract";
-import { ApiError, SignedOutError, type Api, type McpConnectorRow } from "./api";
+import { ApiError, SignedOutError, mcpTicksBody, type Api, type McpConnectorRow } from "./api";
 import type { AgentMcpPick } from "./contract";
 import { connectorsLoadFor } from "./ConnectorsSection";
 import { useFocusAfter } from "./focusAfter";
@@ -86,17 +86,20 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   const removeAll = async (server: string) => {
     if (!startBusy()) return;
     setNote(undefined);
-    const failed: string[] = [];
+    const failed: string[] = [], people: string[] = [];
     const next = [...uses];
     for (const [i, u] of uses.entries()) {
       if (!u.picked.some((p) => p.server === server)) continue;
-      try { next[i] = { agent: u.agent, picked: await api.setAgentMcp(u.agent.id, u.picked.filter((p) => p.server !== server)) }; } catch (e) {
+      try { next[i] = { agent: u.agent, picked: await api.setAgentMcp(u.agent.id, mcpTicksBody(u.picked.filter((p) => p.server !== server))) }; } catch (e) {
         if (e instanceof SignedOutError) { onSignedOut(); endBusy(); return; }
-        failed.push(u.agent.name);
+        (e instanceof ApiError && e.code === "person_unknown" ? people : failed).push(u.agent.name);
       }
     }
     setUses(next); endBusy(); setConfirm(undefined); toNote();
-    setNote(failed.length ? { ok: false, text: tr("connectors.settings.removeFailed", { server, names: failed.join(tr("common.listSep")) }), server } : { ok: true, text: tr("connectors.settings.removed", { server }) });
+    // #1364 [automapal-orcie-fe-2]: an agent whose other ticks name someone no longer in the workspace fails every retry until its who is changed.
+    const bad = [failed.length ? tr("connectors.settings.removeFailed", { server, names: failed.join(tr("common.listSep")) }) : "",
+      people.length ? tr("connectors.settings.removePersonGone", { server, names: people.join(tr("common.listSep")) }) : ""].filter(Boolean);
+    setNote(bad.length ? { ok: false, text: bad.join(" "), server } : { ok: true, text: tr("connectors.settings.removed", { server }) });
   };
 
   const forget = async (server: string) => {
