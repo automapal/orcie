@@ -2549,6 +2549,14 @@
  "activity.allAgents": "所有智能体",
  "activity.empty": "还没有工具调用记录。",
  "activity.listLabel": "工具调用",
+ "activity.count": {
+  "one": "显示 {count} 条工具调用",
+  "other": "显示 {count} 条工具调用"
+ },
+ "activity.countMore": {
+  "one": "显示 {count} 条工具调用，可加载更早的记录。",
+  "other": "显示 {count} 条工具调用，可加载更早的记录。"
+ },
  "activity.openConversation": "打开对话：{title}",
  "ext.err.nameTaken": "已有同名的智能体。",
  "ext.err.badName": "请使用 1 到 40 个字母、数字、空格、_ 或 -。有些名称（例如 HR）是保留的。",

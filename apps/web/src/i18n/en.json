@@ -2597,6 +2597,14 @@
  "activity.allAgents": "All agents",
  "activity.empty": "No tool calls recorded yet.",
  "activity.listLabel": "Tool calls",
+ "activity.count": {
+  "one": "{count} tool call shown",
+  "other": "{count} tool calls shown"
+ },
+ "activity.countMore": {
+  "one": "{count} tool call shown. Older ones can be loaded.",
+  "other": "{count} tool calls shown. Older ones can be loaded."
+ },
  "activity.openConversation": "Open conversation: {title}",
  "ext.err.nameTaken": "An agent with that name already exists.",
  "ext.err.badName": "Use 1 to 40 letters, digits, spaces, _ or -. Some names, like HR, are reserved.",
