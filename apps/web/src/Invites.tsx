@@ -79,7 +79,7 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
   }
   async function create(ev: FormEvent) {
     ev.preventDefault();
-    if (going.current) return;
+    if (going.current || scopeAsk) return; // [automapal-orcie-fe-3] Enter in the email box while the card asks sends nothing
     const addr = email.trim();
     if (!addr) return;
     let url: string | undefined;
@@ -127,14 +127,16 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
       {creating ? (
         <form className="access-picker" data-testid="invite-form" onSubmit={(e) => void create(e)}>
           <label className="invite-email">{tr("people.invite.email")}
-            <input type="email" data-testid="invite-email" value={email} maxLength={320} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
+            <input type="email" data-testid="invite-email" value={email} readOnly={scopeAsk?.where === "create" || undefined} maxLength={320} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
           </label>
-          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy} />
+          {/* [automapal-orcie-fe-3] QA-1 of 1321: while the card asks, the picker and the address keep what it was asked about
+              (Confirm resends that body), and the card's Cancel and Confirm are the only actions, as on the org form. */}
+          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy || scopeAsk?.where === "create"} />
           {scopeCard("create")}
-          <div className="req-options">
+          {scopeAsk?.where === "create" ? null : <div className="req-options">
             <button type="submit" className="primary" data-testid="invite-create" disabled={!busy && (email.trim() === "" || scopeIncomplete(grants.state))} aria-disabled={busy}>{tr("people.invite.send")}</button>
             <button type="button" data-testid="invite-cancel" aria-disabled={busy} onClick={() => { if (going.current) return; setCreating(false); setError(undefined); setScopeAsk(undefined); focusAfter({ testid: "invite-new" }); }}>{tr("common.cancel")}</button>
-          </div>
+          </div>}
         </form>
       ) : <button type="button" className="primary" data-testid="invite-new" onClick={() => { setCreating(true); focusAfter({ testid: "invite-email" }); }}>{tr("people.invite.new")}</button>}
       {invites === undefined ? null : invites.length === 0 ? <p className="admin-note" data-testid="invite-empty">{tr("people.invite.empty")}</p> : (
@@ -149,7 +151,7 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
               </div>
               {editing === i.id ? scopeCard(i.id) : null}
               {i.status === "open" && editing === i.id && i.grants ? (
-                <EditInvite invite={i} grants={i.grants} rooms={rooms} allowOwner={api.firstOwner} agents={agents} busy={busy} onCancel={() => { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }}
+                <EditInvite invite={i} grants={i.grants} rooms={rooms} allowOwner={api.firstOwner} agents={agents} busy={busy} asking={scopeAsk?.where === i.id} onCancel={() => { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }}
                   onSave={async (body) => {
                     if (going.current) return;
                     await confirmed(i.id, (confirmScope) => api.editInvite(i.id, { ...body, ...(confirmScope ? { confirmScope } : {}) }),
@@ -179,8 +181,10 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
 }
 
 /** GAPS 148: change an open invite's choices. The picker starts from what the invite grants now, since saving replaces them whole. */
-function EditInvite({ invite, grants: from, rooms, allowOwner, agents, busy, onCancel, onSave }: {
+function EditInvite({ invite, grants: from, rooms, allowOwner, agents, busy, asking = false, onCancel, onSave }: {
   invite: InviteRow;
+  /** [automapal-orcie-fe-3] QA-1 of 1321: a scope confirm for this edit is shown; the picker keeps what it asks about. */
+  asking?: boolean;
   /** D153: the first owner may make it a co-owner invite, or change a co-owner invite's scope. */
   allowOwner: boolean;
   agents?: readonly GrantAgent[] | undefined;
@@ -194,13 +198,13 @@ function EditInvite({ invite, grants: from, rooms, allowOwner, agents, busy, onC
   // D153: a full co-owner sends `ownerScope: null` here, so narrowing and widening both save.
   const grants = useGrants(from.choice, { choice: from.choice, rooms: from.rooms.filter((r) => rooms.some((c) => c.id === r)), ownerScope: invite.ownerScope }, { clearScope: true });
   return (
-    <form className="access-picker" data-testid="invite-edit-form" onSubmit={(e) => { e.preventDefault(); if (!busy) void onSave(grants.body()); }}>
+    <form className="access-picker" data-testid="invite-edit-form" onSubmit={(e) => { e.preventDefault(); if (!busy && !asking) void onSave(grants.body()); }}>
       <p className="admin-sub">{tr("people.invite.editLead", { email: invite.email })}</p>
-      <GrantsPicker name={`edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={allowOwner} scopeAgents={allowOwner ? agents ?? [] : undefined} busy={busy} />
-      <div className="req-options">
+      <GrantsPicker name={`edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={allowOwner} scopeAgents={allowOwner ? agents ?? [] : undefined} busy={busy || asking} />
+      {asking ? null : <div className="req-options">
         <button type="submit" className="primary" data-testid="invite-edit-save" disabled={!busy && scopeIncomplete(grants.state)} aria-disabled={busy}>{tr("people.save")}</button>
         <button type="button" data-testid="invite-edit-cancel" aria-disabled={busy} onClick={() => { if (!busy) onCancel(); }}>{tr("common.cancel")}</button>
-      </div>
+      </div>}
     </form>
   );
 }

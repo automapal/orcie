@@ -96,6 +96,7 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
 
   async function create(ev: FormEvent | undefined, confirmScope?: readonly string[]) {
     ev?.preventDefault();
+    if (ev && scopeAsk) return; // [automapal-orcie-fe-3] QA-1 of 1321: Enter while the card asks sends nothing
     if (!start()) return;
     setError(undefined);
     const n = multi ? Math.min(Math.max(Math.trunc(uses) || 2, 2), LINK_MAX_USES) : 1;
@@ -163,13 +164,15 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
               {LINK_DAYS.map((d) => <option key={d} value={d}>{tr("people.links.days", { count: d })}</option>)}
             </select>) })}
           </label>
-          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy} />
+          {/* [automapal-orcie-fe-3] QA-1 of 1321: while the card asks, the picker keeps what it asks about and the card's Cancel and
+              Confirm are the only actions. */}
+          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy || !!scopeAsk} />
           {scopeAsk ? <ScopeConfirm view={scopeAsk} busy={busy} onConfirm={() => void create(undefined, scopeIds(scopeAsk))}
             onCancel={() => { if (isBusy()) return; setScopeAsk(undefined); focusAfter({ testid: "link-create" }); }} /> : null}
-          <div className="req-options">
+          {scopeAsk ? null : <div className="req-options">
             <button type="submit" className="primary" data-testid="link-create" disabled={!busy && ((multi && !(uses >= 2 && uses <= LINK_MAX_USES)) || scopeIncomplete(grants.state))} aria-disabled={busy}>{tr("people.links.create")}</button>
             <button type="button" data-testid="link-cancel" aria-disabled={busy} onClick={() => { if (isBusy()) return; setCreating(false); setError(undefined); setScopeAsk(undefined); focusAfter({ testid: "link-new" }); }}>{tr("common.cancel")}</button>
-          </div>
+          </div>}
         </form>
       ) : <button type="button" className="primary" data-testid="link-new" onClick={() => { setCreating(true); focusAfter({ testid: "link-single" }); }}>{tr("people.links.new")}</button>}
       {links === null ? <p className="admin-note" role="status" data-testid="link-loading">{tr("common.loading")}</p> : links.length === 0 ? <p className="admin-note" data-testid="link-empty">{tr("people.links.empty")}</p> : (
