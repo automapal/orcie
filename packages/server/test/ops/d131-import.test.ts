@@ -1,6 +1,6 @@
 // D131 slice 3: import of an agents bundle into an Orcie that already has an agent with the same id and name (design § Tests
 // "Import"). The bundle comes from a real export of a second server. Author: automapal-backend-dev.
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -207,7 +207,13 @@ describe("D131 slice 3: import", () => {
     expect(im.apply(id, "session-b", host)).toMatchObject({ ok: false, status: 403, code: "other_session" });
     // The decrypted folder changed after the preview: refused, and the upload is dropped.
     const x = join(t.dir, "imports", id, "x", "rows", "agents.jsonl");
-    writeFileSync(x, readFileSync(x, "utf8").replace('"sudo_on":0', '"sudo_on":1'));
+    const original = readFileSync(x, "utf8");
+    const changed = original.replace('"sudo_on":0', '"sudo_on":1');
+    expect(changed).not.toEqual(original);
+    // [Codex] This is a metadata change check. Two same-size writes can fall in the same filesystem clock tick.
+    const stamp = statSync(x);
+    writeFileSync(x, changed);
+    utimesSync(x, stamp.atime, new Date(stamp.mtimeMs + 2000));
     expect(im.apply(id, "session-a", host)).toMatchObject({ ok: false, status: 409, code: "changed" });
     expect(im.apply(id, "session-a", host)).toMatchObject({ ok: false, code: "not_found" });
     // An hour after the upload it is gone, previewed or not.
