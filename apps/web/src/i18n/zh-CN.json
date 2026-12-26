@@ -2693,7 +2693,7 @@
  "browser.noticeDismiss": "忽略",
  "browser.noticeDismissLabel": "忽略 {name} 的求助",
  "browser.noticeDismissAll": "全部忽略",
- "browser.noticeDismissAllLabel": "忽略全部 {count} 个求助",
+ "browser.noticeDismissAllLabel": "全部忽略（共 {count} 个求助）",
  "browser.noticeDismissFailed": "没能忽略，请重试。",
  "noShared.menu": "不加入共享房间",
  "noShared.confirmTitle": "要让 {name} 退出共享房间吗？",
