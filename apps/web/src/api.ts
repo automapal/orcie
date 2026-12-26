@@ -12,7 +12,7 @@ import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, 
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, MCP_TOOL_LABELS, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
-import type { AgentMcpPick, McpToolLabel, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
+import type { AgentMcpPick, McpToolLabel, McpToolLabelsView, McpToolWho, SetToolLabelBody, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
@@ -617,13 +617,28 @@ export function mcpTicksBody(picks: readonly AgentMcpPick[]): SetAgentMcpBody["c
 /** Where a tool's label came from, as McpToolView names them. */
 const MCP_LABEL_SOURCES = ["annotation", "owner", "openapi"] as const satisfies readonly NonNullable<McpToolView["labelSource"]>[];
 function mcpToolOf(x: unknown): McpToolView | undefined {
-  const t = x as { name?: unknown; description?: unknown; annotations?: unknown; label?: unknown; labelSource?: unknown } | null;
+  const t = x as { name?: unknown; description?: unknown; annotations?: unknown; label?: unknown; labelSource?: unknown; labelHeld?: unknown } | null;
   if (!t || typeof t.name !== "string" || t.name === "") return undefined;
   const a = t.annotations && typeof t.annotations === "object" && !Array.isArray(t.annotations)
     ? Object.fromEntries(Object.entries(t.annotations as Record<string, unknown>).filter((e): e is [string, boolean] => typeof e[1] === "boolean")) : undefined;
   const label = codeIn(MCP_TOOL_LABELS, t.label), labelSource = codeIn(MCP_LABEL_SOURCES, t.labelSource);
   return { name: t.name, ...(typeof t.description === "string" && t.description !== "" ? { description: t.description } : {}), ...(a && Object.keys(a).length ? { annotations: a } : {}),
-    ...(label ? { label } : {}), ...(label && labelSource ? { labelSource } : {}) };
+    ...(label ? { label } : {}), ...(label && labelSource ? { labelSource } : {}),
+    // #1364 [automapal-orcie-fe-2]: a held tool (a Refresh changed it since it was read) counts as write until an owner labels it.
+    ...(label && t.labelHeld === true ? { labelHeld: true as const } : {}) };
+}
+/** #1364 [automapal-orcie-fe-2]: GET /api/mcp-connectors/:name/labels as read: a row without a name or a known label is dropped. */
+const isoOr = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined);
+export function mcpToolLabelsOf(x: unknown): McpToolLabelsView {
+  const tools = (x as { tools?: unknown } | null)?.tools;
+  return { tools: (Array.isArray(tools) ? tools : []).flatMap((r: unknown) => {
+    const t = r as { name?: unknown; label?: unknown; labelSource?: unknown; labelHeld?: unknown; setBy?: unknown; setAt?: unknown; heldAt?: unknown } | null;
+    const label = codeIn(MCP_TOOL_LABELS, t?.label), labelSource = codeIn(MCP_LABEL_SOURCES, t?.labelSource);
+    if (!t || typeof t.name !== "string" || t.name === "" || !label || !labelSource) return [];
+    const setAt = isoOr(t.setAt), heldAt = isoOr(t.heldAt);
+    return [{ name: t.name, label, labelSource, ...(t.labelHeld === true ? { labelHeld: true as const } : {}),
+      ...(typeof t.setBy === "string" && t.setBy !== "" ? { setBy: t.setBy } : {}), ...(setAt ? { setAt } : {}), ...(heldAt ? { heldAt } : {}) }];
+  }) };
 }
 /**
  * A connected connector as the page may show it: its host only, header names mapped to vault entry ids, never a value.
@@ -2362,6 +2377,11 @@ export class Api {
    * `null` drops the owner's label (back to the default). The answer is the tool as now labelled; if it can't be read, a label
    * that was set is taken as sent, by an owner, and a dropped one is `undefined` (the caller reloads: the default isn't known here).
    */
+  /** #1364 [automapal-orcie-fe-2]: every tool's label on a connector, with who set an owner's label and when a held one was held. */
+  async mcpLabels(server: string): Promise<McpToolLabelsView> {
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(server)) throw new ApiError(400, "bad_name");
+    return mcpToolLabelsOf(await this.call<unknown>("GET", `/api/mcp-connectors/${encodeURIComponent(server)}/labels`));
+  }
   async setToolLabel(server: string, tool: string, label: McpToolLabel | null): Promise<McpToolView | undefined> {
     if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(server) || tool === "" || tool.length > 128) throw new ApiError(400, "bad_name");
     if (label !== null && !MCP_TOOL_LABELS.includes(label)) throw new ApiError(400, "bad_body");

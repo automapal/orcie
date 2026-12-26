@@ -31,6 +31,10 @@ function fakeApi(tools: object[], picked: object[] = []) {
       const name = decodeURIComponent(u.split("/")[5]!), label = (JSON.parse(body!) as { label: string | null }).label;
       return json(label === null ? (tools as { name: string }[]).find((t) => t.name === name) : { name, label, labelSource: "owner" });
     }
+    // #1364 [automapal-orcie-fe-2]: be-4's GET .../labels (8b0b246d): each tool's label, with setAt for an owner's, heldAt for a held one.
+    if (method === "GET" && u === "/api/mcp-connectors/linear/labels") return json({ tools: (tools as { name: string; label?: string; labelSource?: string; labelHeld?: true }[])
+      .filter((t) => t.label).map((t) => ({ name: t.name, label: t.label, labelSource: t.labelSource, ...(t.labelHeld ? { labelHeld: true, heldAt: "2026-12-24T09:00:00Z" } : {}),
+        ...(t.labelSource === "owner" ? { setBy: "owner", setAt: "2026-12-23T09:00:00Z" } : {}) })) });
     if (method === "PUT" && u === "/api/agents/a1/mcp-connectors") return json({ connectors: readShape(JSON.parse(body!)) });
     return json({ error: "missing" }, 404);
   }) as unknown as typeof fetch });
@@ -163,11 +167,60 @@ describe("#1364 connectors: label column", () => {
     expect(JSON.parse(calls.find((c) => c.url === "/api/agents/a1/mcp-connectors")!.body!)).toEqual({ connectors: [{ server: "linear", tools: ["list_issues"] }] });
   });
 
+  // #1364 [automapal-orcie-fe-2]: be-4's labelHeld. Fails on 1418's head (08c123ac8), which drops labelHeld and never reads the GET.
+  const held = [
+    { name: "list_issues", annotations: { readOnlyHint: true }, label: "write", labelSource: "annotation", labelHeld: true },
+    { name: "create_issue", label: "read", labelSource: "owner" },
+    { name: "get_team", label: "read", labelSource: "annotation" },
+  ];
+  it("a held tool shows as held (write until an owner labels it), with when, read from GET .../labels", async () => {
+    const { api, calls } = fakeApi(held);
+    await mount(api);
+    const lab = within(row("list_issues")).getByTestId("connector-tool-label");
+    expect(lab.dataset["label"]).toBe("write");
+    expect(lab.dataset["held"]).toBe("");
+    expect(lab.textContent).toContain("Write · held: the tool changed since it was labelled read");
+    expect(lab.textContent).not.toContain("from the tool's hints");
+    expect(within(row("get_team")).getByTestId("connector-tool-label").dataset["held"]).toBeUndefined();
+    expect(calls.filter((c) => c.url.endsWith("/labels") && c.method === "GET")).toHaveLength(1);
+    await waitFor(() => expect(within(row("list_issues")).getByTestId("connector-tool-label-when").getAttribute("datetime")).toBe("2026-12-24T09:00:00Z"));
+    expect(within(row("create_issue")).getByTestId("connector-tool-label-when").getAttribute("datetime")).toBe("2026-12-23T09:00:00Z");
+    expect(within(row("get_team")).queryByTestId("connector-tool-label-when")).toBeNull();
+  });
+
+  it("an owner's label ends the hold", async () => {
+    const { api, calls } = fakeApi(held);
+    await mount(api);
+    fireEvent.click(within(row("list_issues")).getByTestId("connector-tool-relabel"));
+    await waitFor(() => expect(within(row("list_issues")).getByTestId("connector-tool-label").dataset["label"]).toBe("read"));
+    expect(calls.filter((c) => c.method === "PUT")).toEqual([{ method: "PUT", url: "/api/mcp-connectors/linear/tools/list_issues/label", body: JSON.stringify({ label: "read" }) }]);
+    const lab = within(row("list_issues")).getByTestId("connector-tool-label");
+    expect(lab.dataset["held"]).toBeUndefined();
+    expect(lab.textContent).toContain("set by an owner");
+  });
+
+  it("a server without the labels GET still shows the held badge", async () => {
+    const { api } = fakeApi(held);
+    let asked = 0;
+    api.mcpLabels = async (s: string) => { asked++; throw new Error(`no ${s}`); };
+    await mount(api);
+    await waitFor(() => expect(asked).toBe(1));
+    expect(within(row("list_issues")).getByTestId("connector-tool-label").textContent).toContain("held");
+    expect(screen.queryByTestId("connector-tool-label-when")).toBeNull();
+  });
+
   it("zh-CN has the strings", async () => {
     act(() => setLocale("zh-CN"));
     const { api } = fakeApi(labelled);
     await mount(api);
     expect(within(row("list_issues")).getByTestId("connector-tool-label").textContent).toContain("读 · 来自工具的提示");
     expect(within(row("list_issues")).getByTestId("connector-tool-relabel").textContent).toBe("标为写");
+  });
+
+  it("zh-CN has the held string", async () => {
+    act(() => setLocale("zh-CN"));
+    const { api } = fakeApi(held);
+    await mount(api);
+    expect(within(row("list_issues")).getByTestId("connector-tool-label").textContent).toContain("写 · 按写处理");
   });
 });

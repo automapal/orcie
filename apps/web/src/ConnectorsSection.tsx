@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { onEscape } from "./busy";
 import { ApiError, SignedOutError, type Api } from "./api";
-import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolView, type McpToolWho, type SetAgentMcpBody, type VaultEntryView } from "./contract";
+import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolLabel, type McpToolLabelsView, type McpToolView, type McpToolWho, type SetAgentMcpBody, type VaultEntryView } from "./contract";
 import { formatDate } from "./i18n/dates";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
@@ -43,6 +43,8 @@ export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string> | Ticks>):
 const pickMap = (p: readonly AgentMcpPick[] | undefined): Map<string, Ticks> =>
   new Map((p ?? []).map((c) => [c.server, new Map(c.tools.map((t): [string, McpToolWho | undefined] => [t, c.who?.[t]]))] as const));
 /** §10.2: who may use a tool unless the owner says otherwise: everyone for a read tool, owners for a write tool. */
+/** #1364: an owner's label ends a hold, so a relabelled tool keeps `labelHeld` only if the answer says so. */
+const withoutHeld = ({ labelHeld: _, ...t }: McpToolView): McpToolView => t;
 export const defaultWho = (label: McpToolLabel): McpToolWho => (label === "read" ? "owners_and_members" : "owners");
 const sameKey = (p: SetAgentMcpBody["connectors"]) => JSON.stringify(p);
 /**
@@ -139,6 +141,23 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
 
   useEffect(() => { void load(); }, [load]);
 
+  /**
+   * #1364 [automapal-orcie-fe-2]: when a held tool was held and when an owner set a label, read (GET .../labels) for each
+   * connector with such a tool, again when that set changes (a Refresh, a relabel). Not read is fine: the badge needs only the view.
+   */
+  const [labelTimes, setLabelTimes] = useState<Record<string, Readonly<Record<string, McpToolLabelsView["tools"][number]>>>>({});
+  const timesKey = JSON.stringify((view?.connectors ?? []).map((c) => [c.name, c.tools.filter((t) => t.labelHeld || t.labelSource === "owner").map((t) => `${t.name}:${t.label}:${t.labelHeld ? 1 : 0}`)] as const)
+    .filter(([, ts]) => ts.length > 0));
+  useEffect(() => {
+    let live = true;
+    for (const [server] of JSON.parse(timesKey) as [string, string[]][]) {
+      void api.mcpLabels(server).then((v) => {
+        if (live) setLabelTimes((m) => ({ ...m, [server]: Object.fromEntries(v.tools.map((t) => [t.name, t])) }));
+      }, () => undefined);
+    }
+    return () => { live = false; };
+  }, [api, timesKey]);
+
   if (unserved) return null;
   const head = <h2 className="form-section" id={titleId} data-testid="connectors-title" tabIndex={-1}>{tr("connectors.title")}</h2>;
   if (needs2fa) {
@@ -185,7 +204,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
         ?? (await api.localMcp(agentId)).connectors.find((c) => c.name === row)?.tools.find((t) => t.name === tool);
       if (label === null) focusAfter({ row: tool, rowTestid: "connector-tool", testid: "connector-tool-relabel" });
       if (!got) return;
-      setView((v) => v && { ...v, connectors: v.connectors.map((c) => (c.name !== row ? c : { ...c, tools: c.tools.map((t) => (t.name === tool ? { ...t, ...got } : t)) })) });
+      setView((v) => v && { ...v, connectors: v.connectors.map((c) => (c.name !== row ? c : { ...c, tools: c.tools.map((t) => (t.name === tool ? { ...withoutHeld(t), ...got } : t)) })) });
     } catch (e) {
       const text = failText(e);
       if (text) setRowError((r) => ({ ...r, [row]: text }));
@@ -329,6 +348,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                           const saved = view?.picked?.find((c) => c.server === row)?.who?.[t.name];
                           const people = typeof who === "object" ? who : typeof saved === "object" ? saved : undefined;
                           const relabeling = busy === `label:${row}:${t.name}`;
+                          const times = labelTimes[row]?.[t.name];
+                          const when = t.labelHeld ? times?.heldAt : t.labelSource === "owner" ? times?.setAt : undefined;
                           return (
                             <li key={t.name} data-testid="connector-tool" data-name={t.name}>
                               <label className="check">
@@ -337,8 +358,10 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                                 <code id={toolId}>{t.name}</code>
                               </label>
                               {/* #1364 §10.2 [automapal-orcie-fe-2]: the tool's read/write label, where it came from, and the owner's override. */}
-                              {label ? <p className="hint connector-tool-label" data-testid="connector-tool-label" data-label={label} data-source={t.labelSource}>
-                                <span id={`${toolId}-label`}>{tr(`connectors.label.${label}`)}{t.labelSource ? ` · ${tr(`connectors.labelSource.${t.labelSource}`)}` : ""}</span>{" "}
+                              {/* A held tool (labelHeld) says so instead of where its label came from: it is write until an owner labels it. */}
+                              {label ? <p className="hint connector-tool-label" data-testid="connector-tool-label" data-label={label} data-source={t.labelSource} {...(t.labelHeld ? { "data-held": "" } : {})}>
+                                <span id={`${toolId}-label`}>{tr(`connectors.label.${label}`)}{t.labelHeld ? ` · ${tr("connectors.labelHeld")}` : t.labelSource ? ` · ${tr(`connectors.labelSource.${t.labelSource}`)}` : ""}
+                                  {when ? <> · <time data-testid="connector-tool-label-when" dateTime={when} title={formatDate(when, FULL)}>{ago(when)}</time></> : null}</span>{" "}
                                 <button type="button" className="link" data-testid="connector-tool-relabel" aria-describedby={`${toolId} ${toolId}-label`} aria-disabled={isBusy}
                                   onClick={() => void relabel(row, t.name, label === "read" ? "write" : "read")}>
                                   {relabeling ? tr("profile.saving") : tr(label === "read" ? "connectors.markWrite" : "connectors.markRead")}</button>
