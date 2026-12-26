@@ -118,6 +118,8 @@ describe("#1364 slice 4: signing a workspace connector in with OAuth", () => {
     expect((await s.call("POST", "/api/mcp-oauth/complete", { state })).body.code).toBe("bad_state");
     expect(await s.back(`state=unknown&code=c`)).toEqual({ status: 302, location: "/settings?mcp_oauth=error" });
     expect(await s.back(`state=${state}&code=code-1`)).toEqual({ status: 302, location: "/settings?mcp_oauth=back" });
+    // A second callback for the same state is ignored: the first code is the one exchanged.
+    expect(await s.back(`state=${state}&code=code-2`)).toEqual({ status: 302, location: "/settings?mcp_oauth=error" });
     const done = await s.call("POST", "/api/mcp-oauth/complete", { state });
     expect(done.status).toBe(201);
     expect(done.body).toMatchObject({ name: "ws", host: "mcp.example", source: "workspace", auth: { kind: "oauth" }, tools: [{ name: "search" }] });
