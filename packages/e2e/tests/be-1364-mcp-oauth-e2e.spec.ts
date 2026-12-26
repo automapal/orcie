@@ -1,7 +1,7 @@
 // #1364 OAuth sign-in end to end [automapal-orcie-be]: the owner adds an endpoint on Settings → Connectors and signs in with
 // OAuth against a fake authorization server and MCP server of the spec's own (RFC 8414 metadata, PKCE S256, an authorization code
 // and a refresh grant). The connector's tool is listed, an agent's tool call carries the bearer token (refreshed once it is near
-// its expiry), a callback with a state the server never issued lands on ?mcp_oauth=error, and Forget removes both token entries
+// its expiry), a callback with a state the server never issued lands on ?mcp_oauth=error, Sign in again replaces the tokens, and Forget removes both token entries
 // from the vault. The fake runs on 127.0.0.1 under an RFC 2606 `.test` name with a throwaway CA: the server reaches it through
 // ORCIE_TEST_MCP_EGRESS (test login only), the browser through a host-resolver rule.
 import { execFileSync } from "node:child_process";
@@ -121,7 +121,7 @@ test.describe("#1364 OAuth sign-in for a workspace connector", () => {
     fs.rmSync(certs.dir, { recursive: true, force: true });
   });
 
-  test("sign in, list tools, call with the bearer (refreshed), a bad state, Forget", async ({ page }) => {
+  test("sign in, list tools, call with the bearer (refreshed), a bad state, Sign in again, Forget", async ({ page }) => {
     const { request, csrf, cookies } = await srv.owner();
     await page.context().addCookies(cookies);
     await page.goto(`${srv.base()}/settings/connectors`);
@@ -182,6 +182,27 @@ test.describe("#1364 OAuth sign-in for a workspace connector", () => {
     await expect(page.getByText("The sign-in didn't finish, so nothing changed. Try again.")).toBeVisible();
     await expect(row).toContainText("Tools: 1");
     expect(seen.grants).toHaveLength(2);
+
+    // Sign in again on the OAuth row: a new code grant replaces the tokens in the same 2 vault entries, and the next call carries
+    // the new token.
+    await row.getByTestId("connectors-settings-sign-in").click();
+    await expect(row.getByTestId("mcp-endpoint-form")).toHaveAttribute("data-mode", "sign-in");
+    await page.getByTestId("mcp-endpoint-client-id").fill(CLIENT);
+    await page.getByTestId("mcp-endpoint-save").click();
+    await expect(page.getByTestId("connectors-settings-note")).toContainText(`${NAME} is signed in again. Tools: 1.`);
+    await expect(page).not.toHaveURL(/mcp_oauth=/);
+    expect(seen.authorizes).toHaveLength(2);
+    expect(seen.grants.map((g) => g["grant_type"])).toEqual(["authorization_code", "refresh_token", "authorization_code"]);
+    expect(await entries()).toEqual([`mcp-oauth.${NAME}.access`, `mcp-oauth.${NAME}.refresh`]);
+    const before2 = Math.max(0, ...(await turns()).map((x) => x.seq));
+    const callsBefore2 = seen.bearers.length;
+    expect((await srv.control("POST", "/api/test/script", { replies: [{ text: "done", tools: [{ name: `mcp__${NAME}__search`, args: {} }] }] })).status).toBe(200);
+    expect((await request.post(`/api/conversations/${agent.dmId}/messages`, { data: { text: "search again", clientMessageId: "oauth-2" }, headers: { [CSRF]: csrf } })).ok()).toBe(true);
+    let t2: Turn | undefined;
+    await expect.poll(async () => { t2 = (await turns()).find((x) => x.seq > before2 && x.agentId === agent.id && (x.toolResults?.length ?? 0) === 1); return t2 !== undefined; }, { timeout: 15_000 }).toBe(true);
+    expect(t2!.toolResults![0], t2!.toolResults![0]!.out).toMatchObject({ name: `mcp__${NAME}__search`, ok: true });
+    expect(seen.bearers.length).toBeGreaterThan(callsBefore2);
+    expect(seen.bearers.slice(callsBefore2).every((b) => b === "Bearer at-3")).toBe(true);
 
     // Forget removes the connector and both token entries.
     await row.getByTestId("connectors-settings-forget").click();
