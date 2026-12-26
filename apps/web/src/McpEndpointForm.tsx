@@ -4,7 +4,21 @@ import type { McpConnectorAuth } from "./contract";
 import type { VaultEntryView } from "./contract";
 import { useT } from "./i18n";
 
-type Field = "name" | "url" | "header";
+type Field = "name" | "url" | "header" | "clientId";
+/** #1364 slice 6 [automapal-orcie-fe-3]: where the page keeps the sign-in it started, so it can finish it when the server sends the
+ * owner back (?mcp_oauth=back). sessionStorage: this tab only, and gone when it closes. */
+export const MCP_OAUTH_KEY = "orcie.mcpOAuth";
+/** `again`: a sign-in to an endpoint already added (Sign in again). */
+export type PendingOAuth = { state: string; name: string; again?: true };
+export function takePendingOAuth(): PendingOAuth | undefined {
+  try {
+    const raw = window.sessionStorage.getItem(MCP_OAUTH_KEY);
+    window.sessionStorage.removeItem(MCP_OAUTH_KEY);
+    const v = raw ? JSON.parse(raw) as unknown : undefined;
+    if (v && typeof v === "object" && typeof (v as PendingOAuth).state === "string" && typeof (v as PendingOAuth).name === "string") return v as PendingOAuth;
+  } catch { /* storage off, or not ours: nothing to finish */ }
+  return undefined;
+}
 /** "keep" (edit only): send no `auth`; "" : no token; anything else is a vault entry id. */
 type TokenPick = string;
 const KEEP = "\u0000keep";
@@ -24,12 +38,18 @@ const hostOf = (raw: string): string | undefined => { try { return new URL(raw.t
  * "Add endpoint", and Edit for an endpoint added here. It takes a name, an https URL and, if the server needs one, a token picked
  * from the vault: there is no field to type a secret into, and the value never comes back to this page. The server's refusals
  * (a private address, a bad URL, a name in use) are shown on the field they are about. Owner only: the section that holds it is.
- * Labels, approval and OAuth come later.
+ * Labels and approval come later.
+ * #1364 slice 6 [automapal-orcie-fe-3]: or "Sign in with OAuth" (add), and "Sign in again" for an OAuth endpoint (`signIn`): the
+ * page asks the server to start a sign-in, keeps its `state` in this tab and goes to the server's sign-in page in the same tab.
+ * ConnectorsSettingsSection finishes it when the owner comes back. The client ID is typed each time; a client secret, like a
+ * token, is picked from the vault.
  */
-export function McpEndpointForm({ api, editing, onDone, onCancel, onSignedOut, onGone }: {
+export function McpEndpointForm({ api, editing, signIn, onDone, onCancel, onSignedOut, onGone }: {
   api: Api;
   /** The endpoint to edit (PATCH); none to add one (POST). */
   editing?: McpConnectorRow | undefined;
+  /** An OAuth endpoint to sign in to again: the name is fixed and only the sign-in fields show. */
+  signIn?: McpConnectorRow | undefined;
   onDone: (row: McpConnectorRow) => void;
   onCancel: () => void;
   onSignedOut: () => void;
@@ -40,9 +60,16 @@ export function McpEndpointForm({ api, editing, onDone, onCancel, onSignedOut, o
   const id = useId();
   const saved = editing ? Object.entries(editing.headers)[0] : undefined;
   const hadToken = saved !== undefined;
-  const [name, setName] = useState(editing?.name ?? "");
+  const [name, setName] = useState(editing?.name ?? signIn?.name ?? "");
   // Slice 3 sends a workspace row's host, not its URL: on Edit the field starts empty (keep the address) unless the URL came too.
-  const [url, setUrl] = useState(editing?.url ?? "");
+  // Sign in again: the saved URL, unless the server hid part of it ("***"), in which case it is typed again.
+  const [url, setUrl] = useState(editing?.url ?? (signIn?.url && !signIn.url.includes("***") ? signIn.url : ""));
+  const [kind, setKind] = useState<"token" | "oauth">(signIn ? "oauth" : "token");
+  const oauth = !editing && kind === "oauth";
+  const [clientId, setClientId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [scopes, setScopes] = useState("");
+  const [leaving, setLeaving] = useState(false);
   const [token, setToken] = useState<TokenPick>(editing ? (hadToken ? KEEP : "") : "");
   const [header, setHeader] = useState(saved?.[0] ?? "Authorization");
   const [bearer, setBearer] = useState(saved ? saved[1].bearer === true : true);
@@ -51,13 +78,13 @@ export function McpEndpointForm({ api, editing, onDone, onCancel, onSignedOut, o
   const [formError, setFormError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const refs = { name: useRef<HTMLInputElement>(null), url: useRef<HTMLInputElement>(null), header: useRef<HTMLInputElement>(null) };
+  const refs = { name: useRef<HTMLInputElement>(null), url: useRef<HTMLInputElement>(null), header: useRef<HTMLInputElement>(null), clientId: useRef<HTMLInputElement>(null) };
   const errorRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     let live = true;
     api.vaultList().then((v) => { if (live) setVault(v); }, (e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else if (live) setVault([]); });
-    (editing ? refs.url : refs.name).current?.focus();
+    (editing ? refs.url : signIn ? (url === "" ? refs.url : refs.clientId) : refs.name).current?.focus();
     return () => { live = false; };
     // Once, when the form opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -72,7 +99,7 @@ export function McpEndpointForm({ api, editing, onDone, onCancel, onSignedOut, o
 
   const show = (next: Partial<Record<Field, string>>, form?: string) => {
     setErrors(next); setFormError(form);
-    const first = (["name", "url", "header"] as const).find((f) => next[f]);
+    const first = (["name", "url", "header", "clientId"] as const).find((f) => next[f]);
     if (first ?? form) setFocusTo({ to: first ?? "error" });
   };
   // After the render that shows the message (a form error's <p> mounts only then), so it is read with what it is about.
@@ -96,6 +123,10 @@ export function McpEndpointForm({ api, editing, onDone, onCancel, onSignedOut, o
     if (code === "entry_not_found") return show({}, tr("connectors.err.entryGone"));
     if (code === "vault_unavailable" || code === "vault_closed") return show({}, tr("connectors.err.vault"));
     if (code === "not_workspace") return show({}, tr("connectors.endpoint.err.notWorkspace"));
+    if (code === "bad_endpoint") return show({}, tr("connectors.endpoint.err.badEndpoint"));
+    if (code === "bad_metadata") return show({ url: tr("connectors.endpoint.err.badMetadata") });
+    if (code === "needs_sign_in") return show({}, tr("connectors.endpoint.needsSignIn", { name: editing?.name ?? name.trim() }));
+    if (code === "bad_request" || code === "bad_body") return show({}, tr("connectors.endpoint.err.badRequest"));
     if (code === "connector_failed") {
       const reason = e instanceof ApiError ? e.extra?.failedReason : undefined;
       return show({}, reason ? tr(`connectors.failedCode.${reason}`) : tr("connectors.err.failed"));
@@ -114,8 +145,10 @@ export function McpEndpointForm({ api, editing, onDone, onCancel, onSignedOut, o
     if (!editing && !MCP_NAME_RE.test(name.trim())) next.name = tr("connectors.endpoint.err.badName");
     // On Edit an empty address keeps the one saved.
     if (!(editing && url.trim() === "") && !httpsUrlOk(url)) next.url = tr("connectors.endpoint.err.badUrl");
-    if (entryPicked && !HEADER_RE.test(header.trim())) next.header = tr("connectors.endpoint.err.badHeader");
+    if (!oauth && entryPicked && !HEADER_RE.test(header.trim())) next.header = tr("connectors.endpoint.err.badHeader");
+    if (oauth && clientId.trim() === "") next.clientId = tr("connectors.endpoint.err.clientId");
     if (Object.keys(next).length) { show(next); return; }
+    if (oauth) { await start(); return; }
     const auth: McpConnectorAuth | undefined = entryPicked
       ? { kind: "header", header: header.trim(), entry: token, ...(bearer ? { bearer: true } : {}) }
       : keeping ? undefined : { kind: "none" };
@@ -144,6 +177,24 @@ export function McpEndpointForm({ api, editing, onDone, onCancel, onSignedOut, o
     }
   };
 
+  const start = async () => {
+    busyRef.current = true; setBusy(true); setErrors({}); setFormError(undefined);
+    const words = scopes.trim().split(/\s+/).filter(Boolean);
+    try {
+      const to = await api.startMcpOAuth({ name: name.trim(), url: url.trim(), clientId: clientId.trim(),
+        ...(secret ? { clientSecretEntry: secret } : {}), ...(words.length ? { scopes: words } : {}) });
+      const state = new URL(to).searchParams.get("state");
+      if (!state) throw new Error("bad sign-in answer");
+      window.sessionStorage.setItem(MCP_OAUTH_KEY, JSON.stringify({ state, name: name.trim(), ...(signIn ? { again: true as const } : {}) } satisfies PendingOAuth));
+      // Stays busy: the page is going away.
+      setLeaving(true);
+      window.location.assign(to);
+    } catch (e) {
+      busyRef.current = false; setBusy(false);
+      refused(e);
+    }
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape" && !e.defaultPrevented && !busyRef.current) { e.preventDefault(); e.stopPropagation(); onCancel(); }
   };
@@ -151,10 +202,10 @@ export function McpEndpointForm({ api, editing, onDone, onCancel, onSignedOut, o
   const describedBy = (f: Field, hint?: string) => [hint, errors[f] ? `${id}-${f}-err` : undefined].filter(Boolean).join(" ") || undefined;
 
   return (
-    <form className="mcp-endpoint-form" data-testid="mcp-endpoint-form" data-mode={editing ? "edit" : "add"} noValidate
+    <form className="mcp-endpoint-form" data-testid="mcp-endpoint-form" data-mode={editing ? "edit" : signIn ? "sign-in" : "add"} noValidate
       aria-labelledby={`${id}-title`} onSubmit={(e) => void submit(e)} onKeyDown={onKeyDown}>
-      <h3 id={`${id}-title`}>{editing ? tr("connectors.endpoint.editHeading", { name: editing.name }) : tr("connectors.endpoint.addHeading")}</h3>
-      {editing ? null : (
+      <h3 id={`${id}-title`}>{editing ? tr("connectors.endpoint.editHeading", { name: editing.name }) : signIn ? tr("connectors.endpoint.signInHeading", { name: signIn.name }) : tr("connectors.endpoint.addHeading")}</h3>
+      {editing || signIn ? null : (
         <label className="vault-field">
           {tr("connectors.endpoint.name")}
           <input ref={refs.name} data-testid="mcp-endpoint-name" value={name} autoComplete="off" spellCheck={false} maxLength={32}
@@ -172,7 +223,47 @@ export function McpEndpointForm({ api, editing, onDone, onCancel, onSignedOut, o
         <span className="field-hint" id={`${id}-url-hint`}>{editing && !editing.url ? tr("connectors.endpoint.urlNow", { host: editing.host }) : tr("connectors.endpoint.urlHint")}</span>
         {err("url")}
       </label>
-      <label className="vault-field">
+      {editing || signIn ? null : (
+        <fieldset className="vault-field">
+          <legend>{tr("connectors.endpoint.authKind")}</legend>
+          <label className="check">
+            <input type="radio" name={`${id}-kind`} data-testid="mcp-endpoint-auth-token" checked={kind === "token"} onChange={() => setKind("token")} />
+            {tr("connectors.endpoint.authToken")}
+          </label>
+          <label className="check">
+            <input type="radio" name={`${id}-kind`} data-testid="mcp-endpoint-auth-oauth" checked={kind === "oauth"} onChange={() => setKind("oauth")} />
+            {tr("connectors.endpoint.authOAuth")}
+          </label>
+        </fieldset>
+      )}
+      {oauth ? (
+        <>
+          <label className="vault-field">
+            {tr("connectors.endpoint.clientId")}
+            <input ref={refs.clientId} data-testid="mcp-endpoint-client-id" value={clientId} autoComplete="off" spellCheck={false}
+              aria-invalid={errors.clientId ? true : undefined} aria-describedby={describedBy("clientId", `${id}-client-id-hint`)}
+              onChange={(e) => setClientId(e.target.value)} />
+            <span className="field-hint" id={`${id}-client-id-hint`}>{tr("connectors.endpoint.clientIdHint")}</span>
+            {err("clientId")}
+          </label>
+          <label className="vault-field">
+            {tr("connectors.endpoint.clientSecret")}
+            <select data-testid="mcp-endpoint-client-secret" value={secret} aria-describedby={`${id}-secret-hint`} onChange={(e) => setSecret(e.target.value)}>
+              <option value="">{tr("connectors.endpoint.noSecret")}</option>
+              {(vault ?? []).map((v) => <option key={v.id} value={v.id}>{`${v.service} (${v.account})`}</option>)}
+            </select>
+            <span className="field-hint" id={`${id}-secret-hint`}>{tr("connectors.endpoint.clientSecretHint")}</span>
+          </label>
+          <label className="vault-field">
+            {tr("connectors.endpoint.scopes")}
+            <input data-testid="mcp-endpoint-scopes" value={scopes} autoComplete="off" spellCheck={false} aria-describedby={`${id}-scopes-hint`}
+              onChange={(e) => setScopes(e.target.value)} />
+            <span className="field-hint" id={`${id}-scopes-hint`}>{tr("connectors.endpoint.scopesHint")}</span>
+          </label>
+          <p className="field-hint" id={`${id}-sign-in-hint`}>{tr("connectors.endpoint.signInHint")}</p>
+        </>
+      ) : null}
+      {oauth ? null : <label className="vault-field">
         {tr("connectors.endpoint.token")}
         <select data-testid="mcp-endpoint-token" value={newOrigin && token === KEEP ? "" : token} aria-describedby={`${id}-token-hint`}
           onChange={(e) => setToken(e.target.value)}>
@@ -183,8 +274,8 @@ export function McpEndpointForm({ api, editing, onDone, onCancel, onSignedOut, o
         <span className="field-hint" id={`${id}-token-hint`} data-testid="mcp-endpoint-token-hint">
           {newOrigin ? tr("connectors.endpoint.originDrops") : vault !== undefined && vault.length === 0 ? tr("connectors.noVault") : tr("connectors.endpoint.tokenHint")}
         </span>
-      </label>
-      {entryPicked ? (
+      </label>}
+      {!oauth && entryPicked ? (
         <>
           <label className="vault-field">
             {tr("connectors.endpoint.header")}
@@ -200,12 +291,12 @@ export function McpEndpointForm({ api, editing, onDone, onCancel, onSignedOut, o
       ) : null}
       {formError ? <p className="error" role="alert" tabIndex={-1} ref={errorRef} data-testid="mcp-endpoint-error">{formError}</p> : null}
       <div className="row">
-        <button type="submit" data-testid="mcp-endpoint-save" aria-disabled={busy}>
-          {busy ? tr("profile.saving") : editing ? tr("connectors.endpoint.saveEdit") : tr("connectors.endpoint.saveAdd")}
+        <button type="submit" data-testid="mcp-endpoint-save" aria-disabled={busy} aria-describedby={oauth ? `${id}-sign-in-hint` : undefined}>
+          {leaving ? tr("connectors.endpoint.leaving") : busy ? tr("profile.saving") : editing ? tr("connectors.endpoint.saveEdit") : oauth ? tr("connectors.endpoint.signIn") : tr("connectors.endpoint.saveAdd")}
         </button>
         <button type="button" data-testid="mcp-endpoint-cancel" aria-disabled={busy} onClick={() => { if (!busyRef.current) onCancel(); }}>{tr("common.cancel")}</button>
       </div>
-      <span role="status" className="sr-only">{busy ? tr("profile.saving") : ""}</span>
+      <span role="status" className="sr-only">{leaving ? tr("connectors.endpoint.leaving") : busy ? tr("profile.saving") : ""}</span>
     </form>
   );
 }
