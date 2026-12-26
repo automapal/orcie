@@ -2119,6 +2119,7 @@
  "connectors.failedCode.secret_refused": "服务器不接受这个密钥。检查密码库条目后再试一次。",
  "connectors.failedCode.http_error": "服务器返回了错误。请稍后再试。",
  "connectors.failedCode.too_large": "服务器的响应太大。",
+ "connectors.failedCode.private_address": "该连接器的地址是私有、本机或保留地址，在 Orcie 中添加的连接器无法访问。",
  "connectors.failedCode.not_json": "服务器的响应不是有效的 JSON。",
  "connectors.failedCode.no_answer": "服务器没有响应。确认它在运行后再试一次。",
  "connectors.failedCode.rpc_error": "服务器返回了 MCP 错误。请稍后再试。",
