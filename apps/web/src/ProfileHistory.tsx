@@ -149,8 +149,9 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
                     <span className="tag" data-testid="held-proposal-reason">{tr(p.reason === "member_input" ? "proposals.reason.member_input" : "proposals.reason.tainted")}</span>
                     <time dateTime={p.createdAt}>{when(p.createdAt)}</time>
                   </div>
+                  {/* #457 [automapal-orcie-fe-4]: every "View the change" reads the same; the row's head says which change it opens. */}
                   <details className="self-edit-details" onKeyDown={closeOnEscape}>
-                    <summary>{tr("profile.history.details")}</summary>
+                    <summary data-testid="held-proposal-details" aria-describedby={`${heldTitle}-${i}`}>{tr("profile.history.details")}</summary>
                     <div className="self-edit-diff">
                       <div><span>{tr("profile.history.before")}</span><pre data-testid="held-proposal-from">{p.from === null ? tr("profile.history.none") : p.from}</pre></div>
                       <div><span>{tr("profile.history.after")}</span><pre data-testid="held-proposal-to">{p.to === null ? tr("profile.history.none") : p.to}</pre></div>
@@ -180,7 +181,7 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
             <ul className="self-edit-list" data-testid="profile-version-list">
               {versions.map((v) => (
                 <li key={v.v} className="self-edit-row" data-testid="profile-version" data-v={v.v} data-by={v.by}>
-                  <div className="self-edit-head">
+                  <div className="self-edit-head" id={`${versionsTitle}-v${v.v}`}>
                     <b>{tr("profile.history.version", { v: v.v })}</b>
                     <span>{targetLabel(tr, v)}</span>
                     <span className="hint">{tr("profile.history.by", { by: tr(v.by === "agent" ? "profile.history.by.agent" : "profile.history.by.owner") })}</span>
@@ -188,7 +189,7 @@ export function ProfileHistory({ api, agentId, proposalChanges = 0, onSignedOut,
                     {v.revertOf !== undefined ? <span className="hint">{tr("profile.history.revertOf", { v: v.revertOf })}</span> : null}
                   </div>
                   <details className="self-edit-details" onKeyDown={closeOnEscape}>
-                    <summary>{tr("profile.history.details")}</summary>
+                    <summary data-testid="profile-version-details" aria-describedby={`${versionsTitle}-v${v.v}`}>{tr("profile.history.details")}</summary>
                     <div className="self-edit-diff">
                       <div><span>{tr("profile.history.before")}</span><pre data-testid="profile-version-from">{v.from === null ? tr("profile.history.none") : v.from}</pre></div>
                       <div><span>{tr("profile.history.after")}</span><pre data-testid="profile-version-to">{v.to === null ? tr("profile.history.none") : v.to}</pre></div>
