@@ -3127,6 +3127,8 @@
  "app.fullOwnerOnly.title": "Only a full owner can manage people.",
  "app.fullOwnerOnly.why": "Your owner role covers some agents, not the people on this Orcie. Ask a full owner to invite or change someone.",
  "app.fullOwnerOnly.home": "Go to Home",
+ "app.fullOwnerPage.title": "Only a full owner can open this page.",
+ "app.fullOwnerPage.why": "Your owner role covers some agents, not this whole Orcie. Ask a full owner if you need something here.",
  "app.ownerOnly.label": "Owner's page",
  "app.ownerOnly.title": "Only the owner can open this page.",
  "app.ownerOnly.why": "Ask the owner if you need something changed here.",
