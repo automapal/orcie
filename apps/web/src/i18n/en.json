@@ -196,6 +196,12 @@
  "composer.mention": "Mention an agent",
  "composer.hint": "{shift}+{enter} for a new line",
  "composer.send": "Send",
+ "composer.keys": "Enter sends. Shift+Enter for a new line.",
+ "composer.matches": {
+  "one": "{count} member matches. Up and down arrows to pick, Enter to insert.",
+  "other": "{count} members match. Up and down arrows to pick, Enter to insert."
+ },
+ "composer.noMatch": "No member matches",
  "composer.left": {
   "one": "{count} character left",
   "other": "{count} characters left"

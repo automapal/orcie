@@ -191,6 +191,11 @@
  "composer.mention": "提及智能体",
  "composer.hint": "{shift}+{enter} 换行",
  "composer.send": "发送",
+ "composer.keys": "按 Enter 发送，按 Shift+Enter 换行。",
+ "composer.matches": {
+  "other": "{count} 个成员匹配。用上下方向键选择，按 Enter 插入。"
+ },
+ "composer.noMatch": "没有匹配的成员",
  "composer.left": {
   "other": "还可以输入 {count} 个字符"
  },
