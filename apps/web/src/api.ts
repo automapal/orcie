@@ -309,6 +309,9 @@ export const DOWNLOAD_CAP_FALLBACK_MB = 10240;
 /** #279 [automapal-orcie-frontend]: one agent a member manages, as GET /api/org gives it. */
 export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string }
 
+/** #1444: one notification channel as GET /api/me/notifications lists it. */
+export interface NotificationChannel { id: string; label: string; on: boolean }
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
@@ -1521,6 +1524,17 @@ export class Api {
   async saveLocale(locale: "en" | "zh-CN"): Promise<void> {
     if (locale !== "en" && locale !== "zh-CN") throw new Error("invalid locale");
     await this.call("PATCH", "/api/me", { locale });
+  }
+  /** #1444 [automapal-orcie-frontend]: this person's notification channels (GET /api/me/notifications), each on or off. */
+  async notificationChannels(): Promise<NotificationChannel[]> {
+    const r = await this.call<{ channels?: unknown }>("GET", "/api/me/notifications");
+    return (Array.isArray(r.channels) ? r.channels : []).filter((c): c is NotificationChannel =>
+      typeof c === "object" && c !== null && typeof (c as NotificationChannel).id === "string" && typeof (c as NotificationChannel).label === "string" && typeof (c as NotificationChannel).on === "boolean");
+  }
+  /** #1444: turn one channel on or off (PUT /api/me/notifications/:id {on}); the server's answer is what is kept. */
+  async setNotificationChannel(id: string, on: boolean): Promise<boolean> {
+    const r = await this.call<{ on?: unknown }>("PUT", `/api/me/notifications/${encodeURIComponent(id)}`, { on });
+    return typeof r.on === "boolean" ? r.on : on;
   }
   async signInWithPassword(email: string, password: string): Promise<void> {
     await this.publicPost("/api/auth/password", { email, password });

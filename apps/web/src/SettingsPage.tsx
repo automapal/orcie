@@ -15,6 +15,7 @@ import { SkillsSettingsSection } from "./SkillsSettingsSection";
 import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
+import { NotificationsSection } from "./NotificationsSection";
 import { SharedNameSection } from "./SharedNameSection";
 import { DoctorSection } from "./Doctor";
 import { UsageSection } from "./UsageSection";
@@ -177,6 +178,7 @@ export function SettingsPage({ scoped = false, account = {}, api, invites = fals
           : <p className="admin-sub" data-testid="google-status">{rich(tr("settings.google.notSetUp"), { cmd: <code>{SIGNIN_CMD}</code>, cmd2: <code>{SIGNIN_CMD_LOCAL}</code>, cmd3: <code>{serverForm(SIGNIN_CMD)}</code> })}<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>{tr("settings.google.toCloud")}</button></p>}
       </>}
     </>,
+    notifications: () => <NotificationsSection api={api} onSignedOut={onSignedOut} />,
     providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} providerSetup={providerSetup} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
     agents: () => <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />,
     skills: () => <SkillsSettingsSection api={api} onSignedOut={onSignedOut} onSetUpTwoFactor={onSetUpTwoFactor} />,
