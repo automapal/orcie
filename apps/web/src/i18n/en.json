@@ -2598,6 +2598,8 @@
  "audit.tab.calls": "Tool calls",
  "audit.lead": "Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, and tool calls the platform refused. Newest first.",
  "audit.show": "Show",
+ "audit.leadScoped": "What happened to the agents you look after: changes, hiring, rooms, browser and tool calls the platform refused. Newest first. Rows about people, the vault and the whole install are for full owners.",
+ "audit.closed": "The audit log isn't open to you on this server. A full owner can read it.",
  "audit.empty": "Nothing recorded here yet.",
  "audit.shown": {
   "one": "{count} entry shown",
