@@ -73,7 +73,7 @@ describe("1317 decision 6: Audit for a scoped owner", () => {
   });
 
   it("hides people, invite, secret, vault and install-wide kinds", () => {
-    for (const k of ["person.signed_in", "session.revoked", "2fa.passed", "google.linked", "signin.failed", "vault.grants", "invite.created", "access.approved", "password.set", "owner.demoted", "settings.google_client", "pause.on", "member_dm.granted", "secret.read", "external.token_set", "external.link_code"]) expect(scopedRow({ kind: k, agentId: "w1" })).toBe(false);
+    for (const k of ["person.signed_in", "session.revoked", "2fa.passed", "google.linked", "signin.failed", "vault.grants", "invite.created", "access.approved", "password.set", "owner.demoted", "settings.google_client", "pause.on", "member_dm.granted", "secret.read", "external.token_set", "external.link_code", "codehost.use", "codehost.check"]) expect(scopedRow({ kind: k, agentId: "w1" })).toBe(false);
     for (const k of ["agent.restarted", "hr.hired", "room.updated", "tool.refused", "browser.download_saved", "model.call", "external.message"]) expect(scopedRow({ kind: k, agentId: "w1" })).toBe(true);
     expect(scopedRow({ kind: "agent.restarted" })).toBe(false); // a row about no agent is install-wide
   });

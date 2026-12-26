@@ -33,8 +33,8 @@ export const AUDIT_AREAS: readonly { id: string; label: TKey }[] = [
  * secrets, the vault and install-wide events stay hidden, so their filters are not offered and such a row is never shown.
  */
 export const SCOPED_HIDDEN_AREAS: ReadonlySet<string> = new Set(["person.", "session.", "2fa.", "google."]);
-// The same prefixes the server leaves out for a scoped owner (#1351's SCOPED_AUDIT_HIDDEN), plus Google sign-in and install-wide kinds.
-const SCOPED_HIDDEN_KINDS = /^(?:(?:person|session|2fa|google|signin|vault|invite|access|password|owner|settings|pause|member_dm|grant|member)\.|secret|external\.(?:token_|link_code))/;
+// The same prefixes the server leaves out for a scoped owner (#1351's SCOPED_AUDIT_HIDDEN, with #1359's codehost.), plus Google sign-in and install-wide kinds.
+const SCOPED_HIDDEN_KINDS = /^(?:(?:person|session|2fa|google|signin|vault|invite|access|password|owner|settings|pause|member_dm|grant|member|codehost)\.|secret|external\.(?:token_|link_code))/;
 /** A row a scoped owner may read: about an agent (install-wide rows name none), and not about people, sign-in, secrets or the vault. */
 export function scopedRow(e: { kind: string; agentId?: string | null }): boolean { return !!e.agentId && !SCOPED_HIDDEN_KINDS.test(e.kind); }
 
