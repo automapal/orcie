@@ -1,7 +1,7 @@
 // The org chart page (web-ui-parity U3). Layout and wording adapted from the earlier Orcie web UI (D38): plain JSX,
 // CSS classes only (no inline styles, no innerHTML), so it stays within the CSP. The owner sets an agent's team,
 // manager and responsibilities with Edit on its card (PATCH /api/agents/:id {org}).
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useFocusOnOpen } from "./focusOnOpen";
 import { ApiError, type ManagerConfirmView } from "./api";
 import { Avatar } from "./Avatar";
@@ -225,16 +225,21 @@ function Node({ node, onOpen, onEdit, menuFor, parentTeam }: { node: OrgNode<Org
   const showTeam = node.team && node.team !== parentTeam;
   const sub = [a.profile?.role, showTeam ? tr("org.teamOf", { team: node.team }) : undefined].filter(Boolean).join(" · ");
   const resp = str(a.org?.responsibilities);
+  const noDm = !a.dmId && !a.person;
+  const nodeId = useId();
   return (
     <li>
       <span className="onode-card">
-        <button type="button" className="onode" data-testid="org-node" data-id={a.id} onClick={() => onOpen(a.dmId)}
-          title={resp || tr("org.openDm", { name: a.name })}>
+        {/* #279 nit [automapal-orcie-frontend]: an agent with no chat for you (a member's agent with no DM yet) says so and opens nothing. */}
+        <button type="button" className="onode" data-testid="org-node" data-id={a.id} onClick={() => { if (!noDm) onOpen(a.dmId); }}
+          aria-disabled={noDm || undefined} aria-describedby={noDm ? `${nodeId}-nodm` : undefined}
+          title={resp || (noDm ? tr("org.noDm", { name: a.name }) : tr("org.openDm", { name: a.name }))}>
           <Avatar name={a.name} size="sm" status={status} />
           <span className="onode-text">
             <b>{a.name}</b>
             {sub ? <small>{sub}</small> : null}
             {a.role === "hr" ? <span className="onode-tag" data-testid="org-tag">{tr("org.hr")}</span> : null}
+            {noDm ? <small id={`${nodeId}-nodm`} data-testid="org-nodm">{tr("org.noDm", { name: a.name })}</small> : null}
           </span>
         </button>
         {onEdit || menuFor ? (

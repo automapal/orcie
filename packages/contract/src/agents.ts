@@ -228,6 +228,11 @@ export interface UpdateAgentBody {
   readonly org?: Partial<AgentOrg>;
   /** D125 (proposed): with `org.managerPerson`, the agent ids from the 409 `manager_confirm` list the owner confirmed. */
   readonly confirmAgents?: readonly string[];
+  /**
+   * D153: with an `org` change that puts agents in a scoped owner's reach, the agent ids from the 409 `scope_confirm` list the
+   * owner confirmed (ScopeConfirm in people.ts). Separate from `confirmAgents`, so one change can carry both.
+   */
+  readonly confirmScope?: readonly string[];
   readonly web?: boolean;
   /** See AgentView.browser. `{browser: true}` needs `web` on (or `web: true` in the same body). */
   readonly browser?: boolean;

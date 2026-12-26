@@ -205,6 +205,10 @@ function isMemberDmOf(c: { readonly kind: string; readonly id: string; readonly 
  * #279 [automapal-orcie-frontend]: the member's agents (GET /api/org, which is exactly whose browser they may open, per the
  * #1780 server contract) that are in this conversation: the agent of their DM, or the agents of a room.
  */
+/** #279 [automapal-orcie-frontend]: forget the member browser probes that missed, so they are asked again (the same map if none did). */
+function dropMisses(m: Readonly<Record<string, boolean>>): Readonly<Record<string, boolean>> {
+  return Object.values(m).includes(false) ? Object.fromEntries(Object.entries(m).filter(([, ok]) => ok)) : m;
+}
 export function memberBrowserCandidates(managed: readonly ManagedOrgAgent[], selected: { readonly kind: string; readonly id: string; readonly memberIds?: readonly string[]; readonly agents?: readonly { readonly id?: string }[] } | undefined): { id: string; name: string }[] {
   if (!selected) return [];
   const here = (id: string) => selected.kind === "member-dm" ? isMemberDmOf(selected, id)
@@ -896,6 +900,15 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     }
     return () => { gone = true; };
   }, [memberProbe, api]);
+  // #279 nit [automapal-orcie-frontend]: a miss (no browser yet, or no access yet) isn't final: it is asked again when the open
+  // conversation changes, and every 30 s (with polling on) while one of this conversation's agents still has none.
+  useEffect(() => { setMemberBrowser(dropMisses); }, [selected?.id]);
+  const memberMiss = memberCandidates.some((a) => memberBrowser[a.id] === false);
+  useEffect(() => {
+    if (!memberMiss || pollMs <= 0) return;
+    const t = setInterval(() => setMemberBrowser(dropMisses), Math.max(30_000, pollMs));
+    return () => clearInterval(t);
+  }, [memberMiss, pollMs]);
   const browserAgents: readonly { id: string; name: string }[] = useMemo(() => {
     if (!browserOk || !selected) return [];
     if (!isOwner) return memberCandidates.filter((a) => memberBrowser[a.id] === true);
@@ -1228,6 +1241,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       setConversations(await api.conversations());
       setPanel("none");
       openById(r.id);
+      // #276 [automapal-orcie-frontend]: the form goes with its Create button, so focus goes on to the new room's message box.
+      focusAfterHire("#message-box");
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
   function open(c: ConversationView) {
@@ -1712,6 +1727,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerAccountId: openAgent.providerAccountId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: openAgent.browser, noSharedRooms: openAgent.sharedRooms === false }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
+              member={!isOwner} readOnly={!isOwner && (canSend === false || (canSend !== true && refusedToPost.current))}
               onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
             {isOwner && openAgent?.host ? <HostAgentBar key={`host-${openAgent.id}`} host={openAgent.host} onSignedOut={goSignedOut}
               onRestart={async () => { await api.restartAgent(openAgent.id); await loadAgentsRef.current(); }}
