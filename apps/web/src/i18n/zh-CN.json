@@ -545,6 +545,7 @@
  "side.audit.hint": "每次更改和每次工具调用，最新的在前",
  "side.settings": "设置",
  "side.settings.hint": "AI 服务商、你的账户和其他 Orcie",
+ "side.settings.memberHint": "开启或关闭你的通知",
  "side.twofa.hint": "建议：用身份验证器应用保护你的账户",
  "side.noMatches": "没有匹配项",
  "side.addExternal": "+ 添加外部智能体",
