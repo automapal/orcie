@@ -41,7 +41,8 @@ export const AGENT_LIMIT_DEFAULTS = { dailyTokens: 5_000_000, dailyActions: 1_00
 export const AGENT_LIMIT_BOUNDS = { tokensMin: 1_000, tokensMax: 100_000_000, actionsMin: 1, actionsMax: 100_000 } as const;
 
 /**
- * GET /api/agents/:id/limits, owner only (2FA-passed session). `dailyTokens` and `dailyActions` are the owner's own values, null
+ * GET /api/agents/:id/limits, owner only (2FA-passed session), and a D125 manager for an agent they manage (#1317; a manager's PUT
+ * limits or autonomy may only lower them, else 403 only_lower). `dailyTokens` and `dailyActions` are the owner's own values, null
  * when the default applies. Usage is for the current UTC day; `resetsAt` is the next 00:00 UTC. `overLimit` says which limit
  * stops the agent now (absent when none does).
  */
