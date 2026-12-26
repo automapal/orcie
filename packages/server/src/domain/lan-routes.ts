@@ -139,6 +139,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "POST /api/mcp-connectors/:name/refresh",
   "POST /api/mcp-connectors",
   "PATCH /api/mcp-connectors/:name",
+  "POST /api/mcp-connectors/openapi/parse",
   "PUT /api/settings/mcp-allow-private",
   "DELETE /api/local/mcp/:server",
   "POST /api/mcp-oauth/start",
