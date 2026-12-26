@@ -22,11 +22,13 @@ export const FILTER_FROM = 8;
  * aria-activedescendant, and Enter ticks it. Escape calls `onClose` (if given) and goes no further. The rows stay native
  * checkboxes rather than role=option: the fold buttons can't live inside a listbox, and the checkboxes keep their own state.
  */
-export function AgentPicker({ agents, checked, onToggle, disabled = false, testId, idPrefix, onClose }: {
+export function AgentPicker({ agents, checked, onToggle, disabled = false, testId, idPrefix, onClose, describedBy }: {
   agents: readonly PickableAgent[]; checked: (id: string) => boolean; onToggle: (id: string) => void;
   disabled?: boolean; testId: string; idPrefix: string;
   /** Escape inside the picker: close just the picker (the caller puts focus back on its opener). */
   onClose?: (() => void) | undefined;
+  /** #448 [automapal-orcie-fe-4]: ids that describe an agent's checkbox (the caller's error when that agent's change failed). */
+  describedBy?: ((id: string) => string | undefined) | undefined;
 }) {
   const tr = useT();
   const base = useId();
@@ -87,8 +89,9 @@ export function AgentPicker({ agents, checked, onToggle, disabled = false, testI
       <OrgTreeList id={listId} items={withPeople(shown)} scope={idPrefix} filtering={needle !== ""} keepOpen={ticked} renderItem={(it) => { if (it.kind !== "agent") return <span>{it.name}</span>; const a = it.agent; return (
         <label className={`pop-row pick-agent${filtered && live === a.id ? " is-active" : ""}`}>
           <input type="checkbox" id={optId(a.id)} data-testid={testId} data-agent={a.id} aria-label={a.name} checked={checked(a.id)}
-            // #245 [automapal-orcie-fe]: the role is said after the name, so two agents with one name can be told apart
-            aria-describedby={a.role ? `${base}role-${a.id}` : undefined} aria-disabled={disabled || undefined} onChange={() => toggle(a.id)} />
+            // #245 [automapal-orcie-fe]: the role is said after the name, so two agents with one name can be told apart.
+            // [automapal-orcie-fe-4] the caller's lines about that agent (describedBy) follow the role.
+            aria-describedby={[a.role ? `${base}role-${a.id}` : undefined, describedBy?.(a.id)].filter(Boolean).join(" ") || undefined} aria-disabled={disabled || undefined} onChange={() => toggle(a.id)} />
           <Avatar name={a.name} size="sm" status={uiStatus(a.status)} />
           <span className="grow">{a.name}{a.role ? <span className="pick-role" id={`${base}role-${a.id}`}> {a.role}</span> : null}</span>
         </label>
