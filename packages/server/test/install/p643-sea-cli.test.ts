@@ -3,7 +3,7 @@
 // the watchdog) pass `__entry <name>` to process.execPath when that is the binary. The binary itself is built and run by
 // tools/test-build-sea.sh; this checks the pieces that decide what it runs. Step 3: the server-install part (serverPlan), the web
 // UI it writes to a cache folder (webCacheDir, extractWeb) and host agents' hooks (`__hook`).
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -69,6 +69,22 @@ describe("autostart's launcher in the binary", () => {
       writeFileSync(wrapper, `exec "${bin}" "$@"\n`);
       expect(launcherFrom({ ORCIE_LAUNCHER: wrapper }, "/r", "linux", bin)).toBe(bin);
       expect(launcherFrom({ ORCIE_LAUNCHER: join(d, "missing") }, "/r", "linux", bin)).toBe(bin);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+  it("finds the wrapper through a symlink in the install path, since process.execPath is resolved", () => {
+    const d = mkdtempSync(join(tmpdir(), "orcie-launcher-"));
+    try {
+      const real = join(d, "real"), link = join(d, "link");
+      mkdirSync(join(real, "releases/9.9.9"), { recursive: true });
+      writeFileSync(join(real, "releases/9.9.9/orcie"), "");
+      symlinkSync(real, link);
+      // install.sh writes $dest as given (through the link); the running binary is the resolved path.
+      const wrapper = join(link, "orcie"), bin = realpathSync(join(real, "releases/9.9.9/orcie"));
+      writeFileSync(wrapper, `#!/bin/sh\nexec "${join(link, "releases/9.9.9/orcie")}" "$@"\n`);
+      expect(launcherFrom({ ORCIE_LAUNCHER: wrapper }, "/r", "linux", bin)).toBe(wrapper);
+      // Another release through the same link is still not this binary.
+      writeFileSync(wrapper, `#!/bin/sh\nexec "${join(link, "releases/1.0.0/orcie")}" "$@"\n`);
+      expect(launcherFrom({ ORCIE_LAUNCHER: wrapper }, "/r", "linux", bin)).toBe(bin);
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
   it("is unchanged out of the binary", () => {
