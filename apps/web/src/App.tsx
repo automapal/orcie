@@ -39,7 +39,7 @@ import { memberDmOwnersLine } from "./Sidebar";
 import { ManagedControls } from "./ManagedControls";
 import { HireForm, type HostHire, type HostLinkHire } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
-import { NeedsPage } from "./NeedsPage";
+import { MEMBER_KINDS, NeedsPage } from "./NeedsPage";
 import { AgentsOverview } from "./AgentsOverview";
 import { TasksPage } from "./TasksPage";
 import { BrowserPanel } from "./browser/BrowserPanel";
@@ -266,11 +266,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // D125: a member who manages agents may add them to rooms they post in. Read once per session (and after an add); empty for anyone else.
   // #279 [automapal-orcie-frontend]: read again each time a member opens the org chart, which draws the same list.
   const [managed, setManaged] = useState<readonly ManagedOrgAgent[]>([]);
+  // #1317 [automapal-orcie-fe-3]: whether that list has been read, so a manager opening /needs isn't told it is the owner's page first.
+  const [managedRead, setManagedRead] = useState(false);
   const memberOrgOpen = !isOwner && location.kind === "org";
   useEffect(() => {
     if (isOwner) return;
     let live = true;
-    Promise.resolve().then(() => api.managedOrg()).then((l) => { if (live && Array.isArray(l)) setManaged(l); }, () => undefined);
+    Promise.resolve().then(() => api.managedOrg()).then((l) => { if (live && Array.isArray(l)) setManaged(l); }, () => undefined).finally(() => { if (live) setManagedRead(true); });
     return () => { live = false; };
   }, [api, isOwner, memberOrgOpen]);
   // #467 [automapal-orcie-fe-4]: a 403 cannot_send on a manager's Stop, Pause or Resume shows every managed agent as read-only,
@@ -282,7 +284,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [orgPeople, setOrgPeople] = useState<readonly OrgPerson[]>([]);
   // D153: every person's name by id, so a scope confirm can say who gains the agents (an owner is not in orgPeople).
   const [ownerNames, setOwnerNames] = useState<ReadonlyMap<string, string>>(new Map());
-  const orgPeopleWanted = (location.kind === "org" || panel === "profile") && isOwner; // D125: the profile panel names the manager who wrote a field
+  // D125: the profile panel names the manager who wrote a field. #1317 [automapal-orcie-fe-3]: so does an answer on Needs you.
+  const orgPeopleWanted = (location.kind === "org" || panel === "profile" || location.kind === "needs") && isOwner;
   useEffect(() => { if (orgPeopleWanted) void loadOrgPeople(); }, [orgPeopleWanted]); // eslint-disable-line react-hooks/exhaustive-deps
   const [, bump] = useState(0);
   // The plan window can step aside for HR's chat (on a phone it covers the screen) and come back with its draft intact.
@@ -339,6 +342,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [ownerPages, setOwnerPages] = useState(false);
   // D153: an owner with a scope gets 403 full_owner_only from People; Usage (Settings) and Activity (Agents) still open for them.
   const [scopedOwner, setScopedOwner] = useState(false);
+  // QA-1 [automapal-orcie-frontend]: whether that People check has answered (either way). Audit waits for it, so a scoped
+  // owner never sees the full owner's page while it is out.
+  const [ownerKnown, setOwnerKnown] = useState(false);
   // U10: Attach shows once this server stores files (the route answers 501 until then).
   const [filesOk, setFilesOk] = useState(false);
   const [requestsOk, setRequestsOk] = useState(false); // GET /api/session features.requests
@@ -381,6 +387,22 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }, [api, isOwner, ownerPages]);
   // U6: the Needs you bell. Read at load (owner); the `request` event keeps it current; the page reports what it read.
   const [needsCount, setNeedsCount] = useState(0);
+  // #1317 [automapal-orcie-fe-3]: a manager answers their agents' decision, input and fyi requests on Needs you. The stream sends
+  // members no `request` events, so the bell is read at load and every minute (and after a resync), and `memberNeedsTick` makes an
+  // open Needs you page read its list again on the same beat.
+  const memberNeeds = !isOwner && requestsOk && managed.length > 0;
+  const [memberNeedsTick, setMemberNeedsTick] = useState(0);
+  useEffect(() => {
+    if (!memberNeeds) return;
+    const t = window.setInterval(() => setMemberNeedsTick((n) => n + 1), 60_000);
+    return () => window.clearInterval(t);
+  }, [memberNeeds]);
+  useEffect(() => {
+    if (!memberNeeds) return;
+    let live = true;
+    Promise.resolve().then(() => api.requests({ state: "open" })).then((r) => { if (live) setNeedsCount(r.requests.filter((q) => MEMBER_KINDS.has(q.kind)).length); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [api, memberNeeds, memberNeedsTick, state.needsResync]);
   // D78: people waiting to be let in. They count on the same bell. The Needs you page reads and reports the list.
   const [accessCount, setAccessCount] = useState(0);
   useEffect(() => { if (state.access) setAccessCount(state.access.waiting); }, [state.access]);
@@ -532,7 +554,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         void loadAgents();
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
         setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan); setTailscaleOk(features.tailscale); setSharedAgentsOk(features.sharedAgents); drainOk.current = features.drain;
-        if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch((e: unknown) => { if (live && e instanceof ApiError && e.status === 403 && e.code === "full_owner_only") setScopedOwner(true); }); }
+        if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch((e: unknown) => { if (live && e instanceof ApiError && e.status === 403 && e.code === "full_owner_only") setScopedOwner(true); }).finally(() => { if (live) setOwnerKnown(true); }); }
         if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) takeProviders(ps); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
         if (isOwner && features.drain) { Promise.resolve().then(() => api.drainStatus()).then((d) => { if (live && !drainEventSeen.current) setDrain(d); }).catch(() => undefined); }
@@ -1351,7 +1373,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // #265 [automapal-orcie-frontend]: a member at an owner's page (People, Settings, Passwords, the org chart...) got a blank pane,
   // or an empty org chart; say it is the owner's page and offer the first room they have.
   // #279 [automapal-orcie-frontend]: except the org chart, which shows a member the agents that report to them (GET /api/org).
-  const memberOwnerPage = !isOwner && OWNER_PAGES.has(location.kind) && location.kind !== "org";
+  // #1317 [automapal-orcie-fe-3]: and Needs you, for a manager (or while it isn't known yet whether they manage any agent).
+  const memberOwnerPage = !isOwner && OWNER_PAGES.has(location.kind) && location.kind !== "org"
+    && !(location.kind === "needs" && requestsOk && (memberNeeds || !managedRead));
   const linkParam = page === "settings" ? new URLSearchParams(window.location.search).get("link") : null;
   const linkPending = linkParam === "pending";
   const linkFailed = linkParam === "failed";
@@ -1597,7 +1621,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         }}>{tr("app.skipToComposer")}</a>
       </nav> : null}
       <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && (ownerPages || scopedOwner) ? openPage : undefined} noPeople={scopedOwner && !ownerPages} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && (ownerPages || scopedOwner) ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && (ownerPages || scopedOwner) ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
-        onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
+        onOpenNeeds={(isOwner && ownerPages && requestsOk) || memberNeeds ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined}
@@ -1669,12 +1693,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && agentsOpen && isOwner ? <AgentsOverview api={api} agents={allAgents} onSet={setResources} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} onAddPassword={(r) => { openPasswords(); setPasswordAsk(r); }} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} changes={state.needs?.changes ?? 0} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount} noticesChanges={state.notices?.changes ?? 0} onNoticesCount={setNoticesCount} invitesChanges={state.invites?.changes ?? 0} roomPendingChanges={state.roomPending?.changes ?? 0} onInvitesCount={invitesOk ? setInvitesCount : undefined} onRoomRequestsCount={invitesOk ? setRoomReqCount : undefined}
-          onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}
+          onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} viewer={{ personName: (id) => ownerNames.get(id) }} /> : null}
+        {panel === "none" && needsOpen && memberNeeds ? <NeedsPage api={api} agents={[...managed, ...allAgents.filter((a) => !managed.some((m) => m.id === a.id))].map((a) => ({ id: a.id, name: a.name }))}
+          changes={memberNeedsTick} onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount}
+          viewer={{ member: true, meId: api.personId, canOpen: (id) => conversations.some((c) => c.id === id), readOnly: canSend === false }} /> : null}
         {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label={tr("needs.title")}>
           {/* #470 [automapal-orcie-fe-4]: Back beside the heading, not in it. */}
           <div className="page-head"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label={tr("gs.back")}>‹</button><h1>{tr("needs.title")}</h1></div>
           <p className="admin-sub" data-testid="needs-off">{tr("app.needsOff")}</p></section> : null}
-        {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} scoped={scopedOwner && !ownerPages} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={() => { goHome(); focusAfterBack({ testid: "open-audit" }); }}
+        {panel === "none" && auditOpen && isOwner && !ownerKnown ? <section className="admin audit-page" data-testid="audit-page" aria-busy="true" aria-label={tr("audit.title")}><p className="admin-note" data-testid="audit-owner-wait">{tr("common.loading")}</p></section> : null}
+        {panel === "none" && auditOpen && isOwner && ownerKnown ? <AuditPage api={api} scoped={scopedOwner && !ownerPages} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={() => { goHome(); focusAfterBack({ testid: "open-audit" }); }}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
@@ -1696,6 +1724,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               <h1 data-testid="owner-only-page">{tr("app.ownerOnly.title")}</h1>
               <p className="admin-sub">{tr("app.ownerOnly.why")}</p>
               {firstMemberRoom ? <button type="button" className="primary" data-testid="owner-only-first-room" onClick={() => open(firstMemberRoom)}>{tr("app.openRoom", { title: firstMemberRoom.title })}</button> : null}
+            </div>
+          </section>
+        ) : null}
+        {/* #484 [automapal-orcie-fe-4]: a scoped owner at People got a blank pane; say only a full owner manages people. */}
+        {panel === "none" && page === "people" && isOwner && scopedOwner ? (
+          <section className="admin unknown-page" aria-label={tr("app.fullOwnerOnly.label")}>
+            <div className="admin-note unknown-card">
+              <h1 data-testid="full-owner-only-page">{tr("app.fullOwnerOnly.title")}</h1>
+              <p className="admin-sub">{tr("app.fullOwnerOnly.why")}</p>
+              <button type="button" data-testid="full-owner-only-home" onClick={goHome}>{tr("app.fullOwnerOnly.home")}</button>
             </div>
           </section>
         ) : null}

@@ -1453,6 +1453,8 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .vault-account, .vault-site { overflow-wrap: anywhere; }
 a.vault-site { color: var(--accent); }
 .vault-who { margin: 0; }
+/* #1704: allow anyway doesn't cover a sudo agent the token reaches, so the token is refused to it: warn text, not admin-sub grey. */
+.vault-warn { margin: 0; color: var(--warn-text); font-weight: 600; }
 .vault-actions button { min-height: 32px; }
 .vault-form, .vault-share { padding-top: 4px; }
 .vault-field { display: grid; gap: 4px; font-size: 13px; font-weight: 500; }

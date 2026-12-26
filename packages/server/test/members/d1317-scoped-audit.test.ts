@@ -97,6 +97,19 @@ describe("#1317 decision 6: the audit log for a scoped owner", () => {
     expect((await rows(max, "?kind=invite.")).length).toBe(0);
   });
 
+  // [automapal-orcie-be] #1351 QA-1: a scoped owner sees their agent's password request was answered, but not by which vault entry.
+  it("a scoped owner reads request.answered without the vault entry id; a full owner keeps it", async () => {
+    const w = await world();
+    const max = await scopedOwner(w.owner, [w.mine]);
+    const log = openSqliteAudit(dir, "default");
+    log.record({ kind: "request.answered", agentId: w.mine, detail: "#7 password saved vlt_SecretEntry42" }, new Date());
+    log.record({ kind: "request.answered", agentId: w.mine, detail: "#8 decision" }, new Date());
+    log.close();
+    expect((await rows(w.owner, "?kind=request.answered")).map((e) => e.detail)).toEqual(["#8 decision", "#7 password saved vlt_SecretEntry42"]);
+    expect((await rows(max, "?kind=request.answered")).map((e) => e.detail)).toEqual(["#8 decision", "#7 password saved"]);
+    expect(JSON.stringify(await rows(max, "?limit=500"))).not.toContain("vlt_SecretEntry42");
+  });
+
   // [automapal-orcie-be-4] codehost.use rows are tagged with the agent but name a vault entry id, the host, repo path, access and
   // sudo of a code-host token: vault detail a scoped owner whose vault scope leaves that entry out must not read.
   it("a scoped owner does not read codehost rows about a code-host token outside their vault scope", async () => {

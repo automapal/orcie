@@ -82,6 +82,11 @@ export interface RequestView {
   readonly snoozedUntil?: string;
   readonly answer?: RequestAnswer;
   readonly answeredAt?: string;
+  /**
+   * #1317: set when a D125 manager answered for an agent they manage (decision, input or fyi only), to that member's person id.
+   * The agent's own view (check_request) shows only `answeredByMember: true`, so a member's answer never reads as the owner's.
+   */
+  readonly answeredByMember?: string;
   /** approval answered "approve": whether the agent has used the grant, and when the unused grant expires. */
   readonly grant?: { readonly used: boolean; readonly expiresAt: string };
 }

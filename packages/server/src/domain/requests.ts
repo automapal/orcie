@@ -136,11 +136,14 @@ export const openOrder = (a: RequestView, b: RequestView) => urgencyRank(a.urgen
  * so "option 2" and answer.option never disagree.
  * [automapal-orcie-be]
  */
-export function agentRequestView(r: RequestView): Omit<RequestView, "answer"> & { readonly answer?: { readonly option: number; readonly label?: string } | { readonly text: string } } {
+export function agentRequestView(r: RequestView): Omit<RequestView, "answer" | "answeredByMember"> & { readonly answer?: { readonly option: number; readonly label?: string } | { readonly text: string }; readonly answeredByMember?: true } {
+  // #1317: a manager's answer says so, without the person's id, so the agent never takes it for the owner's.
+  const { answeredByMember, ...rest } = r;
+  const base = answeredByMember !== undefined ? { ...rest, answeredByMember: true as const } : rest;
   const a = r.answer;
-  if (!a || !("option" in a)) return r;
+  if (!a || !("option" in a)) return base;
   const label = r.kind === "approval" ? APPROVAL_OPTIONS[a.option] : r.options?.[a.option];
-  return { ...r, answer: { option: a.option + 1, ...(label !== undefined ? { label } : {}) } };
+  return { ...base, answer: { option: a.option + 1, ...(label !== undefined ? { label } : {}) } };
 }
 
 /**

@@ -38,7 +38,9 @@ describe("who gets a code-host entry (D66)", () => {
     const a = { id: "dev-ada", name: "dev-ada" };
     expect(pickCodeHostEntry([byPrefix, byId], a)).toBe(byId);
     expect(pickCodeHostEntry([byPrefix], a)).toBe(byPrefix);
-    expect(pickCodeHostEntry([byPrefix, view({ id: "v_other0000000", grantPrefixes: ["d"] })], a)).toBe("ambiguous");
+    // #1264 [automapal-orcie-be-4]: by prefix, the more specific grant wins ("dev" over "d"); prefixes as long tie.
+    expect(pickCodeHostEntry([byPrefix, view({ id: "v_other0000000", grantPrefixes: ["d"] })], a)).toBe(byPrefix);
+    expect(pickCodeHostEntry([byPrefix, view({ id: "v_other0000000", grantPrefixes: ["DEV"] })], a)).toBe("ambiguous");
     expect(pickCodeHostEntry([byId, view({ id: "v_other0000000", grantedTo: ["dev-ada"] })], a)).toBe("ambiguous");
     expect(pickCodeHostEntry([], a)).toBeUndefined();
   });
