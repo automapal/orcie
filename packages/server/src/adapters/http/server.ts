@@ -157,7 +157,7 @@ import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteDownloads } from "../sqlite-downloads.js";
 import { openSqliteSkills } from "../sqlite-skills.js";
 import { openSqliteMcpConnectors, type ConnectorRow, type HeaderSecret, type StdioDef } from "../sqlite-mcp-connectors.js";
-import { defaultWho, LABEL_HELD_BY, notAllowed, parseWho, toolLabel as mcpToolLabel, toolsToHold, whoAllows } from "../../domain/mcp-permissions.js";
+import { defaultWho, LABEL_HELD_BY, notAllowed, parseWho, toolLabel as mcpToolLabel, toolsGone, toolsToHold, whoAllows } from "../../domain/mcp-permissions.js";
 import { callMcpTool, callToolOn, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, listToolsOn, McpError, MCP_LIMITS, openStdioMcp, stdioPin, stdioRefusal, type Fetch, type McpSession } from "../../domain/mcp-connectors.js";
 import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
 import { checkMcpAddress, pinnedMcpFetch, type EgressTls } from "../mcp-egress.js";
@@ -940,11 +940,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * changed is held at write until the owner sets its label (PUT .../label, null too); the owner's own labels are kept as they are.
    */
   const mcpPut = (row: ConnectorRow) => {
-    const held = toolsToHold(mcpStore.get(row.name)?.tools, row.tools, mcpStore.labels(row.name));
+    const was = mcpStore.get(row.name)?.tools, rows = mcpStore.labels(row.name);
+    const held = toolsToHold(was, row.tools, rows), gone = toolsGone(was, row.tools, rows); // [automapal-orcie-be-3]: gone, too
     mcpStore.put(row);
-    for (const tool of held) {
-      mcpStore.setLabel(row.name, tool, "write", LABEL_HELD_BY, clock.now().toISOString());
-      audit.record({ kind: "connector.label_changed", detail: `${row.name}.${tool}: write (the tool changed)` }, clock.now());
+    for (const [tool, why] of [...held.map((t) => [t, "the tool changed"]), ...gone.map((t) => [t, "the tool went away"])]) {
+      mcpStore.setLabel(row.name, tool!, "write", LABEL_HELD_BY, clock.now().toISOString());
+      audit.record({ kind: "connector.label_changed", detail: `${row.name}.${tool}: write (${why})` }, clock.now());
     }
   };
   const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => { const labels = mcpStore.labels(r.name); return {
