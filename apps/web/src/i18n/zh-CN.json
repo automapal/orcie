@@ -2807,6 +2807,7 @@
  "qs.where": "在 {where}",
  "qs.sep": "，",
  "qs.searching": "正在搜索消息…",
+ "qs.results": "结果",
  "qs.none": "没有与“{query}”匹配的结果。",
  "qs.count": {
   "other": "{count} 个结果"
@@ -2849,6 +2850,7 @@
  "activityRow.showCalls": "显示每次工具调用",
  "activityRow.failed": "{count} 次失败",
  "activityRow.done": "完成",
+ "activityRow.stopAgent": "{verb} {name}",
  "activityRow.calls": {
   "other": "{count} 次工具调用"
  },
