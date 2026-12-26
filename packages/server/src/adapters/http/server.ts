@@ -853,7 +853,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return tools.length ? [{ server: p.server, tools }] : [];
   });
   /** #1364 slice 1 [automapal-orcie-be-2]: a tool's label now: the owner's override, else its annotations from the last Refresh. */
-  const mcpLabelOf = (server: string, tool: string) => mcpToolLabel(mcpStore.get(server)?.tools.find((t) => t.name === tool)?.annotations, mcpStore.labels(server)[tool]);
+  /** [automapal-orcie-be-4] #1364 (§10.2): an imported operation's HTTP method, the label source after the owner's override. */
+  const opMethodOf = (r: ConnectorRow | undefined, tool: string) => r?.openapi?.ops.find((o) => o.tool === tool)?.method;
+  const withMethods = (r: ConnectorRow | undefined) => r?.tools.map((t) => { const m = opMethodOf(r, t.name); return m !== undefined ? { ...t, method: m } : t; });
+  const mcpLabelOf = (server: string, tool: string) => { const r = mcpStore.get(server); return mcpToolLabel(r?.tools.find((t) => t.name === tool)?.annotations, mcpStore.labels(server)[tool], opMethodOf(r, tool)); };
   /**
    * #1364 slice 1: whether every person behind a turn may trigger a ticked tool, per the tick's `who` (an old-shape tick: the
    * default for the tool's label now). Roles are read fresh: an unknown id, a guest or "system" is a member, and a scoped owner is
@@ -1039,8 +1042,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * changed is held at write until the owner sets its label (PUT .../label, null too); the owner's own labels are kept as they are.
    */
   const mcpPut = (row: ConnectorRow) => {
-    const was = mcpStore.get(row.name)?.tools, rows = mcpStore.labels(row.name);
-    const held = toolsToHold(was, row.tools, rows), gone = toolsGone(was, row.tools, rows); // [automapal-orcie-be-3]: gone, too
+    const was = withMethods(mcpStore.get(row.name)), now = withMethods(row)!, rows = mcpStore.labels(row.name);
+    const held = toolsToHold(was, now, rows), gone = toolsGone(was, now, rows); // [automapal-orcie-be-3]: gone, too
     mcpStore.put(row);
     for (const [tool, why] of [...held.map((t) => [t, "the tool changed"]), ...gone.map((t) => [t, "the tool went away"])]) {
       mcpStore.setLabel(row.name, tool!, "write", LABEL_HELD_BY, clock.now().toISOString());
@@ -1051,7 +1054,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     name: r.name, host: r.stdio ? "" : new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
     ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: hideArgSecrets(r.stdio.args), env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
     ...(r.source === "workspace" || r.source === "openapi" ? { source: r.source, ...(r.source === "workspace" ? { url: hideArgSecrets([r.url])[0]! } : {}), auth: { kind: r.auth?.kind ?? (Object.keys(r.headers).length ? "header" as const : "none" as const) } } : {}),
-    tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}), ...mcpToolLabel(t.annotations, labels[t.name]) })),
+    tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}), ...mcpToolLabel(t.annotations, labels[t.name], opMethodOf(r, t.name)) })),
   }; };
   // #1364 slice 4 [automapal-orcie-be] (§10.1 "OAuth"): a workspace connector signed in with OAuth. The tokens are vault entries
   // this module made (never granted to an agent); every request to the authorization server goes through the same private-address
@@ -2850,7 +2853,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const kind = hasHeader ? "header" as const : "none" as const;
     const row: ConnectorRow = { name, url: imp.baseUrl, headers: mapped, tools, refreshedAt: clock.now().toISOString(), source: "openapi", auth: { kind },
       addedBy: before?.addedBy ?? personId, ...(allowPrivate ? { allowPrivate: true } : {}), openapi: imp };
-    mcpStore.put(row);
+    mcpPut(row);
     if (keep) for (const agentId of mcpStore.keepTicks(name, keep)) audit.record({ kind: "connector.removed", agentId, detail: `${name}: ticks on changed or removed operations dropped` }, clock.now());
     audit.record({ kind: adding ? "connector.added" : "connector.changed", detail: `${name} (${host}): openapi, auth ${kind}, ${imp.ops.length} ops` }, clock.now());
     const view: OpenApiImportView = { ...mcpConnectorView(row), dropped: [], ...(diff ? { diff } : {}) };
@@ -6408,7 +6411,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
             const now0 = mcpStore.get(name) ?? before!;
             const row: ConnectorRow = { ...now0, tools: listed.tools, refreshedAt: clock.now().toISOString() };
-            mcpStore.put(row);
+            mcpPut(row);
             audit.record({ kind: "connector.refreshed", detail: `${name} (${new URL(target).hostname}): ${listed.tools.length} tools${listed.dropped.length ? `, ${listed.dropped.length} dropped` : ""}` }, clock.now());
             const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
             return send(res, 200, view);
@@ -6694,7 +6697,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const row: ConnectorRow = { name, url: p.url, headers: {}, tools: listed.tools, refreshedAt: clock.now().toISOString(), source: "workspace",
             auth: now?.auth?.kind === "oauth" && now.auth.accessEntry === auth.accessEntry ? now.auth : auth,
             addedBy: before?.addedBy ?? session!.person.id, ...(p.allowPrivate ? { allowPrivate: true } : {}) };
-          mcpStore.put(row);
+          mcpPut(row);
           audit.record({ kind: "connector.oauth_signed_in", detail: `${name} (${host}): ${listed.tools.length} tools` }, clock.now());
           const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
           return send(res, before ? 200 : 201, view);

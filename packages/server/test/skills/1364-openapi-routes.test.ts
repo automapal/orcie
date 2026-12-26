@@ -208,6 +208,29 @@ describe("#1364 slice 5: importing a connector from an OpenAPI spec", () => {
     expect((await s.call("PATCH", "/api/mcp-connectors/items", { url: BASE })).body.code).toBe("not_openapi");
   });
 
+  // [automapal-orcie-be-4] #1364 (§10.2): an imported op's label comes from its method, after the owner's override.
+  it("a GET op shows as read and a POST op as write (openapi); a changed GET op is held at write; the owner's label wins", async () => {
+    const s = await setup();
+    const r = await add(s, { url: SPEC_URL, baseUrl: BASE, ops: ["getItem", "addItem"] });
+    expect(r.body.tools).toMatchObject([{ name: "getItem", label: "read", labelSource: "openapi" }, { name: "addItem", label: "write", labelSource: "openapi" }]);
+    const labels = async () => (await s.call("GET", "/api/mcp-connectors/items/labels")).body.tools as Array<{ name: string; label: string; labelSource: string; labelHeld?: true }>;
+    expect(await labels()).toMatchObject([{ name: "getItem", label: "read", labelSource: "openapi" }, { name: "addItem", label: "write", labelSource: "openapi" }]);
+    // A re-import that changes the GET op holds it at write until the owner looks, and audits it.
+    s.api.state.spec = spec(true);
+    expect((await s.call("PATCH", "/api/mcp-connectors/items", { openapi: { url: SPEC_URL, baseUrl: BASE, ops: ["getItem", "addItem"] } })).status).toBe(200);
+    expect((await labels())[0]).toMatchObject({ name: "getItem", label: "write", labelSource: "openapi", labelHeld: true });
+    expect(await audits(s, "connector.label_changed")).toEqual(["items.getItem: write (the tool changed)"]);
+    // The owner's label wins over the method, and survives a re-import that changes the op back.
+    expect((await s.call("PUT", "/api/mcp-connectors/items/tools/addItem/label", { label: "read" })).status).toBe(200);
+    expect((await s.call("PUT", "/api/mcp-connectors/items/tools/getItem/label", { label: null })).status).toBe(200);
+    s.api.state.spec = spec();
+    expect((await s.call("PATCH", "/api/mcp-connectors/items", { openapi: { url: SPEC_URL, baseUrl: BASE, ops: ["getItem", "addItem"] } })).status).toBe(200);
+    const after = await labels();
+    expect(after[1]).toMatchObject({ name: "addItem", label: "read", labelSource: "owner" });
+    // getItem has no row after null, so this second change holds it again.
+    expect(after[0]).toMatchObject({ name: "getItem", label: "write", labelHeld: true });
+  });
+
   it("every refusal sends a listed code", async () => {
     const s = await setup();
     const code = async (method: string, path: string, body?: unknown) => {
