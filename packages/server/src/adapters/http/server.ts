@@ -530,9 +530,13 @@ const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !P
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
 /** #1317 [automapal-orcie-be-3]: owner routes a D125 manager reaches for an agent they manage (`:id`), by "METHOD pattern". "read" needs only
  * an approved member; "write" also needs canSend. Any other agent answers 404 and a read-only member's write 403, both audited owner.refused.
- * The lead's call on limits and autonomy: a manager may only lower them; the handler answers a raise 403 only_lower, audited owner.refused. */
+ * The lead's call on limits and autonomy: a manager may only lower them; the handler answers a raise 403 only_lower, audited owner.refused.
+ * Writes that would put member text into a prompt as the owner's (revert, runbook writes, proposal approve) are not here: the self-edit
+ * versions and runbooks have no member-writer mark yet, and contract self-edit.ts says a member's message never rewrites a prompt. */
 const MEMBER_AGENT_ROUTES = new Map<string, "read" | "write">([
   ["GET /api/agents/:id/limits", "read"], ["PUT /api/agents/:id/limits", "write"], ["PUT /api/agents/:id/autonomy", "write"],
+  ["GET /api/agents/:id/profile/history", "read"], ["GET /api/agents/:id/runbooks", "read"], ["GET /api/agents/:id/runbooks/:name", "read"],
+  ["GET /api/agents/:id/proposals", "read"], ["POST /api/agents/:id/proposals/:pid/reject", "write"],
 ]);
 /** D115 (owner's decision, 2026-12-13): a co-owner has the full owner's permissions, so the only routes left to the first owner alone are the Google account the first owner is bound to. Making, demoting and removing owners are checked in their own handlers. */
 const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
@@ -6451,7 +6455,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (a.providerId !== EXTERNAL_PROVIDER) return send(res, 409, { error: "only external agents have a deny list", code: "not_external" });
           return send(res, 200, { agentIds: external.deny(a.id) });
         }
-        // #576 autonomous mode (contract self-edit.ts): owner only; the pattern is registered with access "owner", so a member never gets here.
+        // #576 autonomous mode (contract self-edit.ts): owner routes. #1317: a D125 manager reaches the reads and reject for a managed agent
+        // (MEMBER_AGENT_ROUTES, checked at the member gate); every write here stays owner only.
         case "GET /api/agents/:id/profile/history":
         case "POST /api/agents/:id/profile/revert":
         case "GET /api/agents/:id/runbooks":
@@ -6507,7 +6512,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             default: {
               const c = await closed("");
               if (!c.ok) return send(res, 400, { error: "bad_body" });
-              const r = selfEdit.reject(a.id, pid);
+              const r = selfEdit.reject(a.id, pid, session && session.person.role !== "owner" ? ` (manager ${session.person.id})` : "");
               return r.ok ? send(res, 200, { proposal: r.value }) : fail(r);
             }
           }
