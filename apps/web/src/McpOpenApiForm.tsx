@@ -1,16 +1,27 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ApiError, MCP_NAME_RE, OPENAPI_PICK_MAX, SignedOutError, type Api, type McpConnectorRow } from "./api";
+import { ApiError, MCP_NAME_RE, OPENAPI_PICK_MAX, OPENAPI_SPEC_MAX_BYTES, SignedOutError, type Api, type McpConnectorRow } from "./api";
 import type { McpConnectorAuth, OpenApiParseView, VaultEntryView } from "./contract";
 import { httpsUrlOk } from "./McpEndpointForm";
 import { useT } from "./i18n";
 
-type Field = "name" | "url" | "server" | "ops" | "header";
-const FIELDS: readonly Field[] = ["name", "url", "server", "ops", "header"];
+type Field = "name" | "url" | "file" | "server" | "ops" | "header";
+const FIELDS: readonly Field[] = ["name", "url", "file", "server", "ops", "header"];
+/** Where the spec comes from: an https URL the server fetches, or a file's text read here and sent inline. */
+type SpecSource = { readonly url: string } | { readonly spec: string };
+
+/** A picked file's text; FileReader where Blob.text is missing. */
+const fileText = (f: File): Promise<string> => typeof f.text === "function" ? f.text() : new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result ?? ""));
+  r.onerror = () => reject(r.error ?? new Error("read failed"));
+  r.readAsText(f);
+});
 const HEADER_RE = /^[A-Za-z0-9-]{1,64}$/;
 
 /**
  * #1364 slice 6 [automapal-orcie-frontend] (docs/design/agent-skills-mcp.md §10): Settings → Connectors → "Import from OpenAPI".
- * The owner gives a name and the spec's https URL; Orcie reads the spec (nothing is stored yet) and lists its servers and
+ * The owner gives a name and the spec's https URL or a spec file (#1364 [automapal-orcie-fe-3]: §10.3 "upload a file or give an
+ * https URL"; a file is read here and sent as `spec`); Orcie reads the spec (nothing is stored yet) and lists its servers and
  * operations. The owner picks one usable server and the operations to import (at most 100), and, if the API needs one, a token
  * from the vault. After the import each tool is shown with its read/write label. The server's refusals are shown in plain words
  * on what they are about; a server's or an operation's own reason comes from the server as it wrote it, after a localized lead.
@@ -26,7 +37,8 @@ export function McpOpenApiForm({ api, onDone, onCancel, onSignedOut }: {
   const id = useId();
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
-  const [spec, setSpec] = useState<{ url: string; view: OpenApiParseView } | undefined>(undefined);
+  const [file, setFile] = useState<File | undefined>(undefined);
+  const [spec, setSpec] = useState<{ source: SpecSource; view: OpenApiParseView } | undefined>(undefined);
   const [server, setServer] = useState("");
   const [ops, setOps] = useState<ReadonlySet<string>>(new Set());
   const [token, setToken] = useState("");
@@ -39,7 +51,7 @@ export function McpOpenApiForm({ api, onDone, onCancel, onSignedOut }: {
   const [busy, setBusy] = useState<"read" | "import" | undefined>(undefined);
   const busyRef = useRef(false);
   const refs = {
-    name: useRef<HTMLInputElement>(null), url: useRef<HTMLInputElement>(null), server: useRef<HTMLFieldSetElement>(null),
+    name: useRef<HTMLInputElement>(null), url: useRef<HTMLInputElement>(null), file: useRef<HTMLInputElement>(null), server: useRef<HTMLFieldSetElement>(null),
     ops: useRef<HTMLFieldSetElement>(null), header: useRef<HTMLInputElement>(null),
   };
   const errorRef = useRef<HTMLParagraphElement>(null);
@@ -70,7 +82,7 @@ export function McpOpenApiForm({ api, onDone, onCancel, onSignedOut }: {
     if (first ?? form) setFocusTo({ to: first ?? "error" });
   };
 
-  const refused = (e: unknown) => {
+  const refused = (e: unknown, specField: "url" | "file" = "url") => {
     if (e instanceof SignedOutError || (e instanceof ApiError && e.status === 401)) { onSignedOut(); return; }
     const code = e instanceof ApiError ? e.code : undefined;
     const extra = e instanceof ApiError ? e.extra : undefined;
@@ -78,7 +90,7 @@ export function McpOpenApiForm({ api, onDone, onCancel, onSignedOut }: {
     if (code === "bad_url") return show({ url: tr("connectors.endpoint.err.badUrl") });
     if (code === "bad_spec" || code === "not_openapi") {
       const reason = extra?.specReason ?? (code === "not_openapi" ? "not_openapi" : undefined);
-      return show({ url: reason ? tr(`connectors.openapi.err.spec.${reason}`) : tr("connectors.openapi.err.spec") });
+      return show({ [specField]: reason ? tr(`connectors.openapi.err.spec.${reason}`) : tr("connectors.openapi.err.spec") });
     }
     if (code === "bad_base_url") return show({ server: tr("connectors.openapi.err.baseUrl") });
     if (code === "bad_ops") return show({ ops: extra?.opsReason ? tr(`connectors.openapi.err.ops.${extra.opsReason}`, { max: OPENAPI_PICK_MAX }) : tr("connectors.openapi.err.ops") });
@@ -104,18 +116,23 @@ export function McpOpenApiForm({ api, onDone, onCancel, onSignedOut }: {
     if (busyRef.current) return;
     const next: Partial<Record<Field, string>> = {};
     if (!MCP_NAME_RE.test(name.trim())) next.name = tr("connectors.endpoint.err.badName");
-    if (!httpsUrlOk(url)) next.url = tr("connectors.endpoint.err.badUrl");
+    if (file) { if (file.size > OPENAPI_SPEC_MAX_BYTES) next.file = tr("connectors.openapi.err.spec.too_large"); }
+    else if (!httpsUrlOk(url)) next.url = tr("connectors.endpoint.err.badUrl");
     if (Object.keys(next).length) { show(next); return; }
     if (!start("read")) return;
+    let source: SpecSource;
+    if (file) {
+      try { source = { spec: await fileText(file) }; } catch { stop(); show({ file: tr("connectors.openapi.err.fileRead") }); return; }
+    } else source = { url: url.trim() };
     try {
-      const view = await api.parseOpenApi({ url: url.trim() });
+      const view = await api.parseOpenApi(source);
       stop();
       const usable = view.servers.filter((s) => s.usable);
-      setSpec({ url: url.trim(), view });
+      setSpec({ source, view });
       setServer(usable.length === 1 ? usable[0]!.url : "");
       setOps(new Set());
       setFocusTo({ to: "pick" });
-    } catch (e) { stop(); refused(e); }
+    } catch (e) { stop(); refused(e, file ? "file" : "url"); }
   };
 
   const entryPicked = token !== "";
@@ -135,12 +152,15 @@ export function McpOpenApiForm({ api, onDone, onCancel, onSignedOut }: {
     try {
       // In the spec's order, so the tools are listed as the owner saw them.
       const picked = spec.view.operations.filter((o) => ops.has(o.tool)).map((o) => o.tool);
-      const row = await api.addMcpOpenApi({ name: name.trim(), openapi: { url: spec.url, baseUrl: server, ops: picked }, auth });
+      const row = await api.addMcpOpenApi({ name: name.trim(), openapi: { ...spec.source, baseUrl: server, ops: picked }, auth });
       stop();
       setDone(row);
       setFocusTo({ to: "done" });
-    } catch (e) { stop(); refused(e); }
+    } catch (e) { stop(); refused(e, "url" in spec.source ? "url" : "file"); }
   };
+
+  /** A new URL or file: what was read no longer holds. */
+  const unread = () => { if (spec) { setSpec(undefined); setServer(""); setOps(new Set()); } };
 
   const close = () => { if (busyRef.current) return; if (done) onDone(done); else onCancel(); };
   const onKeyDown = (e: KeyboardEvent) => {
@@ -193,9 +213,17 @@ export function McpOpenApiForm({ api, onDone, onCancel, onSignedOut }: {
         {tr("connectors.openapi.url")}
         <input ref={refs.url} data-testid="mcp-openapi-url" type="url" inputMode="url" value={url} autoComplete="off" spellCheck={false}
           aria-invalid={errors.url ? true : undefined} aria-describedby={describedBy("url", `${id}-url-hint`)}
-          onChange={(e) => { setUrl(e.target.value); if (spec) { setSpec(undefined); setServer(""); setOps(new Set()); } }} />
+          onChange={(e) => { setUrl(e.target.value); if (e.target.value !== "" && refs.file.current) { refs.file.current.value = ""; setFile(undefined); } unread(); }} />
         <span className="field-hint" id={`${id}-url-hint`}>{tr("connectors.openapi.urlHint")}</span>
         {err("url")}
+      </label>
+      <label className="vault-field">
+        {tr("connectors.openapi.file")}
+        <input ref={refs.file} data-testid="mcp-openapi-file" type="file" accept=".json,.yaml,.yml,application/json,application/yaml,text/yaml"
+          aria-invalid={errors.file ? true : undefined} aria-describedby={describedBy("file", `${id}-file-hint`)}
+          onChange={(e) => { const f = e.target.files?.[0]; setFile(f); if (f) setUrl(""); unread(); }} />
+        <span className="field-hint" id={`${id}-file-hint`}>{tr("connectors.openapi.fileHint")}</span>
+        {err("file")}
       </label>
       {view ? (
         <>
