@@ -12,7 +12,7 @@ import { VAULT_SECRET_MAX, DISK_SIZES_GB, GITLAB_SUDO_CHECKS, codeHostRepoPath, 
 import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { AgentSkillsView, LocalSkillsView, SetAgentSkillsBody, SkillSourceView, SkillView, SkillsDiffView } from "./contract";
 import { CONNECTOR_FAILED_CODES, MCP_SERVER_REFUSED_CODES, SKILL_REFUSED_CODES, type ConnectorFailedCode, type McpServerRefusedCode, type SkillRefusedCode } from "./contract";
-import type { AgentMcpPick, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
+import type { AgentMcpPick, McpToolWho, LocalMcpView, McpConnectorView, McpServerView, McpToolView, RefreshMcpBody, RefreshMcpView, SetAgentMcpBody } from "./contract";
 import type { AddMcpConnectorBody, AddMcpOpenApiConnectorBody, McpConnectorAuth, OpenApiOperationView, OpenApiParseBody, OpenApiParseView, PatchMcpConnectorBody } from "./contract";
 export type { ProviderSetupErrorCode, ProviderSetupStatus, ProviderSetupState, ProviderSetupStepId } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
@@ -587,16 +587,32 @@ export function localSkillsOf(v: unknown): LocalSkillsView {
     ...(d && typeof d === "object" ? { diff: { added: strList(d.added), changed: strList(d.changed), removed: strList(d.removed) } } : {}) };
 }
 
-/** #642 slice 2: a connector tool pick, servers named once; anything malformed is dropped. */
+/**
+ * #642 slice 2: a connector tool pick, servers named once; anything malformed is dropped.
+ * #1364 §10.2 [automapal-orcie-fe-2]: `who` keeps the trigger setting of each ticked tool that has one; a value it can't read is dropped.
+ */
 function mcpPicksOf(v: unknown): AgentMcpPick[] {
   if (!Array.isArray(v)) return [];
   const seen = new Set<string>();
   return v.flatMap((x): AgentMcpPick[] => {
-    const c = x as { server?: unknown; tools?: unknown } | null;
+    const c = x as { server?: unknown; tools?: unknown; who?: unknown } | null;
     if (!c || typeof c.server !== "string" || c.server === "" || seen.has(c.server)) return [];
     seen.add(c.server);
-    return [{ server: c.server, tools: [...new Set(strList(c.tools))] }];
+    const tools = [...new Set(strList(c.tools))];
+    const raw = c.who && typeof c.who === "object" && !Array.isArray(c.who) ? (c.who as Record<string, unknown>) : {};
+    const who = Object.fromEntries(tools.flatMap((t): [string, McpToolWho][] => { const w = Object.hasOwn(raw, t) ? mcpWhoOf(raw[t]) : undefined; return w ? [[t, w]] : []; }));
+    return [{ server: c.server, tools, ...(Object.keys(who).length ? { who } : {}) }];
   });
+}
+/** #1364 §10.2: `owners`, `owners_and_members`, or `{people}` (person ids, each once). */
+function mcpWhoOf(v: unknown): McpToolWho | undefined {
+  if (v === "owners" || v === "owners_and_members") return v;
+  const p = (v as { people?: unknown } | null)?.people;
+  return v && typeof v === "object" && Array.isArray(p) ? { people: [...new Set(strList(p))] } : undefined;
+}
+/** #1364 §10.2 [automapal-orcie-fe-2]: picks as read, in the body's shape: a tool with a who is `{name, who}`, any other its name. */
+export function mcpTicksBody(picks: readonly AgentMcpPick[]): SetAgentMcpBody["connectors"] {
+  return picks.map((c) => ({ server: c.server, tools: c.tools.map((n) => { const who = c.who?.[n]; return who === undefined ? n : { name: n, who }; }) }));
 }
 function mcpToolOf(x: unknown): McpToolView | undefined {
   const t = x as { name?: unknown; description?: unknown; annotations?: unknown } | null;
@@ -2328,8 +2344,11 @@ export class Api {
     if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "bad_name");
     await this.call<unknown>("DELETE", `/api/local/mcp/${encodeURIComponent(name)}`);
   }
-  /** #642 slice 2: which connector tools the agent may use, all of them (a server left out is taken away). Next turn, no restart. */
-  async setAgentMcp(agentId: string, connectors: readonly AgentMcpPick[]): Promise<readonly AgentMcpPick[]> {
+  /**
+   * #642 slice 2: which connector tools the agent may use, all of them (a server left out is taken away). Next turn, no restart.
+   * #1364 §10.2: a tick is a tool name, or `{name, who}` for who may trigger it (see mcpTicksBody for picks as read).
+   */
+  async setAgentMcp(agentId: string, connectors: SetAgentMcpBody["connectors"]): Promise<readonly AgentMcpPick[]> {
     const body: SetAgentMcpBody = { connectors: connectors.map((c) => ({ server: c.server, tools: [...c.tools] })) };
     const r = await this.call<{ connectors?: unknown } | null>("PUT", `/api/agents/${Api.id(agentId)}/mcp-connectors`, body);
     return mcpPicksOf(r?.connectors);
