@@ -293,8 +293,10 @@ Connectors from `~/.claude.json` keep working and show `source: config`.
 **Server client rules (same as #642, plus one).** No redirects (`redirect: "error"`, also on every OAuth endpoint),
 `MCP_LIMITS` on everything, secrets only in the vault and read at call time (`mcpHeaders`), output taints the turn and goes
 through `redactor.quiet`. New: **private-address guard.** A URL added in the UI (or imported from OpenAPI) is resolved before
-each call and refused if any address is loopback, link-local (incl. 169.254.169.254), private (RFC 1918, ULA `fc00::/7`),
-CGNAT `100.64/10`, or the Orcie host's own addresses; the socket connects to the address that was checked (no second lookup),
+each call and refused if any address is unspecified or "this network" (`0.0.0.0/8`, `::`), loopback (`127.0.0.0/8`, `::1`), link-local
+(`169.254.0.0/16` incl. 169.254.169.254, `fe80::/10`), private (RFC 1918, ULA `fc00::/7`), CGNAT `100.64/10`, multicast
+(`224.0.0.0/4`, `ff00::/8`), broadcast `255.255.255.255`, or the Orcie host's own addresses. IPv4-mapped and -compatible IPv6
+(`::ffff:a.b.c.d`, also written in hex) and NAT64 `64:ff9b::/96` are unwrapped and checked as the IPv4 address; the socket connects to the address that was checked (no second lookup),
 so DNS rebinding can't swap it. Config-sourced connectors keep today's behaviour (the owner wrote that file on their machine);
 a workspace setting `mcp.allowPrivate` (owner only, default off, audited) lets an on-prem endpoint through.
 
@@ -353,7 +355,7 @@ stricter label.
   `senderId`, already in the turn context). An agent-to-agent or system turn counts as the person who started the chain
   (the `payer`); if there is none it counts as `members`. Default: `owners_and_members` for `read`, `owners` for `write`.
   Scoped owners (D153) count as owners only for agents in their scope.
-- `approval`: `never` | `always` (write tools only; read tools can't ask). Default for a new write tick: `always`.
+- `approval`: `never` | `always` (write tools only; read tools can't ask). Default for a new write tick: `always`. `never` doesn't apply in a tainted turn (step 3).
 
 This answers the confused-deputy case: a member in a room can't steer an agent into a write tool the owner limited to owners.
 
@@ -367,8 +369,8 @@ This answers the confused-deputy case: a member in a room can't steer an agent i
 **Call path** (`conversation-router.ts` `connectorCall`, before `d.connectors.call`, in this order):
 1. offered and ticked (today);
 2. `who` matches the sender, else refuse `not allowed for <role>`;
-3. label is `write` and the turn is tainted and `approval` is `never` → still allowed (the owner chose that), but the
-   approval request (if any) carries the taint flag;
+3. label is `write` and the turn is tainted → the approval flow below, even when `approval` is `never`: a tainted turn never
+   runs a write tool the owner didn't approve for these exact args (the request carries `tainted: true`);
 4. `approval: always` → approval flow below;
 5. call, taint, `redactor.quiet`, audit (today).
 The server re-reads labels and ticks at call time, so a change applies to the next call, not the next turn.
@@ -401,6 +403,10 @@ becomes `{name, who, approval}[]` (old `string[]` still accepted). `RequestView`
   anchors/aliases (no billion-laughs).
 - The owner picks operations from a list (method, path, summary, label). Each picked operation becomes a tool named
   `operationId` (or `<method>_<path>` slugged), with `inputSchema` built from path/query/header params plus the JSON body.
+- Header params the agent may not set: `Authorization`, `Proxy-Authorization`, `Cookie`, `Host`, any `Proxy-*`, any header that
+  `securitySchemes` uses, and the connector's own auth header (10.1), matched case-insensitively. An operation that declares
+  one of them is still importable, but that param is dropped from `inputSchema` and the list shows it; a call that sends one
+  anyway is refused (`header not allowed`). Header values with CR or LF are refused. Params `in: cookie` aren't supported.
 - Base URL: one of `servers[]`, chosen and pinned at import. Calls can't leave that origin: path params are encoded per
   segment, `..` and absolute URLs in params are refused.
 - Auth: a vault header token or OAuth (10.1), from `securitySchemes`. API keys in query strings are supported but shown with a
@@ -432,8 +438,9 @@ with `{name, openapi: {spec | url, baseUrl, ops: [...]}, auth}`.
 
 | threat | what stops it |
 |---|---|
-| Malicious endpoint injects instructions in tool output | Output taints the turn (D30), `redactor.quiet`, size limits; a tainted turn's approval requests are flagged; D37 still blocks connector tools after `vault_get` |
-| SSRF into the Orcie host, cloud metadata or the LAN via a UI-added URL or an OpenAPI `servers[]` | https only, private-address guard on the checked address, no redirects, pinned base URL, path params encoded |
+| Malicious endpoint injects instructions in tool output | Output taints the turn (D30), `redactor.quiet`, size limits; a write tool in a tainted turn always needs owner approval for its exact args, even with `approval: never`; D37 still blocks connector tools after `vault_get` |
+| SSRF into the Orcie host, cloud metadata or the LAN via a UI-added URL or an OpenAPI `servers[]` | https only, private-address guard on the checked address (IPv4-mapped IPv6 unwrapped), no redirects, pinned base URL, path params encoded |
+| Agent sets auth or routing headers through an OpenAPI header param | `Authorization`, `Cookie`, `Host`, `Proxy-*` and the connector's auth headers are never agent-settable; CR/LF refused |
 | Token theft | Tokens only in vault entries (`full_owner_only`), added by the server at call time, never in a container, turn, log or audit; `hideSecrets` on errors; tokens dropped on an origin change |
 | OAuth attacks (CSRF on callback, code interception, mix-up) | `state` bound to session + connector, single use, 10 min; PKCE S256; issuer check; no redirects on metadata/token endpoints; RFC 8707 `resource` |
 | Confused deputy: a member or another agent steers an agent into a write tool | `who` per tick checked against the sender/payer; write default `owners` + `approval: always` |
@@ -447,14 +454,14 @@ with `{name, openapi: {spec | url, baseUrl, ops: [...]}, auth}`.
 
 1. **be:** labels + `mcp_tool_labels`, new tick shape with old-shape reads, `who` check in `connectorCall`. Failing-on-main
    test: a member-triggered turn calls a write tool ticked for owners and is refused.
-2. **be:** write approval (request, action hash, redeem). Test: a second call with changed args isn't covered by the first
-   approval.
-3. **be:** `POST/PATCH /api/mcp-connectors` + private-address guard. Test: `https://169.254.169.254/` and a name that resolves
-   to `10.0.0.1` are refused.
+2. **be:** write approval (request, action hash, redeem). Tests: a second call with changed args isn't covered by the first
+   approval; a write tool ticked `approval: never` still asks in a tainted turn.
+3. **be:** `POST/PATCH /api/mcp-connectors` + private-address guard. Test: `https://169.254.169.254/`, a name that resolves
+   to `10.0.0.1`, `[::ffff:127.0.0.1]` and `0.0.0.0` are refused.
 4. **be:** OAuth (start, callback, refresh, vault storage). Tests with a fake authorization server: bad `state` refused,
    refresh single-flight, token never in the turn.
 5. **be:** OpenAPI parse/import/call. Tests: GET labelled read, POST write; `..` in a path param refused; external `$ref`
-   refused.
+   refused; an `Authorization` header param is dropped from the schema and refused at call time.
 6. **fe:** Add endpoint form, OAuth sign-in, label column and override, `who`/approval per tick, approval card with args,
    OpenAPI import picker. **docs:** the developers' guide.
 
