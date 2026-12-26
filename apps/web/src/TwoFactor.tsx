@@ -191,7 +191,11 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   return (
     <Frame embedded={embedded} cover={embedded && step === "codes"}>
       <div className="twofa-card">
-        <h1 ref={titleRef} tabIndex={-1} data-testid="twofa-title">{embedded && onCancel && step !== "codes" ? <button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("twofa.enroll.back")}>‹</button> : null}{tr("twofa.enroll.heading")}</h1>
+        {/* #465 [automapal-orcie-fe-4]: Back sits beside the heading, not in it, so the heading's name is only its title. */}
+        <div className="twofa-head">
+          {embedded && onCancel && step !== "codes" ? <button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("twofa.enroll.back")}>‹</button> : null}
+          <h1 ref={titleRef} tabIndex={-1} data-testid="twofa-title">{tr("twofa.enroll.heading")}</h1>
+        </div>
         <ol className="twofa-steps" aria-label={tr("twofa.enroll.steps")} data-testid="twofa-steps">
           {([tr("twofa.enroll.step.app"), tr("twofa.enroll.step.scan"), tr("twofa.enroll.step.save")] as const).map((label, i) => {
             const at = step === "start" ? 0 : step === "scan" ? 1 : 2;

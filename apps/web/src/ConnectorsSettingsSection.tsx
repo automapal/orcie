@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { AgentView } from "@orcie/contract";
-import { ApiError, SignedOutError, type Api } from "./api";
-import type { AgentMcpPick, McpConnectorView } from "./contract";
+import { ApiError, SignedOutError, mcpTicksBody, type Api, type McpConnectorRow } from "./api";
+import type { AgentMcpPick } from "./contract";
 import { connectorsLoadFor } from "./ConnectorsSection";
 import { useFocusAfter } from "./focusAfter";
+import { McpEndpointForm, type PendingOAuth } from "./McpEndpointForm";
+import { McpOpenApiForm } from "./McpOpenApiForm";
 import { useT } from "./i18n";
 import { ago } from "./relativeTime";
 
 type Uses = { agent: AgentView; picked: readonly AgentMcpPick[] };
+/** #1364 slice 6 [automapal-orcie-fe-3]: how the server sent the owner back from a sign-in, and the sign-in this tab started. */
+export type OAuthReturn = { how: "back" | "error"; pending?: PendingOAuth };
 
 /**
  * #642 slice 2, Settings → Connectors (docs/design/agent-skills-mcp.md §4): every connector the owner connected and which agents
@@ -15,11 +19,13 @@ type Uses = { agent: AgentView; picked: readonly AgentMcpPick[] };
  * "Forget connector" (after a confirm step) asks the server to drop it and every agent's ticks (DELETE /api/local/mcp/:server),
  * then reloads the page. A 404 means it was already gone (the list was stale): the page reloads and says so.
  */
-export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }: {
+export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor, oauthReturn, onOAuthTaken }: {
   api: Api; onSignedOut: () => void; onSetUpTwoFactor?: (() => void) | undefined;
+  /** Back from an MCP server's sign-in: finish it here, once; `onOAuthTaken` says it was taken. */
+  oauthReturn?: OAuthReturn | undefined; onOAuthTaken?: (() => void) | undefined;
 }) {
   const tr = useT();
-  const [connectors, setConnectors] = useState<readonly McpConnectorView[] | undefined>(undefined);
+  const [connectors, setConnectors] = useState<readonly McpConnectorRow[] | undefined>(undefined);
   const [uses, setUses] = useState<readonly Uses[]>([]);
   /** #856 [automapal-orcie-fe-4]: false until the agents' picks are read the first time; until then a row says it is loading and
    * offers neither Remove nor Forget, instead of "No agent uses it" next to a Forget that would warn about no one. Not reset on a
@@ -28,7 +34,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   const [state, setState] = useState<"ok" | "unserved" | "needs2fa">("ok");
   /** `server` is the connector a failed Remove or Forget was about: that row's button is described by the note, so going back to
    * it to try again says why. [automapal-orcie-fe] */
-  const [note, setNote] = useState<{ ok: boolean; text: string; server?: string } | undefined>(undefined);
+  const [note, setNote] = useState<{ ok: boolean; text: string; server?: string; signIn?: true } | undefined>(undefined);
   const [confirm, setConfirm] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   /** [automapal-orcie-fe-2] Settings → Connectors a11y: busy buttons stay focusable (aria-disabled, as in #858); this ref stops a second
@@ -37,6 +43,12 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   const startBusy = (): boolean => { if (busyRef.current) return false; busyRef.current = true; setBusy(true); return true; };
   const endBusy = () => { busyRef.current = false; setBusy(false); };
   const [forgetting, setForgetting] = useState<string | undefined>(undefined);
+  /** #1364 slice 6a [automapal-orcie-frontend]: the "Add endpoint" form is open (true), or Edit for this endpoint's name. */
+  const [endpointForm, setEndpointForm] = useState<true | string | undefined>(undefined);
+  /** #1364 slice 6 [automapal-orcie-frontend]: the "Import from OpenAPI" form is open. */
+  const [importing, setImporting] = useState(false);
+  /** #1364 slice 6 [automapal-orcie-fe-3]: "Sign in again" is open for this OAuth endpoint. */
+  const [signingIn, setSigningIn] = useState<string | undefined>(undefined);
   /** #748: focus moves to the first safe new control (Cancel) or back to the trigger; after Remove or Forget, to the note. */
   const focusAfter = useFocusAfter();
   const inRow = (row: string, testid: string) => focusAfter({ row, rowTestid: "connectors-settings-row", testid });
@@ -56,7 +68,8 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
     return false;
   }, [onSignedOut]);
 
-  const load = useCallback(async () => {
+  /** Returns the connectors it read (undefined when it couldn't), for the sign-in's way back [automapal-orcie-fe-3]. */
+  const load = useCallback(async (): Promise<readonly McpConnectorRow[] | undefined> => {
     setNote(undefined);
     try {
       const [v, agents] = await Promise.all([api.localMcp(), api.agents()]);
@@ -67,30 +80,82 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
         try { return { agent, picked: (await api.localMcp(agent.id)).picked ?? [] }; } catch (e) { if (e instanceof SignedOutError) throw e; return undefined; }
       }));
       setUses(got.filter((u): u is Uses => u !== undefined)); setUsesLoaded(true);
+      return v.connectors;
     } catch (e) {
       if (!fail(e)) setNote({ ok: false, text: tr("common.tryAgain") });
+      return undefined;
     }
   }, [api, fail, tr]);
   // useT() is a new function each render: load once on mount.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void load(); }, [api]);
 
+  // #1364 slice 6 [automapal-orcie-fe-3]: finish the sign-in the server sent the owner back from. Once (StrictMode runs effects
+  // twice): `state` is good for one try.
+  const finished = useRef(false);
+  useEffect(() => {
+    if (!oauthReturn || finished.current) return;
+    finished.current = true;
+    onOAuthTaken?.();
+    const { how, pending } = oauthReturn;
+    if (how === "error" || !pending) { setNote({ ok: false, text: tr(how === "error" ? "connectors.endpoint.signInFailed" : "connectors.endpoint.signInLost") }); toNote(); return; }
+    setNote({ ok: true, text: tr("connectors.endpoint.finishing") });
+    void (async () => {
+      try {
+        const row = await api.completeMcpOAuth(pending.state);
+        await load();
+        setNote({ ok: true, text: tr(pending.again ? "connectors.endpoint.signedInAgain" : "connectors.endpoint.signedIn", { name: row.name, n: row.tools.length }) });
+      } catch (e) {
+        if (fail(e)) return;
+        const listed = await load();
+        // [automapal-orcie-fe-3] QA on 777fa09e5: complete does not keep a new connector it can't use, so needs_sign_in on a first
+        // sign-in leaves no row to sign in to again: say the sign-in didn't finish (nothing changed) instead.
+        const saved = listed?.some((c) => c.name === pending.name && c.auth?.kind === "oauth");
+        if (e instanceof ApiError && e.code === "needs_sign_in" && !saved) setNote({ ok: false, text: tr("connectors.endpoint.signInFailed") });
+        else setNote({ ...oauthRefused(e, pending.name), server: pending.name });
+      }
+      toNote();
+    })();
+    // Once, on the way back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [oauthReturn]);
+  const oauthRefused = (e: unknown, name: string): { ok: false; text: string; signIn?: true } => {
+    const code = e instanceof ApiError ? e.code : undefined;
+    const text = (k: Parameters<typeof tr>[0]) => ({ ok: false as const, text: tr(k, { name }) });
+    if (code === "bad_state") return text("connectors.endpoint.signInLost");
+    if (code === "needs_sign_in") return { ...text("connectors.endpoint.needsSignIn"), signIn: true };
+    if (code === "issuer_mismatch") return text("connectors.endpoint.err.issuer");
+    if (code === "exchange_failed" || code === "bad_token_answer") return text("connectors.endpoint.err.exchange");
+    if (code === "vault_unusable") return text("connectors.endpoint.err.vaultUnusable");
+    if (code === "private_address") return text("connectors.endpoint.err.private");
+    if (code === "name_taken") return text("connectors.endpoint.err.nameTaken");
+    if (code === "not_workspace") return text("connectors.endpoint.err.notWorkspace");
+    if (code === "connector_failed") {
+      const reason = e instanceof ApiError ? e.extra?.failedReason : undefined;
+      return reason ? text(`connectors.failedCode.${reason}` as Parameters<typeof tr>[0]) : text("connectors.err.failed");
+    }
+    return text("common.tryAgain");
+  };
+
   const usersOf = (server: string) => uses.filter((u) => u.picked.some((p) => p.server === server && p.tools.length > 0));
 
   const removeAll = async (server: string) => {
     if (!startBusy()) return;
     setNote(undefined);
-    const failed: string[] = [];
+    const failed: string[] = [], people: string[] = [];
     const next = [...uses];
     for (const [i, u] of uses.entries()) {
       if (!u.picked.some((p) => p.server === server)) continue;
-      try { next[i] = { agent: u.agent, picked: await api.setAgentMcp(u.agent.id, u.picked.filter((p) => p.server !== server)) }; } catch (e) {
+      try { next[i] = { agent: u.agent, picked: await api.setAgentMcp(u.agent.id, mcpTicksBody(u.picked.filter((p) => p.server !== server))) }; } catch (e) {
         if (e instanceof SignedOutError) { onSignedOut(); endBusy(); return; }
-        failed.push(u.agent.name);
+        (e instanceof ApiError && e.code === "person_unknown" ? people : failed).push(u.agent.name);
       }
     }
     setUses(next); endBusy(); setConfirm(undefined); toNote();
-    setNote(failed.length ? { ok: false, text: tr("connectors.settings.removeFailed", { server, names: failed.join(tr("common.listSep")) }), server } : { ok: true, text: tr("connectors.settings.removed", { server }) });
+    // #1364 [automapal-orcie-fe-2]: an agent whose other ticks name someone no longer in the workspace fails every retry until its who is changed.
+    const bad = [failed.length ? tr("connectors.settings.removeFailed", { server, names: failed.join(tr("common.listSep")) }) : "",
+      people.length ? tr("connectors.settings.removePersonGone", { server, names: people.join(tr("common.listSep")) }) : ""].filter(Boolean);
+    setNote(bad.length ? { ok: false, text: bad.join(" "), server } : { ok: true, text: tr("connectors.settings.removed", { server }) });
   };
 
   const forget = async (server: string) => {
@@ -119,6 +184,34 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   // no further, so it closes only the confirm, not whatever holds the page.
   const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); close(); } };
 
+  const openAdd = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setSigningIn(undefined); setNote(undefined); setImporting(false); setEndpointForm(true); };
+  const openEdit = (server: string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setSigningIn(undefined); setNote(undefined); setImporting(false); setEndpointForm(server); };
+  const openImport = () => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setNote(undefined); setEndpointForm(undefined); setSigningIn(undefined); setImporting(true); };
+  const openSignIn = (server: string) => { if (busyRef.current) return; setConfirm(undefined); setForgetting(undefined); setEndpointForm(undefined); setNote(undefined); setImporting(false); setSigningIn(server); };
+  const closeSignIn = () => { const was = signingIn; setSigningIn(undefined); if (was !== undefined) inRow(was, "connectors-settings-sign-in"); };
+  const closeImport = () => { setImporting(false); focusAfter({ testid: "connectors-settings-import" }); };
+  const importDone = async (row: McpConnectorRow) => {
+    setImporting(false);
+    await load();
+    setNote({ ok: true, text: tr("connectors.openapi.added", { name: row.name, n: row.tools.length }) }); toNote();
+  };
+  const closeEndpoint = () => {
+    const was = endpointForm; setEndpointForm(undefined);
+    if (was === true) focusAfter({ testid: "connectors-settings-add" }); else if (was !== undefined) inRow(was, "connectors-settings-edit");
+  };
+  const endpointDone = async (row: McpConnectorRow) => {
+    const added = endpointForm === true;
+    setEndpointForm(undefined);
+    await load();
+    setNote({ ok: true, text: tr(added ? "connectors.endpoint.added" : "connectors.endpoint.saved", { name: row.name, n: row.tools.length }) }); toNote();
+  };
+  const endpointGone = async (server: string) => {
+    setEndpointForm(undefined);
+    await load();
+    setNote({ ok: true, text: tr("connectors.endpoint.gone", { name: server }) }); toNote();
+  };
+  const endpointProps = { api, onSignedOut, onDone: (row: McpConnectorRow) => void endpointDone(row), onCancel: closeEndpoint };
+
   const heading = <><h2>{tr("connectors.settings.heading")}</h2><p className="admin-sub">{tr("connectors.settings.lead")}</p></>;
   if (state === "unserved") return <>{heading}<p className="admin-sub" data-testid="connectors-settings-unserved">{tr("connectors.settings.unserved")}</p></>;
   if (state === "needs2fa") {
@@ -130,7 +223,14 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
   return (
     <>
       {heading}
+      {endpointForm === true ? <McpEndpointForm {...endpointProps} />
+        : <button type="button" data-testid="connectors-settings-add" aria-disabled={busy} onClick={openAdd}>{tr("connectors.endpoint.add")}</button>}
+      {importing ? <McpOpenApiForm api={api} onSignedOut={onSignedOut} onDone={(row) => void importDone(row)} onCancel={closeImport} />
+        : <button type="button" data-testid="connectors-settings-import" aria-disabled={busy} onClick={openImport}>{tr("connectors.openapi.open")}</button>}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} tabIndex={-1} id={noteId} data-testid="connectors-settings-note">{note.text}</p> : null}
+      {note?.signIn && note.server && connectors?.some((c) => c.name === note.server && c.auth?.kind === "oauth") && signingIn !== note.server ? (
+        <button type="button" data-testid="connectors-settings-note-sign-in" aria-describedby={noteId} aria-disabled={busy} onClick={() => openSignIn(note.server!)}>{tr("connectors.endpoint.signInAgain")}</button>
+      ) : null}
       {connectors === undefined ? (note ? null : <p role="status">{tr("common.loading")}</p>) : connectors.length === 0 ? <p className="admin-sub" data-testid="connectors-settings-none">{tr("connectors.settings.none")}</p> : (
         <ul className="provider-list connectors-settings" data-testid="connectors-settings-list">
           {connectors.map((c, i) => {
@@ -138,7 +238,7 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
             const nameId = `${idBase}-connector-${i}`;
             return (
               <li key={c.name} data-testid="connectors-settings-row" data-name={c.name}>
-                <p><strong id={nameId}>{c.name}</strong> <span className="admin-sub">· {c.transport === "stdio" ? tr("connectors.local") : c.host} · {tr("connectors.refreshed", { n: c.tools.length })}{c.refreshedAt ? ` · ${ago(c.refreshedAt)}` : ""}</span></p>
+                <p><strong id={nameId}>{c.name}</strong> <span className="admin-sub">· {c.transport === "stdio" ? tr("connectors.local") : c.host} · {tr("connectors.refreshed", { n: c.tools.length })}{c.refreshedAt ? ` · ${ago(c.refreshedAt)}` : ""}{c.auth?.kind === "oauth" ? <> · <span data-testid="connectors-settings-oauth">{tr("connectors.endpoint.oauth")}</span></> : null}</span></p>
                 <p className="admin-sub" data-testid="connectors-settings-users" role={usesLoaded ? undefined : "status"}>{!usesLoaded ? tr("common.loading") : users.length ? tr("connectors.settings.usedBy", { names: users.map((u) => u.agent.name).join(tr("common.listSep")) }) : tr("connectors.settings.unused")}</p>
                 {usesLoaded && users.length > 0 && confirm !== c.name && forgetting !== c.name ? (
                   <button type="button" data-testid="connectors-settings-remove" aria-describedby={describe(c.name, nameId)} aria-disabled={busy} onClick={() => { if (busyRef.current) return; setForgetting(undefined); setConfirm(c.name); inRow(c.name, "connectors-settings-confirm-no"); }}>{tr("connectors.settings.remove")}</button>
@@ -153,6 +253,15 @@ export function ConnectorsSettingsSection({ api, onSignedOut, onSetUpTwoFactor }
                     {busyLive}
                   </div>
                 ) : null}
+                {c.source === "workspace" && c.auth?.kind === "oauth" && signingIn !== c.name && confirm !== c.name && forgetting !== c.name ? (
+                  <button type="button" data-testid="connectors-settings-sign-in" aria-describedby={describe(c.name, nameId)} aria-disabled={busy} onClick={() => openSignIn(c.name)}>{tr("connectors.endpoint.signInAgain")}</button>
+                ) : null}
+                {signingIn === c.name ? <McpEndpointForm {...endpointProps} signIn={c} onCancel={closeSignIn} /> : null}
+                {/* An OAuth endpoint changes by signing in again: the token picker here would drop its sign-in. */}
+                {c.source === "workspace" && c.auth?.kind !== "oauth" && endpointForm !== c.name && confirm !== c.name && forgetting !== c.name ? (
+                  <button type="button" data-testid="connectors-settings-edit" aria-describedby={describe(c.name, nameId)} aria-disabled={busy} onClick={() => openEdit(c.name)}>{tr("connectors.endpoint.edit")}</button>
+                ) : null}
+                {endpointForm === c.name ? <McpEndpointForm {...endpointProps} editing={c} onGone={() => void endpointGone(c.name)} /> : null}
                 {usesLoaded && confirm !== c.name && forgetting !== c.name ? (
                   <button type="button" data-testid="connectors-settings-forget" aria-describedby={describe(c.name, nameId)} aria-disabled={busy} onClick={() => { if (busyRef.current) return; setConfirm(undefined); setForgetting(c.name); inRow(c.name, "connectors-settings-forget-no"); }}>{tr("connectors.settings.forget")}</button>
                 ) : null}

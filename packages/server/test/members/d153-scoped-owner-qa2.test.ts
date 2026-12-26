@@ -51,7 +51,7 @@ async function world() {
   const outV = await j(await call(owner, "POST", "/api/vault", { service: "svc-out", account: "b@example.com", secret: "s3cret-out-value", url: "https://out.example/signin" }));
   const ids = { lead: lead.id, ann: ann.id, out: out.id, hr: hr.id as string, inV: inV.id as string, outV: outV.id as string };
   const scope = { agents: [], orgNodes: [lead.id], vault: [inV.id] };
-  const made = await call(owner, "POST", "/api/invite-links", { role: "owner", ownerScope: scope });
+  const made = await confirmed(owner, "POST", "/api/invite-links", { role: "owner", ownerScope: scope });
   expect(made.status).toBe(201);
   const t = String((await j(made)).url).split("/join/")[1]!;
   const joined = await call(undefined, "POST", `/api/join/${t}/password`, { email: "max@example.com", password: PW });
@@ -66,6 +66,14 @@ async function world() {
   const rooms = { in: await room("In", [ann.id]), out: await room("Out", [out.id]), mixed: await room("Mixed", [ann.id, out.id]), ownerDmIn: ann.dmId, ownerDmOut: out.dmId };
   return { owner, max, maxId, ids, rooms, scope };
 }
+/** D153 slice 2: an owner's change that widens a scope answers 409 scope_confirm first; this repeats it with the confirm it asks for. [automapal-orcie-be] */
+const confirmed = async (who: Who, method: string, path: string, body: Record<string, unknown>) => {
+  const r = await call(who, method, path, body);
+  if (r.status !== 409) return r;
+  const b = await j(r);
+  expect(b.code).toBe("scope_confirm");
+  return call(who, method, path, { ...body, confirmScope: (b.agents as Array<{ id: string }>).map((a) => a.id) });
+};
 const statusOf = async (who: Who, m: string, p: string, body?: unknown) => { const r = await call(who, m, p, body ?? (m === "GET" || m === "DELETE" ? undefined : {})); return [m, p, r.status] as const; };
 
 /** A WebSocket upgrade with the session cookie, as the browser's live view opens it. */
@@ -160,12 +168,16 @@ describe("D153 QA-2: a scoped owner trying to get past its scope", () => {
     expect(seen).not.toContain(w.rooms.out);
   });
 
-  it("owner settings: every settings, usage, audit, export, drain, update and fleet route is 403 full_owner_only; PATCH me changes only the language", async () => {
+  it("owner settings: every settings, audit, export, drain, update and fleet route is 403 full_owner_only; PATCH me changes only the language", async () => {
     const w = await world();
-    for (const [m, p, b] of [["GET", "/api/settings/google"], ["PUT", "/api/settings/google", { clientId: "x" }], ["GET", "/api/settings/room-name"], ["PUT", "/api/settings/room-name", { name: "x" }], ["GET", "/api/usage"], ["GET", "/api/audit"], ["GET", "/api/exports"], ["POST", "/api/exports"], ["GET", "/api/drain"], ["POST", "/api/drain/skip"], ["GET", "/api/update"], ["GET", "/api/fleet"], ["POST", "/api/fleet/recreate"], ["GET", "/api/lan"], ["GET", "/api/tailscale"], ["GET", "/api/cloud"], ["PUT", "/api/cloud/access", { on: true }], ["DELETE", "/api/cloud"]] as const) {
+    for (const [m, p, b] of [["GET", "/api/settings/google"], ["PUT", "/api/settings/google", { clientId: "x" }], ["GET", "/api/settings/room-name"], ["PUT", "/api/settings/room-name", { name: "x" }], ["GET", "/api/exports"], ["POST", "/api/exports"], ["GET", "/api/drain"], ["POST", "/api/drain/skip"], ["GET", "/api/update"], ["GET", "/api/fleet"], ["POST", "/api/fleet/recreate"], ["GET", "/api/lan"], ["GET", "/api/tailscale"], ["GET", "/api/cloud"], ["PUT", "/api/cloud/access", { on: true }], ["DELETE", "/api/cloud"]] as const) {
       const r = await call(w.max, m, p, b ?? (m === "GET" || m === "DELETE" ? undefined : {}));
       expect([m, p, r.status, r.status === 403 ? (await j(r)).code : ""]).toEqual([m, p, 403, "full_owner_only"]);
     }
+    // D153 slice 2: usage answers a scoped owner with its own scope's rows only (d153-slice2 checks the filtering). [automapal-orcie-be]
+    expect((await call(w.max, "GET", "/api/usage")).status).toBe(200);
+    // #1317 decision 6: so does the audit log (d1317-scoped-audit checks the filtering). [automapal-orcie-be]
+    expect((await call(w.max, "GET", "/api/audit")).status).toBe(200);
     expect((await call(w.max, "PATCH", "/api/me", { role: "owner", ownerScope: null })).status).toBe(400);
     expect((await call(w.max, "PATCH", "/api/me", { ownerScope: null })).status).toBe(400);
     expect((await call(w.max, "GET", "/api/people")).status).toBe(403);
@@ -173,7 +185,7 @@ describe("D153 QA-2: a scoped owner trying to get past its scope", () => {
 
   it("editing its own scope or invite: People edit, invites and invite links are refused; its scope is unchanged", async () => {
     const w = await world();
-    const inv = await j(await call(w.owner, "POST", "/api/invites", { email: "zoe@example.com", role: "owner", ownerScope: w.scope }));
+    const inv = await j(await confirmed(w.owner, "POST", "/api/invites", { email: "zoe@example.com", role: "owner", ownerScope: w.scope }));
     const links = (await j(await call(w.owner, "GET", "/api/invite-links"))).links as any[];
     const wide = { agents: [w.ids.out], orgNodes: [w.ids.lead], vault: [w.ids.inV, w.ids.outV] };
     for (const [m, p, b] of [["PATCH", `/api/people/${w.maxId}`, { ownerScope: wide }], ["PATCH", `/api/people/${w.maxId}`, { ownerScope: null }], ["PATCH", `/api/people/${w.maxId}`, { role: "owner" }],

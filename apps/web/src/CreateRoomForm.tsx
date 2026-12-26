@@ -21,7 +21,9 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
   const tooLong = title.length > ROOM_TITLE_MAX;
   // Rooms a11y [automapal-orcie-fe-3]: the name field is described by the hint under the form and by an error, and is
   // invalid while it is too long. Create turns disabled while it works, and a consent dialog takes focus, so focus goes back
-  // to Create after a failure or a closed dialog. Cancel puts focus back on what opened the form (the Rooms "+").
+  // to Create after a closed dialog. Cancel puts focus back on what opened the form (the Rooms "+").
+  // #276 [automapal-orcie-frontend]: while it works Create is aria-disabled (not disabled), so focus stays on it; a failed
+  // Create marks the name invalid, ties the error to it and to Create, and puts focus on the name, which reads the error.
   const ids = useId();
   const whyId = `${ids}-why`, errorId = `${ids}-error`;
   const focusAfter = useFocusAfter();
@@ -48,7 +50,7 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
     setError(undefined);
     const consent = connected.length > 0 ? { connectorConsent: connected.map((c) => c.id) } : {};
     try { await onCreate({ title, agentIds: chosen, ...(mode === "sequential" ? { replyMode: mode } : {}), ...consent }); }
-    catch (err) { setError(createErrorText(err, "room")); }
+    catch (err) { setError(createErrorText(err, "room")); focusAfter({ testid: "room-title" }); }
     finally { setBusy(false); }
   }
   const ask = asking !== undefined ? connected[asking] : undefined;
@@ -59,8 +61,8 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
       <p className="hint">{tr("room.create.lead", { name: agents[0]?.name ?? tr("room.create.exampleName") })}</p>
       {/* #463: only ever opened by the owner, so focus goes straight to the name (by keyboard it was 10 Tabs away at 1280). */}
       <label>{tr("room.create.name")}
-        <input data-testid="room-title" autoFocus aria-invalid={tooLong || undefined}
-          aria-describedby={[!valid && !busy ? whyId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined} value={title} maxLength={ROOM_TITLE_MAX + 20} onChange={(e) => setTitle(e.target.value)} autoComplete="off" placeholder={tr("room.create.namePlaceholder")} />
+        <input data-testid="room-title" autoFocus aria-invalid={tooLong || !!error || undefined}
+          aria-describedby={[!valid && !busy ? whyId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined} value={title} maxLength={ROOM_TITLE_MAX + 20} onChange={(e) => { setTitle(e.target.value); setError(undefined); }} autoComplete="off" placeholder={tr("room.create.namePlaceholder")} />
       </label>
       <fieldset className="pick-agents">
         <legend>{tr("room.create.agents")}</legend>
@@ -76,7 +78,8 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
       </label> : null}
       {error ? <p id={errorId} data-testid="form-error" role="alert" className="error">{error}</p> : null}
       <div className="actions">
-        <button type="button" data-testid="room-create" disabled={!valid || busy} onClick={() => submit()}>{tr(busy ? "room.create.creating" : "room.create.submit")}</button>
+        <button type="button" data-testid="room-create" disabled={!valid && !busy}
+          aria-disabled={busy || undefined} aria-describedby={error ? errorId : undefined} onClick={() => submit()}>{tr(busy ? "room.create.creating" : "room.create.submit")}</button>
         <button type="button" data-testid="form-cancel" onClick={cancel}>{tr("common.cancel")}</button>
       </div>
       {ask ? <ConnectorConsent key={ask.id} agentName={ask.name} service={ask.service} where={{ kind: "room", name: title.trim() }}
