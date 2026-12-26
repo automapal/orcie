@@ -459,7 +459,7 @@ export interface AiProvider {
     /** #642 slice 2: the owner's connector tools ticked for this agent, run by the server (`onToolCall`). Never on a restricted turn. */
     connectorTools?: ConnectorTools;
     /** D66: git's credential helper in the agent's container asks for a code-host credential for this https host; a refusal (with its code, #1017) or undefined refuses. Never a tool, never in the turn's text. */
-    codeHost?: (host: string) => CodeHostAnswer }): AsyncIterable<TurnEvent> & {
+    codeHost?: (host: string, path?: string) => CodeHostAnswer }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
     readonly session: Promise<SessionRef>;
   };

@@ -173,7 +173,8 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   }
   return (
     <form className="create-form profile-form" data-testid="profile-form" onSubmit={(e) => { if (tab !== "profile") { e.preventDefault(); return; } void submit(e); }} aria-label={tr("profile.formLabel", { name })}>
-      <h1 ref={title} tabIndex={-1}><button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("profile.back")}>‹</button>{tr("profile.title", { name })}</h1>
+      {/* #473 [automapal-orcie-fe-4]: Back beside the title, not in it, so the heading's name is only the title (as #470). */}
+      <div className="profile-head"><button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("profile.back")}>‹</button><h1 ref={title} tabIndex={-1}>{tr("profile.title", { name })}</h1></div>
       {showTabs ? (
         <div className="profile-tabs audit-tabs" role="tablist" aria-label={tr("profile.tabs")}>
           {tabs.map((x, i) => (
