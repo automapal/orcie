@@ -1703,6 +1703,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             </div>
           </section>
         ) : null}
+        {/* #484 [automapal-orcie-fe-4]: a scoped owner at People got a blank pane; say only a full owner manages people. */}
+        {panel === "none" && page === "people" && isOwner && scopedOwner ? (
+          <section className="admin unknown-page" aria-label={tr("app.fullOwnerOnly.label")}>
+            <div className="admin-note unknown-card">
+              <h1 data-testid="full-owner-only-page">{tr("app.fullOwnerOnly.title")}</h1>
+              <p className="admin-sub">{tr("app.fullOwnerOnly.why")}</p>
+              <button type="button" data-testid="full-owner-only-home" onClick={goHome}>{tr("app.fullOwnerOnly.home")}</button>
+            </div>
+          </section>
+        ) : null}
         {panel === "none" && unknown ? (
           <section className="admin unknown-page" aria-label={tr("app.unknown.label")}>
             <div className="admin-note unknown-card">
