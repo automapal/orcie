@@ -152,10 +152,10 @@ describe("#1364 labels follow-up: routes", () => {
     const view = await s.listed();
     expect(view.map((t) => [t.name, t.label, t.labelSource, t.labelHeld])).toEqual([["search", "read", "owner", undefined], ["lookup", "write", "annotation", true], ["write", "read", "owner", undefined]]);
     expect(await s.audits()).toContain("notes.lookup: write (the tool changed)");
-    // A tick whose who is taken now follows the held label: owners only.
+    // A tick without who stores none, so it follows the held label at call time (1433-held-who.test.ts checks the call).
     const ticked = await s.call("PUT", `/api/agents/${s.ada.id}/mcp-connectors`, { connectors: [{ server: "notes", tools: [{ name: "lookup" }] }] });
     expect(ticked.status).toBe(200);
-    expect(ticked.body.connectors[0].who).toEqual({ lookup: "owners" });
+    expect(ticked.body.connectors[0].who).toBeUndefined();
     // Another Refresh, the same list: the hold stays.
     await s.refresh();
     expect((await s.labels()).tools.find((t) => t.name === "lookup")).toMatchObject({ label: "write", labelHeld: true });

@@ -6761,7 +6761,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const missing = names.filter((t) => !row.tools.some((x) => x.name === t));
             if (missing.length) return send(res, 409, { error: `${c.server} doesn't list these tools: refresh it`, code: "tool_unknown", tools: missing });
             const who: Record<string, McpToolWho> = {};
-            for (const t of c.tools) if (typeof t !== "string") who[t.name] = t.who !== undefined ? parseWho(t.who)! : defaultWho(mcpLabelOf(c.server, t.name).label);
+            // Follow-up to #1433 [automapal-orcie-be-3]: only a who the owner sent is stored. A tick without one (a bare name, or
+            // `{name}`) takes the default for the tool's label at call time (§10.2), so a tool held at write after a Refresh, or
+            // relabelled write, falls back to owners only until the owner looks again.
+            for (const t of c.tools) if (typeof t !== "string" && t.who !== undefined) who[t.name] = parseWho(t.who)!;
             const unknown = Object.values(who).flatMap((w) => (typeof w === "object" ? w.people.filter((pid) => !people.get(pid)) : []));
             if (unknown.length) return send(res, 409, { error: "a person in who is not in this workspace", code: "person_unknown" });
             pick.push({ server: c.server, tools: names, ...(Object.keys(who).length > 0 ? { who } : {}) });
