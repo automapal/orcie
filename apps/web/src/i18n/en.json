@@ -2170,6 +2170,7 @@
  "connectors.failedCode.rpc_error": "The server answered with an MCP error. Try again later.",
  "connectors.failedCode.tool_failed": "The tool reported an error.",
  "connectors.failedCode.sidecar_unavailable": "The agent's connector helper isn't running and couldn't be started. Try again in a moment.",
+ "connectors.failedCode.needs_sign_in": "The connector's sign-in has expired or was refused. Sign in again, then try again.",
  "connectors.err.notFound": "This server isn't in your Claude Code setup.",
  "connectors.err.toolGone": "These tools are no longer offered: {tools}. Refresh, then save again.",
  "connectors.err.serverGone": "A connector is no longer connected. Refresh the page, then save again.",

@@ -2125,6 +2125,7 @@
  "connectors.failedCode.rpc_error": "服务器返回了 MCP 错误。请稍后再试。",
  "connectors.failedCode.tool_failed": "工具报告了错误。",
  "connectors.failedCode.sidecar_unavailable": "智能体的连接器辅助进程没有运行，也无法启动。请稍后再试。",
+ "connectors.failedCode.needs_sign_in": "连接器的登录已过期或被拒绝。请重新登录后再试。",
  "connectors.err.notFound": "这个服务器不在你的 Claude Code 设置里。",
  "connectors.err.toolGone": "这些工具已不再提供：{tools}。请刷新后再保存。",
  "connectors.err.serverGone": "有个连接器已不再连接。请刷新页面后再保存。",
