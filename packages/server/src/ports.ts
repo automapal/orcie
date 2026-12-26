@@ -297,13 +297,15 @@ export interface ReminderStore {
   reminderConversation(id: string): string | undefined;
   reminder(id: string): ReminderView | undefined;
   /** Pending ones by due time, or with `all` every state, newest first; at most 500. */
-  reminders(q: { agentId?: string | undefined; all?: boolean }): ReminderView[];
+  /** #1317: `conversationIds` keeps only reminders set in those conversations or in none (a manager's view). */
+  reminders(q: { agentId?: string | undefined; all?: boolean; agentIds?: readonly string[] | undefined; conversationIds?: readonly string[] | undefined }): ReminderView[];
   /** Ends a pending reminder (fired or cancelled). False when unknown, not pending, or not the given agent's. */
   endReminder(id: string, state: "fired" | "cancelled", now: Date, agentId?: string): boolean;
   /** Pending reminders due at or before now, oldest first, at most 100 per call. */
   due(now: Date): ReminderView[];
   addPromise(agentId: string, text: string, dueAt: Date | undefined, now: Date): PromiseView | "limit";
-  promises(q: { agentId?: string | undefined; all?: boolean }, now: Date): PromiseView[];
+  /** #1317: `agentIds` (on both lists) keeps only those agents' rows (a manager's view); empty means none. */
+  promises(q: { agentId?: string | undefined; all?: boolean; agentIds?: readonly string[] | undefined }, now: Date): PromiseView[];
   endPromise(agentId: string, id: string, state: "done" | "cancelled", now: Date): boolean;
 }
 
@@ -813,7 +815,8 @@ export interface ActivityLog {
   end(callId: string, ok: boolean, at: Date, reason?: ActivityEndReason, tainted?: boolean, outcome?: { exitCode?: number; signal?: string; errorSummary?: string }): void;
   /** Ties every call of a turn to the reply that turn posted (its seq in the conversation). */
   attachReply(turnId: string, replySeq: number): void;
-  page(q: { limit: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number }): ActivityEntry[];
+  /** #1317: `agentIds` keeps only those agents' calls, `conversationIds` only calls in those conversations (a manager's view); empty means none. */
+  page(q: { limit: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number; agentIds?: readonly string[]; conversationIds?: readonly string[] }): ActivityEntry[];
   /**
    * D77: stores one part of a call's detail. The text must already be redacted (vault values, token patterns); it is cut to
    * ACTIVITY_DETAIL_MAX_BYTES here. `withheld` stores the fixed marker instead of any output (vault tools).
