@@ -16,7 +16,7 @@ import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEq
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, McpToolLabel, McpToolWho, OpenApiImportView, OpenApiParseView, RefreshMcpView, StartMcpOAuthView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
+import type { AgentMcpView, AgentSkillsView, DoctorBody, LocalMcpView, McpConnectorView, McpToolLabelsView, McpToolWho, OpenApiImportView, OpenApiParseView, RefreshMcpView, StartMcpOAuthView, ExportView, LocalSkillsView, LocalEndpoint, LocalEndpointRefusal, ProviderAccount, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
@@ -157,7 +157,7 @@ import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteDownloads } from "../sqlite-downloads.js";
 import { openSqliteSkills } from "../sqlite-skills.js";
 import { openSqliteMcpConnectors, type ConnectorRow, type ConnectorTool, type HeaderSecret, type OpenApiImport, type StdioDef } from "../sqlite-mcp-connectors.js";
-import { defaultWho, notAllowed, parseWho, toolLabel as mcpToolLabel, whoAllows } from "../../domain/mcp-permissions.js";
+import { defaultWho, LABEL_HELD_BY, notAllowed, parseWho, toolLabel as mcpToolLabel, toolsGone, toolsToHold, whoAllows } from "../../domain/mcp-permissions.js";
 import { createMcpOAuth, discoverOAuthServer, McpOAuthError, OAUTH_LIMITS, sameAuth, type OAuthAuth } from "../../domain/mcp-oauth.js";
 import { callMcpTool, callToolOn, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, listToolsOn, McpError, MCP_LIMITS, openStdioMcp, stdioPin, stdioRefusal, type Fetch, type McpSession } from "../../domain/mcp-connectors.js";
 import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
@@ -876,13 +876,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const tools = (row?.tools ?? []).filter((t) => p.tools.includes(t.name)).map((t) => ({ name: t.name, inputSchema: t.inputSchema, ...(t.description ? { description: t.description } : {}) }));
     return tools.length ? [{ server: p.server, tools }] : [];
   });
-  /**
-   * #1364 slice 1 [automapal-orcie-be-2]: the owner's read/write override for a tool. None yet: the labels part (the
-   * mcp_tool_labels store and its route) is be-4's PR, which fills this in. Until then every label comes from the annotations.
-   */
-  const mcpLabelOverride = (_server: string, _tool: string): McpToolLabel | undefined => undefined;
-  /** A tool's label now: the owner's override, else its annotations from the last Refresh. */
-  const mcpLabelOf = (server: string, tool: string) => mcpToolLabel(mcpStore.get(server)?.tools.find((t) => t.name === tool)?.annotations, mcpLabelOverride(server, tool));
+  /** #1364 slice 1 [automapal-orcie-be-2]: a tool's label now: the owner's override, else its annotations from the last Refresh. */
+  /** [automapal-orcie-be-4] #1364 (§10.2): an imported operation's HTTP method, the label source after the owner's override. */
+  const opMethodOf = (r: ConnectorRow | undefined, tool: string) => r?.openapi?.ops.find((o) => o.tool === tool)?.method;
+  const withMethods = (r: ConnectorRow | undefined) => r?.tools.map((t) => { const m = opMethodOf(r, t.name); return m !== undefined ? { ...t, method: m } : t; });
+  const mcpLabelOf = (server: string, tool: string) => { const r = mcpStore.get(server); return mcpToolLabel(r?.tools.find((t) => t.name === tool)?.annotations, mcpStore.labels(server)[tool], opMethodOf(r, tool)); };
   /**
    * #1364 slice 1: whether every person behind a turn may trigger a ticked tool, per the tick's `who` (an old-shape tick: the
    * default for the tool's label now). Roles are read fresh: an unknown id, a guest or "system" is a member, and a scoped owner is
@@ -1065,12 +1063,25 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       throw new Error(hideSecrets(e instanceof OpenApiCallError || e instanceof McpError ? e.message : "the connector did not answer", secrets));
     }
   };
-  const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => ({
+  /**
+   * [automapal-orcie-be-4] #1364 (§10.2): keeps a refreshed connector. An annotated read tool whose annotations or input schema
+   * changed is held at write until the owner sets its label (PUT .../label, null too); the owner's own labels are kept as they are.
+   */
+  const mcpPut = (row: ConnectorRow) => {
+    const was = withMethods(mcpStore.get(row.name)), now = withMethods(row)!, rows = mcpStore.labels(row.name);
+    const held = toolsToHold(was, now, rows), gone = toolsGone(was, now, rows); // [automapal-orcie-be-3]: gone, too
+    mcpStore.put(row);
+    for (const [tool, why] of [...held.map((t) => [t, "the tool changed"]), ...gone.map((t) => [t, "the tool went away"])]) {
+      mcpStore.setLabel(row.name, tool!, "write", LABEL_HELD_BY, clock.now().toISOString());
+      audit.record({ kind: "connector.label_changed", detail: `${row.name}.${tool}: write (${why})` }, clock.now());
+    }
+  };
+  const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => { const labels = mcpStore.labels(r.name); return {
     name: r.name, host: r.stdio ? "" : new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
     ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: hideArgSecrets(r.stdio.args), env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
     ...(r.source === "workspace" || r.source === "openapi" ? { source: r.source, ...(r.source === "workspace" ? { url: hideArgSecrets([r.url])[0]! } : {}), auth: { kind: r.auth?.kind ?? (Object.keys(r.headers).length ? "header" as const : "none" as const) } } : {}),
-    tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}) })),
-  });
+    tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}), ...mcpToolLabel(t.annotations, labels[t.name], opMethodOf(r, t.name)) })),
+  }; };
   // #1364 slice 4 [automapal-orcie-be] (§10.1 "OAuth"): a workspace connector signed in with OAuth. The tokens are vault entries
   // this module made (never granted to an agent); every request to the authorization server goes through the same private-address
   // check as a connector call.
@@ -2905,7 +2916,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const kind = hasHeader ? "header" as const : "none" as const;
     const row: ConnectorRow = { name, url: imp.baseUrl, headers: mapped, tools, refreshedAt: clock.now().toISOString(), source: "openapi", auth: { kind },
       addedBy: before?.addedBy ?? personId, ...(allowPrivate ? { allowPrivate: true } : {}), openapi: imp };
-    mcpStore.put(row);
+    mcpPut(row);
     if (keep) for (const agentId of mcpStore.keepTicks(name, keep)) audit.record({ kind: "connector.removed", agentId, detail: `${name}: ticks on changed or removed operations dropped` }, clock.now());
     audit.record({ kind: adding ? "connector.added" : "connector.changed", detail: `${name} (${host}): openapi, auth ${kind}, ${imp.ops.length} ops` }, clock.now());
     const view: OpenApiImportView = { ...mcpConnectorView(row), dropped: [], ...(diff ? { diff } : {}) };
@@ -6452,7 +6463,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               return send(res, 502, { error: e.message, code: "connector_failed", reason: e.code });
             } finally { lease?.release(); }
             const row: ConnectorRow = { name, url: "", headers: {}, tools: listed.tools, refreshedAt: clock.now().toISOString(), stdio: def };
-            mcpStore.put(row);
+            mcpPut(row);
             audit.record({ kind: "connector.refreshed", detail: `${name} (local ${def.command}): ${listed.tools.length} tools${listed.dropped.length ? `, ${listed.dropped.length} dropped` : ""}` }, clock.now());
             const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
             return send(res, 200, view);
@@ -6478,7 +6489,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
             const now0 = mcpStore.get(name) ?? before!;
             const row: ConnectorRow = { ...now0, tools: listed.tools, refreshedAt: clock.now().toISOString() };
-            mcpStore.put(row);
+            mcpPut(row);
             audit.record({ kind: "connector.refreshed", detail: `${name} (${new URL(target).hostname}): ${listed.tools.length} tools${listed.dropped.length ? `, ${listed.dropped.length} dropped` : ""}` }, clock.now());
             const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
             return send(res, 200, view);
@@ -6515,7 +6526,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const row: ConnectorRow = { name, url: target, headers: mapped, tools: listed.tools, refreshedAt: clock.now().toISOString(),
             ...(workspace ? { source: "workspace" as const, auth: { kind: Object.keys(mapped).length ? "header" as const : "none" as const }, ...(before!.addedBy ? { addedBy: before!.addedBy } : {}), ...(before!.allowPrivate ? { allowPrivate: true } : {}) } : {}),
             ...(found ? { fromConfig: true } : {}) };
-          mcpStore.put(row);
+          mcpPut(row);
           audit.record({ kind: "connector.refreshed", detail: `${name} (${new URL(target).hostname}): ${listed.tools.length} tools${listed.dropped.length ? `, ${listed.dropped.length} dropped` : ""}` }, clock.now());
           const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
           return send(res, 200, view);
@@ -6619,7 +6630,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const row: ConnectorRow = { name, url: target!, headers: keepOAuth ? {} : mapped, tools: listed.tools, refreshedAt: clock.now().toISOString(), source: "workspace",
             auth: keepOAuth ? (kept?.kind === "oauth" ? kept : oauthBefore!) : { kind: hasHeader ? "header" : "none" },
             addedBy: before?.addedBy ?? session!.person.id, ...(allowPrivate ? { allowPrivate: true } : {}) };
-          mcpStore.put(row);
+          mcpPut(row);
           if (oauthBefore && !keepOAuth) oauth.forget(oauthBefore);
           audit.record({ kind: adding ? "connector.added" : "connector.changed", detail: `${name} (${host}): workspace, auth ${kind}, ${listed.tools.length} tools` }, clock.now());
           const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
@@ -6764,13 +6775,43 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const row: ConnectorRow = { name, url: p.url, headers: {}, tools: listed.tools, refreshedAt: clock.now().toISOString(), source: "workspace",
             auth: now?.auth?.kind === "oauth" && now.auth.accessEntry === auth.accessEntry ? now.auth : auth,
             addedBy: before?.addedBy ?? session!.person.id, ...(p.allowPrivate ? { allowPrivate: true } : {}) };
-          mcpStore.put(row);
+          mcpPut(row);
           audit.record({ kind: "connector.oauth_signed_in", detail: `${name} (${host}): ${listed.tools.length} tools` }, clock.now());
           const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
           return send(res, before ? 200 : 201, view);
         }
         // #642 slice 2: which connector tools an agent may use (every tool starts unticked). Takes effect at the next turn: the
         // tools travel on the turn, so the container doesn't restart.
+        // #1364 slice 1 [automapal-orcie-be-2] (docs/design/agent-skills-mcp.md §10.2): the owner's read/write label for one tool,
+        // over its annotations; null goes back to them. A tick's default who follows the label at the next call. Audited.
+        // [automapal-orcie-be-4] #1364: every tool's effective label, with who set an owner's label and when.
+        case "GET /api/mcp-connectors/:name/labels": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const row = mcpStore.get(hit.params["name"] ?? "");
+          if (!row) return send(res, 404, { error: "not_found", code: "not_found" });
+          const rows = mcpStore.labels(row.name);
+          const view: McpToolLabelsView = { tools: mcpConnectorView(row).tools.map((t) => {
+            const r = rows[t.name];
+            return { name: t.name, label: t.label!, labelSource: t.labelSource!,
+              ...(t.labelHeld ? { labelHeld: true as const, ...(r ? { heldAt: r.setAt } : {}) } : t.labelSource === "owner" && r ? { setBy: r.setBy, setAt: r.setAt } : {}) };
+          }) };
+          return send(res, 200, view);
+        }
+        case "PUT /api/mcp-connectors/:name/tools/:tool/label": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          const label = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "label" ? b["label"] : undefined;
+          if (label !== null && label !== "read" && label !== "write") return send(res, 400, { error: "send {label: \"read\" | \"write\" | null}", code: "bad_body" });
+          const name = hit.params["name"] ?? "", tool = hit.params["tool"] ?? "";
+          const row = mcpStore.get(name);
+          const t = row?.tools.find((x) => x.name === tool);
+          if (!row || !t) return send(res, 404, { error: "not_found", code: "not_found" });
+          mcpStore.setLabel(name, tool, label, session!.person.id, clock.now().toISOString());
+          audit.record({ kind: "connector.label_changed", detail: `${name}.${tool}: ${label ?? "default"}` }, clock.now());
+          return send(res, 200, mcpConnectorView(mcpStore.get(name)!).tools.find((x) => x.name === tool)!);
+        }
         case "PUT /api/agents/:id/mcp-connectors": {
           if (!secondStepPassed(session!)) return exportNeeds2fa(res);
           const body = await readJson(req);
