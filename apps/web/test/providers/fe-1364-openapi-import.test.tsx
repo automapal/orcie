@@ -160,6 +160,27 @@ describe.each([["en", 1280], ["zh-CN", 1280], ["en", 390], ["zh-CN", 390]] as co
     expect(screen.queryByTestId("mcp-openapi-spec")).toBeNull();
   });
 
+  // The server reads YAML specs too (#1409), so the hint and the parse errors must not say JSON only.
+  it("the URL hint says JSON or YAML", async () => {
+    setup();
+    const { api } = server();
+    await open(api);
+    press(screen.getByTestId("connectors-settings-import"));
+    await screen.findByTestId("mcp-openapi-form");
+    const hint = document.getElementById(screen.getByTestId("mcp-openapi-url").getAttribute("aria-describedby")!.split(" ").find((i) => i.endsWith("-url-hint"))!)!;
+    expect(hint).toHaveTextContent(/JSON/);
+    expect(hint).toHaveTextContent(/YAML/);
+  });
+
+  it.each([["bad_syntax", /JSON.*YAML/], ["yaml_unsupported", /&.*\*.*!.*JSON/]] as const)("bad_spec %s names YAML and what it can't read", async (reason, words) => {
+    setup();
+    const { api } = server((c) => c.url.endsWith("/parse") ? json({ error: "no", code: "bad_spec", reason }, 400) : undefined);
+    await readSpec(api);
+    const err = await screen.findByTestId("mcp-openapi-url-error");
+    expect(err).toHaveTextContent(t(`connectors.openapi.err.spec.${reason}`));
+    expect(err.textContent).toMatch(words);
+  });
+
   it("bad_ops says how many may be picked", async () => {
     setup();
     const { api } = server((c) => c.url === "/api/mcp-connectors" ? json({ error: "too many", code: "bad_ops", reason: "too_many_picked" }, 400) : undefined);
