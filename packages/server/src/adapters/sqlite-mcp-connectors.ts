@@ -4,7 +4,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { McpToolWho } from "@orcie/contract";
+import type { McpToolLabel, McpToolWho } from "@orcie/contract";
 import { parseWho } from "../domain/mcp-permissions.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -40,6 +40,8 @@ export interface ConnectorRow {
  * and its who is the default for its label at call time. A stored who that no longer parses reads as `owners`.
  */
 export interface AgentConnector { readonly server: string; readonly tools: readonly string[]; readonly who?: Readonly<Record<string, McpToolWho>> }
+/** #1364 slice 1: the owner's read/write override for one tool. */
+export interface ToolLabelRow { readonly label: McpToolLabel; readonly setBy: string; readonly setAt: string }
 
 export interface McpConnectorStore {
   get(name: string): ConnectorRow | undefined;
@@ -56,6 +58,10 @@ export interface McpConnectorStore {
   /** #1364 slice 3: the workspace's `mcp.allowPrivate` switch (off by default). */
   allowPrivate(): boolean;
   setAllowPrivate(on: boolean): void;
+  /** #1364 slice 1: the owner's label overrides for a connector's tools, by tool name. */
+  labels(server: string): Record<string, ToolLabelRow>;
+  /** Sets (or, with null, drops) the override for one tool. */
+  setLabel(server: string, tool: string, label: McpToolLabel | null, by: string, at: string): void;
   close(): void;
 }
 
@@ -108,6 +114,8 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
     if (!cols().has(c)) db.exec(`ALTER TABLE mcp_connectors ADD COLUMN ${c} ${def}`);
   }
   db.exec("CREATE TABLE IF NOT EXISTS mcp_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  // #1364 slice 1 [automapal-orcie-be-2]: the owner's read/write label per tool, when it differs from the annotations.
+  db.exec("CREATE TABLE IF NOT EXISTS mcp_tool_labels (server TEXT NOT NULL, tool TEXT NOT NULL, label TEXT NOT NULL, set_by TEXT NOT NULL, set_at TEXT NOT NULL, PRIMARY KEY (server, tool))");
   const COLS = "name, url, headers, tools, refreshed_at, stdio, source, auth, added_by, allow_private, from_config";
   const getQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors WHERE name=?`);
   const listQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors ORDER BY name`);
@@ -154,6 +162,7 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
         const had = (db.prepare("SELECT agent_id, tools FROM agent_mcp WHERE server=? ORDER BY agent_id").all(n) as { agent_id: string; tools: string }[])
           .filter((r) => { const t = json<unknown>(r.tools, []); return Array.isArray(t) && t.length > 0; }).map((r) => r.agent_id);
         db.prepare("DELETE FROM agent_mcp WHERE server=?").run(n);
+        db.prepare("DELETE FROM mcp_tool_labels WHERE server=?").run(n);
         db.prepare("DELETE FROM mcp_connectors WHERE name=?").run(n);
         db.exec("COMMIT");
         return had;
@@ -161,6 +170,12 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
     },
     allowPrivate: () => (db.prepare("SELECT value FROM mcp_settings WHERE key='allowPrivate'").get() as { value: string } | undefined)?.value === "1",
     setAllowPrivate: (on) => { db.prepare("INSERT OR REPLACE INTO mcp_settings (key, value) VALUES ('allowPrivate', ?)").run(on ? "1" : "0"); },
+    labels: (server) => Object.fromEntries((db.prepare("SELECT tool, label, set_by, set_at FROM mcp_tool_labels WHERE server=? ORDER BY tool").all(server) as { tool: string; label: string; set_by: string; set_at: string }[])
+      .filter((r) => r.label === "read" || r.label === "write").map((r) => [r.tool, { label: r.label as McpToolLabel, setBy: r.set_by, setAt: r.set_at }])),
+    setLabel: (server, tool, label, by, at) => {
+      if (label === null) db.prepare("DELETE FROM mcp_tool_labels WHERE server=? AND tool=?").run(server, tool);
+      else db.prepare("INSERT OR REPLACE INTO mcp_tool_labels (server, tool, label, set_by, set_at) VALUES (?,?,?,?,?)").run(server, tool, label, by, at);
+    },
     close: () => db.close(),
   };
 }
