@@ -26,7 +26,7 @@ It also builds on:
 - **Installed plugins** (`plugins-installed`), below the existing list of plugins added by address.
 - It has its own `<h3>` and its own load and error states. If it fails, the MCP list above it still works, and the other way round.
 - **Owner only.** Members and viewers never see the block. The page itself is already owner only, and `listed` in `SettingsPage.tsx` gives members only `notifications`. The server refuses every route in §8 with 403 for anyone else, so hiding the block is not the protection.
-- **Two-step.** A session without two-step sign-in sees the list read-only. Install, approve, secret, update and remove buttons are replaced by the line `plugins.needs2fa` and **Set up two-step**, like `connectors.needs2fa`. Enable and disable stay available, because disable is the kill switch and must never wait on two-step.
+- **Two-step.** A session without two-step sign-in sees the list read-only. Install, approve, enable, **Start again**, secret, update and remove are replaced by the line `plugins.needs2fa` and **Set up two-step**, like `connectors.needs2fa`. Enable needs two-step like approve, because it turns on the plugin's network and secret access. Only disable stays available, because it is the kill switch and must never wait on two-step. Without two-step, an off plugin's switch is `aria-disabled` and described by `plugins.needs2fa`, while a running plugin's switch can still be turned off.
 - **Older server.** A 404 on `GET /api/plugins` means the server has no plugin host. The block then shows only `plugins.unserved`, like `connectors-settings-unserved`.
 - **Layout.** Every flow (install, approve, update, remove) is a card that opens in place, not a modal, as in D131 web. The block works the same at 390 px wide: rows stack, and buttons wrap under the name.
 
@@ -213,7 +213,7 @@ The rules for these strings:
 | `plugins.restart` | Start again | 重新启动 |
 | `plugins.switch.failedOn` | {name} couldn't be turned on, so it is still off. Try again. | 无法开启 {name}，它仍处于关闭状态。请重试。 |
 | `plugins.switch.failedOff` | {name} couldn't be turned off, so it is still on. Try again. | 无法关闭 {name}，它仍在运行。请重试。 |
-| `plugins.disable.warnSignIn` | {count} people sign in only with {name}. Turning it off signs them out, and they can't sign in again until it is back on. | 有 {count} 人只能通过 {name} 登录。关闭后他们会被登出，在重新开启前无法再登录。 |
+| `plugins.disable.warnSignIn` | {count} people sign in only with {name}. While it is off, they can't sign in with it until it is back on. | 有 {count} 人只能通过 {name} 登录。关闭期间，他们无法用它登录，直到重新开启。 |
 | `plugins.disable.confirm` | Turn off | 关闭 |
 | `plugins.install` | Install a plugin | 安装插件 |
 | `plugins.install.file` | Plugin file (.orcieplugin) | 插件文件（.orcieplugin） |
@@ -298,7 +298,7 @@ The rules for these strings:
 
 ## 8. Routes this UI needs (proposed for §10.5)
 
-These are owner only, and the server refuses anyone else with 403. Calls that change something need two-step sign-in, except enable and disable (§1), and the server answers `needs_2fa` otherwise. Every row and every manifest field the UI shows comes from these answers. The UI never unpacks a package itself.
+These are owner only, and the server refuses anyone else with 403. Calls that change something need two-step sign-in, enable included, and the server answers `needs_2fa` otherwise. The one exception is disable, the kill switch (§1). Every row and every manifest field the UI shows comes from these answers. The UI never unpacks a package itself.
 
 | Method and path | Body | Answer |
 |---|---|---|
@@ -369,5 +369,6 @@ Each slice is one PR with unit tests and a mocked-route e2e spec. They can start
 3. **Does enable clear `failing`?** The recommendation is yes, so **Start again** is enable. The 5-crash count then starts again from zero.
 4. **The link callback redirect.** The recommendation is that core always redirects to `/settings/notifications?link=…&result=…[&code=…]`, with the code limited to `[a-z0-9_]{1,32}`, so the page never has to show plugin text.
 5. **State push.** The recommendation is to poll every 5 s for v1, and to send `plugin.state` on the existing SSE stream later.
+6. **Does disable end sessions?** plugin-host.md §7 promises only a warning, so `plugins.disable.warnSignIn` says people can't sign in with the plugin while it is off. If the backend ends those people's existing sessions on disable, the text should say so, and this needs a commitment first.
 
 [automapal-orcie-fe-4]
