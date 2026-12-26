@@ -100,17 +100,17 @@ test.describe("#195 browser view a11y", () => {
 
       // Expanded: Escape shrinks it and focus stays on Expand.
       await press("browser-expand");
-      await expect(page.getByTestId("browser-expand")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("browser-expand")).toHaveAccessibleName(locale === "en" ? "Shrink the browser view" : "缩小浏览器画面");
       await check("expanded");
       await page.keyboard.press("Escape");
-      await expect(page.getByTestId("browser-expand")).toHaveAttribute("aria-pressed", "false");
+      await expect(page.getByTestId("browser-expand")).toHaveAccessibleName(locale === "en" ? "Expand the browser view" : "放大浏览器画面");
       await at("browser-expand");
       await press("browser-expand");
 
       // Downloads: Clear asks, Escape closes the question only, Clear now -> the cap field; cap Save keeps focus.
       await press("downloads-clear"); await at("downloads-clear-now"); await check("clear ask");
       await page.keyboard.press("Escape"); await at("downloads-clear");
-      await expect(page.getByTestId("browser-expand")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("browser-expand")).toHaveAccessibleName(locale === "en" ? "Shrink the browser view" : "缩小浏览器画面");
       await press("downloads-clear"); await press("downloads-clear-now");
       await at("downloads-cap"); await check("cleared");
       await page.getByTestId("downloads-cap").fill("50"); await press("downloads-cap-save");
