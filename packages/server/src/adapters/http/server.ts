@@ -862,14 +862,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /**
    * #1364 slice 1: whether every person behind a turn may trigger a ticked tool, per the tick's `who` (an old-shape tick: the
    * default for the tool's label now). Roles are read fresh: an unknown id, a guest or "system" is a member, and a scoped owner is
-   * an owner only for an agent in their scope (D153).
+   * an owner only for an agent in their scope (D153). Their state too (#1414 QA-2 [automapal-orcie-be-3]): a person who is not
+   * approved (disabled, say, while their line waited in the batch) is an unknown member, matching no `people` id.
    */
   const mcpAllowed = (agentId: string, server: string, tool: string, senders: readonly string[]): string | undefined => {
     const pick = mcpStore.agent(agentId).find((p) => p.server === server);
     const who = pick?.who?.[tool] ?? defaultWho(mcpLabelOf(server, tool).label);
     for (const sid of senders) {
       const id = sid === "owner" ? OWNER_ID : sid;
-      const p = people.get(id);
+      const found = people.get(id);
+      const p = found && (found.id === OWNER_ID || found.state === "approved") ? found : undefined;
       const sc = p ? scopeOf(p) : undefined;
       const t = { ...(p ? { id: p.id } : {}), owner: p?.role === "owner" && (sc === undefined || scopeSet(sc).has(agentId)) };
       if (!whoAllows(who, t)) return notAllowed(t);
