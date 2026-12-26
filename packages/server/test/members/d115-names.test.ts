@@ -2,9 +2,6 @@
 import { describe, expect, it } from "vitest";
 import { messageLine } from "../../src/domain/turns.js";
 import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 describe("D115 owner names", () => {
   it("a named owner's line carries id, name and role; the bare placeholder keeps the old form", () => {
@@ -18,7 +15,7 @@ describe("D115 owner names", () => {
     expect(l).not.toContain("\n#9");
   });
   it("setSub names the first owner from the sign-in, once, and never renames a chosen name", () => {
-    const p = openSqlitePeople(mkdtempSync(join(tmpdir(), "orcie-d115n-")), "default", new Date());
+    const p = openSqlitePeople(tempDir("orcie-d115n-"), "default", new Date());
     p.setSub("owner", "sub-1", "a@x.org", "Ann Lee");
     expect(p.get("owner")?.displayName).toBe("Ann Lee");
     p.setSub("owner", "sub-1", "a@x.org", "Other");
@@ -41,6 +38,7 @@ describe("D115 prompt", () => {
 });
 
 import { messageForViewer } from "../../src/domain/stream-filter.js";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 describe("D115 old posts and quoting", () => {
   it("a viewer's named() replaces the stored placeholder on read, for owners and members alike", () => {
     const old = { senderId: "owner", senderName: "Owner", senderRole: "owner", text: "hi" };

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { onEscape } from "./busy";
 import { ApiError, SignedOutError, type Api } from "./api";
-import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolView, type VaultEntryView } from "./contract";
+import { hideArgSecrets, type AgentMcpPick, type LocalMcpView, type McpConnectorView, type McpServerView, type McpToolView, type McpToolWho, type SetAgentMcpBody, type VaultEntryView } from "./contract";
 import { formatDate } from "./i18n/dates";
 import { useFocusAfter } from "./focusAfter";
 import { useT } from "./i18n";
@@ -25,12 +26,23 @@ export const CONNECTOR_RUNNERS: Readonly<Record<string, string>> = { claude: "Cl
 type HeaderMap = Record<string, { entry: string; bearer?: boolean }>;
 const FULL = { dateStyle: "medium", timeStyle: "short" } as const;
 
-/** The tools ticked per server, as sent: a server with no tool ticked is left out (the server takes it away). */
-export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string>>): AgentMcpPick[] {
-  return [...pick].filter(([, t]) => t.size > 0).map(([server, t]) => ({ server, tools: [...t].sort() })).sort((a, b) => a.server.localeCompare(b.server));
+/** The tools ticked per tool name: who may use it, or undefined for the label's default when called (§10.2), sent as a plain name. */
+type Ticks = ReadonlyMap<string, McpToolWho | undefined>;
+/**
+ * The tools ticked per server, as sent: a server with no tool ticked is left out (the server takes it away).
+ * #1364 §10.2 [automapal-orcie-fe-2]: a tick with a who is sent as `{name, who}`; one without is the plain name, as before.
+ */
+export function picksOf(pick: ReadonlyMap<string, ReadonlySet<string> | Ticks>): SetAgentMcpBody["connectors"] {
+  return [...pick].filter(([, t]) => t.size > 0).map(([server, t]) => ({
+    server,
+    tools: [...(t instanceof Set ? [...t].map((n) => [n, undefined] as const) : [...(t as Ticks)])].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, who]) => (who === undefined ? name : { name, who })),
+  })).sort((a, b) => a.server.localeCompare(b.server));
 }
-const pickMap = (p: readonly AgentMcpPick[] | undefined) => new Map((p ?? []).map((c) => [c.server, new Set(c.tools)] as const));
-const sameKey = (p: readonly AgentMcpPick[]) => JSON.stringify(p);
+/** Picks as read (#1364: `who` holds the tools whose trigger setting was chosen) to the ticks per server. */
+const pickMap = (p: readonly AgentMcpPick[] | undefined): Map<string, Ticks> =>
+  new Map((p ?? []).map((c) => [c.server, new Map(c.tools.map((t): [string, McpToolWho | undefined] => [t, c.who?.[t]]))] as const));
+const sameKey = (p: SetAgentMcpBody["connectors"]) => JSON.stringify(p);
 /**
  * #642 slice 3: a local connector's command line as shown (an arg with a space or quote is shown quoted). Never an env value.
  * #191 [automapal-orcie-be-3]: a URL's login and query, and a key/token/secret/password flag's value, are hidden (hideArgSecrets).
@@ -59,7 +71,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
   const [needs2fa, setNeeds2fa] = useState(false);
   const [unserved, setUnserved] = useState(false);
-  const [pick, setPick] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
+  const [pick, setPick] = useState<ReadonlyMap<string, Ticks>>(new Map());
   const touched = useRef(false);
   /** Header mappings being edited, per server; a connected server opens this only on "Change secrets" or header_unmapped. */
   const [drafts, setDrafts] = useState<Record<string, HeaderMap>>({});
@@ -97,11 +109,15 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
         case "entry_not_found": return w("connectors.err.entryGone");
         case "connector_failed": return e.extra?.failedReason ? w(`connectors.failedCode.${e.extra.failedReason}`) : w("connectors.err.failed");
         case "vault_unavailable": return w("connectors.err.vault");
+        // #1364 slice 6 [automapal-orcie-fe-3]: an OAuth endpoint whose sign-in ran out; Settings → Connectors signs in again.
+        case "needs_sign_in": return w("connectors.failedCode.needs_sign_in");
         case "connector_refused": return e.extra?.refusedReason ? w("connectors.err.refusedWhy", { reason: w(`connectors.refusedCode.${e.extra.refusedReason}`) }) : w("connectors.err.refused");
         case "secrets_needed": return w("connectors.err.secretsNeeded");
         case "not_found": return w("connectors.err.notFound");
         case "tool_unknown": return w("connectors.err.toolGone", { tools: (e.extra?.tools ?? []).join(w("common.listSep")) });
         case "connector_unknown": return w("connectors.err.serverGone");
+        // 1414 keeps a saved {people} who as is, so a retry fails the same way: say what to change. [automapal-orcie-fe-2]
+        case "person_unknown": return w("connectors.err.personGone");
         default: break;
       }
     }
@@ -149,10 +165,18 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
   const toggle = (server: string, tool: string, on: boolean) => {
     touched.current = true; setSaved(false); setSaveError(undefined);
     setPick((p) => {
-      const next = new Map(p); const t = new Set(next.get(server) ?? []);
-      if (on) t.add(tool); else t.delete(tool);
+      const next = new Map(p); const t = new Map(next.get(server) ?? []);
+      if (on) { if (!t.has(tool)) t.set(tool, undefined); } else t.delete(tool);
       next.set(server, t); return next;
     });
+  };
+  /**
+   * #1364 §10.2: who may use one ticked tool, or undefined for its label's default (sent as the plain name). A chosen who,
+   * even one that matches the default, stays chosen if the label changes later.
+   */
+  const setWho = (server: string, tool: string, who: McpToolWho | undefined) => {
+    touched.current = true; setSaved(false); setSaveError(undefined);
+    setPick((p) => new Map(p).set(server, new Map(p.get(server) ?? []).set(tool, who)));
   };
   const setDraft = (server: string, header: string, m: { entry: string; bearer?: boolean } | undefined) => setDrafts((d) => {
     const cur = { ...(d[server] ?? {}) };
@@ -171,7 +195,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
       const { dropped: gone, ...conn } = got;
       setView((v) => v && { ...v, connectors: [...v.connectors.filter((c) => c.name !== row), conn] });
       setDropped((d) => ({ ...d, [row]: gone }));
-      if (gone.length) setPick((p) => { const t = new Set(p.get(row) ?? []); gone.forEach((g) => t.delete(g)); return new Map(p).set(row, t); });
+      if (gone.length) setPick((p) => { const t = new Map(p.get(row) ?? []); gone.forEach((g) => t.delete(g)); return new Map(p).set(row, t); });
       setRemap((s) => { const n = new Set(s); n.delete(row); return n; });
       inRow(row, "connector-refresh");
     } catch (e) {
@@ -202,7 +226,6 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
     if (busyRef.current) return;
     setRemap((s) => { const n = new Set(s); n.delete(row); return n; }); inRow(row, "connector-remap");
   };
-  const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
   const isBusy = busy !== undefined || undefined;
 
   const toolHints = (t: McpToolView) => [
@@ -232,7 +255,7 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
               const ready = names.every((h) => (draft[h]?.entry ?? "") !== "");
               const pin = conn?.command !== undefined ? commandLine(conn.command, conn.args) : undefined;
               const found = server?.command !== undefined ? commandLine(server.command, server.args) : undefined;
-              const ticked = pick.get(row) ?? new Set<string>();
+              const ticked: Ticks = pick.get(row) ?? new Map();
               return (
                 <li key={row} data-testid="connector" data-name={row} className="connector">
                   <p className="connector-head"><strong id={nameId}>{row}</strong>
@@ -245,7 +268,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                   {server && server.envNames.length > 0 ? <p className="hint" data-testid="connector-env">{tr("connectors.envNames", { list: server.envNames.join(tr("common.listSep")) })}</p> : null}
                   {headers.length > 0 ? <p className="hint" data-testid="connector-headers">{tr("connectors.headerNames", { list: headers.join(tr("common.listSep")) })}</p> : null}
                   {server?.refused !== undefined ? <p className="hint error" data-testid="connector-refused">{tr("connectors.cantUse", { reason: server.refusedCode ? tr(`connectors.refusedCode.${server.refusedCode}`) : server.refused })}</p> : null}
-                  {!server && conn ? <p className="hint" data-testid="connector-not-found">{tr("connectors.notInConfig")}</p> : null}
+                  {/* #1364 [automapal-orcie-fe-3]: an endpoint added or imported in Settings is never in the Claude Code setup, so only a config connector can be gone from it. */}
+                  {!server && conn && conn.source === undefined ? <p className="hint" data-testid="connector-not-found">{tr("connectors.notInConfig")}</p> : null}
                   {mapping ? (
                     <div className="connector-map" data-testid="connector-map" onKeyDown={conn ? onEscape(() => cancelRemap(row)) : undefined}>
                       {names.length > 0 ? <p className="hint">{tr(stdio ? "connectors.mapEnvHint" : "connectors.mapHint")}</p> : null}
@@ -286,22 +310,40 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
                       <ul className="connector-tools" data-testid="connector-tools" aria-label={tr("connectors.toolsLabel", { server: row })}>
                         {conn.tools.map((t, ti) => {
                           const hints = toolHints(t);
+                          const toolId = `${nameId}-tool-${ti}`;
+                          const ticks = ticked.has(t.name);
+                          const who = ticked.get(t.name);
+                          const saved = view?.picked?.find((c) => c.server === row)?.who?.[t.name];
+                          const people = typeof who === "object" ? who : typeof saved === "object" ? saved : undefined;
                           return (
                             <li key={t.name} data-testid="connector-tool" data-name={t.name}>
                               <label className="check">
                                 <input type="checkbox" data-testid="connector-tool-pick" checked={ticked.has(t.name)} disabled={busy !== undefined}
                                   onChange={(e) => toggle(row, t.name, e.target.checked)} />
-                                <code id={`${nameId}-tool-${ti}`}>{t.name}</code>
+                                <code id={toolId}>{t.name}</code>
                               </label>
                               {/* #793 [automapal-orcie-fe-3]: its own line, indented under the tool name like the description (a span wrapped to the item's left edge). */}
                               {hints.length > 0 ? <p className="hint" data-testid="connector-tool-hints">{hints.join(" · ")}</p> : null}
                               {t.description ? <ClipText text={t.description} labelId={`${nameId}-tool-${ti}`} testid="connector-tool-desc" className="hint connector-tool-desc" more="connectors.descMore" less="connectors.descLess" /> : null}
+                              {/* #1364 §10.2 [automapal-orcie-fe-2]: after the hints and description, at their left edge (QA-1 of 1428). "default" sends the plain name, and the tool's read/write label decides (labels: a later PR). */}
+                              {ticks ? <label className="profile-field connector-tool-who">
+                                <span className="label-row">{tr("connectors.whoLabel", { name, tool: t.name })}</span>
+                                <select data-testid="connector-tool-who" value={who === undefined ? "default" : typeof who === "string" ? who : "people"} disabled={busy !== undefined}
+                                  onChange={(e) => { const v = e.target.value; const w = v === "default" ? undefined : v === "people" ? people : v === "owners" ? "owners" : "owners_and_members"; if (w || v === "default") setWho(row, t.name, w); }}>
+                                  <option value="default">{tr("connectors.who.default")}</option>
+                                  <option value="owners_and_members">{tr("connectors.who.everyone")}</option>
+                                  <option value="owners">{tr("connectors.who.owners")}</option>
+                                  {/* A list of people is kept as it was set (no way to pick people here yet), and can be chosen back. */}
+                                  {people ? <option value="people">{tr("connectors.who.people", { n: people.people.length })}</option> : null}
+                                </select>
+                              </label> : null}
                             </li>
                           );
                         })}
                       </ul>
                     )}
-                    {!mapping && server?.refused === undefined ? (
+                    {/* #1364 [automapal-orcie-fe-3]: an OpenAPI import has no tools/list to refresh and its token is set in Settings (the server answers 409 is_openapi). */}
+                    {!mapping && server?.refused === undefined && conn.source !== "openapi" ? (
                       <div className="row">
                         <button type="button" data-testid="connector-refresh" aria-describedby={nameId} aria-disabled={isBusy} onClick={() => void connect(row, names, false, stdio)}>
                           {busy === row ? tr("connectors.connecting") : tr("connectors.refresh")}</button>

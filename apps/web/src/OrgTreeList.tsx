@@ -2,7 +2,7 @@
 // indent by manager, a fold per manager kept in this browser, names sorted within a level (sidebarTree, on the org chart's own
 // buildOrgTree, so a missing, archived or looping manager puts the agent at the top level, as D126 says).
 // D125: a person can manage agents. `withPeople` adds them as nodes, and the agents that name them as `managerPerson` hang under them.
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "./Icons";
 import { useT } from "./i18n";
 import type { OrgAgent } from "./orgTree";
@@ -10,13 +10,15 @@ import { sidebarTree } from "./sidebarTree";
 
 /** The fold button on a manager's row: the arrow, and the whole left edge (indent included) as its hit area. Folded, its name
  * also says how many unread messages the fold hides: the dot alone told only sighted owners (a11y pass #232). */
-export function OrgToggle({ open, under, name, unreadUnder = 0, agentId, onToggle }: {
-  open: boolean; under: number; name: string; unreadUnder?: number; agentId?: string | undefined; onToggle: () => void;
+export function OrgToggle({ open, under, name, unreadUnder = 0, agentId, controls, onToggle }: {
+  open: boolean; under: number; name: string; unreadUnder?: number; agentId?: string | undefined;
+  /** #455 [automapal-orcie-fe-4]: the id of the list of reports it shows, while open (a folded list isn't in the page). */
+  controls?: string | undefined; onToggle: () => void;
 }) {
   const tr = useT();
   return (
     <button type="button" className="tree-toggle" data-testid="org-toggle" data-agent={agentId} aria-expanded={open}
-      aria-label={tr(open ? "orgtree.hide" : "orgtree.show", { count: under, name }) + (!open && unreadUnder > 0 ? tr("orgtree.unreadHidden", { count: unreadUnder }) : "")}
+      aria-controls={open ? controls : undefined} aria-label={tr(open ? "orgtree.hide" : "orgtree.show", { count: under, name }) + (!open && unreadUnder > 0 ? tr("orgtree.unreadHidden", { count: unreadUnder }) : "")}
       title={open ? tr("orgtree.hideTitle") : tr("orgtree.showTitle", { count: under })} onClick={onToggle}>
       <Icon name="caret" />
       {!open && unreadUnder > 0 ? <span className="tree-unread" data-testid="org-hidden-unread" aria-hidden="true" /> : null}
@@ -63,7 +65,7 @@ export function withPeople<A extends OrgAgent>(agents: readonly A[], people: rea
  * browser. While `filtering` (a search has text), or for an item in `keepOpen`, a fold hides nothing: a fold never hides
  * what the owner is looking for. `renderItem` draws the row's own content (a checkbox, a button), as plain text only.
  */
-export function OrgTreeList<A extends OrgAgent>({ items, scope, renderItem, filtering = false, keepOpen, className, testId, labelledBy }: {
+export function OrgTreeList<A extends OrgAgent>({ items, scope, renderItem, filtering = false, keepOpen, className, testId, labelledBy, id }: {
   items: readonly OrgItem<A>[];
   scope: string;
   renderItem: (item: OrgItem<A>) => ReactNode;
@@ -73,8 +75,12 @@ export function OrgTreeList<A extends OrgAgent>({ items, scope, renderItem, filt
   testId?: string | undefined;
   /** The id of the heading that names the list, for screen readers. */
   labelledBy?: string | undefined;
+  /** The list's id, for a filter box that controls it (aria-controls). */
+  id?: string | undefined;
 }) {
   const [folds, setFolds] = useState<Record<string, boolean>>(readFolds);
+  const uid = useId();
+  const subId = (agentId: string) => `${uid}-sub-${agentId}`;
   const key = (id: string) => `${scope}:${id}`;
   const rows = sidebarTree(items);
   const anyManager = rows.some((r) => r.under > 0);
@@ -82,16 +88,28 @@ export function OrgTreeList<A extends OrgAgent>({ items, scope, renderItem, filt
   for (const r of rows) if (keepOpen?.has(r.agent.id)) for (const id of [r.agent.id, ...r.above]) open.add(id);
   const shown = rows.filter((r) => filtering || open.has(r.agent.id) || !r.above.some((id) => folds[key(id)]));
   const flip = (id: string) => setFolds(() => { const next = { ...readFolds(), [key(id)]: !folds[key(id)] }; writeFolds(next); return next; });
-  return (
-    <ul className={`org-tree-list${className ? ` ${className}` : ""}`} data-testid={testId} aria-labelledby={labelledBy}>
-      {shown.map((r) => (
-        <li key={r.agent.id} className="tree-li" data-depth={r.depth} data-kind={r.agent.kind} style={treeIndent(r.depth)}>
+  // a11y pass #344 [automapal-orcie-fe-2]: the indent was the only sign of who reports to whom, so a screen reader heard one flat
+  // list (WCAG 1.3.1). Each manager's reports are now a list inside its item, so "list, nesting level 2" says the same thing.
+  // A shown row's manager is always shown too (a fold opens for a kept-open row's managers), so the rows nest by `above[0]`.
+  const kids = new Map<string, typeof shown>();
+  for (const r of shown) { const up = r.above[0] ?? ""; kids.set(up, [...(kids.get(up) ?? []), r]); }
+  const branch = (up: string): ReactNode => (kids.get(up) ?? []).map((r) => {
+    const sub = kids.get(r.agent.id);
+    return (
+      <li key={r.agent.id} className="tree-li" data-depth={r.depth} data-kind={r.agent.kind} style={treeIndent(r.depth)}>
+        <div className="tree-row">
           {r.under > 0 && !filtering
-            ? <OrgToggle open={!folds[key(r.agent.id)]} under={r.under} name={r.agent.name} agentId={r.agent.id} onToggle={() => flip(r.agent.id)} />
+            ? <OrgToggle open={!folds[key(r.agent.id)]} under={r.under} name={r.agent.name} agentId={r.agent.id} controls={sub ? subId(r.agent.id) : undefined} onToggle={() => flip(r.agent.id)} />
             : anyManager || r.depth > 0 ? <span className="tree-spacer" aria-hidden="true" /> : null}
           <div className="tree-item">{renderItem(r.agent)}</div>
-        </li>
-      ))}
+        </div>
+        {sub ? <ul className="tree-sub" id={subId(r.agent.id)}>{branch(r.agent.id)}</ul> : null}
+      </li>
+    );
+  });
+  return (
+    <ul className={`org-tree-list${className ? ` ${className}` : ""}`} id={id} data-testid={testId} aria-labelledby={labelledBy}>
+      {branch("")}
     </ul>
   );
 }

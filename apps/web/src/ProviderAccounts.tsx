@@ -65,10 +65,11 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); else note({ ok: false, text: tr("settings.providers.accounts.failed") }); }
     finally { endBusy(); setConfirming(undefined); focusAfter({ testid: "providers-note" }); }
   }
+  const addField = useRef<HTMLInputElement>(null);
   function next() {
     const label = normalizeAccountLabel(newLabel);
-    if (label === undefined) { setAddError(tr("settings.providers.accounts.badLabel", { max: PROVIDER_ACCOUNT_LABEL_MAX })); return; }
-    if (accounts?.some((a) => a.label === label)) { setAddError(tr("settings.providers.accounts.labelTaken")); return; }
+    if (label === undefined) { setAddError(tr("settings.providers.accounts.badLabel", { max: PROVIDER_ACCOUNT_LABEL_MAX })); addField.current?.focus(); return; }
+    if (accounts?.some((a) => a.label === label)) { setAddError(tr("settings.providers.accounts.labelTaken")); addField.current?.focus(); return; }
     setNewLabel(label); setAddError(undefined); setAdding("flow");
     // Claude and DeepSeek open their field (autoFocus); the other two start at their first button.
     if (id === "gemini") focusAfter({ testid: "gemini-signin-start" });
@@ -87,12 +88,13 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
             <li key={a.id} className="account-row" data-testid={`account-${id}-${a.id}`}>
               {renaming === a.id ? (
                 <form className="account-rename" onSubmit={(ev) => { ev.preventDefault(); void rename(a); }}>
+                  {/* #394 [automapal-orcie-fe-3]: the refusal describes the box it is about, so it is read again on return. */}
                   <label>{tr("settings.providers.accounts.nameLabel")}
-                    <input ref={renameField} value={draft} maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} autoFocus aria-invalid={rowError !== undefined} data-testid={`account-rename-input-${a.id}`}
+                    <input ref={renameField} value={draft} maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} autoFocus aria-invalid={rowError !== undefined} aria-describedby={rowError ? `account-rename-error-${id}-${a.id}` : undefined} data-testid={`account-rename-input-${a.id}`}
                       onChange={(ev) => setDraft(ev.target.value)} onKeyDown={onEscape(() => endRename(a))} /></label>
                   <button type="submit" className="primary" aria-disabled={busy} data-testid={`account-rename-save-${a.id}`}>{tr("settings.providers.accounts.save")}</button>
                   <button type="button" aria-disabled={busy} data-testid={`account-rename-cancel-${a.id}`} onClick={() => endRename(a)}>{tr("settings.providers.cancel")}</button>
-                  {rowError ? <p className="error" role="alert" data-testid={`account-rename-error-${a.id}`}>{rowError}</p> : null}
+                  {rowError ? <p className="error" role="alert" id={`account-rename-error-${id}-${a.id}`} data-testid={`account-rename-error-${a.id}`}>{rowError}</p> : null}
                 </form>
               ) : (
                 <>
@@ -123,11 +125,12 @@ export function ProviderAccounts({ api, provider, name, rev, onSignedOut, onChan
       {adding === undefined ? <div className="row"><button type="button" data-testid={`account-add-${id}`} onClick={() => setAdding("name")}>{tr("settings.providers.accounts.add")}</button></div> : null}
       {adding === "name" ? (
         <form className="account-add" onSubmit={(ev) => { ev.preventDefault(); next(); }} data-testid={`account-add-form-${id}`}>
+          {/* #394 [automapal-orcie-fe-3]: the refusal joins the hint in the box's description, and focus stays in the box. */}
           <label>{tr("settings.providers.accounts.newLabel")}
-            <input value={newLabel} autoFocus maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} aria-invalid={addError !== undefined} aria-describedby={`account-add-hint-${id}`} data-testid={`account-add-input-${id}`}
+            <input ref={addField} value={newLabel} autoFocus maxLength={PROVIDER_ACCOUNT_LABEL_MAX * 2} aria-invalid={addError !== undefined} aria-describedby={addError ? `account-add-hint-${id} account-add-error-${id}` : `account-add-hint-${id}`} data-testid={`account-add-input-${id}`}
               onChange={(ev) => { setNewLabel(ev.target.value); setAddError(undefined); }} onKeyDown={(ev) => { if (ev.key === "Escape") stop(); }} /></label>
           <p className="admin-sub" id={`account-add-hint-${id}`}>{tr("settings.providers.accounts.addHint")}</p>
-          {addError ? <p className="error" role="alert" data-testid={`account-add-error-${id}`}>{addError}</p> : null}
+          {addError ? <p className="error" role="alert" id={`account-add-error-${id}`} data-testid={`account-add-error-${id}`}>{addError}</p> : null}
           <div className="row">
             <button type="submit" className="primary" data-testid={`account-add-next-${id}`}>{tr("settings.providers.accounts.next")}</button>
             <button type="button" onClick={stop}>{tr("settings.providers.cancel")}</button>

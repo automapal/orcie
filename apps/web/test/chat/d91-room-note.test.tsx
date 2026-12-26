@@ -34,7 +34,8 @@ describe("D91 room note", () => {
     const box = screen.getByTestId("room-note") as HTMLTextAreaElement;
     expect(box.tagName).toBe("TEXTAREA");
     expect(box).toHaveAccessibleName("Note");
-    expect(box).toHaveAttribute("aria-describedby", "room-note-hint");
+    // The hint's id is per instance now (useId); the box still points at it.
+    expect(document.getElementById(box.getAttribute("aria-describedby") ?? "")).toBe(screen.getByTestId("room-note-hint"));
     const save = screen.getByTestId("room-note-save");
     expect(save).toBeDisabled();
     fireEvent.change(box, { target: { value: "x".repeat(2001) } });

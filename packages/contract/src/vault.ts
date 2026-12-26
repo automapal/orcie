@@ -3,7 +3,7 @@ import type { ToolDecisionJson, VaultEntryCreateJson, VaultEntryUpdateJson, Vaul
 import type { VaultRefusalError } from "../gen/rules.js";
 import type { Wire } from "./wire.js";
 
-export type VaultEntryView = Omit<Wire<VaultEntryViewJson>, "url" | "host" | "access" | "allowApi" | "sudoCheck" | "kind" | "grantPrefixes" | "excludePrefixes" | "lastUsedAt" | "lastUsedBy"> & {
+export type VaultEntryView = Omit<Wire<VaultEntryViewJson>, "url" | "host" | "access" | "allowApi" | "sudoCheck" | "kind" | "grantPrefixes" | "excludePrefixes" | "lastUsedAt" | "lastUsedBy" | "repoScope" | "checkedPath" | "allowUnscoped" | "unscopedAgents"> & {
   readonly url?: string;
   /** D122: when an agent last got (vault_get) or had filled (vault_fill) this entry's secret; left out when never used. */
   readonly lastUsedAt?: string;
@@ -19,6 +19,14 @@ export type VaultEntryView = Omit<Wire<VaultEntryViewJson>, "url" | "host" | "ac
   readonly allowApi?: boolean;
   /** code_host with a GitLab token only (#1017): the server's last check of it with that GitLab (see GitlabSudoCheck). */
   readonly sudoCheck?: GitlabSudoCheck;
+  /** code_host only (#1704): the repository path the owner says the token reaches (a GitHub owner, or a path prefix). */
+  readonly repoScope?: string;
+  /** code_host with a GitLab project or group token only (#1704): its project's or group's path, as the server's last check saw it. */
+  readonly checkedPath?: string;
+  /** code_host only (#1704): the owner's "allow anyway": the token may go to an agent with sudo whatever its kind. Left out: false. */
+  readonly allowUnscoped?: boolean;
+  /** code_host only (#1704): the agents with sudo that allowUnscoped covers (granted with sudo when a full owner set it). Empty: none. */
+  readonly unscopedAgents: readonly string[];
   readonly grantPrefixes: readonly string[];
   readonly excludePrefixes: readonly string[];
 };
@@ -55,9 +63,11 @@ export const GITLAB_SUDO_SCOPES = ["read_repository", "write_repository", "read_
 export const GITLAB_API_SCOPE = "api";
 /**
  * The server's check of a GitLab token (#1017, the proto's VaultEntryView.sudo_check). "ok": may go to an agent with sudo.
- * "pending": not checked yet, or out of date (refused until it passes). Anything else: why it is refused.
+ * "pending": not checked yet, or out of date (refused until it passes). Anything else: why it is refused. The last five (owner
+ * #1674) say why a self-hosted GitLab gave no usable answer: an untrusted certificate, plain http only, a proxy that refused, a
+ * redirect, or an answer that isn't GitLab's API.
  */
-export const GITLAB_SUDO_CHECKS = ["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified"] as const;
+export const GITLAB_SUDO_CHECKS = ["ok", "pending", "personal", "scopes", "inactive", "rejected", "unreachable", "unverified", "certificate", "no_https", "proxy", "redirect", "not_gitlab"] as const;
 export type GitlabSudoCheck = (typeof GITLAB_SUDO_CHECKS)[number];
 /** Only the static part: a GitHub fine-grained token for github.com. A GitLab token also needs the server's check (codeHostSudoTokenKind). */
 export const codeHostSudoScopeOk = (host: string, secret: string): boolean => host === "github.com" && GITHUB_FINE_GRAINED_PATTERN.test(secret);
@@ -74,6 +84,25 @@ export const codeHostSecretOk = (host: string, secret: string): boolean => host 
 export const isCodeHost = (v: unknown): v is string => typeof v === "string" && v.length <= 253 && CODE_HOST_PATTERN.test(v);
 /** An agent name prefix in a code-host grant or exclusion: 1 to 64 characters, no control characters. */
 export const isAgentPrefix = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= 64 && !/[\0-\x1f\x7f]/.test(v);
+/**
+ * #1704: a repository path as git's credential helper sends it with credential.useHttpPath ("group/sub/repo.git"), or as an
+ * entry's repo scope: 1 to 20 segments of letters, digits, ".", "_" and "-", never "." or "..". Normalised for matching: lower
+ * case (GitHub and GitLab paths are case-insensitive), a trailing "/" and ".git" dropped. undefined when it isn't one.
+ */
+export function codeHostRepoPath(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 1024) return undefined;
+  const p = raw.replace(/\/+$/, "").replace(/\.git$/i, "").toLowerCase();
+  if (!CODE_HOST_REPO_SCOPE_PATTERN.test(p)) return undefined;
+  return p.split("/").some((s) => s === "." || s === "..") ? undefined : p;
+}
+/** The proto's VaultEntryView.repo_scope pattern. */
+export const CODE_HOST_REPO_SCOPE_PATTERN = /^[A-Za-z0-9._-]{1,100}(\/[A-Za-z0-9._-]{1,100}){0,19}$/;
+/** #1704: how much of `path` an entry's path covers: its segment count when `path` is it or under it, else -1. No entry path: 0. */
+export function codeHostPathMatch(entryPath: string | undefined, path: string): number {
+  if (entryPath === undefined) return 0;
+  const e = entryPath.toLowerCase();
+  return path === e || path.startsWith(e + "/") ? e.split("/").length : -1;
+}
 export interface VaultListBody { readonly entries: readonly VaultEntryView[] }
 export type VaultEntryCreate = Omit<Wire<VaultEntryCreateJson>, "url" | "kind" | "host" | "access"> & { readonly url?: string; readonly kind?: VaultEntryKind; readonly host?: string; readonly access?: CodeHostAccess };
 export type VaultEntryUpdate = Readonly<VaultEntryUpdateJson>;

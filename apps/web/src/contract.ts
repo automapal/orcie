@@ -40,7 +40,7 @@ export { BROWSER_LIMITS, BROWSER_LIVE_REPLACED } from "@orcie/contract";
 export type { ProviderSetupErrorCode, ProviderSetupState, ProviderSetupStatus, ProviderSetupStepId } from "@orcie/contract";
 export { PROVIDER_SETUP_ERROR_CODES, PROVIDER_SETUP_STEPS } from "@orcie/contract";
 export { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "@orcie/contract";
-export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, CODE_HOST_DEFAULT_ACCOUNT, CODE_HOST_GITLAB_ACCOUNT, GITLAB_SUDO_CHECKS, GITLAB_TOKEN_PATTERN, codeHostDefaultAccount, codeHostSecretOk, isAgentPrefix, isCodeHost } from "@orcie/contract";
+export { VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, CODE_HOST_DEFAULT_ACCOUNT, CODE_HOST_GITLAB_ACCOUNT, GITLAB_SUDO_CHECKS, GITLAB_TOKEN_PATTERN, codeHostDefaultAccount, codeHostRepoPath, codeHostSecretOk, isAgentPrefix, isCodeHost } from "@orcie/contract";
 export type { CodeHostAccess, GitlabSudoCheck, VaultEntryView, VaultRefusal } from "@orcie/contract";
 export { DISK_SIZES_GB, DISK_HEADROOM_GB, DISK_ALMOST_FULL, diskAlmostFull } from "@orcie/contract";
 export type { TaskView, TaskState, TaskSource } from "@orcie/contract";
@@ -69,5 +69,9 @@ export type { SelfEditField, SelfEdit, ProfileVersion, Runbook, RunbookSummary, 
 export { SELF_EDIT_FIELDS, SELF_EDIT_FIELD_MAX, SELF_EDIT_LIMITS, RUNBOOK_LIMITS, RUNBOOK_NAME_RE, isRunbookName, isSelfEditField, runbookBytes, mayWriteSelf } from "@orcie/contract";
 export type { SkillSourceView, SkillView, SkillsDiffView, LocalSkillsView, SetAgentSkillsBody, AgentSkillsView } from "@orcie/contract"; // #642
 export type { McpServerView, McpToolView, McpConnectorView, AgentMcpPick, LocalMcpView, SetAgentMcpBody, AgentMcpView, RefreshMcpBody, RefreshMcpView } from "@orcie/contract"; // #642 slice 2
+export type { McpConnectorAuth, AddMcpConnectorBody, PatchMcpConnectorBody } from "@orcie/contract"; // #1364 slice 6a
+export type { McpOpenApiImport, AddMcpOpenApiConnectorBody, OpenApiParseBody, OpenApiOperationView, OpenApiParseView } from "@orcie/contract"; // #1364 slice 6
+export type { McpToolLabel, McpToolWho, AgentMcpTick } from "@orcie/contract"; // #1364 slice 1 who [automapal-orcie-be-2] (re-export by [automapal-orcie-fe-2])
+export type { StartMcpOAuthBody } from "@orcie/contract"; // #1364 slice 6 [automapal-orcie-fe-3]
 export { SKILL_REFUSED_CODES, MCP_SERVER_REFUSED_CODES, CONNECTOR_FAILED_CODES } from "@orcie/contract"; // #150: refusals shown in the code's own words
 export type { SkillRefusedCode, McpServerRefusedCode, ConnectorFailedCode } from "@orcie/contract";

@@ -27,13 +27,17 @@ import { createAgentContainers } from "./domain/agent-containers.js";
 import { createProviderRegistry } from "./domain/provider-registry.js";
 import { startServer, type ProviderKeys } from "./adapters/http/server.js";
 import { HIRE_CAPS } from "./domain/hiring.js";
+import { parseGitlabPaths } from "./domain/gitlab-token-check.js";
+import { isCodeHost } from "@orcie/contract";
 import { openColimaVm } from "./adapters/colima-vm.js";
 import { acquireDataDirLock, DataDirLockedError, type DataDirLock } from "./adapters/data-dir-lock.js";
 import { parseLocalCloud } from "./adapters/local-cloud.js";
+import { parseTestMcpEgress } from "./adapters/test-mcp-egress.js";
 import { parseCloudProfile } from "./adapters/cloud-profile.js";
 import { currentVersion, installKind, parseCache, startUpdateChecks, updateInfo } from "./cli/update.js";
 import { readCacheText, refreshInBackground } from "./cli/update-npm.js";
 import { runningAsBinary } from "./cli/self-spawn.js";
+import { imageContextOf } from "./cli/ops.js";
 
 const env = process.env;
 // A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
@@ -180,7 +184,8 @@ if (image) {
   const notSetUp = [...(codexImage ? [] : ["openai"]), ...(geminiImage ? [] : ["gemini"])];
   // #385: the page builds a missing provider's image; when it is built the provider is registered and its image added, live.
   const buildProviderImage = createImageBuilder({
-    root: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), dataDir, ...(env["ORCIE_BUILD"] ? { buildId: env["ORCIE_BUILD"] } : {}),
+    // #643 [automapal-orcie-be-4]: the single binary builds from the files it carries (it has no checkout).
+    root: imageContextOf(env, resolve(dirname(fileURLToPath(import.meta.url)), "../../..")), dataDir, ...(env["ORCIE_BUILD"] ? { buildId: env["ORCIE_BUILD"] } : {}),
     onBuilt: (pid, img) => { if (providers.ids().includes(pid)) return; images[pid] = img; if (pid === "openai") addOpenAI(); else if (pid === "gemini") addGemini(); },
   });
   // #558: the local provider needs the store (accounts and endpoints), so the server builds it once that is open.
@@ -196,7 +201,13 @@ const testOpenAI = !real && openaiIssuer ? (() => {
 // D59 on the e2e server (test login, no Docker): Claude is registered so the page's pasted-token sign-in and sign-out run end to
 // end, with the token stored in this data folder's credentials like a real setup. No turn can run: the runtime is a fake with
 // no containers and no agent ever has a token here, so a Claude turn fails closed with a notice instead of reaching anything.
-const testClaude = !real && env["ORCIE_TEST_LOGIN"] === "1" ? (() => {
+// #1364 OAuth e2e: ORCIE_TEST_FAKE_CLAUDE=1 makes the scripted fake answer as Claude instead, so a turn can call connector tools.
+const testFakeClaude = env["ORCIE_TEST_FAKE_CLAUDE"] === undefined ? false : (() => {
+  if (env["ORCIE_TEST_LOGIN"] !== "1") throw new Error("ORCIE_TEST_FAKE_CLAUDE is a test-only setting and needs ORCIE_TEST_LOGIN=1");
+  if (env["ORCIE_TEST_FAKE_CLAUDE"] !== "1") throw new Error("ORCIE_TEST_FAKE_CLAUDE must be 1");
+  return true;
+})();
+const testClaude = !real && !testFakeClaude && env["ORCIE_TEST_LOGIN"] === "1" ? (() => {
   const credentials = openFileCredentials(dataDir, workspaceId);
   return { provider: createClaudeProvider({ runtime: new FakeRuntime(), credentials, agentToken: () => undefined }), keys: claudeProviderKeys(credentials) };
 })() : undefined;
@@ -213,6 +224,8 @@ const testCap = (k: string) => {
 // set without it, start-up stops (parseLocalCloud), as with the caps below.
 const cloudProfile = parseCloudProfile(env);
 const localCloud = parseLocalCloud(env["ORCIE_TEST_LOCAL_CLOUD"], env["ORCIE_TEST_LOGIN"] === "1");
+// #1364 OAuth e2e: ORCIE_TEST_MCP_EGRESS sends the test's own .test hosts to its fake servers on loopback. Test login only.
+const testMcpEgress = parseTestMcpEgress(env["ORCIE_TEST_MCP_EGRESS"], env["ORCIE_TEST_LOGIN"] === "1");
 const testMaxAgents = testCap("ORCIE_TEST_MAX_AGENTS"), testPerHour = testCap("ORCIE_TEST_HIRES_PER_HOUR");
 // D98: ORCIE_TEST_PAIRING_POLL_MS (50-5000) speeds up the invite mailbox poll for the gate e2e. Test login only, like the caps above.
 const testPairingPoll = (() => {
@@ -266,7 +279,10 @@ const stopUpdateChecks = startUpdateChecks({
 // D138c: HR is first created on the first signed-in provider (Claude, then DeepSeek); an HR that already exists keeps its own.
 // #1001: only registered providers count (a stored OpenAI sign-in without the Codex image would stop the server starting).
 const hrStart = real ? hrProviderFor(registeredSignIn(real.providers.ids(), (id) => openFileCredentials(dataDir, workspaceId).get("provider", id) !== undefined), env["ORCIE_MODEL"] ?? "sonnet") : { providerId: "fake", model: "fake" };
+// Owner #1674: a self-hosted GitLab under a sub-path (https://host/gitlab), as host=/path pairs. A bad value stops the start.
+const gitlabPaths = parseGitlabPaths(env["ORCIE_GITLAB_PATHS"], isCodeHost);
 const server = await startServer({
+  ...(gitlabPaths.size ? { gitlabPaths } : {}),
   ...(real ? { localProvider: real.localProvider } : {}),
   onStopRequest: () => stop(),
   // D121 head 4: the same condition that turns the runtime's host block on, so doctor reports it.
@@ -293,6 +309,8 @@ const server = await startServer({
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
   ...(localCloud ? { localCloud } : {}),
+  ...(testMcpEgress ? { testMcpEgress } : {}),
+  ...(testFakeClaude ? { testFakeClaude } : {}),
   ...(cloudProfile ? { cloudProfile } : {}),
   ...(testPairingPoll !== undefined ? { pairingPollMs: testPairingPoll } : {}),
   ...(testRoomPostWindow !== undefined ? { roomPostTimeoutMs: () => testRoomPostWindow } : {}),

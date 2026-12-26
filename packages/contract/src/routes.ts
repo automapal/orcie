@@ -72,6 +72,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** #388: the switch for the cloud address (Settings). Owner; home network only. */
   { method: "PUT", pattern: "/api/cloud/access", access: "owner" },
   { method: "DELETE", pattern: "/api/cloud", access: "owner" },
+  /** D84 step 3: the owner saw the one-time "Linked to {full email}" notice (GET /api/session's cloud.linkNotice). Owner. */
+  { method: "POST", pattern: "/api/cloud/link-notice/seen", access: "owner" },
   /** Link the owner's Google account: starts the flow for this session only; unlink removes it. Owner, 2FA. */
   { method: "GET", pattern: "/api/auth/google/link", access: "owner" },
   { method: "POST", pattern: "/api/auth/google/link/complete", access: "owner" },
@@ -289,7 +291,15 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/local/mcp", access: "owner" }, // #642 slice 2
   { method: "PUT", pattern: "/api/agents/:id/mcp-connectors", access: "owner" },
   { method: "POST", pattern: "/api/mcp-connectors/:name/refresh", access: "owner" },
+  { method: "POST", pattern: "/api/mcp-connectors", access: "owner" }, // #1364 slice 3: add a connector by URL (workspace source)
+  { method: "PATCH", pattern: "/api/mcp-connectors/:name", access: "owner" },
+  { method: "POST", pattern: "/api/mcp-connectors/openapi/parse", access: "owner" }, // #1364 slice 5 [automapal-orcie-be-4]: read a spec, store nothing
+  { method: "GET", pattern: "/api/settings/mcp-allow-private", access: "owner" }, // #1364: {allow}; PUT {allow}, second step, audited
+  { method: "PUT", pattern: "/api/settings/mcp-allow-private", access: "owner" },
   { method: "DELETE", pattern: "/api/local/mcp/:server", access: "owner" }, // #642: forget a connector; 204, removes every agent's ticks
+  { method: "POST", pattern: "/api/mcp-oauth/start", access: "owner" }, // #1364 slice 4: {authorizeUrl}; second step
+  { method: "GET", pattern: "/api/mcp-oauth/callback", access: "public" }, // the authorization server's redirect: parks the code, 302
+  { method: "POST", pattern: "/api/mcp-oauth/complete", access: "owner" }, // {state}: the owner's session finishes the sign-in
   { method: "DELETE", pattern: "/api/agents/:id/report", access: "owner" }, // D124: clear the agent's report; 204, audited
   { method: "POST", pattern: "/api/agents/:id/pause", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/resume", access: "owner" },

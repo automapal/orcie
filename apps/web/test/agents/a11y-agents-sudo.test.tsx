@@ -24,7 +24,7 @@ describe("Settings: Agents (sudo) a11y", () => {
     expect(description(sw)).toBe("orcie push (github.com, read and write)");
     expect(screen.getByTestId("sudo-plain").hasAttribute("aria-describedby")).toBe(false);
     fireEvent.click(sw);
-    await waitFor(() => expect(description(screen.getByTestId("sudo-coder"))).toContain("with sudo it could read this token"));
+    await waitFor(() => expect(description(screen.getByTestId("sudo-coder"))).toContain("with sudo it can read this token"));
     expect(screen.getByTestId("sudo-note").getAttribute("role")).toBe("status");
   });
 

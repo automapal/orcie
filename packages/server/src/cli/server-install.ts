@@ -3,10 +3,12 @@
 // Every side effect goes through `ServerIo`, so the steps and the unit text are tested with fakes. Later commands (`sudo orcie
 // <cmd>`) re-run as `orcie` in the launcher script (`orcie`), which reads the same env file.
 // Author: automapal-backend-dev-2.
+import { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
 import { createHash } from "node:crypto";
 import { BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256 } from "./vm-harden.js";
 import { dirname } from "node:path";
 import { NO_LAN_INTERFACE } from "../domain/lan-net.js";
+import { createDockerRuntime, WORKSPACE_LABEL } from "../adapters/docker-runtime.js";
 
 export const SERVER_USER = "orcie";
 /** The service user's home and state root (0700). The data folder and the config folder (the server key) are siblings in it:
@@ -14,7 +16,8 @@ export const SERVER_USER = "orcie";
 export const SERVER_HOME = "/var/lib/orcie";
 export const SERVER_DATA = `${SERVER_HOME}/data`;
 export const SERVER_CONFIG = `${SERVER_HOME}/config`;
-export const SERVER_ENV_FILE = "/etc/orcie/orcie.env";
+export const SERVER_ETC = "/etc/orcie";
+export const SERVER_ENV_FILE = `${SERVER_ETC}/orcie.env`;
 export const SERVER_UNIT_FILE = "/etc/systemd/system/orcie.service";
 const DEFAULT_PORT = 8088;
 
@@ -84,10 +87,10 @@ export function serverEnvFile(port: number, workspace = "default", diskLimit = t
   return `ORCIE_DATA_DIR=${SERVER_DATA}\nORCIE_WORKSPACE=${workspace}\nORCIE_PORT=${port}\nORCIE_SERVER_MODE=1\n${diskLimit ? "" : "ORCIE_DISK_LIMIT=0\n"}`;
 }
 
-/** The system unit: `orcie watch` as the service user from boot, restarted whenever it exits, logging to journald. */
 /** Where the browser's AppArmor profile lives on a Linux server (Ubuntu loads /etc/apparmor.d at boot). */
 export const APPARMOR_FILE = "/etc/apparmor.d/orcie-browser";
 
+/** The system unit: `orcie watch` as the service user from boot, restarted whenever it exits, logging to journald. */
 export function serverUnit(launcher: string, path: string): string {
   return `[Unit]
 Description=Orcie (team server)
@@ -106,6 +109,7 @@ ExecStartPre=-+/usr/sbin/apparmor_parser -r ${APPARMOR_FILE}
 ExecStart="${launcher}" watch
 Restart=always
 RestartSec=10
+TimeoutStopSec=45
 UMask=0077
 ${HARDENING.join("\n")}
 StandardOutput=journal
@@ -154,6 +158,18 @@ const onSystemPath = (io: ServerIo): ServerIo => ({ ...io, run: (cmd, args, opts
 /** #231: the exact system-wide reinstall, as the docs give it (a `curl | sh` install leaves no install.sh to run with sudo). */
 export const REINSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh";
 
+/** #191 QA-1 [automapal-orcie-be]: the folders the root binary unpacked for itself (root's cache) aren't the service user's: runuser
+ * drops them, so the orcie user's launcher unpacks its own. [automapal-orcie-be-3] part 2: and root's XDG cache and data folders
+ * (runuser keeps them; `sudo -E` or a root shell has them), or the orcie user's launcher unpacks into root's cache and can't. */
+const DROP_ENV = ["-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "-u", "XDG_CACHE_HOME", "-u", "XDG_DATA_HOME"];
+
+/** The first folder above `root`, from `/` down, that isn't root's or that group or others can write (or that can't be read), else undefined. */
+export function unsafeParent(root: string, stat: ServerIo["stat"]): string | undefined {
+  const above: string[] = [];
+  for (let d = dirname(root); ; d = dirname(d)) { above.unshift(d); if (dirname(d) === d) break; }
+  return above.find((d) => { const st = stat(d); return st === undefined || st.uid !== 0 || (st.mode & 0o022) !== 0; });
+}
+
 export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Promise<number> {
   const io = onSystemPath(given);
   const say = io.log;
@@ -167,6 +183,9 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
   if (/^\/(home|root)(\/|$)/.test(io.root) || /^\/(home|root)(\/|$)/.test(io.launcher)) { say(`Orcie is installed under ${io.root}, which the service can't read (it runs with home folders hidden). Install it system-wide and run setup again: ${REINSTALL}, which installs to /opt/orcie and /usr/local/bin as root. Nothing changed.`); return 1; }
   const prog = io.stat(io.root);
   if (prog === undefined || prog.uid !== 0 || (prog.mode & 0o022) !== 0) { say(`The program folder ${io.root} must be owned by root and not writable by anyone else, so the service user can't change the code it runs. Install it as root (${REINSTALL}, which installs to /opt/orcie and /usr/local/bin as root). Nothing changed.`); return 1; }
+  // #1106 QA (be-3): whoever can write a folder above it (/opt/orcie, /opt/orcie/releases) can rename the program folder away and put their own in its place.
+  const parent = unsafeParent(io.root, io.stat);
+  if (parent !== undefined) { say(`The folder ${parent}, above the program folder ${io.root}, must be owned by root and not writable by anyone else, or another user could swap in their own code. Make it root's (sudo chown root:root ${parent}; sudo chmod go-w ${parent}) or reinstall as root (${REINSTALL}). Nothing changed.`); return 1; }
   const bad = [io.launcher, io.path].find(unsafeForUnit);
   if (bad !== undefined) { say(`A path has a character a systemd unit can't hold safely (${JSON.stringify(bad)}). Nothing changed.`); return 1; }
   if (flags.port !== undefined && !(Number.isInteger(flags.port) && flags.port >= 1024 && flags.port <= 65535)) { say("--port must be 1024 to 65535. Nothing changed."); return 1; }
@@ -237,13 +256,19 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
     const bytes = io.read(src);
     if (bytes === undefined) return "missing  (the browser stays off; reinstall Orcie)";
     if (createHash("sha256").update(bytes).digest("hex") !== BROWSER_PROFILE_SHA256) return "refused  (differs from the shipped profile; reinstall Orcie)";
+    // #190 [automapal-orcie-be]: a kernel with AppArmor but no apparmor package (Debian minimal, some cloud images) has neither
+    // apparmor_parser nor /etc/apparmor.d. Say so instead of writing into a missing folder (setup crashed there, the unit written
+    // but the service never started).
+    if (!systemBin("apparmor_parser", io.path, io.exists).includes("/")) return "skipped  (apparmor_parser is not installed: install the apparmor package, then run this command again)";
+    io.mkdir(dirname(APPARMOR_FILE), 0o755);
     if (io.read(APPARMOR_FILE) !== bytes) io.write(APPARMOR_FILE, bytes, 0o644);
     loaded = await sh("apparmor_parser", ["-r", APPARMOR_FILE]);
     return loaded ? "loaded  " : "failed  (the browser stays off; run `sudo apparmor_parser -r " + APPARMOR_FILE + "`)";
   })) && !loaded) say("The browser profile was not loaded; agents answer with their browser off.");
 
   // (5) the D86 headless steps, as the service user: AI sign-in, the build check, and the name when given
-  const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
+  // #194: the first-run server (`setup` ends with `up`) runs with the env file's disk switch, not with limits the box can't hold.
+  const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", ...DROP_ENV, `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", ...(noDisk === undefined ? [] : ["ORCIE_DISK_LIMIT=0"]), `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
   await io.run("systemctl", ["stop", "orcie.service"]); // a re-run on a live install: the watchdog must not run beside the first-run steps
   say("\nNow the first-run steps, as the orcie user (AI sign-in, then the name and two-step)...");
   if ((await asUser(["setup", "--docker", `--port=${port}`, ...(flags.yes ? ["--yes"] : [])])).code !== 0) { say("Setup as orcie did not finish. The service is not started; fix the message above and run this command again."); return 1; }
@@ -270,7 +295,7 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
   }
   // The home network is on after setup (owner, #187): that link is how Orcie is opened on a box with no screen.
   const on = (await asUser(["lan", "on", "--wait"])).code === 0;
-  const got = on ? await io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, "lan", "link", "--url"]) : undefined;
+  const got = on ? await io.run("runuser", ["-u", SERVER_USER, "--", "env", ...DROP_ENV, `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, "lan", "link", "--url"]) : undefined;
   const urls = (got?.stdout ?? "").trim().split("\n").map((l) => l.trim()).filter((l) => /^https?:\/\/\S+$/.test(l));
   // #187 re-walk: a cloud VM (point-to-point interfaces only) has no home-network link; `lan link --url` exits 2 with the cloud address
   // when the box is linked, 1 with the reason when it isn't.
@@ -296,6 +321,11 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
   return 0;
 }
 
+/** The server's Docker namespace (D48) from its settings, or undefined when it never ran in Docker mode (no containers to find). */
+function serverNamespace(io: ServerIo): string | undefined {
+  try { const n = (JSON.parse(io.read(`${SERVER_DATA}/settings.json`) ?? "") as { dockerNamespace?: unknown }).dockerNamespace; return typeof n === "string" && /^[a-z0-9]{1,40}$/.test(n) ? n : undefined; } catch { return undefined; }
+}
+
 export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}): Promise<number> {
   const io = onSystemPath(given);
   const say = io.log;
@@ -311,10 +341,57 @@ export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}):
     io.remove(SERVER_UNIT_FILE); say(`removed ${SERVER_UNIT_FILE}`);
     await io.run("systemctl", ["daemon-reload"]);
   }
+  // #190 [automapal-orcie-be-4]: the agents' containers and networks go here (the server stops them as it stops; Docker
+  // would still start an `unless-stopped` one that was running when the server was killed), as `orcie uninstall` step 1 does:
+  // by this install's namespace (D48, which `up` writes into the settings) and its label only, after the unit has stopped.
+  // Their volumes hold agent data, so they go only with --purge.
+  const ns = serverNamespace(io);
+  if (ns !== undefined) {
+    const r = await createDockerRuntime({ workspaceId: ns, exec: (argv) => io.run("docker", argv) }).removeWorkspace?.({ volumes: flags.purge === true }).catch(() => undefined);
+    // 1290 follow-up [automapal-orcie-be-4]: an rm, inspect or list that failed is named, with the commands that remove the rest
+    // (the namespace is [a-z0-9] only, so the hint needs no quoting).
+    const f = `--filter label=${WORKSPACE_LABEL}=${ns}`;
+    const hint = `docker rm --force $(docker ps --all --quiet ${f}); docker network rm $(docker network ls --quiet ${f})${flags.purge ? `; docker volume rm $(docker volume ls --quiet ${f})` : ""}`;
+    say(r ? `removed ${r.containers} agent container(s), ${r.networks} network(s)${flags.purge ? `, ${r.volumes} volume(s)` : "; their volumes are kept with the data"}` : `Docker didn't answer, so the agents' containers are left as they are. Once it runs, remove them with: ${hint}`);
+    if (r?.left) say(`Docker didn't remove everything: ${r.left.join(", ")} left. Check that Docker is running, then remove them with: ${hint}`);
+  }
   if (io.exists(SERVER_ENV_FILE)) { io.remove(SERVER_ENV_FILE); say(`removed ${SERVER_ENV_FILE}`); }
+  // #190 [automapal-orcie-be-4]: setup put the browser's profile in /etc/apparmor.d, which loads it at every boot: unload it and take
+  // the file away too (a later setup writes and loads it again).
+  if (io.exists(APPARMOR_FILE)) {
+    await io.run("apparmor_parser", ["-R", APPARMOR_FILE]); // not loaded (or no AppArmor any more): the file still goes
+    io.remove(APPARMOR_FILE); say(`removed ${APPARMOR_FILE}`);
+  }
   if (flags.purge === true) {
     io.remove(SERVER_HOME, true); say(`removed ${SERVER_HOME}`);
     if ((await io.run("userdel", [SERVER_USER])).code === 0) say(`removed user ${SERVER_USER}`);
   } else say(`kept ${SERVER_HOME} and the ${SERVER_USER} user (add --purge to remove them).`);
+  // #190 [automapal-orcie-be-4]: the env file's folder goes too, but only when nothing else is in it (rmdir refuses a non-empty one).
+  if (io.exists(SERVER_ETC)) say((await io.run("rmdir", [SERVER_ETC])).code === 0 ? `removed ${SERVER_ETC}` : `kept ${SERVER_ETC} (it has other files in it)`);
+  if (flags.purge === true) {
+    const img = await removeOrcieImages(io);
+    say(img === undefined ? "Docker didn't answer, so Orcie's images are left as they are." : img.kept ? `removed ${img.removed} Orcie image(s); kept ${img.kept} a container still uses` : `removed ${img.removed} Orcie image(s)`);
+  }
   return 0;
+}
+
+/** The names Orcie gives the images it pulls or builds (D48: `orcie-agent:<build tag>` and the like). */
+export const ORCIE_IMAGE_NAME = /^orcie-(agent|agent-codex|agent-gemini|browser|connectors):[A-Za-z0-9_.-]+$/;
+
+/**
+ * #190 [automapal-orcie-be-4]: `uninstall --server --purge` removes the images Orcie pulled or built: an image goes only when
+ * its name is one of Orcie's AND it carries Orcie's build label (D47), so another product's `orcie-agent` image is never touched.
+ * Never --force: Docker keeps an image a container still uses, and that is counted. Undefined when Docker doesn't answer.
+ */
+async function removeOrcieImages(io: ServerIo): Promise<{ removed: number; kept: number } | undefined> {
+  const ls = await io.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]).catch(() => undefined);
+  if (ls?.code !== 0) return undefined;
+  let removed = 0; let kept = 0;
+  for (const n of ls.stdout.split("\n").map((x) => x.trim()).filter((x) => ORCIE_IMAGE_NAME.test(x))) {
+    const b = await io.run("docker", ["image", "inspect", "--format", `{{ index .Config.Labels "${IMAGE_BUILD_LABEL}" }}`, n]);
+    const build = b.code === 0 ? b.stdout.trim() : "";
+    if (!build || build === "<no value>") continue; // not built or pulled by Orcie
+    if ((await io.run("docker", ["image", "rm", n])).code === 0) removed++; else kept++;
+  }
+  return { removed, kept };
 }

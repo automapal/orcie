@@ -49,7 +49,7 @@ describe("D73 as amended (#1017)", () => {
   });
   it("lists the proto's sudo_check values", () => {
     const a: readonly VaultEntryViewSudoCheck[] = GITLAB_SUDO_CHECKS; const b: readonly GitlabSudoCheck[] = [] as VaultEntryViewSudoCheck[];
-    expect(a.length + b.length).toBe(8);
+    expect(a.length + b.length).toBe(13);
     expect([...GITLAB_SUDO_CHECKS]).toEqual(RULES["orcie.v1.VaultEntryView"].sudoCheck.allowed);
   });
 });

@@ -1,4 +1,12 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { assertNoStrayJs } from "../../tools/stray-js.mjs";
+
+// A stale src/x.js from a stray tsc run would be imported instead of src/x.ts; refuse to run (lead #294, tools/stray-js.mjs).
+assertNoStrayJs(import.meta.url);
+// Each test file gets a temp dir of its own; the orcie-* folders it leaves are named after it and removed (lead #428,
+// tools/test-tmp-guard.mjs) [automapal-orcie-be-4].
+const guard = fileURLToPath(new URL("../../tools/test-tmp-guard.setup.mjs", import.meta.url));
 
 // The end-to-end suites start real listeners and a SQLite file each; under a loaded machine the
 // default 5 s was too tight and produced timeouts that pass on re-run.
@@ -17,6 +25,6 @@ const workers = /^[1-9][0-9]*$/.test(process.env["ORCIE_TEST_WORKERS"] ?? "") ? 
 process.env["UV_THREADPOOL_SIZE"] ??= "2";
 if (!(process.env["NODE_OPTIONS"] ?? "").includes("--v8-pool-size")) process.env["NODE_OPTIONS"] = `${process.env["NODE_OPTIONS"] ?? ""} ${small}`.trim();
 export default defineConfig({
-  test: { testTimeout: 20_000, hookTimeout: 20_000, maxWorkers: workers, execArgv: [small], env: { ORCIE_TEST_SQLITE_SYNC: "OFF" } },
+  test: { testTimeout: 20_000, hookTimeout: 20_000, maxWorkers: workers, execArgv: [small], setupFiles: [guard], env: { ORCIE_TEST_SQLITE_SYNC: "OFF" } },
 });
 // The three slowest end-to-end files (agent-limits, external-client, d148) raise their own limit to 60 s with vi.setConfig; a hang elsewhere shows after 20 s.

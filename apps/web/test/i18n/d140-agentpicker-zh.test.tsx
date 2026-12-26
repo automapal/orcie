@@ -31,3 +31,26 @@ describe("#189 AgentPicker in zh-CN", () => {
     expect(screen.getByText("没有与“<b>zz</b>”匹配的智能体。")).toBeInTheDocument();
   });
 });
+
+// Board #232 [automapal-orcie-fe-4]: "no match" is said as it shows: it appears inside a status that is there, empty, before.
+describe("AgentPicker's no-match line is announced (Board #232)", () => {
+  it("in English and Chinese", () => {
+    for (const loc of ["en", "zh-CN"] as const) {
+      act(() => setLocale(loc));
+      const { unmount } = picker();
+      const live = screen.getByTestId("p-filter-live");
+      expect(live).toHaveAttribute("role", "status");
+      expect(live.textContent).toBe("");
+      fireEvent.change(screen.getByTestId("p-filter"), { target: { value: "zz" } });
+      if (loc === "en") expect(live.textContent).toBe("No agent matches “zz”.");
+      expect(live.textContent).toContain("zz");
+      fireEvent.change(screen.getByTestId("p-filter"), { target: { value: "Agent1" } });
+      expect(live.textContent).toBe("");
+      unmount();
+    }
+  });
+  it("no filter box (a short list): no status either", () => {
+    render(<AgentPicker agents={agents.slice(0, 2)} checked={() => false} onToggle={vi.fn()} testId="pick" idPrefix="q" />);
+    expect(screen.queryByTestId("q-filter-live")).toBeNull();
+  });
+});

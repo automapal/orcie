@@ -88,7 +88,7 @@ describe("Settings → Account: Google unlink (#297)", () => {
     const link = await screen.findByTestId("google-link");
     await waitFor(() => expect(document.activeElement).toBe(link));
     expect(api.unlinkGoogle).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("settings-note")).toHaveAttribute("role", "status");
+    expect(screen.getByTestId("settings-note").closest("[role=status]")).not.toBeNull(); // [automapal-orcie-fe-3] inside the always-present status
   });
   it("the Google loading line is a status", async () => {
     const api = { authMethods: vi.fn(() => new Promise(() => undefined)), people: vi.fn(() => new Promise(() => undefined)) } as unknown as Api;

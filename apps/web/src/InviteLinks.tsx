@@ -3,11 +3,13 @@
 // picker as an invite. The link is shown once, right after it's made: only the server's create answer holds the token, and this
 // page keeps it in memory until Done. The list never shows a token. A multi-use link queues each joiner in "Let in" unless the
 // owner ticked "Let them in without asking"; a single-use link counts as the owner's approval (server rule).
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { tryAgainText } from "./notEncrypted";
 import { copyText } from "./copyText";
-import { ApiError, SignedOutError, type Api, type InviteLinkCreated, type InviteLinkRow, type InviteLinkState } from "./api";
-import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
+import { ApiError, SignedOutError, type Api, type InviteLinkCreated, type InviteLinkRow, type InviteLinkState, type ScopeConfirmView } from "./api";
+import { ScopeConfirm, scopeConfirmOfError, scopeIds } from "./ScopeConfirm";
+import { GrantsPicker, scopeIncomplete, useGrants, type GrantAgent } from "./GrantsPicker";
+import { ownerScopeLine } from "./ownerScopeText";
 import { until } from "./relativeTime";
 import { useFocusAfter, type FocusTo } from "./focusAfter";
 import { InlineConfirm } from "./InlineConfirm";
@@ -33,6 +35,7 @@ export const LINK_TEXT = {
 export function linkErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "bad_grants") return t("people.err.badGrants");
+    if (e.code === "bad_scope") return t("people.err.badScope");
     if (e.code === "bad_uses" || e.code === "bad_days") return t("people.links.err.range", { max: LINK_MAX_USES });
     if (e.status === 404) return t("people.links.err.gone");
   }
@@ -61,6 +64,9 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
   const tr = useT();
   const [links, setLinks] = useState<readonly InviteLinkRow[] | undefined | null>(null); // null: loading; undefined: not served
   const [error, setError] = useState<string | undefined>(undefined);
+  // #251 [automapal-orcie-fe]: a failed create is tied to the picker and to Create.
+  const errId = useId();
+  const errRef = error ? errId : undefined;
   const [creating, setCreating] = useState(false);
   const [several, setSeveral] = useState(false);
   const [uses, setUses] = useState(5);
@@ -69,8 +75,12 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
   const [made, setMade] = useState<InviteLinkCreated | undefined>(undefined);
   const [copy, setCopy] = useState<"" | "ok" | "failed">("");
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
+  // [automapal-orcie-fe-3] Lead #370: what the last revoke did, in a live region that is always there (the row it came from goes).
+  const [said, setSaid] = useState("");
   // #305 [automapal-orcie-fe-2]: busy buttons keep focus (aria-disabled) and act once.
   const { busy, start, end, isBusy } = useBusy();
+  // D153 slice 2 [automapal-orcie-fe-2]: a 409 scope_confirm names the agents; yes sends the same link again with those ids.
+  const [scopeAsk, setScopeAsk] = useState<ScopeConfirmView | undefined>(undefined);
   const grants = useGrants("member", undefined, { agents: agents !== undefined });
   // D115: an owner link is single-use only (the server refuses more).
   const multi = several && grants.state.choice !== "owner";
@@ -87,29 +97,38 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
 
   if (links === undefined) return null; // the server doesn't serve links yet
 
-  async function create(ev: FormEvent) {
-    ev.preventDefault();
+  async function create(ev: FormEvent | undefined, confirmScope?: readonly string[]) {
+    ev?.preventDefault();
+    if (ev && scopeAsk) return; // [automapal-orcie-fe-3] QA-1 of 1321: Enter while the card asks sends nothing
     if (!start()) return;
     setError(undefined);
     const n = multi ? Math.min(Math.max(Math.trunc(uses) || 2, 2), LINK_MAX_USES) : 1;
     try {
-      const r = await api.createInviteLink({ uses: n, days, ...(n > 1 && auto ? { letInWithoutAsking: true } : {}), ...grants.body() });
-      setMade(r); setCopy(""); setCreating(false); setSeveral(false); setAuto(false); setDays(7);
+      const r = await api.createInviteLink({ uses: n, days, ...(n > 1 && auto ? { letInWithoutAsking: true } : {}), ...grants.body(), ...(confirmScope ? { confirmScope } : {}) });
+      setScopeAsk(undefined); setMade(r); setCopy(""); setCreating(false); setSeveral(false); setAuto(false); setDays(7);
       focusAfter({ testid: "link-url" });
       await load();
-    } catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(linkErrorText(e)); focusAfter({ testid: "link-create" }); } }
+    } catch (e) {
+      const sc = scopeConfirmOfError(e);
+      if (sc) { setScopeAsk(sc); focusAfter({ testid: "scope-confirm-no" }); }
+      else { setScopeAsk(undefined); if (e instanceof SignedOutError) onSignedOut(); else { setError(linkErrorText(e)); focusAfter({ testid: "link-create" }); } }
+    }
     finally { end(); }
   }
   async function revoke(id: string) {
     if (!start()) return;
-    setError(undefined); setConfirming(undefined);
-    try { await api.revokeInviteLink(id); await load(); focusAfter({ testid: "link-new" }); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(linkErrorText(e)); await load(); focusAfter(inRow(id, "link-revoke")); } }
+    // [automapal-orcie-fe-3] Lead #370: the confirm strip stays (its Cancel aria-disabled) until the answer, so focus stays on Revoke.
+    setError(undefined); setSaid("");
+    try { await api.revokeInviteLink(id); await load(); setConfirming(undefined); setSaid(tr("people.links.done.revoked")); focusAfter({ testid: "link-new" }); }
+    catch (e) { setConfirming(undefined); if (e instanceof SignedOutError) onSignedOut(); else { setError(linkErrorText(e)); await load(); focusAfter(inRow(id, "link-revoke")); } }
     finally { end(); }
   }
   function copyLink() {
     if (!made) return;
-    const fallback = () => { linkField.current?.select(); setCopy("failed"); };
+    // [automapal-orcie-fe-3] Lead #370: cleared first, so a second Copy is read out again; a failed copy puts focus in the
+    // link, selected, as its message asks.
+    const fallback = () => { linkField.current?.focus(); linkField.current?.select(); setCopy("failed"); };
+    setCopy("");
     copyText(made.url).then(() => setCopy("ok"), fallback);
   }
 
@@ -117,7 +136,8 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
     <section className="invite-links" data-testid="invite-links" aria-label={LINK_TEXT.title}>
       <h2>{LINK_TEXT.title}</h2>
       <p className="admin-sub">{LINK_TEXT.lead}</p>
-      {error ? <p className="error" role="alert" data-testid="link-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" data-testid="link-error" id={errId}>{error}</p> : null}
+      <p className="sr-only" role="status" data-testid="link-status">{said}</p>
       {made ? (
         <div className="link-made" data-testid="link-made">
           <label htmlFor="link-url"><strong>{tr("people.links.yours")}</strong></label>
@@ -147,11 +167,15 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
               {LINK_DAYS.map((d) => <option key={d} value={d}>{tr("people.links.days", { count: d })}</option>)}
             </select>) })}
           </label>
-          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} />
-          <div className="req-options">
-            <button type="submit" className="primary" data-testid="link-create" disabled={!busy && multi && !(uses >= 2 && uses <= LINK_MAX_USES)} aria-disabled={busy}>{tr("people.links.create")}</button>
-            <button type="button" data-testid="link-cancel" aria-disabled={busy} onClick={() => { if (isBusy()) return; setCreating(false); setError(undefined); focusAfter({ testid: "link-new" }); }}>{tr("common.cancel")}</button>
-          </div>
+          {/* [automapal-orcie-fe-3] QA-1 of 1321: while the card asks, the picker keeps what it asks about and the card's Cancel and
+              Confirm are the only actions. */}
+          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy || !!scopeAsk} errorId={errRef} />
+          {scopeAsk ? <ScopeConfirm view={scopeAsk} busy={busy} onConfirm={() => void create(undefined, scopeIds(scopeAsk))}
+            onCancel={() => { if (isBusy()) return; setScopeAsk(undefined); focusAfter({ testid: "link-create" }); }} /> : null}
+          {scopeAsk ? null : <div className="req-options">
+            <button type="submit" className="primary" data-testid="link-create" aria-describedby={errRef} disabled={!busy && ((multi && !(uses >= 2 && uses <= LINK_MAX_USES)) || scopeIncomplete(grants.state))} aria-disabled={busy}>{tr("people.links.create")}</button>
+            <button type="button" data-testid="link-cancel" aria-disabled={busy} onClick={() => { if (isBusy()) return; setCreating(false); setError(undefined); setScopeAsk(undefined); focusAfter({ testid: "link-new" }); }}>{tr("common.cancel")}</button>
+          </div>}
         </form>
       ) : <button type="button" className="primary" data-testid="link-new" onClick={() => { setCreating(true); focusAfter({ testid: "link-single" }); }}>{tr("people.links.new")}</button>}
       {links === null ? <p className="admin-note" role="status" data-testid="link-loading">{tr("common.loading")}</p> : links.length === 0 ? <p className="admin-note" data-testid="link-empty">{tr("people.links.empty")}</p> : (
@@ -161,17 +185,18 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
             return (
               <li key={l.id} className="admin-row" data-testid="link-row" data-id={l.id} data-state={st}>
                 <div className="admin-main">
-                  <span className="admin-name" data-testid="link-uses-text">{usesLine(l)}</span>
+                  <span className="admin-name" id={`link-${l.id}-uses`} data-testid="link-uses-text">{usesLine(l)}</span>
                   <span className="admin-sub"><span data-testid="link-state">{tr(STATE_KEY[st])}</span>{st === "active" ? ` · ${tr("people.expires", { when: until(l.expiresAt) })}` : ""}
-                    {l.role === "owner" ? ` · ${tr("people.links.coOwner")}` : ` · ${tr("people.links.access", { access: tr(l.role === "viewer" ? "people.scope.readOnly" : "people.links.readSend"), rooms: roomsWord(l.rooms.length) })}`}
+                    {/* D153: a co-owner link says what it makes them owner of. */}
+                    {l.role === "owner" ? <> · <span data-testid="link-owner-scope">{l.ownerScope ? `${tr("people.links.coOwner")}: ${ownerScopeLine(l.ownerScope, agents)}` : tr("people.links.coOwner")}</span></> : ` · ${tr("people.links.access", { access: tr(l.role === "viewer" ? "people.scope.readOnly" : "people.links.readSend"), rooms: roomsWord(l.rooms.length) })}`}
                     {l.uses > 1 ? ` · ${tr(l.letInWithoutAsking ? "people.links.noAsking" : "people.links.youLetIn")}` : ""}</span>
                 </div>
                 {st === "active" ? (
                   <div className="admin-actions">
                     {confirming === l.id
-                      ? <InlineConfirm ask={tr("people.links.revokeAsk")} cancelTestid="link-revoke-cancel" onCancel={() => { setConfirming(undefined); focusAfter(inRow(l.id, "link-revoke")); }}>
+                      ? <InlineConfirm ask={tr("people.links.revokeAsk")} cancelTestid="link-revoke-cancel" busy={busy} onCancel={() => { if (isBusy()) return; setConfirming(undefined); focusAfter(inRow(l.id, "link-revoke")); }}>
                           <button type="button" className="danger" data-testid="link-revoke-confirm" aria-disabled={busy} onClick={() => void revoke(l.id)}>{tr("people.revoke")}</button></InlineConfirm>
-                      : <button type="button" data-testid="link-revoke" aria-disabled={busy} onClick={() => { if (isBusy()) return; setConfirming(l.id); focusAfter(inRow(l.id, "link-revoke-cancel")); }}>{tr("people.revokeDots")}</button>}
+                      : <button type="button" data-testid="link-revoke" aria-describedby={`link-${l.id}-uses`} aria-disabled={busy} onClick={() => { if (isBusy()) return; setConfirming(l.id); focusAfter(inRow(l.id, "link-revoke-cancel")); }}>{tr("people.revokeDots")}</button>}
                   </div>
                 ) : null}
               </li>

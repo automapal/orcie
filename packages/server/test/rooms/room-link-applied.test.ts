@@ -1,16 +1,14 @@
 // C4 2b: the invite hook for an application of ours reaches the pending record only after the mirror was made.
 import { describe, expect, it } from "vitest";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { PeerFrameHandler } from "../../src/adapters/peer-link.js";
 import { openSqliteNetRooms } from "../../src/adapters/sqlite-netrooms.js";
 import { createRoomLink } from "../../src/domain/room-link.js";
+import { tempDir } from "../../test-support/temp-dir.js"; // removed when the test ends (lead #428)
 
 describe("room.invite after our application", () => {
   it("asks the pending record, then mirrors only on adopt; a refused invite does not", async () => {
     const handlers = new Map<string, PeerFrameHandler>(); const ev: string[] = []; const mirrors = new Set<string>();
-    const store = openSqliteNetRooms(mkdtempSync(join(tmpdir(), "orcie-rl-")), "w");
+    const store = openSqliteNetRooms(tempDir("orcie-rl-"), "w");
     createRoomLink({
       peers: { register: (t: string, h: PeerFrameHandler) => { handlers.set(t, h); }, sendFrame: () => true },
       store, peer: () => ({ state: "active", name: "Alpha Org" }), audit: () => {}, now: () => new Date(0), selfOrg: () => "Home",
@@ -30,7 +28,7 @@ describe("room.invite after our application", () => {
 describe("room.invite held or refused by the pending record", () => {
   it("creates no mirror unless the verdict is adopt", async () => {
     const handlers = new Map<string, PeerFrameHandler>(); const ev: string[] = [];
-    const store = openSqliteNetRooms(mkdtempSync(join(tmpdir(), "orcie-rl-")), "w");
+    const store = openSqliteNetRooms(tempDir("orcie-rl-"), "w");
     for (const verdict of ["held", "refused", "adopt"] as const) {
       createRoomLink({
         peers: { register: (t: string, h: PeerFrameHandler) => { handlers.set(t, h); }, sendFrame: () => true },

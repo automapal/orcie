@@ -1,5 +1,6 @@
 import { createContext } from "react";
 import { hueOf } from "./Avatar";
+import { MENTION_CJK, MENTION_NOT_WORD } from "./mentions";
 
 // Names that show as an @mention chip in message text: the agents (and "user") the page knows about. A name that is
 // not in the list stays plain text, so an email address or a stray "@word" is never styled as a person.
@@ -9,11 +10,8 @@ type MdNode = { type: string; value?: string; children?: MdNode[]; data?: Record
 const SKIP = new Set(["code", "inlineCode", "link", "linkReference", "definition", "html"]);
 const esc = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// MentionChips a11y [automapal-orcie-fe-2]: what may come right before the "@". Chinese (and Japanese, Korean) is written without
-// spaces, so "请@Ada看看" and "（@Ada）" are mentions; a Latin letter, digit or address character before it ("me@ann.com",
-// "x.com/@ann") is not.
-const CJK = "[\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}]";
-const NOT_WORD = "[^\\p{L}\\p{N}_.%+\\-/@\\\\=:#&?~]";
+// What may come right before the "@" (shared with the composer's list, so both agree on what a mention is): see mentions.ts.
+const CJK = MENTION_CJK, NOT_WORD = MENTION_NOT_WORD;
 
 /** One matcher for the known names, longest first so "@Quiz-bot" is not cut at "@Quiz". Case is ignored, and a name must end
  * at a boundary, so "@Answerers" is not a mention of "Answerer". The text is shown as the writer typed it. */
