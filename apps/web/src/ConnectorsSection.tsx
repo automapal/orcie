@@ -111,6 +111,8 @@ export function ConnectorsSection({ api, agentId, name, providerId, onSignedOut,
         case "entry_not_found": return w("connectors.err.entryGone");
         case "connector_failed": return e.extra?.failedReason ? w(`connectors.failedCode.${e.extra.failedReason}`) : w("connectors.err.failed");
         case "vault_unavailable": return w("connectors.err.vault");
+        // #1364 slice 6 [automapal-orcie-fe-3]: an OAuth endpoint whose sign-in ran out; Settings → Connectors signs in again.
+        case "needs_sign_in": return w("connectors.failedCode.needs_sign_in");
         case "connector_refused": return e.extra?.refusedReason ? w("connectors.err.refusedWhy", { reason: w(`connectors.refusedCode.${e.extra.refusedReason}`) }) : w("connectors.err.refused");
         case "secrets_needed": return w("connectors.err.secretsNeeded");
         case "not_found": return w("connectors.err.notFound");

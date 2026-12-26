@@ -152,6 +152,8 @@ const RESET_2FA_CMD = "orcie 2fa-reset";
 
 // The request written for HR stays in English (HR reads it), like the Hire form's.
 const HIRE_PROMPT = "Please hire an agent named ";
+/** The banner's data-provider with nothing signed in (D148): it names no provider. */
+const NO_PROVIDER = "none";
 
 
 /** The message box's hint names the conversation; on a phone it is just "Message" (lead, after commander's check on 28e9f036),
@@ -1608,13 +1610,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // QA on 44743cb9: with another provider signed in, the banner speaks only for the agents on Claude, and goes when none is.
   // Commander on 9b0be359 (the China demo, DeepSeek only): the banner names the signed-out provider that agents actually use,
   // and which agents can't answer; a provider no agent uses never raises it. With no agent on a real provider and none signed
-  // in (a fresh install), it asks for Claude as before.
+  // in (a fresh install), it names no provider (D148): "Sign in to an AI provider to start." and Sign in opens the provider list.
+  // HR isn't counted while nothing is signed in: its provider is then only D148's placeholder (or one it will leave on the next
+  // sign-in), so a fresh install's HR never makes the banner ask for Claude [automapal-orcie-be].
   const outIds = new Set([...realProviders.filter((p) => !p.signedIn).map((p) => p.id), ...(claudeSignedIn === false ? ["claude"] : [])]);
+  const noneSignedIn = claudeSignedIn === false && !realProviders.some((p) => p.signedIn);
   const providerOf = (a: { providerId?: string | undefined }) => a.providerId ?? "claude";
   const onReal = allAgents.filter((a) => a.kind !== "external" && providerOf(a) !== "fake");
-  const stuck = onReal.filter((a) => outIds.has(providerOf(a)));
+  const stuck = onReal.filter((a) => outIds.has(providerOf(a)) && !(noneSignedIn && (a as { role?: string }).role === "hr"));
   const bannerProvider = stuck.length > 0 ? (stuck.some((a) => providerOf(a) === "claude") ? "claude" : providerOf(stuck[0]!))
-    : claudeSignedIn === false && !realProviders.some((p) => p.signedIn) ? "claude" : undefined;
+    : noneSignedIn ? NO_PROVIDER : undefined;
   const bannerStuck = stuck.filter((a) => providerOf(a) === bannerProvider);
   const bannerLabel = bannerProvider === "claude" ? "Claude" : realProviders.find((p) => p.id === bannerProvider)?.label ?? bannerProvider ?? "";
   const showClaudeBanner = isOwner && bannerProvider !== undefined && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
@@ -1626,7 +1631,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       : (isOwner || !(canSend === false || (canSend !== true && refusedToPost.current))) && (selected as { archived?: boolean }).archived !== true);
   const claudeBanner = (testId: string) => (
     <p className="notice claude-banner" role="status" data-testid={testId} data-provider={bannerProvider}>
-      <span>{bannerStuck.length === 0 || bannerStuck.length === onReal.length ? t("banner.provider.all", { provider: bannerLabel })
+      <span>{bannerProvider === NO_PROVIDER ? t("banner.provider.none") : bannerStuck.length === 0 || bannerStuck.length === onReal.length ? t("banner.provider.all", { provider: bannerLabel })
         : t("banner.provider.some", { provider: bannerLabel, names: bannerStuck.slice(0, 3).map((a) => a.name).join(t("status.listSep")) + (bannerStuck.length > 3 ? t("banner.more", { count: bannerStuck.length - 3 }) : "") })}</span>
       <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={bannerProvider === "claude" ? signInClaude : () => openPage("settings", "providers")}>{t("banner.signIn")}</button>
     </p>
