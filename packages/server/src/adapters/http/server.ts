@@ -549,8 +549,9 @@ const MEMBER_AGENT_ROUTES = new Map<string, "read" | "write">([
   ["POST /api/agents/:id/stop", "write"], ["POST /api/agents/:id/pause", "write"], ["POST /api/agents/:id/resume", "write"],
 ]);
 /** #1317 item 1 [automapal-orcie-be-3] (lead #347): list routes a manager reads (GET only), filtered in the handler to the agents they
- * manage (managedListIds); a member who manages nobody, or names another agent, gets 404, audited. Every write on them stays owner-only. */
-const MEMBER_READ_LISTS = new Set(["/api/reminders", "/api/promises", "/api/tasks", "/api/activity"]);
+ * manage (managedListIds); a member who manages nobody, or names another agent, gets 404, audited. Every write on them stays owner-only.
+ * Lead #349 [automapal-orcie-be-3]: and usage (D120), counted over the managed agents' rows only. */
+const MEMBER_READ_LISTS = new Set(["/api/reminders", "/api/promises", "/api/tasks", "/api/activity", "/api/usage"]);
 /** D115 (owner's decision, 2026-12-13): a co-owner has the full owner's permissions, so the only routes left to the first owner alone are the Google account the first owner is bound to. Making, demoting and removing owners are checked in their own handlers. */
 const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
   pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink";
@@ -3423,6 +3424,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
             // #1317: the requests of a managed agent; the handler filters the list and checks the agent and the kind.
             || (method === "POST" && (pat === "/api/requests/:id/answer" || pat === "/api/requests/:id/snooze" || pat === "/api/requests/:id/dismiss"))
+            // #1317 decision 3 (lead #349): cancel a managed agent's task; the handler checks the task's agent. Create, approve and retry stay the owner's.
+            || (method === "POST" && pat === "/api/tasks/:id/cancel")
             || (method === "PATCH" && pat === "/api/org/agents/:id") || (method === "POST" && pat === "/api/org/agents"));
           // #1780: a member uses the browser of an agent that reports to them (D125); any other browser route is refused and audited.
           const browserRoute = !!hit && BROWSER_AGENT_ROUTES.has(`${method} ${pat}`);
@@ -5888,6 +5891,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/tasks/:id/approve":
         case "POST /api/tasks/:id/retry": {
           const verb = key.endsWith("/cancel") ? "cancel" : key.endsWith("/approve") ? "approve" : "retry";
+          // #1317 decision 3 (lead #349): only cancel reaches here for a member (member gate). Another person's agent's task, or an
+          // unknown one, answers 404; a read-only manager's cancel 403 cannot_send. Both are audited owner.refused.
+          if (session && session.person.role !== "owner") {
+            const own = isValidId(id ?? "") ? tasks.get(id!) : undefined;
+            if (!own || !managedBy(session.person.id).includes(own.agentId)) {
+              audit.record({ kind: "owner.refused", ...(own ? { agentId: own.agentId } : {}), detail: "POST /api/tasks/:id/cancel (not managed)" }, clock.now());
+              return notFound(res);
+            }
+            if (!canPost(session.person)) {
+              audit.record({ kind: "owner.refused", agentId: own.agentId, detail: "POST /api/tasks/:id/cancel (cannot send)" }, clock.now());
+              return send(res, 403, { error: "cannot_send", code: "cannot_send" });
+            }
+          }
           const t = verb === "cancel" ? tasks.cancel(id!, clock.now()) : verb === "approve" ? tasks.approve(id!, clock.now()) : tasks.retry(id!, clock.now());
           if (!t) return notFound(res);
           audit.record({ kind: `task.${verb}`, agentId: t.agentId, detail: t.id }, clock.now());
@@ -6888,7 +6904,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const known = new Map([...store.agents(), ...store.retiredAgents()].map((a) => [a.id, a]));
           const names = usageStore.names();
           // D153: a scoped owner's usage counts in-scope agents only, never the whole install.
-          const usc = scopeOf(session!.person), uset = usc ? scopeSet(usc) : undefined;
+          // Lead #349: a manager's usage counts the agents they manage only; a member who manages nobody gets 404, audited.
+          const mine = managedListIds(session!.person, "/api/usage", undefined);
+          if (mine === null) return notFound(res);
+          const usc = scopeOf(session!.person), uset = usc ? scopeSet(usc) : mine ? new Set(mine) : undefined;
           return send(res, 200, usageView(r, usageStore.rows(usageFromDay(r, clock.now())).filter((u) => !uset || uset.has(u.agentId)), usageStore.firstDay(),
             (id) => { const a = known.get(id); return a ? { name: a.name, providerId: a.providerId, model: a.model } : undefined; },
             (key) => usagePersonName(key, usagePerson, names), clock.now(), new Set(recentModelMismatch().keys())));
