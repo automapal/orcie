@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { findStray, findStrayInPackage, assertNoStrayJs } from "./stray-js.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const PACKAGES = ["agent", "cloud", "contract", "relay", "server"];
+const PACKAGES = ["agent", "cloud", "contract", "plugin-sdk", "relay", "server"];
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "stray-js-"));
