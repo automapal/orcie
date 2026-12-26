@@ -75,6 +75,10 @@ message VaultEntryView {
   // not one D73 allows (a GitHub classic or a GitLab personal token, or one whose check did not pass). Set with
   // PUT /api/vault/:id/grants and audited vault.grant_unscoped; left out: false, and today's rule (token_scope) holds.
   optional bool allow_unscoped = 20;
+  // code_host only (#1704, owner-only): the agents with sudo that allow_unscoped covers: those the token was granted to with sudo
+  // when a full owner set it (sorted). A grantee that gets sudo later, or a new one, is not covered (refused token_scope) until
+  // the owner sets allow_unscoped again. Empty when allow_unscoped is off or covers none.
+  repeated string unscoped_agents = 21;
 }
 
 message VaultList {

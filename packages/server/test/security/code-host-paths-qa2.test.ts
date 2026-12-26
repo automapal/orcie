@@ -20,7 +20,7 @@ const FINE_B = "github_pat_QA2FakeAppToken_0000000000000";
 const CLASSIC = "ghp_QA2FakeClassicToken_00000000000000";
 const AT = "2026-12-26T10:00:00.000Z";
 const j = async (r: Response) => (await r.json()) as any;
-const view = (over: Partial<VaultEntryView>): VaultEntryView => ({ id: "v_aaaaaaaaaaaa", service: "gh", account: "x-access-token", grantedTo: ["dev-ada"], short: false, createdAt: AT, updatedAt: AT,
+const view = (over: Partial<VaultEntryView>): VaultEntryView => ({ id: "v_aaaaaaaaaaaa", service: "gh", account: "x-access-token", grantedTo: ["dev-ada"], short: false, createdAt: AT, updatedAt: AT, unscopedAgents: [],
   kind: "code_host", host: "github.com", access: "read", grantPrefixes: [], excludePrefixes: [], ...over });
 const agentRow = (over: Partial<AgentRow> = {}): AgentRow => ({ id: "dev-ada", name: "dev-ada", providerId: "claude", model: "m", dmId: "dm-dev-ada", role: "worker", cpus: 1, memoryMb: 512,
   profile: {} as AgentRow["profile"], web: false, browser: false, org: {} as AgentRow["org"], ...over }) as AgentRow;
@@ -212,6 +212,32 @@ describe("QA-2 #1704: allow anyway through the server", () => {
     expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id], allowUnscoped: true })).status).toBe(200);
     expect(await audit(w.owner, "vault.grant_unscoped")).toContain(`${w.c.id} -> ${w.ann.id} covers ${w.ann.id}`);
     expect(await gitCredential(w.owner, w.ann, "github.com")).toEqual({ name: "git_credential", ok: true, out: "credential for x-access-token" });
+  });
+
+  it("the entry view lists who allow anyway covers (unscopedAgents), so the web can show a sudo grantee that needs a new confirm", async () => {
+    // #1704 follow-up [automapal-orcie-be-2]: on main the view had allowUnscoped only, never who it covers.
+    const w = await world();
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id, w.root.id], allowUnscoped: true })).status).toBe(200);
+    expect((await viewOf(w.owner, w.c.id)).unscopedAgents).toEqual([w.root.id]); // Ann has no sudo: not covered
+    // Ann gets sudo later: granted, flag on, not covered; this is the "re-confirm needed" case.
+    expect((await call(w.owner, "PUT", `/api/agents/${w.ann.id}/sudo`, { on: true })).status).toBe(200);
+    const before = await viewOf(w.owner, w.c.id);
+    expect([before.allowUnscoped, [...before.grantedTo].sort(), before.unscopedAgents]).toEqual([true, [w.ann.id, w.root.id].sort(), [w.root.id]]);
+    const again = await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id, w.root.id], allowUnscoped: true });
+    expect((await j(again)).unscopedAgents).toEqual([w.ann.id, w.root.id].sort());
+    expect((await viewOf(w.owner, w.c.id)).unscopedAgents).toEqual([w.ann.id, w.root.id].sort());
+    // D153: Max (scoped to Lead's subtree) sees only the agents in scope, as with grantedTo.
+    const seen = await viewOf(w.max, w.c.id);
+    expect([seen.grantedTo, seen.unscopedAgents]).toEqual([[w.ann.id], [w.ann.id]]);
+    // Off again: empty.
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [], allowUnscoped: false })).status).toBe(200);
+    const off = await viewOf(w.owner, w.c.id);
+    expect([off.allowUnscoped, off.unscopedAgents]).toEqual([undefined, []]);
+    // On with no grantee with sudo: covers none.
+    expect((await call(w.owner, "PUT", `/api/agents/${w.ann.id}/sudo`, { on: false })).status).toBe(200);
+    expect((await call(w.owner, "PUT", `/api/vault/${w.c.id}/grants`, { agentIds: [w.ann.id], allowUnscoped: true })).status).toBe(200);
+    const none = await viewOf(w.owner, w.c.id);
+    expect([none.allowUnscoped, none.unscopedAgents]).toEqual([true, []]);
   });
 
   it("a new agent with sudo granted later is not covered by the kept allow anyway: refused at grant, and at use if sudo comes after the grant", async () => {

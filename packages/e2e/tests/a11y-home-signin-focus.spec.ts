@@ -54,7 +54,8 @@ test.describe("#167 Home + sign-in keyboard focus", () => {
       await page.keyboard.press("Enter");
       await expect(page.getByTestId("get-started")).toBeVisible();
       await expect(page.getByTestId("gs-title")).toBeFocused();
-      await page.keyboard.press("Tab");
+      // #473 [automapal-orcie-fe-4]: Back sits beside the heading, before it, so it is one Shift+Tab back from the title.
+      await page.keyboard.press("Shift+Tab");
       expect(await focusedId(page)).toBe("back");
       await page.keyboard.press("Enter");
       await expect(row).toBeFocused();
