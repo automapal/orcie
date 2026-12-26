@@ -1290,6 +1290,10 @@ export class Api {
   private readonly doFetch: typeof fetch;
   private readonly onSignedOut: () => void;
   private csrf: string | undefined;
+  memberRoles: "admin" | "member" | undefined;
+  async roleTools<T>(body?: unknown, path = "/api/member-roles", method: "POST" | "PATCH" = "POST"): Promise<T> {
+    return this.call<T>(body === undefined ? "GET" : method, path, body);
+  }
 
   constructor(opts: ApiOptions = {}) {
     this.doFetch = opts.fetch ?? ((...a) => fetch(...a));
@@ -1385,6 +1389,8 @@ export class Api {
   async session(): Promise<SessionBody> {
     const s = await this.call<SessionBody>("GET", "/api/session");
     this.csrf = s.csrfToken;
+    const tool = (s as { memberRoles?: unknown }).memberRoles;
+    this.memberRoles = tool === "admin" || tool === "member" ? tool : undefined;
     this.publicAddress = (s as { publicAddress?: unknown }).publicAddress === true;
     // D136: the listener this page came in on. Only a literal "lan" counts; the page's own URL check stays as the fallback.
     const via = (s as { via?: unknown }).via;
@@ -1419,10 +1425,10 @@ export class Api {
     await this.session();
   }
   /** Open, also when signed out: which sign-in methods this instance offers. */
-  async authMethods(): Promise<AuthMethods> {
-    const r = await this.call<AuthMethods>("GET", "/api/auth/methods");
+  async authMethods(): Promise<AuthMethods & { memberLogin?: { port: number; label: string } }> {
+    const r = await this.call<AuthMethods & { memberLogin?: { port: number; label: string } }>("GET", "/api/auth/methods");
     // The home-network listener (lan: true): the server says google only on its https listener through the cloud (#184).
-    return { google: r?.google === true, lan: r?.lan === true, automapal: r?.automapal === true, memberPassword: r?.automapal === true && r.memberPassword === true }; // D149 PR 2
+    return { ...(r?.memberLogin ? { memberLogin: r.memberLogin } : {}), google: r?.google === true, lan: r?.lan === true, automapal: r?.automapal === true, memberPassword: r?.automapal === true && r.memberPassword === true }; // D149 PR 2
   }
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));

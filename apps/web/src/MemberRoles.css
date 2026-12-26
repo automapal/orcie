@@ -1,0 +1,212 @@
+/* [Codex] Workspace and role editor. */
+dialog.member-roles {
+  color: var(--fg);
+  background: var(--bg);
+  width: min(670px, 94vw);
+  max-height: 88dvh;
+  padding: 0 24px 20px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  margin: auto;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow: auto;
+}
+.member-roles::backdrop {
+  background: #0008;
+}
+.member-roles fieldset {
+  min-width: 0;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+.member-roles header,
+.member-roles .mr-flex,
+.member-roles .mr-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.member-roles header {
+  position: sticky;
+  top: 0;
+  padding: 18px 0 15px;
+  background: var(--bg);
+  z-index: 1;
+}
+.member-roles h2,
+.member-roles h3 {
+  font-weight: 650;
+  letter-spacing: 0;
+  margin: 0;
+}
+.member-roles h2 {
+  font-size: 20px;
+  flex: 1;
+}
+.member-roles h3 {
+  margin-top: 24px;
+  font-size: 16px;
+}
+.member-roles p,
+.member-roles small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin: 6px 0 10px;
+  overflow-wrap: anywhere;
+}
+.member-roles section,
+.member-roles details {
+  margin: 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  background: color-mix(in srgb, var(--fg) 3%, var(--bg));
+}
+.member-roles summary {
+  cursor: pointer;
+}
+.member-roles .mr-tabs {
+  border-bottom: 1px solid var(--line);
+  margin: 0 0 18px;
+}
+.member-roles button,
+.member-roles select,
+.member-roles input:not([type="checkbox"]),
+.member-roles textarea {
+  font: inherit;
+  color: var(--fg);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 8px 12px;
+  border-radius: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+.member-roles select,
+.member-roles button {
+  cursor: pointer;
+  min-height: 38px;
+}
+.member-roles button:hover {
+  border-color: var(--accent);
+}
+.member-roles button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.member-roles .mr-tabs button {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 10px 14px;
+  color: var(--muted);
+}
+.member-roles .mr-tabs button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.member-roles button.mr-main {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.member-roles button.mr-main:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.member-roles button { transition: none; }
+.member-roles .mr-flex > :first-child:not(button) {
+  flex: 1;
+  min-width: 125px;
+  overflow-wrap: anywhere;
+}
+.member-roles .mr-flex + .mr-flex,
+.member-roles details form {
+  margin-top: 12px;
+}
+.member-roles .mr-row {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.member-roles small {
+  margin: 0;
+  font-size: 12px;
+}
+.member-roles label {
+  display: block;
+  margin: 14px 0;
+}
+.member-roles input:not([type="checkbox"]),
+.member-roles textarea {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.member-roles textarea {
+  resize: vertical;
+  min-height: 80px;
+  margin-bottom: 10px;
+}
+.member-roles .mr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+.member-roles .mr-check {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.member-roles .mr-check:has(input:checked),
+.member-roles .mr-note {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+}
+.member-roles input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 17px;
+  height: 17px;
+  flex: none;
+  margin: 0;
+}
+.member-roles footer {
+  border-top: 1px solid var(--line);
+  margin-top: 22px;
+  padding: 14px 0 0;
+}
+.member-roles .mr-error,
+.member-roles .mr-note {
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+.member-roles .mr-error {
+  background: #d9515126;
+}
+@media (max-width: 580px) {
+  dialog.member-roles {
+    padding: 0 15px 18px;
+  }
+  .member-roles .mr-row > div:first-child {
+    flex-basis: 100%;
+  }
+  .member-roles .mr-row select {
+    flex: 1;
+  }
+  .member-roles h2 {
+    font-size: 18px;
+  }
+}

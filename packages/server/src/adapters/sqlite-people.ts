@@ -29,6 +29,7 @@ export const LOCALES: readonly Locale[] = ["en", "zh-CN"];
 export interface Grants { rooms: string[]; agents: string[] }
 
 export interface PeopleStore {
+  gatewayMember(input: { source: string; subject: string; display: string; rooms: string[]; post: boolean }, at: Date): Person | undefined;
   get(id: string): Person | undefined;
   bySub(sub: string): Person | undefined;
   /** D109: the person with this email (case-insensitive), if any. Emails of password members are unique among people. */
@@ -114,6 +115,9 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       workspace_id TEXT NOT NULL, id TEXT NOT NULL, display_name TEXT NOT NULL, email TEXT NOT NULL, state TEXT NOT NULL, role TEXT NOT NULL,
       google_sub TEXT, created_at TEXT NOT NULL, last_seen_at TEXT, PRIMARY KEY (workspace_id, id));
     CREATE UNIQUE INDEX IF NOT EXISTS people_sub ON people (workspace_id, google_sub) WHERE google_sub IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS gateway_members (
+      workspace_id TEXT NOT NULL, source TEXT NOT NULL, subject TEXT NOT NULL, person_id TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, source, subject), UNIQUE (workspace_id, person_id));
     CREATE TABLE IF NOT EXISTS people_grants (
       workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('room','agent')), target_id TEXT NOT NULL,
       PRIMARY KEY (workspace_id, person_id, kind, target_id));
@@ -142,6 +146,27 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     bySub(sub) { const r = q("SELECT * FROM people WHERE workspace_id=? AND google_sub=?").get(workspaceId, sub); return r ? row(r) : undefined; },
     byEmail(email) { const e = email.trim().toLowerCase(); if (e === "") return undefined; const r = q("SELECT * FROM people WHERE workspace_id=? AND lower(email)=? ORDER BY created_at LIMIT 1").get(workspaceId, e); return r ? row(r) : undefined; },
     list() { return (q("SELECT * FROM people WHERE workspace_id=? ORDER BY role='owner' DESC, created_at, id").all(workspaceId) as any[]).map(row); },
+    gatewayMember(g, at) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const saved = q("SELECT person_id FROM gateway_members WHERE workspace_id=? AND source=? AND subject=?")
+          .get(workspaceId, g.source, g.subject) as { person_id: string } | undefined;
+        if (saved) {
+          const p = this.get(saved.person_id);
+          db.exec("COMMIT");
+          return p; // never restore a disabled person or a revoked grant
+        }
+        const p = this.create({ displayName: g.display, email: "", googleSub: null }, at);
+        q("INSERT INTO gateway_members VALUES(?,?,?,?)").run(workspaceId, g.source, g.subject, p.id);
+        this.setState(p.id, "approved", at);
+        q("UPDATE people SET can_send=? WHERE workspace_id=? AND id=?").run(g.post ? 1 : 0, workspaceId, p.id);
+        const grant = q("INSERT OR IGNORE INTO people_grants (workspace_id,person_id,kind,target_id) VALUES(?,?,'room',?)");
+        for (const room of g.rooms) grant.run(workspaceId, p.id, room);
+        const person = this.get(p.id);
+        db.exec("COMMIT");
+        return person;
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
     create(p, at) {
       const id = `p_${randomBytes(9).toString("base64url")}`;
       q("INSERT INTO people (workspace_id, id, display_name, email, state, role, google_sub, created_at) VALUES (?,?,?,?, 'pending', 'member', ?, ?)")
