@@ -78,3 +78,44 @@ describe("1317 decision 6: Audit for a scoped owner", () => {
     expect(scopedRow({ kind: "agent.restarted" })).toBe(false); // a row about no agent is install-wide
   });
 });
+
+// QA-1 [automapal-orcie-frontend] (#1360 review): Load older moves on past a page that is all hidden, and the page waits
+// for the owner check instead of showing the full owner's view.
+describe("QA-1: scoped Audit paging and the owner check", () => {
+  it.each(["en", "zh-CN"] as const)("Load older reads before the last row sent when a whole page is hidden (%s)", async (lang) => {
+    setLocale(lang);
+    const hidden = Array.from({ length: 100 }, (_, i) => entry(500 - i, "google.signin", { agentId: "w1" }));
+    const audit = vi.fn(async (q: { before?: number }) => (q.before === undefined ? hidden : q.before === 401 ? [entry(300, "agent.restarted", { agentId: "w1" })] : []));
+    page({ audit } as unknown as Partial<Api>, true);
+    const empty = await screen.findByTestId("audit-empty");
+    expect(empty).toHaveTextContent(lang === "en" ? "Load older to look further back" : "加载更早的记录以继续查看");
+    fireEvent.click(screen.getByTestId("audit-more"));
+    await waitFor(() => expect(screen.getAllByTestId("audit-row").map((r) => r.dataset.kind)).toEqual(["agent.restarted"]));
+    expect(audit.mock.calls[1]![0]).toMatchObject({ before: 401 });
+    expect(screen.queryByTestId("audit-more")).toBeNull();
+  });
+
+  it("an empty last page still says nothing is recorded", async () => {
+    page({ audit: vi.fn(async () => [entry(1, "pause.on", { agentId: "w1" })]) } as unknown as Partial<Api>, true);
+    expect(await screen.findByTestId("audit-empty")).toHaveTextContent("Nothing recorded here yet.");
+  });
+
+  it("while People hasn't answered, Audit shows neither the full owner's page nor its rows, and reads nothing", async () => {
+    let answer: (v: unknown) => void = () => undefined;
+    const api = appApi(async () => ROWS);
+    api.people.mockImplementation(() => new Promise((_, reject) => { answer = reject; }));
+    window.history.pushState({}, "", "/audit"); // opened directly, as in the QA probe
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    const wait = await screen.findByTestId("audit-owner-wait");
+    expect(wait.closest("[data-testid=audit-page]")).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByTestId("audit-filter")).toBeNull();
+    expect(screen.queryByTestId("audit-row")).toBeNull();
+    expect(api.audit).not.toHaveBeenCalled();
+    expect(api.vaultList).not.toHaveBeenCalled();
+    answer(new ApiError(403, "full_owner_only"));
+    await waitFor(() => expect(screen.getAllByTestId("audit-row").map((r) => r.dataset.kind)).toEqual(["agent.restarted", "tool.refused"]));
+    expect(screen.queryByTestId("audit-owner-wait")).toBeNull();
+    expect(screen.getAllByTestId("audit-filter").map((b) => b.dataset.area)).not.toContain("person.");
+    expect(api.vaultList).not.toHaveBeenCalled();
+  });
+});

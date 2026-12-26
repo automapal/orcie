@@ -44,27 +44,56 @@ export function codeHostGrant(e: VaultEntryView, agent: Pick<AgentRow, "id" | "n
   return undefined;
 }
 
+/** The longest of the entry's grant prefixes this agent's name starts with (trimmed); 0 for none. */
+const grantSpecificity = (e: VaultEntryView, name: string) => {
+  const n = name.toLowerCase();
+  return Math.max(0, ...e.grantPrefixes.map((p) => p.trim().toLowerCase()).filter((p) => p !== "" && n.startsWith(p)).map((p) => p.length));
+};
+
+/** pickCodeHost's answer: the one entry, the entries tied for it (refused "ambiguous"), "no_match", or undefined (none granted). */
+export type CodeHostPick = { readonly entry: VaultEntryView } | { readonly ambiguous: readonly VaultEntryView[] } | "no_match" | undefined;
+
 /**
  * The one entry for this agent among one host's entries (contract vault.proto "Several tokens for one host", #1704). Only the
  * entries granted at the best level count: by id, else by prefix. With a repository path (normalised, codeHostRepoPath), an
  * entry counts when the path is its path or under it, whole segments; an entry with no path counts for any path; the longest
- * wins. "ambiguous": a tie at the longest, or several entries and no path to choose by. "no_match": none counts for the path.
- * `pathOf` is an entry's path: its GitLab project or group from the last check, else the owner's repo scope.
+ * wins. Among prefix grants tied there, or all of them when no path was sent (gh), the most specific grant wins: the longest
+ * grant prefix the agent's name starts with (#1264). Ambiguous, with the tied entries: a tie that is left. "no_match": none
+ * counts for the path. `pathOf` is an entry's path: its GitLab project or group from the last check, else the owner's repo scope.
  */
-export function pickCodeHostEntry(entries: readonly VaultEntryView[], agent: Pick<AgentRow, "id" | "name">, path?: string,
-  pathOf: (e: VaultEntryView) => string | undefined = (e) => e.checkedPath ?? e.repoScope): VaultEntryView | "ambiguous" | "no_match" | undefined {
+export function pickCodeHost(entries: readonly VaultEntryView[], agent: Pick<AgentRow, "id" | "name">, path?: string,
+  pathOf: (e: VaultEntryView) => string | undefined = (e) => e.checkedPath ?? e.repoScope): CodeHostPick {
   const byId = entries.filter((e) => codeHostGrant(e, agent) === "id");
   const at = byId.length > 0 ? byId : entries.filter((e) => codeHostGrant(e, agent) === "prefix");
   if (at.length === 0) return undefined;
-  if (path === undefined) return at.length === 1 ? at[0] : "ambiguous";
-  let best = -1, picked: VaultEntryView[] = [];
-  for (const e of at) {
-    const n = codeHostPathMatch(pathOf(e), path);
-    if (n > best) { best = n; picked = [e]; } else if (n === best && n >= 0) picked.push(e);
+  let picked: VaultEntryView[] = at;
+  if (path !== undefined) {
+    let best = -1;
+    picked = [];
+    for (const e of at) {
+      const n = codeHostPathMatch(pathOf(e), path);
+      if (n > best) { best = n; picked = [e]; } else if (n === best && n >= 0) picked.push(e);
+    }
+    if (best < 0) return "no_match";
   }
-  if (best < 0) return "no_match";
-  return picked.length === 1 ? picked[0] : "ambiguous";
+  if (picked.length > 1 && byId.length === 0) {
+    // #1264: several tokens equally near the path (or no path, gh), all granted by prefix: the most specific grant wins
+    // ("dev-web-" over "dev-").
+    const most = Math.max(...picked.map((e) => grantSpecificity(e, agent.name)));
+    picked = picked.filter((e) => grantSpecificity(e, agent.name) === most);
+  }
+  return picked.length === 1 ? { entry: picked[0]! } : { ambiguous: picked };
 }
+
+/** pickCodeHost as one entry or its refusal code. */
+export function pickCodeHostEntry(entries: readonly VaultEntryView[], agent: Pick<AgentRow, "id" | "name">, path?: string,
+  pathOf?: (e: VaultEntryView) => string | undefined): VaultEntryView | "ambiguous" | "no_match" | undefined {
+  const p = pickCodeHost(entries, agent, path, pathOf);
+  return p === undefined || p === "no_match" ? p : "entry" in p ? p.entry : "ambiguous";
+}
+
+/** At most this many entries are named in an "ambiguous" refusal (by service name, the owner's label; never id or token). */
+export const CODE_HOST_NAMED_MAX = 5;
 
 export interface CodeHostCredential { readonly username: string; readonly password: string }
 
@@ -111,9 +140,15 @@ export function createCodeHost(o: {
       if (!el.ok) return refuse(el.reason);
       const v = o.vault();
       if (!v) return refuse("vault_closed");
-      const e = pickCodeHostEntry(v.codeHostEntries(host), agent, path, o.pathOf);
-      if (e === "ambiguous" || e === "no_match") return refuse(e);
-      if (!e) return refuse("not_granted");
+      const p = pickCodeHost(v.codeHostEntries(host), agent, path, o.pathOf);
+      if (p === "no_match") return refuse(p);
+      if (!p) return refuse("not_granted");
+      // #1264: say which entries tie, so the turn can tell the owner which to give a repository path or remove.
+      if ("ambiguous" in p) {
+        const entries = p.ambiguous.map((e) => e.service).sort().slice(0, CODE_HOST_NAMED_MAX);
+        return { ...refuse("ambiguous"), entries };
+      }
+      const e = p.entry;
       let password: string;
       try { password = v.secretFor(e.id); } catch { return refuse("unreadable"); }
       const sudo = o.sudo?.(agent) === true;

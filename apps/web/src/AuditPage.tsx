@@ -174,6 +174,9 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   // #196: only the newest read may fill the list, so a filter picked while another area (or an older page) is still loading
   // never shows that other area's rows under the filter that is on.
   const seq = useRef(0);
+  // QA-1: Load older reads before the last row the server sent, not the last one shown, so a page whose rows are all
+  // hidden from a scoped owner still moves the list back.
+  const cursor = useRef<number | undefined>(undefined);
   const load = useCallback(async (kind: string, before: number | undefined): Promise<readonly AuditEntry[] | undefined> => {
     const mine = ++seq.current;
     setLoading(true); setError(undefined);
@@ -181,6 +184,8 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       const page = await api.audit({ limit: PAGE, ...(before !== undefined ? { before } : {}), ...(kind ? { kind } : { exclude: AUDIT_ALL_EXCLUDES }) });
       if (mine !== seq.current) return undefined;
       setClosed(false);
+      if (page.length > 0) cursor.current = page[page.length - 1]!.id;
+      else if (before === undefined) cursor.current = undefined;
       const rows = scoped ? page.filter(scopedRow) : page;
       setEntries((old) => (before === undefined ? rows : [...old, ...rows.filter((e) => !old.some((o) => o.id === e.id))]));
       setMore(page.length === PAGE);
@@ -217,7 +222,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
     if (loading) return;
     const seen = new Set(entries.map((e) => e.id));
     setFirstNew(undefined);
-    void load(area, entries[entries.length - 1]?.id).then((page) => setFirstNew(page?.find((e) => !seen.has(e.id))?.id));
+    void load(area, cursor.current ?? entries[entries.length - 1]?.id).then((page) => setFirstNew(page?.find((e) => !seen.has(e.id))?.id));
   };
   useEffect(() => {
     if (firstNew !== undefined && !moreRef.current) firstNewRef.current?.focus();
@@ -248,9 +253,9 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
         ))}
       </div>
       {/* #196: what the list now shows, said once after a filter or Load older (the error has its own alert). */}
-      <p className="sr-only" role="status" data-testid="audit-status">{loading || error ? "" : entries.length === 0 ? tr("audit.empty") : tr("audit.shown", { count: entries.length })}</p>
+      <p className="sr-only" role="status" data-testid="audit-status">{loading || error ? "" : entries.length === 0 ? tr(more ? "audit.emptyMore" : "audit.empty") : tr("audit.shown", { count: entries.length })}</p>
       {error ? <p className="error" role="alert" id={`${ids}-error`} data-testid="audit-error">{error}</p> : null}
-      {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="audit-empty">{tr("audit.empty")}</p> : null}
+      {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="audit-empty">{tr(more ? "audit.emptyMore" : "audit.empty")}</p> : null}
       <ol className="audit-list">
         {entries.map((e) => {
           const agent = e.agentId ? names.agent(e.agentId) ?? tr("audit.deleted") : undefined;

@@ -134,7 +134,7 @@ export class FakeProvider implements AiProvider {
           if (c.name === "git_credential") {
             const got = input.codeHost?.(String(c.args["host"] ?? ""), typeof c.args["path"] === "string" ? c.args["path"] : undefined);
             const given = got && "password" in got ? got : undefined;
-            toolResults.push({ name: c.name, ok: given !== undefined, out: given ? `credential for ${given.username}` : got && "refused" in got ? `no credential: ${got.refused}` : "no credential" });
+            toolResults.push({ name: c.name, ok: given !== undefined, out: given ? `credential for ${given.username}` : got && "refused" in got ? `no credential: ${got.refused}${got.entries?.length ? ` (${got.entries.join(", ")})` : ""}` : "no credential" });
             continue;
           }
           // A provider-own call that says how it ended (the agent service's tool_end), e.g. a ToolSearch the CLI refused.
