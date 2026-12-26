@@ -170,12 +170,14 @@ describe("D153 QA-2: a scoped owner trying to get past its scope", () => {
 
   it("owner settings: every settings, audit, export, drain, update and fleet route is 403 full_owner_only; PATCH me changes only the language", async () => {
     const w = await world();
-    for (const [m, p, b] of [["GET", "/api/settings/google"], ["PUT", "/api/settings/google", { clientId: "x" }], ["GET", "/api/settings/room-name"], ["PUT", "/api/settings/room-name", { name: "x" }], ["GET", "/api/audit"], ["GET", "/api/exports"], ["POST", "/api/exports"], ["GET", "/api/drain"], ["POST", "/api/drain/skip"], ["GET", "/api/update"], ["GET", "/api/fleet"], ["POST", "/api/fleet/recreate"], ["GET", "/api/lan"], ["GET", "/api/tailscale"], ["GET", "/api/cloud"], ["PUT", "/api/cloud/access", { on: true }], ["DELETE", "/api/cloud"]] as const) {
+    for (const [m, p, b] of [["GET", "/api/settings/google"], ["PUT", "/api/settings/google", { clientId: "x" }], ["GET", "/api/settings/room-name"], ["PUT", "/api/settings/room-name", { name: "x" }], ["GET", "/api/exports"], ["POST", "/api/exports"], ["GET", "/api/drain"], ["POST", "/api/drain/skip"], ["GET", "/api/update"], ["GET", "/api/fleet"], ["POST", "/api/fleet/recreate"], ["GET", "/api/lan"], ["GET", "/api/tailscale"], ["GET", "/api/cloud"], ["PUT", "/api/cloud/access", { on: true }], ["DELETE", "/api/cloud"]] as const) {
       const r = await call(w.max, m, p, b ?? (m === "GET" || m === "DELETE" ? undefined : {}));
       expect([m, p, r.status, r.status === 403 ? (await j(r)).code : ""]).toEqual([m, p, 403, "full_owner_only"]);
     }
     // D153 slice 2: usage answers a scoped owner with its own scope's rows only (d153-slice2 checks the filtering). [automapal-orcie-be]
     expect((await call(w.max, "GET", "/api/usage")).status).toBe(200);
+    // #1317 decision 6: so does the audit log (d1317-scoped-audit checks the filtering). [automapal-orcie-be]
+    expect((await call(w.max, "GET", "/api/audit")).status).toBe(200);
     expect((await call(w.max, "PATCH", "/api/me", { role: "owner", ownerScope: null })).status).toBe(400);
     expect((await call(w.max, "PATCH", "/api/me", { ownerScope: null })).status).toBe(400);
     expect((await call(w.max, "GET", "/api/people")).status).toBe(403);

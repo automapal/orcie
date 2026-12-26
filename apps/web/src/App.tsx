@@ -36,6 +36,7 @@ import { grantableAgents } from "./GrantsPicker";
 import { RelaxedChatBar } from "./RelaxedChat";
 import { HostAgentBar } from "./HostAgent";
 import { memberDmOwnersLine } from "./Sidebar";
+import { ManagedControls } from "./ManagedControls";
 import { HireForm, type HostHire, type HostLinkHire } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { MEMBER_KINDS, NeedsPage } from "./NeedsPage";
@@ -230,6 +231,11 @@ export function memberOrgAgents(managed: readonly ManagedOrgAgent[], conversatio
   const dmOf = (id: string) => conversations.find((c) => isMemberDmOf(c, id))?.id ?? "";
   return managed.map((a) => ({ id: a.id, name: a.name, status: "", dmId: dmOf(a.id), profile: { role: a.role }, org: { team: a.team, manager: a.manager } }));
 }
+/** #467: the managed agent a member's DM is with: by the DM's agent id, or by its title from a server that sends no ids. */
+export function managedInDm<A extends { id: string; name: string }>(managed: readonly A[], dm: { title: string; memberIds?: readonly string[] }): A | undefined {
+  const ids = dm.memberIds ?? [];
+  return ids.length > 0 ? managed.find((a) => ids.includes(a.id)) : managed.find((a) => a.name === dm.title);
+}
 export function managerAddOffered(memberRoom: boolean, managed: readonly unknown[], canSend: boolean | undefined): boolean {
   return memberRoom && managed.length > 0 && canSend !== false;
 }
@@ -269,6 +275,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     Promise.resolve().then(() => api.managedOrg()).then((l) => { if (live && Array.isArray(l)) setManaged(l); }, () => undefined).finally(() => { if (live) setManagedRead(true); });
     return () => { live = false; };
   }, [api, isOwner, memberOrgOpen]);
+  // #467 [automapal-orcie-fe-4]: a 403 cannot_send on a manager's Stop, Pause or Resume shows every managed agent as read-only,
+  // until the session says the member may send again.
+  const [managedRefused, setManagedRefused] = useState(false);
+  useEffect(() => { if (canSend === true) setManagedRefused(false); }, [canSend]);
   // D125: the approved members, for the org chart's "Reports to" and its person cards (owner only, read when the chart opens).
   const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire" | "managed">("none");
   const [orgPeople, setOrgPeople] = useState<readonly OrgPerson[]>([]);
@@ -1543,7 +1553,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       { key: "page-settings", kind: "page" as const, label: tr("side.settings"), run: () => openPage("settings") },
       { key: "page-audit", kind: "page" as const, label: tr("side.audit"), run: () => openAudit() },
       { key: "page-reminders", kind: "page" as const, label: tr("agent.menu.reminders"), run: () => openReminders() },
-    ] : isOwner && scopedOwner ? [{ key: "page-settings", kind: "page" as const, label: tr("side.settings"), run: () => openPage("settings", "usage") }] : []),
+    ] : isOwner && scopedOwner ? [
+      { key: "page-settings", kind: "page" as const, label: tr("side.settings"), run: () => openPage("settings", "usage") },
+      { key: "page-audit", kind: "page" as const, label: tr("side.audit"), run: () => openAudit() }, // 1317 decision 6
+    ] : []),
   ];
   function openPage(p: "people" | "settings", section?: SettingsSection) {
     setPanel("none");
@@ -1604,7 +1617,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           document.querySelector<HTMLTextAreaElement>("main .mbox-input:not(:disabled)")?.focus();
         }}>{tr("app.skipToComposer")}</a>
       </nav> : null}
-      <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && (ownerPages || scopedOwner) ? openPage : undefined} noPeople={scopedOwner && !ownerPages} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && (ownerPages || scopedOwner) ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
+      <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && (ownerPages || scopedOwner) ? openPage : undefined} noPeople={scopedOwner && !ownerPages} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && (ownerPages || scopedOwner) ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && (ownerPages || scopedOwner) ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
         onOpenNeeds={(isOwner && ownerPages && requestsOk) || memberNeeds ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -1685,7 +1698,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           {/* #470 [automapal-orcie-fe-4]: Back beside the heading, not in it. */}
           <div className="page-head"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label={tr("gs.back")}>‹</button><h1>{tr("needs.title")}</h1></div>
           <p className="admin-sub" data-testid="needs-off">{tr("app.needsOff")}</p></section> : null}
-        {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={() => { goHome(); focusAfterBack({ testid: "open-audit" }); }}
+        {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} scoped={scopedOwner && !ownerPages} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={() => { goHome(); focusAfterBack({ testid: "open-audit" }); }}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
@@ -1780,6 +1793,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
               ? (memberNameOf(selected) ? tr("app.memberDm.named", { title: selected.title, member: memberNameOf(selected)! }) : tr("app.memberDm", { title: selected.title }))
               : memberDmOwnersLine((selected as { owners?: unknown }).owners, (selected as { coOwners?: unknown }).coOwners)}</p> : null}
+            {!isOwner && selected.kind === "member-dm" ? (() => {
+              const a = managedInDm(managed, selected);
+              return a ? <ManagedControls key={a.id} agent={a} readOnly={canSend === false || managedRefused} onReadOnly={() => setManagedRefused(true)} onSignedOut={goSignedOut}
+                onStop={(id) => api.stopAgent(id)} onPause={async (id, on) => (await api.pauseAgent(id, on)).paused} /> : null;
+            })() : null}
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} historyLoaded={state.messages[selected.id] !== undefined} isOwner={isOwner}
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} focusRequest={hitFocus?.id === selected.id ? hitFocus.n : undefined} onOpenThread={(seq) => void openThread(seq)}

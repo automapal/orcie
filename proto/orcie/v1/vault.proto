@@ -75,6 +75,10 @@ message VaultEntryView {
   // not one D73 allows (a GitHub classic or a GitLab personal token, or one whose check did not pass). Set with
   // PUT /api/vault/:id/grants and audited vault.grant_unscoped; left out: false, and today's rule (token_scope) holds.
   optional bool allow_unscoped = 20;
+  // code_host only (#1704, owner-only): the agents with sudo that allow_unscoped covers: those the token was granted to with sudo
+  // when a full owner set it (sorted). A grantee that gets sudo later, or a new one, is not covered (refused token_scope) until
+  // the owner sets allow_unscoped again. Empty when allow_unscoped is off or covers none.
+  repeated string unscoped_agents = 21;
 }
 
 message VaultList {
@@ -153,9 +157,12 @@ message VaultGrants {
 // token per repository. git sends the repository path with each ask (the agent's git config sets credential.useHttpPath), and
 // the server picks among the entries granted at the best level (by id, else by prefix): each entry's path is its checked_path,
 // else its repo_scope, else none; an entry matches when the asked path is that path or under it (whole segments, case-
-// insensitive), and one with no path matches any. The longest match wins. Two at the same length, or more than one entry
-// when git sent no path, is refused "ambiguous" (never picked from); none matching is "no_match". A path that isn't a plain
-// repository path is refused "bad_path".
+// insensitive), and one with no path matches any. The longest match wins; among entries granted by prefix tied there, the
+// most specific grant wins (#1264: the longest grant prefix the agent's name starts with, "dev-web-" over "dev-"). A tie left
+// after that, or more than one entry when no path was sent (gh asks with the host only), is refused "ambiguous" (never picked
+// from), and that refusal names the tied entries by service name (sorted, at most 5; never an id or a token): the one place a
+// code_host entry's name reaches the agent, so it can ask the owner which to fix. None matching is "no_match". A path that
+// isn't a plain repository path is refused "bad_path".
 
 // Refusals on the vault routes, as {error}.
 // - secret_too_short (400): granting a secret under 8 characters, or shortening a granted one.

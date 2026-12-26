@@ -797,6 +797,10 @@ export const RULES = {
     },
     "allowUnscoped": {
       "kind": "bool"
+    },
+    "unscopedAgents": {
+      "kind": "string",
+      "repeated": true
     }
   },
   "orcie.v1.VaultList": {
