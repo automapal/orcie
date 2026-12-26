@@ -3259,5 +3259,12 @@
  "people.scope.groups.unnamed": {
   "other": "拥有 {count} 个分组"
  },
- "people.scope.both": "{groups}；{agents}"
+ "people.scope.both": "{groups}；{agents}",
+ "scope.confirm.aPerson": "某位所有者",
+ "scope.confirm.inviteOne": "接受邀请的人将成为这个智能体的所有者。",
+ "scope.confirm.inviteMany": "接受邀请的人将成为这 {count} 个智能体的所有者。",
+ "scope.confirm.namedOne": "{names} 将成为这个智能体的所有者。",
+ "scope.confirm.namedMany": "{names} 将成为这 {count} 个智能体的所有者。",
+ "scope.confirm.why": "所有者可以查看智能体的消息、更改它的设置并给它安排工作。",
+ "scope.confirm.yes": "确认并保存"
 }

@@ -3316,5 +3316,12 @@
   "one": "Owns {count} group",
   "other": "Owns {count} groups"
  },
- "people.scope.both": "{groups}; {agents}"
+ "people.scope.both": "{groups}; {agents}",
+ "scope.confirm.aPerson": "An owner",
+ "scope.confirm.inviteOne": "Whoever accepts will be an owner of this agent.",
+ "scope.confirm.inviteMany": "Whoever accepts will be an owner of these {count} agents.",
+ "scope.confirm.namedOne": "{names} will become an owner of this agent.",
+ "scope.confirm.namedMany": "{names} will become an owner of these {count} agents.",
+ "scope.confirm.why": "An owner can read an agent's messages, change its settings and give it work.",
+ "scope.confirm.yes": "Confirm and save"
 }
