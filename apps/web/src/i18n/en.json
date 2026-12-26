@@ -2576,6 +2576,7 @@
  "activity.allAgents": "All agents",
  "activity.empty": "No tool calls recorded yet.",
  "activity.listLabel": "Tool calls",
+ "activity.openConversation": "Open conversation: {title}",
  "ext.err.nameTaken": "An agent with that name already exists.",
  "ext.err.badName": "Use 1 to 40 letters, digits, spaces, _ or -. Some names, like HR, are reserved.",
  "ext.err.notFound": "That agent was not found. It may have been laid off.",
