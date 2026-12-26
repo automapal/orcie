@@ -2580,6 +2580,17 @@
  "audit.field.web=false": "网络访问关闭",
  "audit.field.browser=true": "浏览器开启",
  "audit.field.browser=false": "浏览器关闭",
+ "audit.field.skills": "技能",
+ "audit.field.startingMemory": "初始记忆",
+ "audit.field.org.managerPerson": "汇报给的成员",
+ "audit.field.sharedRooms=true": "可加入共享房间",
+ "audit.field.sharedRooms=false": "不加入共享房间",
+ "audit.field.leftRooms": {
+  "other": "已离开 {count} 个共享房间"
+ },
+ "audit.field.other": "其他设置",
+ "audit.byHr": "（由 HR 更改）",
+ "audit.byDefault": "（默认设置）",
  "audit.nothingChanged": "没有更改",
  "audit.changed": "已更改：{fields}",
  "audit.listSep": "、",

@@ -288,23 +288,44 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
 }
 
 // Profile changes arrive as "fields: role, org.team, …" (server field names); the page says them the way the forms do.
+// [automapal-orcie-fe-3] #402: every token the server's writers can put there has words (PATCH /api/agents/:id, HR's org
+// change with its " (by HR)" tail, the D62 default); an unknown one reads "another setting", never a raw or dotted key.
 const FIELD_WORDS: Readonly<Record<string, TKey>> = {
   "role": "audit.field.role",
   "description": "audit.field.description",
   "instructions": "audit.field.instructions",
+  "skills": "audit.field.skills",
+  "startingMemory": "audit.field.startingMemory",
   "org.team": "audit.field.org.team",
   "org.manager": "audit.field.org.manager",
+  "org.managerPerson": "audit.field.org.managerPerson",
   "org.responsibilities": "audit.field.org.responsibilities",
   "web=true": "audit.field.web=true",
   "web=false": "audit.field.web=false",
   "browser=true": "audit.field.browser=true",
   "browser=false": "audit.field.browser=false",
+  "sharedRooms=true": "audit.field.sharedRooms=true",
+  "sharedRooms=false": "audit.field.sharedRooms=false",
 };
+const BY_HR = " (by HR)";
+const D62_DEFAULT = " (D62 default)";
+function fieldWord(f: string): string {
+  // "left r_1 r_2": the shared rooms the agent left when it was kept out of them.
+  if (f.startsWith("left ")) return t("audit.field.leftRooms", { count: f.slice(5).split(" ").filter(Boolean).length });
+  const key = Object.prototype.hasOwnProperty.call(FIELD_WORDS, f) ? FIELD_WORDS[f] : undefined;
+  return key ? t(key) : t("audit.field.other");
+}
 export function detailWords(kind: string, detail: string): string {
-  if (kind !== "agent.profile_changed" || !detail.startsWith("fields: ")) return detail;
-  const names = detail.slice("fields: ".length).split(",").map((f) => f.trim()).filter((f) => f && f !== "none");
-  const word = (f: string) => { const key = Object.prototype.hasOwnProperty.call(FIELD_WORDS, f) ? FIELD_WORDS[f] : undefined; return key ? t(key) : f; };
-  return names.length === 0 ? t("audit.nothingChanged") : t("audit.changed", { fields: names.map(word).join(t("audit.listSep")) });
+  if (kind !== "agent.profile_changed") return detail;
+  let list: string;
+  let tail = "";
+  if (detail.startsWith("fields: ")) list = detail.slice("fields: ".length);
+  else if (detail.endsWith(D62_DEFAULT)) { list = detail.slice(0, -D62_DEFAULT.length); tail = t("audit.byDefault"); }
+  else return detail;
+  if (list.endsWith(BY_HR)) { list = list.slice(0, -BY_HR.length); tail = t("audit.byHr"); }
+  const names = list.split(",").map((f) => f.trim()).filter((f) => f && f !== "none");
+  if (names.length === 0) return t("audit.nothingChanged") + tail;
+  return t("audit.changed", { fields: [...new Set(names.map(fieldWord))].join(t("audit.listSep")) }) + tail;
 }
 
 
@@ -544,7 +565,7 @@ function applyVault(parts: readonly DetailPart[], names: DetailNames): DetailPar
  */
 export function detailParts(kind: string, detail: string, names: DetailNames = NO_NAMES): DetailPart[] {
   if (kind.startsWith("browser.download_")) detail = downloadSizes(kind, detail);
-  if (kind === "agent.profile_changed" && detail.startsWith("fields: ")) return plain(detailWords(kind, detail));
+  if (kind === "agent.profile_changed") { const words = detailWords(kind, detail); if (words !== detail) return plain(words); }
   let parts: DetailPart[] = structuredParts(kind, detail, names) ?? plain(detail);
   if (kind === "vault.refused") {
     parts = applyPattern(parts, /\b(member|co-owner) (p_[A-Za-z0-9_-]+)\b/, (m) => [{ text: `${m[1]} ` }, named(m[2]!, names.person(m[2]!))]);
