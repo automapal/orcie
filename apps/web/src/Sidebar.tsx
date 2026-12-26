@@ -143,7 +143,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
 export const memberDmOwnersLine = (owners: unknown, coOwners?: unknown): string =>
   coOwners === true || (typeof owners === "number" && Number.isInteger(owners) && owners >= 2) ? t("side.memberDm.owners") : t("side.memberDm.owner");
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
+export function Sidebar({ noPeople = false, agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
   /** D94: who is signed in, shown at the top of the account menu. */
   me?: AccountView["me"];
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
@@ -153,7 +153,9 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   onChangePassword?: ((current: string, next: string) => Promise<void>) | undefined;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
-  onOpenPage?: ((page: "people" | "settings") => void) | undefined; page?: "people" | "settings" | undefined;
+  onOpenPage?: ((page: "people" | "settings") => void) | undefined;
+  /** D153: a scoped owner opens Settings (Usage) but not People (GET /api/people answers 403 full_owner_only). */
+  noPeople?: boolean; page?: "people" | "settings" | undefined;
   switcher?: SwitcherProps | undefined;
   onSignOut?: (() => void) | undefined;
   /** The org chart page (U3). */
@@ -296,7 +298,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
           {onOpenTasks ? <NavRow icon="list" label={tr("side.tasks")} testId="open-tasks" current={!!tasksOpen} onClick={onOpenTasks} hint={tr("side.tasks.hint")} /> : null}
           {onOpenOrg ? <NavRow icon="org" label={tr("side.org")} testId="open-org" current={!!orgOpen} onClick={onOpenOrg} hint={tr("side.org.hint")} /> : null}
           {onOpenPasswords ? <NavRow icon="key" label={tr("side.passwords")} testId="open-passwords" current={!!passwordsOpen} onClick={onOpenPasswords} hint={tr("side.passwords.hint")} /> : null}
-          {onOpenPage ? <NavRow icon="people" label={tr("side.people")} testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} ariaLabel={tr("side.people.aria")} hint={tr("side.people.hint")} /> : null}
+          {onOpenPage && !noPeople ? <NavRow icon="people" label={tr("side.people")} testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} ariaLabel={tr("side.people.aria")} hint={tr("side.people.hint")} /> : null}
           {onOpenAudit ? <NavRow icon="list" label={tr("side.audit")} testId="open-audit" current={!!auditOpen} onClick={onOpenAudit} hint={tr("side.audit.hint")} /> : null}
           {onOpenPage ? <NavRow icon="gear" label={tr("side.settings")} testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} hint={tr("side.settings.hint")} /> : null}
           {onSetUpTwoFactor ? <NavRow icon="shield" label={tr("gs.twofa.action")} testId="twofa-setup" onClick={onSetUpTwoFactor} attention hint={tr("side.twofa.hint")} /> : null}
@@ -354,7 +356,13 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
   const [pw, setPw] = useState(false);
   const [held, setHeld] = useState<HeldSession[] | undefined>(undefined);
   const [switchNote, setSwitchNote] = useState<string | undefined>(undefined);
-  const [switching, setSwitching] = useState(false);
+  const [switching, setSwitching] = useState<string | undefined>(undefined);
+  // #450 [automapal-orcie-fe-4]: a second press before the first switch is back sends nothing, even before the re-render; the
+  // buttons stay focusable (aria-disabled) and a status line names the account. The ended account's button goes away, so focus
+  // moves to the note that says why instead of being dropped on the page.
+  const switchingRef = useRef(false);
+  const note = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (switchNote) note.current?.focus(); }, [switchNote]);
   useEffect(() => {
     if (!open || !switcher) return;
     let live = true;
@@ -362,15 +370,17 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
     switcher.load().then((h) => { if (live) setHeld(h); }, () => { if (live) setHeld(undefined); });
     return () => { live = false; };
   }, [open, switcher]);
-  const switchTo = (slot: Slot) => {
-    if (!switcher || switching) return;
-    setSwitching(true); setSwitchNote(undefined);
+  const switchTo = (h: HeldSession) => {
+    const slot = h.slot;
+    if (!switcher || switchingRef.current) return;
+    switchingRef.current = true;
+    setSwitching(heldLabel(h)); setSwitchNote(undefined);
     switcher.onSwitch(slot).catch(() => {
       setSwitchNote(t("side.switch.ended"));
       // Lead (D94): the ended account leaves the held list at once, even if a reread still names it.
       setHeld((h) => h?.filter((x) => x.slot !== slot));
       void switcher.load().then((h) => setHeld(h.filter((x) => x.slot !== slot)), () => undefined);
-    }).finally(() => setSwitching(false));
+    }).finally(() => { switchingRef.current = false; setSwitching(undefined); });
   };
   const others = (held ?? []).filter((h) => !h.current);
   // Only the owner adds a second (member) account; the member slot is the only one Google can add to.
@@ -395,10 +405,11 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
         <div className="more-menu" id="tools-more-list" aria-label={tr("gs.tip.colours.name")} data-testid="tools-more-menu">
           {me ? <div className="more-who" data-testid="signed-in-as">{signedInLine(me)}</div> : null}
           {others.map((h) => (
-            <button key={h.slot} type="button" data-testid={`more-switch-${h.slot}`} disabled={switching} onClick={() => switchTo(h.slot)}><Icon name="person" />{tr("side.switchTo", { name: heldLabel(h) })}</button>
+            <button key={h.slot} type="button" data-testid={`more-switch-${h.slot}`} aria-disabled={switching !== undefined || undefined} onClick={() => switchTo(h)}><Icon name="person" />{tr("side.switchTo", { name: heldLabel(h) })}</button>
           ))}
           {canAdd ? <a className="more-link" data-testid="more-add-account" href={addAccountUrl("member", switcher.returnPath())}><Icon name="person" />{tr("side.addAccount")}</a> : null}
-          {switchNote ? <p className="more-note error" role="alert" data-testid="more-switch-note">{switchNote}</p> : null}
+          {switchNote ? <p ref={note} tabIndex={-1} className="more-note error" role="alert" data-testid="more-switch-note">{switchNote}</p> : null}
+          {switcher ? <p className="sr-only" role="status" data-testid="more-switch-status">{switching ? tr("side.switching", { name: switching }) : ""}</p> : null}
           <div className="more-heading" id={themeHeading}>{tr("side.colours")}</div>
           <div className="themes-grid" role="group" aria-labelledby={themeHeading} data-testid="more-theme">
             {THEMES.map((t) => (

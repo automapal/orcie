@@ -6,10 +6,10 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { withDecide, toolAllowed, type HookAccess, type TurnFn } from "../src/claude.js";
-import { HOST, REFUSAL, credentialHost, parseCredentialInput, refusalMessage } from "../src/git-credential.js";
+import { HOST, REFUSAL, credentialHost, credentialPath, parseCredentialInput, entryNames, refusalMessage } from "../src/git-credential.js";
 import { CODE_HOST_PATTERN, GITLAB_SUDO_CHECKS } from "../../contract/src/vault.js";
 import { createAgentService } from "../src/service.js";
 
@@ -50,6 +50,29 @@ describe("git credential input", () => {
     for (const bad of [undefined, 5, "", "Has Spaces", "glpat-secret0123456789", "a:b:c", "x".repeat(40)]) expect(refusalMessage("github.com", bad)).toBe("orcie: no code-host credential for github.com: refused\n");
     expect(REFUSAL.test("token_scope:unreachable")).toBe(true);
   });
+  // [automapal-orcie-be-4] #1704: git sends the repository path (credential.useHttpPath) so the server can choose among tokens.
+  it("passes on a plain repository path git sent, and drops anything else (#1704)", () => {
+    expect(credentialPath({ path: "acme/app.git" })).toBe("acme/app.git");
+    expect(credentialPath({ path: "Group/Sub-group/repo_1.git/" })).toBe("Group/Sub-group/repo_1.git/");
+    expect(credentialPath({})).toBeUndefined();
+    for (const bad of ["", "/abs", "a//b", "../etc", "a/./b", "a b", "a/b?x=1", "a\\b", "%2e%2e/x", "x".repeat(101), Array(21).fill("a").join("/")]) expect(credentialPath({ path: bad })).toBeUndefined();
+  });
+  it("names the #1704 refusals in words", () => {
+    expect(refusalMessage("github.com", "ambiguous")).toContain("give each a repository path");
+    expect(refusalMessage("github.com", "no_match")).toContain("for other repositories");
+    expect(refusalMessage("github.com", "bad_path")).toContain("not a plain repository path");
+  });
+  it("#1264: an ambiguous refusal names the tied entries, and says when no repository path was sent (gh)", () => {
+    expect(refusalMessage("github.com", "ambiguous", { entries: ["gh work", "gh-site.2"], withPath: false })).toBe("orcie: no code-host credential for github.com: several code-host entries for this host are granted to this agent, none by a more specific grant prefix, and this ask named no repository to choose by (gh asks for the host only); use git for this repository, or the owner must leave this agent only one entry for this host or grant one by a more specific prefix (Passwords page); the matching entries: \"gh work\", \"gh-site.2\"\n");
+    expect(refusalMessage("github.com", "ambiguous", { entries: ["a", "b"], withPath: true })).toMatch(/fits this repository better.*; the matching entries: "a", "b"\n$/);
+    // Only plain service names, at most 5, and only for ambiguous: anything else names none.
+    for (const bad of [["a\nb"], ['x"y'], [""], [5], "a", [], Array(6).fill("a"), ["x".repeat(65)]]) expect(refusalMessage("github.com", "ambiguous", { entries: bad })).not.toContain("matching entries");
+    expect(refusalMessage("github.com", "no_match", { entries: ["a"] })).not.toContain("matching entries");
+    expect(entryNames(["GitHub work", "x@y+z"])).toEqual(["GitHub work", "x@y+z"]);
+  });
+  it("the container's git config sends the repository path to the helper (#1704)", () => {
+    expect(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "gitconfig"), "utf8")).toMatch(/^\s*useHttpPath = true$/m);
+  });
   it("has its own words for every way the server's GitLab check refuses, including a self-hosted GitLab's (owner #1674)", () => {
     const generic = refusalMessage("git.example.com", "token_scope:new_kind");
     for (const c of GITLAB_SUDO_CHECKS.filter((x) => x !== "ok")) expect(refusalMessage("git.example.com", `token_scope:${c}`)).not.toBe(generic);
@@ -81,7 +104,7 @@ describe("the agent service's /credential (D66)", () => {
   const turn = (url: string, body: object) => fetch(`${url}/turn`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const post = (url: string, path: string, token: string, body: object) => fetch(`${url}${path}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   /** Reads the turn's stream and answers each credential line with `answer(host)`; returns the lines seen. */
-  function serve(tp: Promise<Response>, url: string, answer: (host: string) => { username: string; password: string } | { refused: string } | undefined) {
+  function serve(tp: Promise<Response>, url: string, answer: (host: string) => { username: string; password: string } | { refused: string; entries?: unknown } | undefined) {
     const seen: any[] = [];
     void (async () => {
       const reader = (await tp).body!.getReader(); const dec = new TextDecoder(); let buf = "";
@@ -186,6 +209,42 @@ describe("the agent service's /credential (D66)", () => {
     const r2 = await post(url, "/credential", h.hook().token, { host: "gitlab.com" });
     expect(await r2.json()).toEqual({ error: "no credential for this host" });
     expect((await helper(port, h.hook().token, "protocol=https\nhost=gitlab.com\n\n")).err).toBe("orcie: no code-host credential for gitlab.com: refused\n");
+    h.release();
+    await (await tp).text().catch(() => "");
+  });
+
+  it("#1264: passes the tied entries' names of an ambiguous refusal on to the helper, and drops names that aren't plain or don't belong [automapal-orcie-be-4]", async () => {
+    const h = holdingRunner();
+    const { url, port } = await start(h.runner);
+    const tp = turn(url, { prompt: "x", model: "m", serverDecides: true });
+    await h.started;
+    serve(tp, url, (host) => host === "github.com" ? { refused: "ambiguous", entries: ["gh site", "gh work"] }
+      : host === "gitlab.com" ? { refused: "ambiguous", entries: ["ok", "bad\nname"] }
+      : { refused: "no_match", entries: ["gh site"] });
+    const r = await post(url, "/credential", h.hook().token, { host: "github.com" });
+    expect(r.status).toBe(404);
+    expect(await r.json()).toEqual({ error: "no credential for this host", reason: "ambiguous", entries: ["gh site", "gh work"] });
+    expect((await helper(port, h.hook().token, "protocol=https\nhost=github.com\n\n")).err).toBe(refusalMessage("github.com", "ambiguous", { entries: ["gh site", "gh work"], withPath: false }));
+    expect((await helper(port, h.hook().token, "protocol=https\nhost=github.com\npath=acme/app.git\n\n")).err).toBe(refusalMessage("github.com", "ambiguous", { entries: ["gh site", "gh work"], withPath: true }));
+    expect(await (await post(url, "/credential", h.hook().token, { host: "gitlab.com" })).json()).toEqual({ error: "no credential for this host", reason: "ambiguous" });
+    expect(await (await post(url, "/credential", h.hook().token, { host: "example.org" })).json()).toEqual({ error: "no credential for this host", reason: "no_match" });
+    h.release();
+    await (await tp).text().catch(() => "");
+  });
+
+  it("forwards the repository path git sent to the server, and refuses a bad one (#1704) [automapal-orcie-be-4]", async () => {
+    const h = holdingRunner();
+    const { url, port } = await start(h.runner);
+    const tp = turn(url, { prompt: "x", model: "m", serverDecides: true });
+    await h.started;
+    const lines = serve(tp, url, () => ({ username: "x-access-token", password: SECRET }));
+    expect(await helper(port, h.hook().token, "protocol=https\nhost=github.com\npath=acme/app.git\n\n")).toMatchObject({ code: 0, out: `username=x-access-token\npassword=${SECRET}\n` });
+    // A path the server would refuse is dropped by the helper: it asks with the host only.
+    expect(await helper(port, h.hook().token, "protocol=https\nhost=github.com\npath=../etc/passwd\n\n")).toMatchObject({ code: 0 });
+    const tok = h.hook().token;
+    for (const bad of ["../x", "a b", 7, "x".repeat(1100)]) expect((await post(url, "/credential", tok, { host: "github.com", path: bad })).status).toBe(400);
+    const asked = lines.filter((l) => l.type === "credential").map(({ host, path }) => ({ host, path }));
+    expect(asked).toEqual([{ host: "github.com", path: "acme/app.git" }, { host: "github.com", path: undefined }]);
     h.release();
     await (await tp).text().catch(() => "");
   });

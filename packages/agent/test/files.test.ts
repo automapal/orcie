@@ -99,10 +99,16 @@ describe("the service's file routes need the agent token", () => {
     expect(decodeURIComponent(o.headers.get("x-orcie-file-name")!)).toBe(`${ID}-a.txt`);
     expect(await o.text()).toBe("hello");
     // A file that exists outside the agent's storage (/etc/hostname is missing on macOS, which made this a 404).
-    const outside = join(realpathSync(mkdtempSync(join(tmpdir(), "orcie-outside-"))), "secret.txt");
-    writeFileSync(outside, "not yours");
-    const no = await fetch(`${url}/files/out?path=${encodeURIComponent(outside)}`, { headers: auth });
-    expect(no.status).toBe(403);
+    // Removed in a finally: afterEach only knows `dir` (lead #428 [automapal-orcie-be-4]).
+    const outsideDir = realpathSync(mkdtempSync(join(tmpdir(), "orcie-outside-")));
+    try {
+      const outside = join(outsideDir, "secret.txt");
+      writeFileSync(outside, "not yours");
+      const no = await fetch(`${url}/files/out?path=${encodeURIComponent(outside)}`, { headers: auth });
+      expect(no.status).toBe(403);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
   it("never hands out a file holding the agent token (QA on D63); turn tokens and model keys are checked the same way", async () => {
     const root = fresh();
