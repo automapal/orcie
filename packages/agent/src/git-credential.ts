@@ -53,7 +53,7 @@ const REASONS: Record<string, string> = {
 };
 
 /** #1264: several entries for the host and no repository path to choose by (gh, or git without credential.useHttpPath). */
-const AMBIGUOUS_NO_PATH = "several code-host entries for this host are granted to this agent, and this ask named no repository to choose by (gh asks for the host only); use git for this repository, or the owner must leave this agent only one entry for this host (Passwords page)";
+const AMBIGUOUS_NO_PATH = "several code-host entries for this host are granted to this agent, none by a more specific grant prefix, and this ask named no repository to choose by (gh asks for the host only); use git for this repository, or the owner must leave this agent only one entry for this host or grant one by a more specific prefix (Passwords page)";
 
 /** The line git shows (it passes a helper's stderr through) when the server gives no credential, so the turn can say why. */
 /** #1264: `entries` are the tied entries' names; `withPath`: false when the ask had no repository path (gh asks for the host only). */

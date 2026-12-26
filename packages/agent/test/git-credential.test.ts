@@ -63,7 +63,7 @@ describe("git credential input", () => {
     expect(refusalMessage("github.com", "bad_path")).toContain("not a plain repository path");
   });
   it("#1264: an ambiguous refusal names the tied entries, and says when no repository path was sent (gh)", () => {
-    expect(refusalMessage("github.com", "ambiguous", { entries: ["gh work", "gh-site.2"], withPath: false })).toBe("orcie: no code-host credential for github.com: several code-host entries for this host are granted to this agent, and this ask named no repository to choose by (gh asks for the host only); use git for this repository, or the owner must leave this agent only one entry for this host (Passwords page); the matching entries: \"gh work\", \"gh-site.2\"\n");
+    expect(refusalMessage("github.com", "ambiguous", { entries: ["gh work", "gh-site.2"], withPath: false })).toBe("orcie: no code-host credential for github.com: several code-host entries for this host are granted to this agent, none by a more specific grant prefix, and this ask named no repository to choose by (gh asks for the host only); use git for this repository, or the owner must leave this agent only one entry for this host or grant one by a more specific prefix (Passwords page); the matching entries: \"gh work\", \"gh-site.2\"\n");
     expect(refusalMessage("github.com", "ambiguous", { entries: ["a", "b"], withPath: true })).toMatch(/fits this repository better.*; the matching entries: "a", "b"\n$/);
     // Only plain service names, at most 5, and only for ambiguous: anything else names none.
     for (const bad of [["a\nb"], ['x"y'], [""], [5], "a", [], Array(6).fill("a"), ["x".repeat(65)]]) expect(refusalMessage("github.com", "ambiguous", { entries: bad })).not.toContain("matching entries");
