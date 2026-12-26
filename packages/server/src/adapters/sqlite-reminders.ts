@@ -34,6 +34,13 @@ export function openSqliteReminders(dataDir: string, workspaceId: string): Remin
   });
   const newId = (prefix: string) => `${prefix}-${randomBytes(6).toString("hex")}`;
   const agentFilter = (agentId?: string) => (agentId ? { sql: " AND agent_id=?", args: [agentId] } : { sql: "", args: [] as string[] });
+  /** #1317: one agent and/or a set of agents (a manager's view); undefined when the set is empty, so nothing matches. */
+  const listFilter = (agentId: string | undefined, agentIds: readonly string[] | undefined) => {
+    const f = agentFilter(agentId);
+    if (agentIds === undefined) return f;
+    if (agentIds.length === 0) return undefined;
+    return { sql: `${f.sql} AND agent_id IN (${agentIds.map(() => "?").join(",")})`, args: [...f.args, ...agentIds] };
+  };
   setupDone();
   return {
     reminderConversation(id) { return (q("SELECT conversation_id FROM reminders WHERE workspace_id=? AND id=?").get(workspaceId, id) as { conversation_id: string | null } | undefined)?.conversation_id ?? undefined; },
@@ -48,8 +55,9 @@ export function openSqliteReminders(dataDir: string, workspaceId: string): Remin
       const r = q("SELECT * FROM reminders WHERE workspace_id=? AND id=?").get(workspaceId, id) as RRow | undefined;
       return r ? rView(r) : undefined;
     },
-    reminders({ agentId, all }) {
-      const f = agentFilter(agentId);
+    reminders({ agentId, all, agentIds }) {
+      const f = listFilter(agentId, agentIds);
+      if (!f) return [];
       const rows = all
         ? q(`SELECT * FROM reminders WHERE workspace_id=?${f.sql} ORDER BY created_at DESC, id LIMIT 500`).all(workspaceId, ...f.args)
         : q(`SELECT * FROM reminders WHERE workspace_id=? AND state='pending'${f.sql} ORDER BY due_at, id LIMIT 500`).all(workspaceId, ...f.args);
@@ -70,8 +78,9 @@ export function openSqliteReminders(dataDir: string, workspaceId: string): Remin
       q("INSERT INTO promises (workspace_id, id, agent_id, text, due_at, created_at) VALUES (?,?,?,?,?,?)").run(workspaceId, id, agentId, text, dueAt?.toISOString() ?? null, now.toISOString());
       return pView(q("SELECT * FROM promises WHERE workspace_id=? AND id=?").get(workspaceId, id) as PRow, now);
     },
-    promises({ agentId, all }, now) {
-      const f = agentFilter(agentId);
+    promises({ agentId, all, agentIds }, now) {
+      const f = listFilter(agentId, agentIds);
+      if (!f) return [];
       const rows = all
         ? q(`SELECT * FROM promises WHERE workspace_id=?${f.sql} ORDER BY created_at DESC, id LIMIT 500`).all(workspaceId, ...f.args)
         : q(`SELECT * FROM promises WHERE workspace_id=? AND state='open'${f.sql} ORDER BY due_at IS NULL, due_at, created_at, id LIMIT 500`).all(workspaceId, ...f.args);

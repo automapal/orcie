@@ -540,6 +540,9 @@ const MEMBER_AGENT_ROUTES = new Map<string, "read" | "write">([
   ["GET /api/agents/:id/proposals", "read"], ["POST /api/agents/:id/proposals/:pid/reject", "write"],
   ["POST /api/agents/:id/stop", "write"], ["POST /api/agents/:id/pause", "write"], ["POST /api/agents/:id/resume", "write"],
 ]);
+/** #1317 item 1 [automapal-orcie-be-3] (lead #347): list routes a manager reads (GET only), filtered in the handler to the agents they
+ * manage (managedListIds); a member who manages nobody, or names another agent, gets 404, audited. Every write on them stays owner-only. */
+const MEMBER_READ_LISTS = new Set(["/api/reminders", "/api/promises", "/api/tasks", "/api/activity"]);
 /** D115 (owner's decision, 2026-12-13): a co-owner has the full owner's permissions, so the only routes left to the first owner alone are the Google account the first owner is bound to. Making, demoting and removing owners are checked in their own handlers. */
 const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
   pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink";
@@ -2728,6 +2731,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return out;
   };
   const managedBy = (personId: string): string[] => managedMap().get(personId) ?? [];
+  /**
+   * #1317 item 1 (lead #347): a manager reads the reminders, promises, tasks and activity of the agents they manage, and nothing
+   * else. Undefined for an owner (no filter). Null, audited, for anyone who manages nobody or names an agent they do not manage:
+   * the caller answers 404, like an unknown route, so a manager and a non-manager look alike from outside.
+   */
+  const managedListIds = (p: Person, route: string, agentId: string | undefined): readonly string[] | undefined | null => {
+    if (p.role === "owner") return undefined;
+    const ids = managedBy(p.id);
+    if (!ids.length || (agentId !== undefined && !ids.includes(agentId))) {
+      audit.record({ kind: "owner.refused", ...(agentId !== undefined && isValidId(agentId) ? { agentId } : {}), detail: `GET ${route} (not managed)` }, clock.now());
+      return null;
+    }
+    return ids;
+  };
   /** D153: an agent a scoped owner may hold: a worker that is not HR, a host agent (D114) or an external agent. */
   const scopeEligible = (a: AgentRow) => a.role === "worker" && a.providerId !== HOST_PROVIDER && !noBox(a);
   /** D153: this person's owner scope, read fresh; undefined for a full owner and for anyone who is not an owner. */
@@ -3378,7 +3395,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
           // GAPS 149: and reading a file (GET only; upload is an owner route), which answers 404 unless the file's room is granted.
-          const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id" || pat === "/api/requests"))
+          const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id" || pat === "/api/requests" || MEMBER_READ_LISTS.has(pat ?? "")))
             || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
             // #1317: the requests of a managed agent; the handler filters the list and checks the agent and the kind.
             || (method === "POST" && (pat === "/api/requests/:id/answer" || pat === "/api/requests/:id/snooze" || pat === "/api/requests/:id/dismiss"))
@@ -5598,7 +5615,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (agentId !== undefined && !isValidId(agentId)) return send(res, 400, { error: "agentId is not a valid id" });
           const state = p.get("state") ?? (key === "GET /api/reminders" ? "pending" : "open");
           if (![key === "GET /api/reminders" ? "pending" : "open", "all"].includes(state)) return send(res, 400, { error: "state is not valid" });
-          const q = { agentId, all: state === "all" };
+          const mine = managedListIds(session!.person, key.slice(4), agentId);
+          if (mine === null) return notFound(res);
+          const q = { agentId, all: state === "all", ...(mine ? { agentIds: mine } : {}) };
           return key === "GET /api/reminders" ? send(res, 200, { reminders: reminders.reminders(q) }) : send(res, 200, { promises: reminders.promises(q, clock.now()) });
         }
         case "DELETE /api/reminders/:id": {
@@ -5821,7 +5840,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const u = new URL(req.url ?? "/", "http://x"), st = u.searchParams.get("state"), ag = u.searchParams.get("agentId");
           const states = ["queued", "running", "done", "failed", "blocked"];
           if (st !== null && !states.includes(st)) return send(res, 400, { error: "bad state" });
-          return send(res, 200, { tasks: tasks.list({ agentId: ag ?? undefined, state: (st ?? undefined) as any }) });
+          const mine = managedListIds(session!.person, "/api/tasks", ag ?? undefined);
+          if (mine === null) return notFound(res);
+          return send(res, 200, { tasks: tasks.list({ agentId: ag ?? undefined, state: (st ?? undefined) as any, ...(mine ? { agentIds: mine } : {}) }) });
         }
         case "POST /api/tasks": {
           const body = await readJson(req);
@@ -6690,7 +6711,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const idOk = (v: string | undefined) => v === undefined || /^[A-Za-z0-9_-]{1,64}$/.test(v);
           if (!idOk(agentId) || !idOk(conversationId)) return send(res, 400, { error: "agentId and conversationId must be ids" });
           if (Number.isNaN(replySeq) || (replySeq !== undefined && !conversationId)) return send(res, 400, { error: "replySeq must be a message seq, with conversationId" });
-          return send(res, 200, { entries: activity.page({ limit: limit ?? 100, ...(before !== undefined ? { before } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(replySeq !== undefined ? { replySeq } : {}) }) });
+          const mine = managedListIds(session!.person, "/api/activity", agentId);
+          if (mine === null) return notFound(res);
+          return send(res, 200, { entries: activity.page({ limit: limit ?? 100, ...(mine ? { agentIds: mine } : {}), ...(before !== undefined ? { before } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(replySeq !== undefined ? { replySeq } : {}) }) });
         }
         case "POST /api/agents": {
           const body = await readJson(req);

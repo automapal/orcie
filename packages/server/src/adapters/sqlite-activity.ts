@@ -67,8 +67,12 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
     attachReply(turnId, replySeq) {
       db.prepare("UPDATE activity_log SET reply_seq=? WHERE workspace_id=? AND turn_id=?").run(replySeq, workspaceId, turnId);
     },
-    page({ limit, before, agentId, conversationId, replySeq }) {
+    page({ limit, before, agentId, conversationId, replySeq, agentIds }) {
       const where = ["workspace_id=?"]; const args: Array<string | number> = [workspaceId];
+      if (agentIds !== undefined) {
+        if (agentIds.length === 0) return [];
+        where.push(`agent_id IN (${agentIds.map(() => "?").join(",")})`); args.push(...agentIds);
+      }
       if (before !== undefined) { where.push("id<?"); args.push(before); }
       if (agentId !== undefined) { where.push("agent_id=?"); args.push(agentId); }
       if (conversationId !== undefined) { where.push("conversation_id=?"); args.push(conversationId); }

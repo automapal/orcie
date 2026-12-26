@@ -377,7 +377,9 @@ describe("D125 the member walk, run as a manager", () => {
     // #1320 [automapal-orcie-be-3]: stop, pause and resume for a managed agent.
     "POST /api/agents/:id/stop", "POST /api/agents/:id/pause", "POST /api/agents/:id/resume",
     // #1317: a managed agent's requests; approval and password stay the owner's (d125-manager-requests.test.ts).
-    "GET /api/requests", "POST /api/requests/:id/answer", "POST /api/requests/:id/snooze", "POST /api/requests/:id/dismiss"]);
+    "GET /api/requests", "POST /api/requests/:id/answer", "POST /api/requests/:id/snooze", "POST /api/requests/:id/dismiss",
+    // #1317 item 1 [automapal-orcie-be-3]: the managed agents' reminders, promises, tasks and activity, read only (d125-manager-readonly.test.ts).
+    "GET /api/reminders", "GET /api/promises", "GET /api/tasks", "GET /api/activity"]);
   const OPEN = new Set(["public", "health", "session"]);
   it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
     const { person, agent, setManager, call } = await boot();
