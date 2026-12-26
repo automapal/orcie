@@ -100,25 +100,27 @@ sudo orcie setup
 
 Run as root, the installer puts Orcie in `/opt/orcie` and the command in `/usr/local/bin`, and says so. Plain
 `sudo orcie setup` on Linux is the server setup (D147), always headless; `--server` is the same, and `--name=<name>`
-and `--port=<port>` (default 8088) are optional. To check the release yourself
-before anything runs, get it, check it, and run the `install.sh` inside it instead:
+and `--port=<port>` (default 8088) are optional. To check the binary yourself
+before anything runs, get it and check it, then read the installer and run it:
 
 ```sh
 rel=https://github.com/automapal/orcie-releases/releases
 v=$(curl -fsSL $rel/latest/download/LATEST)
-cd "$(mktemp -d)"
-curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz
-curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz.sha256
-sha256sum -c orcie-$v.tar.gz.sha256        # must say: OK
-tar -xzf orcie-$v.tar.gz
-sudo sh orcie-$v/install.sh --version $v
+a=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
+cd "$(mktemp -d "$HOME/orcie-check.XXXXXX")"
+curl -fsSLO $rel/download/v$v/orcie-$v-linux-$a
+curl -fsSLO $rel/download/v$v/orcie-$v-linux-$a.sha256
+sha256sum -c orcie-$v-linux-$a.sha256       # must say: OK
+curl -fsSLO https://orcie.automapal.com/releases/install.sh   # read it before you run it
+sudo sh install.sh --version $v
 sudo orcie setup
 ```
 
-The installer downloads that release again and checks it against the same sha256 before it writes anything. It uses your
-Node.js 22.13 or newer (or puts the official build in Orcie's own folder, never system-wide) and links `orcie` into
-`/usr/local/bin`. If Docker is not running it shows the exact `apt-get` command that would install Docker (`docker.io`) and asks
+The installer downloads that binary again and checks it against the same sha256 before it writes anything; the binary
+carries its own Node.js, so none is needed on the box. It links `orcie` into `/usr/local/bin`. If Docker is not running it shows the exact `apt-get` command that would install Docker (`docker.io`) and asks
 first; answer no and install Docker your own way. (Adding `--yes` to the installer answers that question yes for you.)
+A release from before the single binaries: run the `install.sh` inside its own `orcie-<version>.tar.gz` (docs/publish/INSTALL.md, "An older release").
+<!-- [automapal-orcie-be-4] -->
 
 Run it once over SSH. It creates the system user `orcie` (no login shell, no sudo; it is added to the `docker` group, which is
 root-equivalent on that machine), keeps the data and the server key in separate folders under `/var/lib/orcie`, writes

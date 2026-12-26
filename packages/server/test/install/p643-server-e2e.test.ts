@@ -74,10 +74,15 @@ describe("#643 step 3: the server e2e from the single binary", () => {
 
   it("--server makes the binaries as a release does, hosts them where install.sh looks, and runs the server e2e on them", () => {
     expect(LINUX).toMatch(/server=""; if \[ "\$\{1:-\}" = --server \]; then server=1; shift; fi\nimage="\$\{1:-ubuntu:24\.04\}"/);
-    expect(LINUX).toContain('ORCIE_NODE_DIST="file://$cache/node" tools/release-binaries.sh "$v"');
-    // install.sh's burl is $RELEASES/download/v$VERSION/orcie-$VERSION-$plat-$narch, with its .sha256 beside it.
-    expect(INSTALL).toContain('burl="$RELEASES/download/v$VERSION/$bname"');
-    expect(LINUX).toContain('cp "$4/orcie-$2-linux-$narch" "$4/orcie-$2-linux-$narch.sha256" "$1/download/v$2/"');
+    expect(LINUX).toContain('tools/release-binaries.sh "$v" "$(git rev-parse HEAD)" "$work/orcie-$v" "$work/bin-$v"');
+    // install.sh's url is $RELEASES/download/v$VERSION/orcie-$VERSION-$plat-$narch, with its .sha256 beside it.
+    expect(INSTALL).toContain('url="$RELEASES/download/v$VERSION/$bname"');
+    expect(LINUX).toContain('cp "$3/orcie-$2-linux-$narch" "$3/orcie-$2-linux-$narch.sha256" "$1/download/v$2/"');
+    // #643 step 5 [automapal-orcie-be-4]: the hosts carry the binaries only, as a release now does: no package, no Node mirror.
+    const srv = LINUX.slice(LINUX.indexOf('if [ -n "$server" ]; then'), LINUX.indexOf("exit 0\nfi\n"));
+    expect(srv).not.toContain("tar -czf");
+    expect(srv).not.toContain("nodejs.org");
+    expect(srv).not.toContain("ORCIE_NODE_DIST");
     for (const v of ["9.9.9", "9.9.10"]) expect(LINUX).toContain(v);
     expect(LINUX).toMatch(/-e ORCIE_RELEASES=\/e2e\/rel -e ORCIE_INSTALLER=\/e2e\/install\.sh -e ORCIE_EXPECT_BINARY=1 -e ORCIE_UPGRADE_TO=9\.9\.10 \\\n\s+-e ORCIE_IMAGE_REGISTRY=localhost:5000 \\\n\s+"\$cid" bash \/e2e\/server-install-e2e\.sh 9\.9\.9\n/);
     expect(LINUX).toContain("cp scripts/install.sh tools/server-install-e2e.sh \"$work/\"");

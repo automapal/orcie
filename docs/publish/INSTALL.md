@@ -7,7 +7,7 @@ machine you control and listens on `127.0.0.1` only, until you choose otherwise.
 
 | | |
 |---|---|
-| **Node.js** | 22.13 or newer, for npm. Not needed for the installer's single binary (Linux x86_64 and arm64, below). The `orcie` command refuses an older one and says so. |
+| **Node.js** | 22.13 or newer, for npm. Not needed for the installer, which installs a single binary with its own Node inside (below). The `orcie` command refuses an older one and says so. |
 | **A container engine** | For real agents: Docker Desktop (macOS, Windows), Docker Engine (Linux), or on a Mac Colima or OrbStack. It must be running. `orcie setup` stops with a plain message when it is missing or not running, and never installs anything itself. |
 | **An AI account** | Claude, ChatGPT or Gemini, or an OpenRouter key. One is enough. |
 
@@ -39,8 +39,8 @@ To keep Orcie running across logins: `orcie autostart on` (a LaunchAgent; `off` 
 
 ### Linux
 
-npm works as above, with Docker Engine running and usable by your user. Or use the installer, which needs no Node.js on
-x86_64 and arm64: from a release that has them, it installs a single `orcie` binary for your machine, with its own Node inside.
+npm works as above, with Docker Engine running and usable by your user. Or use the installer, which needs no Node.js: it installs
+a single `orcie` binary for your machine (x86_64 or arm64), with its own Node inside.
 
 ```sh
 curl -fsSL https://orcie.automapal.com/releases/install.sh | sh
@@ -62,16 +62,13 @@ sha256sum -c orcie-$v-linux-$a.sha256       # must say: OK
 chmod +x orcie-$v-linux-$a && ./orcie-$v-linux-$a --version
 ```
 
-From the mirror, it uses a binary only when the release's signed checksum list names it. The installer gets the package and
-Node.js instead, as before, when you set `ORCIE_NO_BINARY=1` or when a release has no binary for your machine. On macOS the
-installer still uses the package.
+From the mirror, it uses a binary only when the release's signed checksum list names it. A release with no single binary for
+your machine installs nothing, and the installer says so.
 <!-- [automapal-orcie-be-4] -->
 
-**The package is deprecated.** The release package (`orcie-<version>.tar.gz`), which the installer uses when it can't use a
-single binary, is being retired in favour of the binary. Releases keep making it until single binaries cover every machine
-the installer supports, macOS included, and for at least three releases after that. The release notes name the last release
-that makes it before it stops. Releases already made keep theirs, so `--version` installs of them keep working. An install that
-uses the package says why, and says the package is going.
+**The package is no longer made.** Releases used to ship a package (`orcie-<version>.tar.gz`) that needed Node.js; the release
+notes name the first release without it. Releases already made keep theirs, so a release from before the single binaries can
+still be installed, with the `install.sh` inside its own package (see "An older release" below).
 <!-- [automapal-orcie-be-4] -->
 
 `orcie autostart on` starts Orcie at login with a
@@ -102,6 +99,24 @@ Compare that with the fingerprint below, which you've read here and not from the
 you got another way: from GitHub, from Homebrew, or from an earlier Orcie (`orcie upgrade`).
 
 Orcie release key: `SHA256:vYbibmD9o+3NTl1ZX0Hpi2PJNlYHL7R/XyOGpYx3mj0` (ed25519; `tools/release-key-fp.sh` prints it from the key pinned in `install.sh`).
+
+### An older release
+
+The installer installs single binaries only. For a release from before them, get that release's package, check it, and run
+the `install.sh` inside it, which installs the package as it did then (with your Node.js 22.13 or newer, or the official build
+in Orcie's own folder):
+
+```sh
+rel=https://github.com/automapal/orcie-releases/releases
+v=0.1.110                                         # the release you want
+cd "$(mktemp -d "$HOME/orcie-check.XXXXXX")"
+curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz
+curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz.sha256
+sha256sum -c orcie-$v.tar.gz.sha256        # must say: OK
+tar -xzf orcie-$v.tar.gz
+sh orcie-$v/install.sh --version $v
+```
+<!-- [automapal-orcie-be-4] -->
 
 ### Windows 10 and 11
 
@@ -135,25 +150,26 @@ sudo orcie setup
 
 Run as root, the installer puts Orcie in `/opt/orcie` and the command in `/usr/local/bin`, and says so. Plain
 `sudo orcie setup` on Linux is the server setup (D147), always headless; `--server` is the same, and `--name=<name>`
-and `--port=<port>` (default 8088) are optional. To check the release yourself
-before anything runs, get it, check it, and run the `install.sh` inside it instead:
+and `--port=<port>` (default 8088) are optional. To check the binary yourself
+before anything runs, get it and check it, then read the installer and run it:
 
 ```sh
 rel=https://github.com/automapal/orcie-releases/releases
 v=$(curl -fsSL $rel/latest/download/LATEST)
-cd "$(mktemp -d)"
-curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz
-curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz.sha256
-sha256sum -c orcie-$v.tar.gz.sha256        # must say: OK
-tar -xzf orcie-$v.tar.gz
-sudo sh orcie-$v/install.sh --version $v
+a=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
+cd "$(mktemp -d "$HOME/orcie-check.XXXXXX")"
+curl -fsSLO $rel/download/v$v/orcie-$v-linux-$a
+curl -fsSLO $rel/download/v$v/orcie-$v-linux-$a.sha256
+sha256sum -c orcie-$v-linux-$a.sha256       # must say: OK
+curl -fsSLO https://orcie.automapal.com/releases/install.sh   # read it before you run it
+sudo sh install.sh --version $v
 sudo orcie setup
 ```
 
-The installer downloads that release again and checks it against the same sha256 before it writes anything. When the release
-has a single binary for the box (x86_64 or arm64) it installs that and needs no Node.js; otherwise it uses your Node.js 22.13 or
-newer (or puts the official build in Orcie's own folder, never system-wide). Either way it links `orcie` into `/usr/local/bin`. If Docker is not running it shows the exact `apt-get` command that would install Docker (`docker.io`) and asks
+The installer downloads that binary again and checks it against the same sha256 before it writes anything; the binary
+carries its own Node.js, so none is needed on the box. It links `orcie` into `/usr/local/bin`. If Docker is not running it shows the exact `apt-get` command that would install Docker (`docker.io`) and asks
 first; answer no and install Docker your own way. (Adding `--yes` to the installer answers that question yes for you.)
+<!-- [automapal-orcie-be-4] -->
 
 Run it once over SSH. It creates the system user `orcie` (no login shell, no sudo; it is added to the `docker` group, which is
 root-equivalent on that machine), keeps the data and the server key in separate folders under `/var/lib/orcie`, writes

@@ -28,7 +28,7 @@ import { disconnect, doctor, logs, recreate, restart } from "./fleet.js";
 import { doctorReport } from "./doctor-report.js";
 import { leaveStartFolder } from "./safe-cwd.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
-import { runningAsBinary, selfArgs } from "./self-spawn.js";
+import { binaryIsTestBuild, runningAsBinary, selfArgs } from "./self-spawn.js";
 import { rootMeansServer, serverSetup, serverStartRefusal, serverUninstall, unitPath, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, realpathSync, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
@@ -47,6 +47,7 @@ if (process.platform === "darwin") {
   const have = (process.env["PATH"] ?? "").split(delimiter);
   process.env["PATH"] = [...have, ...BREW_BIN_DIRS.filter((d) => !have.includes(d))].filter(Boolean).join(delimiter);
 }
+const testBuild = existsSync(join(root, "TEST-BUILD")) || binaryIsTestBuild();
 const workspaceId = process.env["ORCIE_WORKSPACE"] ?? "default";
 const mainDataDir = resolve(process.env["ORCIE_DATA_DIR"] ?? join(root, ".data/local"));
 // #192: a named stack has its own data folder (so its own Docker namespace, D48), port and peer port; nothing of the main one.
@@ -105,11 +106,12 @@ const deps: Deps = {
   ...(stack ? { stack: { name: stack.name, port: stack.port, peerPort: stack.peerPort } } : {}),
   mirrors: mirrorsFromEnv(process.env),
   // Owner #581: a release pulls its prebuilt images; ORCIE_IMAGE_REGISTRY moves it, `off` (or any mirror setting) builds here.
-  ...imageRegistryOf(process.env, existsSync(join(root, "RELEASE")), existsSync(join(root, "TEST-BUILD"))),
+  // #643 step 5: a test build is a package with a TEST-BUILD file, or a single binary with a test-build asset.
+  ...imageRegistryOf(process.env, existsSync(join(root, "RELEASE")), testBuild),
   // #643 [automapal-orcie-be-4]: the single binary's image build files (it has no checkout).
   imageContext: imageContextOf(process.env, root),
   ...(process.env["ORCIE_IMAGE_CONTEXT"] ? { imageContextSet: process.env["ORCIE_IMAGE_CONTEXT"] } : {}),
-  root, prebuilt: existsSync(join(root, "RELEASE")), testBuild: existsSync(join(root, "TEST-BUILD")), dataDir, workspaceId, credentials, runtime,
+  root, prebuilt: existsSync(join(root, "RELEASE")), testBuild, dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
   cloudName: () => readCloudName(dataDir),
   cloudCert: () => readInstanceCert(),
