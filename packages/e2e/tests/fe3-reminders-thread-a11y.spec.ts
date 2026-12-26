@@ -122,7 +122,7 @@ test.describe("Reminders, thread and shared-rooms confirm a11y (lead #333)", () 
     await clean(page, "[data-testid=shared-leave-dialog]", "confirm");
     await dlg.getByTestId("shared-leave-confirm").focus();
     await page.keyboard.press("Enter");
-    await expect(dlg.getByTestId("shared-leave-confirm")).toHaveText(lang === "en" ? "Taking it out…" : "正在退出…");
+    await expect(dlg.getByTestId("shared-leave-confirm")).toHaveText(lang === "en" ? `Taking ${agent.name} out…` : `正在让 ${agent.name} 退出…`);
     expect(await onBody(page), "confirm busy").toBe(false);
     await clean(page, "[data-testid=shared-leave-dialog]", "confirm busy");
     release();

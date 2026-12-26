@@ -76,7 +76,8 @@ describe.each(["en", "zh-CN"] as const)("#255 Resources and Profile (%s)", (loca
     // An out-of-range number is described by the line saying so, and so is the Save it turns off.
     fireEvent.change(screen.getByTestId("resources-cpus"), { target: { value: "99" } });
     const invalid = screen.getByTestId("resources-invalid");
-    expect(screen.getByTestId("resources-cpus")).toHaveAccessibleDescription(invalid.textContent!);
+    // #455: the invalid line comes first; the range follows it.
+    expect(screen.getByTestId("resources-cpus")).toHaveAccessibleDescription(`${invalid.textContent!} ${t("res.range", { min: 1, max: 8 })}`);
     expect(screen.getByTestId("resources-save")).toHaveAccessibleDescription(invalid.textContent!);
   });
 
