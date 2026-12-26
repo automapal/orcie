@@ -157,7 +157,7 @@ import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteDownloads } from "../sqlite-downloads.js";
 import { openSqliteSkills } from "../sqlite-skills.js";
 import { openSqliteMcpConnectors, type ConnectorRow, type HeaderSecret, type StdioDef } from "../sqlite-mcp-connectors.js";
-import { createMcpOAuth, discoverOAuthServer, McpOAuthError, OAUTH_LIMITS, type OAuthAuth } from "../../domain/mcp-oauth.js";
+import { createMcpOAuth, discoverOAuthServer, McpOAuthError, OAUTH_LIMITS, sameAuth, type OAuthAuth } from "../../domain/mcp-oauth.js";
 import { callMcpTool, callToolOn, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, listToolsOn, McpError, MCP_LIMITS, openStdioMcp, stdioPin, stdioRefusal, type Fetch, type McpSession } from "../../domain/mcp-connectors.js";
 import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
 import { checkMcpAddress, pinnedMcpFetch, type EgressTls } from "../mcp-egress.js";
@@ -966,7 +966,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         fetch: oauthGuarded(allowPrivate).fetch,
         // A token issued just now that the connector refuses means the sign-in failed: no refresh grant to paper over it.
         ...(noRefresh ? { isRefused: () => false } : {}),
-        saved: (a) => { const r = mcpStore.get(name); if (r?.auth?.kind === "oauth") mcpStore.put({ ...r, auth: a }); },
+        // Only while the row still holds the auth this refresh started from: a sign-in meanwhile wins.
+        saved: (a, from) => { const r = mcpStore.get(name); if (r?.auth?.kind === "oauth" && sameAuth(r.auth, from)) mcpStore.put({ ...r, auth: a }); },
       });
     } catch (e) {
       if (e instanceof McpOAuthError && e.code === "needs_sign_in") audit.record({ kind: "connector.oauth_refresh_failed", detail: `${name} (${new URL(url).hostname})` }, clock.now());

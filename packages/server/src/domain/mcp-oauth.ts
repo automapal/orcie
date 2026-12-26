@@ -163,19 +163,31 @@ export interface McpOAuth {
   start(p: { sessionKey: string; connector: string; server: OAuthServer; client: OAuthClient; resource: string; scopes?: readonly string[]; redirectUri?: string }): { authorizeUrl: string };
   /**
    * The callback's `state`, `code` and `iss`, from the owner's session. Stores the tokens and returns the connector's new auth.
-   * `prev` is the row's current oauth auth on a new sign-in: its entries are updated in place.
+   * `prev` is the row's current oauth auth on a new sign-in: its entries are updated in place when the issuer and token endpoint
+   * are unchanged; for another authorization server they are removed first and new ones made, so a call still running with `prev`
+   * finds no refresh token instead of the new grant's.
    */
   callback(p: { sessionKey: string; state: string; code: string; iss?: string; prev?: OAuthAuth; fetch?: Fetch }): Promise<{ connector: string; auth: OAuthAuth }>;
-  /** One refresh per connector at a time; callers that arrive meanwhile share it. Fails as needs_sign_in. */
+  /**
+   * One refresh per connector and grant at a time; callers that arrive meanwhile share it. Fails as needs_sign_in, also when the
+   * refresh entry was rewritten meanwhile (a new sign-in): then nothing is written.
+   */
   refresh(connector: string, auth: OAuthAuth, fetch?: Fetch): Promise<OAuthAuth>;
   /**
    * Runs `call` with the bearer header. A token already expired is refreshed first; a call that throws `isRefused` refreshes once and
-   * retries once. The output and any error are cut of the tokens. `saved` gets the auth after a refresh, for the connector row.
+   * retries once. The output and any error are cut of the tokens. `saved` gets the auth after a refresh and the auth it refreshed
+   * (`from`): the row should take it only while its auth is still `from` (see sameAuth).
    */
   withBearer(connector: string, auth: OAuthAuth, call: (headers: Record<string, string>) => Promise<string>,
-    o?: { isRefused?: (e: unknown) => boolean; saved?: (auth: OAuthAuth) => void; fetch?: Fetch }): Promise<string>;
+    o?: { isRefused?: (e: unknown) => boolean; saved?: (auth: OAuthAuth, from: OAuthAuth) => void; fetch?: Fetch }): Promise<string>;
   /** Deletes the token entries this auth names, and nothing else (connector removed, or a URL change to a new origin). */
   forget(auth: OAuthAuth): void;
+}
+
+/** True when two auths name the same grant, entries and expiry (the row's auth is still the one a refresh started from). */
+export function sameAuth(a: OAuthAuth, b: OAuthAuth): boolean {
+  return a.kind === b.kind && a.issuer === b.issuer && a.tokenEndpoint === b.tokenEndpoint && a.resource === b.resource && a.clientId === b.clientId
+    && a.accessEntry === b.accessEntry && a.refreshEntry === b.refreshEntry && a.expiresAt === b.expiresAt;
 }
 
 const defaultRefused = (e: unknown) => e !== null && typeof e === "object" && (e as { code?: unknown }).code === "secret_refused";
@@ -225,19 +237,27 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
     return { ...base, accessEntry, ...(refreshEntry !== undefined ? { refreshEntry } : {}), ...(t.expiresIn !== undefined ? { expiresAt: now() + t.expiresIn * 1000 } : {}) };
   };
 
+  const forget = (auth: OAuthAuth) => { drop(auth.accessEntry); drop(auth.refreshEntry); };
+
   const refresh = (connector: string, auth: OAuthAuth, fetch?: Fetch): Promise<OAuthAuth> => {
-    const running = refreshing.get(connector);
+    const needs = () => new McpOAuthError("needs_sign_in", "connector needs sign-in");
+    let token: string;
+    try { if (auth.refreshEntry === undefined) throw needs(); token = secret(auth.refreshEntry); } catch { return Promise.reject(needs()); }
+    // Keyed by the grant too: a caller holding another grant (a new sign-in meanwhile) never shares this one's result.
+    const key = `${connector}\0${auth.tokenEndpoint}\0${token}`;
+    const running = refreshing.get(key);
     if (running) return running;
     const p = (async () => {
-      if (auth.refreshEntry === undefined) throw new McpOAuthError("needs_sign_in", "connector needs sign-in");
       try {
-        const t = await tokenRequest(auth.tokenEndpoint, auth, { grant_type: "refresh_token", refresh_token: secret(auth.refreshEntry), resource: auth.resource,
+        const t = await tokenRequest(auth.tokenEndpoint, auth, { grant_type: "refresh_token", refresh_token: token, resource: auth.resource,
           ...(auth.scopes.length ? { scope: auth.scopes.join(" ") } : {}) }, "needs_sign_in", fetch);
+        // A new sign-in while this ran rewrote or removed the entry: its tokens are the new grant's, so write nothing.
+        if (secret(auth.refreshEntry!) !== token) throw needs();
         const { accessEntry: _a, refreshEntry: _r, expiresAt: _e, ...base } = auth;
         return store(connector, base, t, auth);
-      } catch { throw new McpOAuthError("needs_sign_in", "connector needs sign-in"); }
-    })().finally(() => refreshing.delete(connector));
-    refreshing.set(connector, p);
+      } catch { throw needs(); }
+    })().finally(() => refreshing.delete(key));
+    refreshing.set(key, p);
     return p;
   };
 
@@ -274,7 +294,10 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
       const t = await tokenRequest(flow.server.tokenEndpoint, flow.client, { grant_type: "authorization_code", code: p.code, redirect_uri: flow.redirect, code_verifier: flow.verifier, resource: flow.resource }, "exchange_failed", p.fetch);
       const base = { kind: "oauth" as const, issuer: flow.server.issuer, tokenEndpoint: flow.server.tokenEndpoint, resource: flow.resource, scopes: flow.scopes,
         clientId: flow.client.clientId, ...(flow.client.clientSecretEntry !== undefined ? { clientSecretEntry: flow.client.clientSecretEntry } : {}) };
-      const prev = p.prev?.kind === "oauth" ? p.prev : undefined;
+      let prev = p.prev?.kind === "oauth" ? p.prev : undefined;
+      // Another authorization server: the old entries go first (their names are taken until then), so nothing still holding `prev`
+      // can read the new grant's tokens or send them to the old token endpoint.
+      if (prev && (prev.issuer !== base.issuer || prev.tokenEndpoint !== base.tokenEndpoint)) { forget(prev); prev = undefined; }
       return { connector: flow.connector, auth: store(flow.connector, base, t, prev, false) };
     },
 
@@ -288,7 +311,7 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
         known.add(token);
         return hideTokens(await call({ authorization: `Bearer ${token}` }), [...known]);
       };
-      const renew = async (a: OAuthAuth) => { const n = await refresh(connector, a, opt.fetch); opt.saved?.(n); return n; };
+      const renew = async (a: OAuthAuth) => { const n = await refresh(connector, a, opt.fetch); opt.saved?.(n, a); return n; };
       try {
         let a = auth;
         if (a.expiresAt !== undefined && a.expiresAt - OAUTH_LIMITS.expirySkewMs <= now()) a = await renew(a);
@@ -305,6 +328,6 @@ export function createMcpOAuth(o: McpOAuthOptions): McpOAuth {
       }
     },
 
-    forget(auth) { drop(auth.accessEntry); drop(auth.refreshEntry); },
+    forget,
   };
 }

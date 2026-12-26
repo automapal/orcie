@@ -41,10 +41,36 @@ it("a call in flight with the old auth never sends the new grant's refresh token
 
   // Meanwhile the owner signs the connector in again, to another server (PATCH to a new URL, then complete).
   const { auth: authB } = await signIn(B, "https://mcp-b.example/mcp", authA);
-  expect(authB.accessEntry).toBe(authA.accessEntry); // same vault entries, new grant's tokens
+  expect(authB.accessEntry).not.toBe(authA.accessEntry); // [automapal-orcie-be] another server: new entries, the old ones removed
   release();
   await running.catch(() => undefined);
 
   const toA = sent.filter((s) => s.url.startsWith(A.tokenEndpoint) && s.form.get("grant_type") === "refresh_token");
   for (const s of toA) expect(s.form.get("refresh_token")).not.toMatch(/^as-b-/);
+});
+
+// [automapal-orcie-be] The same server again: the entries are reused, so a refresh still running for the old grant must not write
+// its answer over the new grant's tokens, and its saved() must see that the row moved on.
+it("a refresh still running when the owner signs in again to the same server writes nothing", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let n = 0;
+  const fetch = async (_url: string, init: { body?: string }) => {
+    const form = new URLSearchParams(init.body); n++;
+    if (form.get("grant_type") === "refresh_token") await gate;
+    return new Response(JSON.stringify({ access_token: `access-${n}-tok`, refresh_token: `refresh-${n}-tok`, token_type: "Bearer", expires_in: 3600 }), { status: 200 });
+  };
+  const o = createMcpOAuth({ fetch: fetch as never, vault, redirectUri: "https://orcie.example/api/mcp-oauth/callback", now: () => 1_000_000 });
+  const signIn = (prev?: Parameters<typeof o.callback>[0]["prev"]) => {
+    const { authorizeUrl } = o.start({ sessionKey: "s", connector: "notes", server: A, client: { clientId: "c" }, resource: "https://mcp-a.example/mcp" });
+    return o.callback({ sessionKey: "s", state: new URL(authorizeUrl).searchParams.get("state")!, code: "code", ...(prev ? { prev } : {}) });
+  };
+  const { auth: first } = await signIn();
+  const refreshing = o.refresh("notes", first);
+  const { auth: second } = await signIn(first);
+  expect(second.accessEntry).toBe(first.accessEntry);
+  release();
+  await expect(refreshing).rejects.toMatchObject({ code: "needs_sign_in" });
+  expect(vault.secretFor(second.accessEntry)).toBe("access-3-tok");
+  expect(vault.secretFor(second.refreshEntry!)).toBe("refresh-3-tok");
 });
