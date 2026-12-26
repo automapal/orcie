@@ -15,7 +15,19 @@ export interface ConnectorTool { readonly name: string; readonly description?: s
  * value) and the pin of {command, args, env names}. A stdio row has url "". Author: [automapal-orcie-be-2].
  */
 export interface StdioDef { readonly command: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, { readonly entry: string }>>; readonly pin: string }
-export interface ConnectorRow { readonly name: string; readonly url: string; readonly headers: Readonly<Record<string, HeaderSecret>>; readonly tools: readonly ConnectorTool[]; readonly refreshedAt: string; readonly stdio?: StdioDef }
+/**
+ * #1364 slice 3 [automapal-orcie-be-2]: where a connector came from. `config` (the default, and every row from before) is one
+ * found in the owner's ~/.claude.json or a folder; `workspace` is one the owner added by URL in Orcie (the private-address guard
+ * applies to it); `openapi` is reserved for a later slice.
+ */
+export type ConnectorSource = "config" | "workspace" | "openapi";
+/** How a connector signs in: `none`, or `header` (a token from the vault in the row's `headers` mapping). No OAuth yet. */
+export type ConnectorAuth = { readonly kind: "none" } | { readonly kind: "header" };
+export interface ConnectorRow {
+  readonly name: string; readonly url: string; readonly headers: Readonly<Record<string, HeaderSecret>>; readonly tools: readonly ConnectorTool[]; readonly refreshedAt: string; readonly stdio?: StdioDef;
+  /** #1364: absent reads as `config`. `addedBy` is the person id; `allowPrivate` was set when the workspace switch was on (re-checked at call time). */
+  readonly source?: ConnectorSource; readonly auth?: ConnectorAuth; readonly addedBy?: string; readonly allowPrivate?: boolean;
+}
 export interface AgentConnector { readonly server: string; readonly tools: readonly string[] }
 
 export interface McpConnectorStore {
@@ -30,11 +42,20 @@ export interface McpConnectorStore {
   removeAgent(agentId: string): void;
   /** #642 [automapal-orcie-be-3]: forgets a connector and every agent's ticks for it. The agents that had ticks, or undefined if unknown. */
   remove(name: string): string[] | undefined;
+  /** #1364 slice 3: the workspace's `mcp.allowPrivate` switch (off by default). */
+  allowPrivate(): boolean;
+  setAllowPrivate(on: boolean): void;
   close(): void;
 }
 
 const json = <T>(t: string, fallback: T): T => { try { return JSON.parse(t) as T; } catch { return fallback; } }; // a bad row: nothing
-type Raw = { name: string; url: string; headers: string; tools: string; refreshed_at: string; stdio: string | null };
+type Raw = { name: string; url: string; headers: string; tools: string; refreshed_at: string; stdio: string | null; source: string | null; auth: string | null; added_by: string | null; allow_private: number | null };
+const SOURCES: ReadonlySet<string> = new Set(["config", "workspace", "openapi"]);
+const toAuth = (t: string | null): ConnectorAuth | undefined => {
+  const v = t ? json<unknown>(t, undefined) : undefined;
+  const k = typeof v === "object" && v !== null ? (v as Record<string, unknown>)["kind"] : undefined;
+  return k === "none" || k === "header" ? { kind: k } : undefined;
+};
 const toStdio = (t: string | null): StdioDef | undefined => {
   const v = t ? json<unknown>(t, undefined) : undefined;
   if (typeof v !== "object" || v === null) return undefined;
@@ -51,6 +72,10 @@ const toRow = (r: Raw): ConnectorRow => {
     tools: Array.isArray(tools) ? (tools as ConnectorTool[]).filter((t) => typeof t?.name === "string") : [],
     headers: typeof headers === "object" && headers !== null && !Array.isArray(headers) ? (headers as Record<string, HeaderSecret>) : {},
     ...(toStdio(r.stdio) ? { stdio: toStdio(r.stdio)! } : {}),
+    ...(r.source && r.source !== "config" && SOURCES.has(r.source) ? { source: r.source as ConnectorSource } : {}),
+    ...(toAuth(r.auth) ? { auth: toAuth(r.auth)! } : {}),
+    ...(r.added_by ? { addedBy: r.added_by } : {}),
+    ...(r.allow_private === 1 ? { allowPrivate: true } : {}),
   };
 };
 
@@ -65,16 +90,23 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
     CREATE TABLE IF NOT EXISTS agent_mcp (agent_id TEXT NOT NULL, server TEXT NOT NULL, tools TEXT NOT NULL, PRIMARY KEY (agent_id, server));
   `);
   // #642 slice 3: the stdio definition, added to a slice 2 table in place.
-  if (!(db.prepare("PRAGMA table_info(mcp_connectors)").all() as { name: string }[]).some((c) => c.name === "stdio")) db.exec("ALTER TABLE mcp_connectors ADD COLUMN stdio TEXT");
-  const getQ = db.prepare("SELECT name, url, headers, tools, refreshed_at, stdio FROM mcp_connectors WHERE name=?");
-  const listQ = db.prepare("SELECT name, url, headers, tools, refreshed_at, stdio FROM mcp_connectors ORDER BY name");
+  // #1364 slice 3 [automapal-orcie-be-2]: source, auth, added_by and allow_private, with defaults so an older row reads as before.
+  const cols = () => new Set((db.prepare("PRAGMA table_info(mcp_connectors)").all() as { name: string }[]).map((c) => c.name));
+  for (const [c, def] of [["stdio", "TEXT"], ["source", "TEXT NOT NULL DEFAULT 'config'"], ["auth", "TEXT"], ["added_by", "TEXT"], ["allow_private", "INTEGER NOT NULL DEFAULT 0"]] as const) {
+    if (!cols().has(c)) db.exec(`ALTER TABLE mcp_connectors ADD COLUMN ${c} ${def}`);
+  }
+  db.exec("CREATE TABLE IF NOT EXISTS mcp_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  const COLS = "name, url, headers, tools, refreshed_at, stdio, source, auth, added_by, allow_private";
+  const getQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors WHERE name=?`);
+  const listQ = db.prepare(`SELECT ${COLS} FROM mcp_connectors ORDER BY name`);
   const agentQ = db.prepare("SELECT server, tools FROM agent_mcp WHERE agent_id=? ORDER BY server");
   return {
     get: (n) => { const r = getQ.get(n) as Raw | undefined; return r ? toRow(r) : undefined; },
     list: () => (listQ.all() as Raw[]).map(toRow),
     put: (row) => {
-      db.prepare("INSERT OR REPLACE INTO mcp_connectors (name, url, headers, tools, refreshed_at, stdio) VALUES (?,?,?,?,?,?)")
-        .run(row.name, row.url, JSON.stringify(row.headers), JSON.stringify(row.tools), row.refreshedAt, row.stdio ? JSON.stringify(row.stdio) : null);
+      db.prepare(`INSERT OR REPLACE INTO mcp_connectors (${COLS}) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+        .run(row.name, row.url, JSON.stringify(row.headers), JSON.stringify(row.tools), row.refreshedAt, row.stdio ? JSON.stringify(row.stdio) : null,
+          row.source ?? "config", row.auth ? JSON.stringify(row.auth) : null, row.addedBy ?? null, row.allowPrivate ? 1 : 0);
     },
     agent: (a) => (agentQ.all(a) as { server: string; tools: string }[]).map((r) => {
       const t = json<unknown>(r.tools, []);
@@ -102,6 +134,8 @@ export function openSqliteMcpConnectors(dataDir: string): McpConnectorStore {
         return had;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
+    allowPrivate: () => (db.prepare("SELECT value FROM mcp_settings WHERE key='allowPrivate'").get() as { value: string } | undefined)?.value === "1",
+    setAllowPrivate: (on) => { db.prepare("INSERT OR REPLACE INTO mcp_settings (key, value) VALUES ('allowPrivate', ?)").run(on ? "1" : "0"); },
     close: () => db.close(),
   };
 }

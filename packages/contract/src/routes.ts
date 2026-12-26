@@ -291,6 +291,10 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/local/mcp", access: "owner" }, // #642 slice 2
   { method: "PUT", pattern: "/api/agents/:id/mcp-connectors", access: "owner" },
   { method: "POST", pattern: "/api/mcp-connectors/:name/refresh", access: "owner" },
+  { method: "POST", pattern: "/api/mcp-connectors", access: "owner" }, // #1364 slice 3: add a connector by URL (workspace source)
+  { method: "PATCH", pattern: "/api/mcp-connectors/:name", access: "owner" },
+  { method: "GET", pattern: "/api/settings/mcp-allow-private", access: "owner" }, // #1364: {allow}; PUT {allow}, second step, audited
+  { method: "PUT", pattern: "/api/settings/mcp-allow-private", access: "owner" },
   { method: "DELETE", pattern: "/api/local/mcp/:server", access: "owner" }, // #642: forget a connector; 204, removes every agent's ticks
   { method: "DELETE", pattern: "/api/agents/:id/report", access: "owner" }, // D124: clear the agent's report; 204, audited
   { method: "POST", pattern: "/api/agents/:id/pause", access: "owner" },

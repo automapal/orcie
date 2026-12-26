@@ -159,6 +159,7 @@ import { openSqliteSkills } from "../sqlite-skills.js";
 import { openSqliteMcpConnectors, type ConnectorRow, type HeaderSecret, type StdioDef } from "../sqlite-mcp-connectors.js";
 import { callMcpTool, callToolOn, connectorUrl, discoverMcp, foundView, headerNameOk, listMcpTools, listToolsOn, McpError, MCP_LIMITS, openStdioMcp, stdioPin, stdioRefusal, type Fetch, type McpSession } from "../../domain/mcp-connectors.js";
 import { createConnectorSidecars } from "../../domain/connector-sidecars.js";
+import { checkMcpAddress, pinnedMcpFetch, type EgressTls } from "../mcp-egress.js";
 import { CONNECTOR_SERVER, CONNECTOR_TOOL, RESERVED_CONNECTORS } from "../../domain/activity.js";
 import { CONNECTOR_TIMEOUT_MS } from "../../domain/tool-gate.js";
 import { buildSnapshot, claudeConfigDir, diffFiles, discoverSkills, pickFiles, pruneSnapshots, skillsRoot, SkillsRefused, snapshotDir, snapshotFiles, type FoundSkill, type SkillRefusal } from "../../domain/skills.js";
@@ -236,6 +237,13 @@ export interface ServerOptions {
   readonly mcpClaudeJson?: string;
   /** #642 slice 2: how the server reaches a remote connector (default fetch). Tests set a fake. */
   readonly mcpFetch?: Fetch;
+  /**
+   * #1364 slice 3 [automapal-orcie-be-2]: how a connector added in Orcie by URL has its host resolved for the private-address
+   * check (default the system resolver). With `mcpFetch` set the check still runs on this; without, the call connects to the
+   * checked address. Tests set a fake resolver, and `mcpTls` to trust a test server's certificate.
+   */
+  readonly mcpResolve?: (host: string) => Promise<string[]>;
+  readonly mcpTls?: EgressTls;
   /** #1017, D73 amendment: how the server asks a GitLab about a glpat- token (default fetch). Tests set a fake GitLab. */
   readonly gitlabFetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** Owner #1674 (ORCIE_GITLAB_PATHS): the sub-path a self-hosted GitLab is under, by host (git.example.com -> /gitlab). */
@@ -818,6 +826,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // MCP client: the URL and the header (built from the vault entry the owner mapped) never reach the agent or its container.
   const mcpStore = openSqliteMcpConnectors(opts.dataDir);
   const mcpFetch: Fetch = opts.mcpFetch ?? ((u, init) => fetch(u, init));
+  const mcpResolve = opts.mcpResolve ?? (async (h: string) => (await dnsLookup(h, { all: true })).map((a) => a.address));
+  /**
+   * #1364 slice 3 [automapal-orcie-be-2]: a workspace connector is reached only after its host passes the private-address check
+   * (§10.1), and then at exactly the checked address: no second lookup, redirects never followed, no other origin.
+   */
+  const workspaceFetch = async (url: string, allowPrivate: boolean): Promise<Fetch> => {
+    const u = new URL(url);
+    const ip = await checkMcpAddress(u, mcpResolve, allowPrivate);
+    if (opts.mcpFetch) { const f = opts.mcpFetch; return (x, init) => { if (new URL(x).origin !== u.origin) throw new McpError("the connector asked for another server", "unreachable"); return f(x, init); }; }
+    return pinnedMcpFetch(ip, u.origin, opts.mcpTls);
+  };
+  /** A workspace row may use the private ranges only while both its own flag and the owner's switch are on. */
+  const rowAllowsPrivate = (r: ConnectorRow) => r.allowPrivate === true && mcpStore.allowPrivate();
   const mcpFound = (folders: readonly string[]) => discoverMcp({ ...(opts.mcpClaudeJson ? { claudeJson: opts.mcpClaudeJson } : {}), folders });
   /** The connector's tools an agent has ticked, as still listed by the last Refresh. */
   const mcpOffered = (agentId: string) => mcpStore.agent(agentId).flatMap((p) => {
@@ -880,12 +901,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       catch (e) { throw new Error(e instanceof McpError ? e.message : "the connector did not answer"); }
     }
     const h = mcpHeaders(row.headers);
-    try { return hideSecrets(await callMcpTool(mcpFetch, row.url, h.headers, tool, args, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS)), h.secrets); }
+    try { return hideSecrets(await callMcpTool(row.source === "workspace" ? await workspaceFetch(row.url, rowAllowsPrivate(row)) : mcpFetch, row.url, h.headers, tool, args, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS)), h.secrets); }
     catch (e) { throw new Error(hideSecrets(e instanceof McpError ? e.message : "the connector did not answer", h.secrets)); }
   };
   const mcpConnectorView = (r: ConnectorRow, changed?: boolean): McpConnectorView => ({
     name: r.name, host: r.stdio ? "" : new URL(r.url).hostname, headers: r.headers, refreshedAt: r.refreshedAt,
     ...(r.stdio ? { transport: "stdio" as const, command: r.stdio.command, args: hideArgSecrets(r.stdio.args), env: r.stdio.env, ...(changed ? { changed: true } : {}) } : { transport: "http" as const }),
+    ...(r.source === "workspace" ? { source: "workspace" as const, auth: { kind: r.auth?.kind ?? (Object.keys(r.headers).length ? "header" as const : "none" as const) } } : {}),
     tools: r.tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.annotations ? { annotations: t.annotations as Record<string, boolean> } : {}) })),
   });
   opts.containers?.useSkills?.((id) => { const r = skillStore.get(id); return r ? { dir: snapshotDir(opts.dataDir, id, r.hash), hash: r.hash } : undefined; });
@@ -6030,7 +6052,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const rawSecrets = b["secrets"];
           if (rawSecrets !== undefined && (typeof rawSecrets !== "object" || rawSecrets === null || Array.isArray(rawSecrets))) return send(res, 400, { error: "secrets maps a header to {entry, bearer?}", code: "bad_body" });
           const before = mcpStore.get(name);
-          const found = mcpFound((folders as string[] | undefined) ?? []).find((f) => f.name === name); // the first is the one used
+          // #1364 slice 3 [automapal-orcie-be-2]: a connector added in Orcie by URL keeps its own URL (PATCH changes it), whatever
+          // the owner's config says under the same name.
+          const workspace = before?.source === "workspace";
+          const found = workspace ? undefined : mcpFound((folders as string[] | undefined) ?? []).find((f) => f.name === name); // the first is the one used
           if (found?.refused) return send(res, 409, { error: found.refused, code: "connector_refused", ...(found.refusedCode ? { reason: found.refusedCode } : {}) });
           // #642 slice 3 [automapal-orcie-be-2]: a local (stdio) server. The owner approves the pin (command, args, env names) shown
           // in the picker; every env name maps to a vault entry; the tools are listed by a probe in the named agent's sidecar.
@@ -6074,6 +6099,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (b["agentId"] !== undefined) return send(res, 400, { error: "agentId is only for a local connector", code: "bad_body" });
           let target: string | undefined;
+          if (workspace && b["url"] !== undefined) return send(res, 400, { error: "change this connector's URL with PATCH /api/mcp-connectors/:name", code: "bad_url" });
           if (found) {
             if (b["url"] !== undefined) return send(res, 400, { error: "this server's URL comes from your config", code: "bad_url" });
             target = found.url;
@@ -6102,17 +6128,97 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           let secrets: string[] = [];
           try {
             const h = mcpHeaders(mapped); secrets = h.secrets;
-            listed = await listMcpTools(mcpFetch, name, target, h.headers, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS));
+            const f = workspace ? await workspaceFetch(target, rowAllowsPrivate(before!)) : mcpFetch;
+            listed = await listMcpTools(f, name, target, h.headers, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS));
           } catch (e) {
             if (!(e instanceof McpError)) throw e;
             audit.record({ kind: "connector.refreshed", detail: `${name}: error` }, clock.now());
             return send(res, 502, { error: hideSecrets(e.message, secrets), code: "connector_failed", reason: e.code });
           }
-          const row: ConnectorRow = { name, url: target, headers: mapped, tools: listed.tools, refreshedAt: clock.now().toISOString() };
+          const row: ConnectorRow = { name, url: target, headers: mapped, tools: listed.tools, refreshedAt: clock.now().toISOString(),
+            ...(workspace ? { source: "workspace" as const, auth: { kind: Object.keys(mapped).length ? "header" as const : "none" as const }, ...(before!.addedBy ? { addedBy: before!.addedBy } : {}), ...(before!.allowPrivate ? { allowPrivate: true } : {}) } : {}) };
           mcpStore.put(row);
           audit.record({ kind: "connector.refreshed", detail: `${name} (${new URL(target).hostname}): ${listed.tools.length} tools${listed.dropped.length ? `, ${listed.dropped.length} dropped` : ""}` }, clock.now());
           const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
           return send(res, 200, view);
+        }
+        // #1364 slice 3 [automapal-orcie-be-2] (docs/design/agent-skills-mcp.md §10): the owner adds a remote connector by URL in
+        // Orcie (source "workspace"). Header-token auth only: one header whose value comes from a vault entry. Before any contact the
+        // host must pass the private-address check (§10.1), and the tools are listed at the checked address. Owner, second step.
+        case "POST /api/mcp-connectors":
+        case "PATCH /api/mcp-connectors/:name": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const adding = method === "POST";
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          const keys = adding ? ["name", "url", "auth"] : ["url", "auth"];
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !keys.includes(k)) || (adding && (b["url"] === undefined || b["auth"] === undefined)) || (!adding && Object.keys(b).length === 0))
+            return send(res, 400, { error: adding ? "send {name, url, auth}" : "send {url?, auth?}", code: "bad_body" });
+          const name = adding ? (typeof b["name"] === "string" ? b["name"] : "") : (hit.params["name"] ?? "");
+          if (!CONNECTOR_SERVER.test(name) || name.endsWith("_") || name.includes("__") || RESERVED_CONNECTORS.has(name)) return send(res, 400, { error: "a connector name must be lower-case letters, digits, - or _ (at most 32), and not Orcie's own", code: "bad_name" });
+          const before = mcpStore.get(name);
+          if (adding && (before || mcpFound([]).some((f) => f.name === name))) return send(res, 409, { error: "a connector already has this name", code: "name_taken" });
+          if (!adding && !before) return send(res, 404, { error: "not_found", code: "not_found" });
+          if (!adding && before!.source !== "workspace") return send(res, 409, { error: "this connector comes from your config: change it there and press Refresh", code: "not_workspace" });
+          let target = before?.url;
+          if (b["url"] !== undefined) {
+            target = connectorUrl(b["url"])?.toString();
+            if (!target) return send(res, 400, { error: "the URL must be https, without a user name or password", code: "bad_url" });
+          }
+          // The stored header hands a vault secret to the origin it was given for only: a URL at a new origin drops it unless
+          // the request maps it again.
+          let mapped: Record<string, HeaderSecret> = before && new URL(target!).origin === new URL(before.url).origin ? { ...before.headers } : {};
+          const a = b["auth"] as Record<string, unknown> | null | undefined;
+          if (a !== undefined) {
+            if (!a || typeof a !== "object" || Array.isArray(a)) return send(res, 400, { error: "auth is {kind: \"none\"} or {kind: \"header\", header, entry, bearer?}", code: "bad_body" });
+            if (a["kind"] === "none" && Object.keys(a).length === 1) mapped = {};
+            else if (a["kind"] === "header" && Object.keys(a).every((k) => ["kind", "header", "entry", "bearer"].includes(k)) && typeof a["entry"] === "string" && typeof a["header"] === "string" && (a["bearer"] === undefined || typeof a["bearer"] === "boolean")) {
+              if (!headerNameOk(a["header"])) return send(res, 400, { error: `the ${a["header"].slice(0, 64)} header can't take a secret`, code: "bad_header" });
+              mapped = { [a["header"]]: { entry: a["entry"], ...(a["bearer"] === true ? { bearer: true } : {}) } };
+            } else return send(res, 400, { error: "auth is {kind: \"none\"} or {kind: \"header\", header, entry, bearer?}", code: "bad_body" });
+          }
+          const hasHeader = Object.keys(mapped).length > 0;
+          if (hasHeader && !vault) return send(res, 503, { error: vaultDown ?? "the vault is not open", code: "vault_unavailable" });
+          if (Object.values(mapped).some((m) => !vault!.get(m.entry))) return send(res, 409, { error: "a vault entry was not found", code: "entry_not_found" });
+          const allowPrivate = mcpStore.allowPrivate();
+          const host = new URL(target!).hostname;
+          let f: Fetch;
+          try { f = await workspaceFetch(target!, allowPrivate); } catch (e) {
+            if (!(e instanceof McpError)) throw e;
+            audit.record({ kind: "connector.refused", detail: `${name} (${host}): ${e.code}` }, clock.now());
+            return e.code === "private_address" ? send(res, 400, { error: e.message, code: "private_address" }) : send(res, 502, { error: e.message, code: "connector_failed", reason: e.code });
+          }
+          let listed: { tools: import("../../domain/mcp-connectors.js").McpTool[]; dropped: string[] };
+          let secrets: string[] = [];
+          try {
+            const h = hasHeader ? mcpHeaders(mapped) : { headers: {}, secrets: [] }; secrets = h.secrets;
+            listed = await listMcpTools(f, name, target!, h.headers, AbortSignal.timeout(CONNECTOR_TIMEOUT_MS));
+          } catch (e) {
+            if (!(e instanceof McpError)) throw e;
+            audit.record({ kind: adding ? "connector.added" : "connector.changed", detail: `${name} (${host}): error` }, clock.now());
+            return send(res, 502, { error: hideSecrets(e.message, secrets), code: "connector_failed", reason: e.code });
+          }
+          const kind = hasHeader ? "header" as const : "none" as const;
+          const row: ConnectorRow = { name, url: target!, headers: mapped, tools: listed.tools, refreshedAt: clock.now().toISOString(), source: "workspace", auth: { kind },
+            addedBy: before?.addedBy ?? session!.person.id, ...(allowPrivate ? { allowPrivate: true } : {}) };
+          mcpStore.put(row);
+          audit.record({ kind: adding ? "connector.added" : "connector.changed", detail: `${name} (${host}): workspace, auth ${kind}, ${listed.tools.length} tools` }, clock.now());
+          const view: RefreshMcpView = { ...mcpConnectorView(row), dropped: listed.dropped };
+          return send(res, adding ? 201 : 200, view);
+        }
+        // #1364 slice 3: lets connectors added in Orcie reach private (RFC 1918, CGNAT, ULA) addresses; never loopback, link-local
+        // or metadata. Off by default; turning it either way needs the second step and is audited. Rows added while it was off stay off.
+        case "GET /api/settings/mcp-allow-private": return send(res, 200, { allow: mcpStore.allowPrivate() });
+        case "PUT /api/settings/mcp-allow-private": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).join() !== "allow" || typeof b["allow"] !== "boolean") return send(res, 400, { error: "the body must be {allow: boolean}", code: "bad_body" });
+          mcpStore.setAllowPrivate(b["allow"]);
+          audit.record({ kind: "connector.private_allowed", detail: b["allow"] ? "on by owner" : "off by owner" }, clock.now());
+          return send(res, 200, { allow: mcpStore.allowPrivate() });
         }
         // #642 [automapal-orcie-be-3]: the owner forgets a connector: its row (URL, header mapping, tool list) and every agent's
         // ticks for it go at once. 204; an unknown name is 404. The vault entries stay. Audited per agent, then once overall.
