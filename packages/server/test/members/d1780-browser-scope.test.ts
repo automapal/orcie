@@ -66,8 +66,9 @@ async function world() {
     expect((await call(owner, "PATCH", `/api/agents/${agentId}`, { org: { managerPerson: personId }, confirmAgents })).status).toBe(200);
   };
   await manage(mine, mia.id); await manage(hers, rae.id);
+  const refusedAgents = async () => ((await j(await call(owner, "GET", "/api/audit?kind=owner.refused"))).entries as Array<{ detail: string; agentId?: string }>).filter((e) => e.detail.includes("/browser")).map((e) => `${e.agentId ?? ""} ${e.detail}`);
   const refusals = async () => ((await j(await call(owner, "GET", "/api/audit?kind=owner.refused"))).entries as Array<{ detail: string }>).map((e) => e.detail).filter((d) => d.includes("/browser"));
-  return { owner, mine, hers, other, mia, rae, lee, vic, agent, refusals };
+  return { owner, mine, hers, other, mia, rae, lee, vic, agent, refusals, refusedAgents };
 }
 
 /** A scoped owner (D153) whose scope is `agents`, through an invite link, a password and two-step. */
@@ -139,6 +140,12 @@ describe("#1780 an agent's browser for owners in scope and the agent's report-to
       ...Array(4).fill("GET /api/agents/:id/browser/live (out of scope)"),
       "POST /api/agents/:id/browser/take (out of scope)",
     ]);
+    // fe's QA of 1328: every out-of-scope refusal names the agent that was asked for, as the cannot-send ones do
+    expect((await w.refusedAgents()).sort()).toEqual([
+      `${w.mine} GET /api/agents/:id/browser (out of scope)`, `${w.mine} GET /api/agents/:id/browser (out of scope)`, `${w.other} GET /api/agents/:id/browser (out of scope)`,
+      `${w.mine} GET /api/agents/:id/browser/live (out of scope)`, `${w.mine} GET /api/agents/:id/browser/live (out of scope)`, `${w.other} GET /api/agents/:id/browser/live (out of scope)`,
+      `missing GET /api/agents/:id/browser/live (out of scope)`, `${w.other} POST /api/agents/:id/browser/take (out of scope)`,
+    ].sort());
   });
 
   it("a read-only member watches but takes no action: 403 cannot_send on every browser POST, audited", async () => {

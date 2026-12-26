@@ -3299,7 +3299,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #1780: a member uses the browser of an agent that reports to them (D125); any other browser route is refused and audited.
           const browserRoute = !!hit && BROWSER_AGENT_ROUTES.has(`${method} ${pat}`);
           const browserOk = browserRoute && browserAllowed(session.person, hit!.params["id"] ?? "");
-          if (browserRoute && !browserOk) audit.record({ kind: "owner.refused", detail: `${method} ${pat} (out of scope)` }, clock.now());
+          if (browserRoute && !browserOk) audit.record({ kind: "owner.refused", agentId: hit!.params["id"] ?? "", detail: `${method} ${pat} (out of scope)` }, clock.now());
           // Lead on PR 1328 (as 1320): a read-only member watches (GET browser, screenshot, downloads, live) but takes no action on it.
           if (browserOk && method === "POST" && !canPost(session.person)) {
             req.resume(); audit.record({ kind: "owner.refused", agentId: hit!.params["id"] ?? "", detail: `${method} ${pat} (cannot send)` }, clock.now());
@@ -7564,7 +7564,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const owner = session.person.role === "owner";
       // D153 + #1780: the live view is an agent route like the browser's HTTP ones: a scoped owner sees only its scope's agents and
       // a member only the agents that report to them (browserAllowed). Any other view gets what a missing agent gets, audited.
-      const refused = () => { audit.record({ kind: "owner.refused", detail: "GET /api/agents/:id/browser/live (out of scope)" }, clock.now()); return refuseUpgrade(sock, 404); };
+      const refused = () => { audit.record({ kind: "owner.refused", agentId: m[1]!, detail: "GET /api/agents/:id/browser/live (out of scope)" }, clock.now()); return refuseUpgrade(sock, 404); };
       if (!owner && (session.person.state !== "approved" || !browserAllowed(session.person, m[1]!))) return refused();
       // An owner: the public address and the tailnet always ask; the home network asks once two-step is set up (twofa.required()),
       // and not before it (owner's decision, D136). A member: what its HTTP routes ask (a second factor only under passwordSecondFactor).
