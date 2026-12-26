@@ -211,7 +211,11 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
 
   return (
     <section ref={page} className="admin passwords-page" data-testid="passwords-page" aria-label={tr("side.passwords")}>
-      <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("passwords.back")}>‹</button> : null}{tr("side.passwords")}</h1>
+      {/* #470 [automapal-orcie-fe-4]: Back sits beside the heading, not in it, so the heading's name is only its title. */}
+      <div className="page-head">
+        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("passwords.back")}>‹</button> : null}
+        <h1>{tr("side.passwords")}</h1>
+      </div>
       <p className="admin-sub page-lead">{tr("passwords.lead")}</p>
       {!agentsUse ? <p className="admin-note vault-off" role="status" data-testid="vault-off">{tr("passwords.off")}</p> : null}
       {note && shareRefusal === undefined ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="vault-note">{note.text}</p> : null}
