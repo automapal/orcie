@@ -28,21 +28,30 @@ function pathWith(extra: string[] = []) {
   return b;
 }
 
+// #4857 [automapal-orcie-be-4]: a release binary prints its RELEASE ("<version>\n<full commit>") for `--release`, and its short
+// commit in --version; install.sh writes that RELEASE beside it, so Orcie's buildId (version+commit) is the package's.
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+/** A stand-in single binary: `pre` runs first; `release` false is one built before `--release` (exits 2 as unknown flags do). */
+function binary(o: { pre?: string; release?: boolean; version?: string } = {}) {
+  const rel = o.release === false ? `echo "orcie: unknown option --release" >&2; exit 2` : `printf '%s\\n%s\\n' "${V}" "${COMMIT}"`;
+  return `#!/bin/sh\n${o.pre ?? ""}case "$1" in --release) ${rel} ;; --version) echo "${o.version ?? `orcie ${V} (built from ${COMMIT.slice(0, 7)})`}" ;; *) echo binary ;; esac\n`;
+}
+
 /** The release's two kinds of asset: the package tarball (RELEASE + orcie) and a stand-in single binary. */
-function assets(into: string) {
+function assets(into: string, binBody = binary()) {
   const work = tmp("p643-build-"), pkg = join(work, `orcie-${V}`);
   mkdirSync(pkg); writeFileSync(join(pkg, "RELEASE"), `${V}\n`); writeFileSync(join(pkg, "orcie"), "#!/bin/sh\necho package\n"); chmodSync(join(pkg, "orcie"), 0o755);
   mkdirSync(into, { recursive: true });
   execFileSync("tar", ["-czf", join(into, `orcie-${V}.tar.gz`), "-C", work, `orcie-${V}`]);
-  writeFileSync(join(into, BIN_NAME), "#!/bin/sh\necho binary\n");
+  writeFileSync(join(into, BIN_NAME), binBody);
   return { tgz: join(into, `orcie-${V}.tar.gz`), bin: join(into, BIN_NAME) };
 }
 
 /** A host laid out like GitHub releases; `binSum` is what the binary's .sha256 says (none: no .sha256, so no binary asset). */
-function github(o: { binSum?: "right" | "wrong" } = {}) {
+function github(o: { binSum?: "right" | "wrong"; binBody?: string } = {}) {
   const rel = tmp("p643-rel-"), d = join(rel, "download", `v${V}`);
   mkdirSync(join(rel, "latest/download"), { recursive: true }); writeFileSync(join(rel, "latest/download/LATEST"), `${V}\n`);
-  const a = assets(d);
+  const a = assets(d, o.binBody);
   writeFileSync(`${a.tgz}.sha256`, `${sha(a.tgz)}  orcie-${V}.tar.gz\n`);
   if (o.binSum) writeFileSync(`${a.bin}.sha256`, `${o.binSum === "right" ? sha(a.bin) : "0".repeat(64)}  ${BIN_NAME}\n`);
   return rel;
@@ -69,8 +78,32 @@ describe("#643 install.sh from GitHub", { timeout: 60_000 }, () => {
     expect(r.out).not.toContain("deprecated"); // #643 step 4: only the package path warns [automapal-orcie-be-4]
     expect(r.launcher).not.toContain("PATH=");
     expect(r.launcher).toContain(`exec "${join(r.home, "install", "releases", V, "orcie")}" "$@"`); // the line installed_version and upgrade read
-    expect(readFileSync(join(r.home, "install", "releases", V, "RELEASE"), "utf8")).toBe(`${V}\n`);
+    expect(readFileSync(join(r.home, "install", "releases", V, "RELEASE"), "utf8")).toBe(`${V}\n${COMMIT}\n`); // #4857: with the commit
     expect(existsSync(join(r.home, "install", "node"))).toBe(false);
+  });
+
+  // #4857 [automapal-orcie-be-4]: RELEASE held only the version, so Orcie had no buildId and `orcie up` said "install is damaged".
+  it("a binary built before --release: RELEASE gets the short commit from --version", () => {
+    const r = install({ ORCIE_RELEASES: github({ binSum: "right", binBody: binary({ release: false }) }) });
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(join(r.home, "install", "releases", V, "RELEASE"), "utf8")).toBe(`${V}\n${COMMIT.slice(0, 7)}\n`);
+    expect(r.ran).toBe("binary");
+  });
+
+  it("a binary whose --release is for another version: falls back to --version's commit", () => {
+    const other = binary({ pre: `[ "$1" = --release ] && { printf '9.9.9\\n${"f".repeat(40)}\\n'; exit 0; }\n` });
+    const r = install({ ORCIE_RELEASES: github({ binSum: "right", binBody: other }) });
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(join(r.home, "install", "releases", V, "RELEASE"), "utf8")).toBe(`${V}\n${COMMIT.slice(0, 7)}\n`);
+  });
+
+  it("a binary that names no commit at all: exit 1, nothing installed", () => {
+    const r = install({ ORCIE_RELEASES: github({ binSum: "right", binBody: binary({ release: false, version: `orcie ${V}` }) }) });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("the single binary doesn't say which commit it was built from. Nothing installed.");
+    expect(r.ran).toBeUndefined();
+    expect(existsSync(join(r.home, "install", "releases", V))).toBe(false);
+    expect(existsSync(join(r.home, "install", "releases", `${V}.new`))).toBe(false);
   });
 
   it("refuses a binary that doesn't match its .sha256, installing nothing (no quiet switch to the package)", () => {
@@ -93,6 +126,78 @@ describe("#643 install.sh from GitHub", { timeout: 60_000 }, () => {
     expect(optedOut.status, optedOut.out).toBe(0);
     expect(optedOut.ran).toBe("package");
     expect(optedOut.out).toContain("Using the package (ORCIE_NO_BINARY is set). Note: the package is deprecated");
+  });
+});
+
+// Commander's #1106 run on plain ubuntu:24.04 [automapal-orcie-be-4]: the single binary carries Node's Linux build, which needs
+// libatomic.so.1, so install.sh runs the binary before installing it and offers libatomic1 as it does for Node. The stand-in
+// binary fails like Node does until the fake apt-get has "installed" libatomic1 (a marker file).
+describe("#643 install.sh: a single binary that can't start here", { timeout: 60_000 }, () => {
+  const LIBATOMIC = "error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory";
+  function needsLibatomic() {
+    const d = tmp("p643-lib-"), marker = join(d, "libatomic"), log = join(d, "apt.log"), fb = join(d, "fakebin");
+    const binBody = binary({ pre: `[ -f "${marker}" ] || { echo "$0: ${LIBATOMIC}" >&2; exit 127; }\n` });
+    mkdirSync(fb);
+    return { marker, log, fb, binBody, apt: (body: string) => writeFileSync(join(fb, "apt-get"), `#!/bin/sh\necho "$*" >> "${log}"\n${body}`, { mode: 0o755 }) };
+  }
+  const withFake = (fb: string, env: Record<string, string>) => ({ ...env, PATH: `${fb}:${pathWith()}` });
+
+  it("installs libatomic1 with apt (--yes), then the binary, which runs", () => {
+    const l = needsLibatomic();
+    l.apt(`[ "$1 $3" = "install libatomic1" ] && : > "${l.marker}"\n`);
+    const r = install(withFake(l.fb, { ORCIE_RELEASES: github({ binSum: "right", binBody: l.binBody }) }));
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(l.log, "utf8")).toBe("install -y libatomic1\n");
+    expect(r.out).toContain("Orcie's single binary needs libatomic1; installing it.");
+    expect(r.ran).toBe("binary");
+  });
+
+  it("apt's lists empty (a fresh container): apt-get update, then the install again", () => {
+    const l = needsLibatomic();
+    const updated = `${l.marker}.lists`;
+    l.apt(`case "$1" in update) : > "${updated}" ;; install) [ -f "${updated}" ] || { echo "E: Unable to locate package libatomic1" >&2; exit 100; }; : > "${l.marker}" ;; esac\n`);
+    const r = install(withFake(l.fb, { ORCIE_RELEASES: github({ binSum: "right", binBody: l.binBody }) }));
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(l.log, "utf8")).toBe("install -y libatomic1\nupdate\ninstall -y libatomic1\n");
+    expect(r.ran).toBe("binary");
+  });
+
+  it("a binary that still can't start: exit 1, nothing installed, and it says why", () => {
+    const l = needsLibatomic();
+    l.apt("exit 0\n"); // "installs" nothing that helps
+    const r = install(withFake(l.fb, { ORCIE_RELEASES: github({ binSum: "right", binBody: l.binBody }) }));
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain(`orcie install: the single binary doesn't run here: `);
+    expect(r.out).toContain("libatomic.so.1: cannot open shared object file");
+    expect(r.out).toContain("It needs libatomic.so.1, which the libatomic1 package has: run apt-get install -y libatomic1, then run this installer again. Nothing installed.");
+    expect(r.ran).toBeUndefined();
+    expect(existsSync(join(r.home, "install", "releases", V))).toBe(false);
+    expect(existsSync(join(r.home, "install", "releases", `${V}.new`))).toBe(false);
+  });
+
+  // #1111 follow-up [automapal-orcie-be-4]: other loader errors name the library, its package for this system's package manager
+  // (none is run for them: only libatomic1 is offered), or the glibc the binary needs.
+  const fails = (line: string) => `#!/bin/sh\necho "$0: ${line.replace(/`/g, "\\`")}" >&2; exit 127\n`;
+  const cases: [string, string, string, string][] = [
+    ["libstdc++ with apt", "apt-get", "error while loading shared libraries: libstdc++.so.6: cannot open shared object file: No such file or directory",
+      "It needs libstdc++.so.6, which the libstdc++6 package has: run apt-get install -y libstdc++6, then run this installer again. Nothing installed."],
+    ["libgcc_s with dnf", "dnf", "error while loading shared libraries: libgcc_s.so.1: cannot open shared object file: No such file or directory",
+      "It needs libgcc_s.so.1, which the libgcc package has: run dnf install -y libgcc, then run this installer again. Nothing installed."],
+    ["an unknown library, no package manager", "", "error while loading shared libraries: libfoo.so.3: cannot open shared object file: No such file or directory",
+      "It needs libfoo.so.3: install the package that has it, then run this installer again. Nothing installed."],
+    ["too old a glibc", "apt-get", "/lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.34' not found (required by orcie)",
+      "It needs glibc 2.34 or newer, and this system's is older. Nothing installed."],
+  ];
+  it.each(cases)("%s: prints the loader's error and what to install, installs nothing", (_n, pm, line, hint) => {
+    const fb = tmp("p643-pm-"), log = join(fb, "pm.log");
+    if (pm) writeFileSync(join(fb, pm), `#!/bin/sh\necho "$*" >> "${log}"\n`, { mode: 0o755 });
+    const r = install({ ORCIE_RELEASES: github({ binSum: "right", binBody: fails(line) }), PATH: `${fb}:${pathWith()}` });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain(`orcie install: the single binary doesn't run here: `);
+    expect(r.out).toContain(`${line}. ${hint}`);
+    expect(existsSync(log)).toBe(false); // nothing run for these
+    expect(r.ran).toBeUndefined();
+    expect(existsSync(join(r.home, "install", "releases", V))).toBe(false);
   });
 });
 

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { orcieCmd, buildingMark, checkPrerequisites, down, drainServer, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../../src/cli/ops.js";
+import { orcieCmd, buildingMark, checkPrerequisites, down, drainServer, imagesCommand, imagesFor, imageRegistryOf, reinstallLine, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../../src/cli/ops.js";
 import { openFileCredentials } from "../../src/adapters/file-credentials.js";
 import { mirrorsFromEnv, NODE_IMAGE_DIGEST } from "../../src/cli/mirrors.js";
 import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
@@ -672,6 +672,90 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(await setup(w.deps)).toBe(0);
     expect(w.ran.some((c) => c.startsWith("docker pull"))).toBe(false);
   });
+  // Lead #370 [automapal-orcie-be-4]: the single binary has no packages/ to build from; a `docker build` there only fails with
+  // Docker's lstat error. It pulls what it can and says plainly which prebuilt image it couldn't, never building.
+  it("#643: the single binary never builds: an image it can't pull fails with a plain reason, and the pulled ones are kept", async () => {
+    const labels: Record<string, string> = {};
+    const r = withRegistry(labelled(labels), labels, {
+      [`ghcr.io/automapal/${T.agent}`]: BUILD, [`ghcr.io/automapal/${T.browser}`]: BUILD, [`ghcr.io/automapal/${T.connectors}`]: BUILD, [`ghcr.io/automapal/${T.gemini}`]: BUILD,
+    });
+    r.w.deps = { ...r.w.deps, bundled: true };
+    expect(await setup(r.w.deps)).toBe(0); // the agent image was pulled; only Codex is missing
+    expect(r.builds).toEqual([]);
+    expect(r.w.ran.some((c) => c.startsWith("docker build"))).toBe(false);
+    const log = r.w.logs.join("\n");
+    expect(log).toContain(`Couldn't pull the prebuilt ${T.codex} from ghcr.io/automapal, and this install (the single binary) can't build images itself.`);
+    expect(log).not.toMatch(/building it here instead/);
+    expect(readSettings(r.w.deps)?.codexImage).toBeUndefined();
+    expect(labels[T.agent]).toBe(BUILD);
+  });
+  it("#643: the single binary whose agent image can't be pulled stops setup with that reason, and without a registry says none is set", async () => {
+    const labels: Record<string, string> = {};
+    const r = withRegistry(labelled(labels), labels, {});
+    r.w.deps = { ...r.w.deps, bundled: true };
+    expect(await setup(r.w.deps)).toBe(1);
+    expect(r.builds).toEqual([]);
+    expect(r.w.logs.join("\n")).toContain(`Couldn't pull the prebuilt ${T.agent} from ghcr.io/automapal`);
+    const none = labelled({});
+    none.w.deps = { ...none.w.deps, bundled: true };
+    expect(await setup(none.w.deps)).toBe(1);
+    expect(none.builds).toEqual([]);
+    expect(none.w.ran.some((c) => c.startsWith("docker pull"))).toBe(false);
+    expect(none.w.logs.join("\n")).toContain(`Couldn't pull the prebuilt ${T.agent}: no image registry is set (ORCIE_IMAGE_REGISTRY)`);
+    const unreleased = withRegistry(labelled({}), {}, {}); // lead #372: a registry but no build id names that, not the registry
+    unreleased.w.deps = { ...unreleased.w.deps, bundled: true, buildId: undefined };
+    expect(await setup(unreleased.w.deps)).toBe(1);
+    expect(unreleased.w.ran.some((c) => c.startsWith("docker pull") || c.startsWith("docker build"))).toBe(false);
+    const said = unreleased.w.logs.join("\n");
+    expect(said).toMatch(/There's no prebuilt orcie-agent:\S+ for this package \(it has no release build id\)/); expect(said).not.toMatch(/no image registry is set/);
+  });
+  it("lead #375 [automapal-orcie-be-4]: the single binary with an image context (ORCIE_IMAGE_CONTEXT) still builds what it couldn't pull, in that folder", async () => {
+    const context = mkdtempSync(join(tmpdir(), "orcie-imgctx-"));
+    for (const f of ["packages/agent/Dockerfile", "packages/agent/Dockerfile.codex", "packages/agent/Dockerfile.gemini", "packages/browser/Dockerfile", "packages/connectors/Dockerfile"]) {
+      mkdirSync(join(context, f, ".."), { recursive: true }); writeFileSync(join(context, f), "FROM scratch\n");
+    }
+    try {
+      const labels: Record<string, string> = {};
+      const r = withRegistry(labelled(labels), labels, {}); // nothing published: every image is built
+      const cwds: Array<string | undefined> = []; const run = r.w.deps.run;
+      r.w.deps = { ...r.w.deps, bundled: true, imageContext: context, run: async (cmd, args, o) => { if (cmd === "docker" && args[0] === "build") cwds.push(o?.cwd); return run(cmd, args, o); } };
+      expect(await setup(r.w.deps)).toBe(0);
+      expect(r.builds).toContain("packages/agent/Dockerfile");
+      expect(r.builds).toContain("packages/agent/Dockerfile.codex");
+      expect(cwds.length).toBe(r.builds.length);
+      expect(cwds.every((c) => c === context)).toBe(true);
+      const log = r.w.logs.join("\n");
+      expect(log).toContain(`The prebuilt ${T.agent} isn't available; building it here instead`);
+      expect(log).not.toMatch(/can't build images itself/);
+      expect(labels[T.agent]).toBe(BUILD);
+    } finally { rmSync(context, { recursive: true, force: true }); }
+  });
+  // [automapal-orcie-be-2] Lead #319: without a registry the single binary names the actual cause, not "no image registry is set".
+  it("#643: the single binary without a registry names why: ORCIE_IMAGE_REGISTRY=off, a bad value, a test build, or a mirror setting", async () => {
+    const reason = async (env: NodeJS.ProcessEnv, testBuild = false) => {
+      const w = labelled({});
+      w.w.deps = { ...w.w.deps, bundled: true, ...imageRegistryOf(env, true, testBuild) };
+      expect(await setup(w.w.deps)).toBe(1);
+      expect(w.builds).toEqual([]);
+      expect(w.w.ran.some((c) => c.startsWith("docker pull"))).toBe(false);
+      const log = w.w.logs.join("\n");
+      expect(log).not.toMatch(/no image registry is set/);
+      return log;
+    };
+    expect(await reason({ ORCIE_IMAGE_REGISTRY: "off" })).toContain(`Couldn't pull the prebuilt ${T.agent}: ORCIE_IMAGE_REGISTRY=off turns pulling off`);
+    expect(await reason({ ORCIE_IMAGE_REGISTRY: "Not A Registry" })).toContain(`ORCIE_IMAGE_REGISTRY ("Not A Registry") isn't a registry address`);
+    expect(await reason({}, true)).toContain(`Couldn't pull the prebuilt ${T.agent}: this is a test build (TEST-BUILD), which has no published images`);
+    expect(await reason({ ORCIE_NPM_REGISTRY: "https://npm.example", ORCIE_APT_MIRROR: "http://apt.example" })).toContain("a mirror setting (ORCIE_NPM_REGISTRY, ORCIE_APT_MIRROR) means build here instead of pulling");
+  });
+  it("#581: imageRegistryOf: a release pulls from ghcr.io/automapal unless off, a test build or mirrored; a clone has neither field", () => {
+    expect(imageRegistryOf({}, true, false)).toEqual({ imageRegistry: "ghcr.io/automapal" });
+    expect(imageRegistryOf({ ORCIE_IMAGE_REGISTRY: "registry.example:5000/orcie" }, false, true)).toEqual({ imageRegistry: "registry.example:5000/orcie" });
+    expect(imageRegistryOf({ ORCIE_IMAGE_REGISTRY: " off " }, true, false)).toEqual({ noRegistry: { why: "off" } });
+    expect(imageRegistryOf({}, true, true)).toEqual({ noRegistry: { why: "test-build" } });
+    expect(imageRegistryOf({ ORCIE_WHISPER_BASE: "x", ORCIE_NODE_IMAGE: "" }, true, false)).toEqual({ noRegistry: { why: "mirrors", vars: ["ORCIE_WHISPER_BASE"] } });
+    expect(imageRegistryOf({ ORCIE_NPM_REGISTRY: "x" }, false, false)).toEqual({});
+    expect(imageRegistryOf({}, false, false)).toEqual({});
+  });
   it("an older image: up rebuilds the images, says why, and starts on them", async () => {
     const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.connectors]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
     expect(await up(w.deps)).toBe(0);
@@ -795,6 +879,16 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     const clone2 = world();
     expect(await up(clone2.deps)).toBe(0);
     expect(clone2.logs.join("\n")).toMatch(/Warning: can't tell which build/);
+  });
+  it("#643 [automapal-orcie-be-4]: the damaged-install line names brew only on a Mac, install.sh on Linux (sudo for the service)", async () => {
+    const env = (platform: string) => ({ platform, host: { cpus: 4, memGiB: 16 }, home: "/nonexistent", path: "", exists: () => false });
+    expect(reinstallLine({ engineEnv: env("darwin") })).toBe("Reinstall Orcie (brew reinstall --cask automapal/tap/orcie).");
+    expect(reinstallLine({ engineEnv: env("linux") })).toBe("Reinstall Orcie (curl -fsSL https://orcie.automapal.com/releases/install.sh | sh).");
+    expect(reinstallLine({ engineEnv: env("linux"), serverMode: true })).toBe("Reinstall Orcie (curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh).");
+    const rel = world({ prebuilt: true, engineEnv: env("linux") });
+    expect(await setup(rel.deps)).toBe(1);
+    expect(rel.logs.join("\n")).toMatch(/install is damaged.*install\.sh \| sh\)/);
+    expect(rel.logs.join("\n")).not.toMatch(/brew/);
   });
   it("#453: when the restart fails after the drain (down can't stop the server), up ends the drain again", async () => {
     const { w } = labelled({});

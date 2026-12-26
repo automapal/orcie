@@ -11,6 +11,13 @@ import { insertMention, matchMentionables, mentionQuery, type Mentionable, type 
 export const MESSAGE_LIMIT = 8000;
 /** Show the characters left once fewer than this remain. */
 const SHOW_LEFT_BELOW = 500;
+/** Board #232 [automapal-orcie-fe-4]: the counts left at which the count is said (and once it goes over), not on every key. */
+const SAY_LEFT_AT = [100, 50, 10, 0] as const;
+function leftMark(left: number): string {
+  if (left >= SHOW_LEFT_BELOW) return "";
+  if (left < 0) return "over";
+  return String(SAY_LEFT_AT.filter((m) => left <= m).pop() ?? SHOW_LEFT_BELOW);
+}
 
 /** Unsent text per conversation, kept for as long as the page is open. */
 const drafts = new Map<string, string>();
@@ -120,6 +127,13 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   const uploading = files.some((f) => f.state === "uploading");
   const ready = files.filter((f) => f.state === "done" && f.stored).map((f) => f.stored!);
   const canSend = !disabled && !uploading && (text.trim().length > 0 || ready.length > 0) && left >= 0;
+  // Board #232 [automapal-orcie-fe-4]: the shown count was a live "499", "498"… on every key, with no words. Now a polite
+  // status, always in the page, says it in words when the count first shows and as it passes 100, 50, 10, 0 and over.
+  const mark = leftMark(left);
+  const [leftSaid, setLeftSaid] = useState("");
+  useEffect(() => {
+    setLeftSaid(mark === "" ? "" : mark === "over" ? tr("composer.over", { count: -left }) : tr("composer.left", { count: left }));
+  }, [mark]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A different conversation starts with no files on the way.
   useEffect(() => { setFiles([]); setLeftOut(0); setHeard(""); }, [draftKey]);
@@ -205,6 +219,13 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   }
 
   const listId = `${testIdPrefix}-mention-options`;
+  // #453 [automapal-orcie-fe-4]: typing "@" opened a list a screen reader never heard of (only the arrows said an option), and
+  // no match said nothing at all. A polite status says how many members match and how to pick one, or that no one does.
+  const asking = mention !== undefined && mentionables.length > 0;
+  const matchSaid = !asking ? "" : listOpen ? tr("composer.matches", { count: options.length }) : tr("composer.noMatch");
+  // How to send was shown only as a hidden picture of keys; the text box is described by it in words (Enter sends on a desktop).
+  const keysId = `${testIdPrefix}-keys`;
+  const sendsOnEnter = !touchFirst();
   return (
     <form className={`mbox${dropping ? " dropping" : ""}`} onSubmit={(e) => { e.preventDefault(); submit(); }}
       {...(onUpload && !disabled ? {
@@ -216,7 +237,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
       {listOpen ? (
         <ul className="mbox-mentions mention-list" id={listId} role="listbox" data-testid="mention-list" aria-label={tr("composer.members")}>
           {options.map((o, i) => (
-            <li key={o.id} role="option" aria-selected={i === pick} data-testid="mention-option" className={i === pick ? "picked" : undefined}
+            <li key={o.id} id={`${listId}-${i}`} role="option" aria-selected={i === pick} data-testid="mention-option" className={i === pick ? "picked" : undefined}
               onMouseDown={(e) => { e.preventDefault(); choose(o); }}>
               <Avatar name={o.name} size="sm" /><span className="mention-name">{o.name}</span>{o.role ? <span className="mention-role">{o.role}</span> : null}
             </li>
@@ -226,7 +247,9 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
       {/* aria-expanded is not allowed on a textarea (axe aria-allowed-attr); aria-autocomplete + aria-controls name the listbox while it is open. */}
       <textarea ref={box} id={composerId} data-testid={`${testIdPrefix}-input`} className="mbox-input" rows={1} value={text} placeholder={hint}
         maxLength={MESSAGE_LIMIT} disabled={disabled} aria-label={hint}
-        aria-autocomplete="list" {...(listOpen ? { "aria-controls": listId } : {})}
+        {...(sendsOnEnter ? { "aria-describedby": keysId } : {})} {...(left < 0 ? { "aria-invalid": true } : {})}
+        // Board #232 [automapal-orcie-fe-4]: the arrows moved aria-selected only, so a screen reader heard nothing; the picked option is the active descendant.
+        aria-autocomplete="list" {...(listOpen ? { "aria-controls": listId, "aria-activedescendant": `${listId}-${Math.min(pick, options.length - 1)}` } : {})}
         onChange={(e) => { setText(e.target.value); track(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
         onSelect={(e) => { const t = e.currentTarget; track(t.value, t.selectionStart ?? t.value.length); }}
         onKeyDown={onKey}
@@ -236,15 +259,21 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
           {files.map((f, i) => (
             <li key={f.key} className={`mbox-chip ${f.state}`} data-testid="file-chip" data-state={f.state}>
               <span className="mbox-chip-name">{displayFileName(f.name)}</span>
-              <span className="mbox-chip-meta">{f.state === "uploading" ? tr("composer.uploading") : f.state === "failed" ? f.error : sizeText(f.size)}</span>
+              <span className="mbox-chip-meta" id={`${testIdPrefix}-chip-${f.key}`}>{f.state === "uploading" ? tr("composer.uploading") : f.state === "failed" ? f.error : sizeText(f.size)}</span>
               <button type="button" aria-label={tr("composer.remove", { name: displayFileName(f.name) })} data-testid="file-chip-remove"
+                // #453 [automapal-orcie-fe-4]: a failed chip's Remove is described by why it failed, which the chip shows.
+                {...(f.state === "failed" ? { "aria-describedby": `${testIdPrefix}-chip-${f.key}` } : {})}
                 onClick={() => { refocusChip.current = i; setFiles((all) => all.filter((x) => x.key !== f.key)); }}>×</button>
             </li>
           ))}
         </ul>
       ) : null}
       <span className="sr-only" role="status" data-testid={`${testIdPrefix}-file-status`}>{heard}</span>
-      {leftOut > 0 ? <p className="mbox-note" role="status" data-testid={`${testIdPrefix}-left-out`}>{tr("composer.leftOut", { count: leftOut, max: FILE_LIMITS.attachmentsPerMessage })}</p> : null}
+      {/* #453 [automapal-orcie-fe-4]: a status that arrives with its text is often not said; this one is always in the page. */}
+      {leftOut > 0 ? <p className="mbox-note" aria-hidden="true" data-testid={`${testIdPrefix}-left-out`}>{tr("composer.leftOut", { count: leftOut, max: FILE_LIMITS.attachmentsPerMessage })}</p> : null}
+      <span className="sr-only" role="status" data-testid={`${testIdPrefix}-left-out-status`}>{leftOut > 0 ? tr("composer.leftOut", { count: leftOut, max: FILE_LIMITS.attachmentsPerMessage }) : ""}</span>
+      <span className="sr-only" role="status" data-testid={`${testIdPrefix}-mention-status`}>{matchSaid}</span>
+      {sendsOnEnter ? <span id={keysId} hidden>{tr("composer.keys")}</span> : null}
       <div className="mbox-bar">
         <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-bold`} title={tr("composer.bold")} aria-label={tr("composer.bold")} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("**")}>
           <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z" /></svg>
@@ -266,7 +295,8 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
           </button>
         ) : null}
         <span className="mbox-space" />
-        {left < SHOW_LEFT_BELOW ? <span className={`mbox-left${left < 0 ? " over" : ""}`} data-testid={`${testIdPrefix}-left`} aria-live="polite">{left}</span> : null}
+        {left < SHOW_LEFT_BELOW ? <span className={`mbox-left${left < 0 ? " over" : ""}`} data-testid={`${testIdPrefix}-left`} aria-hidden="true">{left}</span> : null}
+        <span className="sr-only" role="status" data-testid={`${testIdPrefix}-left-status`}>{leftSaid}</span>
         <span className="mbox-hint" aria-hidden="true">{rich(tr("composer.hint"), { shift: <kbd>{"Shift"}</kbd>, enter: <kbd>{"Enter"}</kbd> })}</span>
         <button type="submit" className="mbox-send" data-testid={`${testIdPrefix}-send`} disabled={!canSend} aria-label={tr("composer.send")} title={tr("composer.send")}>
           <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-3-7-7-1z" /></svg>

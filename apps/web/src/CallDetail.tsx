@@ -1,6 +1,6 @@
 // D77: a tool call's input and output, fetched only when the owner asks for them. Everything here is plain text in a <pre>
 // (never markdown, links or HTML): it is what a tool or a web page said, not something Orcie checked.
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { copyText } from "./copyText";
 import { SignedOutError, type ActivityDetail } from "./api";
 import { t, useT } from "./i18n";
@@ -41,6 +41,10 @@ function Block({ which, text, size, cut, lines, testId }: { which: "input" | "ou
   const ids = useId();
   const labelId = `${ids}-label`, preId = `${ids}-pre`;
   const pre = useRef<HTMLPreElement>(null);
+  // [automapal-orcie-frontend] #237: one timer for "Copied": a second copy restarts it (so the word doesn't vanish early), and
+  // closing the detail stops it.
+  const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
   // #313 [automapal-orcie-fe-2]: a <pre> that scrolls (past its max height) takes a Tab stop, so a keyboard user can scroll it
   // (axe scrollable-region-focusable); one that fits doesn't add a stop.
   const [scrolls, setScrolls] = useState(false);
@@ -60,8 +64,13 @@ function Block({ which, text, size, cut, lines, testId }: { which: "input" | "ou
     return <div className="call-block" data-testid={testId}><b>{label}</b> <span className="muted">{size > 0 ? tr("call.notShown", { size: bytes(size) }) : tr("call.nothing")}</span></div>;
   }
   async function copy() {
-    try { await copyText(body); setCopied("yes"); } catch { setCopied("no"); }
-    setTimeout(() => setCopied(""), 2000);
+    clearTimeout(copyTimer.current);
+    // #237: clear first, so a second copy is announced again by the status.
+    setCopied("");
+    let ok = true;
+    try { await copyText(body); } catch { ok = false; }
+    setCopied(ok ? "yes" : "no");
+    copyTimer.current = setTimeout(() => setCopied(""), 2000);
   }
   const copyWords = tr(copied === "yes" ? "common.copied" : copied === "no" ? "call.copyFailed" : "common.copy");
   return (
@@ -72,7 +81,8 @@ function Block({ which, text, size, cut, lines, testId }: { which: "input" | "ou
         <button type="button" className="call-copy" data-testid={`${testId}-copy`} aria-describedby={labelId} onClick={() => void copy()}>{copyWords}</button>
         <span className="sr-only" role="status" data-testid={`${testId}-copy-status`}>{copied ? copyWords : ""}</span>
       </div>
-      <pre className="call-pre" id={preId} ref={pre} tabIndex={scrolls ? 0 : undefined} data-testid={`${testId}-pre`}>{shown}</pre>
+      {/* #237: a <pre> that takes a Tab stop is named by its block ("Input", "Output"), so focus on it doesn't land on nothing. */}
+      <pre className="call-pre" id={preId} ref={pre} tabIndex={scrolls ? 0 : undefined} role={scrolls ? "group" : undefined} aria-labelledby={scrolls ? labelId : undefined} data-testid={`${testId}-pre`}>{shown}</pre>
       {long ? <button type="button" className="gs-link call-more" data-testid={`${testId}-more`} aria-expanded={all} aria-controls={preId} aria-describedby={labelId} onClick={() => setAll(!all)}>{all ? tr("call.less") : tr("call.all", { count: rows.length })}</button> : null}
       {cut ? <p className="muted call-cut" data-testid={`${testId}-cut`}>{tr(which === "input" ? "call.cut.input" : "call.cut.output", { size: bytes(size) })}</p> : null}
     </div>
@@ -87,6 +97,7 @@ export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut, describe
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<{ kind: "idle" } | { kind: "loading" } | { kind: "none" } | { kind: "error" } | { kind: "ok"; d: ActivityDetail }>({ kind: "idle" });
   const bodyId = useId();
+  const errorId = `${bodyId}-error`;
   const toggleRef = useRef<HTMLButtonElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   if (!load || !hasDetail) return null;
@@ -119,22 +130,30 @@ export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut, describe
     bodyRef.current?.focus();
     void fetchIt();
   }
+  // #274 [automapal-orcie-frontend]: a failed load describes the button that opened it and Try again, so moving back onto
+  // either says why the box is empty, not only the one-time alert.
+  const failed = open && state.kind === "error";
   return (
     <div className="call-detail-wrap" onKeyDown={onKey}>
-      <button type="button" ref={toggleRef} className="gs-link call-toggle" data-testid="call-detail-toggle" aria-expanded={open} aria-controls={open ? bodyId : undefined} aria-describedby={describedBy} onClick={toggle}>
+      <button type="button" ref={toggleRef} className="gs-link call-toggle" data-testid="call-detail-toggle" aria-expanded={open} aria-controls={open ? bodyId : undefined} aria-describedby={[describedBy, failed ? errorId : undefined].filter(Boolean).join(" ") || undefined} onClick={toggle}>
         {tr(open ? "call.hide" : "call.show")}
       </button>
+      {/* [automapal-orcie-frontend] #237: one status that is there before the detail opens, so a screen reader hears Loading
+          and then "Nothing was kept" (a status inserted with its text already in it often isn't read). */}
+      <span className="sr-only" role="status" data-testid="call-detail-status">{!open ? "" : state.kind === "loading" ? tr("common.loading") : state.kind === "none" ? tr("call.none") : ""}</span>
       {open ? (
-        <div className="call-detail-body" id={bodyId} ref={bodyRef} tabIndex={-1} data-testid="call-detail">
-          {state.kind === "loading" ? <p className="muted" role="status" data-testid="call-detail-loading">{tr("common.loading")}</p> : null}
+        // #237: Try again puts focus here, so the box has a role and a name ("Input and output").
+        <div className="call-detail-body" id={bodyId} ref={bodyRef} tabIndex={-1} role="group" aria-label={tr("call.show")} data-testid="call-detail">
+          {state.kind === "loading" ? <p className="muted" data-testid="call-detail-loading">{tr("common.loading")}</p> : null}
           {state.kind === "none" ? <p className="muted" data-testid="call-detail-none">{tr("call.none")}</p> : null}
-          {state.kind === "error" ? <p className="error" role="alert" data-testid="call-detail-error">{tr("call.loadError")} <button type="button" className="gs-link" data-testid="call-detail-retry" onClick={retry}>{tr("call.retry")}</button></p> : null}
+          {state.kind === "error" ? <p className="error" role="alert" data-testid="call-detail-error"><span id={errorId}>{tr("call.loadError")}</span> <button type="button" className="gs-link" data-testid="call-detail-retry" aria-describedby={errorId} onClick={retry}>{tr("call.retry")}</button></p> : null}
           {state.kind === "ok" ? (
             <>
               <p className={warn ? "call-trust warn" : "call-trust muted"} data-testid="call-detail-trust">
                 {tr(warn ? "call.untrusted" : "call.plain")}
               </p>
-              <p className="call-tool"><b>{tool}</b></p>
+              {/* #274: the tool's name (Bash, WebFetch, an MCP tool) is an identifier, read as English in a Chinese page. */}
+              <p className="call-tool"><b lang="en" data-testid="call-detail-tool">{tool}</b></p>
               <Block which="input" text={state.d.input} size={state.d.inputBytes} cut={state.d.inputTruncated} lines={INPUT_LINES} testId="call-input" />
               <hr className="call-divider" />
               {state.d.withheld

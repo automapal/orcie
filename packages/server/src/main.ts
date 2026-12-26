@@ -27,6 +27,8 @@ import { createAgentContainers } from "./domain/agent-containers.js";
 import { createProviderRegistry } from "./domain/provider-registry.js";
 import { startServer, type ProviderKeys } from "./adapters/http/server.js";
 import { HIRE_CAPS } from "./domain/hiring.js";
+import { parseGitlabPaths } from "./domain/gitlab-token-check.js";
+import { isCodeHost } from "@orcie/contract";
 import { openColimaVm } from "./adapters/colima-vm.js";
 import { acquireDataDirLock, DataDirLockedError, type DataDirLock } from "./adapters/data-dir-lock.js";
 import { parseLocalCloud } from "./adapters/local-cloud.js";
@@ -34,6 +36,7 @@ import { parseCloudProfile } from "./adapters/cloud-profile.js";
 import { currentVersion, installKind, parseCache, startUpdateChecks, updateInfo } from "./cli/update.js";
 import { readCacheText, refreshInBackground } from "./cli/update-npm.js";
 import { runningAsBinary } from "./cli/self-spawn.js";
+import { imageContextOf } from "./cli/ops.js";
 
 const env = process.env;
 // A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
@@ -180,7 +183,8 @@ if (image) {
   const notSetUp = [...(codexImage ? [] : ["openai"]), ...(geminiImage ? [] : ["gemini"])];
   // #385: the page builds a missing provider's image; when it is built the provider is registered and its image added, live.
   const buildProviderImage = createImageBuilder({
-    root: resolve(dirname(fileURLToPath(import.meta.url)), "../../.."), dataDir, ...(env["ORCIE_BUILD"] ? { buildId: env["ORCIE_BUILD"] } : {}),
+    // #643 [automapal-orcie-be-4]: the single binary builds from the files it carries (it has no checkout).
+    root: imageContextOf(env, resolve(dirname(fileURLToPath(import.meta.url)), "../../..")), dataDir, ...(env["ORCIE_BUILD"] ? { buildId: env["ORCIE_BUILD"] } : {}),
     onBuilt: (pid, img) => { if (providers.ids().includes(pid)) return; images[pid] = img; if (pid === "openai") addOpenAI(); else if (pid === "gemini") addGemini(); },
   });
   // #558: the local provider needs the store (accounts and endpoints), so the server builds it once that is open.
@@ -266,7 +270,10 @@ const stopUpdateChecks = startUpdateChecks({
 // D138c: HR is first created on the first signed-in provider (Claude, then DeepSeek); an HR that already exists keeps its own.
 // #1001: only registered providers count (a stored OpenAI sign-in without the Codex image would stop the server starting).
 const hrStart = real ? hrProviderFor(registeredSignIn(real.providers.ids(), (id) => openFileCredentials(dataDir, workspaceId).get("provider", id) !== undefined), env["ORCIE_MODEL"] ?? "sonnet") : { providerId: "fake", model: "fake" };
+// Owner #1674: a self-hosted GitLab under a sub-path (https://host/gitlab), as host=/path pairs. A bad value stops the start.
+const gitlabPaths = parseGitlabPaths(env["ORCIE_GITLAB_PATHS"], isCodeHost);
 const server = await startServer({
+  ...(gitlabPaths.size ? { gitlabPaths } : {}),
   ...(real ? { localProvider: real.localProvider } : {}),
   onStopRequest: () => stop(),
   // D121 head 4: the same condition that turns the runtime's host block on, so doctor reports it.

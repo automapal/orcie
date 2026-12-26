@@ -1,5 +1,5 @@
 // #576 autonomous mode: the owner's view and editor for an agent's named markdown runbooks. Every word comes from the catalogs.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { RUNBOOK_LIMITS, isRunbookName, runbookBytes, type RunbookSummary } from "./contract";
 import { formatDate } from "./i18n/dates";
@@ -21,7 +21,8 @@ export function runbookErrorText(e: unknown, action: "load" | "save" | "delete" 
   return tKey(action === "load" ? "runbooks.err.load" : action === "delete" ? "runbooks.err.delete" : "runbooks.err.save");
 }
 
-interface Draft { readonly name: string; readonly text: string; readonly existing: boolean }
+/** `saved`: the text as last loaded or saved, so Escape knows whether closing would throw typed work away. */
+interface Draft { readonly name: string; readonly text: string; readonly existing: boolean; readonly saved: string }
 
 export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; agentId: string; name: string; onSignedOut: () => void }) {
   const tr = useT();
@@ -29,6 +30,9 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
   const [opening, setOpening] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Lead #385 [automapal-orcie-fe-3]: busy buttons are aria-disabled, not disabled (a disabled button drops focus to the page
+  // while Save or Delete runs, and a refusal then had nowhere to say why); this ref stops a second press before the re-render.
+  const busyRef = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
@@ -36,7 +40,7 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
   // [automapal-orcie-fe] Where focus goes after an action unmounts or disables the button it was on (else it falls to <body>).
   const focusNext = useRef<{ to: "text" | "ask" | "delete" | "note" | "error" | "row"; name?: string } | undefined>(undefined);
   const root = useRef<HTMLElement>(null), textArea = useRef<HTMLTextAreaElement>(null), askCancel = useRef<HTMLButtonElement>(null);
-  const deleteBtn = useRef<HTMLButtonElement>(null), noteEl = useRef<HTMLParagraphElement>(null), errorEl = useRef<HTMLParagraphElement>(null);
+  const deleteBtn = useRef<HTMLButtonElement>(null), cancelBtn = useRef<HTMLButtonElement>(null), noteEl = useRef<HTMLParagraphElement>(null), errorEl = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     const f = focusNext.current;
     if (!f) return;
@@ -51,7 +55,7 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
   // loading, or Cancel / New while one loads, never shows A's text (or brings the closed editor back).
   const listSeq = useRef(0), openSeq = useRef(0);
   const id = useId();
-  const ids = { title: `${id}-title`, editor: `${id}-editor`, nameHint: `${id}-name-hint`, text: `${id}-text`, bytes: `${id}-bytes`, tooBig: `${id}-too-big`, why: `${id}-why` };
+  const ids = { title: `${id}-title`, editor: `${id}-editor`, ask: `${id}-ask`, name: `${id}-name`, nameHint: `${id}-name-hint`, text: `${id}-text`, bytes: `${id}-bytes`, tooBig: `${id}-too-big`, why: `${id}-why`, error: `${id}-error` };
 
   const loadList = useCallback(async () => {
     const mine = ++listSeq.current;
@@ -67,16 +71,16 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
 
   function startNew() {
     openSeq.current++;
-    setDraft({ name: "", text: "", existing: false }); setConfirmDelete(false); setError(undefined); setNotice(undefined); setOpening(false);
+    setDraft({ name: "", text: "", existing: false, saved: "" }); setConfirmDelete(false); setError(undefined); setNotice(undefined); setOpening(false);
   }
   async function openRunbook(runbookName: string) {
     const mine = ++openSeq.current;
-    setDraft({ name: runbookName, text: "", existing: true }); setConfirmDelete(false); setError(undefined); setNotice(undefined); setOpening(true);
+    setDraft({ name: runbookName, text: "", existing: true, saved: "" }); setConfirmDelete(false); setError(undefined); setNotice(undefined); setOpening(true);
     try {
       const r = await api.runbook(agentId, runbookName);
       if (mine !== openSeq.current) return;
       focusNext.current = { to: "text" };
-      setDraft({ name: r.name, text: r.text, existing: true });
+      setDraft({ name: r.name, text: r.text, existing: true, saved: r.text });
     } catch (e) {
       if (e instanceof SignedOutError) { signedOut.current(); return; }
       if (mine !== openSeq.current) return;
@@ -84,18 +88,27 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
       setDraft(undefined); setError(runbookErrorText(e, "load"));
     } finally { if (mine === openSeq.current) setOpening(false); }
   }
-  function closeEditor() { openSeq.current++; setOpening(false); focusNext.current = { to: "row", ...(draft?.existing ? { name: draft.name } : {}) }; setDraft(undefined); setConfirmDelete(false); setError(undefined); }
-  function askDelete(on: boolean) { focusNext.current = { to: on ? "ask" : "delete" }; setConfirmDelete(on); }
+  function closeEditor() { if (busyRef.current) return; openSeq.current++; setOpening(false); focusNext.current = { to: "row", ...(draft?.existing ? { name: draft.name } : {}) }; setDraft(undefined); setConfirmDelete(false); setError(undefined); }
+  function askDelete(on: boolean) { if (busyRef.current) return; focusNext.current = { to: on ? "ask" : "delete" }; setConfirmDelete(on); }
+  // #324 [automapal-orcie-fe-2]: Escape in the editor is Cancel (focus back on the runbook's row, or New) when nothing typed would be
+  // lost; with unsaved words it only moves focus to Cancel, so a stray Escape never throws them away. The delete ask takes its own.
+  function onEditorKey(e: KeyboardEvent) {
+    if (e.key !== "Escape" || e.defaultPrevented || busy || !draft) return;
+    e.preventDefault();
+    const dirty = draft.text !== draft.saved || (!draft.existing && draft.name !== "");
+    if (dirty && !opening) { cancelBtn.current?.focus(); return; }
+    closeEditor();
+  }
   async function save() {
-    if (!draft || busy || opening) return;
+    if (!draft || busyRef.current || opening) return;
     const runbookName = draft.name.trim();
     if (!isRunbookName(runbookName)) { setError(tr("runbooks.err.name")); return; }
     if (runbookBytes(draft.text) > RUNBOOK_LIMITS.bytes) { setError(tr("runbooks.err.tooBig", { max: RUNBOOK_LIMITS.bytes })); return; }
     if (!draft.existing && list && !list.some((r) => r.name === runbookName) && list.length >= RUNBOOK_LIMITS.perAgent) { setError(tr("runbooks.err.limit", { max: RUNBOOK_LIMITS.perAgent })); return; }
-    setBusy(true); setError(undefined); setNotice(undefined);
+    busyRef.current = true; setBusy(true); setError(undefined); setNotice(undefined);
     try {
       const saved = await api.saveRunbook(agentId, runbookName, draft.text);
-      setDraft({ name: saved.name, text: saved.text, existing: true });
+      setDraft({ name: saved.name, text: saved.text, existing: true, saved: saved.text });
       focusNext.current = { to: "note" };
       setNotice(tr("runbooks.saved"));
       setList((cur) => [...(cur ?? []).filter((r) => r.name !== saved.name), { name: saved.name, bytes: saved.bytes, updatedAt: saved.updatedAt }].sort((a, b) => a.name.localeCompare(b.name)));
@@ -103,11 +116,11 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
       if (e instanceof SignedOutError) { signedOut.current(); return; }
       focusNext.current = { to: "error" };
       setError(runbookErrorText(e, "save"));
-    } finally { setBusy(false); }
+    } finally { busyRef.current = false; setBusy(false); }
   }
   async function remove() {
-    if (!draft || !draft.existing || busy) return;
-    setBusy(true); setError(undefined); setNotice(undefined);
+    if (!draft || !draft.existing || busyRef.current) return;
+    busyRef.current = true; setBusy(true); setError(undefined); setNotice(undefined);
     try {
       const runbookName = draft.name;
       await api.deleteRunbook(agentId, runbookName);
@@ -118,7 +131,7 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
       if (e instanceof SignedOutError) { signedOut.current(); return; }
       focusNext.current = { to: "error" };
       setError(runbookErrorText(e, "delete"));
-    } finally { setBusy(false); }
+    } finally { busyRef.current = false; setBusy(false); }
   }
 
   const bytes = draft ? runbookBytes(draft.text) : 0;
@@ -131,17 +144,18 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
       <h2 className="form-section" id={ids.title}>{tr("runbooks.title")}</h2>
       <p className="hint">{tr("runbooks.lead", { name, max: RUNBOOK_LIMITS.perAgent, kb: RUNBOOK_LIMITS.bytes / 1024 })}</p>
       {notice ? <p className="notice" role="status" data-testid="runbooks-note" ref={noteEl} tabIndex={-1}>{notice}</p> : null}
-      {error ? <p className="error" role="alert" data-testid="runbooks-error" ref={errorEl} tabIndex={-1}>{error}</p> : null}
+      {error ? <p className="error" role="alert" id={ids.error} data-testid="runbooks-error" ref={errorEl} tabIndex={-1}>{error}</p> : null}
       {list === null ? <p className="hint" data-testid="runbooks-loading">{tr("runbooks.loading")}</p>
         : list === undefined ? <p className="error" role="alert" data-testid="runbooks-load-error">{tr("runbooks.err.load")}</p>
         : list.length === 0 && !draft ? <p className="hint" data-testid="runbooks-empty">{tr("runbooks.empty", { name })}</p>
         : (
           <ul className="self-edit-list" aria-label={tr("runbooks.listLabel", { name })} data-testid="runbooks-list">
-            {list.map((r) => (
+            {list.map((r, i) => (
               <li key={r.name} className="self-edit-row runbook-row" data-testid="runbook-row" data-name={r.name}>
                 <span className="runbook-row-main">
-                  <button type="button" className="link" data-testid="runbook-open" onClick={() => void openRunbook(r.name)}>{r.name}</button>
-                  <span className="hint">{tr("runbooks.bytes", { bytes: r.bytes })} · {tr("runbooks.updated", { when: when(r.updatedAt) })}</span>
+                  {/* #455 [automapal-orcie-fe-4]: the size and the update time describe the open button, so tabbing through the list says them. */}
+                  <button type="button" className="link" data-testid="runbook-open" aria-describedby={`${id}-row-${i}`} onClick={() => void openRunbook(r.name)}>{r.name}</button>
+                  <span className="hint" id={`${id}-row-${i}`}>{tr("runbooks.bytes", { bytes: r.bytes })} · {tr("runbooks.updated", { when: when(r.updatedAt) })}</span>
                 </span>
               </li>
             ))}
@@ -153,18 +167,19 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
         </div>
       ) : null}
       {draft ? (
-        <section className="self-edit-editor" data-testid="runbook-editor" aria-labelledby={ids.editor}>
+        <section className="self-edit-editor" data-testid="runbook-editor" aria-labelledby={ids.editor} aria-busy={opening || busy || undefined} onKeyDown={onEditorKey}>
           <h3 id={ids.editor}>{draft.existing ? draft.name : tr("runbooks.newTitle")}</h3>
           {opening ? <p className="hint" data-testid="runbook-loading">{tr("runbooks.loading")}</p> : (
             <>
               {!draft.existing ? (
-                <label className="profile-field">
-                  <span className="label-row">{tr("runbooks.name")}</span>
-                  <input ref={nameInput} data-testid="runbook-name" value={draft.name} maxLength={RUNBOOK_LIMITS.nameMax} placeholder={tr("runbooks.namePh")}
-                    autoComplete="off" spellCheck={false} aria-invalid={!badName || undefined}
+                // #324: the hint is the field's description, not part of its name.
+                <div className="profile-field">
+                  <span className="label-row"><label htmlFor={ids.name}>{tr("runbooks.name")}</label></span>
+                  <input ref={nameInput} id={ids.name} data-testid="runbook-name" value={draft.name} maxLength={RUNBOOK_LIMITS.nameMax} placeholder={tr("runbooks.namePh")}
+                    autoComplete="off" spellCheck={false} aria-required="true" aria-invalid={!badName || undefined}
                     aria-describedby={ids.nameHint} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
                   <span className="hint" id={ids.nameHint} data-testid="runbook-name-hint">{tr("runbooks.nameHint")}</span>
-                </label>
+                </div>
               ) : null}
               {/* The count is the field's description, not part of its name (else the name changes with every key). */}
               <div className="profile-field">
@@ -174,19 +189,20 @@ export function RunbooksPanel({ api, agentId, name, onSignedOut }: { api: Api; a
                 {tooBig ? <span className="error" id={ids.tooBig} data-testid="runbook-too-big">{tr("runbooks.err.tooBig", { max: RUNBOOK_LIMITS.bytes })}</span> : null}
               </div>
               <div className="actions self-edit-actions">
-                <button type="button" data-testid="runbook-save" disabled={busy || tooBig || !badName}
-                  aria-describedby={why ? ids.why : undefined} onClick={() => void save()}>{busy ? tr("runbooks.saving") : tr("runbooks.save")}</button>
-                <button type="button" data-testid="runbook-cancel" disabled={busy} onClick={closeEditor}>{tr("common.cancel")}</button>
-                {draft.existing && !confirmDelete ? <button type="button" ref={deleteBtn} className="danger" data-testid="runbook-delete" disabled={busy} onClick={() => askDelete(true)}>{tr("runbooks.delete")}</button> : null}
+                {/* Lead #385 [automapal-orcie-fe-3]: a refusal (as well as why Save is off) describes Save, so moving back to it says why. */}
+                <button type="button" data-testid="runbook-save" disabled={tooBig || !badName} aria-disabled={busy}
+                  aria-describedby={[why ? ids.why : "", error && !confirmDelete ? ids.error : ""].filter(Boolean).join(" ") || undefined} onClick={() => void save()}>{busy ? tr("runbooks.saving") : tr("runbooks.save")}</button>
+                <button type="button" ref={cancelBtn} data-testid="runbook-cancel" aria-disabled={busy} onClick={closeEditor}>{tr("common.cancel")}</button>
+                {draft.existing && !confirmDelete ? <button type="button" ref={deleteBtn} className="danger" data-testid="runbook-delete" aria-disabled={busy} onClick={() => askDelete(true)}>{tr("runbooks.delete")}</button> : null}
               </div>
               {why ? <p className="hint" id={ids.why} data-testid="runbook-save-why">{why}</p> : null}
               {draft.existing && confirmDelete ? (
-                <div className="provider-confirm" role="alertdialog" aria-label={tr("runbooks.deleteAsk", { name: draft.name })} data-testid="runbook-delete-ask"
+                <div className="provider-confirm" role="alertdialog" aria-labelledby={ids.ask} data-testid="runbook-delete-ask"
                   onKeyDown={(e) => { if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); askDelete(false); } }}>
-                  <p>{tr("runbooks.deleteAsk", { name: draft.name })}</p>
+                  <p id={ids.ask}>{tr("runbooks.deleteAsk", { name: draft.name })}</p>
                   <div className="row">
-                    <button type="button" ref={askCancel} data-testid="runbook-delete-cancel" disabled={busy} onClick={() => askDelete(false)}>{tr("common.cancel")}</button>
-                    <button type="button" className="danger" data-testid="runbook-delete-confirm" disabled={busy} onClick={() => void remove()}>{busy ? tr("runbooks.deleting") : tr("runbooks.deleteConfirm")}</button>
+                    <button type="button" ref={askCancel} data-testid="runbook-delete-cancel" aria-disabled={busy} onClick={() => askDelete(false)}>{tr("common.cancel")}</button>
+                    <button type="button" className="danger" data-testid="runbook-delete-confirm" aria-disabled={busy} aria-describedby={error ? ids.error : undefined} onClick={() => void remove()}>{busy ? tr("runbooks.deleting") : tr("runbooks.deleteConfirm")}</button>
                   </div>
                 </div>
               ) : null}

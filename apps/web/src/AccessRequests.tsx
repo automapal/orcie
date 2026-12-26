@@ -100,8 +100,9 @@ function AccessCard({ r, api, rooms, reload, onAnswered, onSignedOut }: {
   }
   function open(to: "approve" | "deny") {
     setMode(to);
-    // The picker opens on the role chosen (read only to start); Deny opens on Cancel, the choice that costs nothing.
-    inCard(to === "approve" ? "access-role-viewer" : "access-cancel");
+    // The picker opens on the role chosen (read only to start, or what was picked before a Cancel: lead #317
+    // [automapal-orcie-fe-3]); Deny opens on Cancel, the choice that costs nothing.
+    inCard(to === "approve" ? `access-role-${grants.state.choice}` : "access-cancel");
   }
   function cancel() {
     if (busyRef.current) return;
@@ -125,7 +126,7 @@ function AccessCard({ r, api, rooms, reload, onAnswered, onSignedOut }: {
           Enter) landed on Deny. */}
       {mode === "approve" ? (
         <div key="approve" className="access-picker" data-testid="access-picker" role="group" aria-label={tr("access.pickerLabel", { name: r.displayName })} onKeyDown={onKey}>
-          <GrantsPicker name={r.id} rooms={rooms} state={grants.state} onChange={grants.set} />
+          <GrantsPicker name={r.id} rooms={rooms} state={grants.state} onChange={grants.set} busy={busy} />
           <div className="req-options">
             <button type="button" className="primary" data-testid="access-approve-confirm" aria-disabled={busy} onClick={approve}>{tr("access.approve")}</button>
             <button type="button" data-testid="access-cancel" aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>

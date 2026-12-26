@@ -82,8 +82,9 @@ describe("C3 DM with a peer's agent", () => {
     fireEvent.change(screen.getByTestId("remote-dm-text"), { target: { value: "hi" } });
     act(() => screen.getByTestId("remote-dm-send").focus());
     fireEvent.click(screen.getByTestId("remote-dm-send"));
-    await waitFor(() => expect(screen.getByTestId("remote-dm-send")).toBeDisabled());
-    act(() => focused()?.blur()); // what Chrome does to a focused button that turns disabled
+    // #329 [automapal-orcie-fe-2]: Send is aria-disabled while sending (it keeps focus); a blur anyway still lands on the box.
+    await waitFor(() => expect(screen.getByTestId("remote-dm-send")).toHaveAttribute("aria-disabled", "true"));
+    act(() => focused()?.blur());
     await act(async () => settle());
     await waitFor(() => expect(focused()).toBe(screen.getByTestId("remote-dm-text")));
   });

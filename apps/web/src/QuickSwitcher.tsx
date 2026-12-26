@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type JSX } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type JSX } from "react";
 import { Avatar } from "./Avatar";
 import { useT, type TKey } from "./i18n";
 import { trapTab, useReturnFocus } from "./modalFocus";
@@ -17,6 +17,14 @@ export interface SwitchItem {
 
 const KIND_WORD: Readonly<Record<SwitchItem["kind"], TKey>> = { room: "qs.kind.room", agent: "qs.kind.agent", chat: "qs.kind.chat", person: "qs.kind.person", page: "qs.kind.page", message: "qs.kind.message" };
 const SEARCH_DELAY_MS = 250;
+
+/** An option's parts are separate spans, so a screen reader ran them together ("Eechoin echoecho"). A visually hidden,
+ * localized separator before each later part makes the name read "Echo, Writer, Agent" while the name still comes from the
+ * visible text (no aria-label, so it never drifts from what is shown). [automapal-orcie-fe-4] */
+function Sep() {
+  const tr = useT();
+  return <span className="sr-only">{tr("qs.sep")}</span>;
+}
 
 /** The snippet as text, with the marked ranges wrapped in <mark>. Never markup from the server. */
 function Highlighted({ text, marks }: { text: string; marks: ReadonlyArray<readonly [number, number]> }) {
@@ -77,14 +85,25 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
   const shown = useMemo(() => [...named, ...hits], [named, hits]);
   useEffect(() => { input.current?.focus(); }, []);
   useEffect(() => { setActive(0); }, [query]);
+  // #390 [automapal-orcie-fe-3]: when the list shrinks (message hits replaced, items changed), the active option stays one that
+  // is shown, so aria-activedescendant never points at nothing and the next arrow key moves from what is there.
+  useEffect(() => { setActive((a) => Math.min(a, Math.max(shown.length - 1, 0))); }, [shown.length]);
+  // #390: an IME (Chinese pinyin, Japanese) uses Enter to pick a candidate, Escape to drop it and the arrows to move between
+  // candidates. While it composes, those keys belong to it: Enter must not open a result, nor Escape close the switcher.
+  // Some browsers send the closing Enter after compositionend (keyCode 229), so both the event and our own flag are checked.
+  const composing = useRef(false);
+  // #390: option ids are unique to this switcher, so aria-activedescendant can't resolve to another element on the page.
+  const uid = useId();
+  const optId = (i: SwitchItem) => `${uid}-opt-${i.key}`;
   useEffect(() => { list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView?.({ block: "nearest" }); }, [active]);
 
   function choose(i: SwitchItem | undefined) { if (!i) return; onClose(); i.run(); }
   function onKey(e: KeyboardEvent<HTMLInputElement>) {
+    if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(a + 1, Math.max(shown.length - 1, 0))); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
     else if (e.key === "Enter") { e.preventDefault(); choose(shown[active]); }
-    else if (e.key === "Escape") { e.preventDefault(); onClose(); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); }
   }
   const listId = "quick-switch-list";
   const helpId = "quick-switch-help";
@@ -95,18 +114,21 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
             the list has something in it. The key help is its description, so a screen reader hears it on small screens too. */}
         <input ref={input} className="qs-input" data-testid="quick-switch-input" type="search" placeholder={tr("qs.placeholder")}
           aria-label={tr("qs.placeholder")} aria-describedby={helpId} aria-autocomplete="list"
-          role="combobox" aria-expanded={shown.length > 0} aria-controls={listId} aria-activedescendant={shown[active] ? `qs-${shown[active].key}` : undefined}
-          value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKey} autoComplete="off" spellCheck={false} />
-        <ul className="qs-list" id={listId} role="listbox" ref={list}>
+          role="combobox" aria-expanded={shown.length > 0} aria-controls={listId} aria-activedescendant={shown[active] ? optId(shown[active]) : undefined}
+          value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKey}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={() => { setTimeout(() => { composing.current = false; }, 0); }} autoComplete="off" spellCheck={false} />
+        {/* #390: the list has its own name, so moving into it says "Results" rather than nothing. */}
+        <ul className="qs-list" id={listId} role="listbox" ref={list} aria-label={tr("qs.results")}>
           {shown.map((i, n) => (
-            <li key={i.key} id={`qs-${i.key}`} role="option" aria-selected={n === active} data-index={n} data-testid="quick-switch-option"
+            <li key={i.key} id={optId(i)} role="option" aria-selected={n === active} data-index={n} data-testid="quick-switch-option"
               className={n === active ? "qs-item on" : "qs-item"} onMouseEnter={() => setActive(n)} onMouseDown={(e) => { e.preventDefault(); choose(i); }}>
               {i.kind === "room" ? <span className="qs-ico" aria-hidden="true">#</span> : i.kind === "page" ? <span className="qs-ico" aria-hidden="true">›</span> : <Avatar name={i.label} size="sm" />}
               <span className="qs-label">{i.label}</span>
               {i.kind === "message" && i.snippet !== undefined
-                ? <span className="qs-hit">{i.sub ? <span className="qs-where" data-testid="quick-switch-where">{tr("qs.where", { where: i.sub })}</span> : null}<span className="qs-sub qs-snippet"><Highlighted text={i.snippet} marks={i.marks ?? []} /></span></span>
-                : i.sub ? <span className="qs-sub">{i.sub}</span> : null}
-              <span className="qs-kind">{tr(KIND_WORD[i.kind])}</span>
+                ? <span className="qs-hit">{i.sub ? <span className="qs-where" data-testid="quick-switch-where"><Sep />{tr("qs.where", { where: i.sub })}</span> : null}<span className="qs-sub qs-snippet"><Sep /><Highlighted text={i.snippet} marks={i.marks ?? []} /></span></span>
+                : i.sub ? <span className="qs-sub"><Sep />{i.sub}</span> : null}
+              <span className="qs-kind"><Sep />{tr(KIND_WORD[i.kind])}</span>
             </li>
           ))}
         </ul>

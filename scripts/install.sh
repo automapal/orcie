@@ -74,14 +74,15 @@ ask() {
   if (: </dev/tty) 2>/dev/null; then printf '%s [y/N] ' "$1" > /dev/tty; read -r a < /dev/tty || a=""; else a=""; fi
   case "$a" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
+# fetch and probe follow redirects (GitHub sends one) only to https: a redirect can't drop to plain http (#191).
 fetch() { # fetch URL-or-path OUT
   case "$1" in
-    http://*|https://*) if have curl; then curl -fsSL "$1" -o "$2"; elif have wget; then wget -q "$1" -O "$2"; else die "needs curl or wget"; fi ;;
+    http://*|https://*) if have curl; then curl -fsSL --proto-redir '=https' "$1" -o "$2"; elif have wget; then wget -q "$1" -O "$2"; else die "needs curl or wget"; fi ;;
     *) cp "$1" "$2" ;;
   esac
 }
 # For "can GitHub be reached at all": a short connect timeout, so a blocked host fails fast instead of hanging.
-probe() { if have curl; then curl -fsSL --connect-timeout 8 --max-time 30 "$1" -o "$2"; elif have wget; then wget -q -T 15 -t 1 "$1" -O "$2"; else die "needs curl or wget"; fi; }
+probe() { if have curl; then curl -fsSL --proto-redir '=https' --connect-timeout 8 --max-time 30 "$1" -o "$2"; elif have wget; then wget -q -T 15 -t 1 "$1" -O "$2"; else die "needs curl or wget"; fi; }
 # ver_lt A B: true when version A is older than B (both X.Y.Z, digits only).
 ver_lt() {
   a1=${1%%.*}; ar=${1#*.}; a2=${ar%%.*}; a3=${ar#*.}; b1=${2%%.*}; br=${2#*.}; b2=${br%%.*}; b3=${br#*.}
@@ -125,7 +126,7 @@ USE_MIRROR=""
 case "${ORCIE_MIRROR:-}" in automapal) USE_MIRROR=1 ;; "") ;; *) die "ORCIE_MIRROR can only be automapal" ;; esac
 # GitHub first, unless the mirror was asked for. If it doesn't answer and nobody chose another host, the mirror instead.
 if [ -z "$USE_MIRROR" ] && [ -z "${ORCIE_RELEASES:-}" ]; then
-  case "$VERSION" in *[!0-9.]*) die "not a version: $VERSION" ;; esac
+  [ -z "$VERSION" ] || is_ver "$VERSION" || die "not a version: $VERSION"
   if [ -z "$VERSION" ]; then probe "$RELEASES/latest/download/LATEST" "$tmp/latest" 2>/dev/null || USE_MIRROR=1
   else probe "$RELEASES/download/v$VERSION/orcie-$VERSION.tar.gz.sha256" "$tmp/sum" 2>/dev/null || USE_MIRROR=1; fi
   [ -z "$USE_MIRROR" ] || say "GitHub can't be reached from here; using the Orcie mirror ($MIRROR)."
@@ -156,7 +157,7 @@ else
     fetch "$RELEASES/latest/download/LATEST" "$tmp/latest" 2>/dev/null || die "couldn't find the newest version at $RELEASES (is it reachable without signing in?). Pass --version."
   fi
   [ -n "$VERSION" ] || VERSION="$(tr -d ' \r\n' < "$tmp/latest")"
-  case "$VERSION" in *[!0-9.]*|"") die "not a version: $VERSION" ;; esac
+  is_ver "$VERSION" || die "not a version: $VERSION"
   url="$RELEASES/download/v$VERSION/orcie-$VERSION.tar.gz"
   say "Downloading Orcie $VERSION ..."
   [ -s "$tmp/sum" ] || fetch "$url.sha256" "$tmp/sum" 2>/dev/null || die "couldn't get the checksum for $VERSION; nothing installed."
@@ -191,6 +192,48 @@ if [ "$KIND" = binary ]; then say "Using the single binary for $plat-$narch."
 else say "Using the package ($pkg_why). Note: the package is deprecated and will stop being made in a later release, which the release notes will name; see INSTALL.md."; fi
 mkdir -p "$DIR" "$BIN"
 
+# Node's Linux build needs libatomic, which minimal images leave out, and the single binary carries that Node, so it does too
+# (commander's #1106 run on plain ubuntu:24.04: "libatomic.so.1: cannot open shared object file"). Offers to install it with apt,
+# updating apt's lists first when they are empty (as in a fresh container). 0 when "$1 --version" runs. [automapal-orcie-be-4]
+runs_here() {
+  "$1" --version >/dev/null 2>&1 && return 0
+  if "$1" --version 2>&1 | grep -q libatomic && have apt-get; then
+    sudo=""; [ "$(id -u)" -eq 0 ] || { have sudo && sudo="sudo"; }
+    if ask "$2 needs libatomic1. Install it now? This runs: $sudo apt-get install -y libatomic1 (after $sudo apt-get update if apt can't find it)"; then
+      say "$2 needs libatomic1; installing it."
+      $sudo apt-get install -y libatomic1 || { $sudo apt-get update && $sudo apt-get install -y libatomic1; } || die "installing libatomic1 failed"
+    else die "$2 needs libatomic1. Re-run with | sudo sh -s -- --yes, or run apt-get install -y libatomic1."; fi
+  fi
+  "$1" --version >/dev/null 2>&1
+}
+
+# Why "$1" doesn't start, for the error: the loader's first line, plus, when it names a missing library, the package that has it
+# and the command that installs it here, or, for "version `GLIBC_x' not found", the glibc it needs. [automapal-orcie-be-4]
+lib_pkg() {
+  case "$1" in
+    libatomic.so*) deb=libatomic1 rpm=libatomic apk=libatomic ;;
+    libstdc++.so*) deb=libstdc++6 rpm=libstdc++ apk=libstdc++ ;;
+    libgcc_s.so*) deb=libgcc-s1 rpm=libgcc apk=libgcc ;;
+    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|ld-linux*) deb=libc6 rpm=glibc apk=gcompat ;;
+    *) return 1 ;;
+  esac
+  su=""; [ "$(id -u)" -eq 0 ] || { have sudo && su="sudo "; }
+  if have apt-get; then pkg=$deb; pm="${su}apt-get install -y $deb"
+  elif have dnf; then pkg=$rpm; pm="${su}dnf install -y $rpm"
+  elif have yum; then pkg=$rpm; pm="${su}yum install -y $rpm"
+  elif have apk; then pkg=$apk; pm="${su}apk add $apk"
+  else return 1; fi
+}
+cant_run() {
+  why="$("$1" --version 2>&1 | head -1)"; hint=""
+  lib="$(printf '%s\n' "$why" | sed -n 's/.*error while loading shared libraries: \([^:]*\):.*/\1/p')"
+  glibc="$(printf '%s\n' "$why" | sed -n 's/.*version .GLIBC_\([0-9.]*\). not found.*/\1/p')"
+  if [ -n "$lib" ] && lib_pkg "$lib"; then hint=" It needs $lib, which the $pkg package has: run $pm, then run this installer again."
+  elif [ -n "$lib" ]; then hint=" It needs $lib: install the package that has it, then run this installer again."
+  elif [ -n "$glibc" ]; then hint=" It needs glibc $glibc or newer, and this system's is older."; fi
+  printf '%s.%s' "${why:-it exited with no output}" "$hint"
+}
+
 # 2. Node.js
 node_ok() { "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' 2>/dev/null; }
 NODE_DIR=""
@@ -217,33 +260,44 @@ else
   [ -n "$want" ] && [ "$want" = "$(sha256_of "$tmp/node.tgz")" ] || die "the Node.js download didn't match its checksum; nothing installed."
   rm -rf "$DIR/node"; mkdir -p "$DIR/node"; tar -xzf "$tmp/node.tgz" -C "$DIR/node" --strip-components=1
   NODE_DIR="$DIR/node/bin"
-  # Node's Linux build needs libatomic, which minimal images leave out.
-  if ! "$NODE_DIR/node" -v >/dev/null 2>&1; then
-    if "$NODE_DIR/node" -v 2>&1 | grep -q libatomic && have apt-get; then
-      sudo=""; [ "$(id -u)" -eq 0 ] || { have sudo && sudo="sudo"; }
-      if ask "Node.js needs libatomic1. Install it now? This runs: $sudo apt-get install -y libatomic1"; then $sudo apt-get install -y libatomic1 || die "installing libatomic1 failed"; else die "Node.js needs libatomic1. Re-run with | sudo sh -s -- --yes, or run apt-get install -y libatomic1."; fi
-    fi
-    "$NODE_DIR/node" -v >/dev/null 2>&1 || die "Node.js doesn't run here: $("$NODE_DIR/node" -v 2>&1 | head -1)"
-  fi
+  runs_here "$NODE_DIR/node" "Node.js" || die "Node.js doesn't run here: $(cant_run "$NODE_DIR/node")"
 fi
 
 # 3. Docker
 if have docker && docker info >/dev/null 2>&1; then say "Docker: OK"
 elif [ "$plat" = linux ] && [ -r /etc/os-release ] && grep -qiE '^(ID|ID_LIKE)=.*(debian|ubuntu)' /etc/os-release; then
-  sudo=""; [ "$(id -u)" -eq 0 ] || { have sudo && sudo="sudo"; }
-  me=$(id -un 2>/dev/null || id -u)  # a uid with no passwd entry (containers) has no name
-  cmd="$sudo apt-get update && $sudo apt-get install -y docker.io && $sudo systemctl enable --now docker && $sudo usermod -aG docker $me"
+  sudo=""; grp=""
+  # #213 [automapal-orcie-be-2]: root needs no docker group, and usermod is in /usr/sbin, which a bare root PATH
+  # (`env -i PATH=/usr/bin:/bin`) lacks: it exited 127 there and the install died after Docker was in.
+  if [ "$(id -u)" -ne 0 ]; then
+    have sudo && sudo="sudo"
+    me=$(id -un 2>/dev/null || id -u)  # a uid with no passwd entry (containers) has no name
+    grp=" && $sudo usermod -aG docker $me"
+  fi
+  cmd="$sudo apt-get update && $sudo apt-get install -y docker.io && $sudo systemctl enable --now docker$grp"
   if [ -n "${ORCIE_SKIP_DOCKER:-}" ]; then say "Docker: skipped (ORCIE_SKIP_DOCKER)."
-  elif ask "Docker isn't running. Install the distro's docker.io now, and add $me to the docker group (members of the docker group can act as root)? This runs: $cmd"; then
+  elif ask "Docker isn't running. Install the distro's docker.io now${grp:+, and add $me to the docker group (members of the docker group can act as root)}? This runs: $cmd"; then
     sh -c "$cmd" || die "installing Docker failed; run the command above yourself, then this script again."
-    say "Docker installed. Log out and back in (or run 'newgrp docker') so your user can use it."
+    if [ -n "$grp" ]; then say "Docker installed. Log out and back in (or run 'newgrp docker') so your user can use it."; else say "Docker installed."; fi
   else say "Docker: not installed. Orcie needs it to run agents; install Docker, then run 'orcie setup'."; fi
 else say "Docker isn't running. Install Docker Engine (https://docs.docker.com/engine/install/), then run 'orcie setup'."; fi
 
 dest="$DIR/releases/$VERSION"; rm -rf "$dest.new"; mkdir -p "$dest.new"
 if [ "$KIND" = binary ]; then
   # The same layout as the package (RELEASE names the version, orcie runs it), so the launcher, upgrade and orcie.ts don't care which.
-  cp "$tmp/download" "$dest.new/orcie"; chmod 755 "$dest.new/orcie"; printf '%s\n' "$VERSION" > "$dest.new/RELEASE"
+  cp "$tmp/download" "$dest.new/orcie"; chmod 755 "$dest.new/orcie"
+  # Run here (not in $tmp, which may be noexec) before it replaces anything: a binary that can't start is never installed.
+  runs_here "$dest.new/orcie" "Orcie's single binary" || { why="$(cant_run "$dest.new/orcie")"; rm -rf "$dest.new"; die "the single binary doesn't run here: $why Nothing installed."; }
+  # RELEASE as the package has it: the version, then the commit the binary was built from. Orcie's buildId is both, and labels the
+  # agent images; with no commit `orcie setup` refuses the install as damaged (commander's #1106 run). The binary carries its own
+  # (`orcie --release`); one built before it did gives its short commit in --version. [automapal-orcie-be-4]
+  rel="$("$dest.new/orcie" --release 2>/dev/null || true)"
+  rc="$(printf '%s\n' "$rel" | sed -n 2p)"
+  if [ "$(printf '%s\n' "$rel" | sed -n 1p)" != "$VERSION" ] || ! printf '%s\n' "$rc" | grep -Eqx '[0-9a-f]{7,40}'; then
+    rc="$("$dest.new/orcie" --version 2>/dev/null | sed -n 's/.*(built from \([0-9a-f]\{7,40\}\)).*/\1/p' | head -1)"
+  fi
+  [ -n "$rc" ] || { rm -rf "$dest.new"; die "the single binary doesn't say which commit it was built from. Nothing installed."; }
+  printf '%s\n%s\n' "$VERSION" "$rc" > "$dest.new/RELEASE"
 else tar -xzf "$tmp/download" -C "$dest.new" --strip-components=1; fi
 [ -f "$dest.new/RELEASE" ] && [ -x "$dest.new/orcie" ] || die "that download isn't an Orcie release package."
 rm -rf "$dest"; mv "$dest.new" "$dest"

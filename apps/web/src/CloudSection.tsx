@@ -121,14 +121,16 @@ function useAvailability(name: string, check: ((n: string) => Promise<NameAvaila
   return answer && answer.name === name ? answer.a : undefined;
 }
 
-function NameField({ value, onChange, disabled, testId, availability, domain }: { domain: string; value: string; onChange: (v: string) => void; disabled: boolean; testId: string; availability: NameAvailability | undefined }) {
+function NameField({ value, onChange, disabled, testId, availability, domain, errorId }: { domain: string; value: string; onChange: (v: string) => void; disabled: boolean; testId: string; availability: NameAvailability | undefined;
+  /** #413 [automapal-orcie-fe-4]: the section's error line, when it is about this name: it describes the field and marks it invalid. */
+  errorId?: string | undefined }) {
   const tr = useT();
   const problem = nameProblem(value) ?? availabilityText(availability);
   return (
     <div className="cloud-name">
       <label htmlFor={testId}>{tr("settings.cloud.name.label")}</label>
       <input id={testId} data-testid={testId} value={value} disabled={disabled} maxLength={NAME_MAX} autoComplete="off" autoCapitalize="none" spellCheck={false}
-        inputMode="url" aria-describedby={`${testId}-hint`} aria-invalid={problem ? true : undefined}
+        inputMode="url" aria-describedby={errorId ? `${testId}-hint ${errorId}` : `${testId}-hint`} aria-invalid={problem || errorId ? true : undefined}
         onChange={(e) => onChange(e.target.value.trim().toLowerCase())} />
       <p className={problem ? "error" : "admin-sub"} id={`${testId}-hint`} data-testid={`${testId}-hint`}>{problem
         ?? (value ? <>{availability?.available ? `${tr("settings.cloud.name.free")} ` : null}{rich(tr("settings.cloud.name.address"), { address: <code>{`https://${value}.${domain}`}</code> })}</>
@@ -158,6 +160,12 @@ export function disconnectWhy(r: CloudDisconnectReason | undefined): string {
   }
 }
 const PENDING_KEY: TKey = "settings.cloud.pending";
+/** Where focus goes when the poll changes the view and focus fell to the page; the heading when none of these is there. */
+const VIEW_FOCUS: Record<string, string[]> = {
+  connect: ["cloud-lan-name", "cloud-connect"], waiting: ["cloud-approve"], "lan-waiting": ["cloud-lan-open"],
+  "lan-confirm": ["cloud-lan-code", "cloud-lan-confirm-yes", "cloud-lan-cancel"], pick: ["cloud-name"], "name-waiting": ["cloud-name-approve"],
+  named: ["cloud-name-approve"],
+};
 
 function tunnelText(s: CloudStatus): string {
   if (s.tunnel === "on") return t("settings.cloud.tunnel.on");
@@ -183,8 +191,15 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   lan?: boolean }) {
   const tr = useT();
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
+  const [fullAccount, setFullAccount] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ text: string; lanPower?: boolean } | undefined>(undefined);
+  // #413 [automapal-orcie-fe-4]: `on` lists the controls the error is about (the one focus goes back to, the field to fix): the
+  // error line describes them, so a screen reader that comes back hears why (the alert is read only once).
+  const [error, setError] = useState<{ text: string; lanPower?: boolean; on?: readonly string[] } | undefined>(undefined);
+  const errId = useId();
+  const tie = (testid: string, field = false) => error?.on?.includes(testid)
+    ? { "aria-describedby": errId, ...(field ? { "aria-invalid": true } : {}) } as const : {};
+  const errorFor = (testid: string) => (error?.on?.includes(testid) ? errId : undefined);
   // Set once the owner started connecting in this page: if the approve address goes away without a connection, say so.
   const [started, setStarted] = useState(false);
   // A random word-word-NN to start from (the name is public in the address); typing replaces it.
@@ -195,7 +210,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   const newSuggestion = useCallback(() => { setName(suggestCloudName()); setSuggested(true); }, []);
   // Bound once, so the debounced check isn't restarted on every render.
   const nameCheck = useCallback((n: string) => (api.nameAvailability ? api.nameAvailability(n) : Promise.resolve(undefined)), [api]);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"yes" | "failed" | undefined>(undefined);
   const [confirming, setConfirming] = useState(false);
   const [left, setLeft] = useState<"deleted" | "pending" | undefined>(undefined);
   // #269 [automapal-orcie-fe-3]: Connect, Disconnect, Cancel, Confirm and Claim each swap the view they sit in, and a button is
@@ -213,10 +228,10 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     focusAfter(to);
   };
   const cancelConfirm = () => { if (busy) return; setConfirming(false); focusAfter({ testid: "cloud-disconnect" }); };
-  const fail = useCallback((e: unknown, forName = false) => {
+  const fail = useCallback((e: unknown, forName = false, on?: readonly string[]) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     const code = e instanceof ApiError ? e.code : undefined;
-    setError({ text: forName ? nameRefusal(code) : refusal(e), lanPower: !forName && isLanPower(e) });
+    setError({ text: forName ? nameRefusal(code) : refusal(e), lanPower: !forName && isLanPower(e), ...(on ? { on } : {}) });
   }, [onSignedOut]);
   const load = useCallback(async () => { try { setS(await api.cloudStatus()); } catch (e) { fail(e); } }, [api, fail]);
   useEffect(() => { void load(); }, [load]);
@@ -240,6 +255,10 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   // #2779 [automapal-orcie-fe-2]: the home network's own link flow. The server holds it; this page shows the code, follows it while
   // the owner types it at the cloud, then asks the owner to confirm the account (with a fresh two-step code over plain http).
   const lanFlow = lan && api.lanLinkStart && api.lanLink ? api : undefined;
+  // #239 [automapal-orcie-fe]: without the LAN link calls, Sign in to link is blocked here. It stays focusable (aria-disabled)
+  // so the LanPowerNote it is described by is read; this ref makes a press while blocked do nothing.
+  const lanBlocked = Boolean(lan) && !lanFlow;
+  const lanBlockedRef = useRef(lanBlocked); lanBlockedRef.current = lanBlocked;
   const [link, setLink] = useState<LanLink | undefined>(undefined);
   const [twoStepCode, setTwoStepCode] = useState("");
   const [needsTwoStep, setNeedsTwoStep] = useState(false);
@@ -274,7 +293,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
 
   // #286 [automapal-orcie-fe-2]: a control that can get focus back stays focusable while busy (aria-disabled), so every action is checked here.
   async function connect() {
-    if (busy) return;
+    if (busy || lanBlockedRef.current) return;
     setBusy(true); setError(undefined); setNeedsTwoStep(false);
     try {
       if (lanFlow) {
@@ -292,7 +311,8 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     }
     catch (e) {
       // An older server has no LAN link: its home-network listener answers lan_owner_power, and refusal() shows those words.
-      fail(e, lanFlow !== undefined && e instanceof ApiError && (e.code ?? "").startsWith("name_"));
+      const forName = lanFlow !== undefined && e instanceof ApiError && (e.code ?? "").startsWith("name_");
+      fail(e, forName, forName ? ["cloud-connect", "cloud-lan-name"] : ["cloud-connect"]);
       focusAfter({ testid: "cloud-connect" });
     }
     finally { setBusy(false); }
@@ -306,10 +326,10 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
       const code = e instanceof ApiError ? e.code : undefined;
       if (code === "needs_two_step") { setNeedsTwoStep(true); focusFrom("cloud-lan-confirm-yes", { testid: "cloud-lan-cancel" }); }
       else if (code === "request_expired" || code === "not_ready") { setLink(undefined); setStarted(true); focusAfter({ testid: "cloud-connect" }); }
-      else if (code === "code_required") setError({ text: t("twofa.code.lead") });
+      else if (code === "code_required") setError({ text: t("twofa.code.lead"), on: ["cloud-lan-code", "cloud-lan-confirm-yes"] });
       // A wrong code leaves the approval waiting: the owner types it again.
-      else if (e instanceof ApiError && (e.status === 400 || e.status === 429 || code === "bad_code" || code === "too_many_attempts")) { setTwoStepCode(""); setError({ text: twoFactorErrorText(e) }); focusFrom("cloud-lan-confirm-yes", { testid: "cloud-lan-code" }); }
-      else { fail(e); focusAfter({ testid: "cloud-lan-confirm-yes" }); }
+      else if (e instanceof ApiError && (e.status === 400 || e.status === 429 || code === "bad_code" || code === "too_many_attempts")) { setTwoStepCode(""); setError({ text: twoFactorErrorText(e), on: ["cloud-lan-code"] }); focusFrom("cloud-lan-confirm-yes", { testid: "cloud-lan-code" }); }
+      else { fail(e, false, ["cloud-lan-confirm-yes"]); focusAfter({ testid: "cloud-lan-confirm-yes" }); }
     }
     finally { setBusy(false); }
   }
@@ -317,7 +337,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     if (busy) return;
     setBusy(true); setError(undefined); setNeedsTwoStep(false);
     try { await lanFlow?.lanLinkCancel?.(); setLink(undefined); setTwoStepCode(""); focusAfter({ testid: "cloud-connect" }); }
-    catch (e) { fail(e); focusAfter({ testid: "cloud-lan-cancel" }); }
+    catch (e) { fail(e, false, ["cloud-lan-cancel"]); focusAfter({ testid: "cloud-lan-cancel" }); }
     finally { setBusy(false); }
   }
   async function claim() {
@@ -327,14 +347,14 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
       const r = await api.cloudClaimName(name);
       // D99: the address shows only once GET /api/cloud says active, so an active answer reloads rather than trusting this reply.
       if (r.state === "active") { setName(""); await load(); focusAfter(HEADING); }
-      else if (r.state === "refused") { setError({ text: nameRefusal(r.code) }); focusFrom("cloud-name-claim", { testid: "cloud-name" }); }
+      else if (r.state === "refused") { setError({ text: nameRefusal(r.code), on: ["cloud-name"] }); focusFrom("cloud-name-claim", { testid: "cloud-name" }); }
       else { setS((o) => (o ? { ...o, nameState: "pending", pendingName: name, ...(r.approveUrl ? { nameApproveUrl: r.approveUrl } : {}) } : o)); focusAfter(r.approveUrl ? { testid: "cloud-name-approve" } : HEADING); }
     }
     catch (e) {
       // D99 (QA on 6e9f7bb2): 2fa_required means "verify your two-step code"; the app's two-step screen takes over and the name
       // stays typed, so no refusal line is left on screen after the owner verifies.
       if (e instanceof ApiError && e.code === "2fa_required") return;
-      fail(e, true);
+      fail(e, true, ["cloud-name"]);
       focusFrom("cloud-name-claim", { testid: "cloud-name" });
     }
     finally { setBusy(false); }
@@ -344,20 +364,37 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     if (!api.cloudSetAccess || busy || accessBusy.current) return;
     accessBusy.current = true; setBusy(true); setError(undefined);
     try { await api.cloudSetAccess(on); await load(); }
-    catch (e) { fail(e); }
+    catch (e) { fail(e, false, ["cloud-access"]); }
     finally { accessBusy.current = false; focusAfter({ testid: "cloud-access" }); setBusy(false); }
   }
   async function disconnect() {
     if (busy || !api.cloudDisconnect) return;
     setBusy(true); setError(undefined);
     try { const r = await api.cloudDisconnect(); setConfirming(false); setStarted(false); setLeft(r.cloud); await load(); focusAfter(HEADING); }
-    catch (e) { setConfirming(false); fail(e); focusAfter({ testid: "cloud-disconnect" }); }
+    catch (e) { setConfirming(false); fail(e, false, ["cloud-disconnect"]); focusAfter({ testid: "cloud-disconnect" }); }
     finally { setBusy(false); }
   }
   async function copy(text: string) {
-    try { await copyText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setCopied(false); }
+    // #413 [automapal-orcie-fe-4]: a copy that fails says so (it used to say nothing), in the same status line.
+    try { await copyText(text); setCopied("yes"); setTimeout(() => setCopied(undefined), 2000); } catch { setCopied("failed"); }
   }
 
+  // [automapal-orcie-frontend] The poll swaps the view by itself too (the approve done at the cloud, the code typed there, a name
+  // approved, a code run out), and the link or button that had focus goes with it. Where focus fell to the page, it goes to the
+  // new view's first control, or the heading. Focus the owner moved elsewhere is left alone.
+  const section = useRef<HTMLDivElement>(null);
+  const view = !s ? "" : s.registered ? (s.name ? `named:${s.nameState ?? ""}` : s.nameState === "pending" ? "name-waiting" : "pick")
+    : link?.state === "waiting" ? "lan-waiting" : link?.state === "confirm" ? "lan-confirm" : waiting ? "waiting" : "connect";
+  const lastView = useRef(view);
+  useEffect(() => {
+    if (lastView.current === view) return;
+    const was = lastView.current;
+    lastView.current = view;
+    const root = section.current, now = document.activeElement;
+    if (!root || was === "" || (now && now !== document.body && now.isConnected)) return;
+    const first = (VIEW_FOCUS[view.split(":")[0]!] ?? []).map((id) => root.querySelector<HTMLElement>(`[data-testid="${id}"]`)).find((el) => el && !el.matches(":disabled"));
+    (first ?? root.querySelector<HTMLElement>('[data-testid="cloud-heading"]'))?.focus();
+  }, [view]);
   const availability = useAvailability(name, nameCheck);
   // A suggestion the cloud says is taken is swapped for another by itself, a few times at most; a typed name never is.
   useEffect(() => {
@@ -371,11 +408,13 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
   // An older server sends no switch: its address is always open.
   const exposed = s.cloudAccess !== false;
   return (
-    <div className="pair-section" id="cloud-section" data-testid="cloud-section">
+    <div className="pair-section" id="cloud-section" data-testid="cloud-section" ref={section}>
       <h2 tabIndex={-1} data-testid="cloud-heading">{tr("settings.cloud.heading")}</h2>
       {s.registered ? (
         <>
-          {account ? <p data-testid="cloud-linked">{tr("settings.cloud.linked", { account: maskAccount(account) })}</p> : null}
+          {/* D84 step 3 [automapal-orcie-be]: the mask stays (D99); the owner can show the whole address to check for a look-alike. */}
+          {account ? <p data-testid="cloud-linked">{tr("settings.cloud.linked", { account: fullAccount ? account : maskAccount(account) })}{" "}
+            <button type="button" className="gs-link" data-testid="cloud-linked-show" aria-pressed={fullAccount} onClick={() => setFullAccount((v) => !v)}>{tr(fullAccount ? "settings.cloud.linked.hide" : "settings.cloud.linked.show")}</button></p> : null}
           <p data-testid="cloud-connected">{tr(s.signInReady ? "settings.cloud.connected.ready" : "settings.cloud.connected.notReady")}</p>
           <p className="admin-sub" data-testid="cloud-trust">{certCovers(s.cert) ? CLOUD_TEXT.encryptedTrust : CLOUD_TEXT.relayTrust}</p>
           {/* D99 Settings display (lead): the address shows whenever the server sends one. During a rename the old name still
@@ -386,13 +425,13 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
                 ? <a data-testid="cloud-address" href={s.address} target="_blank" rel="noopener noreferrer">{breakAtDots(s.address)}</a>
                 : <code data-testid="cloud-address">{breakAtDots(`https://${s.name}.${s.nameDomain ?? NAME_DOMAIN}`)}</code> })}
                 {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${s.nameDomain ?? NAME_DOMAIN}`)}>{tr("common.copy")}</button></p>
-              <p className={copied ? "admin-ok" : "sr-only"} role="status" data-testid="cloud-address-copied">{copied ? tr("common.copied") : ""}</p>
+              <p className={copied === "yes" ? "admin-ok" : copied === "failed" ? "error" : "sr-only"} role="status" data-testid="cloud-address-copied">{copied === "yes" ? tr("common.copied") : copied === "failed" ? tr("people.copyFailed") : ""}</p>
               <p className={s.tunnel === "error" ? "error" : "admin-sub"} role="status" data-testid="cloud-tunnel">{tunnelText(s)}</p>
               {api.cloudSetAccess ? (
                 <div data-testid="cloud-access-row" data-state={exposed ? "exposed" : "hidden"}>
                   {/* #670: one button, not a checkbox; the line under it says what visitors get, from the server's own switch. */}
                   <p className="admin-sub" role="status" data-testid="cloud-access-hint">{accessText(s, tr)}</p>
-                  <div className="row"><button type="button" className={exposed ? undefined : "primary"} data-testid="cloud-access" aria-disabled={busy} onClick={() => void setAccess(!exposed)}>{tr(exposed ? "settings.cloud.access.hide" : "settings.cloud.access.expose")}</button></div>
+                  <div className="row"><button type="button" className={exposed ? undefined : "primary"} data-testid="cloud-access" aria-disabled={busy} {...tie("cloud-access")} onClick={() => void setAccess(!exposed)}>{tr(exposed ? "settings.cloud.access.hide" : "settings.cloud.access.expose")}</button></div>
                 </div>
               ) : null}
               {/* D97(a) slice 3: one line for this Orcie's own certificate; none without one or without an active name. */}
@@ -420,7 +459,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
             <div data-testid="cloud-name-pick">
               <p>{tr("settings.cloud.pick")}</p>
               {s.nameState === "refused" && s.nameError ? <p className="error" role="alert" data-testid="cloud-name-refused">{nameRefusal(s.nameError)}</p> : null}
-              <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-name" availability={availability} domain={s.nameDomain ?? NAME_DOMAIN} />
+              <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-name" availability={availability} domain={s.nameDomain ?? NAME_DOMAIN} errorId={errorFor("cloud-name")} />
               <div className="cloud-suggest" data-testid="cloud-name-suggested">
                 <p className="admin-sub">{tr(suggested ? "settings.cloud.suggested" : "settings.cloud.suggestAsk")}</p>
                 <button type="button" data-testid="cloud-name-suggest" aria-disabled={busy} onClick={() => { if (busy) return; suggestTries.current = 0; newSuggestion(); }}>{tr(suggested ? "settings.cloud.another" : "settings.cloud.suggest")}</button>
@@ -440,7 +479,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
               </div>
             </div>
           ) : (
-            <div className="row cloud-disconnect-row"><button type="button" className="cloud-disconnect" data-testid="cloud-disconnect" aria-disabled={busy} onClick={() => { if (busy) return; setError(undefined); setConfirming(true); focusAfter({ testid: "cloud-disconnect-cancel" }); }}>{tr("settings.cloud.disconnect.open")}</button></div>
+            <div className="row cloud-disconnect-row"><button type="button" className="cloud-disconnect" data-testid="cloud-disconnect" aria-disabled={busy} {...tie("cloud-disconnect")} onClick={() => { if (busy) return; setError(undefined); setConfirming(true); focusAfter({ testid: "cloud-disconnect-cancel" }); }}>{tr("settings.cloud.disconnect.open")}</button></div>
           )) : null}
         </>
       ) : link?.state === "waiting" ? (
@@ -452,7 +491,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
           <p><a className="google-signin" data-testid="cloud-lan-open" href={link.linkUrl} target="_blank" rel="noopener noreferrer">{tr("settings.cloud.lan.open")}</a></p>
           <p className="cloud-approve-url" data-testid="cloud-lan-url">{breakAtDots(link.linkUrl)}</p>
           <p className="admin-sub">{tr("settings.cloud.lan.expires", { count: linkMinutes })}</p>
-          <div className="row"><button type="button" data-testid="cloud-lan-cancel" aria-disabled={busy} onClick={() => void cancelLink()}>{tr("common.cancel")}</button></div>
+          <div className="row"><button type="button" data-testid="cloud-lan-cancel" aria-disabled={busy} {...tie("cloud-lan-cancel")} onClick={() => void cancelLink()}>{tr("common.cancel")}</button></div>
         </div>
       ) : link?.state === "confirm" ? (
         <div data-testid="cloud-lan-confirm">
@@ -468,13 +507,13 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
             <>
               <p>{tr("settings.cloud.lan.codeLead")}</p>
               <input data-testid="cloud-lan-code" className="code-input" value={twoStepCode} onChange={(e) => setTwoStepCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
-                inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" aria-label={tr("twofa.code.label")} />
+                inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" aria-label={tr("twofa.code.label")} {...tie("cloud-lan-code", true)} />
             </>
           ) : null}
           <div className="row">
             {link.codeNeeded && (!link.twoStep || needsTwoStep) ? null
-              : <button type="button" className="primary" data-testid="cloud-lan-confirm-yes" disabled={link.codeNeeded && twoStepCode.length !== 6} aria-disabled={busy} onClick={() => void confirmLink()}>{tr(busy ? "settings.cloud.lan.confirming" : "settings.cloud.lan.confirmBtn")}</button>}
-            <button type="button" data-testid="cloud-lan-cancel" aria-disabled={busy} onClick={() => void cancelLink()}>{tr("common.cancel")}</button>
+              : <button type="button" className="primary" data-testid="cloud-lan-confirm-yes" disabled={link.codeNeeded && twoStepCode.length !== 6} aria-disabled={busy} {...tie("cloud-lan-confirm-yes")} onClick={() => void confirmLink()}>{tr(busy ? "settings.cloud.lan.confirming" : "settings.cloud.lan.confirmBtn")}</button>}
+            <button type="button" data-testid="cloud-lan-cancel" aria-disabled={busy} {...tie("cloud-lan-cancel")} onClick={() => void cancelLink()}>{tr("common.cancel")}</button>
           </div>
         </div>
       ) : waiting ? (
@@ -502,15 +541,15 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
             <>
               <p className="admin-sub" data-testid="cloud-connect-lan">{tr("settings.cloud.lanCode")}</p>
               <p className="admin-sub">{tr("settings.cloud.lan.name")}</p>
-              <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-lan-name" availability={availability} domain={s.nameDomain ?? NAME_DOMAIN} />
+              <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-lan-name" availability={availability} domain={s.nameDomain ?? NAME_DOMAIN} errorId={errorFor("cloud-lan-name")} />
             </>
           ) : null}
-          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={(lan && !lanFlow) || (lanFlow !== undefined && !nameOk)} aria-disabled={busy} aria-describedby={lan && !lanFlow ? "cloud-connect-lan" : undefined} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
+          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={lanFlow !== undefined && !nameOk} aria-disabled={busy || lanBlocked} aria-describedby={[lanBlocked ? "cloud-connect-lan" : "", errorFor("cloud-connect") ?? ""].filter(Boolean).join(" ") || undefined} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
           {/* #671: without the LAN link calls, right under the greyed-out button, why and what to do instead. */}
-          {lan && !lanFlow ? <LanPowerNote id="cloud-connect-lan" testId="cloud-connect-lan" /> : null}
+          {lanBlocked ? <LanPowerNote id="cloud-connect-lan" testId="cloud-connect-lan" /> : null}
         </>
       )}
-      {error?.lanPower ? <LanPowerNote testId="cloud-error" role="alert" /> : error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}</p> : null}
+      {error?.lanPower ? <LanPowerNote id={errId} testId="cloud-error" role="alert" /> : error ? <p className="error" role="alert" id={errId} data-testid="cloud-error">{error.text}</p> : null}
     </div>
   );
 }

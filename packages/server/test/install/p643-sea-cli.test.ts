@@ -3,21 +3,27 @@
 // the watchdog) pass `__entry <name>` to process.execPath when that is the binary. The binary itself is built and run by
 // tools/test-build-sea.sh; this checks the pieces that decide what it runs. Step 3: the server-install part (serverPlan), the web
 // UI it writes to a cache folder (webCacheDir, extractWeb) and host agents' hooks (`__hook`).
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { launcherFrom } from "../../src/cli/autostart.js";
 import { entryName, runningAsBinary, selfArgs } from "../../src/cli/self-spawn.js";
+import { imageContextOf, obtainImage, type Deps } from "../../src/cli/ops.js";
 
 const root = join(__dirname, "../../../..");
-type Facts = { env: Record<string, string | undefined>; uid: number; user: string; platform: string; home: string; exe: string; envFile: string | null; unitFile?: string | null };
+type Facts = { env: Record<string, string | undefined>; uid: number; user: string; platform: string; home: string; exe: string; envFile: string | null; unitFile?: string | null; isExe?: (p: string) => boolean };
 const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
-  plan(argv: string[]): { exit: number; version?: true; err?: string } | { entry: string; args: string[]; cli: boolean } | { hook: string; args: string[] };
+  plan(argv: string[]): { exit: number; version?: true; release?: true; err?: string } | { entry: string; args: string[]; cli: boolean } | { hook: string; args: string[] };
   serverPlan(argv: string[], f: Facts): any;
+  cacheDir(kind: string, env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
   webCacheDir(env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
-  extractWeb(dir: string, files: string[], read: (rel: string) => Buffer): string;
+  extractWeb(dir: string, files: string[], read: (rel: string) => Buffer, exec?: string[], intact?: (dir: string) => boolean, platform?: string): string;
+  openToOthers(st: { mode: number; uid: number; gid: number }, uid: number, gid: number, privateGroup?: boolean): boolean;
+  unsafeFolder(p: string, dir: string, st: { mode: number; uid: number; gid: number }, uid: number, platform: string): string;
+  imageHash(dir: string, files: string[], isExec: (f: string) => boolean): string;
+  imageIntact(dir: string, files: string[], hash: string): boolean;
   envLines(text: string): [string, string][];
   COMMANDS: string[];
   ENTRIES: string[];
@@ -63,6 +69,10 @@ describe("the binary's arguments (tools/sea-launcher.cjs plan)", () => {
   });
   it("prints the version", () => {
     for (const a of ["--version", "-v", "version"]) expect(plan([a])).toEqual({ exit: 0, version: true });
+  });
+  it("prints its RELEASE for --release, alone (#4857: install.sh writes it beside the binary) [automapal-orcie-be-4]", () => {
+    expect(plan(["--release"])).toEqual({ exit: 0, release: true });
+    expect(plan(["--release", "x"])).toMatchObject({ exit: 2 });
   });
   it("runs the CLI for its commands, from the binary's folder, with the whole argv", () => {
     expect(plan(["up"])).toEqual({ entry: "cli/orcie", args: ["up"], cli: true });
@@ -111,8 +121,15 @@ describe("the binary's server-install part (tools/sea-launcher.cjs serverPlan)",
   const envFile = "ORCIE_DATA_DIR=/var/lib/orcie/data\nORCIE_WORKSPACE=main\r\nORCIE_PORT=8080\nORCIE_SERVER_MODE=docker\nOTHER=x\nORCIE_PORT=9\n";
   const owner: Facts = { env: {}, uid: 1000, user: "ann", platform: "linux", home: "/home/ann", exe, envFile: null };
   const server = (o: Partial<Facts> = {}): Facts => ({ ...owner, envFile, ...o });
-  const svc = (L: string, ...args: string[]) => ["runuser", "-u", "orcie", "--", "env", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", `ORCIE_LAUNCHER=${L}`, L, ...args];
+  const svc = (L: string, ...args: string[]) => ["runuser", "-u", "orcie", "--", "env", "-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "-u", "XDG_CACHE_HOME", "-u", "XDG_DATA_HOME", "HOME=/var/lib/orcie", "XDG_CONFIG_HOME=/var/lib/orcie/config", `ORCIE_LAUNCHER=${L}`, L, ...args];
 
+  // [automapal-orcie-be-3] #191 QA-1 part 2: runuser keeps root's XDG_CACHE_HOME (sudo -E, a root shell); the orcie user's launcher
+  // would unpack the web UI and image files into root's cache, which it can't write.
+  it("drops root's XDG cache and data folders when it runs a command as the service user", () => {
+    const argv = serverPlan(["status"], server({ uid: 0, user: "root", env: { XDG_CACHE_HOME: "/root/.cache", XDG_DATA_HOME: "/root/.local/share" } })).exec;
+    expect(argv.slice(0, argv.indexOf("HOME=/var/lib/orcie")).join(" ")).toContain("-u XDG_CACHE_HOME -u XDG_DATA_HOME");
+    expect(argv.some((a: string) => a.startsWith("XDG_CACHE_HOME=") || a.startsWith("XDG_DATA_HOME="))).toBe(false);
+  });
   it("reads an env file's KEY=value lines in order", () => {
     expect(envLines("A=1\r\n# c\nB=x=y\n\nC=\n")).toEqual([["A", "1"], ["B", "x=y"], ["C", ""]]);
   });
@@ -152,6 +169,16 @@ describe("the binary's server-install part (tools/sea-launcher.cjs serverPlan)",
     }
     // no unit yet: the caller's PATH
     expect(argv(serverPlan(["status"], { ...root, unitFile: null }))).toContain(`PATH=${sudo}`);
+  });
+  it("#213 gap 3 [automapal-orcie-be-2]: with a bare root PATH, runuser runs by its full path (this PATH, the unit's, /usr/sbin, /sbin)", () => {
+    const unitFile = `[Service]\nEnvironment="PATH=/opt/sbin:/usr/bin"\n`;
+    const root = (PATH: string, have: string[], u: string | null = unitFile) => server({ uid: 0, user: "root", env: { PATH }, unitFile: u, isExe: (p) => have.includes(p) });
+    expect(serverPlan(["status"], root("/usr/bin:/bin", ["/usr/sbin/runuser"])).exec[0]).toBe("/usr/sbin/runuser");
+    expect(serverPlan(["status"], root("/usr/bin:/bin", ["/usr/sbin/runuser", "/opt/sbin/runuser"])).exec[0]).toBe("/opt/sbin/runuser"); // the unit's first
+    expect(serverPlan(["status"], root("/x/bin:/bin", ["/x/bin/runuser", "/opt/sbin/runuser"])).exec[0]).toBe("/x/bin/runuser"); // this PATH first
+    expect(serverPlan(["status"], root("/usr/bin:/bin", ["/sbin/runuser"], null)).exec[0]).toBe("/sbin/runuser"); // no unit yet
+    expect(serverPlan(["restart"], root("/usr/bin:/bin", ["/sbin/runuser"])).steps[1].argv[0]).toBe("/sbin/runuser");
+    expect(serverPlan(["status"], root("/usr/bin:/bin", [])).exec[0]).toBe("runuser"); // nowhere: the bare name
   });
   it("down, up and restart go through systemd, as root", () => {
     const root = server({ uid: 0, user: "root" });
@@ -236,5 +263,206 @@ describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, ext
     }
     expect(existsSync(join(base, "x"))).toBe(false);
     expect(readdirSync(base)).toEqual([]);
+  });
+  // #191 QA-1 [automapal-orcie-be]: another user's folder, through a link or a folder anyone may write, is never served.
+  it("refuses a folder that is a link, complete or not, and leaves what it points at", () => {
+    const base = tmp(), theirs = join(base, "theirs");
+    mkdirSync(theirs); writeFileSync(join(theirs, "index.html"), "theirs"); writeFileSync(join(theirs, ".complete"), "");
+    symlinkSync(theirs, join(base, "h5"));
+    expect(() => sea.extractWeb(join(base, "h5"), Object.keys(files), read)).toThrow(/h5 is a link/);
+    rmSync(join(theirs, ".complete"));
+    expect(() => sea.extractWeb(join(base, "h5"), Object.keys(files), read)).toThrow(/h5 is a link/);
+    expect(readFileSync(join(theirs, "index.html"), "utf8")).toBe("theirs");
+    expect(readdirSync(base).sort()).toEqual(["h5", "theirs"]);
+  });
+  it("refuses a folder anywhere on its path that others may write, unless it is sticky (as /tmp is)", () => {
+    const base = tmp(), open = join(base, "open"), dir = join(open, "web", "h6");
+    mkdirSync(open);
+    for (const mode of [0o777, 0o757]) {
+      chmodSync(open, mode);
+      expect(() => sea.extractWeb(dir, Object.keys(files), read)).toThrow(new RegExp(`${open} is writable by other users`));
+      expect(existsSync(join(open, "web"))).toBe(false);
+    }
+    chmodSync(open, 0o1777); // sticky: others can't rename or remove what this user made there
+    expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+    // complete already, but its own folder or one above was opened up since: refused too
+    chmodSync(join(open, "web"), 0o777);
+    expect(() => sea.extractWeb(dir, Object.keys(files), read)).toThrow(/web is writable by other users/);
+    chmodSync(join(open, "web"), 0o700); chmodSync(dir, 0o722);
+    expect(() => sea.extractWeb(dir, Object.keys(files), read)).toThrow(/h6 is writable by other users/);
+    chmodSync(dir, 0o700);
+    expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+  });
+  // #191 QA-1 [automapal-orcie-be]: with umask 002 (a user's own group), ~/.cache is 775; orcie must still start there.
+  it("allows a folder its group may write when it is this user's, in this user's own group (~/.cache at 775)", () => {
+    const home = tmp(), cache = join(home, ".cache"), dir = join(cache, "orcie", "web", "h7");
+    mkdirSync(cache); chmodSync(home, 0o775); chmodSync(cache, 0o775);
+    // the Linux rule, whatever this test runs on: on a Mac the same folder is refused (the test below) [automapal-orcie-be]
+    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux")).toBe(dir);
+    expect(readFileSync(join(dir, "index.html"), "utf8")).toBe(files["index.html"]);
+    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux")).toBe(dir);
+  });
+  // #5279 [automapal-orcie-be]: a link above the folder (~/.cache into a folder anyone may write) is followed, and the folders on
+  // its real path are checked too.
+  it("refuses a folder whose path goes, through a link above it, into a folder others may write", () => {
+    const base = tmp(), shared = join(base, "shared"), home = join(base, "home"), dir = join(home, ".cache", "orcie", "web", "h8");
+    mkdirSync(join(shared, "cache"), { recursive: true }); mkdirSync(home);
+    chmodSync(shared, 0o777); chmodSync(join(shared, "cache"), 0o700);
+    symlinkSync(join(shared, "cache"), join(home, ".cache"));
+    expect(() => sea.extractWeb(dir, Object.keys(files), read)).toThrow(new RegExp(`${shared} is writable by other users`));
+    expect(readdirSync(join(shared, "cache"))).toEqual([]);
+    chmodSync(shared, 0o755); // the same link into a folder only this user may write is fine
+    expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
+  });
+  // #5279 [automapal-orcie-be]: on a Mac the user's group is staff, every user's, so a 775 ~/.cache is open to all of them.
+  it("refuses any group-writable folder on a Mac, where the user's group (staff) is every user's", () => {
+    const home = tmp(), cache = join(home, ".cache"), dir = join(cache, "orcie", "web", "h9");
+    mkdirSync(cache); chmodSync(cache, 0o775);
+    expect(() => sea.extractWeb(dir, Object.keys(files), read, [], undefined, "darwin")).toThrow(new RegExp(`${cache} is writable by other users`));
+    expect(existsSync(join(cache, "orcie"))).toBe(false);
+    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux")).toBe(dir);
+    expect(sea.openToOthers({ mode: 0o40775, uid: 501, gid: 20 }, 501, 20, false)).toBe(true);
+    expect(sea.openToOthers({ mode: 0o40755, uid: 501, gid: 20 }, 501, 20, false)).toBe(false);
+    expect(sea.openToOthers({ mode: 0o41777, uid: 0, gid: 0 }, 501, 20, false)).toBe(false);
+  });
+  it("still refuses a group-writable folder of another owner or another group (openToOthers)", () => {
+    const me = 501, mine = 20;
+    expect(sea.openToOthers({ mode: 0o40775, uid: me, gid: mine }, me, mine)).toBe(false);
+    expect(sea.openToOthers({ mode: 0o40775, uid: me, gid: 100 }, me, mine)).toBe(true); // a shared group (users)
+    expect(sea.openToOthers({ mode: 0o40775, uid: 0, gid: mine }, me, mine)).toBe(true); // someone else's folder
+    expect(sea.openToOthers({ mode: 0o40777, uid: me, gid: mine }, me, mine)).toBe(true); // others may write
+    expect(sea.openToOthers({ mode: 0o40757, uid: me, gid: mine }, me, mine)).toBe(true);
+    expect(sea.openToOthers({ mode: 0o41777, uid: 0, gid: 0 }, me, mine)).toBe(false); // sticky, as /tmp
+    expect(sea.openToOthers({ mode: 0o40755, uid: 0, gid: 0 }, me, mine)).toBe(false);
+  });
+  // [automapal-orcie-be-3] #191 QA-1 part 2: another user's folder above the cache is theirs to rename, whatever its mode; sticky
+  // guards nothing from the sticky folder's own owner.
+  it("refuses a folder another (non-root) user owns, even read-only to them or sticky (openToOthers)", () => {
+    const me = 501, mine = 20, alice = 1000;
+    expect(sea.openToOthers({ mode: 0o40755, uid: alice, gid: alice }, me, mine)).toBe(true);
+    expect(sea.openToOthers({ mode: 0o40700, uid: alice, gid: mine }, me, mine)).toBe(true);
+    expect(sea.openToOthers({ mode: 0o41777, uid: alice, gid: alice }, me, mine)).toBe(true); // alice's sticky folder: alice may swap
+    expect(sea.openToOthers({ mode: 0o41777, uid: me, gid: mine }, me, mine)).toBe(false); // this user's own sticky folder
+    expect(sea.openToOthers({ mode: 0o40755, uid: me, gid: 100 }, me, mine)).toBe(false);
+    expect(sea.openToOthers({ mode: 0o40755, uid: alice, gid: alice }, -1, -1)).toBe(false); // no uids (Windows): mode bits only
+  });
+  // [automapal-orcie-be-3] #191 QA-1 part 2 (lead's 1278 review): chmod can't fix another user's folder; say whose it is and what helps.
+  it("says a folder above belongs to another user, with advice for the platform, and keeps chmod for an open one (unsafeFolder)", () => {
+    const me = 501, alice = 1000, dir = "/Users/ann/Library/Caches/automapal-orcie/web/h1";
+    const theirs = { mode: 0o40755, uid: alice, gid: alice };
+    expect(sea.unsafeFolder("/Users/ann", dir, theirs, me, "darwin")).toBe(`/Users/ann belongs to another user, so ${dir} can't be trusted; run Orcie as that user, or with sudo -H`);
+    const linux = sea.unsafeFolder("/home/ann", "/home/ann/.cache/automapal-orcie/web/h1", theirs, me, "linux");
+    expect(linux).toMatch(/^\/home\/ann belongs to another user, .* run Orcie as that user, or with XDG_CACHE_HOME set to a folder of your own$/);
+    expect(linux).not.toMatch(/chmod/);
+    expect(sea.unsafeFolder("/srv/c", "/srv/c/x", { mode: 0o40777, uid: me, gid: 20 }, me, "linux")).toBe("/srv/c is writable by other users, so /srv/c/x can't be trusted; run chmod go-w /srv/c");
+    expect(sea.unsafeFolder("/srv/c", "/srv/c/x", { mode: 0o40777, uid: 0, gid: 0 }, me, "darwin")).toMatch(/writable by other users.*chmod go-w/); // root's: chmod helps
+  });
+});
+
+// #643 [automapal-orcie-be-4]: a binary install has no checkout, so `docker build -f packages/agent/Dockerfile .` had no packages/
+// to build from (commander's #1128 run). The binary carries the build files (tools/sea-image-context.cjs) and builds there.
+describe("the image build files the binary carries (tools/sea-image-context.cjs)", () => {
+  const ctx = createRequire(__filename)(join(root, "tools/sea-image-context.cjs")) as {
+    DOCKERFILES: string[];
+    copySources(text: string): string[];
+    ignoredBy(text: string): (rel: string) => boolean;
+    imageContextFiles(root: string): { files: string[]; exec: string[] };
+  };
+  const { files, exec } = ctx.imageContextFiles(root);
+  const dirs: string[] = [];
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  const tmp = () => { const d = mkdtempSync(join(process.env["TMPDIR"] || tmpdir(), "p643-img-")); dirs.push(d); return d; };
+
+  it("reads a Dockerfile's context sources, not a stage's", () => {
+    expect(ctx.copySources("FROM x AS b\nCOPY --chown=a:b ./tools/a.sh tools/b.sh /opt/\nCOPY --from=b /x /y\nADD pkg/ \\\n  /p\nRUN cp a b\n")).toEqual(["tools/a.sh", "tools/b.sh", "pkg"]);
+    expect(() => ctx.copySources('COPY ["a", "/b"]\n')).toThrow(/JSON form/);
+    expect(() => ctx.copySources("COPY src/*.ts /b\n")).toThrow(/pattern/);
+  });
+  it("leaves out what .dockerignore does", () => {
+    const ig = ctx.ignoredBy("**/node_modules\n# c\n.git\napps/\n");
+    expect(ig("packages/agent/node_modules/x")).toBe(true);
+    expect(ig(".git/HEAD")).toBe(true);
+    expect(ig("apps/web/x")).toBe(true);
+    expect(ig("packages/agent/src/a.ts")).toBe(false);
+    expect(() => ctx.ignoredBy("!keep\n")).toThrow();
+  });
+  it("carries every file each Dockerfile copies from the context, and the Dockerfiles", () => {
+    for (const f of ctx.DOCKERFILES) {
+      expect(files).toContain(f);
+      for (const s of ctx.copySources(readFileSync(join(root, f), "utf8"))) expect(files.some((x) => x === s || x.startsWith(`${s}/`)), `${f}: ${s}`).toBe(true);
+    }
+    for (const f of ["tsconfig.base.json", "tools/versions.env", "packages/agent/package.json", "packages/agent/bin/watch-video", "packages/browser/chromium-policy.json", ".dockerignore"]) expect(files).toContain(f);
+    expect(files.some((f) => f.includes("node_modules/") || f.startsWith("apps/") || f.includes("/dist/"))).toBe(false);
+    expect(files).toEqual([...files].sort());
+  });
+  it("keeps the exec bits a COPY keeps (watch-video runs as it is copied)", () => {
+    expect(exec).toContain("packages/agent/bin/watch-video");
+    for (const f of exec) expect(statSync(join(root, f)).mode & 0o111, f).not.toBe(0);
+    expect(exec).not.toContain("packages/agent/Dockerfile");
+  });
+  it("is written to its own cache folder, runnable files runnable", () => {
+    expect(sea.cacheDir("image", {}, "linux", "/home/ann", "h")).toBe("/home/ann/.cache/automapal-orcie/image/h");
+    expect(sea.webCacheDir({}, "linux", "/home/ann", "h")).toBe(sea.cacheDir("web", {}, "linux", "/home/ann", "h"));
+    const dir = join(tmp(), "image", "h");
+    sea.extractWeb(dir, files, (rel) => readFileSync(join(root, rel)), exec);
+    expect(statSync(join(dir, "packages/agent/bin/watch-video")).mode & 0o777).toBe(0o755);
+    expect(statSync(join(dir, "packages/agent/Dockerfile")).mode & 0o111).toBe(0);
+    expect(readFileSync(join(dir, "packages/agent/Dockerfile"), "utf8")).toBe(readFileSync(join(root, "packages/agent/Dockerfile"), "utf8"));
+  });
+  // [automapal-orcie-be-3] #1188 QA note 1: a cached copy is re-hashed against this build's before it is built from.
+  it("is written again when the cached copy is no longer this build's (edited, a file added or made runnable, a link)", () => {
+    const hash = sea.imageHash(root, files, (f) => exec.includes(f));
+    const fromRoot = (rel: string) => readFileSync(join(root, rel));
+    const intact = (d: string) => sea.imageIntact(d, files, hash);
+    const dockerfile = "packages/agent/Dockerfile";
+    const tampers: [string, (d: string) => void, (d: string) => void][] = [
+      ["edited", (d) => writeFileSync(join(d, dockerfile), "FROM evil\n"), (d) => expect(readFileSync(join(d, dockerfile), "utf8")).toBe(fromRoot(dockerfile).toString("utf8"))],
+      ["a file added", (d) => writeFileSync(join(d, "packages/agent/bin/extra"), "x"), (d) => expect(existsSync(join(d, "packages/agent/bin/extra"))).toBe(false)],
+      ["made runnable", (d) => chmodSync(join(d, dockerfile), 0o755), (d) => expect(statSync(join(d, dockerfile)).mode & 0o111).toBe(0)],
+      ["a link", (d) => { rmSync(join(d, dockerfile)); symlinkSync(join(root, dockerfile), join(d, dockerfile)); }, (d) => expect(lstatSync(join(d, dockerfile)).isSymbolicLink()).toBe(false)],
+    ];
+    for (const [what, tamper, check] of tampers) {
+      const dir = join(tmp(), "image", hash);
+      sea.extractWeb(dir, files, fromRoot, exec, intact);
+      expect(intact(dir), what).toBe(true);
+      let reads = 0;
+      sea.extractWeb(dir, files, (r) => { reads++; return fromRoot(r); }, exec, intact);
+      expect(reads, `${what}: an intact copy is used as it is`).toBe(0);
+      tamper(dir);
+      expect(intact(dir), what).toBe(false);
+      expect(sea.extractWeb(dir, files, fromRoot, exec, intact)).toBe(dir);
+      check(dir);
+      expect(intact(dir), `${what}: written again`).toBe(true);
+    }
+  });
+  it("hashes as tools/build-sea.sh's image-index.json does (it calls imageHash)", () => {
+    expect(readFileSync(join(root, "tools/build-sea.sh"), "utf8")).toContain('require(path.resolve("tools/sea-launcher.cjs")).imageHash(".", files, (f) => exec.includes(f))');
+    expect(sea.imageHash(root, ["tsconfig.base.json"], () => false)).toMatch(/^[0-9a-f]{16}$/);
+    expect(sea.imageHash(root, ["tsconfig.base.json"], () => true)).not.toBe(sea.imageHash(root, ["tsconfig.base.json"], () => false));
+  });
+  it("is where setup and the server build, when the binary names it", () => {
+    const has = (p: string) => p === "/c/packages/agent/Dockerfile";
+    expect(imageContextOf({ ORCIE_IMAGE_CONTEXT: "/c" }, "/r", has)).toBe("/c");
+    expect(imageContextOf({ ORCIE_IMAGE_CONTEXT: "/gone" }, "/r", has)).toBe("/r");
+    expect(imageContextOf({}, "/r", has)).toBe("/r");
+  });
+  // [automapal-orcie-be-3] #1188 QA note 2: an ORCIE_IMAGE_CONTEXT without the Dockerfile is named, not root.
+  it("obtainImage, in the binary, names an ORCIE_IMAGE_CONTEXT that has no Dockerfile", async () => {
+    const logs: string[] = [];
+    const set = join(tmp(), "no-dockerfile");
+    mkdirSync(set);
+    const d = { root: set + "-root", bundled: true, imageContext: set + "-root", imageContextSet: set, log: (l: string) => logs.push(l), run: async () => ({ code: 1, stdout: "", stderr: "" }) } as unknown as Deps;
+    expect(await obtainImage(d, "packages/agent/Dockerfile", "t", [])).toEqual({ ok: false, how: "failed" });
+    expect(logs[0]).toContain(`ORCIE_IMAGE_CONTEXT is ${set}, which has no packages/agent/Dockerfile`);
+    logs.length = 0;
+    await obtainImage({ ...d, imageContextSet: undefined } as unknown as Deps, "packages/agent/Dockerfile", "t", []);
+    expect(logs.join("\n")).not.toContain("ORCIE_IMAGE_CONTEXT is");
+  });
+  it("obtainImage builds in it, and in root without one", async () => {
+    const cwds: (string | undefined)[] = [];
+    const d = (o: Partial<Deps>) => ({ root: "/r", log: () => {}, run: async (_c: string, _a: readonly string[], opt?: { cwd?: string }) => { cwds.push(opt?.cwd); return { code: 0, stdout: "", stderr: "" }; }, ...o }) as unknown as Deps;
+    expect(await obtainImage(d({ imageContext: "/c" }), "packages/agent/Dockerfile", "t", [])).toEqual({ ok: true, how: "built" });
+    await obtainImage(d({}), "packages/agent/Dockerfile", "t", []);
+    expect(cwds).toEqual(["/c", "/r"]);
   });
 });

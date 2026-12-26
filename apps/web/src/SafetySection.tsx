@@ -34,6 +34,12 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
   // and Escape closes it, giving focus back to the switch as Cancel does.
   const noRef = useRef<HTMLButtonElement>(null);
   const riskId = useId();
+  // #435 [automapal-orcie-fe-4]: the switch is named by its label alone and described by its state and the default line (and
+  // the first-owner line); a save is said in a status that is in the page as soon as the switch is; a failed save's alert describes the
+  // control that was pressed (the switch, or Turn on in the confirm).
+  const uid = useId();
+  const labelId = `${uid}-label`, stateId = `${uid}-state`, defaultId = `${uid}-default`, ownerId = `${uid}-owner`, noteId = `${uid}-note`;
+  const [saving, setSaving] = useState<string | undefined>(undefined);
   useEffect(() => { if (confirming) noRef.current?.focus(); }, [confirming]);
   const cancel = () => { if (!busyRef.current) closeConfirm(); };
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -53,49 +59,52 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
 
   async function set(on: boolean) {
     if (busyRef.current) return;
-    busyRef.current = true; setBusy(true); setNote(undefined);
+    busyRef.current = true; setBusy(true); setNote(undefined); setSaving(on ? t("settings.safety.turningOn") : t("settings.safety.turningOff"));
     try {
       const v = await api.setSafety(on);
       setRelaxed(v.relaxed); setSince(v.since); if (confirming) closeConfirm();
       setNote({ ok: true, text: v.relaxed ? SAFETY_TEXT.on : SAFETY_TEXT.off });
     } catch (e) { fail(e); }
-    finally { busyRef.current = false; setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); setSaving(undefined); }
   }
 
+  const failed = note !== undefined && !note.ok;
   return (
     <>
       {relaxed === null ? <p role="status">{tr("common.loading")}</p> : relaxed === undefined ? <p className="admin-sub" data-testid="safety-unavailable">{SAFETY_TEXT.unavailable}</p> : (
         <div data-testid="safety-section">
+          <p className="sr-only" role="status" data-testid="safety-said">{saving ?? ""}</p>
           <label className="sudo-label">
             <span className="sudo-text">
-              <strong>{SAFETY_TEXT.label}</strong>
-              <span className={relaxed ? "provider-state warn" : "provider-state todo"} data-testid="safety-state">{relaxed ? (since ? tr("settings.safety.state.since", { date: formatDate(since, { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
+              <strong id={labelId}>{SAFETY_TEXT.label}</strong>
+              <span className={relaxed ? "provider-state warn" : "provider-state todo"} data-testid="safety-state" id={stateId}>{relaxed ? (since ? tr("settings.safety.state.since", { date: formatDate(since, { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
             </span>
             <input type="checkbox" role="switch" className="switch" data-testid="safety-relaxed" ref={switchRef} checked={relaxed}
+              aria-labelledby={labelId} aria-describedby={[stateId, readOnly ? ownerId : "", defaultId, failed && !confirming ? noteId : ""].filter(Boolean).join(" ")}
               // #858: aria-disabled while saving, so the switch keeps keyboard focus; disabled only for an owner who can't change it.
               disabled={readOnly} aria-disabled={busy}
               onChange={(e) => { if (busyRef.current) return; setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
           </label>
-          {readOnly ? <p className="admin-sub" data-testid="safety-first-owner">{tr("settings.safety.firstOwner")}</p> : null}
-          <p className="admin-sub">{tr("settings.safety.default")}</p>
+          {readOnly ? <p className="admin-sub" data-testid="safety-first-owner" id={ownerId}>{tr("settings.safety.firstOwner")}</p> : null}
+          <p className="admin-sub" id={defaultId}>{tr("settings.safety.default")}</p>
           {/* D104 (owner): a guest agent's turns in a shared room follow its own Orcie's relaxed mode. */}
           <p className="admin-sub" data-testid="safety-shared">{SAFETY_TEXT.shared}</p>
           {confirming ? (
-            <div className="confirm-card" data-testid="safety-confirm" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } }}>
+            <div className="confirm-card" data-testid="safety-confirm" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); cancel(); } }}>
               {/* #298 [automapal-orcie-fe-3]: the alert is the words only; a live region around the buttons reads them out too. */}
               <div className="confirm-text" role="alert" data-testid="safety-confirm-text">
                 <p id={riskId}>{SAFETY_TEXT.risk}</p>
                 <p data-testid="safety-confirm-shared">{SAFETY_TEXT.shared}</p>
               </div>
               <div className="row">
-                <button type="button" className="danger" data-testid="safety-confirm-yes" aria-describedby={riskId} aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.safety.turnOn")}</button>
+                <button type="button" className="danger" data-testid="safety-confirm-yes" aria-describedby={failed ? `${riskId} ${noteId}` : riskId} aria-disabled={busy} onClick={() => void set(true)}>{tr("settings.safety.turnOn")}</button>
                 <button type="button" data-testid="safety-confirm-no" ref={noRef} aria-describedby={riskId} aria-disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
               </div>
             </div>
           ) : null}
         </div>
       )}
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="safety-note">{note.text}</p> : null}
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="safety-note" id={noteId}>{note.text}</p> : null}
       <HostAgentsSection api={api} onSignedOut={onSignedOut} readOnly={readOnly} />
       {"connectAgent" in api ? <ConnectedAgentsSection api={api as never} onSignedOut={onSignedOut} readOnly={readOnly} /> : null}
     </>

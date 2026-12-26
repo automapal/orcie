@@ -33,6 +33,16 @@ v="$(head -1 RELEASE)"
   echo "# target=$ORCIE_SEA_TARGET"; echo "# sea-node=$("$ORCIE_SEA_NODE" -v)"; echo "# target-node=$(head -1 "$ORCIE_SEA_TARGET_NODE")"
   echo "# dist=$ORCIE_SEA_DIST"; echo "# web=$ORCIE_SEA_WEB"; echo "# release=$(tr '\\n' ' ' < RELEASE)"; } > "$1/orcie-server-$ORCIE_SEA_TARGET"
 `;
+/** curl -fsSL [--proto P] -o OUT URL for file:// URLs only, as curl -f fails on a missing file; anything else is refused. [automapal-orcie-be-3] */
+const FAKE_CURL = (log: string) => `#!/bin/sh
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o|--proto) [ "$1" = -o ] && out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+case "$url" in file://*) ;; *) echo "fake curl: no network in this test: $url" >&2; exit 7 ;; esac
+echo "$url" >> "${log}"
+f="\${url#file://}"
+[ -f "$f" ] || { echo "curl: (37) Couldn't open file $f" >&2; exit 37; }
+if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
+`;
 const STEP1 = "#!/bin/sh\n# step 1: the host's server only\nmkdir -p \"$1\"; echo server > \"$1/orcie-server-linux-x64\"\n";
 
 function setup(buildSea = STUB, host = HOST) {
@@ -59,11 +69,23 @@ function setup(buildSea = STUB, host = HOST) {
   mkdirSync(fb);
   writeFileSync(join(fb, "uname"), `#!/bin/sh\ncase "$1" in -s) echo ${os === "darwin" ? "Darwin" : "Linux"} ;; -m) echo ${arch === "arm64" ? "arm64" : "x86_64"} ;; esac\n`, { mode: 0o755 });
   writeFileSync(join(fb, "codesign"), `#!/bin/sh\necho "$*" >> "${join(d, "codesign.log")}"\ncase "$*" in *"\${CODESIGN_FAILS:-^}") echo "code object is not signed at all" >&2; exit 1 ;; esac\n`, { mode: 0o755 });
+  // [automapal-orcie-be-3] and a curl that only copies file:// URLs, logging each, so the host's curl is never used: on a host
+  // without network its curl may be a shim that can't read file:// either ("curl shim: fetch failed", lead on #5063).
+  writeFileSync(join(fb, "curl"), FAKE_CURL(join(d, "curl.log")), { mode: 0o755 });
   const path = `${fb}:${process.env.PATH ?? ""}`;
   const go = (env: Record<string, string> = {}) => run("sh", [join(src, "tools/release-binaries.sh"), V, COMMIT, pkg, join(d, "bin")],
     { env: { ...process.env, PATH: path, ORCIE_NODE_DIST: `file://${join(d, "node")}`, ...env } });
-  return { d, src, pkg, nd, out: join(d, "bin"), go, codesignLog: join(d, "codesign.log") };
+  return { d, src, pkg, nd, out: join(d, "bin"), go, codesignLog: join(d, "codesign.log"), curlLog: join(d, "curl.log") };
 }
+
+/** release-brew's lines that build bin_note from bin_files: from `bin_names=""` to the `bin_note=` line. [automapal-orcie-be-2] */
+const noteBlock = (rb: string) => {
+  const lines = rb.split("\n"), to = lines.findIndex((l) => l.startsWith("bin_note="));
+  const from = lines.findIndex((l) => l === 'bin_names=""');
+  expect(from, "bin_names before bin_note").toBeGreaterThanOrEqual(0);
+  expect(to).toBeGreaterThan(from);
+  return lines.slice(from, to + 1).join("\n");
+};
 
 describe("#643 step 4: tools/release-binaries.sh", () => {
   it("makes orcie-<version>-linux-x64 and -linux-arm64, each with a .sha256 as install.sh reads it, from the package with the pinned Node", () => {
@@ -87,6 +109,10 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     // The checkout's own RELEASE is put back.
     expect(readFileSync(join(s.src, "RELEASE"), "utf8")).toBe("kept\n");
     expect(existsSync(join(s.src, "RELEASE.binaries"))).toBe(false);
+    // Every download went through the test's file:// curl, none through the host's. [automapal-orcie-be-3]
+    const fetched = readFileSync(s.curlLog, "utf8").trim().split("\n");
+    expect(fetched[0]).toBe(`file://${join(s.d, "node", `v${NODE_VERSION}`, "SHASUMS256.txt")}`);
+    for (const t of ["linux-x64", "linux-arm64"]) expect(fetched).toContain(`file://${join(s.nd, `node-v${NODE_VERSION}-${t}.tar.gz`)}`);
   });
 
   it("a Node tarball that doesn't match SHASUMS256.txt: nothing made, exit 1", () => {
@@ -175,7 +201,7 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     if (bins) for (const p of ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"]) for (const f of [`orcie-${V}-${p}`, `orcie-${V}-${p}.sha256`]) {
       writeFileSync(join(work, "bin", f), f); files.push(`bin/${f}`);
     }
-    const script = `set -eu\nwork="$1"; ver="$2"; shown() { cat; }\nbin_files=(${files.map((f) => `"${f}"`).join(" ")})\n${block()}`;
+    const script = `set -eu\nwork="$1"; ver="$2"; shown() { cat; }; mirror_failed=0\nbin_files=(${files.map((f) => `"${f}"`).join(" ")})\n${block()}`;
     const r = run("bash", ["-c", script, "brew", work, V]);
     expect(r.status, r.stderr).toBe(0);
     return { r, work };
@@ -192,11 +218,93 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(none.r.stdout.split("\n").filter((l) => l && !l.startsWith("args: ")).sort()).toEqual([`orcie-${V}.tar.gz`, `orcie-${V}.tar.gz.sha256`, "LATEST"].sort());
   });
 
+  // [automapal-orcie-be]: a listed binary that is gone by the copy is named and publish-mirror is skipped, not a bare cp error. The
+  // GitHub release is already live then, so the rest of release-brew (the tap and the source tag) still runs, and it exits 1 at the
+  // end. Runs release-brew from the mirror block to its last line, with gh and git as functions that log what they are asked.
+  it("release-brew names a listed single binary that is missing, skips publish-mirror, still pushes the tap and the tag, and exits 1", () => {
+    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const from = rb.indexOf("mirror_failed=0\n");
+    expect(from).toBeGreaterThan(rb.indexOf("gh release create"));
+    expect(from).toBeLessThan(rb.indexOf('if [ -x "$work/src/tools/publish-mirror.sh" ]'));
+    const work = tmp("orcie-brewmissing-"), cwd = tmp("orcie-brewcwd-");
+    for (const p of ["src/tools", "assets", "bin", "pkg", "tap/Casks"]) mkdirSync(join(work, p), { recursive: true });
+    writeFileSync(join(work, "assets", `orcie-${V}.tar.gz`), "x");
+    writeFileSync(join(work, "src/tools/publish-mirror.sh"), '#!/bin/sh\necho "PUBLISHED"\n', { mode: 0o755 });
+    writeFileSync(join(work, "tap/Casks/orcie.rb"), '  version "0.9.3"\n  url "old"\n');
+    writeFileSync(join(work, "bin", `orcie-${V}-linux-x64`), "b"); writeFileSync(join(work, "bin", `orcie-${V}-linux-x64.sha256`), "s");
+    const files = [`bin/orcie-${V}-linux-x64`, `bin/orcie-${V}-linux-x64.sha256`, `bin/orcie-${V}-linux-arm64`, `bin/orcie-${V}-linux-arm64.sha256`];
+    const stubs = [
+      'gh() { echo "GH $*"; }',
+      'git() { echo "GIT $*"; [ "$1" != ls-remote ]; }',
+      "shown() { cat; }",
+      'SRC_REPO=a/src; TAP_REPO=a/tap; REL_REPO=a/rel; rel_sha=r1; sha=s1; short=s1; local_src=here; docker_note=none; npm_tgz=""',
+    ].join("\n");
+    const script = `set -euo pipefail\nwork="$1"; ver="$2"\n${stubs}\nbin_files=(${files.map((f) => `"${f}"`).join(" ")})\nsite_failed=0\n${rb.slice(from)}`;
+    const go = () => cp.spawnSync("bash", ["-c", script, "brew", work, V], { ...BOUND, cwd });
+    const r = go();
+    expect(r.status, r.stderr + r.stdout).toBe(1);
+    expect(r.stderr).toContain(`error: the single binary bin/orcie-${V}-linux-arm64 is missing from ${work}`);
+    expect(r.stderr).not.toMatch(/^cp: /m);
+    expect(r.stdout).not.toContain("PUBLISHED");
+    // The tap and the source tag still follow.
+    expect(r.stdout).toContain(`GH repo clone a/tap ${join(work, "tap")}`);
+    expect(r.stdout).toContain(`GIT commit -q -s -am orcie ${V}`);
+    expect(r.stdout).toContain("GIT push -q origin HEAD:main");
+    expect(readFileSync(join(work, "tap/Casks/orcie.rb"), "utf8")).toContain(`version "${V}"`);
+    expect(r.stdout).toContain(`GIT tag -a v${V} s1`);
+    expect(r.stdout).toContain(`GIT push -q https://github.com/a/src.git refs/tags/v${V}`);
+    expect(r.stdout).toContain(`Released orcie ${V} from s1.`);
+    expect(r.stdout).toContain(`The mirror step failed`);
+    // With every listed binary there, the same lines publish them and exit 0.
+    writeFileSync(join(work, "bin", `orcie-${V}-linux-arm64`), "b"); writeFileSync(join(work, "bin", `orcie-${V}-linux-arm64.sha256`), "s");
+    writeFileSync(join(work, "tap/Casks/orcie.rb"), '  version "0.9.3"\n  url "old"\n'); rmSync(join(work, "tap/Casks/orcie.rb.bak"), { force: true });
+    const ok = go();
+    expect(ok.status, ok.stderr + ok.stdout).toBe(0);
+    expect(ok.stdout).toContain("PUBLISHED");
+    expect(ok.stdout).not.toContain("The mirror step failed");
+    expect(existsSync(join(work, "assets", `orcie-${V}-linux-arm64`))).toBe(true);
+  });
+
+  // [automapal-orcie-be-3]: publish-mirror itself failing (every binary there) counts as a mirror failure too: named on stderr,
+  // the site, the tap and the tag still run, and release-brew exits 1 at the end (it was a note and exit 0).
+  it("release-brew names a failed publish-mirror, still runs the site, the tap and the tag, and exits 1", () => {
+    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const from = rb.indexOf("mirror_failed=0\n");
+    expect(from).toBeGreaterThan(rb.indexOf("gh release create"));
+    const work = tmp("orcie-brewpubfail-"), cwd = tmp("orcie-brewcwd-");
+    for (const p of ["src/tools", "assets", "bin", "pkg", "tap/Casks"]) mkdirSync(join(work, p), { recursive: true });
+    writeFileSync(join(work, "assets", `orcie-${V}.tar.gz`), "x");
+    writeFileSync(join(work, "src/tools/publish-mirror.sh"), '#!/bin/sh\necho "PUBLISHING"; echo "mirror: upload refused" >&2; exit 3\n', { mode: 0o755 });
+    writeFileSync(join(work, "src/tools/release-site.sh"), '#!/bin/sh\necho "SITE $1"\n', { mode: 0o755 });
+    writeFileSync(join(work, "tap/Casks/orcie.rb"), '  version "0.9.3"\n  url "old"\n');
+    const files = [`bin/orcie-${V}-linux-x64`, `bin/orcie-${V}-linux-x64.sha256`];
+    for (const f of files) writeFileSync(join(work, f), "b");
+    const stubs = [
+      'gh() { echo "GH $*"; }',
+      'git() { echo "GIT $*"; [ "$1" != ls-remote ]; }',
+      "shown() { cat; }",
+      'SRC_REPO=a/src; TAP_REPO=a/tap; REL_REPO=a/rel; rel_sha=r1; sha=s1; short=s1; local_src=here; docker_note=none; npm_tgz=""',
+    ].join("\n");
+    const script = `set -euo pipefail\nwork="$1"; ver="$2"\n${stubs}\nbin_files=(${files.map((f) => `"${f}"`).join(" ")})\n${rb.slice(from)}`;
+    const r = cp.spawnSync("bash", ["-c", script, "brew", work, V], { ...BOUND, cwd });
+    expect(r.status, r.stderr + r.stdout).toBe(1);
+    expect(r.stdout).toContain("PUBLISHING");
+    expect(r.stdout).toContain("mirror: upload refused");
+    expect(r.stderr).toContain(`error: tools/publish-mirror.sh failed (its lines are above); orcie ${V} is not on the mirror.`);
+    expect(r.stdout).toContain(`SITE ${V}`);
+    expect(r.stdout).toContain(`GIT commit -q -s -am orcie ${V}`);
+    expect(r.stdout).toContain("GIT push -q origin HEAD:main");
+    expect(r.stdout).toContain(`GIT push -q https://github.com/a/src.git refs/tags/v${V}`);
+    expect(r.stdout).toContain(`Released orcie ${V} from s1.`);
+    expect(r.stdout).toContain("The mirror step failed");
+    expect(r.stdout).not.toContain("The site step failed");
+  });
+
   // #643 step 4 [automapal-orcie-be-4]: a release with binaries says in its notes that the package is deprecated; one without
   // (binaries failed to build) doesn't, since the installer then has nothing else. Runs release-brew's own two lines in bash.
   it("release notes carry the deprecation note exactly when the release has single binaries", () => {
     const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
-    const noteLine = rb.split("\n").find((l) => l.startsWith("bin_note="))!;
+    const noteLine = noteBlock(rb);
     expect(noteLine).toContain("is deprecated");
     const notes = /--notes ("[^"\n]*\$\{bin_files\[@\]\+ \$bin_note\}")/.exec(rb)?.[1];
     expect(notes).toBeDefined();
@@ -205,7 +313,42 @@ describe("#643 step 4: tools/release-binaries.sh", () => {
     expect(without.status, String(without.stderr)).toBe(0);
     expect(String(without.stdout)).toBe("Built from a/b abc.");
     expect(withBins.status, String(withBins.stderr)).toBe(0);
-    expect(String(withBins.stdout)).toMatch(/^Built from a\/b abc\. The single Linux binaries .* The package \(orcie-1\.2\.3\.tar\.gz\) is deprecated/);
+    expect(String(withBins.stdout)).toMatch(/^Built from a\/b abc\. The single binaries .* The package \(orcie-1\.2\.3\.tar\.gz\) is deprecated/);
+  });
+
+  // INSTALL.md:72 [automapal-orcie-be-4]: the notes name the last release with the package. Only ORCIE_LAST_TARBALL=1 says
+  // "last"; unset or any other value keeps the "later release" wording, so no ordinary release claims to be the last.
+  it("ORCIE_LAST_TARBALL=1, and only that, makes the note say this is the last release with the package", () => {
+    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const note = (env: Record<string, string>) => {
+      const r = run("bash", ["-uc", `ver=1.2.3; bin_files=("bin/x" "bin/x.sha256"); ${noteBlock(rb)}; printf '%s' "$bin_note"`],
+        { env: { PATH: process.env.PATH ?? "", ...env } });
+      expect(r.status, String(r.stderr)).toBe(0);
+      return String(r.stdout);
+    };
+    const last = note({ ORCIE_LAST_TARBALL: "1" });
+    expect(last).toContain("The package (orcie-1.2.3.tar.gz) is deprecated: this is the last release that makes it; from the next release on, only the single binaries are attached. See INSTALL.md.");
+    expect(last).not.toContain("later release");
+    for (const env of [{}, { ORCIE_LAST_TARBALL: "0" }, { ORCIE_LAST_TARBALL: "yes" }] as Record<string, string>[]) {
+      const n = note(env);
+      expect(n).toContain("it stops being made in a later release, which these notes will name. See INSTALL.md.");
+      expect(n).not.toContain("last release");
+    }
+  });
+
+  // #1107 follow-up [automapal-orcie-be-2]: the note names the binaries actually attached, so a release built on a Mac lists its
+  // darwin ones, and one missing a binary doesn't name it. The old fixed note named the two Linux binaries whatever was attached.
+  it("release notes name exactly the single binaries attached", () => {
+    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const note = (files: string[]) => {
+      const r = run("bash", ["-uc", `ver=1.2.3; bin_files=(${files.map((f) => `"${f}"`).join(" ")}); ${noteBlock(rb)}; printf '%s' "$bin_note"`]);
+      expect(r.status, String(r.stderr)).toBe(0);
+      return /^The single binaries \(([^)]*)\)/.exec(String(r.stdout))?.[1];
+    };
+    const files = (ps: string[]) => ps.flatMap((p) => [`bin/orcie-1.2.3-${p}`, `bin/orcie-1.2.3-${p}.sha256`]);
+    expect(note(files(["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"])))
+      .toBe("orcie-1.2.3-linux-x64, orcie-1.2.3-linux-arm64, orcie-1.2.3-darwin-x64, orcie-1.2.3-darwin-arm64");
+    expect(note(files(["linux-x64", "darwin-arm64"]))).toBe("orcie-1.2.3-linux-x64, orcie-1.2.3-darwin-arm64");
   });
 });
 

@@ -5,7 +5,7 @@
 // Claude (D59): the owner runs `claude setup-token` on any computer with Claude Code and pastes the token it prints into a
 // masked field (SecretInput). The token goes to the server once, by fetch, and is cleared from the field and from memory on
 // send, Cancel, Escape and leaving; it is never put in the address, browser storage or the page's text.
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { copyText } from "./copyText";
 import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo, type ProviderSetupState, type ProviderSetupStatus } from "./api";
 import { PROVIDERS, PROVIDER_ACCOUNT_LABEL_MAX, isClaudeToken, normalizeClaudeToken } from "./contract";
@@ -13,6 +13,7 @@ import { ProviderAccounts } from "./ProviderAccounts";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
+import { onEscape } from "./busy";
 import { LocalModelCard } from "./LocalModelCard";
 import { ProviderSetup } from "./ProviderSetup";
 import { useFocusAfter } from "./focusAfter";
@@ -58,8 +59,8 @@ const timeOf = (ms: number) => formatDate(ms, { hour: "2-digit", minute: "2-digi
 
 /** #304 [automapal-orcie-fe-2]: Escape on a confirm card closes it (the handler itself ignores it while busy). */
 // [automapal-orcie-fe] Also on the sign-in cards, so Esc from any control in one (Copy, the link, Cancel) closes it, not only
-// from its field; an Esc the field already handled (default prevented) isn't acted on twice.
-export const onEscape = (close: () => void) => (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close(); } };
+// from its field; an Esc the field already handled (default prevented) isn't acted on twice. [automapal-orcie-be-2] The one in busy.ts.
+export { onEscape };
 
 /**
  * #304 [automapal-orcie-fe-2]: a busy flag that keeps the pressed button focusable (`aria-disabled`, not `disabled`, so focus
@@ -82,6 +83,7 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
   const { busy, start: startBusy, end: endBusy } = useBusy();
   const focusAfter = useFocusAfter();
   const [error, setError] = useState<string | undefined>(undefined);
+  const errorId = useId(); // #243 [automapal-orcie-frontend]: Sign in / Start over are described by the error line
   const [waitingElsewhere, setWaitingElsewhere] = useState(false);
   const live = useRef<string | undefined>(undefined); // the running flow's id, for the cancel on leaving
   const name = nameOf(provider);
@@ -168,7 +170,8 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
       <div className="provider-signin openai-signin" data-testid={`provider-signin-flow-${provider.id}`} onKeyDown={onEscape(() => void cancel())}>
         <p className="provider-step-lead">{tr("settings.providers.chatgpt.lead", { time: timeOf(flow.expiresAt) })}</p>
         <p className="provider-code-row">
-          <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`} aria-label={shown ? undefined : tr("settings.providers.chatgpt.codeHidden")}>{shown ? flow.userCode : "••••-•••••"}</code>
+          <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`}>{shown ? flow.userCode
+            : <><span aria-hidden="true">••••-•••••</span><span className="sr-only">{tr("settings.providers.chatgpt.codeHidden")}</span></>}</code>
           <button type="button" className="link" data-testid={`provider-signin-show-${provider.id}`} onClick={() => setShown((s) => !s)}>{tr(shown ? "settings.providers.chatgpt.hideCode" : "settings.providers.chatgpt.showCode")}</button>
         </p>
         <div className="row"><button type="button" className="primary" data-testid={`provider-signin-go-${provider.id}`} onClick={go}>{tr("settings.providers.chatgpt.go")}</button></div>
@@ -178,7 +181,9 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
           <li>{rich(tr("settings.providers.chatgpt.step3"), { state: <strong>{tr("settings.providers.state.signedIn")}</strong> })}</li>
         </ol>
         <p className="admin-sub">{rich(tr("settings.providers.chatgpt.otherDevice"), { link: <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer" data-testid={`provider-signin-link-${provider.id}`}>{flow.verificationUrl.replace(/^https:\/\//, "")}</a> })}{" "}
-          <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>{tr(copied ? "common.copied" : "settings.providers.chatgpt.copyCode")}</button></p>
+          <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>{tr(copied ? "common.copied" : "settings.providers.chatgpt.copyCode")}</button>
+          {/* #232 [automapal-orcie-fe]: a live region says the code was copied; a button label change is not announced. */}
+          <span className="sr-only" role="status" data-testid={`provider-signin-copied-${provider.id}`}>{copied ? tr("common.copied") : ""}</span></p>
         <p className="admin-sub" role="status" data-testid={`provider-signin-waiting-${provider.id}`}>{tr("settings.providers.chatgpt.waiting")}</p>
         <button type="button" data-testid={`provider-signin-cancel-${provider.id}`} onClick={() => void cancel()}>{tr("settings.providers.cancel")}</button>
       </div>
@@ -188,11 +193,11 @@ export function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut, label }:
     <div className="provider-signin">
       {waitingElsewhere ? (
         <p className="admin-sub" data-testid={`provider-signin-pending-${provider.id}`}>{tr("settings.providers.chatgpt.pending")}{" "}
-          <button type="button" className="link" data-testid={`provider-signin-restart-${provider.id}`} aria-disabled={busy} onClick={() => void startOver()}>{tr("settings.providers.chatgpt.startOver")}</button></p>
+          <button type="button" className="link" data-testid={`provider-signin-restart-${provider.id}`} aria-disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => void startOver()}>{tr("settings.providers.chatgpt.startOver")}</button></p>
       ) : (
-        <button type="button" className="primary" data-testid={`provider-signin-${provider.id}`} aria-disabled={busy} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.chatgpt.signIn")}</button>
+        <button type="button" className="primary" data-testid={`provider-signin-${provider.id}`} aria-disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.chatgpt.signIn")}</button>
       )}
-      {error ? <p className="error" role="alert" data-testid={`provider-signin-error-${provider.id}`}>{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid={`provider-signin-error-${provider.id}`}>{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.chatgpt.privacy")}</p>
     </div>
   );
@@ -209,7 +214,8 @@ function CopyCommand({ cmd, testId }: { cmd: string; testId: string }) {
     <span className="so-cmd"><code data-testid={`${testId}-cmd`}>{cmd}</code>
       <button type="button" className="so-copy" data-testid={`${testId}-copy`}
         onClick={() => { copyText(cmd).then(() => setCopied("yes"), () => setCopied("no")).finally(() => setTimeout(() => setCopied(""), 2000)); }}>
-        {tr(copied === "yes" ? "common.copied" : "common.copy")}</button></span>
+        {tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
+      <span className="sr-only" role="status" data-testid={`${testId}-copied`}>{copied === "yes" ? tr("common.copied") : ""}</span></span>
   );
 }
 
@@ -227,6 +233,7 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
   const { busy, start: startBusy, end: endBusy, isBusy } = useBusy();
   const focusAfter = useFocusAfter();
   const [error, setError] = useState<string | undefined>(undefined);
+  const errorId = useId(); // Next-1: the field is described by the error line
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
   // #304 [automapal-orcie-fe-2]: closing gives focus back to the button that opened the card.
   const close = useCallback(() => { if (isBusy()) return; wipe(); setOpen(false); setError(undefined); focusAfter({ testid: "claude-signin-open" }); }, [wipe, isBusy, focusAfter]);
@@ -265,12 +272,12 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
         <li data-testid="claude-step-token">{rich(tr("settings.providers.claude.run"), { cmd: <CopyCommand cmd={CLAUDE_TOKEN_COMMAND} testId="claude-setup-token" /> })}</li>
         <li>{rich(tr("settings.providers.claude.paste"), { prefix: <code>{CLAUDE_TOKEN_PREFIX}</code> })}</li>
       </ol>
-      <SecretInput testId="claude-token" label={tr("settings.providers.claude.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} autoFocus />
+      <SecretInput testId="claude-token" label={tr("settings.providers.claude.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} errorId={errorId} autoFocus />
       <div className="row">
         <button type="button" className="primary" data-testid="claude-token-save" disabled={!filled && !busy} aria-disabled={busy} onClick={() => void send()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
         <button type="button" data-testid="claude-token-cancel" aria-disabled={busy} onClick={close}>{tr("settings.providers.cancel")}</button>
       </div>
-      {error ? <p className="error" role="alert" data-testid="claude-signin-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="claude-signin-error">{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.claude.privacy")}</p>
     </div>
   );
@@ -295,6 +302,7 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut, label }: { api: Api
   const { busy, start: startBusy, end: endBusy, isBusy } = useBusy();
   const focusAfter = useFocusAfter();
   const [error, setError] = useState<string | undefined>(undefined);
+  const errorId = useId(); // Next-1: the field is described by the error line
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
   /** True when the error ends the flow (back to Start). */
   const failed = (e: unknown): boolean => {
@@ -328,9 +336,9 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut, label }: { api: Api
   if (!url) {
     return (
       <div className="provider-signin gemini-signin">
-        <div className="row"><button type="button" className="primary" data-testid="gemini-signin-start" aria-disabled={busy} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.gemini.start")}</button></div>
+        <div className="row"><button type="button" className="primary" data-testid="gemini-signin-start" aria-disabled={busy} aria-describedby={error ? errorId : undefined} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.gemini.start")}</button></div>
         <p className="admin-sub" data-testid="provider-hint-gemini">{cliHint(tr, "orcie provider signin gemini")}</p>
-        {error ? <p className="error" role="alert" data-testid="gemini-signin-error">{error}</p> : null}
+        {error ? <p className="error" role="alert" id={errorId} data-testid="gemini-signin-error">{error}</p> : null}
       </div>
     );
   }
@@ -340,12 +348,12 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut, label }: { api: Api
         <li>{rich(tr("settings.providers.gemini.step1"), { link: <a href={url} target="_blank" rel="noopener noreferrer" data-testid="gemini-signin-open">{tr("settings.providers.gemini.openLink")}</a> })}</li>
         <li>{tr("settings.providers.gemini.step2")}</li>
       </ol>
-      <SecretInput testId="gemini-code" label={tr("settings.providers.gemini.label")} inputRef={field} onFilled={setFilled} onEscape={() => void cancel()} disabled={busy} invalid={error !== undefined} />
+      <SecretInput testId="gemini-code" label={tr("settings.providers.gemini.label")} inputRef={field} onFilled={setFilled} onEscape={() => void cancel()} disabled={busy} invalid={error !== undefined} errorId={errorId} />
       <div className="row">
         <button type="button" className="primary" data-testid="gemini-code-save" disabled={!filled && !busy} aria-disabled={busy} onClick={() => void finish()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
         <button type="button" data-testid="gemini-signin-cancel" aria-disabled={busy} onClick={() => void cancel()}>{tr("settings.providers.cancel")}</button>
       </div>
-      {error ? <p className="error" role="alert" data-testid="gemini-signin-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="gemini-signin-error">{error}</p> : null}
       <p className="admin-sub">{tr("settings.providers.gemini.privacy")}</p>
     </div>
   );
@@ -419,8 +427,9 @@ export function ProvidersSection({ api, onSignedOut, onChanged, providerSetup, c
                 {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini" || p.id === "deepseek") && confirming !== p.id ? <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} aria-disabled={busy} onClick={() => askSignOut(p)}>{tr("settings.providers.signOut")}</button> : null}
               </div>
               {p.signedIn && confirming === p.id ? (
-                <div className="provider-confirm" role="alertdialog" aria-label={tr("settings.providers.signOutAsk", { name: nameOf(p) })} aria-describedby={`provider-signout-text-${p.id}`} data-testid={`provider-signout-ask-${p.id}`} onKeyDown={onEscape(() => keepSignedIn(p))}>
-                  <p id={`provider-signout-text-${p.id}`}><strong>{tr("settings.providers.signOutAsk", { name: nameOf(p) })}</strong> {tr("settings.providers.signOutWarn", { name: nameOf(p) })}</p>
+                <div className="provider-confirm" role="alertdialog" aria-labelledby={`provider-signout-ask-text-${p.id}`} aria-describedby={`provider-signout-text-${p.id}`} data-testid={`provider-signout-ask-${p.id}`} onKeyDown={onEscape(() => keepSignedIn(p))}>
+                  {/* #243 [automapal-orcie-frontend]: named by the question, described by the warning only (it read the question twice). */}
+                  <p><strong id={`provider-signout-ask-text-${p.id}`}>{tr("settings.providers.signOutAsk", { name: nameOf(p) })}</strong> <span id={`provider-signout-text-${p.id}`}>{tr("settings.providers.signOutWarn", { name: nameOf(p) })}</span></p>
                   <div className="row">
                     <button type="button" className="danger" data-testid={`provider-signout-confirm-${p.id}`} aria-disabled={busy} onClick={() => void signOut(p)}>{tr("settings.providers.signOut")}</button>
                     <button type="button" data-testid={`provider-signout-cancel-${p.id}`} aria-disabled={busy} onClick={() => keepSignedIn(p)}>{tr("settings.providers.cancel")}</button>

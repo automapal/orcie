@@ -37,7 +37,7 @@ describe("server test groups", () => {
     expect(groups.core).toHaveLength(4);
     expect(groups.cloud).toContain("test/cloud/c1-instance.test.ts"); // slice 12 added cloud-* here [automapal-orcie-be]
     expect(groups.external).toHaveLength(6);
-    expect(groups.members).toHaveLength(25); // 14, plus 10 in slice 17, plus peer-owner-tag (#223) [automapal-orcie-be]
+    expect(groups.members).toHaveLength(28); // 14, plus 10 in slice 17, plus peer-owner-tag and remote-sender-labels (#223), plus d153-scoped-owner (D153) [automapal-orcie-be], plus d153-scoped-owner-qa2 [automapal-orcie-be2]
     // Slice 4 [automapal-orcie-be-4]: the flat peer and D116/D88a member files joined peers/ and members/.
     expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/peers.test.ts", "test/peers/peers-relay.test.ts", "test/peers/peer-registry.test.ts", "test/peers/peers-store-clock.test.ts"]));
     expect(groups.members).toEqual(expect.arrayContaining(["test/members/d116-member-dm.test.ts", "test/members/d88a-member-reach.test.ts"]));
@@ -103,8 +103,11 @@ describe("server test groups", () => {
     expect(groups.router).toEqual(expect.arrayContaining(["test/router/routing.test.ts", "test/router/wake-cap.test.ts", "test/router/d87-claim.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d140-locale|d140d-language|d87-claim|d87-history|fake-echo-no-mention|notice-codes|notice-gate|notice-reasons|recall-full-history|reply-last-block|routing|wake-cap)\.test\.ts$/.test(f))).toBe(false);
     // Slice 20 [automapal-orcie-be-4]: the 20 install files (install.sh, launcher, server install, update, #643 SEA CLI, #643's release binaries, #213 launcher PATH [automapal-orcie-be-2]) are in test/install/.
-    expect(groups.install).toHaveLength(20);
-    expect(groups.install).toEqual(expect.arrayContaining(["test/install/d187-install.test.ts", "test/install/orcie-wrapper.test.ts", "test/install/d121-update.test.ts", "test/install/p643-release-binaries.test.ts"]));
+    // #643 step 3 [automapal-orcie-be-4] adds the server e2e script test (21).
+    // #191 QA-1 [automapal-orcie-be] adds install.sh's version and redirect checks (22).
+    // #351 [automapal-orcie-be-2] adds the parallel stop test (23).
+    expect(groups.install).toHaveLength(23);
+    expect(groups.install).toEqual(expect.arrayContaining(["test/install/d187-install.test.ts", "test/install/orcie-wrapper.test.ts", "test/install/d121-update.test.ts", "test/install/p643-release-binaries.test.ts", "test/install/p643-server-e2e.test.ts"]));
     expect(groups.units.some((f) => /^test\/(autostart|d117-|d121-|d139-|d142-|d187-|d203-scenario30|d231-|launcher-commands|orcie-wrapper|p643-|safe-cwd|server-env-passthrough)/.test(f))).toBe(false);
     // Slice 21 [automapal-orcie-be-4]: the 11 ops files (fleet, doctor, drain, data dir, second stack, export/import) are in test/ops/;
     // #200 [automapal-orcie-be-2] adds the walk-200 script test (12).
@@ -139,14 +142,14 @@ describe("server test groups", () => {
     expect(groups.instance).toEqual(expect.arrayContaining(["test/instance/live-listeners.test.ts", "test/instance/public-cli.test.ts", "test/instance/public-mode.test.ts"]));
     expect(groups.units.some((f) => /^test\/(account-models|b385-|claude-signin|claude-token|codex-hire|d100-switch|d138-retired|d148-|d49-|images-building-|model-proxy|colima-host-block|d71-sudo|disk-size|engine|system-vm|live-listeners|public-cli|public-mode)[.-]/.test(f))).toBe(false);
     // Slice 17 [automapal-orcie-be]: 10 D115 owner, invite and display-name files joined members/; 14 pairing, guest and restricted files joined peers/.
-    expect(groups.peers).toHaveLength(47); // 33, plus 14 in slice 17
+    expect(groups.peers).toHaveLength(48); // 33, plus 14 in slice 17, plus d223-peer-room-e2e (#223) [automapal-orcie-be]
     expect(groups.members).toEqual(expect.arrayContaining(["test/members/d115-router.test.ts", "test/members/invites.test.ts", "test/members/stream-filter.test.ts"]));
     expect(groups.peers).toEqual(expect.arrayContaining(["test/peers/sqlite-pairing.test.ts", "test/peers/restricted-turn.test.ts", "test/peers/c198-remove-orcie.test.ts"]));
     expect(groups.units.some((f) => /^test\/(d108-relaxed|d113-invite-links|d115-approvals|d115-dm-privacy|d115-names|d115-router|display-name|invites|invites-routes|stream-filter|c198-invites-expire|c198-remove-orcie|d111-dup-names|d111-wired|d128-delivery-store|d98-owner-api|guest-restricted-wired|invite-client|name-statement|net-pending|paired-peer|restricted-gate|restricted-turn|sqlite-pairing)\.test\.ts$/.test(f))).toBe(false);
     // Slice 18 [automapal-orcie-be]: 10 browser-sidecar, vault-request and fill-guard files joined browser/; 5 2FA and IdP files joined signin/; 3 D143/D92 files joined cloud/.
     expect(groups.browser).toHaveLength(33); // 22, plus 10 in slice 18, plus profile-seed (#635) [automapal-orcie-be-3]
     expect(groups.signin).toHaveLength(14); // 8, plus 5 in slice 18, plus password-hash (flaky-load-waits r4) [automapal-orcie-be-2]
-    expect(groups.cloud).toHaveLength(10); // 7, plus 3 in slice 18
+    expect(groups.cloud).toHaveLength(11); // 7, plus 3 in slice 18, plus d84-link-notice (GAPS 163)
     expect(groups.browser).toEqual(expect.arrayContaining(["test/browser/apparmor-profile.test.ts", "test/browser/d67-fill-guard.test.ts", "test/browser/release-live-host.test.ts"]));
     expect(groups.signin).toEqual(expect.arrayContaining(["test/signin/twofa.test.ts", "test/signin/d94.test.ts", "test/signin/idp-checker-fixtures.test.ts"]));
     expect(groups.cloud).toEqual(expect.arrayContaining(["test/cloud/d143-connect.test.ts", "test/cloud/d92-cloud-profile.test.ts"]));

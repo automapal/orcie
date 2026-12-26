@@ -10,6 +10,15 @@ import type { BrowserOff, ContainerRuntime, CredentialStore, ContainerInfo } fro
 /** A disk-size change refused because another one for the same agent is still running. */
 export class DiskBusy extends Error {}
 
+/**
+ * The agent's provider isn't known (no stored provider, or not an agent here): it is refused, never run as Claude
+ * (owner's rule: no default to Claude). `code` is what the API and the logs show. [automapal-orcie-be-4]
+ */
+export class ProviderUnknown extends Error {
+  readonly code = "provider_unknown";
+  constructor(agentId: string) { super(`the agent ${agentId.slice(0, 40)} has no known AI provider (provider_unknown)`); }
+}
+
 export interface AgentContainers {
   /** Starts the agent's container if it is not running on the current image; idempotent. Storage is kept. */
   ensure(agentId: string): Promise<ContainerInfo>;
@@ -17,6 +26,8 @@ export interface AgentContainers {
   token(agentId: string): string | undefined;
   /** Where an agent's CPU and memory come from, asked at every start so a recreated container keeps its limits (D33). */
   useLimits(limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined): void;
+  /** #190 [automapal-orcie-be-4]: stops every agent container of this install when the server stops; storage stays. */
+  stopAll?(): Promise<number>;
   /** Whether an agent of this provider can be started here at all: Claude always, any other only with its image (P1). */
   canRun?(providerId: string): boolean;
   /** The agent's provider (fixed at the hire), asked at every start: it picks the image (P1). */
@@ -150,10 +161,14 @@ export function createAgentContainers(opts: {
   // Claude always; in D102 relaxed mode also the providers whose runner can drive the browser.
   // D129: Codex (openai) has its browser in any mode, the guard after vault_get being the sidecar's; the others only relaxed (D102).
   const providerBrowser = (providerId: string) => BROWSER_PROVIDERS.includes(providerId) || (relaxedOn() && RELAXED_BROWSER_PROVIDERS.includes(providerId));
+  // An agent whose provider isn't known has no browser (not Claude's by default).
+  const providerBrowserOf = (agentId: string) => { const p = providerFor(agentId); return !!p && providerBrowser(p); };
   let downloadMaxMbFor: () => number = () => 100;
   let browserOffFor: ((agentId: string, off: BrowserOff | undefined) => void) | undefined;
   let providerFor: (agentId: string) => string | undefined = () => undefined;
   let accountFor: (agentId: string) => string | undefined = () => undefined;
+  /** The agent's stored provider, or undefined: callers refuse or skip then, never fall back to Claude. */
+  const providerOf = (agentId: string): string | undefined => providerFor(agentId) || undefined;
   const imageFor = (providerId: string): string => {
     if (providerId === "claude" || providerId === "openrouter" || providerId === "deepseek" || providerId === "local") return opts.image; // D112: OpenRouter agents run Claude Code
     const img = opts.images?.[providerId];
@@ -161,6 +176,7 @@ export function createAgentContainers(opts: {
     return img;
   };
   const api: AgentContainers = {
+    stopAll: () => opts.runtime.stopAll(),
     token,
     useLimits(fn) { limitsFor = fn; },
     useSudo(fn) { sudoFor = fn; },
@@ -171,7 +187,7 @@ export function createAgentContainers(opts: {
     useDiskSize(fn) { diskSizeFor = fn; },
     diskInfo(agentId) {
       if (!opts.disks) return undefined;
-      const browserOn = !!opts.browser && providerBrowser(providerFor(agentId) ?? "claude") && browserFor(agentId);
+      const browserOn = !!opts.browser && providerBrowserOf(agentId) && browserFor(agentId);
       return { diskGb: dataGbOf(agentId), ...(browserOn ? { browserDiskGb: opts.disks.browserGb } : {}) };
     },
     async diskUsedGb(agentId) {
@@ -188,9 +204,14 @@ export function createAgentContainers(opts: {
       // comes after the caller's idle check waits in ensure instead of slipping in before the container is removed.
       if (!opts.disks || !opts.runtime.resizeDisk) return Promise.reject(new Error("the disk limit is off"));
       if (shrinking.has(agentId)) return Promise.reject(new DiskBusy("a disk change for this agent is already running"));
+      // The image is found before the lock is taken, so a refusal (provider_unknown, no image) leaves no lock behind.
+      const providerId = providerOf(agentId);
+      if (!providerId) return Promise.reject(new ProviderUnknown(agentId));
+      let image: string;
+      try { image = imageFor(providerId); } catch (e) { return Promise.reject(e); }
+      const user = opts.user ?? "1000:1000";
       let open!: () => void;
       shrinking.set(agentId, new Promise<void>((r) => { open = r; }));
-      const user = opts.user ?? "1000:1000", image = imageFor(providerFor(agentId) ?? "claude");
       const unlock = () => { shrinking.delete(agentId); open(); };
       return (async () => {
         let had = false;
@@ -215,8 +236,7 @@ export function createAgentContainers(opts: {
     accountOf: (agentId) => accountFor(agentId),
     canRun: (providerId) => providerId === "claude" || providerId === "openrouter" || providerId === "deepseek" || providerId === "local" || !!opts.images?.[providerId],
     async startBrowser(agentId) {
-      const providerId = providerFor(agentId) ?? "claude";
-      if (!opts.browser || !providerBrowser(providerId) || !browserFor(agentId)) throw new Error("this agent has no browser");
+      if (!opts.browser || !providerBrowserOf(agentId) || !browserFor(agentId)) throw new Error("this agent has no browser");
       if (!opts.runtime.startBrowser) throw new Error("this runtime has no browser");
       await requireBuild(opts.browser.image);
       const storageDir = join(opts.dataDir, "browser", agentId);
@@ -224,7 +244,7 @@ export function createAgentContainers(opts: {
       await opts.runtime.startBrowser({ downloadMaxMb: downloadMaxMbFor(), agentId, image: opts.browser.image, seccompProfile: opts.browser.seccompProfile, storageDir, cpus: limitsFor(agentId)?.cpus ?? opts.cpus ?? 1, ...(opts.user ? { user: opts.user } : {}), ...diskOf(opts.disks?.browserGb ?? 0) });
     },
     async removeBrowser(agentId) { await opts.runtime.removeBrowser?.(agentId); },
-    hasBrowser: (agentId) => !!opts.browser && providerBrowser(providerFor(agentId) ?? "claude"),
+    hasBrowser: (agentId) => !!opts.browser && providerBrowserOf(agentId),
     async freeMemoryMb() { try { return await opts.runtime.freeMemoryMb?.(); } catch { return undefined; } },
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
     async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
@@ -242,7 +262,10 @@ export function createAgentContainers(opts: {
     storageDir: (agentId) => join(opts.dataDir, "agents", agentId),
     async archive(agentId, outDir, name) {
       if (!opts.disks || !opts.runtime.archiveDisk) return false;
-      return opts.runtime.archiveDisk(agentId, disksDir, outDir, name, opts.user ?? "1000:1000", imageFor(providerFor(agentId) ?? "claude"));
+      // Refused, not skipped: false would pack the folder from before the disk limit instead, and the disk's files would be missing.
+      const providerId = providerOf(agentId);
+      if (!providerId) throw new ProviderUnknown(agentId);
+      return opts.runtime.archiveDisk(agentId, disksDir, outDir, name, opts.user ?? "1000:1000", imageFor(providerId));
     },
     async recreate(agentId) {
       await opts.runtime.remove(agentId);
@@ -271,15 +294,19 @@ export function createAgentContainers(opts: {
       await opts.runtime.remove(agentId);
       opts.credentials.remove("agent", agentId);
       // Its disks are detached (the image files stay, as its folder always did).
-      if (opts.disks && opts.runtime.releaseDisks) {
-        try { await opts.runtime.releaseDisks(agentId, disksDir, { data: imageFor(providerFor(agentId) ?? "claude"), ...(opts.browser ? { browser: opts.browser.image } : {}) }); }
+      // Without a stored provider the release is skipped (no image is guessed); its disk files stay on disk either way.
+      const providerId = providerOf(agentId);
+      if (opts.disks && opts.runtime.releaseDisks && !providerId) console.error("disk release skipped: provider_unknown");
+      else if (opts.disks && opts.runtime.releaseDisks && providerId) {
+        try { await opts.runtime.releaseDisks(agentId, disksDir, { data: imageFor(providerId), ...(opts.browser ? { browser: opts.browser.image } : {}) }); }
         catch (e) { console.error("disk release failed:", e instanceof Error ? e.message : "unknown error"); }
       }
     },
     async ensure(agentId) {
       await shrinking.get(agentId);
-      const providerId = providerFor(agentId) ?? "claude";
-      // Refused before anything is made: the provider must be signed in, and have an image (fails closed, never another one's).
+      const providerId = providerOf(agentId);
+      // Refused before anything is made: the provider must be known (never Claude by default), be signed in, and have an image (fails closed, never another one's).
+      if (!providerId) throw new ProviderUnknown(agentId);
       if (!accountCredentials(opts.credentials, accountFor(agentId)).get("provider", providerId)) throw new Error(`${providerId.slice(0, 40)} is not signed in`);
       const image = imageFor(providerId);
       await requireBuild(image);

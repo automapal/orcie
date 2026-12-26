@@ -44,6 +44,13 @@ for (const w of [1280, 390]) for (const lang of ["en", "zh-CN"]) {
     await expect(page.getByTestId("quick-switch-option").first()).toBeVisible();
     expect(await overflow(page), "sideways scroll").toBeLessThanOrEqual(0);
     if (w === 390) for (const h of await page.getByTestId("quick-switch-option").evaluateAll((els) => els.slice(0, 5).map((e) => e.getBoundingClientRect().height))) expect(h, "result height").toBeGreaterThanOrEqual(44);
+    // Each option's spoken name has separators between its parts and ends with its kind word, not the spans run together. [automapal-orcie-fe-4]
+    const sep = lang === "zh-CN" ? "，" : ", ";
+    const opts = page.getByTestId("quick-switch-option");
+    for (let k = 0; k < Math.min(5, await opts.count()); k++) {
+      await expect(opts.nth(k), "option name has separators").toHaveAccessibleName(new RegExp(sep));
+      await expect(opts.nth(k), "option name has no empty part").not.toHaveAccessibleName(new RegExp(`^${sep}|${sep}\\s*${sep}|${sep}$`));
+    }
     await axeClean(page, `${w} ${lang} open`);
 
     // Nothing matches: said in the status line, the list is closed, and the listbox holds options only.

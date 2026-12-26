@@ -50,7 +50,7 @@ describe("D120 section", () => {
     expect(screen.getByTestId("usage-formulas")).toHaveTextContent(USAGE_TEXT.formula);
     for (const label of [USAGE_TEXT.legacy, USAGE_TEXT.priced]) {
       const th = screen.getAllByRole("columnheader", { name: label })[0]!;
-      expect(th).toHaveAttribute("aria-describedby", "usage-formulas");
+      expect(th.getAttribute("aria-describedby")).toBe(screen.getByTestId("usage-formulas").id); // #226: a useId id
       expect(th).toHaveAttribute("title");
     }
     fireEvent.click(screen.getAllByTestId("usage-people-open")[0]!);

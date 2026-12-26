@@ -199,7 +199,11 @@ for (const { error, step, percent } of ERRORS) {
       mock.push(progress({ state: "failed", step, percent, error }));
       const failure = page.getByTestId("provider-setup-error-openai");
       await expect(page.getByTestId("provider-state-openai")).toHaveText("Setup failed");
-      await expect(failure).toHaveAttribute("role", "alert");
+      // Only the failure words are the alert (not Retry), and Retry is described by them.
+      const why = failure.getByRole("alert");
+      await expect(why).toContainText("Setup did not finish.");
+      await expect(why).toContainText(error);
+      await expect(page.getByTestId("provider-setup-retry-openai")).toHaveAccessibleDescription(new RegExp(error.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
       await expect(failure).toContainText("Setup did not finish.");
       await expect(failure).toContainText(error);
       await expect(page.getByTestId("provider-setup-retry-openai")).toHaveText("Retry");

@@ -1,7 +1,7 @@
 import { ApiError } from "./api";
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { HeaderNoteContext, type HeaderNote } from "./headerNote";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
@@ -109,6 +109,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const purposeLine = isRoom ? roomPurpose(conversation) : undefined;
   // The agent menu's note (a new size, a restart, a failure), as a slim banner under the header; it belongs to this chat only.
   const [banner, setBanner] = useState<HeaderNote | undefined>(undefined);
+  const headerEl = useRef<HTMLElement>(null);
   const [bannerFor, setBannerFor] = useState(conversation.id);
   if (bannerFor !== conversation.id) { setBannerFor(conversation.id); setBanner(undefined); } // another chat: its note isn't this one's
   const titleText = isRoom ? `#${conversation.title}` : conversation.title;
@@ -131,10 +132,21 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
     const m = rosterMenu.current;
     (m?.querySelector<HTMLElement>('[data-testid="manager-add-agent"]') ?? m?.querySelector<HTMLElement>("summary"))?.focus();
   });
+  // Board #232 [automapal-orcie-fe-4]: the status line changed (Working…, then Idle, Stopped, signed out) without a word to a
+  // screen reader; the typing status is quiet while an agent works. A polite status, always in the page, says each change in
+  // this chat, with its name. Opening another chat says nothing: that chat's line is shown, not news.
+  const [lineSaid, setLineSaid] = useState("");
+  const lineWas = useRef({ id: conversation.id, line });
+  useEffect(() => {
+    const was = lineWas.current;
+    lineWas.current = { id: conversation.id, line };
+    if (was.id !== conversation.id) { setLineSaid(""); return; }
+    if (was.line !== line && line) setLineSaid(tr("header.statusSaid", { name: titleText, line }));
+  }, [conversation.id, line]); // eslint-disable-line react-hooks/exhaustive-deps
   const meta = [role ? { k: "role", v: role } : undefined, model ? { k: "model", v: model } : undefined, resources ? { k: "resources", v: resources } : undefined].filter((x): x is { k: string; v: string } => !!x);
   return (
     <>
-    <header className={trustedLine ? "chat-header has-trusted" : "chat-header"}>
+    <header ref={headerEl} className={trustedLine ? "chat-header has-trusted" : "chat-header"}>
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
       {isRoom ? null : isPair && pair.length >= 2
         ? <span className="pair-avatars" data-testid="pair-avatars" aria-hidden="true"><Avatar name={pair[0]!} /><Avatar name={pair[1]!} /></span>
@@ -222,13 +234,17 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       ) : null}
       {trustedLine ? <p className="chat-status room-trusted" data-testid="room-trusted">{TRUST_TEXT.line}</p> : null}
     </header>
+    {/* #463: only the message is the live region, not the close button beside it. Board #232 [automapal-orcie-fe-4]: it is
+        always there, empty until a note, so the note is said when it comes; dismissing puts focus back on the agent menu. */}
     {banner ? (
       <div className={banner.error ? "header-banner error" : "header-banner"} data-testid="header-banner">
-        {/* #463: only the message is the live region; around the close button it was read as "… Dismiss" */}
-        <span className="header-banner-text" role="status" data-testid="agent-menu-note">{banner.text}</span>
-        <button type="button" className="header-banner-close" data-testid="header-banner-close" aria-label={tr("app.dismiss")} onClick={() => setBanner(undefined)}>×</button>
+        <span className="header-banner-text" aria-hidden="true" data-testid="agent-menu-note">{banner.text}</span>
+        <button type="button" className="header-banner-close" data-testid="header-banner-close" aria-label={tr("app.dismiss")}
+          onClick={() => { setBanner(undefined); headerEl.current?.querySelector<HTMLElement>("[data-testid=agent-menu]")?.focus(); }}>×</button>
       </div>
     ) : null}
+    <span className="sr-only" role="status" data-testid="conversation-status-live">{lineSaid}</span>
+    {!isRoom && agent && agentMenu ? <span className="sr-only" role="status" data-testid="header-banner-live">{banner?.text ?? ""}</span> : null}
     </>
   );
 }
@@ -279,14 +295,15 @@ function ManagerAdd({ add, inRoom, onPending }: { add: NonNullable<Parameters<ty
   const tr = useT();
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const busyNow = useRef(false); // a second press before the busy render is refused too
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [error, setError] = useState<{ id: string; text: string } | undefined>(undefined);
+  const errorId = useId();
   const offered = notInRoom(add.agents, inRoom);
   if (offered.length === 0) return null;
   const go = async (a: { id: string; name: string }) => {
     if (busyNow.current) return;
     busyNow.current = true; setBusy(a.id); setError(undefined); onPending(true);
     // (pending from the press on: the room may update, and the row go, before onAdd returns)
-    try { await add.onAdd(a.id); } catch (e) { onPending(false); setError(managerAddErrorText(e, a.name)); } finally { busyNow.current = false; setBusy(undefined); }
+    try { await add.onAdd(a.id); } catch (e) { onPending(false); setError({ id: a.id, text: managerAddErrorText(e, a.name) }); } finally { busyNow.current = false; setBusy(undefined); }
   };
   return (
     // One item of the room's member list (inside its popover): a heading, a row per agent, then any refusal.
@@ -297,11 +314,13 @@ function ManagerAdd({ add, inRoom, onPending }: { add: NonNullable<Parameters<ty
           <Avatar name={a.name} size="sm" />
           <span className="member-name">{a.name}</span>
           <button type="button" className="manager-add-btn" data-testid="manager-add-agent" data-agent={a.id} aria-disabled={busy !== undefined || undefined}
+            // Board #232 [automapal-orcie-fe-4]: the refused Add, which keeps focus, is described by its refusal.
+            aria-describedby={error?.id === a.id ? errorId : undefined}
             // #202: the name holds the shown text (WCAG 2.5.3): "Adding… QA" while busy; the zh-CN name said 加 for the button's 添加
             aria-label={busy === a.id ? `${tr("header.add.busy")} ${a.name}` : tr("header.add.aria", { name: a.name })} onClick={() => void go(a)}>{busy === a.id ? tr("header.add.busy") : tr("header.add")}</button>
         </div>
       ))}
-      {error ? <p className="error" role="alert" data-testid="manager-add-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" id={errorId} data-testid="manager-add-error">{error.text}</p> : null}
     </li>
   );
 }

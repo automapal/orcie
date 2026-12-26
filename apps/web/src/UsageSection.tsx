@@ -2,7 +2,7 @@
 // today, 7 days or 30 days (UTC days). Each row opens the other split (a person's agents, an agent's people).
 // #375: both token totals are shown (Legacy-style and Priced) and each open detail row shows the four buckets (uncached input,
 // cache write, cache read, output). Counts only: the server keeps no text for this. Phones show the tables as cards.
-import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { modelLabel } from "./ResourcesDialog";
 import { SignedOutError, type Api, type UsageLine, type UsageModel, type UsagePair, type UsageReport } from "./api";
 import { USAGE_RANGES, type ProviderAccount, type UsageRange } from "./contract";
@@ -94,6 +94,10 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState<string | undefined>(undefined);
   const [accountLabels, setAccountLabels] = useState<Readonly<Record<string, string>>>({});
+  // #226 [automapal-orcie-frontend]: ids from useId, and Retry hands focus to the chosen range. The range is always shown, so
+  // Retry focuses it at once, before the loading render takes Retry away (waiting for that render raced: focus fell to the page).
+  const id = useId();
+  const [attempt, setAttempt] = useState(0);
   const load = useCallback((r: UsageRange) => {
     let live = true;
     setLoading(true);
@@ -104,7 +108,7 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
     });
     return () => { live = false; };
   }, [api, onSignedOut]);
-  useEffect(() => load(range), [load, range]);
+  useEffect(() => load(range), [load, range, attempt]);
 
   // #474 slice 2: an agent usage row carries the provider account id; read the provider's account labels (one request per
   // provider) so the row names the account in words. A failed or absent accounts route leaves the id / Default. [automapal-orcie-fe-4]
@@ -146,8 +150,8 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
     radios.current[next]?.focus();
   };
   return (
-    <section className="usage-section" data-testid="usage-section" aria-labelledby="usage-title">
-      <h2 id="usage-title">{USAGE_TEXT.title}</h2>
+    <section className="usage-section" data-testid="usage-section" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`}>{USAGE_TEXT.title}</h2>
       <p className="admin-sub">{USAGE_TEXT.intro}</p>
       <div className="seg usage-range" role="radiogroup" aria-label={tr("settings.usage.rangeLabel")}>
         {USAGE_RANGES.map((r) => (
@@ -157,16 +161,16 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
       </div>
       {loading ? <p className="admin-sub" role="status" data-testid="usage-loading">{tr("settings.usage.loading")}</p> : null}
       {report === null ? null
-        : report === undefined ? (loading ? null : <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed}</p>)
+        : report === undefined ? (loading ? null : <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed} <button type="button" className="link" data-testid="usage-retry" onClick={() => { radios.current[range]?.focus(); setAttempt((n) => n + 1); }}>{tr("common.retry")}</button></p>)
         : (
           <div className="usage-report" aria-busy={loading}>
             {report.since ? <p className="admin-sub" data-testid="usage-since">{USAGE_TEXT.since(report.since)}</p> : null}
             {report.people.length === 0 && report.agents.length === 0 ? <p className="admin-sub" data-testid="usage-empty">{USAGE_TEXT.empty}</p> : (
               <>
-                <p className="admin-sub usage-formula" id="usage-formulas" data-testid="usage-formulas">{USAGE_TEXT.formula}</p>
-                <UsageTable title={tr("settings.usage.byPerson")} testId="usage-people" first={USAGE_TEXT.person} rows={report.people} open={open} prefix="p:" setOpen={setOpen}
+                <p className="admin-sub usage-formula" id={`${id}-formulas`} data-testid="usage-formulas">{USAGE_TEXT.formula}</p>
+                <UsageTable title={tr("settings.usage.byPerson")} testId="usage-people" first={USAGE_TEXT.person} rows={report.people} open={open} prefix="p:" setOpen={setOpen} formulas={`${id}-formulas`}
                   detail={(key) => report.pairs.filter((x) => x.person === key)} detailName={(p) => names(report.agents).get(p.agent) ?? p.agent} />
-                <UsageTable title={tr("settings.usage.byAgent")} testId="usage-agents" first={USAGE_TEXT.agent} rows={report.agents} open={open} prefix="a:" setOpen={setOpen} setModels={setModels}
+                <UsageTable title={tr("settings.usage.byAgent")} testId="usage-agents" first={USAGE_TEXT.agent} rows={report.agents} open={open} prefix="a:" setOpen={setOpen} formulas={`${id}-formulas`} setModels={setModels}
                   detail={(key) => report.pairs.filter((x) => x.agent === key)} detailName={(p) => names(report.people).get(p.person) ?? p.person} accountLabel={accountLabel} />
               </>
             )}
@@ -177,19 +181,20 @@ export function UsageSection({ api, onSignedOut, setModels }: { api: Api; onSign
   );
 }
 
-function UsageTable({ title, testId, first, rows, open, prefix, setOpen, detail, detailName, accountLabel, setModels }: {
-  title: string; testId: string; first: string; rows: readonly UsageLine[]; open: string | undefined; prefix: string;
+function UsageTable({ title, testId, first, rows, open, prefix, setOpen, formulas, detail, detailName, accountLabel, setModels }: {
+  title: string; formulas: string; testId: string; first: string; rows: readonly UsageLine[]; open: string | undefined; prefix: string;
   setOpen: (k: string | undefined) => void; detail: (key: string) => readonly UsagePair[]; detailName: (p: UsagePair) => string;
   accountLabel?: ((r: UsageLine) => string | undefined) | undefined; setModels?: ReadonlyMap<string, string> | undefined;
 }) {
+  const titleId = useId();
   return (
     <div className="usage-block">
-      <h3 id={`${testId}-title`}>{title}</h3>
-      <table className="usage-table" data-testid={testId} aria-labelledby={`${testId}-title`}>
+      <h3 id={titleId}>{title}</h3>
+      <table className="usage-table" data-testid={testId} aria-labelledby={titleId}>
         <thead><tr>
           <th scope="col">{first}</th><th scope="col">{USAGE_TEXT.turns}</th>
-          <th scope="col" title={USAGE_TEXT.legacyHint} aria-describedby="usage-formulas">{USAGE_TEXT.legacy}</th>
-          <th scope="col" title={USAGE_TEXT.pricedHint} aria-describedby="usage-formulas">{USAGE_TEXT.priced}</th>
+          <th scope="col" title={USAGE_TEXT.legacyHint} aria-describedby={formulas}>{USAGE_TEXT.legacy}</th>
+          <th scope="col" title={USAGE_TEXT.pricedHint} aria-describedby={formulas}>{USAGE_TEXT.priced}</th>
           <th scope="col">{USAGE_TEXT.cost}</th>
         </tr></thead>
         <tbody>
@@ -200,7 +205,8 @@ function UsageTable({ title, testId, first, rows, open, prefix, setOpen, detail,
                 <tr data-testid={`${testId}-row`}>
                   <th scope="row" data-label={first}>
                     <div className="usage-who">
-                      <button type="button" className="link usage-open" aria-expanded={isOpen} data-testid={`${testId}-open`} onClick={() => setOpen(isOpen ? undefined : id)}>{r.name}</button>
+                      <button type="button" className="link usage-open" aria-expanded={isOpen} data-testid={`${testId}-open`} onClick={() => setOpen(isOpen ? undefined : id)}
+                        onKeyDown={(e) => { if (e.key === "Escape" && isOpen) { e.preventDefault(); setOpen(undefined); } }}>{r.name}</button>
                       {(() => { const acct = accountLabel?.(r); return acct ? <span className="usage-account" data-testid="usage-account">{USAGE_TEXT.account(acct)}</span> : null; })()}
                       {setModels ? <RanModel line={r} set={setModels.get(r.key)} testId={`${testId}-ran`} /> : null}
                       <RanModels models={r.models} name={r.name} />

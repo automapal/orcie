@@ -52,11 +52,21 @@ describe("the agent menu's note in a header", () => {
     expect(note.closest("header")).toBeNull();
     expect(container.querySelector("header")!.nextElementSibling).toBe(screen.getByTestId("header-banner"));
     // #463: the live region is the message alone, not the close button ("× Dismiss") beside it.
-    expect(note).toHaveAttribute("role", "status");
-    expect(note.textContent).toBe("HR was restarted.");
+    // Board #232: that region is always mounted (empty before), so the visible copy is hidden from it.
+    expect(screen.getByTestId("header-banner-live")).toHaveAttribute("role", "status");
+    expect(screen.getByTestId("header-banner-live").textContent).toBe("HR was restarted.");
+    expect(note).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByTestId("header-banner").getAttribute("role")).toBeNull();
     fireEvent.click(screen.getByTestId("header-banner-close"));
     expect(screen.queryByTestId("agent-menu-note")).toBeNull();
+    expect(screen.getByTestId("header-banner-live").textContent).toBe("");
+    // Board #232: the close button is gone, so focus goes back to the agent menu, not the page.
+    expect(document.activeElement).toBe(screen.getByTestId("agent-menu"));
+  });
+  it("the live region is there, empty, before any note (Board #232)", () => {
+    render(<ChatHeader conversation={conv("dm-hr")} agent={hr("idle")} working={false} isOwner agentMenu={menu()} />);
+    expect(screen.getByTestId("header-banner-live")).toHaveAttribute("role", "status");
+    expect(screen.getByTestId("header-banner-live").textContent).toBe("");
   });
   it("is gone when another chat opens", async () => {
     const { rerender } = render(<ChatHeader conversation={conv("dm-hr")} agent={hr("idle")} working={false} isOwner agentMenu={menu()} />);
@@ -76,5 +86,16 @@ describe("the agent menu's note in a header", () => {
     fireEvent.click(screen.getByTestId("agent-menu"));
     fireEvent.click(screen.getByTestId("menu-restart"));
     expect((await screen.findByTestId("agent-menu-note")).tagName).toBe("SPAN");
+  });
+  it("outside a header its live region is always there and says the note (Board #232)", async () => {
+    render(menu());
+    const live = screen.getByTestId("agent-menu-live");
+    expect(live).toHaveAttribute("role", "status");
+    expect(live.textContent).toBe("");
+    fireEvent.click(screen.getByTestId("agent-menu"));
+    fireEvent.click(screen.getByTestId("menu-restart"));
+    await waitFor(() => expect(live.textContent).toBe("HR was restarted."));
+    expect(screen.getByTestId("agent-menu-note")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByTestId("header-banner-live")).toBeNull();
   });
 });

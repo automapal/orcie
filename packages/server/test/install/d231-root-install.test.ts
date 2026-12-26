@@ -32,9 +32,10 @@ function host(o: { badSum?: boolean } = {}) {
 }
 
 /** install.sh as user `uid` (a fake `id` answers for it), with the real tools and this machine's Node on PATH. */
-function install(uid: number, o: { env?: Record<string, string>; args?: string[]; badSum?: boolean; umask?: string } = {}) {
+function install(uid: number, o: { env?: Record<string, string>; args?: string[]; badSum?: boolean; umask?: string; fakes?: Record<string, string> } = {}) {
   const home = tmp("orcie-home-"), bin = tmp("orcie-path-");
   for (const t of TOOLS) { const w = which(t); if (w) symlinkSync(w, join(bin, t)); }
+  for (const [name, body] of Object.entries(o.fakes ?? {})) { writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, name), 0o755); }
   writeFileSync(join(bin, "id"), `#!/bin/sh\ncase "$1" in -u) echo ${uid} ;; -un) echo ${uid === 0 ? "root" : "tester"} ;; *) echo "uid=${uid}" ;; esac\n`); chmodSync(join(bin, "id"), 0o755);
   const script = join(repo, "scripts/install.sh");
   const r = spawnSync("sh", ["-c", `umask ${o.umask ?? "022"}; exec sh "$0" "$@"`, script, "--yes", ...(o.args ?? [])], {
@@ -94,6 +95,39 @@ describe("#231 install.sh as root", { timeout: 60_000 }, () => {
     const root = install(0, { env: { ORCIE_INSTALL_DIR: join(d, "opt"), ORCIE_BIN_DIR: join(d, "bin") } });
     expect(root.status, root.out).toBe(0);
     expect(root.out).not.toContain(SERVER);
+  });
+});
+
+// #213 [automapal-orcie-be-2]: the Docker step reads the real /etc/os-release, so it is only reached on a Debian/Ubuntu Linux.
+const debianLike = process.platform === "linux" && /^(ID|ID_LIKE)=.*(debian|ubuntu)/im.test(existsSync("/etc/os-release") ? readFileSync("/etc/os-release", "utf8") : "");
+
+describe("#213 install.sh's Docker step with a bare root PATH", { timeout: 60_000 }, () => {
+  /** No docker, and fake apt-get/systemctl (and usermod when given) that only log their argv: nothing is installed for real. */
+  const withDocker = (uid: number, usermod: boolean) => {
+    const d = tmp("orcie-dk-"), log = join(d, "ran.log");
+    const logIt = `echo "${"$"}{0##*/} $*" >> "${log}"`;
+    const r = install(uid, {
+      env: { ORCIE_SKIP_DOCKER: "", ORCIE_INSTALL_DIR: join(d, "opt"), ORCIE_BIN_DIR: join(d, "bin") },
+      fakes: { "apt-get": logIt, systemctl: logIt, ...(usermod ? { usermod: logIt } : {}) },
+    });
+    return { ...r, ran: existsSync(log) ? readFileSync(log, "utf8") : "" };
+  };
+
+  it.runIf(debianLike)("as root with no usermod on PATH (it is in /usr/sbin): installs docker.io and finishes, with no docker-group step", () => {
+    const r = withDocker(0, false);
+    expect(r.status, r.out).toBe(0);
+    expect(r.ran).toContain("apt-get install -y docker.io");
+    expect(r.ran).toContain("systemctl enable --now docker");
+    expect(r.out).not.toContain("usermod");
+    expect(r.out).toContain("Docker installed.\n");
+    expect(r.out).not.toContain("installing Docker failed");
+  });
+
+  it.runIf(debianLike)("anyone else: still added to the docker group, and told to log in again", () => {
+    const r = withDocker(1000, true);
+    expect(r.status, r.out).toBe(0);
+    expect(r.ran).toContain("usermod -aG docker tester");
+    expect(r.out).toContain("Log out and back in");
   });
 });
 

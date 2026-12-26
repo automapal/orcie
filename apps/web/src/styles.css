@@ -72,7 +72,7 @@ body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(
 .thread-header h2 { font-size: 15px; margin: 0; }
 .thread-header button, .thread .error { font: inherit; }
 .thread-header button { border: 1px solid var(--line); background: var(--bg); color: inherit; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-.thread-parent { flex: 0 1 auto; max-height: 40%; overflow-y: auto; padding: 12px 16px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--line) 35%, var(--bg)); }
+.thread-parent { overflow-wrap: anywhere; flex: 0 1 auto; max-height: 40%; overflow-y: auto; padding: 12px 16px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--line) 35%, var(--bg)); }
 .thread-replies { list-style: none; margin: 0; padding: 8px 16px; overflow-y: auto; flex: 1 1 0; min-height: 96px; }
 .thread-header, .thread > .mbox { flex: none; }
 .thread .error { color: var(--bad); margin: 0; padding: 8px 16px; }
@@ -203,6 +203,8 @@ li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; 
 .post-body li { margin: 1px 0; }
 .post-body code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: color-mix(in srgb, var(--fg) 5%, var(--bg));
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; color: color-mix(in srgb, #e01e5a 75%, var(--fg)); }
+/* #345 [automapal-orcie-fe-2]: at 75% the dark code text was 4.39:1 on its own background (WCAG 1.4.3); 60% is 5.4:1, 4.9:1 on a hovered row. */
+@media (prefers-color-scheme: dark) { .post-body code { color: color-mix(in srgb, #e01e5a 60%, var(--fg)); } }
 .post-body pre { margin: 6px 0; padding: 10px 12px; max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px;
   background: color-mix(in srgb, var(--fg) 4%, var(--bg)); line-height: 1.5; }
 .post-body pre code { padding: 0; border: 0; background: none; color: var(--fg); font-size: 13px; white-space: pre; }
@@ -213,6 +215,8 @@ li.post:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; 
 .post-body hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 .post-plain { white-space: pre-wrap; }
 .post-notice { margin: 2px 0; color: var(--muted); font-style: italic; }
+/* #229 [automapal-orcie-fe]: Chinese has no italic face, so the browser slants the glyphs (faux oblique) and they read badly; upright in zh. */
+.notice:lang(zh), .post-notice:lang(zh) { font-style: normal; }
 .notice-action { min-height: 32px; padding: 0; font-size: 13px; }
 @media (max-width: 640px) { .notice-action { min-height: 44px; } }
 .from-system { grid-template-columns: 44px 1fr; }
@@ -327,8 +331,8 @@ button.activity-toggle { cursor: pointer; }
 .stop[aria-disabled="true"]:hover { background: var(--bg); color: var(--bad); }
 /* #208: one agent's Stop in the live activity row; small, at the line's end, and never squeezed. */
 .activity-stop { margin-left: auto; flex: none; padding: 2px 10px; border: 1px solid var(--bad); border-radius: 6px; background: var(--bg); color: var(--bad); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.activity-stop:hover:not(:disabled) { background: var(--bad); color: var(--on-bad); }
-.activity-stop:disabled { opacity: .6; cursor: default; }
+.activity-stop:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--bad); color: var(--on-bad); }
+.activity-stop:disabled, .activity-stop[aria-disabled="true"] { opacity: .6; cursor: default; }
 .member-stack { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .member-stack .avatar .dot { border-color: var(--bg); }
 .member-count { margin-left: 6px; font-size: 12px; color: var(--muted); }
@@ -351,10 +355,10 @@ button.activity-toggle { cursor: pointer; }
 .chat-header details.members > summary::-webkit-details-marker { display: none; }
 .member-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 240px; max-width: min(320px, 90vw); margin: 0; padding: 6px; list-style: none; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.15); }
 .member-list li { display: flex; align-items: center; gap: 8px; padding: 6px; }
-.member-list .member-name { font-weight: 600; }
+.member-list .member-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .member-list .member-role { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .member-list .member-tool { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9em; }
-.member-list button { margin-left: auto; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.member-list button { flex: none; white-space: nowrap; margin-left: auto; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .chat-header details.members + .stop { margin-left: 8px; }
 /* Web access toggle and its warning in the Profile view; the "Web" tag in the DM header. */
 .web-warning { border: 1px solid #e0a800; background: rgba(224,168,0,.08); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
@@ -374,6 +378,8 @@ button.activity-toggle { cursor: pointer; }
 .twofa-card input { padding: 10px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .twofa-card .code-input { font-size: 24px; letter-spacing: .3em; font-variant-numeric: tabular-nums; text-align: center; }
 .twofa-card .qr { align-self: center; border: 1px solid var(--line); border-radius: 6px; }
+/* Lead #378 [automapal-orcie-fe-3]: "Can't scan it?" was a 22px-tall tap target at phone width (WCAG 2.5.8 asks 24px). */
+.twofa-card details.secret > summary { cursor: pointer; padding-block: 11px; } /* keeps the disclosure marker (no display change) */
 .twofa-card .secret-text { display: block; padding: 8px; word-break: break-all; background: rgba(127,127,127,.1); border-radius: 6px; margin-top: 6px; }
 .twofa-card .recovery-codes { columns: 2; font-size: 15px; padding-left: 24px; margin: 0; }
 .twofa-card .row { display: flex; gap: 8px; }
@@ -514,6 +520,8 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 240px; max-width: min(320px, 92vw); max-height: 60vh; overflow: auto; padding: 8px;
   background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); }
 .pop-row { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 6px; cursor: pointer; font-size: 14px; }
+/* Picker a11y [automapal-orcie-fe]: the row the filter box's arrow keys point at (aria-activedescendant). */
+.pop-row.is-active { outline: 2px solid var(--accent); outline-offset: -2px; }
 .pop-row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
 .pop-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pop-hint { margin: 2px 6px 6px; font-size: 12px; color: var(--muted); }
@@ -741,7 +749,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .post-calls > summary:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg); }
 .post-calls .ic { width: 16px; height: 16px; }
 .post-calls ol { list-style: none; margin: 6px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
-.post-call { padding: 6px 10px; font-size: 12px; }
+.post-call { padding: 6px 10px; font-size: 12px; position: relative; }
 .post-call + .post-call { border-top: 1px solid var(--line); }
 .post-call-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .post-call-line .ic { width: 14px; height: 14px; flex: none; opacity: .65; }
@@ -801,20 +809,22 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .avatar-sm.avatar-2 { font-size: 8.5px; letter-spacing: -0.03em; }
 .avatar-md { width: 36px; height: 36px; border-radius: 8px; font-weight: 600; }
 .avatar-sm { border-radius: 5px; }
-.name-hue-0 { --h: 355; }
+.name-hue-0 { --h: 355; --nd: 74%; }
 .name-hue-1 { --h: 22; }
-.name-hue-2 { --h: 42; }
-.name-hue-3 { --h: 145; }
-.name-hue-4 { --h: 175; }
-.name-hue-5 { --h: 198; }
+.name-hue-2 { --h: 42; --nl: 33%; }
+.name-hue-3 { --h: 145; --nl: 30%; }
+.name-hue-4 { --h: 175; --nl: 29%; }
+.name-hue-5 { --h: 198; --nl: 36%; }
 .name-hue-6 { --h: 218; }
-.name-hue-7 { --h: 240; }
-.name-hue-8 { --h: 262; }
-.name-hue-9 { --h: 285; }
+.name-hue-7 { --h: 240; --nd: 78%; }
+.name-hue-8 { --h: 262; --nd: 76%; }
+.name-hue-9 { --h: 285; --nd: 74%; }
 .name-hue-10 { --h: 312; }
-.name-hue-11 { --h: 335; }
-.post-author[class*="name-hue-"] { color: hsl(var(--h) 62% 38%); }
-@media (prefers-color-scheme: dark) { .post-author[class*="name-hue-"] { color: hsl(var(--h) 62% 72%); } }
+.name-hue-11 { --h: 335; --nd: 73%; }
+/* --nl darkens the light-mode name (amber, green, teal, cyan) and --nd lightens the dark-mode name (red, blue, violet, purple,
+   pink) so every name is 4.5:1 or better on the page, on a hovered row and on a focused (yellow) row; test/chat/a11y-232-name-hue-contrast checks every hue in both schemes. [automapal-orcie-fe-4] */
+.post-author[class*="name-hue-"] { color: hsl(var(--h) 62% var(--nl, 38%)); }
+@media (prefers-color-scheme: dark) { .post-author[class*="name-hue-"] { color: hsl(var(--h) 62% var(--nd, 72%)); } }
 .post-role { background: none; border: 1px solid var(--line); }
 .post-lead { margin-top: 8px; }
 
@@ -939,6 +949,10 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .chat-header .chat-title { display: flex; align-items: center; min-width: 0; }
 .chat-title-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* #356 [automapal-orcie-fe-3]: in zh-CN at 1280 the member list's "资料" wrapped one character per line beside a long agent name,
+   a thread parent's long URL ran past the panel edge, and with a thread open the room name was cut to one line ("…标题很长很长很…").
+   The name now wraps to two lines at every width, as on phones; the button keeps its width and the name and URL wrap instead. */
+.chat-header .chat-title-name { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.2; }
 .chat-title .tag { flex-shrink: 0; }
 .chat-heading { min-width: 0; }
 /* On phones the header's Profile becomes an icon so the agent's name has room (commander, X review). */
@@ -1002,6 +1016,9 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .remote-dm-who { font-size: 12px; }
 .remote-dm-text { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .remote-dm-form textarea { width: 100%; box-sizing: border-box; }
+/* #329 [automapal-orcie-fe-2]: at phone width the DM box is 16px (iOS zooms into anything smaller) and the shared agents'
+   and the DM's buttons are 44px tall, like the pairing section around them. */
+@media (max-width: 700px) { .remote-dm-form textarea { font-size: 16px; } .pair-panel button:not(.link) { min-height: 44px; } }
 .pair-section .muted { color: var(--muted); }
 /* Settings → AI providers (P1): same look as the pairing section. */
 .provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
@@ -1029,6 +1046,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 @media (max-width: 700px) { .provider-signin button:not(.link) { min-height: 44px; } .provider-signin button.link { min-height: 44px; padding: 0 6px; } }
 .provider-signin .error, .providers-section > .error { color: var(--bad); margin: 0; font-size: 13px; }
 .provider-signin .admin-sub { margin: 0; }
+/* #229 [automapal-orcie-fe]: the sign-in links (Google page, auth.openai.com) kept the browser's default link colour instead of the app accent. */
+.provider-signin a { color: var(--accent); }
 .provider-row > :last-child { margin-bottom: 0; }
 /* Settings → Agents (D71): one card per agent, like AI providers, with a switch on the right (PM, 0.0.86). */
 .sudo-label { display: flex; align-items: center; gap: 12px; cursor: pointer; }
@@ -1382,7 +1401,8 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .secret-input.masked { -webkit-text-security: disc; }
 .secret-input { font: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; width: 100%; box-sizing: border-box; min-height: 44px; }
 .claude-signin, .deepseek-signin { margin-top: 8px; }
-.claude-signin .row, .deepseek-signin .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+/* #229 [automapal-orcie-fe]: the Gemini code card's 登录/取消 touched with no gap; it shares the other cards' button row. */
+.claude-signin .row, .deepseek-signin .row, .gemini-signin .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .notice.claude-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 16px; padding: 8px 12px; border: 1px solid var(--warn, #e0a800); border-radius: 8px; background: color-mix(in srgb, var(--warn, #e0a800) 10%, transparent); font-size: 13px; font-style: normal; }
 .notice.claude-banner span { flex: 1 1 240px; }
 .phone-notice { display: none; }
@@ -1401,7 +1421,11 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .provider-confirm button { font: inherit; min-height: 36px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
 .provider-confirm button.danger { background: var(--bad); border-color: var(--bad); color: var(--on-bad); }
 @media (max-width: 700px) { .provider-head .provider-signout, .provider-confirm button { min-height: 44px; } }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* Pinned to the top left of its containing block [automapal-orcie-be-3] (#5429): with no top/left an absolute box sits where it
+   would have been in the flow, and few scroll boxes here are positioned, so the box's containing block is the window. Hidden
+   text in the 150th sidebar row (", 3 unread") or the 30th tool call then sat thousands of px down, outside its scroll box,
+   and made the whole page scroll (4952 px in a full e2e run; the sidebar list looked like it pushed the page). */
+.sr-only { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 /* The Browser tag (#109) is a pill like Web, with the same gap; on a phone it gives way so the agent's name keeps room
    (commander on #116: the header read "PBrowser" at 390). The name never shrinks below a few letters. */
 .chat-title .browser-tag { margin-left: 6px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--accent, #1164a3); color: var(--accent, #1164a3); vertical-align: middle; line-height: 1.4; }
@@ -1450,6 +1474,7 @@ a.vault-site { color: var(--accent); }
 .connector-confirm p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .connector-actions > p { margin: 8px 0 0; }
 .connector-actions button { min-height: 44px; } /* tap size at every width [automapal-orcie-frontend] */
+@media (max-width: 640px) { .connector-consent .modal-actions button { min-height: 44px; } } /* #329 [automapal-orcie-fe-2] */
 /* Tasks: the add form and its button sit between the filters and the list, like the Passwords page's. */
 .tasks-add-row { display: flex; gap: 8px; margin: 16px 0; }
 .tasks-add { margin: 16px 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; }
@@ -1576,6 +1601,8 @@ a.vault-site { color: var(--accent); }
 .org-modal-head h2 { margin: 0; overflow-wrap: anywhere; }
 .org-modal-head p { margin: 2px 0 0; }
 .org-modal label { font-weight: 600; font-size: 13px; }
+/* #324: a field is a box of its label, control, hint and count (the label names the control only). */
+.org-modal .org-field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; min-width: 0; }
 .modal.org-modal select, .modal.org-modal textarea, .modal.org-modal input:not([type="checkbox"]) { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); min-height: 40px; box-sizing: border-box; width: 100%; }
 .org-modal textarea { resize: vertical; min-height: 76px; line-height: 1.45; }
 .org-modal select:focus, .org-modal textarea:focus, .org-modal input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
@@ -1584,7 +1611,9 @@ a.vault-site { color: var(--accent); }
 .org-modal .count.over { color: var(--bad); }
 .org-modal .modal-actions { margin-top: 4px; }
 .org-modal .modal-actions button { min-width: 88px; font-weight: 600; }
-@media (max-width: 640px) { .org-modal-backdrop, .modal-backdrop:has(.org-modal) { align-items: flex-end; padding: 0; } .org-modal { border-radius: 14px 14px 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom)); } .org-modal .modal-actions button { flex: 1; min-height: 44px; } }
+@media (max-width: 640px) { .org-modal-backdrop, .modal-backdrop:has(.org-modal) { align-items: flex-end; padding: 0; } .org-modal { border-radius: 14px 14px 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom)); } .org-modal .modal-actions button { flex: 1; min-height: 44px; }
+  /* #324 [automapal-orcie-fe-2]: the fields' own 40px would beat the 44px phone tap target. */
+  .modal.org-modal select, .modal.org-modal input:not([type="checkbox"]) { min-height: 44px; } }
 
 /* @mention chip in message text (owner request): a pill in the mentioned name's own hue, like its avatar and sender name. */
 .at { display: inline-block; padding: 0 6px; border-radius: 10px; font-weight: 600; background: hsl(var(--h) 70% 92%); color: hsl(var(--h) 62% 28%); max-width: 100%; overflow-wrap: anywhere; }
@@ -1629,6 +1658,13 @@ a.vault-site { color: var(--accent); }
 .vm-stepper button { min-width: 36px; }
 @media (max-width: 560px) { .vm-facts { grid-template-columns: 1fr; } .vm-facts dd { margin-bottom: 6px; } }
 .notice.vm-home { margin: 8px 16px; font-style: normal; }
+/* #226 [automapal-orcie-frontend]: phone-sized targets for the steppers, Resize, the confirm, Check again and Open settings. */
+@media (max-width: 640px) {
+  .vm-stepper button { min-width: 44px; min-height: 44px; }
+  .pair-section [data-testid="vm-resize"], [data-testid="vm-confirm"] .row button, [data-testid="vm-retry"], [data-testid="vm-home-open"] { min-height: 44px; }
+  [data-testid="vm-confirm"] .row { flex-wrap: wrap; }
+  [data-testid="usage-retry"] { min-height: 44px; }
+}
 
 /* Selects: no native chrome, a drawn chevron (CSS gradients; the CSP allows no data: images). Placed last and setting only
    the arrow, so it wins over the earlier "background: var(--bg)" rules without changing their colours. */
@@ -1995,6 +2031,8 @@ h1[tabindex="-1"]:focus, p[tabindex="-1"]:focus { outline: none; } /* #463: a pa
 .hire-model-field { font-size: 13px; }
 .model-field select { max-width: 100%; }
 .model-filter { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; max-width: 100%; }
+/* ModelSelect a11y [automapal-orcie-fe-4]: Chrome's own placeholder grey (#757575) is 3.9:1 on the dark --bg; --muted is 4.5:1 or better on --bg in both schemes. */
+.model-filter::placeholder { color: var(--muted); opacity: 1; }
 @media (max-width: 640px) { .model-field select, .model-filter { min-height: 44px; font-size: 16px; } }
 .model-field .hint { font-size: 13px; color: var(--muted); }
 /* ModelSelect a11y [automapal-orcie-fe-2]: the count is a live region that stays in the page while empty; it takes no room then. */
@@ -2038,13 +2076,16 @@ h1[tabindex="-1"]:focus, p[tabindex="-1"]:focus { outline: none; } /* #463: a pa
 .profile-report-text { margin: 2px 0 0; overflow-wrap: anywhere; }
 /* The shared org tree in pickers and lists (OrgTreeList): the same indent and toggle as the sidebar, in the page's colours. */
 .org-tree-list { list-style: none; margin: 0; padding: 0; }
-.org-tree-list .tree-li { display: flex; align-items: center; min-width: 0; }
+.org-tree-list .tree-row { display: flex; align-items: center; min-width: 0; }
+.org-tree-list .tree-sub { list-style: none; margin: 0; padding: 0; }
+/* The sudo cards (AgentsSudoSection): a manager's reports stack under its card with the grid's gap. */
+.org-tree-list.provider-list .tree-sub { display: grid; gap: 12px; margin-top: 12px; }
 .org-tree-list .tree-item { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .org-tree-list .tree-toggle, .org-tree-list .tree-spacer { flex: none; box-sizing: border-box; width: calc(24px + var(--tree-indent, 0px)); height: 32px; }
 .org-tree-list .tree-toggle { display: inline-flex; align-items: center; justify-content: flex-end; padding: 0 4px 0 0; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; font-size: 20px; line-height: 1; }
 .org-tree-list .tree-toggle:hover { background: var(--line); }
 .org-tree-list .tree-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.org-tree-list .tree-li[data-kind="person"] .tree-item { font-weight: 600; }
+.org-tree-list .tree-li[data-kind="person"] > .tree-row > .tree-item { font-weight: 600; }
 @media (max-width: 640px) { .org-tree-list .tree-toggle, .org-tree-list .tree-spacer { width: calc(36px + var(--tree-indent, 0px)); height: 44px; } }
 /* The fold arrow is the 20px caret the Passwords rows use (a text triangle rendered ~6-8px): down when open, right when folded. */
 .tree-toggle .ic { width: 20px; height: 20px; flex: none; transform: rotate(180deg); transition: transform .12s; }
@@ -2099,6 +2140,8 @@ body.has-not-encrypted .browser-panel.max { top: calc(12px + var(--ne-h, 0px)); 
 body.has-not-encrypted .twofa.embedded.cover, body.has-not-encrypted .modal-backdrop, body.has-not-encrypted .qs-backdrop { top: var(--ne-h, 0px); }
 body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(--ne-h, 0px)); }
 .lan-list { margin: 4px 0 8px; padding-left: 20px; } .lan-list code { overflow-wrap: anywhere; }
+/* Next 1 [automapal-orcie-fe-3]: the HTTPS row is a doctor row (mark + body); its lines sit against the mark, not a paragraph apart. */
+.lan-https { margin: 8px 0; } .lan-https .doctor-body p { margin: 0; }
 
 /* The set-up-two-step-first and load-failed screens: their two buttons don't touch. */
 .signed-out .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
@@ -2166,7 +2209,8 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .ov-work-h { color: var(--muted); font-size: 12px; }
 .spark { display: block; margin-top: 4px; max-width: 100%; fill: var(--accent); }
 @media (max-width: 720px) { .ov-row { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 400px) { .ov-usage { grid-template-columns: minmax(0, 1fr); } }
+/* #345 [automapal-orcie-fe-2]: the three ranges stay side by side on a phone; their compact totals ("1.2k") fit in a third of 390px,
+   and one range per line made every card about 90px taller. */
 .ov-use { min-width: 0; }
 
 /* #385: provider image build progress (Settings → AI providers). Clear steps, current step and percent, wraps at 390px. */
@@ -2182,6 +2226,8 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .provider-setup-mark { flex: 0 0 1.1em; text-align: center; }
 .provider-setup-hint { font-size: 13px; }
 .provider-setup-failed { display: grid; gap: 8px; justify-items: start; }
+/* Next-1 [automapal-orcie-frontend]: the alert wraps only the failure words; a long unbroken server error wraps at 390px. */
+.provider-setup-why { display: grid; gap: 4px; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .provider-setup-detail { font-size: 13px; }
 .provider-setup-failed .error { margin: 0; font-size: 13px; }
 .provider-setup button { font: inherit; justify-self: start; min-height: 36px; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
@@ -2202,7 +2248,9 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .post-call .call-detail-wrap, .activity-calls .call-detail-wrap { display: contents; }
 .post-call .call-toggle, .activity-calls .call-toggle { grid-column: 2; grid-row: 1; justify-self: end; white-space: nowrap; }
 .post-call .call-detail-body, .activity-calls .call-detail-body { grid-column: 1 / -1; grid-row: 2; }
-.activity-calls > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 1px 0; }
+/* [automapal-orcie-frontend] #237: each call keeps an always-mounted sr-only status (position: absolute). The row is its
+   containing block, so the status stays inside the scrolling list instead of stretching the page (tool-transcript-layout:34). */
+.activity-calls > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 1px 0; position: relative; }
 .activity-call-line { grid-column: 1; grid-row: 1; flex-wrap: wrap; row-gap: 0; }
 .activity-tool, .activity-call-line .ic { flex: none; }
 .activity-call-state { padding-left: 8px; }
