@@ -6,6 +6,7 @@ import { useT } from "./i18n";
 import { ProfileHistory } from "./ProfileHistory";
 import { RunbooksPanel } from "./RunbooksPanel";
 import { ManagedAgentLimits } from "./ManagedAgentLimits";
+import { ManagedAgentWork } from "./ManagedAgentWork";
 import { useFocusOnOpen } from "./focusOnOpen";
 import { useReturnFocus } from "./modalFocus";
 
@@ -26,6 +27,8 @@ export function ManagedAgentProfile({ api, agentId, name, canSend, onSignedOut, 
       <RunbooksPanel api={api} agentId={agentId} name={name} readOnly onSignedOut={onSignedOut} />
       {/* #1329: daily limits and autonomy, lower only; pause and resume stay the owner's. */}
       <ManagedAgentLimits api={api} agentId={agentId} name={name} readOnly={canSend === false} onSignedOut={onSignedOut} />
+      {/* #1317 [automapal-orcie-frontend]: its tasks (Cancel only), plans, tool calls and usage, read-only otherwise. */}
+      <ManagedAgentWork api={api} agentId={agentId} name={name} readOnly={canSend === false} onSignedOut={onSignedOut} />
       {/* The heading's ‹ is shown on narrow screens only; this button is how a wide screen leaves the page. */}
       <div className="actions">
         <button type="button" data-testid="managed-profile-close" onClick={onClose}>{tr("managed.profile.close")}</button>
