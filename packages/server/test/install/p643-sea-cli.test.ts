@@ -14,12 +14,14 @@ import { imageContextOf, obtainImage, type Deps } from "../../src/cli/ops.js";
 
 const root = join(__dirname, "../../../..");
 type Facts = { env: Record<string, string | undefined>; uid: number; user: string; platform: string; home: string; exe: string; envFile: string | null; unitFile?: string | null; isExe?: (p: string) => boolean };
+type Accounts = { user: string; group: string | null; passwd: string | null };
 const sea = createRequire(__filename)(join(root, "tools/sea-launcher.cjs")) as {
   plan(argv: string[]): { exit: number; version?: true; release?: true; err?: string } | { entry: string; args: string[]; cli: boolean } | { hook: string; args: string[] };
   serverPlan(argv: string[], f: Facts): any;
   cacheDir(kind: string, env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
   webCacheDir(env: Record<string, string | undefined>, platform: string, home: string, hash: string): string;
-  extractWeb(dir: string, files: string[], read: (rel: string) => Buffer, exec?: string[], intact?: (dir: string) => boolean, platform?: string): string;
+  extractWeb(dir: string, files: string[], read: (rel: string) => Buffer, exec?: string[], intact?: (dir: string) => boolean, platform?: string, accounts?: Accounts): string;
+  privateGroup(gid: number, user: string, groupText: string | null, passwdText: string | null): boolean;
   openToOthers(st: { mode: number; uid: number; gid: number }, uid: number, gid: number, privateGroup?: boolean): boolean;
   unsafeFolder(p: string, dir: string, st: { mode: number; uid: number; gid: number }, uid: number, platform: string): string;
   imageHash(dir: string, files: string[], isExec: (f: string) => boolean): string;
@@ -326,14 +328,45 @@ describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, ext
     chmodSync(dir, 0o700);
     expect(sea.extractWeb(dir, Object.keys(files), read)).toBe(dir);
   });
+  // [automapal-orcie-be-3] #191 QA-1 part 3: the account files as a user private group (useradd --user-group) has them, for this
+  // test's user and group, and as a shared primary group (users, docker) has them.
+  const me = { user: "me", gid: typeof process.getgid === "function" ? process.getgid() : 1000 };
+  const upg: Accounts = { user: me.user, group: `me:x:${me.gid}:\n`, passwd: `me:x:1000:${me.gid}::/home/me:/bin/sh\n` };
+  const shared: Accounts = { user: me.user, group: `users:x:${me.gid}:\n`, passwd: `me:x:1000:${me.gid}::/home/me:/bin/sh\nbob:x:1001:${me.gid}::/home/bob:/bin/sh\n` };
   // #191 QA-1 [automapal-orcie-be]: with umask 002 (a user's own group), ~/.cache is 775; orcie must still start there.
   it("allows a folder its group may write when it is this user's, in this user's own group (~/.cache at 775)", () => {
     const home = tmp(), cache = join(home, ".cache"), dir = join(cache, "orcie", "web", "h7");
     mkdirSync(cache); chmodSync(home, 0o775); chmodSync(cache, 0o775);
     // the Linux rule, whatever this test runs on: on a Mac the same folder is refused (the test below) [automapal-orcie-be]
-    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux")).toBe(dir);
+    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux", upg)).toBe(dir);
     expect(readFileSync(join(dir, "index.html"), "utf8")).toBe(files["index.html"]);
-    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux")).toBe(dir);
+    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux", upg)).toBe(dir);
+  });
+  // [automapal-orcie-be-3] #191 QA-1 part 3: when the user's group is shared (Debian's users, a CI runner's docker), the same
+  // 775 ~/.cache lets every member of it swap the web UI or image build files, so it is refused until chmod g-w.
+  it("refuses a folder its group may write when this user's group is shared with other users", () => {
+    const home = tmp(), cache = join(home, ".cache"), dir = join(cache, "orcie", "web", "h7b");
+    mkdirSync(cache); chmodSync(home, 0o755); chmodSync(cache, 0o775);
+    expect(() => sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux", shared)).toThrow(new RegExp(`${cache} is writable by other users.*chmod go-w`));
+    expect(existsSync(join(cache, "orcie"))).toBe(false);
+    // unreadable account files (or a group only LDAP knows) are not proof the group is the user's alone
+    expect(() => sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux", { user: "me", group: null, passwd: null })).toThrow(/writable by other users/);
+    chmodSync(cache, 0o755);
+    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux", shared)).toBe(dir);
+  });
+  it("counts a group as the user's own only when the account files show no one else in it (privateGroup)", () => {
+    const pw = "me:x:1000:1000::/home/me:/bin/sh\nbob:x:1001:1001::/home/bob:/bin/sh\n";
+    expect(sea.privateGroup(1000, "me", "# comment\nme:x:1000:\nbob:x:1001:\n", pw)).toBe(true);
+    expect(sea.privateGroup(1000, "me", "me:x:1000:me\r\n", pw)).toBe(true); // listing only the user, CRLF
+    expect(sea.privateGroup(0, "root", "root:x:0:\n", "root:x:0:0::/root:/bin/sh\n")).toBe(true);
+    expect(sea.privateGroup(1000, "me", "me:x:1000:bob\n", pw)).toBe(false); // another member
+    expect(sea.privateGroup(1000, "me", "me:x:1000:\n", pw + "eve:x:1002:1000::/home/eve:/bin/sh\n")).toBe(false); // another user's primary
+    expect(sea.privateGroup(100, "me", "users:x:100:\n", "me:x:1000:100::/home/me:/bin/sh\n")).toBe(false); // named otherwise
+    expect(sea.privateGroup(1000, "me", "me:x:1000:\nalias:x:1000:\n", pw)).toBe(false); // a second name for the gid
+    expect(sea.privateGroup(1000, "me", "bob:x:1001:\n", pw)).toBe(false); // not in /etc/group (LDAP)
+    expect(sea.privateGroup(1000, "me", null, pw)).toBe(false);
+    expect(sea.privateGroup(1000, "me", "me:x:1000:\n", null)).toBe(false);
+    expect(sea.privateGroup(-1, "me", "me:x:1000:\n", pw)).toBe(false);
   });
   // #5279 [automapal-orcie-be]: a link above the folder (~/.cache into a folder anyone may write) is followed, and the folders on
   // its real path are checked too.
@@ -353,7 +386,7 @@ describe("the web UI the binary carries (tools/sea-launcher.cjs webCacheDir, ext
     mkdirSync(cache); chmodSync(cache, 0o775);
     expect(() => sea.extractWeb(dir, Object.keys(files), read, [], undefined, "darwin")).toThrow(new RegExp(`${cache} is writable by other users`));
     expect(existsSync(join(cache, "orcie"))).toBe(false);
-    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux")).toBe(dir);
+    expect(sea.extractWeb(dir, Object.keys(files), read, [], undefined, "linux", upg)).toBe(dir);
     expect(sea.openToOthers({ mode: 0o40775, uid: 501, gid: 20 }, 501, 20, false)).toBe(true);
     expect(sea.openToOthers({ mode: 0o40755, uid: 501, gid: 20 }, 501, 20, false)).toBe(false);
     expect(sea.openToOthers({ mode: 0o41777, uid: 0, gid: 0 }, 501, 20, false)).toBe(false);

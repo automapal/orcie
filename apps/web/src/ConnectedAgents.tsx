@@ -122,7 +122,8 @@ function SignInAgain({ api, card, onSigned, onSignedOut, focusIn, describedBy }:
     <form className="connect-form" ref={form} onSubmit={(e) => void submit(e)} data-testid="connector-signin" autoComplete="off">
       <label className="vault-field">{tr("connected.credential.for", { name: card.name })}<input data-testid="connector-signin-token" type="password" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} readOnly={busy} aria-describedby={describedBy} /></label>
       {/* #329: read-only and aria-disabled while signing in, so focus stays put and a second Enter sends nothing. */}
-      <button type="submit" data-testid="connector-signin-submit" disabled={token === "" && !busy} aria-disabled={busy || undefined}>{tr("connected.signin")}</button>
+      <button type="submit" data-testid="connector-signin-submit" disabled={token === "" && !busy} aria-disabled={busy || undefined}
+        aria-label={tr("connected.signin.for", { name: card.name })}>{tr("connected.signin")}</button>
       {error ? <p className="error" role="alert" data-testid="connector-signin-error">{error}</p> : null}
     </form>
   );
@@ -178,13 +179,16 @@ function CardActions({ api, card, onChecked, onRemoved, onSignedOut, describedBy
           <p id={confirmId}>{tr("connected.remove.confirm", { name: card.name, service: card.tag.service })}</p>
           <div className="modal-actions">
             <button type="button" ref={cancel} data-testid="connector-remove-no" onClick={stopConfirm} aria-disabled={off || undefined}>{tr("common.cancel")}</button>
-            <button type="button" className="danger" data-testid="connector-remove-yes" onClick={() => void remove()} aria-disabled={off || undefined}>{tr("connected.remove.yes")}</button>
+            <button type="button" className="danger" data-testid="connector-remove-yes" onClick={() => void remove()} aria-disabled={off || undefined}
+              aria-label={tr("connected.remove.for", { name: card.name })}>{tr("connected.remove.yes")}</button>
           </div>
         </div>
       ) : (
         <div className="connector-buttons">
-          <button type="button" data-testid="connector-check" onClick={() => void check()} aria-disabled={off || undefined} aria-describedby={describedBy}>{busy === "check" ? tr("common.loading") : tr("connected.check")}</button>
-          <button type="button" ref={opener} data-testid="connector-remove" onClick={() => { if (off) return; setNote(undefined); setConfirming(true); }} aria-disabled={off || undefined} aria-describedby={describedBy}>{tr("connected.remove")}</button>
+          <button type="button" data-testid="connector-check" onClick={() => void check()} aria-disabled={off || undefined} aria-describedby={describedBy}
+            aria-label={busy === "check" ? undefined : tr("connected.check.for", { name: card.name })}>{busy === "check" ? tr("common.loading") : tr("connected.check")}</button>
+          <button type="button" ref={opener} data-testid="connector-remove" onClick={() => { if (off) return; setNote(undefined); setConfirming(true); }} aria-disabled={off || undefined} aria-describedby={describedBy}
+            aria-label={tr("connected.remove.for", { name: card.name })}>{tr("connected.remove")}</button>
         </div>
       )}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="connector-card-note">{note.text}</p> : null}
@@ -259,8 +263,10 @@ export function ConnectedAgentsSection({ api, onSignedOut, readOnly = false }: {
       <p className="admin-sub">{tr("connected.sub")}</p>
       {list === null ? <p role="status" data-testid="connector-loading">{tr("common.loading")}</p> : (
         <ul className="connector-list" data-testid="connector-list" aria-label={tr("connected.title")} tabIndex={-1}>
+          {/* #276 [automapal-orcie-frontend]: each card is named by its head, so its name, service and state are read together. Its
+              buttons name the agent (each still starts with its visible words), as several cards share the same buttons. */}
           {list.map((c, i) => (
-            <li key={c.id} className="connector-card" data-testid="connector-card" data-id={c.id}>
+            <li key={c.id} className="connector-card" data-testid="connector-card" data-id={c.id} aria-labelledby={`${ids}-card-${i}`}>
               <div className="connector-head" id={`${ids}-card-${i}`}><strong className="connector-name">{c.name}</strong> <span className="admin-sub connector-service">{c.tag.service}</span> <ConnectorStatusChip status={c.tag.status} /></div>
               {c.tag.status === "login expired" ? <>
                 <p className="admin-sub connector-hint" data-testid="connector-expired-hint">{tr("connected.expiredHint")}</p>

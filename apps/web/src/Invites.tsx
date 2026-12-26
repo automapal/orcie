@@ -1,7 +1,7 @@
 // D78: invite someone by email before they ask. The invite carries the grants the owner chose, so it uses the same picker as an
 // approval, starting with nothing ticked. Email addresses are the owner's own typing or Google text: shown as plain text only.
 // The backend enforces everything (two-step, one open invite per email, grants must exist); this page asks for the right thing.
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { tryAgainText } from "./notEncrypted";
 import { copyText } from "./copyText";
 import { ApiError, SignedOutError, type Api, type InviteRow } from "./api";
@@ -49,6 +49,9 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
   const [made, setMade] = useState<{ email: string; url: string } | undefined>(undefined);
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
   // Board #232 [automapal-orcie-fe-4]: buttons that hide themselves hand focus on instead of dropping it on the page.
+  // #251 [automapal-orcie-fe]: a failed send or save is tied to the picker and the button it is about.
+  const errId = useId();
+  const errRef = error ? errId : undefined;
   const focusAfter = useFocusAfter();
   const inRow = (id: string, testid: string): FocusTo => ({ testid, row: id, rowTestid: "invite-row", rowAttr: "id" });
 
@@ -88,7 +91,7 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
     <section className="invites" data-testid="invites" aria-label={tr("people.invites")}>
       <h2>{tr("people.invites")}</h2>
       <p className="admin-sub">{tr("people.invites.lead")}</p>
-      {error ? <p className="error" role="alert" data-testid="invite-error">{error}</p> : null}
+      {error ? <p className="error" role="alert" data-testid="invite-error" id={errId}>{error}</p> : null}
       {made ? (
         <div className="link-made" data-testid="invite-made">
           <label htmlFor="invite-join-url"><strong>{tr("people.invite.sentTo", { email: made.email })}</strong></label>
@@ -108,9 +111,9 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
           <label className="invite-email">{tr("people.invite.email")}
             <input type="email" data-testid="invite-email" value={email} maxLength={320} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
           </label>
-          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy} />
+          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} scopeAgents={agents} busy={busy} errorId={errRef} />
           <div className="req-options">
-            <button type="submit" className="primary" data-testid="invite-create" disabled={!busy && (email.trim() === "" || scopeIncomplete(grants.state))} aria-disabled={busy}>{tr("people.invite.send")}</button>
+            <button type="submit" className="primary" data-testid="invite-create" aria-describedby={errRef} disabled={!busy && (email.trim() === "" || scopeIncomplete(grants.state))} aria-disabled={busy}>{tr("people.invite.send")}</button>
             <button type="button" data-testid="invite-cancel" aria-disabled={busy} onClick={() => { if (going.current) return; setCreating(false); setError(undefined); focusAfter({ testid: "invite-new" }); }}>{tr("common.cancel")}</button>
           </div>
         </form>
@@ -126,7 +129,7 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
                 {i.coOwner ? <span className="admin-sub" data-testid="invite-owner-scope">{tr("people.tag.coOwner")}: {ownerScopeLine(i.ownerScope, agents)}</span> : null}
               </div>
               {i.status === "open" && editing === i.id && i.grants ? (
-                <EditInvite invite={i} grants={i.grants} rooms={rooms} allowOwner={api.firstOwner} agents={agents} busy={busy} onCancel={() => { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }}
+                <EditInvite invite={i} grants={i.grants} rooms={rooms} allowOwner={api.firstOwner} agents={agents} busy={busy} errorId={errRef} onCancel={() => { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }}
                   onSave={async (body) => {
                     if (going.current) return;
                     if (await run(() => api.editInvite(i.id, body))) { setEditing(undefined); focusAfter(inRow(i.id, "invite-edit")); }
@@ -156,8 +159,9 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
 }
 
 /** GAPS 148: change an open invite's choices. The picker starts from what the invite grants now, since saving replaces them whole. */
-function EditInvite({ invite, grants: from, rooms, allowOwner, agents, busy, onCancel, onSave }: {
+function EditInvite({ invite, grants: from, rooms, allowOwner, agents, busy, errorId, onCancel, onSave }: {
   invite: InviteRow;
+  errorId?: string | undefined;
   /** D153: the first owner may make it a co-owner invite, or change a co-owner invite's scope. */
   allowOwner: boolean;
   agents?: readonly GrantAgent[] | undefined;
@@ -173,9 +177,9 @@ function EditInvite({ invite, grants: from, rooms, allowOwner, agents, busy, onC
   return (
     <form className="access-picker" data-testid="invite-edit-form" onSubmit={(e) => { e.preventDefault(); if (!busy) void onSave(grants.body()); }}>
       <p className="admin-sub">{tr("people.invite.editLead", { email: invite.email })}</p>
-      <GrantsPicker name={`edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={allowOwner} scopeAgents={allowOwner ? agents ?? [] : undefined} busy={busy} />
+      <GrantsPicker name={`edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={allowOwner} scopeAgents={allowOwner ? agents ?? [] : undefined} busy={busy} errorId={errorId} />
       <div className="req-options">
-        <button type="submit" className="primary" data-testid="invite-edit-save" disabled={!busy && scopeIncomplete(grants.state)} aria-disabled={busy}>{tr("people.save")}</button>
+        <button type="submit" className="primary" data-testid="invite-edit-save" disabled={!busy && scopeIncomplete(grants.state)} aria-disabled={busy} aria-describedby={errorId}>{tr("people.save")}</button>
         <button type="button" data-testid="invite-edit-cancel" aria-disabled={busy} onClick={() => { if (!busy) onCancel(); }}>{tr("common.cancel")}</button>
       </div>
     </form>

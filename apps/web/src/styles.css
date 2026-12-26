@@ -1308,6 +1308,7 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .twofa-steps li::before { content: counter(step) ". "; }
 .twofa-steps li.done { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .twofa-steps li.now { border-color: var(--accent); color: var(--fg); font-weight: 600; }
+.twofa-head { display: flex; align-items: center; }
 .twofa-card button.back { background: none; border: 0; color: inherit; padding: 0 6px 0 0; font-size: 22px; }
 
 /* Hire: which AI the agent runs on, as cards, with signed-out providers shown (and how to unlock them). */
@@ -2365,4 +2366,6 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 /* #633: Settings > Browser, the download cap. The row wraps on a phone so the field and Save never overflow 390 px. */
 .browser-cap-form { display: flex; flex-direction: column; gap: 6px; max-width: 28rem; }
 .browser-cap-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.browser-cap-row input { width: 9rem; max-width: 100%; }
+/* #257 [automapal-orcie-fe]: the field had no app style (the browser's black or grey box, digits against its edge). */
+.browser-cap-row input { width: 9rem; max-width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--bg); color: var(--fg); }
+.browser-cap-row input[aria-invalid="true"] { border-color: var(--bad); }

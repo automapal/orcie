@@ -4,7 +4,7 @@
 // #955 [automapal-orcie-fe-4]: each request can be dismissed (Dismiss all with two or more). Dismiss ends the request like Hand
 // back, and the agent is told the owner declined. Focus then moves to the next request's Dismiss (the one before it if it was
 // the last), or to the composer once none are left, never to <body>.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../Icons";
 import { useT } from "../i18n";
 
@@ -30,6 +30,9 @@ export function BrowserHelpNotice({ asks, onOpen, onDismiss }: {
   // After a dismiss: the request whose Dismiss takes focus, or null for the page once none are left.
   const focusTo = useRef<string | null | undefined>(undefined);
   const root = useRef<HTMLDivElement | null>(null);
+  // #392 [automapal-orcie-fe-3]: a refused dismiss's message describes its Dismiss button, so the owner hears why on return.
+  const uid = useId();
+  const errId = (id: string) => `${uid}-err-${id}`;
 
   useEffect(() => {
     const to = focusTo.current;
@@ -80,14 +83,14 @@ export function BrowserHelpNotice({ asks, onOpen, onDismiss }: {
             <strong>{tr("browser.noticeAsk", { name: a.name })}</strong>
             {a.reason ? <span className="help-ask-reason" data-testid="browser-help-ask-reason">{a.reason}</span>
               : <span className="help-ask-reason admin-sub" data-testid="browser-help-ask-hidden">{tr("browser.noReason")}</span>}
-            {failed.has(a.id) ? <span className="help-ask-error" role="status" data-testid={`browser-help-dismiss-error-${a.id}`}>{tr("browser.noticeDismissFailed")}</span> : null}
+            {failed.has(a.id) ? <span className="help-ask-error" role="status" id={errId(a.id)} data-testid={`browser-help-dismiss-error-${a.id}`}>{tr("browser.noticeDismissFailed")}</span> : null}
           </span>
           <span className="help-ask-actions">
             <button type="button" className="gs-action primary" data-testid={`browser-help-open-${a.id}`} onClick={() => onOpen(a.id)}
               aria-label={tr("browser.noticeOpenLabel", { name: a.name })}>{tr("browser.noticeOpen", { name: a.name })}</button>
             {onDismiss ? (
               <button type="button" className="gs-action" data-testid={`browser-help-dismiss-${a.id}`} aria-disabled={busy.has(a.id) || undefined}
-                aria-label={tr("browser.noticeDismissLabel", { name: a.name })} onClick={() => dismiss([a.id])}>{tr("browser.noticeDismiss")}</button>
+                aria-describedby={failed.has(a.id) ? errId(a.id) : undefined} aria-label={tr("browser.noticeDismissLabel", { name: a.name })} onClick={() => dismiss([a.id])}>{tr("browser.noticeDismiss")}</button>
             ) : null}
           </span>
         </p>
