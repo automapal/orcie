@@ -43,6 +43,12 @@ export interface RouterConnectors {
   /** Calls the tool on the connector with the owner's mapped secret; resolves to the result text, rejects with a short reason. */
   call(agentId: string, server: string, tool: string, args: unknown): Promise<string>;
   /**
+   * #1364 slice 1 [automapal-orcie-be-2]: whether the tick's `who` lets every person behind this turn trigger the tool, read again
+   * at call time. `senders` are the people's ids ("owner" for the first owner's lines, or a payer key when no person wrote:
+   * `guest:<org>` or "system", which count as members). Undefined when allowed, else the words for the refusal.
+   */
+  allowed?(agentId: string, server: string, tool: string, senders: readonly string[]): string | undefined;
+  /**
    * #642 slice 3 [automapal-orcie-be-2]: leases the agent's connector sidecar for the turn when it has local (stdio) connectors.
    * `drop` names the servers whose tools are left out this turn (the sidecar could not start); `note` is told to the agent once.
    */
@@ -718,9 +724,15 @@ export function createRouter(d: RouterDeps): Router {
         if (l.note) prompt = `${prompt}\n\n${l.note}`;
       }
       const offeredNames = new Set(offered.flatMap((c) => c.tools.map((t) => `mcp__${c.server}__${t.name}`)));
+      // #1364 slice 1 [automapal-orcie-be-2]: the people behind this turn, for each tick's `who`: everyone who wrote in the batch
+      // (not a linked Orcie's line), else whoever the turn counts to (an agent's line counts to the person behind it).
+      const writers = [...new Set(unseen.filter((m) => (m.senderRole === "owner" || m.senderRole === "member") && !m.senderOrg).map((m) => m.senderId))];
+      const triggers = writers.length > 0 ? writers : [d.usage?.payer(conversationId, unseen) ?? "system"];
       const connectorCall = async (n: string, server: string, tool: string, a: unknown): Promise<string> => {
         const audit = (outcome: string) => d.audit.record({ kind: "connector.called", agentId, conversationId, detail: `${server}.${tool}: ${outcome}` }, d.clock.now());
         if (!offeredNames.has(n) || d.connectors?.ticked(agentId, server, tool) !== true) { audit("refused"); throw new Error("this connector tool is not turned on for this agent"); }
+        const no = d.connectors.allowed?.(agentId, server, tool, triggers);
+        if (no !== undefined) { audit(`refused (${no})`); throw new Error(`this connector tool is ${no}`); }
         taintNow(); // its result is outside text (a page, a ticket, an email), whatever it says
         try { const out = await d.connectors!.call(agentId, server, tool, a); audit("ok"); return redactor.quiet(out); }
         catch (e) { audit("error"); throw new Error(redactor.quiet(e instanceof Error ? e.message : `connector ${server} did not answer`)); }
