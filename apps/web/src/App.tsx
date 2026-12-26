@@ -78,6 +78,7 @@ import { unsentReason } from "./unsent";
 import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
 import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView, HirePlanView, RoomRosterEntry } from "./contract";
+import { FullOwnerCard } from "./FullOwnerCard"; // board 232 [automapal-orcie-fe-4]
 import { mountNotEncryptedBanner, tryAgainText, unmountNotEncryptedBanner } from "./notEncrypted";
 
 export interface AppProps {
@@ -1720,26 +1721,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && agentsOpen && isOwner ? <AgentsOverview api={api} agents={allAgents} onSet={setResources} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {/* #484 nit [automapal-orcie-fe-2]: a scoped owner at /tasks or /reminders got an empty pane; say it is a full owner's page. */}
         {panel === "none" && (tasksOpen || location.kind === "reminders") && isOwner && scopedOwner ? (
-          <section className="admin unknown-page" aria-label={tr("app.fullOwnerOnly.label")}>
-            <div className="admin-note unknown-card">
-              <h1 data-testid="full-owner-page-only">{tr("app.fullOwnerPage.title")}</h1>
-              <p className="admin-sub">{tr("app.fullOwnerPage.why")}</p>
-              <button type="button" data-testid="full-owner-page-home" onClick={goHome}>{tr("app.fullOwnerOnly.home")}</button>
-            </div>
-          </section>
+          <FullOwnerCard label={tr("app.fullOwnerOnly.label")} title={tr("app.fullOwnerPage.title")} why={tr("app.fullOwnerPage.why")} home={tr("app.fullOwnerOnly.home")} onHome={goHome} testid="full-owner-page-only" homeTestid="full-owner-page-home" />
         ) : null}
         {panel === "none" && tasksOpen && isOwner && !scopedOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {/* #484 [automapal-orcie-fe-4]: a scoped owner has no Needs you in the sidebar, and the full page lists People requests
             they can't read (403). Wait for the owner check; then a scoped owner reads that Needs you is a full owner's page. */}
         {panel === "none" && needsOpen && isOwner && requestsOk && !ownerKnown ? <section className="admin needs-page" data-testid="needs-owner-wait" aria-busy="true" aria-label={tr("needs.title")}><p className="admin-note">{tr("common.loading")}</p></section> : null}
         {panel === "none" && needsOpen && isOwner && requestsOk && ownerKnown && scopedOwner && !ownerPages ? (
-          <section className="admin unknown-page" aria-label={tr("needs.title")}>
-            <div className="admin-note unknown-card">
-              <h1 data-testid="needs-full-owner-only">{tr("app.needsFullOwner.title")}</h1>
-              <p className="admin-sub">{tr("app.needsFullOwner.why")}</p>
-              <button type="button" data-testid="needs-full-owner-home" onClick={goHome}>{tr("app.needsFullOwner.home")}</button>
-            </div>
-          </section>
+          <FullOwnerCard label={tr("needs.title")} title={tr("app.needsFullOwner.title")} why={tr("app.needsFullOwner.why")} home={tr("app.needsFullOwner.home")} onHome={goHome} testid="needs-full-owner-only" homeTestid="needs-full-owner-home" />
         ) : null}
         {panel === "none" && needsOpen && isOwner && requestsOk && ownerKnown && !(scopedOwner && !ownerPages) ? <NeedsPage api={api} onAddPassword={(r) => { openPasswords(); setPasswordAsk(r); }} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} changes={state.needs?.changes ?? 0} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount} noticesChanges={state.notices?.changes ?? 0} onNoticesCount={setNoticesCount} invitesChanges={state.invites?.changes ?? 0} roomPendingChanges={state.roomPending?.changes ?? 0} onInvitesCount={invitesOk ? setInvitesCount : undefined} onRoomRequestsCount={invitesOk ? setRoomReqCount : undefined}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} viewer={{ personName: (id) => ownerNames.get(id) }} /> : null}
@@ -1782,13 +1771,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         ) : null}
         {/* #484 [automapal-orcie-fe-4]: a scoped owner at People got a blank pane; say only a full owner manages people. */}
         {panel === "none" && page === "people" && isOwner && scopedOwner ? (
-          <section className="admin unknown-page" aria-label={tr("app.fullOwnerOnly.label")}>
-            <div className="admin-note unknown-card">
-              <h1 data-testid="full-owner-only-page">{tr("app.fullOwnerOnly.title")}</h1>
-              <p className="admin-sub">{tr("app.fullOwnerOnly.why")}</p>
-              <button type="button" data-testid="full-owner-only-home" onClick={goHome}>{tr("app.fullOwnerOnly.home")}</button>
-            </div>
-          </section>
+          <FullOwnerCard label={tr("app.fullOwnerOnly.label")} title={tr("app.fullOwnerOnly.title")} why={tr("app.fullOwnerOnly.why")} home={tr("app.fullOwnerOnly.home")} onHome={goHome} testid="full-owner-only-page" homeTestid="full-owner-only-home" />
         ) : null}
         {panel === "none" && unknown ? (
           <section className="admin unknown-page" aria-label={tr("app.unknown.label")}>
