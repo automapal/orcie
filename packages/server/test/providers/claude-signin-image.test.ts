@@ -194,6 +194,27 @@ describe("claude sign-in where the CLI is missing", () => {
     expect(redactTokens(`${WIDE.slice(0, 80)}\x1b(B\r\n${WIDE.slice(80)}\r\nok.`)).toBe("sk-ant-…(hidden)\r\nok.");
   });
 
+  // #191 QA-1 of #1044 [automapal-orcie-be-3]: styling inside the token's first line (or its "sk-ant") used to let the token be stored
+  // and shown: extraction drops escape sequences, the redaction did not.
+  it("QA-1: styling inside the token, its sk-ant included, is stored whole and shows no piece of it", async () => {
+    const { stored, all } = await streamed([`Your OAuth token:\r\n${WIDE.slice(0, 15)}\x1b[1m${WIDE.slice(15, 50)}\x1b(`, `B${WIDE.slice(50)}\r\n\r\nStore this token securely.\r\n`]);
+    expect(stored).toBe(WIDE);
+    expect(all).not.toContain(WIDE.slice(15, 35));
+    expect(all).not.toContain(WIDE.slice(60, 80));
+    expect(all).toContain("Store this token securely.");
+    const split = await streamed([`token: sk-\x1b[0`, `mant${WIDE.slice(6, 40)}`, `${WIDE.slice(40)}\nok.\n`]);
+    expect(split.stored).toBe(WIDE);
+    expect(split.all).not.toContain(WIDE.slice(20, 40));
+    expect(split.all).not.toContain(WIDE.slice(60, 80));
+    expect(split.all).toContain("ok.");
+  });
+
+  it("QA-1: redactTokens hides a token with escape sequences anywhere in it, a wrapped line included", () => {
+    expect(redactTokens(`a ${WIDE.slice(0, 15)}\x1b[22m${WIDE.slice(15)} b`)).toBe("a sk-ant-…(hidden) b");
+    expect(redactTokens(`s\x1b(Bk-ant-${WIDE.slice(7, 80)}\r\n${WIDE.slice(80, 90)}\x1b[1m${WIDE.slice(90)}\r\nok.`)).toBe("sk-ant-…(hidden)\r\nok.");
+    expect(redactTokens("sk-ant-short\x1b[1m and prose")).toBe("sk-ant-short\x1b[1m and prose");
+  });
+
   it("QA-1: the image run sends nothing to Docker's log driver, which would keep the printed token after --rm (#191)", () => {
     expect(signInCommand({ dockerBin: "docker", image: "orcie-agent:x" })!.args).toContain("--log-driver=none");
   });

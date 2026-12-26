@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { ECHO_DM, raw, serviceToken, signInAsOwner } from "./helpers";
+import { CSRF, ECHO_DM, raw, serviceToken, signInAsOwner, unreadRows } from "./helpers";
 
 // Tool transcript layout [automapal-orcie-fe-3]: the live activity transcript (D150) grew with every call of a long turn and
 // pushed the chat column past the window. 28 calls made the box 1412 px tall at 800 px: the page scrolled, the composer
@@ -50,13 +50,26 @@ test.describe.configure({ mode: "serial" });
 test.beforeEach(async () => { expect((await control("POST", "/api/test/reset")).status).toBe(200); });
 test.afterEach(async () => { await control("POST", "/api/test/release"); });
 
+/** A full run leaves well over a hundred rooms behind from earlier specs; the sidebar must scroll them inside itself. */
+const LONG_LIST = 160;
+async function manyRooms(page: Page): Promise<void> {
+  const session = await signInAsOwner(page.request);
+  const have = ((await (await page.request.get("/api/conversations")).json()) as { conversations: unknown[] }).conversations.length;
+  for (let i = have; i < LONG_LIST; i++) {
+    const r = await page.request.post("/api/rooms", { data: { title: `layout room ${i}`, agentIds: [] }, headers: { [CSRF]: session.csrfToken } });
+    expect(r.status()).toBeLessThan(300);
+  }
+}
+
+
 for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
   test(`${vp.name} ${vp.width}px: a long call list scrolls inside the live transcript and does not push the page`, async ({ page }) => {
     test.setTimeout(120_000); // room for longTurn's 3 tries of 15 s plus the 15 s layout wait
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    await signInAsOwner(page.request);
+    await manyRooms(page);
     await page.goto(`/c/${ECHO_DM}`);
     await expect(page.getByTestId("message-list")).toBeVisible();
+    await unreadRows(page, LONG_LIST);
     await longTurn(page);
     // One read right after the clones raced the turn under load (3 full runs red, green alone): the reply's own re-renders
     // were still landing. The layout is read until it holds, for up to 15 s; a page that really scrolls still fails, and the

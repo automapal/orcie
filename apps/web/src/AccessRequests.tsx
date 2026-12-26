@@ -100,8 +100,9 @@ function AccessCard({ r, api, rooms, reload, onAnswered, onSignedOut }: {
   }
   function open(to: "approve" | "deny") {
     setMode(to);
-    // The picker opens on the role chosen (read only to start); Deny opens on Cancel, the choice that costs nothing.
-    inCard(to === "approve" ? "access-role-viewer" : "access-cancel");
+    // The picker opens on the role chosen (read only to start, or what was picked before a Cancel: lead #317
+    // [automapal-orcie-fe-3]); Deny opens on Cancel, the choice that costs nothing.
+    inCard(to === "approve" ? `access-role-${grants.state.choice}` : "access-cancel");
   }
   function cancel() {
     if (busyRef.current) return;

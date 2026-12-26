@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256 } from "./vm-harden.js";
 import { dirname } from "node:path";
 import { NO_LAN_INTERFACE } from "../domain/lan-net.js";
+import { createDockerRuntime, WORKSPACE_LABEL } from "../adapters/docker-runtime.js";
 
 export const SERVER_USER = "orcie";
 /** The service user's home and state root (0700). The data folder and the config folder (the server key) are siblings in it:
@@ -108,6 +109,7 @@ ExecStartPre=-+/usr/sbin/apparmor_parser -r ${APPARMOR_FILE}
 ExecStart="${launcher}" watch
 Restart=always
 RestartSec=10
+TimeoutStopSec=45
 UMask=0077
 ${HARDENING.join("\n")}
 StandardOutput=journal
@@ -157,8 +159,9 @@ const onSystemPath = (io: ServerIo): ServerIo => ({ ...io, run: (cmd, args, opts
 export const REINSTALL = "curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh";
 
 /** #191 QA-1 [automapal-orcie-be]: the folders the root binary unpacked for itself (root's cache) aren't the service user's: runuser
- * drops them, so the orcie user's launcher unpacks its own. */
-const DROP_ENV = ["-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR"];
+ * drops them, so the orcie user's launcher unpacks its own. [automapal-orcie-be-3] part 2: and root's XDG cache and data folders
+ * (runuser keeps them; `sudo -E` or a root shell has them), or the orcie user's launcher unpacks into root's cache and can't. */
+const DROP_ENV = ["-u", "ORCIE_IMAGE_CONTEXT", "-u", "ORCIE_WEB_DIR", "-u", "XDG_CACHE_HOME", "-u", "XDG_DATA_HOME"];
 
 /** The first folder above `root`, from `/` down, that isn't root's or that group or others can write (or that can't be read), else undefined. */
 export function unsafeParent(root: string, stat: ServerIo["stat"]): string | undefined {
@@ -318,6 +321,11 @@ export async function serverSetup(given: ServerIo, flags: ServerFlags = {}): Pro
   return 0;
 }
 
+/** The server's Docker namespace (D48) from its settings, or undefined when it never ran in Docker mode (no containers to find). */
+function serverNamespace(io: ServerIo): string | undefined {
+  try { const n = (JSON.parse(io.read(`${SERVER_DATA}/settings.json`) ?? "") as { dockerNamespace?: unknown }).dockerNamespace; return typeof n === "string" && /^[a-z0-9]{1,40}$/.test(n) ? n : undefined; } catch { return undefined; }
+}
+
 export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}): Promise<number> {
   const io = onSystemPath(given);
   const say = io.log;
@@ -332,6 +340,15 @@ export async function serverUninstall(given: ServerIo, flags: ServerFlags = {}):
     await io.run("systemctl", ["disable", "--now", "orcie.service"]);
     io.remove(SERVER_UNIT_FILE); say(`removed ${SERVER_UNIT_FILE}`);
     await io.run("systemctl", ["daemon-reload"]);
+  }
+  // #190 [automapal-orcie-be-4]: the agents' containers and networks go here (the server stops them as it stops; Docker
+  // would still start an `unless-stopped` one that was running when the server was killed), as `orcie uninstall` step 1 does:
+  // by this install's namespace (D48, which `up` writes into the settings) and its label only, after the unit has stopped.
+  // Their volumes hold agent data, so they go only with --purge.
+  const ns = serverNamespace(io);
+  if (ns !== undefined) {
+    const r = await createDockerRuntime({ workspaceId: ns, exec: (argv) => io.run("docker", argv) }).removeWorkspace?.({ volumes: flags.purge === true }).catch(() => undefined);
+    say(r ? `removed ${r.containers} agent container(s), ${r.networks} network(s)${flags.purge ? `, ${r.volumes} volume(s)` : "; their volumes are kept with the data"}` : `Docker didn't answer, so the agents' containers are left as they are. Once it runs, remove them with: docker rm --force $(docker ps --all --quiet --filter label=${WORKSPACE_LABEL}=${ns})`);
   }
   if (io.exists(SERVER_ENV_FILE)) { io.remove(SERVER_ENV_FILE); say(`removed ${SERVER_ENV_FILE}`); }
   // #190 [automapal-orcie-be-4]: setup put the browser's profile in /etc/apparmor.d, which loads it at every boot: unload it and take

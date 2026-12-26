@@ -24,7 +24,7 @@ describe("#189 room menus in zh-CN", () => {
   it("room settings: English unchanged, then Chinese", () => {
     const { unmount } = render(<RoomControls {...base} purpose="Launch" onTrust={vi.fn(async () => undefined)} />);
     fireEvent.click(screen.getByTestId("room-menu"));
-    expect(screen.getByTestId("room-menu-panel")).toHaveAccessibleName("Room settings");
+    expect(screen.getByTestId("room-menu-panel")).toHaveAccessibleName("Room settings for design") // #448 [automapal-orcie-fe-4]: the name says which room;
     expect(screen.getByTestId("room-purpose-hint")).toHaveTextContent("One line under the room name. The agents here see it too. 6/200");
     expect(screen.getByTestId("room-archive")).toHaveTextContent("Archive this room");
     expect(screen.getByTestId("room-trust")).toHaveTextContent("Trust this room");
@@ -32,7 +32,7 @@ describe("#189 room menus in zh-CN", () => {
     act(() => setLocale("zh-CN"));
     render(<RoomControls {...base} purpose="Launch" onTrust={vi.fn(async () => undefined)} />);
     fireEvent.click(screen.getByTestId("room-menu"));
-    expect(screen.getByTestId("room-menu-panel")).toHaveAccessibleName("房间设置");
+    expect(screen.getByTestId("room-menu-panel")).toHaveAccessibleName("design 的房间设置");
     expect(screen.getByTestId("room-purpose-hint")).toHaveTextContent("显示在房间名称下方的一行文字，这里的智能体也能看到。6/200");
     expect(screen.getByTestId("room-purpose-save")).toHaveTextContent("保存");
     expect(screen.getByTestId("room-archive")).toHaveTextContent("归档这个房间");

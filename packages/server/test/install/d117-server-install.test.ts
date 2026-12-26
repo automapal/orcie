@@ -13,6 +13,10 @@ import { FakeRuntime } from "../../src/adapters/fake-runtime.js";
 import { REINSTALL, serverStartRefusal, systemBin, unsafeParent } from "../../src/cli/server-install.js";
 import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_ETC, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../../src/cli/server-install.js";
 import { NO_LAN_INTERFACE } from "../../src/domain/lan-net.js";
+import { startServer } from "../../src/adapters/http/server.js";
+import { FakeProvider } from "../../src/adapters/fake-provider.js";
+import { createAgentContainers } from "../../src/domain/agent-containers.js";
+import { createProviderRegistry } from "../../src/domain/provider-registry.js";
 import { isSnap, unitDocker, unitPath } from "../../src/cli/server-install.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
@@ -166,10 +170,11 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(w.modes.get(SERVER_ENV_FILE)).toBe(0o600);
     expect(w.files.get(SERVER_UNIT_FILE)).toBe(serverUnit("/opt/orcie/orcie", "/usr/local/bin:/usr/bin:/bin"));
     expect(w.ran.some((c) => c.startsWith("runuser -u orcie -- env ") && c.endsWith("setup --docker --port=8088 --yes"))).toBe(true);
-    // #191 QA-1 [automapal-orcie-be]: root's unpacked UI and image folders aren't passed on to the orcie user (each runuser, lan link too)
+    // #191 QA-1 [automapal-orcie-be]: root's unpacked UI and image folders aren't passed on to the orcie user (each runuser, lan link too);
+    // [automapal-orcie-be-3] part 2: nor root's XDG cache and data folders
     const asOrcie = w.ran.filter((c) => c.startsWith("runuser"));
     expect(asOrcie.length).toBeGreaterThan(3);
-    for (const c of asOrcie) expect(c).toMatch(/^runuser -u orcie -- env -u ORCIE_IMAGE_CONTEXT -u ORCIE_WEB_DIR HOME=/);
+    for (const c of asOrcie) expect(c).toMatch(/^runuser -u orcie -- env -u ORCIE_IMAGE_CONTEXT -u ORCIE_WEB_DIR -u XDG_CACHE_HOME -u XDG_DATA_HOME HOME=/);
     expect(asOrcie.some((c) => c.endsWith("lan link --url"))).toBe(true);
     expect(w.ran.filter((c) => !c.startsWith("runuser")).at(-1)).toBe("systemctl enable --now orcie.service"); // then wait and signin as orcie (#187)
     expect(w.out.join("\n")).toMatch(/docker group is root-equivalent/);
@@ -338,6 +343,57 @@ describe("D117 sudo orcie uninstall --server", () => {
     expect(await serverUninstall(ok.io, { purge: true })).toBe(0);
     expect(ok.files.has(`${SERVER_DATA}/orcie.db`)).toBe(false);
     expect(ok.ran).toContain("userdel orcie");
+  });
+  // #190 [automapal-orcie-be-4]: the agents' containers, networks and volumes (this install's namespace and label only) go
+  // too, after the unit has stopped; before, they outlived uninstall and --purge, and an `unless-stopped` one came back.
+  const withAgents = () => {
+    const w = world({ files: { [SERVER_ENV_FILE]: serverEnvFile(8088), [SERVER_UNIT_FILE]: "u", [`${SERVER_DATA}/settings.json`]: JSON.stringify({ dockerNamespace: "abc123" }) } });
+    const base = w.io.run;
+    (w.io as { run: ServerIo["run"] }).run = async (cmd, args, opts) => {
+      const r = await base(cmd, args, opts);
+      if (!cmd.endsWith("/docker")) return r;
+      const a = args.join(" ");
+      const label = "label=com.automapal.orcie.workspace=abc123";
+      if (a.startsWith("ps --all --filter") && a.includes(label)) return { ...r, stdout: "c0ffee\n" };
+      if (a.startsWith("network ls") && a.includes(label)) return { ...r, stdout: "n0ffee\n" };
+      if (a.startsWith("volume ls") && a.includes(label)) return { ...r, stdout: "orcie-abc123-v\n" };
+      if (args.includes("inspect")) return { ...r, stdout: "abc123\n" };
+      return r;
+    };
+    return w;
+  };
+  it("#190 removes this install's agent containers and networks; their volumes only with --purge", async () => {
+    for (const purge of [false, true]) {
+      const w = withAgents(); (w.io as { ask: ServerIo["ask"] }).ask = async () => "orcie";
+      expect(await serverUninstall(w.io, { purge })).toBe(0);
+      const at = (l: string) => w.ran.findIndex((c) => c.endsWith(l));
+      expect(at("systemctl disable --now orcie.service")).toBeGreaterThan(-1);
+      expect(at("docker rm --force c0ffee")).toBeGreaterThan(at("systemctl disable --now orcie.service"));
+      expect(at("docker network rm n0ffee")).toBeGreaterThan(at("docker rm --force c0ffee"));
+      expect(at("docker volume rm orcie-abc123-v") > -1).toBe(purge);
+      expect(w.out.join("\n")).toMatch(purge ? /removed 1 agent container\(s\), 1 network\(s\), 1 volume\(s\)/ : /removed 1 agent container\(s\), 1 network\(s\); their volumes are kept/);
+    }
+  });
+  // Author: automapal-orcie-be-2. #190: with Docker missing or stopped, uninstall said "removed 0 agent container(s)", and
+  // --purge then deleted the namespace with the data, so nothing named the containers left behind.
+  it("#190 says Docker didn't answer when it is missing or stopped, and names the label to remove them by later", async () => {
+    for (const [code, purge] of [[127, false], [1, true]] as const) {
+      const w = world({ files: { [SERVER_ENV_FILE]: serverEnvFile(8088), [SERVER_UNIT_FILE]: "u", [`${SERVER_DATA}/settings.json`]: JSON.stringify({ dockerNamespace: "abc123" }), [`${SERVER_DATA}/orcie.db`]: "x" } });
+      (w.io as { ask: ServerIo["ask"] }).ask = async () => "orcie";
+      const base = w.io.run;
+      (w.io as { run: ServerIo["run"] }).run = async (cmd, args, opts) => (cmd.endsWith("/docker") ? { code, stdout: "", stderr: "" } : base(cmd, args, opts));
+      expect(await serverUninstall(w.io, { purge })).toBe(0);
+      const out = w.out.join("\n");
+      expect(out).not.toMatch(/removed \d+ agent container/);
+      expect(out).toContain("Docker didn't answer, so the agents' containers are left as they are");
+      expect(out).toContain("--filter label=com.automapal.orcie.workspace=abc123");
+      expect(w.files.has(`${SERVER_DATA}/orcie.db`)).toBe(purge === false); // the data stays unless --purge
+    }
+  });
+  it("#190 touches no Docker object where the install never recorded a namespace", async () => {
+    const w = installed();
+    expect(await serverUninstall(w.io)).toBe(0);
+    expect(w.ran.some((c) => /docker (rm|network|volume|ps)/.test(c))).toBe(false);
   });
   it("#190: unloads the browser's AppArmor profile and removes its file, so the next boot does not load it again [automapal-orcie-be-4]", async () => {
     const w = world({ files: { [SERVER_ENV_FILE]: serverEnvFile(8088), [SERVER_UNIT_FILE]: "u", [APPARMOR_FILE]: "profile" } });
@@ -651,5 +707,27 @@ describe("the browser's AppArmor profile on a Linux server", () => {
   });
   it("the unit reloads it at every start, with full privileges and without failing the start", () => {
     expect(serverUnit("/opt/orcie/orcie", "/usr/bin:/bin").split("\n")).toContain(`ExecStartPre=-+/usr/sbin/apparmor_parser -r ${APPARMOR_FILE}`);
+  });
+});
+
+// #190 [automapal-orcie-be-4]: the agents' containers stop with the server (`systemctl stop orcie`, uninstall --server), so
+// none runs on without it, and their storage stays.
+
+describe("#190 server stop stops the agents' containers", () => {
+  it("calls the runtime's stopAll once as it stops, and removes nothing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-190-"));
+    try {
+      const providers = createProviderRegistry(); providers.register(new FakeProvider("claude"));
+      const runtime = new FakeRuntime();
+      const calls: string[] = [];
+      const stopAll = runtime.stopAll.bind(runtime); runtime.stopAll = async () => { calls.push("stopAll"); return stopAll(); };
+      const remove = runtime.remove.bind(runtime); runtime.remove = async (id) => { calls.push(`remove ${id}`); return remove(id); };
+      const credentials = openFileCredentials(dir, "default");
+      const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", dataDir: dir });
+      const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, hrProviderId: "claude" });
+      expect(calls).toEqual([]);
+      await srv.stop();
+      expect(calls).toEqual(["stopAll"]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

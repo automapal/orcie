@@ -43,7 +43,11 @@ describe("#671 Allow agent to read", () => {
   it("on the LAN listener it is off before any click, described by the reason and the hint", async () => {
     const api = notices({}, true);
     const allow = await screen.findByTestId("notice-allow");
-    expect(allow).toBeDisabled();
+    // #239 [automapal-orcie-fe]: blocked but focusable (aria-disabled), so the reason is read; a press does nothing.
+    expect(allow).toBeEnabled();
+    expect(allow).toHaveAttribute("aria-disabled", "true");
+    allow.focus();
+    expect(allow).toHaveFocus();
     // #212: the notice's own line first, then the reason.
     expect(allow.getAttribute("aria-describedby")?.split(" ")).toContain("notice-lan-20");
     expect(document.getElementById("notice-lan-20")).toBe(screen.getByTestId("notice-lan"));
@@ -115,9 +119,15 @@ describe("#671 Sign in to link over the LAN", () => {
   it("without the LAN link calls at all, the button is off with the note", async () => {
     const { lanLinkStart: _s, lanLink: _l, ...old } = cloud(async () => { throw new ApiError(403, "lan_owner_power"); });
     render(<CloudSection api={old} onSignedOut={() => undefined} pollMs={0} lan />);
-    expect(await screen.findByTestId("cloud-connect")).toBeDisabled();
-    expect(screen.getByTestId("cloud-connect")).toHaveAttribute("aria-describedby", "cloud-connect-lan");
+    // #239 [automapal-orcie-fe]: blocked but focusable (aria-disabled); a press does nothing.
+    const link = await screen.findByTestId("cloud-connect");
+    expect(link).toBeEnabled();
+    expect(link).toHaveAttribute("aria-disabled", "true");
+    expect(link).toHaveAttribute("aria-describedby", "cloud-connect-lan");
     expect(screen.getByTestId("cloud-connect-lan-hint")).toHaveTextContent(HINT_EN);
+    fireEvent.click(link);
+    expect(old.cloudRegister).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("cloud-error")).toBeNull();
   });
 });
 

@@ -154,10 +154,13 @@ function DownloadCard({ n, d, agent, api, lan, onSignedOut, reload, onGone }: {
   // home network it stays disabled, as spec 08's #671 entry says.
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  // #239 [automapal-orcie-fe]: blocked on the home network, Allow stays focusable (aria-disabled) so its reason is read;
+  // this ref makes a press while blocked do nothing.
+  const lanRef = useRef(lan); lanRef.current = lan;
   // #671: the catch's own words (tryAgainText), and whether it was the home-network refusal, which also says what to do.
   const [failed, setFailed] = useState<{ text: string; lanPower: boolean } | undefined>(undefined);
   async function allow() {
-    if (busyRef.current) return;
+    if (busyRef.current || lanRef.current) return;
     const from = focusedTestid();
     busyRef.current = true; setBusy(true); setFailed(undefined);
     try {
@@ -177,7 +180,7 @@ function DownloadCard({ n, d, agent, api, lan, onSignedOut, reload, onGone }: {
       <p className="req-title" data-testid="notice-text" id={`${ids}-text`} title={d.file}>{NOTICE_TEXT.download(agent, shortFileName(d.file))}</p>
       <p className="req-meta">{ago(n.createdAt)}</p>
       <div className="req-tools">
-        <button type="button" data-testid="notice-allow" disabled={lan} aria-disabled={busy} aria-describedby={about} onClick={() => void allow()}>{NOTICE_TEXT.allow}</button>
+        <button type="button" data-testid="notice-allow" aria-disabled={busy || lan} aria-describedby={about} onClick={() => void allow()}>{NOTICE_TEXT.allow}</button>
       </div>
       {lan ? <LanPowerNote id={noteId} testId="notice-lan" /> : null}
       {failed?.lanPower ? <LanPowerNote id={`${ids}-error`} testId="notice-error" role="alert" />
