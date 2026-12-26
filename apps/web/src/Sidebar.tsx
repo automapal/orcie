@@ -300,7 +300,7 @@ export function Sidebar({ noPeople = false, agentsLoaded = false, version, onRel
           {onOpenPasswords ? <NavRow icon="key" label={tr("side.passwords")} testId="open-passwords" current={!!passwordsOpen} onClick={onOpenPasswords} hint={tr("side.passwords.hint")} /> : null}
           {onOpenPage && !noPeople ? <NavRow icon="people" label={tr("side.people")} testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} ariaLabel={tr("side.people.aria")} hint={tr("side.people.hint")} /> : null}
           {onOpenAudit ? <NavRow icon="list" label={tr("side.audit")} testId="open-audit" current={!!auditOpen} onClick={onOpenAudit} hint={tr("side.audit.hint")} /> : null}
-          {onOpenPage ? <NavRow icon="gear" label={tr("side.settings")} testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} hint={tr("side.settings.hint")} /> : null}
+          {onOpenPage ? <NavRow icon="gear" label={tr("side.settings")} testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} hint={tr(memberView ? "side.settings.memberHint" : "side.settings.hint")} /> : null}
           {onSetUpTwoFactor ? <NavRow icon="shield" label={tr("gs.twofa.action")} testId="twofa-setup" onClick={onSetUpTwoFactor} attention hint={tr("side.twofa.hint")} /> : null}
         </ul>
         {sections.map(([id, label, items, add]) => (

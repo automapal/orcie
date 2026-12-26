@@ -558,6 +558,7 @@
  "side.audit.hint": "Every change and every tool call, newest first",
  "side.settings": "Settings",
  "side.settings.hint": "AI providers, your account and other Orcies",
+ "side.settings.memberHint": "Turn your notices on or off",
  "side.twofa.hint": "Recommended: protect your account with an authenticator app",
  "side.noMatches": "No matches",
  "side.addExternal": "+ Add an external agent",
