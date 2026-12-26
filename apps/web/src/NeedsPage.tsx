@@ -156,10 +156,11 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
 
   return (
     <section className="admin needs-page" data-testid="needs-page" aria-label={tr("needs.title")}>
-      <h1 className="org-title">
+      {/* #470 [automapal-orcie-fe-4]: Back sits beside the heading, not in it, so the heading's name is only its title. */}
+      <div className="page-head">
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
-        {tr("needs.title")}
-      </h1>
+        <h1>{tr("needs.title")}</h1>
+      </div>
       <p className="admin-sub page-lead">{tr("needs.lead")}</p>
       {/* #285 [automapal-orcie-fe-3]: an ARIA tab list: one tab stop (the selected tab), arrows and Home/End move and select, and the
           tab controls the panel below. No aria-pressed: it isn't allowed on a tab, and aria-selected already says which one. */}

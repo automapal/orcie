@@ -281,7 +281,9 @@ describe("D125 a manager's DM turn", () => {
 describe("D125 the member walk, run as a manager", () => {
   const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents",
     // #1317: limits and autonomy for a managed agent, lower only (d125-manager-limits.test.ts).
-    "GET /api/agents/:id/limits", "PUT /api/agents/:id/limits", "PUT /api/agents/:id/autonomy"]);
+    "GET /api/agents/:id/limits", "PUT /api/agents/:id/limits", "PUT /api/agents/:id/autonomy",
+    // #1317: the self-edit reads and reject for a managed agent (d125-manager-self-edit.test.ts).
+    "GET /api/agents/:id/profile/history", "GET /api/agents/:id/runbooks", "GET /api/agents/:id/runbooks/:name", "GET /api/agents/:id/proposals", "POST /api/agents/:id/proposals/:pid/reject"]);
   const OPEN = new Set(["public", "health", "session"]);
   it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
     const { person, agent, setManager, call } = await boot();
@@ -292,6 +294,7 @@ describe("D125 the member walk, run as a manager", () => {
     for (const r of M1_ROUTES) {
       const key = `${r.method} ${r.pattern}`;
       if (OPEN.has(r.access) || MEMBER_OK.has(key) || r.pattern === "/api/events") continue;
+      if (r.pattern.startsWith("/api/agents/:id/browser")) continue; // #1780: the managed agent's browser is the manager's (d1780-browser-scope) [automapal-orcie-be]
       const path = r.pattern.replace(/:seq\b/g, "1").replace(/:[A-Za-z]+/g, a); // the managed agent's id in every slot
       const res = await call(p, r.method, path, r.method === "GET" || r.method === "DELETE" ? undefined : {});
       const got = `${res.status} ${await res.text()}`;
