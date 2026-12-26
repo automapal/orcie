@@ -1363,6 +1363,8 @@ input.switch:disabled, input.switch[aria-disabled="true"] { opacity: .55; cursor
 .self-edit-panel .error { overflow-wrap: anywhere; }
 .self-edit-sub { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 6px; }
 .self-edit-sub h3, .self-edit-editor h3 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+/* #1329 [automapal-orcie-fe-2]: the managed autonomy select takes the row, so its hint sits below it (not wrapped beside it at 390). */
+.self-edit-sub .profile-field select { width: 100%; max-width: 100%; box-sizing: border-box; }
 .self-edit-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
 .self-edit-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; min-width: 0; }
 .self-edit-row + .self-edit-row { border-top: 1px solid var(--line); }
