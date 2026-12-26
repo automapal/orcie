@@ -2623,6 +2623,8 @@
  "browser.err.down": "{name} 的浏览器没有响应。请再试一次，或重启它。",
  "browser.err.busy": "{name} 的浏览器正在运行，但没有响应。不会去打扰它；这个面板会自动重试。",
  "browser.err.notHolding": "请先接管控制。",
+ "browser.err.watchOnly": "你可以观看 {name} 的浏览器，但不能控制它。",
+ "browser.watchOnly": "你可以在这里观看 {name} 的浏览器。只有可以发言的人才能控制它。",
  "browser.why.load": "实时画面无法加载",
  "browser.why.connect": "实时画面无法连接",
  "browser.why.start": "实时画面无法启动",

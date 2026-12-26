@@ -176,4 +176,29 @@ describe.each(["en", "zh-CN"] as const)("#279 member org chart (%s)", (lang) => 
     const open = await screen.findByTestId("browser-open");
     expect(open.dataset.id).toBe("dev");
   });
+  it("a member's browser panel has no downloads cap (the owner's setting); a member who may post can take control", async () => {
+    act(() => setLocale(lang));
+    window.history.replaceState({}, "", `/c/${dmLead.id}`);
+    const api = memberApi(managed, true);
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} canSend />);
+    fireEvent.click(await screen.findByTestId("browser-open"));
+    const panel = await screen.findByTestId("browser-panel");
+    fireEvent.click(within(panel).getByTestId("browser-expand"));
+    await within(panel).findByTestId("downloads");
+    expect(within(panel).queryByTestId("downloads-cap")).toBeNull();
+    expect(within(panel).getByTestId("browser-take")).toBeTruthy();
+    expect(within(panel).queryByTestId("browser-watch-only")).toBeNull();
+  });
+
+  it("a member who may not post (PR 1328: 403 cannot_send) only watches, even while the owner holds control", async () => {
+    act(() => setLocale(lang));
+    window.history.replaceState({}, "", `/c/${dmLead.id}`);
+    const api = memberApi(managed, true);
+    (api.browserView as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (id: string) => ({ ...view(id), holder: "owner" }));
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner={false} canSend={false} />);
+    fireEvent.click(await screen.findByTestId("browser-open"));
+    const panel = await screen.findByTestId("browser-panel");
+    expect((await within(panel).findByTestId("browser-watch-only")).textContent).toBe(t("browser.watchOnly", { name: "Lead" }));
+    for (const id of ["browser-take", "browser-restart-ask", "browser-type", "browser-release", "browser-head-restart"]) expect(within(panel).queryByTestId(id)).toBeNull();
+  });
 });

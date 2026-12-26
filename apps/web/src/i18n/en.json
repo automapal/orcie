@@ -2670,6 +2670,8 @@
  "browser.err.down": "{name}'s browser isn't answering. Try again, or restart it.",
  "browser.err.busy": "{name}'s browser is running but isn't answering. It's left alone; this panel tries again by itself.",
  "browser.err.notHolding": "Take control first.",
+ "browser.err.watchOnly": "You can watch {name}'s browser, but not control it.",
+ "browser.watchOnly": "You can watch {name}'s browser here. Controlling it is for people who may post.",
  "browser.why.load": "the live view couldn't load",
  "browser.why.connect": "the live view couldn't connect",
  "browser.why.start": "the live view couldn't start",
