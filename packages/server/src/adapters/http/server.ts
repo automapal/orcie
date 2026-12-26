@@ -2338,7 +2338,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (codeHostSudoTokenKind(e.host, secret) !== "gitlab") return undefined;
     return start ? gitlabChecks.ensure(e.id, e.host, secret, e.allowApi === true) : gitlabChecks.status(e.id, e.host, secret, e.allowApi === true);
   };
-  /** #1704: the GitLab project's or group's path from the entry's last passed check, for choosing among several tokens for one host. */
+  /** #1704: the GitLab project's or group's path from the entry's last check that passed or failed only on scopes (#1264), for choosing among several tokens for one host. */
   const gitlabPathOf = (e: VaultEntryView): string | undefined => {
     if (e.kind !== "code_host" || !e.host || !vault) return undefined;
     let secret: string;
@@ -2350,7 +2350,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return { ...e, grantedTo: e.grantedTo.filter((a) => set.has(a)), unscopedAgents: e.unscopedAgents.filter((a) => set.has(a)) };
   };
   const withGitlabCheck = (e: VaultEntryView): VaultEntryView => {
-    const c = gitlabCheckOf(e, false), path = c === "ok" ? gitlabPathOf(e) : undefined;
+    const c = gitlabCheckOf(e, false), path = c === "ok" || c === "scopes" ? gitlabPathOf(e) : undefined;
     return c ? { ...e, sudoCheck: c, ...(path !== undefined ? { checkedPath: path } : {}) } : e;
   };
   const recheckGitlab = () => { if (vault) for (const e of vault.list()) gitlabCheckOf(e, true); };
