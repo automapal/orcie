@@ -37,6 +37,11 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
   const seq = useRef(0);
   const uid = useId();
   const headingId = `${uid}-h`;
+  const noteId = `${uid}-note`;
+  // #435 [automapal-orcie-fe-4]: the switch whose save failed, so the alert describes it; and "Saving…" said while a save runs,
+  // in a status line that is in the page before its text appears (the note above says how it went).
+  const [failedId, setFailedId] = useState<string | undefined>(undefined);
+  const [saving, setSaving] = useState<string | undefined>(undefined);
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: tryAgainText(e) }); }, [onSignedOut]);
   const load = useCallback(async () => {
     const mine = ++seq.current;
@@ -51,19 +56,21 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
 
   async function set(a: AgentView, on: boolean) {
     if (busyRef.current) return;
-    busyRef.current = true; setBusy(true); setNote(undefined); seq.current++;
+    busyRef.current = true; setBusy(true); setNote(undefined); setFailedId(undefined); seq.current++;
+    setSaving(t(on ? "settings.agents.turningOn" : "settings.agents.turningOff", { name: a.name }));
     try {
       const v = await api.setAgentSudo(a.id, on);
       setAgents((list) => list?.map((x) => (x.id === v.id ? v : x)));
       setNote({ ok: true, text: t(on ? "settings.agents.on" : "settings.agents.off", { name: a.name }) });
-    } catch (e) { fail(e); } finally { busyRef.current = false; setBusy(false); }
+    } catch (e) { if (!(e instanceof SignedOutError)) setFailedId(a.id); fail(e); } finally { busyRef.current = false; setBusy(false); setSaving(undefined); }
   }
 
   return (
     <>
       <h2 id={headingId}>{tr("settings.agents.heading")}</h2>
       <p className="admin-sub">{tr("settings.agents.lead")}</p>
-      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="sudo-note">{note.text}</p> : null}
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} id={noteId} data-testid="sudo-note">{note.text}</p> : null}
+      <p className="sr-only" role="status" data-testid="sudo-said">{saving ?? ""}</p>
       {agents === undefined ? (loadFailed ? null : <p role="status" data-testid="sudo-loading">{tr("common.loading")}</p>) : agents.length === 0 ? <p className="admin-sub">{tr("settings.agents.none")}</p> : (
         // Owner request (2026-12-16): the org chart's order, reports indented under their manager, a fold per manager; an agent
         // with sudo on always shows (QA), as a granted agent does in Passwords.
@@ -82,7 +89,7 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
                   </span>
                   <input type="checkbox" role="switch" className="switch" data-testid={`sudo-${a.name}`} checked={on}
                     // #858: aria-disabled, not disabled, while the change is saved: a disabled switch drops keyboard focus to the page.
-                    aria-disabled={busy} aria-describedby={tokens.length > 0 ? tokenId : undefined} aria-label={tr("settings.agents.switch", { name: a.name })} onChange={(ev) => void set(a, ev.currentTarget.checked)} />
+                    aria-disabled={busy} aria-describedby={[tokens.length > 0 ? tokenId : "", note && !note.ok && failedId === a.id ? noteId : ""].filter(Boolean).join(" ") || undefined} aria-label={tr("settings.agents.switch", { name: a.name })} onChange={(ev) => void set(a, ev.currentTarget.checked)} />
                 </label>
                 {tokens.length > 0 ? (
                   <p className="admin-sub sudo-token" id={tokenId} data-testid={`sudo-token-${a.name}`}>
