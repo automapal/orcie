@@ -1691,6 +1691,14 @@ select:disabled { opacity: .55; cursor: default; }
 .mcp-endpoint-form .field-error { color: var(--bad); font-size: 12px; font-weight: 400; margin: 0; }
 .mcp-endpoint-form .error { margin: 0; }
 .mcp-endpoint-form .row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* #1364 slice 6 [automapal-orcie-frontend]: the OpenAPI picker. Long paths and server URLs wrap at 390px. */
+.mcp-openapi-form fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0; display: grid; gap: 6px; min-width: 0; }
+.mcp-openapi-form h4 { margin: 0; font-size: 14px; }
+.mcp-openapi-form code { overflow-wrap: anywhere; }
+.mcp-openapi-ops { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mcp-openapi-ops p { margin: 0 0 0 24px; }
+.mcp-openapi-label { font-size: 12px; border-radius: 10px; padding: 0 7px; border: 1px solid var(--line); white-space: nowrap; }
+.mcp-openapi-label[data-label="write"] { border-color: var(--bad); color: var(--bad); }
 .confirm-card p { margin: 0; font-size: 14px; line-height: 1.45; }
 .confirm-text { display: grid; gap: 10px; } /* #298 [automapal-orcie-fe-3]: the confirm's words, its live region */
 .confirm-card .row { display: flex; flex-wrap: wrap; gap: 8px; }
