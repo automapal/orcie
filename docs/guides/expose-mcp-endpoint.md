@@ -134,7 +134,8 @@ The owner can import an OpenAPI 3.0 or 3.1 spec (JSON or YAML) and pick operatio
 - **Spec rules**:
   - `$ref` only inside the document.
   - No YAML anchors or aliases.
-  - One `servers[]` entry, which is pinned at import.
+  - `servers[]` may list several entries. A relative URL is resolved against the spec's own URL. Only https entries with no user name, password, query or fragment are usable.
+  - The owner picks one usable server as the base URL, and that one is pinned at import. Any other base URL is refused with `bad_base_url`.
   - `GET` and `HEAD` will be labelled read; every other method will be labelled write.
 - **Auth**: none or a header token (§2). OAuth isn't supported for imports yet.
 - **Not supported**:
