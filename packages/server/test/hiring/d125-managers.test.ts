@@ -343,7 +343,10 @@ describe("#1317 item 1: a manager stops, pauses and resumes a managed agent", ()
 });
 
 describe("D125 the member walk, run as a manager", () => {
-  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents", "POST /api/agents/:id/stop", "POST /api/agents/:id/pause", "POST /api/agents/:id/resume"]);
+  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents",
+    // #1317: the self-edit reads and reject for a managed agent (d125-manager-self-edit.test.ts).
+    "GET /api/agents/:id/profile/history", "GET /api/agents/:id/runbooks", "GET /api/agents/:id/runbooks/:name", "GET /api/agents/:id/proposals", "POST /api/agents/:id/proposals/:pid/reject",
+    "POST /api/agents/:id/stop", "POST /api/agents/:id/pause", "POST /api/agents/:id/resume"]);
   const OPEN = new Set(["public", "health", "session"]);
   it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
     const { person, agent, setManager, call } = await boot();
