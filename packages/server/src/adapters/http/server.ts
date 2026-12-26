@@ -2745,6 +2745,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }
     return ids;
   };
+  /** #1317 (lead #5892): the conversations a manager can see, so a managed agent's calls and reminders from the owner's DM or an ungranted room stay hidden (filtered in SQL, so paging holds). */
+  const seenConversationIds = (p: Person): string[] => store.conversations().map((c) => c.id).filter((cid) => canSee(p, cid));
   /** D153: an agent a scoped owner may hold: a worker that is not HR, a host agent (D114) or an external agent. */
   const scopeEligible = (a: AgentRow) => a.role === "worker" && a.providerId !== HOST_PROVIDER && !noBox(a);
   /** D153: this person's owner scope, read fresh; undefined for a full owner and for anyone who is not an owner. */
@@ -5618,7 +5620,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const mine = managedListIds(session!.person, key.slice(4), agentId);
           if (mine === null) return notFound(res);
           const q = { agentId, all: state === "all", ...(mine ? { agentIds: mine } : {}) };
-          return key === "GET /api/reminders" ? send(res, 200, { reminders: reminders.reminders(q) }) : send(res, 200, { promises: reminders.promises(q, clock.now()) });
+          return key === "GET /api/reminders" ? send(res, 200, { reminders: reminders.reminders({ ...q, ...(mine ? { conversationIds: seenConversationIds(session!.person) } : {}) }) }) : send(res, 200, { promises: reminders.promises(q, clock.now()) });
         }
         case "DELETE /api/reminders/:id": {
           const r = reminders.reminder(id!);
@@ -6713,7 +6715,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (Number.isNaN(replySeq) || (replySeq !== undefined && !conversationId)) return send(res, 400, { error: "replySeq must be a message seq, with conversationId" });
           const mine = managedListIds(session!.person, "/api/activity", agentId);
           if (mine === null) return notFound(res);
-          return send(res, 200, { entries: activity.page({ limit: limit ?? 100, ...(mine ? { agentIds: mine } : {}), ...(before !== undefined ? { before } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(replySeq !== undefined ? { replySeq } : {}) }) });
+          return send(res, 200, { entries: activity.page({ limit: limit ?? 100, ...(mine ? { agentIds: mine, conversationIds: seenConversationIds(session!.person) } : {}), ...(before !== undefined ? { before } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(replySeq !== undefined ? { replySeq } : {}) }) });
         }
         case "POST /api/agents": {
           const body = await readJson(req);

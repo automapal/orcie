@@ -104,6 +104,33 @@ describe("#1317 item 1: a manager reads their managed agents' reminders, promise
     }
   });
 
+  it("activity and reminders from a conversation the manager can't see stay hidden (owner DM, ungranted room); a granted room's and an unbound reminder show (lead #5892)", async () => {
+    const { owner, mia } = await setup();
+    const dm = (await json(await call(owner, "GET", "/api/agents"))).agents.find((x: { id: string }) => x.id === "echo").dmId as string;
+    const hidden = (await json(await call(owner, "POST", "/api/rooms", { title: "Private", agentIds: ["echo"] }))).id as string;
+    const now = Date.now(), later = new Date(now + 86_400_000);
+    const r = openSqliteReminders(dir, "default"), a = openSqliteActivity(dir, "default");
+    // The hidden rows are the newest, so a filter applied after LIMIT would show nothing at limit 1.
+    for (const [i, cid] of [dm, hidden].entries()) {
+      const at = new Date(now + 10_000 + i * 1000);
+      expect(r.addReminder("echo", `secret ${cid}`, later, at, cid)).not.toBe("limit");
+      a.start({ callId: `h${i}`, turnId: `th${i}`, agentId: "echo", conversationId: cid, tool: "remember", summary: `secret ${cid}` }, at);
+      a.attachReply(`th${i}`, 7);
+    }
+    r.close(); a.close();
+    const entries = (await json(await call(mia, "GET", "/api/activity"))).entries as Array<{ summary: string; conversationId: string }>;
+    expect(entries.map((e) => e.summary)).toEqual(["call echo"]);
+    expect((await json(await call(mia, "GET", "/api/activity?limit=1"))).entries.map((e: { summary: string }) => e.summary)).toEqual(["call echo"]);
+    for (const cid of [dm, hidden]) {
+      expect((await json(await call(mia, "GET", `/api/activity?conversationId=${cid}`))).entries).toEqual([]);
+      expect((await json(await call(mia, "GET", `/api/activity?conversationId=${cid}&replySeq=7`))).entries).toEqual([]);
+    }
+    for (const q of ["", "?state=all"]) expect((await json(await call(mia, "GET", `/api/reminders${q}`))).reminders.map((x: { note: string }) => x.note)).toEqual(["note echo"]);
+    // The owner still sees every row.
+    expect((await json(await call(owner, "GET", "/api/activity?agentId=echo"))).entries).toHaveLength(3);
+    expect((await json(await call(owner, "GET", "/api/reminders?agentId=echo"))).reminders).toHaveLength(3);
+  });
+
   it("writes stay owner-only: a manager's cancel, create, approve and retry answer 404 and change nothing", async () => {
     const { owner, mia } = await setup();
     const rem = (await json(await call(mia, "GET", "/api/reminders"))).reminders[0].id as string;

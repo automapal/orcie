@@ -55,9 +55,11 @@ export function openSqliteReminders(dataDir: string, workspaceId: string): Remin
       const r = q("SELECT * FROM reminders WHERE workspace_id=? AND id=?").get(workspaceId, id) as RRow | undefined;
       return r ? rView(r) : undefined;
     },
-    reminders({ agentId, all, agentIds }) {
-      const f = listFilter(agentId, agentIds);
-      if (!f) return [];
+    reminders({ agentId, all, agentIds, conversationIds }) {
+      const g = listFilter(agentId, agentIds);
+      if (!g) return [];
+      // #1317 (lead #5892): a reminder set in a conversation the viewer can't see stays hidden; one set outside any conversation stays shown.
+      const f = conversationIds === undefined ? g : { sql: `${g.sql} AND (conversation_id IS NULL${conversationIds.length ? ` OR conversation_id IN (${conversationIds.map(() => "?").join(",")})` : ""})`, args: [...g.args, ...conversationIds] };
       const rows = all
         ? q(`SELECT * FROM reminders WHERE workspace_id=?${f.sql} ORDER BY created_at DESC, id LIMIT 500`).all(workspaceId, ...f.args)
         : q(`SELECT * FROM reminders WHERE workspace_id=? AND state='pending'${f.sql} ORDER BY due_at, id LIMIT 500`).all(workspaceId, ...f.args);
