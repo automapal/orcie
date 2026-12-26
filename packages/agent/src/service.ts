@@ -6,7 +6,7 @@ import { type ConnectorTools, connectorListing, connectorToolNames, validConnect
 import { GEMINI_SKILL_TOOL, geminiSkillCallAllowed } from "./gemini.js";
 import { createModelTunnel } from "./model-tunnel.js";
 import type { ProcId } from "./sweep.js";
-import { HOST, REFUSAL, plainRepoPath } from "./git-credential.js";
+import { HOST, REFUSAL, entryNames, plainRepoPath } from "./git-credential.js";
 
 /** The server's id for this container's start (docker-runtime's readiness wait); only shapes like a hex id are echoed. */
 const RUN_ID = /^[a-f0-9]{16,64}$/.test(process.env["ORCIE_RUN_ID"] ?? "") ? process.env["ORCIE_RUN_ID"] : undefined;
@@ -123,9 +123,9 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
   // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
   // ask: set when the server decides this turn's calls (D37): the question goes out on the turn's own stream and the answer
   // comes back on /decideresult. Unset (an older caller, or the D39 hook test driving /turn itself): the local rule alone.
-  const hookTurns = new Map<string, { web: boolean; browser: boolean; relaxed: boolean; limited: boolean; skills: readonly string[]; connectors: ReadonlySet<string>; inFlight: Set<string>; decide: Runner["decide"]; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string, path?: string) => Promise<{ username: string; password: string } | { refused: string } | undefined> }>();
+  const hookTurns = new Map<string, { web: boolean; browser: boolean; relaxed: boolean; limited: boolean; skills: readonly string[]; connectors: ReadonlySet<string>; inFlight: Set<string>; decide: Runner["decide"]; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string, path?: string) => Promise<{ username: string; password: string } | { refused: string; entries?: string[] } | undefined> }>();
   // D66: code-host credentials asked by git's credential helper, by request id, until /credentialresult or the turn ends.
-  const credentials = new Map<string, (c: { username: string; password: string } | { refused: string } | undefined) => void>();
+  const credentials = new Map<string, (c: { username: string; password: string } | { refused: string; entries?: string[] } | undefined) => void>();
   const decisions = new Map<string, (d: { allow: boolean; reason?: string }) => void>();
   const cliPids = new Map<string, number>(); // hook token -> the turn's CLI pid, spared by the sweep while the turn runs
   // D69: hook token -> the CLI and the processes it was started with, recorded at the turn's first hook call (before any tool ran).
@@ -211,7 +211,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       const c = await ht.credential(host, p);
       // #1017: a refusal's code (never a secret) goes to the helper, which tells git why, so the turn can say it.
       if (c && "password" in c) return json(200, c);
-      return json(404, { error: "no credential for this host", ...(c ? { reason: c.refused } : {}) });
+      return json(404, { error: "no credential for this host", ...(c ? { reason: c.refused, ...(c.entries ? { entries: c.entries } : {}) } : {}) });
     }
     if (req.method === "POST" && (path === "/decide" || path === "/posttool")) {
       const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
@@ -297,7 +297,9 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       if (!settle) return json(404, { error: "no such request" });
       const ok = typeof b["username"] === "string" && typeof b["password"] === "string" && b["username"].length <= 512 && b["password"].length > 0 && b["password"].length <= 4096 && !/[\0\r\n]/.test(b["username"] + b["password"]);
       const refused = typeof b["refused"] === "string" && REFUSAL.test(b["refused"]) ? b["refused"] : undefined;
-      settle(ok ? { username: b["username"] as string, password: b["password"] as string } : refused ? { refused } : undefined);
+      // #1264: an "ambiguous" refusal names the tied entries (service names only; anything else is dropped).
+      const entries = refused === "ambiguous" ? entryNames(b["entries"]) : undefined;
+      settle(ok ? { username: b["username"] as string, password: b["password"] as string } : refused ? { refused, ...(entries ? { entries } : {}) } : undefined);
       return json(200, { ok: true });
     }
     if (req.method === "POST" && path === "/decideresult") {
@@ -370,7 +372,7 @@ export function createAgentService(opts: { token: string; runner: Runner; /** D1
       mine.emit({ type: "decide", id: rid, tool, input });
     });
     const askedCredentials = new Set<string>();
-    const credential = (host: string, path?: string) => new Promise<{ username: string; password: string } | { refused: string } | undefined>((resolve) => {
+    const credential = (host: string, path?: string) => new Promise<{ username: string; password: string } | { refused: string; entries?: string[] } | undefined>((resolve) => {
       const rid = randomBytes(12).toString("hex");
       const timer = setTimeout(() => { credentials.delete(rid); askedCredentials.delete(rid); resolve(undefined); }, CREDENTIAL_TIMEOUT_MS);
       credentials.set(rid, (c) => { clearTimeout(timer); credentials.delete(rid); askedCredentials.delete(rid); resolve(c); });

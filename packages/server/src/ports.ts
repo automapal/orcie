@@ -510,7 +510,7 @@ export type CredentialKind = "provider" | "connector" | "agent" | "signin";
  * #1017: the answer to git's credential helper: the credential, or a refusal with its code ("not_granted", "token_scope:personal";
  * never a secret or the agent's text), which the helper shows git so the agent's turn can say why. undefined: refused, no reason.
  */
-export type CodeHostAnswer = { readonly username: string; readonly password: string } | { readonly refused: string } | undefined;
+export type CodeHostAnswer = { readonly username: string; readonly password: string } | { readonly refused: string; readonly entries?: readonly string[] } | undefined;
 
 /** Platform credentials (provider tokens, connector credentials); not the owner's vault (D25). */
 export interface CredentialStore {
