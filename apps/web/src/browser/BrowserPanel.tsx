@@ -345,7 +345,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
           <span className={`bp-mode mode-${!down ? live.kind : "off"}`} data-testid="browser-mode" title={mode} role="status">{mode}</span>
         </div>
         {down === "down" && !readOnly ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} aria-disabled={busy || undefined}>{tr("browser.restart")}</button> : null}
-        <button type="button" className="bp-icon" data-testid="browser-expand" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={tr(expanded ? "browser.shrink" : "browser.expand")} title={tr(expanded ? "browser.shrinkTitle" : "browser.expandTitle")}>
+        <button type="button" className="bp-icon" data-testid="browser-expand" onClick={() => setExpanded((x) => !x)} aria-label={tr(expanded ? "browser.shrink" : "browser.expand")} title={tr(expanded ? "browser.shrinkTitle" : "browser.expandTitle")}>
           <Icon name={expanded ? "shrink" : "expand"} /></button>
         <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label={tr("browser.close")} title={tr("browser.closeKeeps", { name: agentName })}><Icon name="close" /></button>
       </header>

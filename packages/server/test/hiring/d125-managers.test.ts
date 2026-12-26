@@ -1,6 +1,7 @@
 // D125 slice 1: a person as an agent's manager (docs/design/d125-people-managers.md, tests 1, 2, 3, 4, 6 and 7).
 // Author: automapal-backend-dev.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,6 +9,7 @@ import { M1_ROUTES } from "@orcie/contract";
 import { startServer, type RunningServer } from "../../src/adapters/http/server.js";
 import { ownerSession } from "../../test-support/browser-auth.js";
 import { openSqlitePeople } from "../../src/adapters/sqlite-people.js";
+import { openSqliteControl } from "../../src/adapters/sqlite-control.js";
 
 let dir = "", keyDir = "", srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, keyDir]) if (d) rmSync(d, { recursive: true, force: true }); dir = keyDir = ""; });
@@ -278,12 +280,102 @@ describe("D125 a manager's DM turn", () => {
   });
 });
 
+describe("#1317 item 1: a manager stops, pauses and resumes a managed agent", () => {
+  // [automapal-orcie-be-3] Lead's decision on #1317: members get the safe brakes for the agents they manage, and nothing more.
+  it("on a managed agent: pause, resume and stop work and are audited with the manager", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas"), b = await agent("Bo", a);
+    await setManager(a, p.id);
+    const paused = await call(p, "POST", `/api/agents/${b}/pause`, {});
+    expect(paused.status).toBe(200);
+    expect(((await paused.json()) as { paused: boolean }).paused).toBe(true);
+    expect(((await (await call(owner, "GET", `/api/agents/${b}/limits`)).json()) as { paused: boolean }).paused).toBe(true);
+    expect(await audit("agent.pause")).toEqual([`cancelled 0 running turn(s) (manager ${p.id})`]);
+    const resumed = await call(p, "POST", `/api/agents/${b}/resume`, {});
+    expect([resumed.status, ((await resumed.json()) as { paused: boolean }).paused]).toEqual([200, false]);
+    expect(await audit("agent.resume")).toEqual([`resumed (manager ${p.id})`]);
+    const stopped = await call(p, "POST", `/api/agents/${a}/stop`, {});
+    expect([stopped.status, await stopped.json()]).toEqual([200, { stopped: false }]);
+    expect(await audit("agent.stop")).toEqual([`nothing running (manager ${p.id})`]);
+    // The owner's own pause keeps its old audit line.
+    expect((await call(owner, "POST", `/api/agents/${a}/pause`, {})).status).toBe(200);
+    expect((await audit("agent.pause")).at(-1)).toBe("cancelled 0 running turn(s)");
+    expect((await call(p, "POST", `/api/agents/${a}/stop`, { force: true })).status).toBe(400); // the body is still checked
+  });
+
+  it("a manager can't resume an agent an owner paused (403, owner.refused); a manager's own pause they or the owner can resume", async () => {
+    // [automapal-orcie-be-3] Lead on #1320: record who paused; members may only lower.
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    expect((await call(owner, "POST", `/api/agents/${a}/pause`, {})).status).toBe(200);
+    const r = await call(p, "POST", `/api/agents/${a}/resume`, {});
+    expect([r.status, ((await r.json()) as { code: string }).code]).toEqual([403, "paused_by_owner"]);
+    expect(((await (await call(owner, "GET", `/api/agents/${a}/limits`)).json()) as { paused: boolean }).paused).toBe(true);
+    expect((await audit("owner.refused")).at(-1)).toBe("POST /api/agents/:id/resume (paused by an owner)");
+    expect(await audit("agent.resume")).toEqual([]);
+    // Pausing again is still a no-op for the manager, and it doesn't take the pause over.
+    expect((await call(p, "POST", `/api/agents/${a}/pause`, {})).status).toBe(200);
+    expect((await call(p, "POST", `/api/agents/${a}/resume`, {})).status).toBe(403);
+    // The owner resumes; then the manager's own pause can be resumed by the manager, and by the owner.
+    expect((await call(owner, "POST", `/api/agents/${a}/resume`, {})).status).toBe(200);
+    expect((await call(p, "POST", `/api/agents/${a}/pause`, {})).status).toBe(200);
+    expect((await call(p, "POST", `/api/agents/${a}/resume`, {})).status).toBe(200);
+    expect((await call(p, "POST", `/api/agents/${a}/pause`, {})).status).toBe(200);
+    expect((await call(owner, "POST", `/api/agents/${a}/resume`, {})).status).toBe(200);
+    expect(await audit("agent.resume")).toEqual(["resumed", `resumed (manager ${p.id})`, "resumed"]);
+  });
+
+  it("another agent answers like an unknown route; a read-only member gets 403; both are owner.refused", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test"), q = await person("quinn@example.test");
+    const a = await agent("Atlas"), other = await agent("Odin");
+    await setManager(a, p.id); await setManager(other, q.id);
+    const bad: string[] = [];
+    for (const target of [other, "x_unknown", "not an id!"]) for (const verb of ["stop", "pause", "resume"]) {
+      const r = await call(p, "POST", `/api/agents/${encodeURIComponent(target)}/${verb}`, {});
+      const got = `${r.status} ${await r.text()}`;
+      if (got !== '404 {"error":"not_found"}') bad.push(`${target} ${verb}: ${got}`);
+    }
+    expect(bad).toEqual([]);
+    expect(((await (await call(owner, "GET", `/api/agents/${other}/limits`)).json()) as { paused: boolean }).paused).toBe(false);
+    const refused = await audit("owner.refused");
+    expect(refused.filter((d) => d.endsWith("(not managed)")).length).toBeGreaterThanOrEqual(6); // the bad id may stop at the router
+    expect(refused).toContain("POST /api/agents/:id/pause (not managed)");
+    // A member who isn't anyone's manager reaches nothing either.
+    expect((await call(q, "POST", `/api/agents/${a}/pause`, {})).status).toBe(404);
+    // Read-only: 403 cannot_send, and the agent isn't paused.
+    expect((await call(owner, "PUT", `/api/people/${p.id}/access`, { role: "member", canSend: false, rooms: [] })).status).toBe(200);
+    for (const verb of ["stop", "pause", "resume"]) {
+      const r = await call(p, "POST", `/api/agents/${a}/${verb}`, {});
+      expect([verb, r.status, ((await r.json()) as { code: string }).code]).toEqual([verb, 403, "cannot_send"]);
+    }
+    expect(((await (await call(owner, "GET", `/api/agents/${a}/limits`)).json()) as { paused: boolean }).paused).toBe(false);
+    expect((await audit("owner.refused")).slice(-3)).toEqual(["stop", "pause", "resume"].map((v) => `POST /api/agents/:id/${v} (cannot send)`));
+  });
+
+  it("restart and layoff stay out of reach on a managed agent (limits and autonomy: d125-manager-limits)", async () => {
+    const { call, person, agent, setManager } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    for (const [m, path, body] of [["POST", "restart", {}], ["POST", "layoff", { confirm: "Atlas" }]] as const) {
+      const r = await call(p, m, `/api/agents/${a}/${path}`, body);
+      expect([path, r.status]).toEqual([path, 404]);
+    }
+  });
+});
+
 describe("D125 the member walk, run as a manager", () => {
   const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents",
     // #1317: limits and autonomy for a managed agent, lower only (d125-manager-limits.test.ts).
     "GET /api/agents/:id/limits", "PUT /api/agents/:id/limits", "PUT /api/agents/:id/autonomy",
     // #1317: the self-edit reads and reject for a managed agent (d125-manager-self-edit.test.ts).
-    "GET /api/agents/:id/profile/history", "GET /api/agents/:id/runbooks", "GET /api/agents/:id/runbooks/:name", "GET /api/agents/:id/proposals", "POST /api/agents/:id/proposals/:pid/reject"]);
+    "GET /api/agents/:id/profile/history", "GET /api/agents/:id/runbooks", "GET /api/agents/:id/runbooks/:name", "GET /api/agents/:id/proposals", "POST /api/agents/:id/proposals/:pid/reject",
+    // #1320 [automapal-orcie-be-3]: stop, pause and resume for a managed agent.
+    "POST /api/agents/:id/stop", "POST /api/agents/:id/pause", "POST /api/agents/:id/resume"]);
   const OPEN = new Set(["public", "health", "session"]);
   it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
     const { person, agent, setManager, call } = await boot();
@@ -672,5 +764,38 @@ describe("D125 hire limits (lead on a40637dc): read-only members, and 5 active h
     expect((await call(owner, "POST", `/api/agents/${ids[0]}/layoff`, { confirm: "M1" })).status).toBeLessThan(300);
     expect((await hire(p, "M6")).status).toBe(201);
     expect((await hire(p, "M7")).status).toBe(409);
+  });
+});
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+const pausedAt = new Date("2026-12-26T00:00:00Z");
+
+describe("#1320 [automapal-orcie-be-3]: the control store records who paused an agent", () => {
+  let pdir = "";
+  afterEach(() => { if (pdir) rmSync(pdir, { recursive: true, force: true }); pdir = ""; });
+  it("stores the member, keeps it over a reopen, and clears it on resume", () => {
+    pdir = mkdtempSync(join(tmpdir(), "orcie-pby-"));
+    let c = openSqliteControl(pdir, "default");
+    expect(c.setAgentPaused("a_1", true, pausedAt, "p_mia")).toBe(true);
+    expect(c.setAgentPaused("a_2", true, pausedAt)).toBe(true);
+    c.close();
+    c = openSqliteControl(pdir, "default");
+    expect([c.agentPausedBy!("a_1"), c.agentPausedBy!("a_2"), c.agentPausedBy!("a_3")]).toEqual(["p_mia", undefined, undefined]);
+    expect(c.setAgentPaused("a_1", false, pausedAt)).toBe(true);
+    expect(c.setAgentPaused("a_1", true, pausedAt)).toBe(true);
+    expect(c.agentPausedBy!("a_1")).toBeUndefined();
+    c.close();
+  });
+
+  it("a pause stored before the column reads as an owner's", () => {
+    pdir = mkdtempSync(join(tmpdir(), "orcie-pby-"));
+    const db = new DatabaseSync(join(pdir, "orcie.db"));
+    db.exec("CREATE TABLE agent_pause (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id))");
+    db.prepare("INSERT INTO agent_pause VALUES (?,?,?)").run("default", "a_1", pausedAt.toISOString());
+    db.close();
+    const c = openSqliteControl(pdir, "default");
+    expect(c.agentPausedSince("a_1")).toBe(pausedAt.toISOString());
+    expect(c.agentPausedBy!("a_1")).toBeUndefined();
+    c.close();
   });
 });

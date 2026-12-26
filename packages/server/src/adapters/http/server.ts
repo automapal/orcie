@@ -533,10 +533,12 @@ const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/p
  * The lead's call on limits and autonomy: a manager may only lower them; the handler answers a raise 403 only_lower, audited owner.refused.
  * Writes that would put member text into a prompt as the owner's (revert, runbook writes, proposal approve) are not here: the self-edit
  * versions and runbooks have no member-writer mark yet, and contract self-edit.ts says a member's message never rewrites a prompt. */
+/* #1320 [automapal-orcie-be-3]: stop, pause and resume are write; a manager can't resume an owner's pause (403 paused_by_owner). */
 const MEMBER_AGENT_ROUTES = new Map<string, "read" | "write">([
   ["GET /api/agents/:id/limits", "read"], ["PUT /api/agents/:id/limits", "write"], ["PUT /api/agents/:id/autonomy", "write"],
   ["GET /api/agents/:id/profile/history", "read"], ["GET /api/agents/:id/runbooks", "read"], ["GET /api/agents/:id/runbooks/:name", "read"],
   ["GET /api/agents/:id/proposals", "read"], ["POST /api/agents/:id/proposals/:pid/reject", "write"],
+  ["POST /api/agents/:id/stop", "write"], ["POST /api/agents/:id/pause", "write"], ["POST /api/agents/:id/resume", "write"],
 ]);
 /** D115 (owner's decision, 2026-12-13): a co-owner has the full owner's permissions, so the only routes left to the first owner alone are the Google account the first owner is bound to. Making, demoting and removing owners are checked in their own handlers. */
 const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
@@ -3382,6 +3384,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             req.resume(); audit.record({ kind: "owner.refused", agentId: hit!.params["id"] ?? "", detail: `${method} ${pat} (cannot send)` }, clock.now());
             return send(res, 403, { error: "cannot_send", code: "cannot_send" });
           }
+          // Lead decisions on #1317: a manager reaches these routes only for an agent they manage. Another agent answers like an
+          // unknown route; a read-only member's write gets 403. Both refusals are audited.
           const agentRoute = memberRoute ? MEMBER_AGENT_ROUTES.get(`${method} ${pat}`) : undefined;
           if (agentRoute) {
             const aid = hit!.params["id"] ?? "";
@@ -6113,13 +6117,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
           const on = key.endsWith("/pause");
-          if (control.setAgentPaused(a.id, on, clock.now())) {
+          const manager = session && session.person.role !== "owner" ? session.person.id : undefined;
+          const byManager = manager ? ` (manager ${manager})` : "";
+          // Lead on #1317: members may only lower. A manager can't resume an agent an owner paused (403, audited).
+          if (!on && manager && control.agentPausedSince(a.id) !== undefined && control.agentPausedBy?.(a.id) === undefined) {
+            audit.record({ kind: "owner.refused", agentId: a.id, detail: `${key} (paused by an owner)` }, clock.now());
+            return send(res, 403, { error: "paused_by_owner", code: "paused_by_owner" });
+          }
+          if (control.setAgentPaused(a.id, on, clock.now(), manager)) {
             if (on) {
               const n = router.pauseAgent(a.id);
-              audit.record({ kind: "agent.pause", agentId: a.id, detail: `cancelled ${n} running turn(s)` }, clock.now());
+              audit.record({ kind: "agent.pause", agentId: a.id, detail: `cancelled ${n} running turn(s)${byManager}` }, clock.now());
               if (a.browser && opts.containers) void sidecars.remove(a.id);
             } else {
-              audit.record({ kind: "agent.resume", agentId: a.id, detail: "resumed" }, clock.now());
+              audit.record({ kind: "agent.resume", agentId: a.id, detail: `resumed${byManager}` }, clock.now());
               router.wakeAgent(a.id);
             }
           }
@@ -7168,7 +7179,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.value;
           if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).length > 0) return send(res, 400, { error: "the body must be {}" });
           if (!store.agent(id!)) return notFound(res);
-          return send(res, 200, { stopped: router.stop(id!) });
+          const stopped = router.stop(id!);
+          // A manager's stop is audited, so the owner sees who ended the turn (lead on #1317).
+          if (session && session.person.role !== "owner") audit.record({ kind: "agent.stop", agentId: id!, detail: `${stopped ? "stopped" : "nothing running"} (manager ${session.person.id})` }, clock.now());
+          return send(res, 200, { stopped });
         }
         case "POST /api/rooms": {
           const body = await readJson(req);
@@ -7466,8 +7480,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 const wasUnscoped = ce?.allowUnscoped === true;
                 // A PUT without allowUnscoped keeps the entry's "allow anyway", for a full owner as for a scoped one (who may not send it):
                 // the web's grant save sends only the agents, and must not clear it. Only an explicit false clears it. [automapal-orcie-be-2, QA-2 of 1264]
-                const e = v.setGrants(vid, ids, { ...prefixes, allowUnscoped: p.value.allowUnscoped ?? wasUnscoped });
-                if ((e.allowUnscoped === true) !== wasUnscoped) audit.record({ kind: e.allowUnscoped ? "vault.grant_unscoped" : "vault.grant_scoped", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}` }, clock.now());
+                const allowUnscoped = p.value.allowUnscoped ?? wasUnscoped;
+                // #1704 follow-up [automapal-orcie-be-2]: allow anyway covers only the agents with sudo it was confirmed for. A full owner's
+                // true covers the grantees with sudo now; a kept flag keeps its agents that are still granted, never a new one, so an agent
+                // that gets sudo or the grant later is refused token_scope (audited) until a full owner sends true again.
+                const reaches = (a: AgentRow) => codeHostGrant({ ...ce!, grantedTo: ids, ...prefixes }, a) !== undefined;
+                const before = ce?.kind === "code_host" ? v.unscopedAgents?.(vid) ?? [] : [];
+                const covered = !allowUnscoped || ce?.kind !== "code_host" ? []
+                  : p.value.allowUnscoped === true ? [...active.values()].filter((a) => a.sudo && reaches(a)).map((a) => a.id).sort()
+                  : before.filter((a) => active.has(a) && reaches(active.get(a)!));
+                const e = v.setGrants(vid, ids, { ...prefixes, allowUnscoped, ...(covered.length > 0 ? { unscopedAgents: covered } : {}) });
+                const changed = (e.allowUnscoped === true) !== wasUnscoped || (e.allowUnscoped === true && p.value.allowUnscoped === true && covered.join(",") !== before.join(","));
+                if (changed) audit.record({ kind: e.allowUnscoped ? "vault.grant_unscoped" : "vault.grant_scoped", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.allowUnscoped ? ` covers ${covered.join(",") || "none"}` : ""}` }, clock.now());
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 recordSensitive(session!, "vault_used");
                 settlePasswordRequests(e, session!.person); // D122

@@ -118,8 +118,9 @@ export function createCodeHost(o: {
       try { password = v.secretFor(e.id); } catch { return refuse("unreadable"); }
       const sudo = o.sudo?.(agent) === true;
       // D73: root in the container can read the token, so an agent with sudo gets only one limited to chosen repositories,
-      // unless the owner allowed this entry anyway (#1704, allowUnscoped; audited vault.grant_unscoped when set).
-      const unscoped = sudo && e.allowUnscoped === true;
+      // unless the owner allowed this entry anyway (#1704, allowUnscoped; audited vault.grant_unscoped when set) for this agent:
+      // allow anyway covers only the agents that had sudo when a full owner set it, not one that gets sudo or the grant later.
+      const unscoped = sudo && e.allowUnscoped === true && (v.unscopedAgents?.(e.id) ?? []).includes(agent.id);
       if (sudo && !unscoped) {
         const kind = codeHostSudoTokenKind(host, password);
         if (kind === undefined) return refuse("token_scope:not_allowed");
