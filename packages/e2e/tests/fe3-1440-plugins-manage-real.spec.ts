@@ -12,33 +12,12 @@ import { pluginAuthorMessage } from "@orcie/contract";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { CSRF } from "./helpers";
 import { ownServer } from "./own-server";
+import { tar } from "./plugin-package";
 test.use({ bypassCSP: true });
 const AXE = process.env.ORCIE_AXE ? readFileSync(process.env.ORCIE_AXE, "utf8") : "";
 const CANARY = "canary-fe3-1440-real-secret";
 
-// ---- packages: a ustar archive with the manifest and an entry, signed by an Ed25519 author key (plugin-host.md §8) ----
-const enc = new TextEncoder();
-function header(name: string, size: number, type = "0"): Buffer {
-  const h = Buffer.alloc(512);
-  const put = (off: number, s: string) => h.set(enc.encode(s), off);
-  const oct = (n: number, len: number) => n.toString(8).padStart(len - 1, "0");
-  put(0, name); put(100, oct(0o644, 8)); put(108, oct(0, 8)); put(116, oct(0, 8)); put(124, oct(size, 12)); put(136, oct(0, 12));
-  h[156] = type.charCodeAt(0); put(257, "ustar"); put(263, "00");
-  for (let i = 148; i < 156; i++) h[i] = 0x20;
-  let sum = 0; for (const x of h) sum += x;
-  put(148, `${oct(sum, 7)}\0`);
-  return h;
-}
-function tar(files: Array<[string, string | null]>): Buffer {
-  const parts: Buffer[] = [];
-  for (const [name, data] of files) {
-    if (data === null) { parts.push(header(name, 0, "5")); continue; }
-    const b = Buffer.from(data);
-    parts.push(header(name, b.length), Buffer.concat([b, Buffer.alloc((512 - (b.length % 512)) % 512)]));
-  }
-  parts.push(Buffer.alloc(1024));
-  return Buffer.concat(parts);
-}
+// ---- packages: 1501's ustar (plugin-package.ts) with the manifest and an entry, signed by an Ed25519 author key (plugin-host.md §8) ----
 const TOKEN = { name: "NTFY_TOKEN", label: "ntfy token", hosts: ["ntfy.sh"] };
 const manifest = (id: string, version: string, over: Record<string, unknown> = {}) => ({
   id, name: id === "ntfy" ? "ntfy" : "Okta sign-in", version, author: "Example", orcieApi: "^1", entry: "dist/main.js", runtime: "node20",
