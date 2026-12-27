@@ -77,6 +77,8 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   cloudSignIn: "test injection; production builds the real client with the pinned root (cloudWiring)",
   fakeScript: "test injection; works only with test login",
   gitlabFetch: "test injection (#1017, [automapal-orcie-be-3]): a fake GitLab for the D73 token check; production uses the global fetch",
+  pluginHooks: "#1440 slice 5 [automapal-orcie-be-2]: the plugin supervisor's hooks; until the supervisor lands, production runs no plugin containers",
+  pluginOrcieKeys: "#1440 [automapal-orcie-be-2]: tests pass their own publisher key; production has no Orcie publisher key yet (plugin-host.md §8), so no package reads \"verified\"",
   restricted: "C3/C4: set by the peer DM store once C3 lands; tests set it to exercise the router's restricted turn",
   peerTimers: "default on",
   notificationChannels: "#1444 [automapal-orcie-be]: outside channels plug in here; production has only the built-in inbox channel until one is added",
