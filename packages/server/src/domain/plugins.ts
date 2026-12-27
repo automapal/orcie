@@ -11,15 +11,25 @@ import type { AuditLog, NotificationPrefs } from "../ports.js";
 import type { Notifier } from "./notifications.js";
 import { pluginChannelId } from "./plugin-channel.js";
 import type { PendingVersion, PluginRecord, PluginStore, PluginVersion } from "../adapters/plugin-store.js";
-import { planSecretsPut, type UrlSlotDeps, type UrlSlotReason } from "../adapters/plugin-url-slot.js";
+import { checkUrlSlot, planSecretsPut, urlGrantText, type UrlSlotDeps, type UrlSlotReason } from "../adapters/plugin-url-slot.js";
 
 /** What the supervisor reports for a plugin that is on (§3); absent means it is running. */
 export interface PluginRunStatus { readonly state: "starting" | "running" | "restarting" | "failing"; readonly restartTry?: number; readonly exitCode?: number }
 
+/**
+ * What `start` gets. `secretSlots` are the granted slots with their hosts; a `"url": true` slot carries `urlHost`, the host the
+ * owner approved for it (#6728), and no `urlHost` until one is. [automapal-orcie-be-4]
+ */
+export interface PluginStartArgs {
+  readonly id: string; readonly installId: string; readonly version: string; readonly manifest: PluginManifest; readonly grants: PluginGrants;
+  readonly packagePath: string;
+  readonly secretSlots: readonly { readonly name: string; readonly hosts: readonly string[]; readonly urlHost?: string }[];
+}
+
 /** What the supervisor does for the host. Every hook is optional, so the routes work (and are tested) before the supervisor lands. */
 export interface PluginHooks {
   /** Starts the container and resolves once it sent `ready`; throws when it didn't. It registers the notify channels itself. */
-  start?(p: { id: string; installId: string; version: string; manifest: PluginManifest; grants: PluginGrants; packagePath: string }): Promise<void> | void;
+  start?(p: PluginStartArgs): Promise<void> | void;
   /** Stops the container. Must not throw for one that isn't running. */
   stop?(id: string): Promise<void> | void;
   /** Ends the sessions that came from this plugin's sign-in (§7 Disable step 5). */
@@ -127,11 +137,15 @@ export function grantsBeyond(a: PluginGrants, b: PluginGrants): PluginGrants {
   };
 }
 const notifyChannels = (id: string, g: PluginGrants | undefined) => (g?.ports.notify ?? []).map((e) => pluginChannelId(id, e.id));
-/** `<id> <version> net: a, b; secrets: N; ports: signin, notify, hooks[; people: link]` (§7). */
-function grantsLine(id: string, version: string, g: PluginGrants): string {
+/**
+ * `<id> <version> net: a, b; secrets: N; [url: NAME=host, ...; ]ports: signin, notify, hooks[; people: link]` (§7). A URL slot's
+ * approved host is on the line (#6728), never its path or query.
+ */
+function grantsLine(id: string, version: string, g: PluginGrants, urlHosts: Readonly<Record<string, string>> = {}): string {
   const ports = (["signin", "notify", "hooks"] as const).filter((k) => (g.ports[k]?.length ?? 0) > 0);
   const list = (xs: readonly string[]) => (xs.length ? xs.join(", ") : "none");
-  return `${id} ${version} net: ${list(g.net)}; secrets: ${g.secrets.length}; ports: ${list(ports)}${g.people.length ? `; people: ${g.people.join(", ")}` : ""}`;
+  const urls = Object.entries(urlHosts).map(([n, h]) => urlGrantText(n, h));
+  return `${id} ${version} net: ${list(g.net)}; secrets: ${g.secrets.length}; ${urls.length ? `${urls.join(", ")}; ` : ""}ports: ${list(ports)}${g.people.length ? `; people: ${g.people.join(", ")}` : ""}`;
 }
 
 // ---- refusal codes ----
@@ -272,8 +286,12 @@ export function createPluginHost(o: {
       ...(r.pending ? { pendingId: r.pending.pendingId } : {}),
     };
   };
-  const startArgs = (r: PluginRecord, v: PluginVersion) => ({
+  const startArgs = (r: PluginRecord, v: PluginVersion): PluginStartArgs => ({
     id: r.id, installId: r.installId, version: v.version, manifest: v.manifest, grants: v.grants!, packagePath: store.packagePath(r.id, v.version),
+    secretSlots: (v.manifest.secrets ?? []).filter((s) => v.grants!.secrets.includes(s.name)).map((s) => {
+      const host = s.url === true ? v.urlHosts?.[s.name] : undefined;
+      return { name: s.name, hosts: s.hosts ?? [], ...(host ? { urlHost: host } : {}) };
+    }),
   });
   /** Starts the approved version; on a throw takes back any channel it registered. */
   const start = async (r: PluginRecord, v: PluginVersion): Promise<boolean> => {
@@ -403,7 +421,23 @@ export function createPluginHost(o: {
           if (!PLUGIN_SECRET_NAME.test(name) || typeof v !== "string" || v === "" || v.length > SECRET_VALUE_MAX) return fail(400, "bad_body");
           if (!g.secrets.includes(name)) return fail(400, "secret_not_granted");
         }
-        const next: PluginVersion = { version: p.version, digest: p.digest, badge: p.badge, manifest: p.manifest, grants: g };
+        // #6728: each granted URL slot given a value is checked before anything is staged; a bad one is refused with nothing granted.
+        // Its host is the one approved. A granted URL slot with no value keeps the host approved before, if it had one.
+        const urlHosts: Record<string, string> = {};
+        for (const slot of p.manifest.secrets ?? []) {
+          if (slot.url !== true || !g.secrets.includes(slot.name)) continue;
+          if (Object.hasOwn(secrets, slot.name)) {
+            const c = await checkUrlSlot(secrets[slot.name], urlDeps);
+            if (!c.ok) return fail(400, "url_refused", { field: slot.name, reason: c.reason });
+            urlHosts[slot.name] = c.host;
+          } else {
+            const was = r.current?.urlHosts?.[slot.name];
+            if (was) urlHosts[slot.name] = was;
+          }
+        }
+        const next: PluginVersion = {
+          version: p.version, digest: p.digest, badge: p.badge, manifest: p.manifest, grants: g, ...(Object.keys(urlHosts).length ? { urlHosts } : {}),
+        };
         // Secrets go in before the swap so the new version starts with them; a failed start puts the old ones back (#6584 item 2).
         const undo = stageSecrets(id, secrets as Record<string, string>, g);
         if (r.current && r.enabled && !(await swap(r, next, undo))) return refuse(id, 502, "start_failed");
@@ -411,7 +445,7 @@ export function createPluginHost(o: {
         const first = !r.current;
         let done: PluginRecord = { ...r, current: next, pending: undefined };
         store.put(done);
-        audit("plugin.approved", grantsLine(id, next.version, g));
+        audit("plugin.approved", grantsLine(id, next.version, g, urlHosts));
         // A first install is "Approve and turn on" (§3); a failed start keeps the approval and leaves it off.
         if (first) {
           if (!(await start(done, next))) return refuse(id, 502, "start_failed");
