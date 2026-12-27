@@ -1058,6 +1058,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .plugins-installed { margin-top: 24px; }
 .plugins-name, .plugins-state-line { margin: 0 0 6px; overflow-wrap: anywhere; }
 .plugins-name code { overflow-wrap: anywhere; }
+/* [automapal-orcie-frontend] #1538 §9 choice 8: the held-update count on the Installed tab. */
+.plugins-tab-count { display: inline-block; min-width: 1.4em; margin-left: 2px; padding: 0 5px; border-radius: 999px; font-size: 12px; text-align: center; background: var(--warn-text); color: var(--bg); }
 .plugins-badge { display: inline-block; padding: 0 6px; border: 1px solid var(--border, #d0d7de); border-radius: 999px; font-size: 12px; }
 .plugins-badge.verified { color: #1a7f37; border-color: currentColor; }
 .plugins-badge.unsigned { color: var(--warn-text); border-color: currentColor; }

@@ -3682,6 +3682,9 @@
  "plugins.tabs": "插件",
  "plugins.tab.installed": "已安装",
  "plugins.tab.browse": "浏览",
+ "plugins.tab.heldCount": {
+  "other": "{count} 个更新需要批准"
+ },
  "plugins.store.heading": "浏览插件",
  "plugins.store.lead": "来自 Orcie 插件商店的插件。安装时会打开与上传文件相同的审批卡片：在你批准之前，什么都不会运行。",
  "plugins.store.search": "搜索插件",
