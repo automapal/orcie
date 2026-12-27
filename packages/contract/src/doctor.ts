@@ -9,7 +9,7 @@ export type DoctorLevel = "ok" | "warn" | "fail";
 
 /** Stable ids: key rows and buttons on these, never on `name` (display text). Not every id is in every answer. */
 export const DOCTOR_CHECK_IDS = [
-  "setup", "server", "server-build", "server-log", "providers", "agents", "agents-localhost", "agents-reach", "containers-stray", "containers-hostblock-orphan", "browser-sandbox", "browser-consent", "disk", "lan-https", "vm",
+  "setup", "server", "server-build", "server-log", "providers", "agents", "agents-localhost", "agents-reach", "containers-stray", "containers-hostblock-orphan", "browser-sandbox", "browser-consent", "disk", "agent-disks", "lan-https", "vm",
 ] as const;
 export type DoctorCheckId = (typeof DOCTOR_CHECK_IDS)[number];
 
@@ -25,7 +25,7 @@ export const DOCTOR_CODES = [
   "providers.none_signed_in", "providers.agents_signed_out", "providers.ok",
   "agents.start_failed", "agents.ok",
   "agents-localhost.ok", "agents-localhost.problem",
-  "browser-sandbox.off", "disk.free", "server-log.big",
+  "browser-sandbox.off", "disk.free", "agent-disks.ok", "agent-disks.full", "server-log.big",
   "lan-https.ok", "lan-https.queued", "lan-https.waiting", "lan-https.problem", "lan-https.not_linked", "lan-https.no_lan_interface",
   "vm.ok", "vm.warnings", "vm.restarting", "vm.resize_failed", "vm.unreadable",
 ] as const;
