@@ -967,6 +967,49 @@ export interface NotificationPrefs {
   forgetChannel(channelId: string): void;
 }
 
+/**
+ * #1440 slice 2 [automapal-orcie-be]: one running plugin, as the supervisor sees it (docs/design/plugin-host.md §3). The Docker
+ * adapter is `docker run -i` (adapters/plugin-docker.ts); tests pass a fake. stdout carries JSON-RPC lines, stderr goes to the
+ * rolling log only.
+ */
+export interface PluginProcess {
+  write(line: string): void;
+  onStdout(cb: (chunk: string) => void): void;
+  onStderr(cb: (chunk: string) => void): void;
+  /** Called once, with the exit code, or null when it was killed by a signal or never started. */
+  onExit(cb: (code: number | null) => void): void;
+  kill(): void;
+}
+export interface PluginProcessSpec {
+  readonly pluginId: string;
+  /** The unpacked package, mounted read-only at /plugin. */
+  readonly packageDir: string;
+  /** The manifest's `entry`, relative to the package. */
+  readonly entry: string;
+}
+export type PluginProcessFactory = (spec: PluginProcessSpec) => PluginProcess;
+
+/** #1440 slice 2: core's own plugin rows. Ids and refs only, never a person id, a secret or a notice. */
+export interface PluginStore {
+  /** The install id (16 random bytes, base64url) made at first install and kept across updates (§4). */
+  installId(pluginId: string): string;
+  /** Remove: the next install gets a new id, so new personRefs. */
+  dropInstall(pluginId: string): void;
+  queueForget(pluginId: string, personRef: string): void;
+  queuedForgets(pluginId: string): string[];
+  unqueueForget(pluginId: string, personRef: string): void;
+  dropQueue(pluginId: string): void;
+  /** §4 "Link my account": the ref linked an account on this notify entry (set on `link.complete` ok). */
+  setLink(pluginId: string, entryId: string, personRef: string): void;
+  hasLink(pluginId: string, entryId: string, personRef: string): boolean;
+  /** Unlink (`link.forget`). */
+  dropLink(pluginId: string, entryId: string, personRef: string): void;
+  /** Forget person: every entry of this plugin. */
+  dropRefLinks(pluginId: string, personRef: string): void;
+  /** Remove: everyone's account links (§7). */
+  dropLinks(pluginId: string): void;
+}
+
 /** D91: what the clear rule reads from the messages table. "Local owner" is senderRole owner with no senderOrg. */
 export interface ReviewSource {
   /** Seq of the latest local-owner message (0 if none). */

@@ -36,6 +36,12 @@ export function diskAlmostFull(r: { readonly diskGb?: number | undefined; readon
 export const AGENT_MODELS = ["sonnet", "opus", "haiku"] as const;
 
 /**
+ * The release each Claude alias in AGENT_MODELS resolves to, so a client can show a clear version (owner: "opus 5.5").
+ * The one place to change when the Claude CLI moves an alias. [automapal-orcie-fe-2]
+ */
+export const CLAUDE_MODEL_VERSION: Readonly<Record<string, string>> = { sonnet: "sonnet-5-5", opus: "opus-5-5", haiku: "haiku-5-5" } satisfies Record<(typeof AGENT_MODELS)[number], string>;
+
+/**
  * PUT /api/agents/:id/resources, owner only, CSRF, 2FA-passed session (R; D33, D36 rule 4). Closed body with at least one of:
  * `cpus` a whole number from 1 to the engine's CPUs; `memoryMb` a whole number of GB in MB (a multiple of 1024) from 1024 to
  * three quarters of the engine's memory; `model` one of the agent's own provider's models exactly (P0: 400 model_not_for_provider; D100: `{providerId, model}` on their own switch the provider, see providers.ts). CPU and memory apply to the running container

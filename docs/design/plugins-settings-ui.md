@@ -253,6 +253,7 @@ The rules for these strings:
 | `plugins.grants.approved` | What you approved | 你已批准的权限 |
 | `plugins.approve.submit` | Approve and turn on | 批准并开启 |
 | `plugins.approve.expired` | This upload expired after 30 minutes. Choose the file again. | 此上传已在 30 分钟后过期。请重新选择文件。 |
+| `plugins.approve.chooseFile` | Choose file | 选择文件 |
 | `plugins.installed.note` | {name} is installed and starting. | {name} 已安装，正在启动。 |
 | `plugins.settings` | Settings | 设置 |
 | `plugins.secret.set` | Set | 已设置 |
@@ -355,7 +356,7 @@ Update reuses the `packages` upload. When `:id` is already installed, the answer
   - `plugins-live`, `plugins-note`, `plugins-busy`
   - `plugins-row`, `plugins-badge`, `plugins-state`, `plugins-switch`, `plugins-restart`
   - `plugins-disable-confirm`, `plugins-disable-yes`, `plugins-disable-no`
-  - `plugins-review`
+  - `plugins-review`, `plugins-choose-file` (with the expired note)
   - `plugins-install`, `plugins-install-card`, `plugins-install-file`, `plugins-install-sig`, `plugins-install-check`, `plugins-install-error`
   - `plugins-approve`, `plugins-approve-unsigned`, `plugins-grant` (`data-grant=port:signin:<id>|port:notify:<id>|port:hooks:<path>|net:<host>|secret:<NAME>|people:link`), `plugins-approve-submit`, `plugins-approve-cancel`
   - `plugins-settings`, `plugins-secret`, `plugins-secret-state`, `plugins-secret-input`, `plugins-secret-save`, `plugins-secret-clear`, `plugins-secret-clear-yes`
