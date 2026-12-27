@@ -154,9 +154,19 @@ notice:
 node try.mjs
 ```
 
-You should see Orcie's `initialize`, then the plugin's `register`, `ready` and two `log` calls. The last log says
-`hello: Ana needs your answer / Request #7 is waiting in Needs you. (for pr_examp…)`. If the plugin never says `ready`, check
-the error it printed. `try.mjs` gives up after 10 seconds.
+You should see something like this. The lines can come in a slightly different order:
+
+```text
+plugin answered call 1: {}
+plugin -> orcie: register {"port":"notify","id":"notes","label":"Hello notes"}
+plugin -> orcie: ready {}
+plugin -> orcie: log {"level":"info","text":"hello is ready"}
+plugin -> orcie: log {"level":"info","text":"hello: Ana needs your answer / Request #7 is waiting in Needs you. (for pr_examp…)"}
+plugin answered call 2: {"ok":true}
+```
+
+Call 1 is Orcie's `initialize`, and call 2 is the notice. If the plugin never says `ready`, check the error it printed.
+`try.mjs` gives up after 10 seconds.
 
 ## 5. Package and check it
 

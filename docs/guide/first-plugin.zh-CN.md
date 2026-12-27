@@ -145,9 +145,18 @@ const methods = {
 node try.mjs
 ```
 
-你会看到 Orcie 的 `initialize`，然后是插件的 `register`、`ready` 和两次 `log` 调用。最后一条日志是
-`hello: Ana needs your answer / Request #7 is waiting in Needs you. (for pr_examp…)`。如果插件一直没有调用 `ready`，请查看它打印的错误。
-`try.mjs` 在 10 秒后放弃。
+你会看到类似下面的输出，各行的顺序可能略有不同：
+
+```text
+plugin answered call 1: {}
+plugin -> orcie: register {"port":"notify","id":"notes","label":"Hello notes"}
+plugin -> orcie: ready {}
+plugin -> orcie: log {"level":"info","text":"hello is ready"}
+plugin -> orcie: log {"level":"info","text":"hello: Ana needs your answer / Request #7 is waiting in Needs you. (for pr_examp…)"}
+plugin answered call 2: {"ok":true}
+```
+
+调用 1 是 Orcie 的 `initialize`，调用 2 是那条通知。如果插件一直没有调用 `ready`，请查看它打印的错误。`try.mjs` 在 10 秒后放弃。
 
 ## 5. 打包并检查
 
