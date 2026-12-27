@@ -271,7 +271,9 @@ The routes are the ones plugins-settings-ui.md §8 lists. Every change except Di
 **Update.**
 
 - **Same or fewer grants needed:** the update still goes through Approve with its `pendingId` (§8 shows it as an update). Then the host swaps the version, which means stopping the old container, starting the new one, and
-  rolling back to the old one if `ready` doesn't arrive. The old version's channels are unregistered from the notifier before the new
+  rolling back to the old one if `ready` doesn't arrive. The secrets the owner entered at Approve are stored before the new version
+  starts, so it starts with them. A rollback puts the old values back first, so the old version restarts with what it had. It answers
+  `start_failed` and keeps the update pending. The old version's channels are unregistered from the notifier before the new
   version's `register` calls, so registering `feishu--bot` again doesn't throw. Members' on/off choices for a channel id that the new
   version registers again are kept, because it is the same install.
 - **More grants needed** (a new host, slot, port or `people`; a new URL slot counts, an existing one keeps its approved host): the new

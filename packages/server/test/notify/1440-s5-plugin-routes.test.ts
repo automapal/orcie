@@ -492,7 +492,7 @@ describe("#1440 slice 5: a co-owner's changes name them (§7)", () => {
 });
 
 // ---- the host on its own ----
-function host(over: { calls?: string[] } = {}) {
+function host(over: { calls?: string[]; hooks?: PluginHooks } = {}) {
   dir = mkdtempSync(join(tmpdir(), "orcie-1440s5-dom-"));
   const calls = over.calls ?? [];
   const log: AuditEvent[] = [];
@@ -503,6 +503,7 @@ function host(over: { calls?: string[] } = {}) {
     notifier: { unregister: (ch: string) => { calls.push(`unregister ${ch}`); return true; } } as never,
     prefs: { forgetChannel: (ch: string) => { calls.push(`forget ${ch}`); } } as never,
     now: () => new Date("2026-12-27T10:00:00Z"),
+    ...(over.hooks ? { hooks: over.hooks } : {}),
   });
   return { h, store, log };
 }
@@ -538,5 +539,59 @@ describe("#1440 slice 5: Remove forgets the channels' choices (§7)", () => {
     expect((await h.remove("acme-chat")).status).toBe(204);
     expect(calls).toEqual(["unregister acme-chat--dm", "forget acme-chat--dm", "unregister acme-chat--team", "forget acme-chat--team"]);
     expect(h.list()).toEqual({ docker: true, plugins: [] });
+  });
+});
+
+describe("#1440 slice 5: an update's secrets are in place before its start, and a failed start puts the old ones back (#6584 item 2)", () => {
+  /** A host whose start records what ACME_TOKEN holds at each start, and throws for the versions in `bad`. */
+  const updating = (bad: string[]) => {
+    const starts: string[] = [];
+    const t = host({ hooks: {
+      start: (p) => { starts.push(`${p.version} ${t.store.secret(p.id, "ACME_TOKEN") ?? "-"}`); if (bad.includes(p.version)) throw new Error("boom"); },
+      stop: () => {},
+    } });
+    return { ...t, starts };
+  };
+  const installOld = async (t: ReturnType<typeof updating>) => {
+    const v = await t.h.upload(pkg());
+    if (!v.ok) throw new Error(v.code);
+    expect((await t.h.approve("acme-chat", { pendingId: v.value.pendingId, acceptUnsigned: true, secrets: { ACME_TOKEN: "old-token" } }, "owner")).status).toBe(200);
+    t.store.setSecret("acme-chat", "ACME_TOKEN", "old-token", new Date("2026-12-01T00:00:00Z")); // an earlier set time, to see it come back
+    const u = await t.h.upload(pkg({ version: "1.1.0" }));
+    if (!u.ok) throw new Error(u.code);
+    return u.value.pendingId;
+  };
+
+  it("the new version starts with the secrets the update approved", async () => {
+    const t = updating([]);
+    const pendingId = await installOld(t);
+    const r = await t.h.approve("acme-chat", { pendingId, acceptUnsigned: true, secrets: { ACME_TOKEN: "new-token" } }, "owner");
+    expect(r).toMatchObject({ ok: true, status: 200, value: { version: "1.1.0", state: "running" } });
+    expect(t.starts).toEqual(["1.0.0 old-token", "1.1.0 new-token"]);
+    expect(t.store.secret("acme-chat", "ACME_TOKEN")).toBe("new-token");
+    expect(t.log.filter((e) => e.kind === "plugin.secret.set").length).toBe(2);
+  });
+
+  it("a failed start rolls back to the old version with its old secrets, keeps the update pending and logs no secret.set", async () => {
+    const t = updating(["1.1.0"]);
+    const pendingId = await installOld(t);
+    const before = t.log.length;
+    const r = await t.h.approve("acme-chat", { pendingId, acceptUnsigned: true, secrets: { ACME_TOKEN: "new-token" } }, "owner");
+    expect(r).toMatchObject({ ok: false, status: 502, code: "start_failed" });
+    expect(t.starts).toEqual(["1.0.0 old-token", "1.1.0 new-token", "1.0.0 old-token"]);
+    expect(t.store.secret("acme-chat", "ACME_TOKEN")).toBe("old-token");
+    expect(t.store.secretSetAt("acme-chat", "ACME_TOKEN")).toBe("2026-12-01T00:00:00.000Z");
+    const rec = t.store.get("acme-chat")!;
+    expect(rec).toMatchObject({ enabled: true, current: { version: "1.0.0" }, pending: { pendingId, version: "1.1.0" } });
+    expect(t.log.slice(before).map((e) => `${e.kind} ${e.detail}`)).toEqual(["plugin.refused acme-chat start_failed"]);
+  });
+
+  it("a failed start also brings back a slot the update would have dropped", async () => {
+    const t = updating(["1.1.0"]);
+    const pendingId = await installOld(t);
+    const r = await t.h.approve("acme-chat", { pendingId, acceptUnsigned: true, grants: { secrets: [] } }, "owner");
+    expect(r).toMatchObject({ ok: false, status: 502 });
+    expect(t.starts).toEqual(["1.0.0 old-token", "1.1.0 -", "1.0.0 old-token"]);
+    expect(t.store.secretNames("acme-chat")).toEqual(["ACME_TOKEN"]);
   });
 });
