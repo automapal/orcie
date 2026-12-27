@@ -268,6 +268,21 @@ describe("orcie plugin publish", () => {
     expect(text()).not.toMatch(/git add plugins\/hello$/m);
   });
 
+  // #1575 [automapal-orcie-be-2]: only the parent has to be plugins/; the checkout can sit anywhere, and the path can be relative.
+  it("publishes plugins/<folder> of a checkout deep in the path, given relative", () => {
+    const repo = join(root, "work", "clones", "orcie-plugins");
+    const dir = join(repo, "plugins", "hello-notify");
+    mkdirSync(join(dir, "dist"), { recursive: true });
+    writeFileSync(join(dir, "orcie-plugin.json"), JSON.stringify(goodManifest({ id: "hello" })));
+    writeFileSync(join(dir, "dist", "main.js"), "export {};\n");
+    keyAt(keyFile());
+    gh = true;
+    expect(cli("publish", join("work", "clones", "orcie-plugins", "plugins", "hello-notify"))).toBe(0);
+    expect(existsSync(join(dir, "releases", "1.0.0.sig"))).toBe(true);
+    expect(ran[1]!.args).toEqual(["add", "--", "plugins/hello-notify"]);
+    expect(ran.every((r) => r.cwd === repo)).toBe(true);
+  });
+
   it("with gh, runs git add on the real folder name", () => {
     const dir = checkout({ id: "hello" }, {}, "hello-notify");
     keyAt(keyFile());
