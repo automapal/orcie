@@ -3551,6 +3551,7 @@
  "plugins.grant.net": "连接到 {host}（仅 HTTPS）",
  "plugins.grant.noNet": "无法访问互联网",
  "plugins.grant.secret": "保存 {label}（{secret}），并只发送到 {hosts}",
+ "plugins.grant.secretUrl": "保存 {label}（{secret}）：由你填写的网址，只发送到该网址自身的主机",
  "plugins.grant.secretNeedsHost": "已取消勾选，因为它需要 {host}。",
  "plugins.grant.people": "将登录关联到此工作区中的人员",
  "plugins.grant.peopleOff": "不勾选此项，将拒绝通过此插件登录。",
