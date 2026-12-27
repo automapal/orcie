@@ -79,7 +79,7 @@ function pkg(m: typeof manifest, key: KeyObject) {
 }
 
 type Slot = { name: string; url?: boolean; set: boolean; urlHost?: string };
-type Row = { id: string; slots: Slot[] };
+type Row = { id: string; state: string; slots: Slot[] };
 /** GET /api/plugins: the plugin's row (or none), checked to hold no canary. */
 async function rowOf(request: APIRequestContext): Promise<Row | undefined> {
   const res = await request.get("/api/plugins");
@@ -141,7 +141,11 @@ for (const [w, h, zh] of [[1280, 800, false], [390, 844, true]] as const) {
       expect(no.status()).toBe(400);
       expect(await no.json()).toMatchObject({ code: "url_refused", field: SLOT.name, reason: "unreachable" });
       await expect(page.getByTestId("plugins-install-error")).toHaveText(tr("plugins.url.refused", { label: SLOT.label, reason: tr("plugins.url.reason.unreachable") }));
-      expect(await rowOf(request), "a refused approve installed the plugin").toBeUndefined();
+      // The upload stays pending (listed as unapproved); nothing was granted or stored.
+      const held = await rowOf(request);
+      expect(held?.state, "a refused approve approved the plugin").toBe("unapproved");
+      expect(held?.slots.find((s) => s.name === SLOT.name)).toMatchObject({ set: false });
+      expect(held?.slots.find((s) => s.name === SLOT.name)?.urlHost).toBeUndefined();
       await noTraces(page, "approve refused", false);
 
       // The good URL: the form names its host, approve installs the plugin, and the field is emptied.
