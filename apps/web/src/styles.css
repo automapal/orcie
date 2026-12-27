@@ -1039,6 +1039,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .provider-state.warn { color: var(--warn-text); font-weight: 600; } /* #298 [automapal-orcie-fe-3]: the warn mix failed axe contrast (Safety: "On since …") */
 .provider-state.todo { color: var(--muted); }
 .provider-row .admin-sub code { white-space: nowrap; }
+/* #1440 slice 5 [automapal-orcie-fe-2]: a plugin channel's link line under its switch; a long label or code wraps. */
+.notifications-link-line { margin: 8px 0 0; overflow-wrap: anywhere; }
 @media (prefers-color-scheme: dark) { .provider-state.on { color: #4ac26b; } }
 .provider-signin { display: grid; gap: 8px; max-width: 520px; }
 .provider-signin ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }

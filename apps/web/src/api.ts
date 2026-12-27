@@ -310,7 +310,11 @@ export const DOWNLOAD_CAP_FALLBACK_MB = 10240;
 export interface ManagedOrgAgent { readonly id: string; readonly name: string; readonly role: string; readonly team: string; readonly manager: string }
 
 /** #1444: one notification channel as GET /api/me/notifications lists it. */
-export interface NotificationChannel { id: string; label: string; on: boolean }
+export interface NotificationChannel {
+  id: string; label: string; on: boolean;
+  /** #1440 slice 5 [automapal-orcie-fe-2]: only on a plugin channel with a "Link my account" flow: whether this person linked it. */
+  link?: { linked: boolean };
+}
 
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
@@ -1566,7 +1570,21 @@ export class Api {
   async notificationChannels(): Promise<NotificationChannel[]> {
     const r = await this.call<{ channels?: unknown }>("GET", "/api/me/notifications");
     return (Array.isArray(r.channels) ? r.channels : []).filter((c): c is NotificationChannel =>
-      typeof c === "object" && c !== null && typeof (c as NotificationChannel).id === "string" && typeof (c as NotificationChannel).label === "string" && typeof (c as NotificationChannel).on === "boolean");
+      typeof c === "object" && c !== null && typeof (c as NotificationChannel).id === "string" && typeof (c as NotificationChannel).label === "string" && typeof (c as NotificationChannel).on === "boolean")
+      // #1440 slice 5 [automapal-orcie-fe-2]: a `link` of any other shape is dropped, and the channel shows with no link line.
+      .map(({ id, label, on, link }) => (typeof link === "object" && link !== null && typeof (link as { linked?: unknown }).linked === "boolean"
+        ? { id, label, on, link: { linked: (link as { linked: boolean }).linked } } : { id, label, on }));
+  }
+  /** #1440 slice 5 [automapal-orcie-fe-2]: start linking this person's account on a plugin channel (POST /api/me/notifications/:id/link). The plugin's sign-in address. */
+  async linkNotificationChannel(id: string): Promise<string> {
+    const r = await this.call<{ url?: unknown }>("POST", `/api/me/notifications/${encodeURIComponent(id)}/link`);
+    if (typeof r.url !== "string") throw new ApiError(502);
+    return r.url;
+  }
+  /** #1440 slice 5 [automapal-orcie-fe-2]: forget this person's link on a plugin channel (DELETE /api/me/notifications/:id/link); whether it is still linked. */
+  async unlinkNotificationChannel(id: string): Promise<boolean> {
+    const r = await this.call<{ linked?: unknown }>("DELETE", `/api/me/notifications/${encodeURIComponent(id)}/link`);
+    return r.linked === true;
   }
   /** #1444: turn one channel on or off (PUT /api/me/notifications/:id {on}); the server's answer is what is kept. */
   async setNotificationChannel(id: string, on: boolean): Promise<boolean> {
