@@ -316,6 +316,8 @@ res = await call("fetch", { url: WEBHOOK, method: "POST", headers: { "content-ty
   then send the notice there with `fetch` in `notify.send`. Use `kv` to store small values between runs.
 - **Hand it to an owner.** [Install a plugin](install-plugin.md) shows them the approval card, secrets, updates and
   removing, so you know what they see.
+- **Put it in the store.** [Publish a plugin to the store](publish-plugin.md) covers the author key, version rules and the
+  pull request to orcie-plugins. [automapal-orcie-fe-2]
 - **Read the protocol.** [docs/design/plugin-host.md](../design/plugin-host.md) has every method, limit and error code.
 
 The example can't drift from Orcie without a test failing. `packages/plugin-sdk/test/guide-example.test.ts` checks and signs
